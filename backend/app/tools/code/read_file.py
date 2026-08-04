@@ -1,0 +1,103 @@
+"""read_file — return line-numbered UTF-8 content, jailed to the workspace."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+from typing import Any
+
+from ...sandbox.jail import JailError, resolve_in_jail
+from ..base import Tool, ToolContext, ToolResult
+
+_MAX_READABLE_BYTES = 16 * 1024 * 1024
+_MAX_LINES = 2_000
+_MAX_OUTPUT_CHARS = 400_000
+
+
+class ReadFileTool(Tool):
+    name = "read_file"
+    description = (
+        "Read a UTF-8 text file from the workspace. Returns line-numbered content. "
+        "Use offset/limit for large files instead of reading the whole thing."
+    )
+    parameters = {
+        "type": "object",
+        "properties": {
+            "file_path": {"type": "string", "minLength": 1, "maxLength": 2_000, "description": "Path relative to the workspace root."},
+            "offset": {"type": "integer", "minimum": 1, "maximum": 10_000_000, "description": "1-indexed line to start from."},
+            "limit": {"type": "integer", "minimum": 0, "maximum": _MAX_LINES, "description": "Max number of lines to return."},
+        },
+        "required": ["file_path"],
+    }
+
+    async def execute(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+        try:
+            path = resolve_in_jail(ctx.workspace_dir or ".", str(args["file_path"]))
+        except JailError as exc:
+            return ToolResult.failure(str(exc))
+        if not path.exists():
+            return ToolResult.failure(f"file not found: {args['file_path']}")
+        if path.is_dir():
+            return ToolResult.failure(f"{args['file_path']} is a directory; use list_dir.")
+
+        # Clamp: a model may pass 0, a negative, or a huge value; a naive slice
+        # would then return the wrong lines or nothing.
+        offset = max(1, _int(args.get("offset"), 1))
+        limit = max(0, min(_MAX_LINES, _int(args.get("limit"), _MAX_LINES)))
+        try:
+            size = path.stat().st_size
+            if size > _MAX_READABLE_BYTES:
+                return ToolResult.failure(
+                    "file exceeds the 16 MiB read limit; inspect it with a bounded external tool"
+                )
+            window, digest, truncated = await asyncio.to_thread(
+                _read_window,
+                path,
+                offset,
+                limit,
+            )
+        except OSError as exc:
+            return ToolResult.failure(f"could not read file: {exc}")
+
+        numbered = "\n".join(window)
+        if truncated:
+            numbered += "\n[output truncated at 400,000 characters]"
+        body = numbered or "(empty file)"
+        return ToolResult.success(f"{body}\n[sha256: {digest}]")
+
+
+def _read_window(path, offset: int, limit: int) -> tuple[list[str], str, bool]:
+    hasher = hashlib.sha256()
+    with path.open("rb") as handle:
+        while chunk := handle.read(1024 * 1024):
+            hasher.update(chunk)
+
+    output: list[str] = []
+    output_chars = 0
+    truncated = False
+    if limit:
+        with path.open("r", encoding="utf-8", errors="replace") as handle:
+            for number, line in enumerate(handle, start=1):
+                if number < offset:
+                    continue
+                if number >= offset + limit:
+                    break
+                rendered = f"{number}\t{line.rstrip(chr(10)).rstrip(chr(13))}"
+                remaining = _MAX_OUTPUT_CHARS - output_chars
+                if len(rendered) > remaining:
+                    if remaining > 0:
+                        output.append(rendered[:remaining])
+                    truncated = True
+                    break
+                output.append(rendered)
+                output_chars += len(rendered) + 1
+    return output, hasher.hexdigest(), truncated
+
+
+def _int(value: Any, fallback: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return fallback
+    try:
+        return int(value)
+    except (ValueError, OverflowError):
+        return fallback

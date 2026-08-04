@@ -1,0 +1,130 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Base layer: the semantic colour aliases, global resets, and animations that
+   every other stylesheet builds on.
+
+   Colour has exactly one source of truth. Components reach it through the
+   semantic names below (--surface, --line, --text…), which resolve to the
+   accent ramp in tokens.css. Nothing hardcodes a hex value, so the
+   Appearance → accent setting reaches the entire interface. */
+
+:root {
+  color-scheme: light dark;
+
+  --ground: #f4f4f2;
+  --surface: #fbfbfa;
+  --surface-raised: #ffffff;
+  --surface-subtle: #eeeeeb;
+  --line: #d8d8d3;
+  --line-strong: #c4c4bd;
+  --text: #202124;
+  --text-soft: #606168;
+  --text-faint: #85868d;
+  --accent: var(--orion-accent-600);
+  --accent-soft: color-mix(in srgb, var(--orion-accent-600) 12%, transparent);
+  --success: #27815d;
+  --danger: #b94c55;
+  --warning: #a66b1f;
+}
+
+.dark {
+  --ground: #111214;
+  --surface: #17181b;
+  --surface-raised: #1d1f23;
+  --surface-subtle: #222429;
+  --line: #2d3036;
+  --line-strong: #3a3e46;
+  --text: #ececef;
+  --text-soft: #b0b2b8;
+  --text-faint: #7e8189;
+  --accent: var(--orion-accent-400);
+  --accent-soft: color-mix(in srgb, var(--orion-accent-400) 14%, transparent);
+  --success: #55b98a;
+  --danger: #f07b83;
+  --warning: #e2a14d;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  @apply bg-ink-50 text-ink-900 dark:bg-ink-950 dark:text-ink-100;
+  margin: 0;
+  overflow: hidden;
+  font-family: var(--orion-font-ui);
+  font-size: var(--text-base);
+  font-feature-settings: "cv02", "cv03", "cv04";
+  text-rendering: optimizeLegibility;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+button {
+  color: inherit;
+}
+
+button:not(:disabled) {
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* A quiet, thin scrollbar that suits the dense panes. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: theme("colors.ink.300") transparent;
+}
+
+.dark * {
+  scrollbar-color: theme("colors.ink.700") transparent;
+}
+
+/* The blinking caret shown while the assistant is streaming. */
+@keyframes caret {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0;
+  }
+}
+
+.caret {
+  animation: caret 1s step-end infinite;
+}
+
+/* Tailwind only emits @keyframes spin when the animate-spin utility appears in
+   the markup. The running-tool indicator drives it from plain CSS, so declare it
+   here rather than relying on a utility that may be tree-shaken away. */
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+.reduced-motion * {
+  animation: none !important;
+  scroll-behavior: auto !important;
+  transition: none !important;
+}

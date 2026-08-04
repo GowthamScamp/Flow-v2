@@ -1,0 +1,34 @@
+{
+  "name": "orion",
+  "productName": "Orion",
+  "version": "2.0.0",
+  "author": "Gowtham",
+  "description": "Orion local-first AI coding and research workspace.",
+  "private": true,
+  "main": "electron/main.cjs",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "preinstall": "node scripts/require-node.mjs",
+    "prepare:backend": "node scripts/require-node.mjs && node scripts/prepare-backend-env.mjs",
+    "prebuild": "node scripts/require-node.mjs",
+    "build:icons": "node scripts/generate-icons.mjs",
+    "build:frontend": "npm --prefix ../frontend run build",
+    "build:backend": "npm run prepare:backend && node scripts/build-backend.mjs",
+    "build": "npm run prepare:backend && npm run build:icons && npm run build:frontend && node scripts/build-backend.mjs",
+    "start": "node scripts/dev.mjs",
+    "boot-check": "node scripts/boot-check.mjs",
+    "smoke:packaged": "node scripts/boot-check.mjs --packaged",
+    "smoke:portable": "node scripts/boot-check.mjs --portable",
+    "dist": "npm run build && electron-builder --projectDir . --config electron-builder.yml",
+    "dist:win": "node scripts/require-platform.mjs win32 && npm run build && electron-builder --win --x64 --projectDir . --config electron-builder.yml && npm run checksums:win",
+    "dist:linux": "node scripts/require-platform.mjs linux && npm run build && node scripts/package-linux.mjs && npm run checksums:linux",
+    "checksums:win": "node scripts/write-checksums.mjs win32",
+    "checksums:linux": "node scripts/write-checksums.mjs linux"
+  },
+  "devDependencies": {
+    "electron": "^43.2.0",
+    "electron-builder": "^26.15.3"
+  }
+}

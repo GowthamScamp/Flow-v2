@@ -1,0 +1,346 @@
+# Orion Architecture
+
+## System boundary
+
+Orion is a single-user local desktop application:
+
+```text
+Electron shell
+  └─ React renderer
+       ├─ authenticated REST
+       └─ authenticated WebSocket
+            └─ FastAPI backend
+                 ├─ agent runtime and tools
+                 ├─ OpenRouter / Ollama / vLLM adapters
+                 ├─ managed vLLM supervisor
+                 ├─ SQLite persistence
+                 ├─ Qdrant + FastEmbed memory
+                 └─ research fetch/search/export
+```
+
+The backend and renderer share a loopback origin in production. The desktop
+generates a new authentication token for every launch.
+
+## Backend modules
+
+### Settings
+
+`backend/app/settings/`
+
+- strict Pydantic request/persistence/public schemas;
+- schema-versioned SQLite migrations;
+- provider/workspace/search/application settings;
+- OS credential-store abstraction;
+- active-provider filtering and hidden legacy rows.
+
+Internal provider records can deserialize historical kinds. New/public provider
+contracts allow only OpenRouter, Ollama, and vLLM.
+
+### Provider runtime
+
+`backend/app/llm/`
+
+- provider-neutral streaming protocol;
+- OpenRouter SSE adapter and error mapping;
+- Ollama NDJSON adapter and model management;
+- OpenAI-compatible wire adapter used by vLLM;
+- provider registry with exactly three active registrations;
+- managed vLLM process supervisor.
+
+The agent loop depends on the neutral protocol rather than a provider SDK.
+
+A provider endpoint is configuration-controlled, but its response is still
+untrusted. `http_limits.py` enforces the ceilings while bytes arrive rather than
+after a body is assembled: per line (1 MB), per SSE event (2 MB), per stream
+(16 MB cumulative, 100k events), per JSON body (5 MB), and per error body (1 MB).
+
+Every outbound request declines content-codings (`Accept-Encoding: identity`).
+`aiter_bytes` yields *decoded* data, so HTTPX would otherwise expand a whole
+transport chunk through the gzip/br/zstd decoder before any accounting could
+run — a few compressed kilobytes can become gigabytes inside that decoder, which
+no downstream limit can bound. For the same reason `Content-Length` is ignored
+when a content-coding is present, because it then measures the compressed body
+and cannot be compared against a decoded budget. The same rule applies to the
+research fetcher and the search providers, where the remote is genuinely
+attacker-controlled.
+
+### Agent and tools
+
+`backend/app/agent/`, `backend/app/tools/`, `backend/app/sandbox/`
+
+- bounded agent loop;
+- context compaction and memory injection;
+- tool registry;
+- cancellation token;
+- plans and usage;
+- coding/research/general prompt composition;
+- workspace and execution policies;
+- approvals and streamed command output.
+
+Subject matter is unrestricted, while side effects remain constrained.
+
+### Persistence
+
+`backend/app/memory/db.py`
+
+SQLite stores:
+
+- sessions/messages;
+- run and provider/workspace/permission snapshots;
+- plans and approvals;
+- artifacts and checkpoints;
+- research sources/documents/notes/citations/reports;
+- background operation state.
+
+SQLite uses WAL, busy timeout, transactions, constraints, and session-level
+coordination.
+
+### Vector memory
+
+`backend/app/memory/vector.py`
+
+- explicit disabled state;
+- Qdrant-only enabled state;
+- explicit degraded Qdrant state;
+- local FastEmbed inference;
+- embedding-model-namespaced collections;
+- deterministic point IDs;
+- session-filtered recall and deletion.
+
+No relational data is moved to Qdrant, and no alternate vector database exists.
+
+### Research
+
+`backend/app/search/`, `backend/app/research/`
+
+- Tavily and SearXNG search profiles;
+- SSRF-safe fetching;
+- redirect/DNS/port/byte/time validation;
+- content extraction and hashes;
+- provenance records and citation validation;
+- Markdown/HTML/PDF report export.
+
+### API and protocol
+
+`backend/app/api_v1.py`, `backend/app/ws.py`, `backend/app/protocol.py`
+
+- authenticated REST under `/api/v1`;
+- strict body limits and redacted validation errors;
+- user-initiated workspace entry create/rename/delete, jailed to the workspace
+  root, refusing the root itself and any symlink, never overwriting an existing
+  path, and audited per change;
+- versioned WebSocket envelopes;
+- one active run per session;
+- deterministic event ordering;
+- exactly one terminal run event;
+- disconnect/cancellation persistence.
+
+### Audit
+
+`backend/app/audit.py`
+
+- append-only JSONL;
+- secret-aware recursive redaction;
+- run/turn/tool/approval identifiers;
+- bounded records;
+- rotation, pruning, filtering, and export.
+
+## Frontend modules
+
+`frontend/src/`
+
+- `api/`: authenticated client and generated OpenAPI contracts;
+- `app/navigation.tsx`: the minimal router — a browser provider and an in-memory
+  one for tests — with navigation restricted to the application origin;
+- `App.tsx`: resolves the workflow, mode-home, workbench, audit, and legacy
+  `/settings/:section` redirects from the current path;
+- `store/app.ts`: bootstrap plus sidebar, artifact, and runtime-panel state;
+- `store/session.ts`: conversation transport and timeline;
+- `store/composer.ts`: the prompt draft, shared by the composer and the
+  empty-state suggestions;
+- `store/theme.ts`: theme selection;
+- `components/Onboarding.tsx`: skippable three-provider setup;
+- `components/WorkflowLanding.tsx`: the launch-time Coding/Research chooser;
+- `components/ModeHome.tsx`: new tasks, recents, suggestions, and capability
+  status for one immutable mode;
+- `components/ProviderSettings.tsx`: provider configuration/runtime controls;
+- `components/Workbench.tsx`: the shell;
+- `components/SessionSidebar.tsx` + `SessionList.tsx`: conversation history;
+- `components/TopBar.tsx`: run context and the workspace picker;
+- `components/ArtifactPanel.tsx`: every artifact surface, in one panel;
+- `components/RuntimePanel.tsx`: streamed command/test output and problems;
+- `components/Conversation.tsx`: transcript and reconnect states;
+- `components/Composer.tsx`: persistent draft, attachments, slash commands;
+- `components/CommandPalette.tsx`: conversations, workspaces, and commands;
+- `components/SettingsDrawer.tsx`: mounted, focus-managed settings overlay;
+- `components/TaskCenter.tsx`: cross-screen active-run status and cancellation.
+
+### Navigation and shell layout
+
+Every launch opens the workflow chooser. Coding and Research each have a mode
+home; a persisted workbench is opened only for an existing session or after the
+first prompt lazily creates a session. Settings is represented by a query
+parameter and opens over the mounted current screen.
+
+The workbench keeps conversations on the left, the transcript in the middle,
+one contextual artifact panel on the right, and a resizable runtime panel below.
+
+```text
+┌──────────────┬────────────────────────────┬──────────────┐
+│ session      │ topbar                     │ artifact     │
+│ sidebar      ├────────────────────────────┤ panel        │
+│              │ transcript                 │ (on demand)  │
+│ settings ·   ├────────────────────────────┤              │
+│ audit        │ composer                   │              │
+└──────────────┴────────────────────────────┴──────────────┘
+```
+
+The artifact panel carries **Plan**, **Files**, **Changes**, **Sources**,
+**Report**, and **Trace**. The bottom runtime panel carries terminal/test output
+and Problems. Contextual panels remain collapsed until requested or relevant
+runtime output arrives.
+
+Settings is a resizable drawer, and Audit is one of its sections, so opening
+either leaves the screen behind it mounted. `/audit` remains routable as a
+deep link and resolves to the same drawer. The command palette is
+the fast path to conversations, workspaces, artifacts, runtime output, and
+settings.
+
+### Conversation mode
+
+Coding and research mode belongs to the *conversation*. It is chosen once, in
+the empty state or when starting a new conversation, and is read-only afterwards
+— shown as a badge in the topbar and against each row in the session list.
+`session.startConversation()` is the only action that clears a transcript;
+choosing a mode never discards one.
+
+### Styling
+
+Colour, type, and spacing resolve through CSS custom properties defined in
+`styles/tokens.css` and themed in `styles/themes.css`, so the Appearance settings
+for theme, accent, font scale, and reduced motion reach every component.
+Tailwind is used for layout utilities only; its `accent` palette is mapped onto
+the same custom properties so the two systems cannot drift.
+
+The type scale is defined in `rem` (`--text-xs` … `--text-3xl`, `--text-code`)
+against a root font size the appearance setting controls. `--text-xs` (11px) is
+the floor; nothing in the product renders smaller.
+
+Stylesheets are split by area: `tokens`, `themes`, `globals`, `shell`, `chat`,
+`artifacts`, `settings`, `onboarding`. `styles.css` carries the Tailwind
+directives and the semantic colour layer and is imported before the rest.
+
+## Desktop modules
+
+`desktop/electron/`
+
+- single-instance lifecycle;
+- backend process launch and recovery;
+- safe BrowserWindow settings;
+- preload bridge;
+- workspace/model folder pickers;
+- token delivery;
+- navigation, window-open, and permission denial;
+- window/panel persistence;
+- diagnostics and logs.
+
+The renderer has no unrestricted Node.js access.
+
+## Data flow for one prompt
+
+```text
+Composer
+  → session store validates connected transport
+  → WebSocket prompt
+  → backend busy/size/schema validation
+  → run + turn IDs
+  → same-session Qdrant recall (optional)
+  → context build/compaction
+  → provider stream
+  → text/tool events
+  → policy + optional approval
+  → tool output back to provider
+  → terminal response
+  → SQLite persistence
+  → Qdrant turn upsert (optional)
+  → run_completed
+```
+
+If Qdrant fails, the provider stream continues. If a side-effect approval is
+rejected, the rejection is returned to the model as a tool result. If the model
+fails, the run still emits one terminal event and persists its outcome.
+
+## Provider data model
+
+Common public fields:
+
+```text
+id, name, kind, base_url, model,
+context_window, max_output_tokens, temperature,
+capabilities, enabled, health, masked credential state
+```
+
+vLLM adds:
+
+```text
+mode, model_path, served_model_name, chat_template_path,
+tool_call_parser, tensor_parallel_size, gpu_memory_utilization,
+wsl_distribution
+```
+
+Managed-only fields are normalized away in external mode.
+
+## Security invariants
+
+1. The production server listens only on loopback.
+2. REST and WebSocket require the launch token.
+3. Secrets are stored outside SQLite.
+4. Public schemas never expose secret references.
+5. Provider and Qdrant URLs reject credential-bearing/unsafe targets.
+6. Agent subprocesses inherit an allowlisted environment.
+7. Every command passes one execution policy.
+8. Workspace writes are bounded, atomic, and hash-checked.
+9. Managed vLLM never uses shell-composed arguments.
+10. Research fetching revalidates DNS and redirects.
+11. Every outbound HTTP response is bounded while it arrives, and no surface
+    accepts a content-coding that could amplify inside the decoder.
+12. Managed runtimes and helpers have a wall-clock deadline, a bounded output
+    capture, and process-group termination, so no child outlives the backend.
+13. Unsupported provider profiles cannot start new runs.
+14. Vector failure cannot replace or corrupt relational persistence.
+15. The app shell is served under a Content Security Policy whose
+    `default-src`/`connect-src` are `'self'`, so the renderer has no egress
+    route to a remote host.
+
+### Renderer hardening
+
+The transcript renders model-authored Markdown, so the renderer is treated as
+handling untrusted content:
+
+- no `dangerouslySetInnerHTML`, `innerHTML`, `eval`, or `new Function` anywhere
+  in the frontend — React escaping is the only rendering path;
+- `MarkdownMessage` linkifies only `https?://` URLs, so a `javascript:` target
+  renders as text and never becomes an anchor;
+- `backend/app/main.py` serves the shell with `Content-Security-Policy`,
+  `X-Content-Type-Options: nosniff`, and `Referrer-Policy: no-referrer`.
+  `script-src` stays free of `'unsafe-inline'`: the one inline script (the
+  pre-paint theme setter) is admitted by a sha256 hash computed from
+  `index.html` at startup, so editing the shell cannot leave a stale hash
+  behind. The policy is a response header rather than a `<meta>` tag so the
+  Vite dev server, which needs inline scripts and eval for HMR, is unaffected;
+- Electron denies in-shell navigation, routes external links to the system
+  browser, and refuses every permission request.
+
+`backend/tests/test_static_frontend.py` locks the policy, the hash mechanism,
+and the SPA catch-all ordering.
+
+## Build architecture
+
+The React build is copied into the desktop resources. PyInstaller creates an
+onedir backend containing FastAPI, provider HTTP adapters, report tooling,
+Qdrant client, FastEmbed, ONNX runtime, and credential backends. Electron Builder
+packages the backend and frontend.
+
+Windows artifacts are built on Windows. AppImage and `.deb` artifacts are built
+on Ubuntu/Linux CI. External inference runtimes and model files are never
+bundled.

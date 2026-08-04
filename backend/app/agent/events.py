@@ -1,0 +1,164 @@
+"""
+The shared vocabulary of the loop: chat messages (what we send the model and
+persist) and agent events (what the loop yields to whatever is driving it — the
+CLI harness now, a WebSocket in Phase 7).
+
+Both modes (coding, research) and every frontend speak these same types, so the
+loop never needs to know who is consuming it.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+Role = Literal["system", "user", "assistant", "tool"]
+
+
+@dataclass
+class ToolCall:
+    """A tool invocation the model asked for."""
+
+    id: str
+    name: str
+    # Arguments as a JSON string exactly as the model produced them. Kept as a
+    # string (not a parsed dict) so a malformed call round-trips to the model as
+    # an error instead of crashing the loop at parse time.
+    arguments: str
+
+
+@dataclass
+class ChatMessage:
+    """One entry in the conversation. Mirrors the OpenAI/Anthropic wire shape.
+
+    Invariant (enforced by the loop): every ``role == "tool"`` message must be
+    immediately preceded by the ``assistant`` message whose ``tool_calls``
+    carries the matching ``tool_call_id`` — otherwise a real backend rejects the
+    request. We keep the pairing intact when we build history.
+    """
+
+    role: Role
+    content: str | None = None
+    tool_calls: list[ToolCall] = field(default_factory=list)
+    # Set only on role == "tool": which tool_call this observation answers.
+    tool_call_id: str | None = None
+    # Set only on role == "tool": the tool's name, for display/debugging.
+    name: str | None = None
+
+
+@dataclass
+class Usage:
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+
+
+# ---- Events the loop yields -------------------------------------------------
+# Plain dataclasses (not a tagged union type) — each has a distinct class, and
+# consumers match on isinstance. A `type` string is included on each so they
+# serialize cleanly to JSON for the WebSocket later.
+
+AgentState = Literal[
+    "idle",
+    "calling_model",
+    "awaiting_approval",
+    "running_tool",
+    "stopped",
+    "done",
+]
+
+
+@dataclass
+class PlanStep:
+    """One item in the agent's live plan checklist."""
+
+    text: str
+    # "pending" -> not started, "active" -> in progress, "done" -> complete.
+    status: Literal["pending", "active", "done"] = "pending"
+
+
+@dataclass
+class StateEvent:
+    state: AgentState
+    type: Literal["state"] = "state"
+
+
+@dataclass
+class TextDeltaEvent:
+    delta: str
+    type: Literal["text_delta"] = "text_delta"
+
+
+@dataclass
+class ToolCallEvent:
+    name: str
+    args: dict[str, Any]
+    # Stable correlation with the provider call, persisted history, audit log,
+    # and UI trace. Repeated calls to the same tool are otherwise ambiguous.
+    tool_call_id: str = ""
+    type: Literal["tool_call"] = "tool_call"
+
+
+@dataclass
+class ToolResultEvent:
+    name: str
+    ok: bool
+    summary: str
+    tool_call_id: str = ""
+    type: Literal["tool_result"] = "tool_result"
+
+
+@dataclass
+class UsageEvent:
+    usage: Usage
+    context_tokens: int
+    context_budget: int
+    type: Literal["usage"] = "usage"
+
+
+@dataclass
+class RetryEvent:
+    """A transient provider failure is being retried — surfaced, never swallowed,
+    so a backing-off run is visibly *retrying* rather than apparently frozen."""
+
+    attempt: int
+    max_attempts: int
+    delay_s: float
+    reason: str
+    type: Literal["retry"] = "retry"
+
+
+@dataclass
+class ErrorEvent:
+    message: str
+    type: Literal["error"] = "error"
+
+
+@dataclass
+class PlanEvent:
+    """The agent's current plan, republished whenever it changes. The UI renders
+    it as a live checklist that ticks off as steps complete."""
+
+    steps: list[PlanStep]
+    type: Literal["plan"] = "plan"
+
+
+@dataclass
+class TurnEndEvent:
+    # ``stopped`` is set when the turn ended because the user hit Stop, so the UI
+    # can distinguish a cancelled turn from a completed one.
+    stopped: bool = False
+    type: Literal["turn_end"] = "turn_end"
+
+
+AgentEvent = (
+    StateEvent
+    | TextDeltaEvent
+    | ToolCallEvent
+    | ToolResultEvent
+    | UsageEvent
+    | PlanEvent
+    | RetryEvent
+    | ErrorEvent
+    | TurnEndEvent
+)

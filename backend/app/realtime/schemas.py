@@ -1,0 +1,65 @@
+"""Validated client-to-server WebSocket messages.
+
+Transport validation lives outside the connection implementation so protocol
+versions can share one strict input contract and tests can exercise malformed
+messages without constructing an agent runtime.
+"""
+
+from __future__ import annotations
+
+from typing import Annotated, Literal, TypeAlias
+
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+
+
+class ClientMessageBase(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class PromptMessage(ClientMessageBase):
+    type: Literal["prompt"]
+    text: str = Field(max_length=64 * 1024)
+
+
+class ApprovalMessage(ClientMessageBase):
+    type: Literal["approval"]
+    id: str = Field(min_length=1, max_length=128)
+    approved: bool
+    edited_content: str | None = Field(default=None, max_length=2 * 1024 * 1024)
+
+
+class ArtifactUpdateMessage(ClientMessageBase):
+    type: Literal["artifact_update"]
+    artifact_id: str = Field(min_length=1, max_length=128)
+    content: str = Field(max_length=5 * 1024 * 1024)
+
+
+class TerminalInputMessage(ClientMessageBase):
+    type: Literal["terminal_input"]
+    data: str = Field(max_length=64 * 1024)
+
+
+class CancelMessage(ClientMessageBase):
+    type: Literal["stop", "cancel"]
+
+
+ClientMessage: TypeAlias = (
+    PromptMessage
+    | ApprovalMessage
+    | ArtifactUpdateMessage
+    | TerminalInputMessage
+    | CancelMessage
+)
+
+CLIENT_MESSAGE_ADAPTER = TypeAdapter(
+    Annotated[
+        ClientMessage,
+        Field(discriminator="type"),
+    ]
+)
+
+
+def parse_client_message(value: object) -> ClientMessage:
+    """Parse one strict discriminated client frame or raise ValidationError."""
+
+    return CLIENT_MESSAGE_ADAPTER.validate_python(value, strict=True)

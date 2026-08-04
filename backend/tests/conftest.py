@@ -1,0 +1,35 @@
+"""Make the backend package importable when pytest runs from anywhere."""
+
+import atexit
+import os
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+_BACKEND = Path(__file__).resolve().parents[1]
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
+
+# Point the runtime state and sandbox directories at a throwaway location before
+# anything imports `app.config`, which snapshots the environment at import time
+# (`config = load_config()` at the bottom of that module).
+#
+# Without this, `DATA_DIR` falls back to `<repo>/data` — the *real* session
+# database, settings database, and audit log. Individual tests redirect it, but a
+# test that forgets writes into live user data, and a stray `pytest-safety-existing/`
+# directory in `data/` was the proof that had already happened at least once. The
+# default has to fail safe: a test opts in to a real directory, never out of one.
+#
+# `setdefault`, so an explicit `DATA_DIR=... pytest` still wins for the rare run
+# that genuinely wants to inspect real state.
+if not os.getenv("DATA_DIR") or not os.getenv("WORKSPACE_DIR"):
+    _SCRATCH = tempfile.mkdtemp(prefix="orion-tests-")
+    atexit.register(shutil.rmtree, _SCRATCH, True)
+    os.environ.setdefault("DATA_DIR", str(Path(_SCRATCH) / "data"))
+    os.environ.setdefault("WORKSPACE_DIR", str(Path(_SCRATCH) / "workspace"))
+
+# Tests that exercise legacy/headless routes opt into the same explicit
+# unauthenticated mode used by local development. Auth-specific tests override
+# this with a launch token.
+os.environ.setdefault("CODE_CHAT_ALLOW_NO_AUTH", "1")

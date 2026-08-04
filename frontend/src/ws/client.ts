@@ -1,0 +1,254 @@
+// A small typed WebSocket client with auto-reconnect.
+//
+// It owns the socket lifecycle and nothing else: decode inbound JSON to a
+// ServerEvent and hand it to a callback; expose send() for ClientMessages; and
+// reconnect with capped backoff when the socket drops. The store wires the
+// callbacks; this file has no app state of its own.
+
+import { authToken } from "../api/client";
+import { normalizeServerEvent, type ClientMessage, type ServerEvent } from "./events";
+
+export type Mode = "skeleton" | "coding" | "research";
+
+export interface WsHandlers {
+  onEvent: (event: ServerEvent) => void;
+  onOpen: () => void;
+  /** `attempt` is the reconnect number (0 = a clean close, no retry pending). */
+  onClose: (attempt: number) => void;
+}
+
+function wsUrl(
+  mode: Mode,
+  demo: boolean,
+  sessionId: string,
+  afterSequence: number
+): string {
+  const query = new URLSearchParams({ mode, session_id: sessionId });
+  if (afterSequence >= 0) query.set("after_sequence", String(afterSequence));
+  if (demo) query.set("demo", "1");
+  const configured = import.meta.env.VITE_WS_URL as string | undefined;
+  if (configured) return `${configured.replace(/\/$/, "")}/api/v2/ws?${query}`;
+  // Same-origin default: Vite proxies /ws to the backend in dev.
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  return `${proto}://${location.host}/api/v2/ws?${query}`;
+}
+
+export class ChatSocket {
+  private ws: WebSocket | null = null;
+  private mode: Mode;
+  private demo: boolean;
+  private sessionId: string | null;
+  private handlers: WsHandlers;
+  private retries = 0;
+  private closedByUser = false;
+  private reconnectTimer: number | null = null;
+  private generation = 0;
+  private retryAllowed = true;
+  private lastRunId: string | null = null;
+  private lastSequence = -1;
+
+  constructor(mode: Mode, handlers: WsHandlers, demo = false, sessionId: string | null = null) {
+    this.mode = mode;
+    this.demo = demo;
+    this.sessionId = sessionId;
+    this.handlers = handlers;
+  }
+
+  /**
+   * Adopt the session the server assigned.
+   *
+   * Load-bearing for reconnects. A brand-new connection starts with no session
+   * id; the server creates one and reports it in `ready`. Without writing it
+   * back here, a dropped packet would reconnect with no `session` param, the
+   * server would open a *fresh* conversation, and the next prompt would reach a
+   * model with none of the history still on screen — silently.
+   */
+  setSessionId(sessionId: string | null): void {
+    this.sessionId = sessionId;
+  }
+
+  connect(): void {
+    this.closedByUser = false;
+    this.retryAllowed = true;
+    this.clearReconnectTimer();
+    const generation = ++this.generation;
+    this.disposeCurrentSocket();
+    void this.open(generation);
+  }
+
+  private async open(generation: number): Promise<void> {
+    if (!this.sessionId) {
+      this.handlers.onClose(0);
+      return;
+    }
+    let token: string | null;
+    try {
+      token = await authToken();
+    } catch {
+      if (this.closedByUser || generation !== this.generation) return;
+      this.handlers.onClose(this.retries + 1);
+      this.scheduleReconnect();
+      return;
+    }
+    if (this.closedByUser || generation !== this.generation) return;
+    const protocols = token ? ["orion.v2", `orion.auth.${token}`] : ["orion.v2"];
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(
+        wsUrl(this.mode, this.demo, this.sessionId, this.lastSequence),
+        protocols
+      );
+    } catch {
+      if (this.closedByUser || generation !== this.generation) return;
+      this.handlers.onClose(this.retries + 1);
+      this.scheduleReconnect();
+      return;
+    }
+    this.ws = ws;
+
+    const isCurrent = () =>
+      !this.closedByUser && generation === this.generation && this.ws === ws;
+
+    ws.onopen = () => {
+      if (!isCurrent()) return;
+      this.retries = 0;
+      this.handlers.onOpen();
+    };
+    ws.onmessage = (ev) => {
+      if (!isCurrent()) return;
+      try {
+        const raw = JSON.parse(ev.data);
+        const cursor = envelopeCursor(raw);
+        if (
+          cursor &&
+          cursor.runId === this.lastRunId &&
+          cursor.sequence <= this.lastSequence
+        ) return;
+        if (isTerminalConfigurationError(raw)) this.retryAllowed = false;
+        const event = normalizeServerEvent(raw);
+        // Acknowledgement-only events are deliberately not rendered, but they
+        // still advance the replay cursor. Malformed/unknown frames must not:
+        // accepting their sequence could make a valid later replay disappear.
+        if (cursor && (event || isAcknowledgementEnvelope(raw))) {
+          this.lastRunId = cursor.runId;
+          this.lastSequence = cursor.sequence;
+        }
+        if (event) this.handlers.onEvent(event);
+      } catch {
+        // Ignore non-JSON frames; the protocol is JSON-only.
+      }
+    };
+    ws.onclose = () => {
+      if (!isCurrent()) return;
+      this.ws = null;
+      // Report the attempt we're about to make (0 when the user closed it), so
+      // the UI can say "reconnecting (2)…" instead of a bare offline dot.
+      const retry = !this.closedByUser && this.retryAllowed;
+      this.handlers.onClose(retry ? this.retries + 1 : 0);
+      if (retry) this.scheduleReconnect();
+    };
+    ws.onerror = () => {
+      if (isCurrent()) ws.close();
+    };
+  }
+
+  private scheduleReconnect(): void {
+    const delay = Math.min(1000 * 2 ** this.retries, 10000);
+    this.retries += 1;
+    this.reconnectTimer = window.setTimeout(() => {
+      this.reconnectTimer = null;
+      this.connect();
+    }, delay);
+  }
+
+  /** Reconnect now, skipping the remaining backoff (the UI's "Retry" action). */
+  reconnectNow(): void {
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    this.retries = 0;
+    this.connect();
+  }
+
+  send(msg: ClientMessage): boolean {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify(msg));
+      return true;
+    }
+    return false;
+  }
+
+  close(): void {
+    this.closedByUser = true;
+    this.generation += 1;
+    this.clearReconnectTimer();
+    this.disposeCurrentSocket();
+  }
+
+  private clearReconnectTimer(): void {
+    if (this.reconnectTimer === null) return;
+    window.clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+  }
+
+  /** Detach handlers before closing so an obsolete socket cannot mutate UI. */
+  private disposeCurrentSocket(): void {
+    const current = this.ws;
+    this.ws = null;
+    if (!current) return;
+    current.onopen = null;
+    current.onmessage = null;
+    current.onclose = null;
+    current.onerror = null;
+    if (
+      current.readyState === WebSocket.CONNECTING ||
+      current.readyState === WebSocket.OPEN
+    ) {
+      current.close();
+    }
+  }
+}
+
+interface EnvelopeCursor {
+  runId: string;
+  sequence: number;
+}
+
+function envelopeCursor(frame: unknown): EnvelopeCursor | null {
+  if (!frame || typeof frame !== "object") return null;
+  const record = frame as Record<string, unknown>;
+  if (record.version !== "1.0" && record.version !== "2.0") return null;
+  if (typeof record.type !== "string") return null;
+  if (!record.payload || typeof record.payload !== "object") return null;
+  if (typeof record.run_id !== "string" || !record.run_id) return null;
+  if (
+    typeof record.sequence !== "number" ||
+    !Number.isSafeInteger(record.sequence) ||
+    record.sequence < 0
+  ) return null;
+  return { runId: record.run_id, sequence: record.sequence };
+}
+
+function isAcknowledgementEnvelope(frame: unknown): boolean {
+  if (!frame || typeof frame !== "object") return false;
+  const type = (frame as Record<string, unknown>).type;
+  return type === "prompt_ack" || type === "message_completed";
+}
+
+function isTerminalConfigurationError(frame: unknown): boolean {
+  if (!frame || typeof frame !== "object") return false;
+  const record = frame as Record<string, unknown>;
+  if (record.type !== "error") return false;
+  const payload =
+    record.payload && typeof record.payload === "object"
+      ? (record.payload as Record<string, unknown>)
+      : record;
+  const code = String(payload.code ?? "");
+  return (
+    payload.retryable === false ||
+    code === "session_start_failed" ||
+    code === "session_not_found" ||
+    code === "session_required"
+  );
+}

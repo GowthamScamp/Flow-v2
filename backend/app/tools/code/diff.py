@@ -1,0 +1,185 @@
+"""Diff rendering and optimistic, atomic file replacement helpers."""
+
+from __future__ import annotations
+
+import asyncio
+import difflib
+import hashlib
+import os
+import tempfile
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from ..base import ToolContext
+
+_MAX_DIFF_LINES = 400
+
+
+class WriteConflictError(Exception):
+    """The target changed after the proposed diff was calculated."""
+
+
+@dataclass(frozen=True)
+class FileSnapshot:
+    exists: bool
+    content: str
+    sha256: str | None
+
+
+def content_hash(content: str) -> str:
+    return hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
+def read_snapshot(path: Path) -> FileSnapshot:
+    if not path.exists():
+        return FileSnapshot(exists=False, content="", sha256=None)
+    if path.is_dir():
+        raise OSError("target is a directory")
+    content = path.read_text(encoding="utf-8")
+    return FileSnapshot(exists=True, content=content, sha256=content_hash(content))
+
+
+def atomic_write_text(
+    path: Path,
+    content: str,
+    *,
+    expected_exists: bool,
+    expected_sha256: str | None,
+) -> str:
+    """Atomically replace ``path`` iff it still matches the reviewed snapshot."""
+    current = read_snapshot(path)
+    if current.exists != expected_exists or current.sha256 != expected_sha256:
+        raise WriteConflictError("file changed after the edit was prepared")
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp_name = tempfile.mkstemp(prefix=f".{path.name}.code-chat-", dir=path.parent)
+    temp_path = Path(temp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if path.exists():
+            try:
+                os.chmod(temp_path, path.stat().st_mode)
+            except OSError:
+                pass
+
+        # Re-check immediately before replace. This catches changes made while
+        # an approval dialog was open and prevents stale diffs from landing.
+        current = read_snapshot(path)
+        if current.exists != expected_exists or current.sha256 != expected_sha256:
+            raise WriteConflictError("file changed after the edit was prepared")
+        os.replace(temp_path, path)
+        return content_hash(content)
+    finally:
+        try:
+            temp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def atomic_delete_text(path: Path, *, expected_sha256: str) -> None:
+    """Remove a text file without ever deleting an unverified replacement.
+
+    The target is first renamed to a unique sibling. We hash the object that was
+    actually moved, closing the read-then-unlink race. On a mismatch, the moved
+    file is restored when possible or retained under the recovery name.
+    """
+
+    current = read_snapshot(path)
+    if not current.exists or current.sha256 != expected_sha256:
+        raise WriteConflictError("file changed after the delete was prepared")
+
+    recovery = path.with_name(f".{path.name}.code-chat-recovery-{uuid.uuid4().hex}")
+    os.replace(path, recovery)
+    try:
+        moved = read_snapshot(recovery)
+        if not moved.exists or moved.sha256 != expected_sha256:
+            # Hard-linking refuses an existing destination on every supported
+            # platform, so it cannot overwrite a new file created concurrently.
+            try:
+                os.link(recovery, path)
+                recovery.unlink()
+            except OSError:
+                pass
+            raise WriteConflictError(
+                "file changed during delete; conflicting content was preserved "
+                f"as {recovery.name}"
+            )
+        recovery.unlink()
+    except Exception:
+        if recovery.exists() and not path.exists():
+            try:
+                os.link(recovery, path)
+                recovery.unlink()
+            except OSError:
+                pass
+        raise
+
+
+def unified_diff(path: str, before: str, after: str) -> str:
+    if before == after:
+        return ""
+    lines = list(
+        difflib.unified_diff(
+            before.splitlines(keepends=False),
+            after.splitlines(keepends=False),
+            fromfile=f"a/{path}",
+            tofile=f"b/{path}",
+            lineterm="",
+        )
+    )
+    if len(lines) > _MAX_DIFF_LINES:
+        kept = lines[:_MAX_DIFF_LINES]
+        kept.append(f"... (diff truncated, {len(lines) - _MAX_DIFF_LINES} more lines)")
+        lines = kept
+    return "\n".join(lines)
+
+
+async def record_file_checkpoint(
+    ctx: "ToolContext",
+    *,
+    path: str,
+    before: FileSnapshot,
+    after_content: str,
+    after_sha256: str,
+) -> str | None:
+    """Best-effort checkpoint reporting after a successful atomic mutation."""
+
+    if ctx.record_file_change is None:
+        return None
+    try:
+        checkpoint_task = asyncio.create_task(
+            ctx.record_file_change(
+                {
+                    "tool_call_id": ctx.current_tool_call_id,
+                    "path": path,
+                    "before_exists": before.exists,
+                    "before_content": before.content,
+                    "before_sha256": before.sha256,
+                    "after_content": after_content,
+                    "after_sha256": after_sha256,
+                    "diff": unified_diff(path, before.content, after_content),
+                }
+            )
+        )
+        try:
+            await asyncio.shield(checkpoint_task)
+        except asyncio.CancelledError:
+            # Once a file has landed, cancellation must not interrupt its
+            # accountability record. Finish the small durable write, then
+            # propagate cancellation to the agent loop.
+            try:
+                await checkpoint_task
+            finally:
+                raise
+        return None
+    except Exception:
+        # The file has already landed atomically. A persistence fault should be
+        # visible to the model/user, but must not turn the successful write into
+        # a retry that could duplicate or overwrite work.
+        return "checkpoint could not be persisted"

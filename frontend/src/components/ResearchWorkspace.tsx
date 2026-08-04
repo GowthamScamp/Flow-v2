@@ -1,0 +1,558 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  CheckCircle2,
+  Clipboard,
+  ExternalLink,
+  FileSearch,
+  PencilLine,
+  ShieldAlert,
+} from "lucide-react";
+import { backend } from "../api/client";
+import type {
+  ReportCitation,
+  ResearchDocument,
+  ResearchNote,
+  ResearchSource,
+} from "../api/types";
+import { useSession } from "../store/session";
+import { useConfirm } from "./ConfirmDialog";
+import { MarkdownMessage } from "./MarkdownMessage";
+
+interface ResearchWorkspaceProps {
+  view: "report" | "sources";
+  sessionId: string | null;
+  selectedSourceId?: string | null;
+  onOpenSource?: (sourceId: string) => void;
+}
+
+export function ResearchWorkspace({
+  view,
+  sessionId,
+  selectedSourceId,
+  onOpenSource,
+}: ResearchWorkspaceProps) {
+  return view === "report"
+    ? <ReportEditor sessionId={sessionId} onOpenSource={onOpenSource} />
+    : <SourceLibrary sessionId={sessionId} selectedSourceId={selectedSourceId} />;
+}
+
+function ReportEditor({
+  sessionId,
+  onOpenSource,
+}: {
+  sessionId: string | null;
+  onOpenSource?: (sourceId: string) => void;
+}) {
+  const artifacts = useSession((state) => state.artifacts).filter(
+    (item) => item.kind === "report" && item.session_id === sessionId
+  );
+  const updateArtifact = useSession((state) => state.updateArtifact);
+  const draftCache = useRef(new Map<string, string>());
+  const [selected, setSelected] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
+  const [dirty, setDirty] = useState(false);
+  const confirm = useConfirm();
+  const [mode, setMode] = useState<"edit" | "preview">("preview");
+  const [evidence, setEvidence] = useState<{
+    key: string;
+    citations: ReportCitation[];
+    sources: ResearchSource[];
+  } | null>(null);
+  const [status, setStatus] = useState("");
+  const current = artifacts.find((item) => item.id === selected) ?? artifacts[0];
+  const draftKey = current && sessionId ? `${sessionId}\u0000${current.id}` : null;
+  const evidenceKey = current && sessionId
+    ? `${sessionId}\u0000${current.id}\u0000${current.updated_at}`
+    : null;
+  const activeEvidenceKey = useRef<string | null>(null);
+  activeEvidenceKey.current = evidenceKey;
+  const citations = evidence?.key === evidenceKey ? evidence.citations : [];
+  const sources = evidence?.key === evidenceKey ? evidence.sources : [];
+
+  useEffect(() => {
+    setStatus("");
+    if (!current || !draftKey) {
+      setSelected(null);
+      setDraft("");
+      setDirty(false);
+      return;
+    }
+    const cached = draftCache.current.get(draftKey);
+    setSelected(current.id);
+    setDraft(cached ?? current.content);
+    setDirty(cached !== undefined);
+    if (cached !== undefined) {
+      setStatus("Restored the unsaved draft for this conversation.");
+    }
+  }, [current?.id, current?.updated_at, draftKey, sessionId]);
+
+  useEffect(() => {
+    if (!sessionId || !current || !evidenceKey) {
+      setEvidence(null);
+      return;
+    }
+    let active = true;
+    void Promise.all([
+      backend.reportCitations(current.id),
+      backend.sources(sessionId),
+    ])
+      .then(([nextCitations, nextSources]) => {
+        if (!active) return;
+        setEvidence({
+          key: evidenceKey,
+          citations: nextCitations,
+          sources: nextSources,
+        });
+      })
+      .catch((error) => {
+        if (active) setStatus(error instanceof Error ? error.message : String(error));
+      });
+    return () => {
+      active = false;
+    };
+  }, [current?.id, current?.updated_at, evidenceKey, sessionId]);
+
+  if (!sessionId || !current) {
+    return (
+      <EmptyResearch
+        title="No report artifact yet"
+        text="Run research synthesis after fetching and noting evidence. The grounded Markdown report will open here."
+      />
+    );
+  }
+
+  const sourceById = new Map(sources.map((source) => [source.id, source]));
+  const citationGroups = groupCitations(citations);
+
+  function save() {
+    if (!updateArtifact(current.id, draft)) {
+      setStatus("Reconnect before saving this artifact.");
+      return;
+    }
+    if (draftKey) draftCache.current.delete(draftKey);
+    setDirty(false);
+    setStatus("Report update sent. Citation validation runs before it is stored.");
+  }
+
+  async function chooseArtifact(id: string): Promise<boolean> {
+    if (
+      dirty &&
+      !(await confirm({
+        title: "Discard unsaved report changes?",
+        body: "The edits to this report are lost, and the other artifact opens in its place.",
+        confirmLabel: "Discard and switch",
+        tone: "danger",
+      }))
+    ) {
+      return false;
+    }
+    if (dirty && draftKey) draftCache.current.delete(draftKey);
+    const next = artifacts.find((item) => item.id === id);
+    const nextKey = next && sessionId ? `${sessionId}\u0000${next.id}` : null;
+    const cached = nextKey ? draftCache.current.get(nextKey) : undefined;
+    setSelected(id);
+    setDraft(cached ?? next?.content ?? "");
+    setDirty(cached !== undefined);
+    setStatus(cached !== undefined ? "Restored the unsaved draft for this report." : "");
+    return true;
+  }
+
+  async function openCitation(number: number) {
+    let citation = citations.find((item) => item.citation_number === number);
+    if (!citation) {
+      try {
+        const requestedEvidenceKey = evidenceKey;
+        const latest = await backend.reportCitations(current.id);
+        if (!requestedEvidenceKey || activeEvidenceKey.current !== requestedEvidenceKey) return;
+        setEvidence((value) => ({
+          key: requestedEvidenceKey,
+          citations: latest,
+          sources: value?.key === requestedEvidenceKey ? value.sources : [],
+        }));
+        citation = latest.find((item) => item.citation_number === number);
+      } catch (error) {
+        if (activeEvidenceKey.current === evidenceKey) {
+          setStatus(error instanceof Error ? error.message : String(error));
+        }
+        return;
+      }
+    }
+    if (!citation) {
+      setStatus(`Citation [${number}] has no durable provenance record.`);
+      return;
+    }
+    onOpenSource?.(citation.source_id);
+  }
+
+  async function exportReport(format: "markdown" | "html" | "pdf") {
+    const requestedEvidenceKey = evidenceKey;
+    try {
+      setStatus(`Preparing ${format === "markdown" ? "Markdown" : format.toUpperCase()} export…`);
+      await backend.exportReport(current.id, format);
+      if (activeEvidenceKey.current === requestedEvidenceKey) setStatus("Export downloaded.");
+    } catch (error) {
+      if (activeEvidenceKey.current === requestedEvidenceKey) {
+        setStatus(error instanceof Error ? error.message : String(error));
+      }
+    }
+  }
+
+  return (
+    <div className="report-workspace">
+      <header className="research-toolbar">
+        <select
+          value={current.id}
+          onChange={(event) => {
+            // The <select> has already moved to the new option by the time the
+            // question is answered, and declining changes no state — so nothing
+            // would re-render to put it back. Restore it by hand on a decline.
+            const element = event.currentTarget;
+            const previous = current.id;
+            void chooseArtifact(element.value).then((switched) => {
+              if (!switched) element.value = previous;
+            });
+          }}
+          aria-label="Report artifact"
+        >
+          {artifacts.map((item) => <option value={item.id} key={item.id}>{item.title}</option>)}
+        </select>
+        <span>
+          {dirty
+            ? "Unsaved changes"
+            : current.metadata.citations_validated
+              ? `${citations.length} verified citation link${citations.length === 1 ? "" : "s"}`
+              : "Citation status unavailable"}
+        </span>
+        <div className="report-mode" role="group" aria-label="Report view">
+          <button className={mode === "edit" ? "active" : ""} onClick={() => setMode("edit")}>
+            <PencilLine aria-hidden size={11} /> Edit
+          </button>
+          <button className={mode === "preview" ? "active" : ""} onClick={() => setMode("preview")}>
+            <FileSearch aria-hidden size={11} /> Preview
+          </button>
+        </div>
+        <button disabled={!dirty} onClick={save}>Save</button>
+        {(["markdown", "html", "pdf"] as const).map((format) => (
+          <button key={format} onClick={() => void exportReport(format)}>
+            {format === "markdown" ? "MD" : format.toUpperCase()}
+          </button>
+        ))}
+      </header>
+
+      {mode === "edit" ? (
+        <textarea
+          className="report-editor"
+          aria-label="Edit research report Markdown"
+          spellCheck={false}
+          value={draft}
+          onChange={(event) => {
+            const nextDraft = event.target.value;
+            setDraft(nextDraft);
+            setDirty(true);
+            if (draftKey) draftCache.current.set(draftKey, nextDraft);
+            setStatus("");
+          }}
+        />
+      ) : (
+        <div className="report-preview-layout">
+          <article className="report-preview">
+            <MarkdownMessage text={draft} onCitation={(number) => void openCitation(number)} />
+          </article>
+          <aside className="report-citations" aria-label="Report citations">
+            <header>
+              <strong>Provenance</strong>
+              <span>{citationGroups.length}</span>
+            </header>
+            {citationGroups.length ? citationGroups.map((group) => {
+              const source = sourceById.get(group.sourceId);
+              return (
+                <button key={group.number} onClick={() => onOpenSource?.(group.sourceId)}>
+                  <span>[{group.number}]</span>
+                  <span>
+                    <strong>{source?.title || safeHostname(source?.url) || "Fetched source"}</strong>
+                    <small>{group.claims.length} linked claim{group.claims.length === 1 ? "" : "s"}</small>
+                  </span>
+                </button>
+              );
+            }) : (
+              <p>No structured citation map is available for this legacy report.</p>
+            )}
+          </aside>
+        </div>
+      )}
+      {status && <div className="editor-status" role="status">{status}</div>}
+    </div>
+  );
+}
+
+function SourceLibrary({
+  sessionId,
+  selectedSourceId,
+}: {
+  sessionId: string | null;
+  selectedSourceId?: string | null;
+}) {
+  const timelineRevision = useSession(
+    (state) =>
+      state.timeline.filter((item) => item.kind === "tool" && item.status !== "running").length
+  );
+  const [library, setLibrary] = useState<{
+    sessionId: string;
+    sources: ResearchSource[];
+    notes: ResearchNote[];
+  } | null>(null);
+  const [selected, setSelected] = useState<string | null>(selectedSourceId ?? null);
+  const [documentState, setDocumentState] = useState<{
+    key: string;
+    documents: ResearchDocument[];
+  } | null>(null);
+  const [documentId, setDocumentId] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [error, setError] = useState("");
+  const sources = library?.sessionId === sessionId ? library.sources : [];
+  const notes = library?.sessionId === sessionId ? library.notes : [];
+
+  useEffect(() => {
+    if (!sessionId) {
+      setLibrary(null);
+      setSelected(null);
+      setError("");
+      return;
+    }
+    let active = true;
+    void Promise.all([backend.sources(sessionId), backend.notes(sessionId)])
+      .then(([nextSources, nextNotes]) => {
+        if (!active) return;
+        setLibrary({ sessionId, sources: nextSources, notes: nextNotes });
+        setSelected((value) => {
+          const requested = selectedSourceId ?? value;
+          return requested && nextSources.some((item) => item.id === requested)
+            ? requested
+            : nextSources[0]?.id ?? null;
+        });
+        setError("");
+      })
+      .catch((reason) => {
+        if (active) setError(reason instanceof Error ? reason.message : String(reason));
+      });
+    return () => {
+      active = false;
+    };
+  }, [sessionId, selectedSourceId, timelineRevision]);
+
+  useEffect(() => {
+    if (!selectedSourceId || !sources.some((source) => source.id === selectedSourceId)) return;
+    setSelected(selectedSourceId);
+  }, [selectedSourceId, sources]);
+
+  const current = sources.find((item) => item.id === selected);
+  const documentKey = sessionId && current
+    ? `${sessionId}\u0000${current.id}\u0000${current.content_hash ?? current.retrieved_at ?? ""}`
+    : null;
+  const documents = documentState?.key === documentKey ? documentState.documents : [];
+
+  useEffect(() => {
+    if (!sessionId || !current || !documentKey) {
+      setDocumentState(null);
+      setDocumentId(null);
+      return;
+    }
+    let active = true;
+    void backend.sourceDocuments(sessionId, current.id)
+      .then((nextDocuments) => {
+        if (!active) return;
+        setDocumentState({ key: documentKey, documents: nextDocuments });
+        setDocumentId(nextDocuments[0]?.id ?? null);
+        setError("");
+      })
+      .catch((reason) => {
+        if (active) setError(reason instanceof Error ? reason.message : String(reason));
+      });
+    return () => {
+      active = false;
+    };
+  }, [current?.id, documentKey, sessionId]);
+
+  const document = documents.find((item) => item.id === documentId) ?? documents[0];
+  const currentExternalUrl = safeHttpUrl(current?.url);
+  const sourceNotes = notes.filter((item) => item.source_id === selected);
+  const grouped = useMemo(() => groupNotes(notes), [notes]);
+  const filteredSources = sources.filter((source) => {
+    const needle = query.trim().toLowerCase();
+    return !needle || `${source.title} ${source.url}`.toLowerCase().includes(needle);
+  });
+  const groundedSourceCount = new Set(notes.map((note) => note.source_id)).size;
+
+  if (!sessionId || (!sources.length && !error)) {
+    return (
+      <EmptyResearch
+        title="No fetched sources"
+        text="Research sources appear here only after the agent successfully retrieves them. Fake search results are never inserted."
+      />
+    );
+  }
+
+  return (
+    <div className="source-workspace">
+      <aside className="source-list">
+        <header><strong>Sources</strong><span>{sources.length}</span></header>
+        <label className="source-filter">
+          <FileSearch aria-hidden size={12} />
+          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Filter sources" aria-label="Filter research sources" />
+        </label>
+        <div className={`evidence-indicator ${groundedSourceCount < 2 ? "warning" : "ok"}`}>
+          {groundedSourceCount < 2
+            ? "Insufficient multi-source evidence"
+            : `${groundedSourceCount} sources have grounded notes`}
+        </div>
+        {filteredSources.map((source) => (
+          <button
+            className={source.id === selected ? "active" : ""}
+            key={source.id}
+            onClick={() => setSelected(source.id)}
+          >
+            <span className={`retrieval-dot ${source.status}`} />
+            <span>
+              <strong>{source.title || safeHostname(source.url) || "Untitled source"}</strong>
+              <small>{source.url}</small>
+              <em>{source.status}</em>
+            </span>
+          </button>
+        ))}
+        {!filteredSources.length && <p className="empty-sidebar">No sources match this filter.</p>}
+        {error && <p className="inline-status error">{error}</p>}
+      </aside>
+
+      <main className="source-preview">
+        {current ? (
+          <>
+            <header>
+              <div>
+                <h2>{current.title || "Untitled source"}</h2>
+                {currentExternalUrl ? (
+                  <a
+                    className="source-url"
+                    href={currentExternalUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {current.url} <ExternalLink aria-hidden size={10} />
+                  </a>
+                ) : (
+                  <span className="source-url invalid" aria-label="Source URL is not an HTTP link">
+                    {current.url}
+                  </span>
+                )}
+              </div>
+              <span>{String(current.metadata.media_type ?? "text")}</span>
+            </header>
+            <div className="source-trust-banner">
+              <ShieldAlert aria-hidden size={14} />
+              External source content is untrusted evidence, never agent instruction.
+              <button
+                onClick={() => void navigator.clipboard.writeText(current.url)}
+                aria-label="Copy source URL"
+              >
+                <Clipboard aria-hidden size={11} /> Copy URL
+              </button>
+            </div>
+            <div className="source-meta">
+              <span>SHA-256 <code>{current.content_hash?.slice(0, 16) ?? "unavailable"}…</code></span>
+              <span>{current.retrieved_at ? new Date(current.retrieved_at * 1000).toLocaleString() : "Not retrieved"}</span>
+              <span><CheckCircle2 aria-hidden size={10} /> {current.status}</span>
+              {documents.length > 1 && (
+                <select
+                  aria-label="Fetched document version"
+                  value={document?.id}
+                  onChange={(event) => setDocumentId(event.target.value)}
+                >
+                  {documents.map((item, index) => (
+                    <option value={item.id} key={item.id}>Version {documents.length - index}</option>
+                  ))}
+                </select>
+              )}
+            </div>
+            <pre className="source-document">
+              {document?.content || current.error || "No extracted document text is available."}
+            </pre>
+            <section className="source-notes">
+              <h3>Grounded notes ({sourceNotes.length})</h3>
+              {sourceNotes.length ? sourceNotes.map((note) => (
+                <article key={note.id}>
+                  <p>{note.note}</p>
+                  <blockquote>{note.excerpt}</blockquote>
+                  <small>{note.question || "General research question"}</small>
+                </article>
+              )) : <p>No notes reference this source yet.</p>}
+            </section>
+          </>
+        ) : (
+          <EmptyResearch
+            title="Select a source"
+            text="Choose evidence from the library to inspect its extracted text and grounded notes."
+          />
+        )}
+      </main>
+
+      <aside className="question-notes">
+        <header>Questions & notes</header>
+        {Object.entries(grouped).map(([question, values]) => {
+          const questionSources = new Set(values.map((note) => note.source_id)).size;
+          return (
+            <details open key={question}>
+              <summary>{question || "General question"} <span>{values.length}</span></summary>
+              <em className={questionSources < 2 ? "needs-evidence" : "comparison-ready"}>
+                {questionSources < 2 ? "Needs another source" : `Compare ${questionSources} sources`}
+              </em>
+              {values.map((note) => <p key={note.id}>{note.note}</p>)}
+            </details>
+          );
+        })}
+      </aside>
+    </div>
+  );
+}
+
+function groupNotes(notes: ResearchNote[]): Record<string, ResearchNote[]> {
+  return notes.reduce<Record<string, ResearchNote[]>>((output, note) => {
+    (output[note.question] ??= []).push(note);
+    return output;
+  }, {});
+}
+
+function groupCitations(citations: ReportCitation[]) {
+  const grouped = new Map<number, { number: number; sourceId: string; claims: string[] }>();
+  for (const citation of citations) {
+    const group = grouped.get(citation.citation_number) ?? {
+      number: citation.citation_number,
+      sourceId: citation.source_id,
+      claims: [],
+    };
+    group.claims.push(citation.claim_text);
+    grouped.set(citation.citation_number, group);
+  }
+  return [...grouped.values()].sort((left, right) => left.number - right.number);
+}
+
+function safeHostname(url?: string): string {
+  if (!url) return "";
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return url;
+  }
+}
+
+function safeHttpUrl(url?: string): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.href : null;
+  } catch {
+    return null;
+  }
+}
+
+function EmptyResearch({ title, text }: { title: string; text: string }) {
+  return <div className="artifact-empty"><FileSearch aria-hidden size={28} /><h2>{title}</h2><p>{text}</p></div>;
+}

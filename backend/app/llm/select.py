@@ -1,0 +1,87 @@
+"""Headless development selection for the three supported provider kinds."""
+
+from __future__ import annotations
+
+from ..config import Config, config as default_config
+from .base import LLMClient
+from .errors import ProviderConfigurationError
+from .factory import build_provider_client
+from .mock_client import MockLLMClient
+
+
+def build_llm_client(cfg: Config | None = None) -> LLMClient:
+    """Build from environment configuration while preserving legacy demos.
+
+    No explicit ``LLM_PROVIDER`` retains the deterministic development mock.
+    Once a provider is explicitly selected, configuration errors are surfaced
+    and never silently downgraded to a fake model.
+    Persisted profiles use :func:`build_provider_client`.
+    """
+
+    cfg = cfg or default_config
+    selected = (cfg.llm_provider or "").strip().lower()
+    if selected:
+        if selected == "ollama":
+            if not cfg.ollama_model:
+                raise ProviderConfigurationError(
+                    "OLLAMA_MODEL is required when LLM_PROVIDER=ollama", code="model_missing"
+                )
+            from .ollama_client import OllamaClient
+
+            return OllamaClient(
+                model=cfg.ollama_model,
+                base_url=cfg.ollama_base_url,
+                temperature=cfg.llm_temperature,
+            )
+        if selected == "vllm":
+            if not cfg.vllm_model:
+                raise ProviderConfigurationError(
+                    "VLLM_MODEL is required when LLM_PROVIDER=vllm",
+                    code="model_missing",
+                )
+            from .openai_compatible_client import OpenAICompatibleClient
+            from ..settings.models import ProviderKind
+
+            return OpenAICompatibleClient(
+                api_key=cfg.vllm_api_key,
+                model=cfg.vllm_model,
+                base_url=cfg.vllm_base_url,
+                temperature=cfg.llm_temperature,
+                provider_kind=ProviderKind.VLLM,
+                provider_name="vLLM",
+            )
+        if selected == "openrouter":
+            if not cfg.openrouter_api_key:
+                raise ProviderConfigurationError(
+                    "OPENROUTER_API_KEY is required when LLM_PROVIDER=openrouter",
+                    code="provider_secret_missing",
+                )
+            if not cfg.openrouter_model:
+                raise ProviderConfigurationError(
+                    "OPENROUTER_MODEL is required when LLM_PROVIDER=openrouter",
+                    code="model_missing",
+                )
+            from .openrouter_client import OpenRouterClient
+
+            return OpenRouterClient(
+                api_key=cfg.openrouter_api_key,
+                model=cfg.openrouter_model,
+                base_url=cfg.openrouter_base_url,
+                temperature=cfg.llm_temperature,
+            )
+        raise ProviderConfigurationError(
+            f"Unsupported LLM_PROVIDER '{cfg.llm_provider}'", code="provider_kind_invalid"
+        )
+
+    return MockLLMClient()
+
+
+def active_backend_name(cfg: Config | None = None) -> str:
+    """Provider label for health/bootstrap displays."""
+
+    cfg = cfg or default_config
+    selected = (cfg.llm_provider or "").strip().lower()
+    return selected or "mock"
+
+
+__all__ = ["active_backend_name", "build_llm_client", "build_provider_client"]

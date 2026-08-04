@@ -1,0 +1,59 @@
+import { create } from "zustand";
+
+const DRAFT_PREFIX = "orion:prompt-draft:";
+const DEFAULT_CONTEXT = "draft:coding";
+
+function storageKey(context: string): string {
+  return `${DRAFT_PREFIX}${encodeURIComponent(context).slice(0, 240)}`;
+}
+
+function readDraft(context: string): string {
+  try {
+    return localStorage.getItem(storageKey(context)) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function persistDraft(context: string, draft: string): void {
+  try {
+    if (draft) localStorage.setItem(storageKey(context), draft);
+    else localStorage.removeItem(storageKey(context));
+  } catch {
+    // Storage can be unavailable (private mode, policy, or quota). The in-memory
+    // draft remains authoritative for this window.
+  }
+}
+
+interface ComposerState {
+  context: string;
+  draft: string;
+  setContext: (context: string) => void;
+  setDraft: (draft: string) => void;
+  clearDraft: () => void;
+}
+
+/**
+ * The prompt draft, lifted out of the composer so the empty-state suggestions
+ * can fill it. Suggestions populate the box rather than sending, so the prompt
+ * can be edited before it runs.
+ *
+ * The draft survives reloads and disconnects — losing typed input because a
+ * socket dropped is not acceptable.
+ */
+export const useComposer = create<ComposerState>((set, get) => ({
+  context: DEFAULT_CONTEXT,
+  draft: readDraft(DEFAULT_CONTEXT),
+  setContext: (context) => {
+    if (!context || context === get().context) return;
+    set({ context, draft: readDraft(context) });
+  },
+  setDraft: (draft) => {
+    set({ draft });
+    persistDraft(get().context, draft);
+  },
+  clearDraft: () => {
+    set({ draft: "" });
+    persistDraft(get().context, "");
+  },
+}));

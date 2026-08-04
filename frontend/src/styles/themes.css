@@ -1,0 +1,25 @@
+:root {
+  color-scheme: light;
+}
+
+.dark {
+  color-scheme: dark;
+}
+
+html[data-accent="blue"] {
+  --orion-accent-400: #60a5fa;
+  --orion-accent-500: #3b82f6;
+  --orion-accent-600: #2563eb;
+}
+
+html[data-accent="violet"] {
+  --orion-accent-400: #a78bfa;
+  --orion-accent-500: #8b5cf6;
+  --orion-accent-600: #7c3aed;
+}
+
+html[data-accent="teal"] {
+  --orion-accent-400: #2dd4bf;
+  --orion-accent-500: #14b8a6;
+  --orion-accent-600: #0d9488;
+}

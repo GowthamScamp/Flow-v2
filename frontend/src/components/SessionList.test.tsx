@@ -1,0 +1,142 @@
+/**
+ * The conversation history in the workbench sidebar, and the two operations that
+ * can destroy or rewrite a user's data.
+ *
+ * The delete path had a hole: it removed the row from the server and cleared the
+ * session store, but nothing left the route. Deleting the conversation you were
+ * reading left the URL pointing at a session the backend no longer had — the
+ * transcript stayed on screen, and a reload came back to a dead conversation.
+ * `onSessionDeleted` is what the workbench uses to leave.
+ */
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { backend } from "../api/client";
+import { ConfirmProvider } from "./ConfirmDialog";
+import { SessionList } from "./SessionList";
+
+const resumeSession = vi.fn();
+let openSessionId: string | null = "s1";
+
+vi.mock("../store/session", () => ({
+  useSession: (
+    selector: (state: {
+      sessionId: string | null;
+      busy: boolean;
+      resumeSession: (id: string | null) => void;
+    }) => unknown
+  ) =>
+    selector({
+      sessionId: openSessionId,
+      busy: false,
+      resumeSession: (id: string | null) => resumeSession(id),
+    }),
+}));
+
+const rows = [
+  {
+    id: "s1",
+    mode: "coding",
+    title: "Open conversation",
+    message_count: 9,
+    updated_at: Math.floor(Date.now() / 1000),
+    requires_rebind: false,
+  },
+  {
+    id: "s2",
+    mode: "coding",
+    title: "Some other conversation",
+    message_count: 2,
+    updated_at: Math.floor(Date.now() / 1000),
+    requires_rebind: false,
+  },
+];
+
+vi.mock("../api/client", () => ({
+  backend: {
+    sessions: vi.fn(async () => rows),
+    runs: vi.fn(async () => []),
+    updateSession: vi.fn(async () => ({})),
+    deleteSession: vi.fn(async () => ({})),
+  },
+}));
+
+const onSessionDeleted = vi.fn();
+
+function renderList() {
+  return render(
+    <ConfirmProvider>
+      <SessionList expanded mode="coding" onSessionDeleted={onSessionDeleted} />
+    </ConfirmProvider>
+  );
+}
+
+beforeEach(() => {
+  openSessionId = "s1";
+  onSessionDeleted.mockClear();
+  resumeSession.mockClear();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("SessionList", () => {
+  it("lists the conversations it loaded", async () => {
+    renderList();
+
+    expect(await screen.findByText("Open conversation")).toBeInTheDocument();
+    expect(screen.getByText("Some other conversation")).toBeInTheDocument();
+  });
+
+  it("renames a conversation and reloads", async () => {
+    renderList();
+    await screen.findByText("Open conversation");
+
+    fireEvent.click(screen.getByRole("button", { name: "Rename Open conversation" }));
+    fireEvent.change(screen.getByLabelText("Conversation title"), {
+      target: { value: "Renamed" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save title" }));
+
+    await waitFor(() =>
+      expect(backend.updateSession).toHaveBeenCalledWith("s1", { title: "Renamed" })
+    );
+  });
+
+  it("asks before deleting", async () => {
+    renderList();
+    await screen.findByText("Open conversation");
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete Open conversation" }));
+    expect(await screen.findByText("Delete “Open conversation”?")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() => expect(backend.deleteSession).not.toHaveBeenCalled());
+    expect(onSessionDeleted).not.toHaveBeenCalled();
+  });
+
+  it("reports the deleted conversation so the caller can leave a dead route", async () => {
+    renderList();
+    await screen.findByText("Open conversation");
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete Open conversation" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+
+    await waitFor(() => expect(backend.deleteSession).toHaveBeenCalledWith("s1"));
+    // The open one: the store is cleared *and* the caller is told which id went.
+    expect(resumeSession).toHaveBeenCalledWith(null);
+    await waitFor(() => expect(onSessionDeleted).toHaveBeenCalledWith("s1"));
+  });
+
+  it("does not clear the open conversation when a different one is deleted", async () => {
+    renderList();
+    await screen.findByText("Some other conversation");
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete Some other conversation" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+
+    await waitFor(() => expect(backend.deleteSession).toHaveBeenCalledWith("s2"));
+    expect(resumeSession).not.toHaveBeenCalled();
+    await waitFor(() => expect(onSessionDeleted).toHaveBeenCalledWith("s2"));
+  });
+});

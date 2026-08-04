@@ -1,0 +1,160 @@
+"""Shared subprocess hardening for local and Docker execution."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import re
+import signal
+import subprocess
+import sys
+from typing import AsyncIterator
+from urllib.parse import urlsplit
+
+from .base import OutputChunk
+
+
+_SECRET_NAME = re.compile(
+    r"(?:^|_)(?:api_?key|access_?key|token|secret|password|passwd|credentials?|auth|private_?key)(?:_|$)"
+    r"|^(?:database_url|redis_url|mongodb_uri|connection_string|dsn)$",
+    re.IGNORECASE,
+)
+
+
+def _credentialed_proxy(name: str, value: str) -> bool:
+    """Return whether a proxy variable embeds credentials in URL userinfo.
+
+    Proxy settings are useful for approved network operations, so benign proxy
+    URLs stay available. Credentials embedded before ``@`` are different: any
+    agent-launched command could print or exfiltrate them. Scheme-less proxy
+    values are normalized only for parsing; the original value is never logged
+    or rewritten.
+    """
+
+    normalized_name = name.strip().upper()
+    if normalized_name == "NO_PROXY" or not (
+        normalized_name == "PROXY" or normalized_name.endswith("_PROXY")
+    ):
+        return False
+    candidate = value.strip()
+    if not candidate:
+        return False
+    parse_target = candidate if "://" in candidate else f"//{candidate}"
+    try:
+        parsed = urlsplit(parse_target)
+    except ValueError:
+        # An invalid proxy URL is not useful to a subprocess. If its authority
+        # visibly carries userinfo, fail closed without exposing the value.
+        authority = parse_target.removeprefix("//").split("/", 1)[0]
+        return "@" in authority
+    return (
+        parsed.username is not None
+        or parsed.password is not None
+        or "@" in parsed.netloc
+    )
+
+
+def scrubbed_environment(source: dict[str, str] | None = None) -> dict[str, str]:
+    """Return a subprocess environment without credentials.
+
+    Shell tools need PATH, locale, temp and runtime variables, so an allowlist is
+    too brittle. Secret-shaped names are removed recursively at the process
+    boundary instead. Provider adapters retain their credentials in this process.
+    """
+    env = dict(os.environ if source is None else source)
+    return {
+        key: value
+        for key, value in env.items()
+        if not _SECRET_NAME.search(key) and not _credentialed_proxy(key, value)
+    }
+
+
+def subprocess_group_options() -> dict[str, object]:
+    if sys.platform == "win32":
+        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+    return {"start_new_session": True}
+
+
+async def terminate_process_tree(proc: asyncio.subprocess.Process) -> None:
+    """Best-effort termination of a process and all descendants."""
+    if proc.returncode is not None:
+        return
+    if sys.platform == "win32":
+        try:
+            killer = await asyncio.create_subprocess_exec(
+                "taskkill.exe",
+                "/PID",
+                str(proc.pid),
+                "/T",
+                "/F",
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+                env=scrubbed_environment(),
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+            await asyncio.wait_for(killer.wait(), timeout=5)
+        except Exception:
+            proc.kill()
+    else:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            proc.kill()
+    try:
+        await asyncio.wait_for(proc.wait(), timeout=5)
+    except (asyncio.TimeoutError, ProcessLookupError):
+        pass
+
+
+async def stream_process(
+    proc: asyncio.subprocess.Process,
+    timeout_s: int | float,
+) -> AsyncIterator[OutputChunk]:
+    """Interleave output using a true wall-clock deadline.
+
+    The former implementation applied ``timeout_s`` to every individual read,
+    so a process printing one line per second could run forever. This deadline is
+    computed once and therefore includes the full lifetime regardless of output.
+    """
+    # Back-pressure noisy children instead of allowing decoded output to grow
+    # without bound while a WebSocket/database consumer is slow.
+    queue: asyncio.Queue[OutputChunk | object] = asyncio.Queue(maxsize=32)
+    done = object()
+
+    async def drain(reader: asyncio.StreamReader, label: str) -> None:
+        try:
+            while True:
+                chunk = await reader.read(8192)
+                if not chunk:
+                    return
+                await queue.put(OutputChunk(stream=label, text=chunk.decode(errors="replace")))
+        finally:
+            await queue.put(done)
+
+    assert proc.stdout is not None and proc.stderr is not None
+    tasks = [
+        asyncio.create_task(drain(proc.stdout, "stdout")),
+        asyncio.create_task(drain(proc.stderr, "stderr")),
+    ]
+    finished = 0
+    deadline = asyncio.get_running_loop().time() + max(0.001, float(timeout_s))
+    try:
+        while finished < 2:
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0:
+                yield OutputChunk(stream="_timeout", text="")
+                return
+            try:
+                item = await asyncio.wait_for(queue.get(), timeout=remaining)
+            except asyncio.TimeoutError:
+                yield OutputChunk(stream="_timeout", text="")
+                return
+            if item is done:
+                finished += 1
+            else:
+                assert isinstance(item, OutputChunk)
+                yield item
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)

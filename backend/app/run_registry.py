@@ -1,0 +1,169 @@
+"""Process-local coordination for session runs and workspace mutations.
+
+CODE_CHAT is a single-user local server, so an event-loop-owned registry is
+enough to prevent a REST revert racing an agent run in the same workspace.
+External editors remain protected by the file helpers' optimistic hash checks.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+
+@dataclass
+class ActiveRun:
+    task: asyncio.Task[None]
+    workspace_key: str | None
+    cancel: Callable[[], None] | None = None
+    approval: Callable[[str, bool, str | None], None] | None = None
+
+
+_SESSION_RUNS: dict[str, ActiveRun] = {}
+_MUTATING_WORKSPACES: set[str] = set()
+
+
+def canonical_workspace_key(root: str | os.PathLike[str]) -> str:
+    return os.path.normcase(os.path.realpath(Path(root)))
+
+
+def active_session_task(session_id: str | None) -> asyncio.Task[None] | None:
+    if not session_id:
+        return None
+    entry = _SESSION_RUNS.get(session_id)
+    if entry is None:
+        return None
+    task = entry.task
+    if task.done():
+        _SESSION_RUNS.pop(session_id, None)
+        return None
+    return task
+
+
+def session_run_active(session_id: str | None) -> bool:
+    return active_session_task(session_id) is not None
+
+
+def workspace_run_active(root: str | os.PathLike[str]) -> bool:
+    key = canonical_workspace_key(root)
+    stale: list[str] = []
+    active = False
+    for session_id, entry in _SESSION_RUNS.items():
+        task = entry.task
+        workspace_key = entry.workspace_key
+        if task.done():
+            stale.append(session_id)
+        elif workspace_key == key:
+            active = True
+    for session_id in stale:
+        _SESSION_RUNS.pop(session_id, None)
+    return active
+
+
+def workspace_mutation_active(root: str | os.PathLike[str]) -> bool:
+    return canonical_workspace_key(root) in _MUTATING_WORKSPACES
+
+
+def register_session_run(
+    session_id: str,
+    task: asyncio.Task[None],
+    *,
+    workspace_root: str | os.PathLike[str] | None = None,
+    cancel: Callable[[], None] | None = None,
+    approval: Callable[[str, bool, str | None], None] | None = None,
+) -> None:
+    if session_run_active(session_id):
+        raise RuntimeError("session already has an active run")
+    workspace_key = (
+        canonical_workspace_key(workspace_root) if workspace_root is not None else None
+    )
+    if workspace_key is not None and workspace_key in _MUTATING_WORKSPACES:
+        raise RuntimeError("workspace has an active file mutation")
+    _SESSION_RUNS[session_id] = ActiveRun(task, workspace_key, cancel, approval)
+
+    def release(done: asyncio.Task[None], sid: str = session_id) -> None:
+        entry = _SESSION_RUNS.get(sid)
+        if entry is not None and entry.task is done:
+            _SESSION_RUNS.pop(sid, None)
+
+    task.add_done_callback(release)
+
+
+def cancel_session_run(session_id: str) -> bool:
+    entry = _SESSION_RUNS.get(session_id)
+    if entry is None or entry.task.done():
+        _SESSION_RUNS.pop(session_id, None)
+        return False
+    if entry.cancel is not None:
+        entry.cancel()
+    else:
+        entry.task.cancel()
+    return True
+
+
+def resolve_session_approval(
+    session_id: str,
+    approval_id: str,
+    approved: bool,
+    edited: str | None = None,
+) -> bool:
+    """Deliver an approval to the active run, including after renderer reconnect."""
+
+    entry = _SESSION_RUNS.get(session_id)
+    if entry is None or entry.task.done() or entry.approval is None:
+        if entry is not None and entry.task.done():
+            _SESSION_RUNS.pop(session_id, None)
+        return False
+    entry.approval(approval_id, approved, edited)
+    return True
+
+
+async def shutdown_session_runs(timeout: float = 15.0) -> None:
+    """Cooperatively stop and then reap every active agent task."""
+
+    entries = [entry for entry in _SESSION_RUNS.values() if not entry.task.done()]
+    for entry in entries:
+        if entry.cancel is not None:
+            entry.cancel()
+        else:
+            entry.task.cancel()
+    tasks = [entry.task for entry in entries]
+    if tasks:
+        _done, pending = await asyncio.wait(tasks, timeout=max(0.1, timeout))
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+    _SESSION_RUNS.clear()
+
+
+def begin_workspace_mutation(root: str | os.PathLike[str]) -> str | None:
+    """Reserve a workspace, or return ``None`` if an agent/mutation owns it."""
+
+    key = canonical_workspace_key(root)
+    if key in _MUTATING_WORKSPACES or workspace_run_active(root):
+        return None
+    _MUTATING_WORKSPACES.add(key)
+    return key
+
+
+def end_workspace_mutation(key: str) -> None:
+    _MUTATING_WORKSPACES.discard(key)
+
+
+__all__ = [
+    "active_session_task",
+    "begin_workspace_mutation",
+    "cancel_session_run",
+    "canonical_workspace_key",
+    "end_workspace_mutation",
+    "register_session_run",
+    "resolve_session_approval",
+    "session_run_active",
+    "shutdown_session_runs",
+    "workspace_mutation_active",
+    "workspace_run_active",
+]

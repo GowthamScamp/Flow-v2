@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#111214" />
+    <meta name="description" content="Orion — local-first AI coding and research workspace" />
+    <title>Orion</title>
+    <script>
+      // Apply the saved theme before first paint. Without this the page renders
+      // in the default theme for one frame and then flips — a visible flash.
+      (function () {
+        try {
+          var saved =
+            localStorage.getItem("orion:theme") ||
+            localStorage.getItem("code-chat:theme") ||
+            "system";
+          var dark =
+            saved === "dark" ||
+            (saved === "system" &&
+              window.matchMedia("(prefers-color-scheme: dark)").matches);
+          document.documentElement.classList.toggle("dark", dark);
+        } catch (e) {
+          /* private mode / storage disabled: fall back to the light default */
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

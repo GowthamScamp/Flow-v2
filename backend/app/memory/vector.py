@@ -1,0 +1,418 @@
+"""Qdrant-only semantic memory.
+
+SQLite remains the transactional conversation store. When semantic memory is
+enabled, vectors are written only to Qdrant and embeddings are produced locally
+with FastEmbed. Missing dependencies or an unavailable endpoint are represented
+as an explicit degraded store rather than a silent fallback database.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import threading
+import uuid
+from dataclasses import dataclass
+from typing import Any, Protocol
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .db import SessionStore
+
+
+_STORE_CACHE_LOCK = threading.Lock()
+_STORE_CACHE_KEY: tuple[Any, ...] | None = None
+_STORE_CACHE: VectorStore | None = None
+
+
+@dataclass
+class Recollection:
+    text: str
+    metadata: dict[str, Any]
+    distance: float
+
+
+class VectorStoreUnavailable(RuntimeError):
+    pass
+
+
+class VectorStore(Protocol):
+    async def remember(self, text: str, metadata: dict[str, Any]) -> None: ...
+    async def recall(
+        self, query: str, limit: int = 3, *, session_id: str | None = None
+    ) -> list[Recollection]: ...
+    async def delete_session(self, session_id: str) -> None: ...
+    async def health(self) -> dict[str, Any]: ...
+    @property
+    def name(self) -> str: ...
+
+
+class DisabledVectorStore:
+    """Explicit opt-out; this is not a fallback vector database."""
+
+    @property
+    def name(self) -> str:
+        return "disabled"
+
+    async def remember(self, text: str, metadata: dict[str, Any]) -> None:
+        return None
+
+    async def recall(
+        self, query: str, limit: int = 3, *, session_id: str | None = None
+    ) -> list[Recollection]:
+        return []
+
+    async def delete_session(self, session_id: str) -> None:
+        return None
+
+    async def health(self) -> dict[str, Any]:
+        return {"enabled": False, "adapter": "disabled", "healthy": True}
+
+
+class UnavailableQdrantVectorStore:
+    def __init__(self, error: str) -> None:
+        self.error = error[:2_000]
+
+    @property
+    def name(self) -> str:
+        return "qdrant-degraded"
+
+    async def remember(self, text: str, metadata: dict[str, Any]) -> None:
+        raise VectorStoreUnavailable(self.error)
+
+    async def recall(
+        self, query: str, limit: int = 3, *, session_id: str | None = None
+    ) -> list[Recollection]:
+        raise VectorStoreUnavailable(self.error)
+
+    async def delete_session(self, session_id: str) -> None:
+        raise VectorStoreUnavailable(self.error)
+
+    async def health(self) -> dict[str, Any]:
+        return {
+            "enabled": True,
+            "adapter": "qdrant",
+            "healthy": False,
+            "error": self.error,
+        }
+
+
+class QdrantVectorStore:
+    """Qdrant client/server storage with local FastEmbed inference."""
+
+    def __init__(
+        self,
+        *,
+        url: str,
+        api_key: str | None,
+        collection_prefix: str,
+        embedding_model: str,
+        timeout_seconds: float,
+    ) -> None:
+        from qdrant_client import QdrantClient
+
+        self._url = url
+        self._model_name = embedding_model
+        self._collection = (
+            f"{collection_prefix}_{hashlib.sha256(embedding_model.encode()).hexdigest()[:10]}"
+        )
+        self._client = QdrantClient(
+            url=url,
+            api_key=api_key,
+            timeout=timeout_seconds,
+            prefer_grpc=False,
+        )
+        # Loading FastEmbed can download/initialize a model. Keep it lazy so a
+        # deletion-only cleanup never performs embedding work.
+        self._embedder = None
+        self._dimension: int | None = None
+        self._ready = False
+        self._collection_lock = threading.Lock()
+
+    @property
+    def name(self) -> str:
+        return "qdrant"
+
+    def _embed(self, text: str) -> list[float]:
+        if self._embedder is None:
+            from fastembed import TextEmbedding
+
+            self._embedder = TextEmbedding(model_name=self._model_name)
+        try:
+            vector = next(iter(self._embedder.embed([text])))
+        except StopIteration as exc:
+            raise VectorStoreUnavailable("FastEmbed returned no vector.") from exc
+        result = [float(value) for value in vector]
+        if not result:
+            raise VectorStoreUnavailable("FastEmbed returned an empty vector.")
+        return result
+
+    def _ensure_collection(self, dimension: int) -> None:
+        from qdrant_client.models import Distance, VectorParams
+
+        with self._collection_lock:
+            if self._ready and self._dimension == dimension:
+                return
+            if not self._client.collection_exists(self._collection):
+                try:
+                    self._client.create_collection(
+                        collection_name=self._collection,
+                        vectors_config=VectorParams(size=dimension, distance=Distance.COSINE),
+                    )
+                except Exception:
+                    # Another first writer (thread/process) may have created it
+                    # after our existence check. Only suppress that exact race.
+                    if not self._client.collection_exists(self._collection):
+                        raise
+            info = self._client.get_collection(self._collection)
+            configured = _collection_dimension(info)
+            if configured is not None and configured != dimension:
+                raise VectorStoreUnavailable(
+                    f"Qdrant collection dimension {configured} does not match embedding dimension {dimension}."
+                )
+            self._dimension = dimension
+            self._ready = True
+
+    def _remember_sync(self, text: str, metadata: dict[str, Any]) -> None:
+        from qdrant_client.models import PointStruct
+
+        vector = self._embed(text)
+        self._ensure_collection(len(vector))
+        session_id = str(metadata.get("session_id") or "")
+        digest = str(
+            metadata.get("memory_id")
+            or hashlib.sha256(f"{session_id}\0{text}".encode("utf-8")).hexdigest()
+        )
+        point_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"orion-memory:{digest}"))
+        scalar_metadata = {
+            key: value
+            for key, value in metadata.items()
+            if isinstance(value, (str, int, float, bool))
+        }
+        payload = {
+            **scalar_metadata,
+            "text": text,
+            "content_hash": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        }
+        self._client.upsert(
+            collection_name=self._collection,
+            points=[PointStruct(id=point_id, vector=vector, payload=payload)],
+            wait=True,
+        )
+
+    def _recall_sync(
+        self, query: str, limit: int, session_id: str | None
+    ) -> list[Recollection]:
+        from qdrant_client.models import FieldCondition, Filter, MatchValue
+
+        vector = self._embed(query)
+        self._ensure_collection(len(vector))
+        query_filter = (
+            Filter(
+                must=[
+                    FieldCondition(
+                        key="session_id",
+                        match=MatchValue(value=session_id),
+                    )
+                ]
+            )
+            if session_id
+            else None
+        )
+        # query_points is the current Qdrant client API; the compatibility
+        # branch supports older supported qdrant-client versions.
+        if hasattr(self._client, "query_points"):
+            response = self._client.query_points(
+                collection_name=self._collection,
+                query=vector,
+                limit=limit,
+                with_payload=True,
+                query_filter=query_filter,
+            )
+            hits = response.points
+        else:
+            hits = self._client.search(
+                collection_name=self._collection,
+                query_vector=vector,
+                limit=limit,
+                with_payload=True,
+                query_filter=query_filter,
+            )
+        result: list[Recollection] = []
+        for hit in hits:
+            payload = dict(hit.payload or {})
+            text = str(payload.pop("text", ""))
+            result.append(
+                Recollection(
+                    text=text,
+                    metadata=payload,
+                    distance=max(0.0, 1.0 - float(hit.score)),
+                )
+            )
+        return result
+
+    def _delete_session_sync(self, session_id: str) -> None:
+        from qdrant_client.models import FieldCondition, Filter, MatchValue, FilterSelector
+
+        prefix = self._collection.rsplit("_", 1)[0] + "_"
+        collections = self._client.get_collections().collections
+        for collection in collections:
+            name = str(getattr(collection, "name", ""))
+            if not name.startswith(prefix):
+                continue
+            self._client.delete(
+                collection_name=name,
+                points_selector=FilterSelector(
+                    filter=Filter(
+                        must=[
+                            FieldCondition(
+                                key="session_id",
+                                match=MatchValue(value=session_id),
+                            )
+                        ]
+                    )
+                ),
+                wait=True,
+            )
+
+    async def remember(self, text: str, metadata: dict[str, Any]) -> None:
+        if text.strip():
+            await asyncio.to_thread(self._remember_sync, text, metadata)
+
+    async def recall(
+        self, query: str, limit: int = 3, *, session_id: str | None = None
+    ) -> list[Recollection]:
+        if not query.strip():
+            return []
+        return await asyncio.to_thread(self._recall_sync, query, limit, session_id)
+
+    async def delete_session(self, session_id: str) -> None:
+        await asyncio.to_thread(self._delete_session_sync, session_id)
+
+    async def health(self) -> dict[str, Any]:
+        try:
+            collections = await asyncio.to_thread(self._client.get_collections)
+            return {
+                "enabled": True,
+                "adapter": "qdrant",
+                "healthy": True,
+                "url": self._url,
+                "collection": self._collection,
+                "embedding_model": self._model_name,
+                "collections": len(collections.collections),
+            }
+        except Exception as exc:
+            return {
+                "enabled": True,
+                "adapter": "qdrant",
+                "healthy": False,
+                "url": self._url,
+                "error": str(exc)[:2_000],
+            }
+
+
+def build_vector_store(*, enabled: bool | None = None) -> VectorStore:
+    from ..services import get_settings_service
+
+    global _STORE_CACHE_KEY, _STORE_CACHE
+    try:
+        service = get_settings_service()
+        settings = service.get_settings().memory
+        use_memory = settings.enabled if enabled is None else enabled
+        if not use_memory:
+            return DisabledVectorStore()
+        api_key = service.resolve_memory_secret()
+        cache_key = (
+            settings.url,
+            settings.collection_prefix,
+            settings.embedding_model,
+            settings.timeout_seconds,
+            hashlib.sha256((api_key or "").encode("utf-8")).hexdigest(),
+        )
+        with _STORE_CACHE_LOCK:
+            if _STORE_CACHE_KEY == cache_key and _STORE_CACHE is not None:
+                return _STORE_CACHE
+            store = QdrantVectorStore(
+                url=settings.url,
+                api_key=api_key,
+                collection_prefix=settings.collection_prefix,
+                embedding_model=settings.embedding_model,
+                timeout_seconds=settings.timeout_seconds,
+            )
+            _STORE_CACHE_KEY = cache_key
+            _STORE_CACHE = store
+            return store
+    except Exception as exc:
+        if enabled is False:
+            return DisabledVectorStore()
+        return UnavailableQdrantVectorStore(
+            f"Qdrant vector memory is unavailable: {str(exc)[:1_500]}"
+        )
+
+
+def active_vector_name(*, enabled: bool | None = None) -> str:
+    if enabled is not None:
+        return "qdrant" if enabled else "disabled"
+    try:
+        from ..services import get_settings_service
+
+        return "qdrant" if get_settings_service().get_settings().memory.enabled else "disabled"
+    except Exception:
+        return "qdrant-degraded"
+
+
+def reset_vector_store_cache() -> None:
+    global _STORE_CACHE_KEY, _STORE_CACHE
+    with _STORE_CACHE_LOCK:
+        _STORE_CACHE_KEY = None
+        _STORE_CACHE = None
+
+
+async def flush_vector_deletions(
+    sessions: "SessionStore",
+    *,
+    limit: int = 100,
+) -> dict[str, Any]:
+    """Retry durable Qdrant cleanup tombstones without blocking session deletion."""
+
+    pending = await sessions.vector_deletions(limit)
+    if not pending:
+        return {"completed": 0, "pending": 0, "error": None}
+    vectors = await asyncio.to_thread(build_vector_store, enabled=True)
+    completed = 0
+    last_error: str | None = None
+    for session_id in pending:
+        try:
+            await vectors.delete_session(session_id)
+        except Exception as exc:
+            last_error = str(exc)[:2_000] or type(exc).__name__
+            await sessions.fail_vector_deletion(session_id, last_error)
+            continue
+        await sessions.complete_vector_deletion(session_id)
+        completed += 1
+    remaining = len(await sessions.vector_deletions(limit=1_000))
+    return {"completed": completed, "pending": remaining, "error": last_error}
+
+
+def _collection_dimension(info: Any) -> int | None:
+    try:
+        vectors = info.config.params.vectors
+        if hasattr(vectors, "size"):
+            return int(vectors.size)
+    except (AttributeError, TypeError, ValueError):
+        return None
+    return None
+
+
+__all__ = [
+    "DisabledVectorStore",
+    "QdrantVectorStore",
+    "Recollection",
+    "UnavailableQdrantVectorStore",
+    "VectorStore",
+    "VectorStoreUnavailable",
+    "active_vector_name",
+    "build_vector_store",
+    "flush_vector_deletions",
+    "reset_vector_store_cache",
+]

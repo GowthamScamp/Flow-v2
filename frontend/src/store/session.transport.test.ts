@@ -1,0 +1,190 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const api = vi.hoisted(() => ({
+  authToken: vi.fn(async () => null as string | null),
+  sessions: vi.fn(async () => [{
+    id: "session-1",
+    mode: "coding",
+    requires_rebind: false,
+  }]),
+  createSession: vi.fn(async () => ({ id: "new-session" })),
+  artifacts: vi.fn(async () => []),
+}));
+
+vi.mock("../api/client", () => ({
+  authToken: api.authToken,
+  backend: {
+    sessions: api.sessions,
+    createSession: api.createSession,
+    artifacts: api.artifacts,
+  },
+}));
+
+import { useSession } from "./session";
+
+class FakeWebSocket {
+  static readonly CONNECTING = 0;
+  static readonly OPEN = 1;
+  static readonly CLOSING = 2;
+  static readonly CLOSED = 3;
+  static instances: FakeWebSocket[] = [];
+
+  readyState = FakeWebSocket.CONNECTING;
+  sent: string[] = [];
+  onopen: ((event: Event) => unknown) | null = null;
+  onmessage: ((event: MessageEvent) => unknown) | null = null;
+  onclose: ((event: CloseEvent) => unknown) | null = null;
+  onerror: ((event: Event) => unknown) | null = null;
+
+  constructor(_url: string | URL, _protocols: string | string[] = []) {
+    FakeWebSocket.instances.push(this);
+  }
+
+  open(): void {
+    this.readyState = FakeWebSocket.OPEN;
+    this.onopen?.(new Event("open"));
+  }
+
+  message(value: unknown): void {
+    this.onmessage?.(new MessageEvent("message", { data: JSON.stringify(value) }));
+  }
+
+  send(value: string): void {
+    this.sent.push(value);
+  }
+
+  close(): void {
+    if (this.readyState === FakeWebSocket.CLOSED) return;
+    this.readyState = FakeWebSocket.CLOSED;
+    this.onclose?.(new CloseEvent("close"));
+  }
+}
+
+function envelope(
+  type: string,
+  payload: Record<string, unknown>,
+  sequence: number,
+  runId: string | null = "run-1"
+) {
+  return {
+    version: "2.0",
+    type,
+    session_id: "session-1",
+    run_id: runId,
+    turn_id: runId ? "turn-1" : null,
+    sequence,
+    timestamp: 1_700_000_000,
+    payload,
+  };
+}
+
+function ready(sequence = 1) {
+  return envelope("ready", {
+    mode: "coding",
+    demo: false,
+    history: [],
+    adapters: { llm: "test", search: "none", sandbox: "local", memory: "none" },
+  }, sequence, null);
+}
+
+async function waitForSockets(count: number): Promise<void> {
+  await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(count));
+}
+
+describe("session transport coordination", () => {
+  beforeEach(() => {
+    vi.stubGlobal("WebSocket", FakeWebSocket);
+    FakeWebSocket.instances = [];
+    api.sessions.mockResolvedValue([{
+      id: "session-1",
+      mode: "coding",
+      requires_rebind: false,
+    }]);
+    useSession.getState().setTransportEnabled(false);
+    useSession.setState({
+      mode: "coding",
+      sessionId: null,
+      connected: false,
+      busy: false,
+      stopping: false,
+      approval: null,
+      timeline: [],
+      reconnectAttempt: 0,
+    });
+  });
+
+  afterEach(() => {
+    useSession.getState().setTransportEnabled(false);
+    vi.unstubAllGlobals();
+  });
+
+  it("preserves an approval across a transient drop and clears it only after send", async () => {
+    useSession.getState().connect("coding", "session-1");
+    useSession.getState().setTransportEnabled(true);
+    await waitForSockets(1);
+    const first = FakeWebSocket.instances[0];
+    first.open();
+    first.message(ready());
+    first.message(envelope("run_snapshot", {
+      state: "planning",
+      snapshot: {},
+    }, 1));
+    first.message(envelope("approval_required", {
+      id: "approval-1",
+      kind: "write",
+      summary: "Write app.ts",
+      detail: "diff",
+      proposed_content: "content",
+    }, 2));
+
+    expect(useSession.getState().busy).toBe(true);
+    expect(useSession.getState().approval?.id).toBe("approval-1");
+    first.close();
+    expect(useSession.getState().connected).toBe(false);
+    expect(useSession.getState().busy).toBe(true);
+    expect(useSession.getState().approval?.id).toBe("approval-1");
+
+    useSession.getState().answerApproval(false);
+    expect(useSession.getState().approval?.id).toBe("approval-1");
+
+    useSession.getState().reconnectNow();
+    await waitForSockets(2);
+    const second = FakeWebSocket.instances[1];
+    second.open();
+    useSession.getState().answerApproval(false);
+
+    expect(useSession.getState().approval).toBeNull();
+    expect(JSON.parse(second.sent[second.sent.length - 1] ?? "{}")).toEqual({
+      type: "approval",
+      id: "approval-1",
+      approved: false,
+    });
+  });
+
+  it("retires the previous socket and state before switching routes", async () => {
+    useSession.getState().connect("coding", "session-1");
+    useSession.getState().setTransportEnabled(true);
+    await waitForSockets(1);
+    const first = FakeWebSocket.instances[0];
+    first.open();
+    first.message(ready());
+    useSession.setState({
+      busy: true,
+      timeline: [{ kind: "user", id: "old", text: "old session" }],
+    });
+
+    api.sessions.mockResolvedValue([{
+      id: "session-2",
+      mode: "research",
+      requires_rebind: false,
+    }]);
+    useSession.getState().connect("research", "session-2");
+
+    expect(first.readyState).toBe(FakeWebSocket.CLOSED);
+    expect(useSession.getState().mode).toBe("research");
+    expect(useSession.getState().sessionId).toBe("session-2");
+    expect(useSession.getState().busy).toBe(false);
+    expect(useSession.getState().timeline).toEqual([]);
+    await waitForSockets(2);
+  });
+});

@@ -1,0 +1,88 @@
+appId: com.gowtham.codechat
+productName: Orion
+copyright: Copyright © 2026
+
+directories:
+  output: release
+  buildResources: build
+
+# electron is a devDependency of this workspace, but npm may hoist it; without an
+# explicit version electron-builder can fail to detect which runtime to bundle.
+electronVersion: 43.2.0
+
+# The app ships no native modules — the Python side is a separate frozen binary —
+# so there is nothing to rebuild, and skipping it avoids a slow no-op step.
+npmRebuild: false
+
+files:
+  - electron/**/*
+  - package.json
+
+# The two halves of the app, copied in beside the Electron runtime:
+#   backend/  the PyInstaller bundle (its own Python + our code)
+#   frontend/ the built React app, which the backend serves
+extraResources:
+  - from: ../backend/dist-server/code-chat-server
+    to: backend
+  - from: ../frontend/dist
+    to: frontend
+
+win:
+  icon: icon.ico
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
+  # Unsigned local build; signing would need a real certificate.
+  signAndEditExecutable: true
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Orion
+
+portable:
+  artifactName: ${productName}-${version}-portable.${ext}
+
+# Ubuntu packages must be built on Ubuntu because the bundled Python backend is
+# a native PyInstaller executable. The DEB is the recommended Ubuntu artifact;
+# AppImage is supplied as a portable alternative. package-linux.mjs injects a
+# validated HTTPS project URL and Debian maintainer from the release environment.
+linux:
+  icon: icon.png
+  target:
+    - target: deb
+      arch: [x64]
+    - target: AppImage
+      arch: [x64]
+  category: Development
+  executableName: orion
+  artifactName: ${productName}-${version}-ubuntu-${arch}.${ext}
+  synopsis: Local-first coding and research agent
+  description: Local-first coding, research, and general AI workspace for OpenRouter, Ollama, and vLLM.
+
+deb:
+  packageCategory: devel
+  priority: optional
+  depends:
+    - libgtk-3-0
+    - libnotify4
+    - libnss3
+    - libxss1
+    - libxtst6
+    - xdg-utils
+    - libatspi2.0-0
+    - libuuid1
+    - libsecret-1-0
+    - gnome-keyring
+
+appImage:
+  artifactName: ${productName}-${version}-ubuntu-${arch}.${ext}
+
+# The frozen backend is already compressed; asar packs only the small JS shell.
+asar: true
+compression: normal

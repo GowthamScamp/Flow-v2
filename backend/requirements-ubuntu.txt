@@ -1,0 +1,5 @@
+# Ubuntu release additions layered on the reproducible backend/dev lock.
+-r requirements-dev.lock
+keyring==25.7.0
+secretstorage==3.5.0
+jeepney==0.9.0

@@ -1,0 +1,178 @@
+/**
+ * Compile-time conformance between the hand-written client types and the
+ * generated backend contract.
+ *
+ * `generated.ts` is produced from FastAPI's own OpenAPI schema by
+ * `npm run generate:api`, and the release gate already re-runs that and demands a
+ * byte-identical result — so backend *schema* drift is caught. But nothing linked
+ * the generated contract to `types.ts`, which is what `client.ts` actually uses.
+ * A backend field rename therefore regenerated cleanly, type-checked cleanly, and
+ * failed at runtime in the packaged app. These assertions close that gap: drift
+ * now fails `tsc -b --noEmit`, which runs in the same gate.
+ *
+ * Two properties are asserted per pair:
+ *
+ * 1. **No orphan fields.** Every property in the hand-written type exists in the
+ *    contract. This catches a rename, a removal, or a typo.
+ * 2. **Compatible overlapping types**, in the direction that can actually break:
+ *    a payload we *send* must be assignable to what the server accepts; a payload
+ *    we *receive* must be assignable to what we claim to handle. Asserting both
+ *    directions on every shape would flag differences that cannot cause a bug.
+ *
+ * `undefined` is stripped from both sides before comparing, so optionality never
+ * registers as drift. It otherwise would, constantly and meaninglessly: FastAPI
+ * emits a field with a server-side default as *required* in the schema
+ * (`clear_api_key: boolean`) while the client rightly declares it optional
+ * (`clear_api_key?: boolean`). Comparing those raw reports drift on every
+ * defaulted field, which would train everyone to ignore this file.
+ *
+ * This module intentionally exports only types; it contributes no runtime code.
+ */
+import type { components } from "./generated";
+import type {
+  AppSettings,
+  PermissionCapability,
+  ProviderProfileCreateInput,
+  ProviderProfileUpdateInput,
+  SearchProfile,
+  SearchProfileCreateInput,
+  SearchProfileTestResult,
+  SearchProfileUpdateInput,
+  VllmRuntimeConfig,
+} from "./types";
+
+type Schemas = components["schemas"];
+
+/** Fails to resolve unless `T` is exactly `true`, which is what makes this a test. */
+export type Assert<T extends true> = T;
+
+/** Optionality is not drift — only the underlying value type is compared. */
+type Defined<T> = Exclude<T, undefined>;
+
+/**
+ * Strip optionality recursively, so the rule above holds at every depth.
+ *
+ * Nested shapes need this as much as top-level ones, and for the same reason:
+ * `SearchProfilePublic.api_key_masked` is `str | None = None` on the backend, so
+ * OpenAPI marks it not-required — yet `from_profile` always sets it and Pydantic
+ * always serializes it, so it is never actually absent. Comparing the nested
+ * object structurally would report that as drift.
+ */
+type Loosen<T> = LoosenDefined<Defined<T>>;
+
+type LoosenDefined<T> = T extends (...args: never[]) => unknown
+  ? T
+  : T extends object
+    ? { [K in keyof T]-?: Loosen<T[K]> }
+    : T;
+
+/** Hand-written properties the backend contract does not declare. */
+export type OrphanFields<Contract, Hand> = Exclude<keyof Hand, keyof Contract>;
+
+/**
+ * Names of shared properties whose types are incompatible, `never` when clean.
+ *
+ * Naming the fields rather than yielding a bare `false` is what makes a failure
+ * actionable — the compiler error says which field drifted.
+ */
+export type SendableFields<Contract, Hand> = {
+  [K in keyof Hand & keyof Contract]-?: Loosen<Hand[K]> extends Loosen<Contract[K]>
+    ? never
+    : K;
+}[keyof Hand & keyof Contract];
+
+export type ReceivableFields<Contract, Hand> = {
+  [K in keyof Hand & keyof Contract]-?: Loosen<Contract[K]> extends Loosen<Hand[K]>
+    ? never
+    : K;
+}[keyof Hand & keyof Contract];
+
+type Verdict<Orphans, Mismatches> = [Orphans] extends [never]
+  ? [Mismatches] extends [never]
+    ? true
+    : { drift: "field type no longer matches the backend contract"; fields: Mismatches }
+  : { drift: "field is absent from the backend contract"; fields: Orphans };
+
+/** For payloads the client sends: what we build must be something the server accepts. */
+export type ConformsAsRequest<Contract, Hand, Ignore extends keyof Hand = never> = Verdict<
+  Exclude<OrphanFields<Contract, Hand>, Ignore>,
+  Exclude<SendableFields<Contract, Hand>, Ignore>
+>;
+
+/**
+ * For payloads the client reads: what the server returns must fit our declared type.
+ *
+ * `Ignore` names fields whose contract type is provably weaker than reality — see
+ * `_AppSettings` for the only current case and why. Exclusions are spelled out at
+ * the use site so they stay visible instead of being quietly absorbed.
+ */
+export type ConformsAsResponse<Contract, Hand, Ignore extends keyof Hand = never> = Verdict<
+  Exclude<OrphanFields<Contract, Hand>, Ignore>,
+  Exclude<ReceivableFields<Contract, Hand>, Ignore>
+>;
+
+// `Assert` is applied at each use site, not inside the helpers. Inside a generic
+// the conditional stays deferred and TypeScript rejects it against the `true`
+// constraint before it ever sees a concrete pair.
+
+// ---------------------------------------------------------------------------
+// Sent: what Settings posts when creating or editing a provider or search profile.
+// ---------------------------------------------------------------------------
+export type _VllmRuntimeConfig = Assert<
+  ConformsAsRequest<Schemas["VllmRuntimeConfig"], VllmRuntimeConfig>
+>;
+export type _ProviderProfileCreate = Assert<
+  ConformsAsRequest<Schemas["ProviderProfileCreate"], ProviderProfileCreateInput>
+>;
+export type _ProviderProfileUpdate = Assert<
+  ConformsAsRequest<Schemas["ProviderProfileUpdate"], ProviderProfileUpdateInput>
+>;
+export type _SearchProfileCreate = Assert<
+  ConformsAsRequest<Schemas["SearchProfileCreate"], SearchProfileCreateInput>
+>;
+export type _SearchProfileUpdate = Assert<
+  ConformsAsRequest<Schemas["SearchProfileUpdate"], SearchProfileUpdateInput>
+>;
+
+// ---------------------------------------------------------------------------
+// Received: read back on every settings load.
+// ---------------------------------------------------------------------------
+export type _SearchProfile = Assert<
+  ConformsAsResponse<Schemas["SearchProfilePublic"], SearchProfile>
+>;
+export type _SearchProfileTestResult = Assert<
+  ConformsAsResponse<Schemas["SearchProfileTestResult"], SearchProfileTestResult>
+>;
+
+/**
+ * Checked in the read direction, which is the one that matters here.
+ *
+ * Settings is loaded, edited, and echoed back, so this shape travels both ways.
+ * The contract pins `schema_version` to the literal `1`; the client widens it to
+ * `number`, which is the right call for a value it only ever round-trips. The
+ * cost of that choice, stated plainly: a backend schema-version bump will not
+ * break this build.
+ *
+ * `permissions` is excluded because the contract is weaker than the backend
+ * genuinely is, and cannot be strengthened. `PermissionSettings.defaults` is a
+ * `dict[PermissionCapability, PermissionDecision]` whose `fill_missing_capabilities`
+ * validator guarantees every capability is present — but JSON Schema has no way to
+ * say "keys are drawn from this enum", so it degrades to an open index signature.
+ * The client's exact `PermissionMap` is the accurate type; the contract simply
+ * cannot carry it. The decision *values* are still checked, immediately below.
+ */
+export type _AppSettings = Assert<
+  ConformsAsResponse<Schemas["AppSettings"], AppSettings, "permissions">
+>;
+
+/** Recovers the part of `permissions` the contract *can* express: the decisions. */
+export type _PermissionDecisions = Assert<
+  [
+    Exclude<
+      NonNullable<Schemas["PermissionSettings"]["defaults"]>[string],
+      AppSettings["permissions"]["defaults"][PermissionCapability]
+    >,
+  ] extends [never]
+    ? true
+    : false
+>;

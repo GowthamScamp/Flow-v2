@@ -1,0 +1,111 @@
+"""
+run_command — run a shell command in the sandbox, subject to the command policy
+and the approval gate. Denylisted commands are refused outright; destructive ones
+require confirmation; ordinary ones run per the approval mode. Output is streamed
+by the sandbox and returned combined.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from ..base import Tool, ToolContext, ToolResult
+from .gate import gate_command, gate_network
+from .execution import execute_command
+from .policy import (
+    Verdict,
+    command_capabilities,
+    command_requests_network,
+    evaluate_command,
+)
+
+DEFAULT_TIMEOUT_S = 60
+
+
+class RunCommandTool(Tool):
+    name = "run_command"
+    description = (
+        "Run a shell command in the sandboxed workspace and return its combined "
+        "stdout/stderr and exit code. Destructive commands require user approval; "
+        "some commands are blocked outright. Network is off unless explicitly allowed."
+    )
+    requires_approval = True
+    parameters = {
+        "type": "object",
+        "properties": {
+            "command": {"type": "string", "minLength": 1, "maxLength": 32_768, "description": "The shell command to run."},
+            "timeout_s": {"type": "integer", "minimum": 1, "maximum": 600, "description": f"Max seconds to run (default {DEFAULT_TIMEOUT_S})."},
+            "network": {"type": "boolean", "description": "Allow network egress (default false). Sandbox-enforced."},
+        },
+        "required": ["command"],
+    }
+
+    async def execute(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+        command = str(args["command"]).strip()
+        if not command:
+            return ToolResult.failure("command must not be empty.")
+        if ctx.sandbox is None:
+            return ToolResult.failure("no sandbox is configured for this run.")
+
+        policy = evaluate_command(command)
+        if policy.verdict == Verdict.DENY:
+            return ToolResult.failure(f"command refused by policy — {policy.reason}.")
+
+        gate = await gate_command(
+            ctx,
+            needs_approval=policy.verdict == Verdict.NEEDS_APPROVAL,
+            summary=command,
+            detail=policy.reason,
+            kind="destructive_command" if policy.verdict == Verdict.NEEDS_APPROVAL else "command",
+        )
+        if gate is not None:
+            return gate
+        for capability in command_capabilities(command):
+            capability_gate = await gate_command(
+                ctx,
+                needs_approval=False,
+                summary=command,
+                detail=f"This command requires the '{capability}' capability.",
+                kind=capability,
+                capability=capability,
+            )
+            if capability_gate is not None:
+                return capability_gate
+
+        timeout_s = _int(args.get("timeout_s"), DEFAULT_TIMEOUT_S)
+        # Docker enforces `--network none`; trusted-host execution cannot stop
+        # arbitrary Python, Node, PowerShell, aliases, or renamed programs from
+        # creating sockets. Treat every non-isolated command as network-capable.
+        network = (
+            not bool(getattr(ctx.sandbox, "network_isolated", False))
+            or bool(args.get("network", False))
+            or command_requests_network(command)
+        )
+        if network:
+            network_gate = await gate_network(ctx, command=command)
+            if network_gate is not None:
+                return network_gate
+        result = await execute_command(
+            ctx, command, timeout_s=timeout_s, network=network
+        )
+        return _format(command, result)
+
+
+def _format(command: str, result) -> ToolResult:
+    body = "\n".join(p for p in (result.stdout, result.stderr) if p).strip()
+    if result.timed_out:
+        return ToolResult.failure(f"command timed out\n{body}")
+    header = f"exit code {result.exit_code}"
+    text = f"{header}\n{body}" if body else f"{header}\n(no output)"
+    # A non-zero exit is reported as a (recoverable) failure so the model sees it
+    # clearly, but the output is still included.
+    return ToolResult.success(text) if result.ok else ToolResult.failure(text)
+
+
+def _int(value: Any, fallback: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return fallback
+    try:
+        return max(1, min(int(value), 600))
+    except (ValueError, OverflowError):
+        return fallback

@@ -1,0 +1,95 @@
+"""Create or atomically overwrite a workspace file after review."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from ...sandbox.jail import JailError, resolve_in_jail
+from ..base import Tool, ToolContext, ToolResult
+from .diff import (
+    WriteConflictError,
+    atomic_write_text,
+    read_snapshot,
+    record_file_checkpoint,
+    unified_diff,
+)
+from .gate import gate_write
+
+
+class WriteFileTool(Tool):
+    name = "write_file"
+    description = (
+        "Create or atomically overwrite a workspace file. Optionally provide the "
+        "current SHA-256 to reject a stale write. Use edit_file for partial edits."
+    )
+    requires_approval = True
+    parameters = {
+        "type": "object",
+        "properties": {
+            "file_path": {"type": "string", "description": "Workspace-relative path."},
+            "content": {"type": "string", "description": "Full file content."},
+            "expected_sha256": {
+                "type": "string",
+                "description": "Optional prior SHA-256; refuse if the file changed.",
+            },
+        },
+        "required": ["file_path", "content"],
+    }
+
+    async def execute(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+        rel = str(args["file_path"])
+        content = str(args["content"])
+        try:
+            path = resolve_in_jail(ctx.workspace_dir or ".", rel)
+            snapshot = read_snapshot(path)
+        except JailError as exc:
+            return ToolResult.failure(str(exc))
+        except (OSError, UnicodeError) as exc:
+            return ToolResult.failure(f"could not read existing file: {exc}")
+
+        expected = str(args.get("expected_sha256") or "").strip() or None
+        if expected is not None and expected != snapshot.sha256:
+            return ToolResult.failure(
+                f"write conflict for {rel}: expected SHA-256 {expected}, "
+                f"current is {snapshot.sha256 or 'missing'}. Re-read the file first."
+            )
+
+        diff = unified_diff(rel, snapshot.content, content)
+        gate = await gate_write(
+            ctx,
+            summary=f"write {rel}",
+            detail=diff or content[:400],
+            proposed_content=content,
+        )
+        if isinstance(gate, ToolResult):
+            return gate
+        if isinstance(gate, str):
+            content = gate
+
+        try:
+            new_hash = atomic_write_text(
+                path,
+                content,
+                expected_exists=snapshot.exists,
+                expected_sha256=snapshot.sha256,
+            )
+        except WriteConflictError as exc:
+            return ToolResult.failure(
+                f"write conflict for {rel}: {exc}. Re-read the file and prepare a new diff."
+            )
+        except OSError as exc:
+            return ToolResult.failure(f"could not write file: {exc}")
+
+        verb = "Overwrote" if snapshot.exists else "Created"
+        lines = content.count("\n") + (1 if content and not content.endswith("\n") else 0)
+        checkpoint_error = await record_file_checkpoint(
+            ctx,
+            path=rel,
+            before=snapshot,
+            after_content=content,
+            after_sha256=new_hash,
+        )
+        suffix = f" Warning: {checkpoint_error}." if checkpoint_error else ""
+        return ToolResult.success(
+            f"{verb} {rel} ({lines} lines, sha256 {new_hash}).{suffix}"
+        )

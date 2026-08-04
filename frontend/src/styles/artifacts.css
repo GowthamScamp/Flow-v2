@@ -1,0 +1,1578 @@
+/* Artifact surfaces rendered inside the artifact panel: the code workspace,
+   checkpoint diffs, and the research report/source views. */
+
+.artifact-empty {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  min-height: 100%;
+  padding: 30px;
+  text-align: center;
+}
+
+.artifact-empty .artifact-glyph {
+  color: var(--text-faint);
+  font-size: 30px;
+}
+
+.artifact-empty h2 {
+  margin: 10px 0 var(--orion-space-1);
+  font-size: var(--text-xl);
+}
+
+.artifact-empty p {
+  max-width: 27rem;
+  margin: 0 0 var(--orion-space-4);
+  color: var(--text-faint);
+  font-size: var(--text-base);
+  line-height: var(--leading-normal);
+}
+
+/* Code workspace: explorer + editor. */
+.code-workspace {
+  display: flex;
+  min-height: 0;
+  height: 100%;
+  background: var(--ground);
+}
+
+.file-explorer {
+  width: 15rem;
+  min-width: 11rem;
+  max-width: 25rem;
+  flex: 0 0 auto;
+  overflow: auto;
+  border-right: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.code-workspace [data-panel] > .file-explorer {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-right: 0;
+}
+
+.explorer-header {
+  height: var(--row-md);
+  display: flex;
+  align-items: center;
+  gap: var(--orion-space-2);
+  border-bottom: 1px solid var(--line);
+  padding: 0 var(--orion-space-2) 0 var(--orion-space-3);
+}
+
+.explorer-header strong {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+  letter-spacing: 0.04em;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.explorer-header button {
+  width: var(--row-2xs);
+  height: var(--row-2xs);
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--orion-radius-xs);
+  background: transparent;
+  color: var(--text-faint);
+}
+
+.explorer-header button:hover {
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+
+.explorer-tabs {
+  height: var(--row-sm);
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid var(--line);
+}
+
+.explorer-tabs button {
+  position: relative;
+  flex: 1;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-faint);
+}
+
+.explorer-tabs button:hover {
+  color: var(--text);
+}
+
+.explorer-tabs button.active {
+  border-bottom-color: var(--accent);
+  color: var(--accent);
+}
+
+.explorer-tabs button > span {
+  position: absolute;
+  top: 3px;
+  right: calc(50% - 15px);
+  min-width: 13px;
+  border-radius: 99px;
+  padding: 0 3px;
+  background: var(--accent);
+  color: white;
+  font-size: var(--text-xs);
+  line-height: 1.35;
+}
+
+.explorer-scroll {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+}
+
+.explorer-search {
+  display: flex;
+  gap: var(--orion-space-1);
+  border-bottom: 1px solid var(--line);
+  padding: var(--orion-space-2);
+}
+
+.explorer-search input {
+  min-width: 0;
+  flex: 1;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 5px 7px;
+  background: var(--ground);
+  color: var(--text);
+  font-size: var(--text-sm);
+}
+
+.explorer-search button {
+  width: var(--row-xs);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--surface-raised);
+}
+
+.file-tree {
+  padding: var(--orion-space-2) var(--orion-space-1) 10px;
+  font-size: var(--text-base);
+}
+
+.file-tree details > summary {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: var(--orion-radius-xs);
+  padding: 3px 5px;
+  color: var(--text-soft);
+  list-style: none;
+}
+
+.file-tree details > summary:hover,
+.file-tree button:hover {
+  background: var(--surface-subtle);
+}
+
+.file-tree details[open] > summary .tree-chevron {
+  transform: rotate(90deg);
+}
+
+.tree-chevron {
+  transition: transform 0.12s ease;
+}
+
+.tree-children {
+  margin-left: 11px;
+  border-left: 1px solid var(--line);
+  padding-left: 3px;
+}
+
+.file-tree button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  border-radius: var(--orion-radius-xs);
+  padding: 3px var(--orion-space-2);
+  background: transparent;
+  color: var(--text-soft);
+  text-align: left;
+}
+
+.file-tree button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-tree svg {
+  flex: 0 0 auto;
+  color: var(--text-faint);
+}
+
+/* A file row is a wrapper now: opening the file is one control, and rename and
+   delete sit beside it. */
+.tree-row {
+  display: flex;
+  align-items: center;
+  border-radius: var(--orion-radius-xs);
+}
+
+.tree-row:hover {
+  background: var(--surface-subtle);
+}
+
+.tree-row > button:first-child {
+  min-width: 0;
+  flex: 1;
+}
+
+/* Visible at rest, like the conversation rows: an icon that only appears on
+   hover is an icon nobody finds. */
+.tree-actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 1px;
+  padding-right: 3px;
+}
+
+.file-tree .tree-actions button {
+  width: 19px;
+  height: 19px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  padding: 0;
+  color: var(--text-faint);
+}
+
+.file-tree .tree-actions button:hover {
+  background: var(--surface-raised);
+  color: var(--text);
+}
+
+.file-tree .tree-actions button:last-child:hover {
+  color: var(--danger);
+}
+
+.tree-inline {
+  min-width: 0;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 2px;
+}
+
+.tree-inline input {
+  min-width: 0;
+  flex: 1;
+  border: 1px solid var(--accent);
+  border-radius: 5px;
+  padding: 1px var(--orion-space-1);
+  outline: 0;
+  background: var(--ground);
+  color: var(--text);
+  font-size: var(--text-base);
+}
+
+.file-tree .tree-inline button {
+  width: 19px;
+  height: 19px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  padding: 0;
+  color: var(--text-faint);
+}
+
+.search-results {
+  padding: 5px;
+}
+
+.search-results > header {
+  display: flex;
+  justify-content: space-between;
+  padding: 5px;
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+  text-transform: uppercase;
+}
+
+.search-results > header button {
+  border: 0;
+  background: transparent;
+}
+
+.search-results > button {
+  width: 100%;
+  border: 0;
+  border-radius: 5px;
+  padding: var(--orion-space-2);
+  background: transparent;
+  text-align: left;
+}
+
+.search-results > button:hover {
+  background: var(--surface-subtle);
+}
+
+.search-results strong,
+.search-results small {
+  display: block;
+  overflow: hidden;
+  font-family: var(--orion-font-code);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-results small {
+  margin-top: 3px;
+  color: var(--text-faint);
+}
+
+.explorer-section {
+  border-top: 1px solid var(--line);
+  padding: 5px;
+}
+
+.explorer-section > header {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: var(--orion-space-2);
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.explorer-section > button {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 26px 1fr;
+  gap: var(--orion-space-1);
+  border: 0;
+  border-radius: var(--orion-radius-xs);
+  padding: var(--orion-space-1) var(--orion-space-2);
+  background: transparent;
+  text-align: left;
+  font-size: var(--text-xs);
+}
+
+.explorer-section > button:hover {
+  background: var(--surface-subtle);
+}
+
+.explorer-section > button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.explorer-section > p {
+  padding: 0 var(--orion-space-2);
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+  line-height: var(--leading-snug);
+}
+
+.git-summary {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 7px;
+  border-bottom: 1px solid var(--line);
+  padding: 10px;
+}
+
+.git-summary svg {
+  color: var(--accent);
+}
+
+.git-summary strong {
+  overflow: hidden;
+  font-family: var(--orion-font-code);
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+}
+
+.git-summary span {
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+}
+
+.git-files {
+  border-top: 0;
+}
+
+/* Editor. */
+.editor-area {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  height: 100%;
+  flex: 1;
+  flex-direction: column;
+}
+
+.editor-tabs {
+  min-height: var(--row-sm);
+  display: flex;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.editor-tab {
+  min-width: 8rem;
+  max-width: 14rem;
+  display: flex;
+  border-right: 1px solid var(--line);
+  color: var(--text-faint);
+}
+
+.editor-tab.active {
+  background: var(--ground);
+  color: var(--text);
+}
+
+.editor-tab > button {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  padding: 0 var(--orion-space-2);
+  background: transparent;
+  color: inherit;
+  font-size: var(--text-sm);
+}
+
+.editor-tab > button:first-child {
+  flex: 1;
+}
+
+.editor-tab > button:last-child {
+  flex: 0 0 var(--row-2xs);
+  justify-content: center;
+  padding: 0;
+}
+
+.editor-tab span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.editor-toolbar {
+  height: var(--row-md);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border-bottom: 1px solid var(--line);
+  padding: 0 var(--orion-space-2) 0 var(--orion-space-3);
+  background: var(--surface);
+}
+
+.editor-toolbar > code {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.editor-toolbar > span {
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+}
+
+.editor-toolbar > button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--orion-space-1);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: var(--orion-space-1) 7px;
+  background: var(--surface-raised);
+  font-size: var(--text-xs);
+}
+
+.editor-toolbar > button.save-file {
+  border-color: var(--orion-accent-600);
+  background: var(--orion-accent-600);
+  color: white;
+}
+
+.editor-toolbar > button:disabled {
+  opacity: 0.4;
+}
+
+.code-editor-host {
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
+
+.editor-loading {
+  min-height: 0;
+  flex: 1;
+  display: grid;
+  place-items: center;
+  color: var(--text-faint);
+  font-size: var(--text-sm);
+}
+
+.code-editor-host .cm-editor {
+  height: 100%;
+  background: var(--ground);
+  color: var(--text);
+  font-family: var(--orion-font-code);
+  font-size: var(--text-code);
+}
+
+.code-editor-host .cm-scroller {
+  overflow: auto;
+  font-family: inherit;
+  line-height: var(--leading-code);
+}
+
+.code-editor-host .cm-gutters {
+  border-right-color: var(--line);
+  background: var(--surface);
+  color: var(--text-faint);
+}
+
+.code-editor-host .cm-activeLine,
+.code-editor-host .cm-activeLineGutter {
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+
+.code-editor-host .cm-selectionBackground {
+  background: color-mix(in srgb, var(--accent) 22%, transparent) !important;
+}
+
+.text-editor {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+  background: var(--ground);
+}
+
+.text-editor > pre {
+  min-width: 44px;
+  margin: 0;
+  overflow: hidden;
+  border-right: 1px solid var(--line);
+  padding: 11px var(--orion-space-2);
+  background: var(--surface);
+  color: var(--text-faint);
+  text-align: right;
+  font-size: var(--text-code);
+  line-height: var(--leading-code);
+  user-select: none;
+}
+
+.text-editor > textarea {
+  width: 100%;
+  height: 100%;
+  resize: none;
+  border: 0;
+  padding: 11px var(--orion-space-3);
+  outline: 0;
+  background: var(--ground);
+  color: var(--text);
+  font-family: var(--orion-font-code);
+  font-size: var(--text-code);
+  line-height: var(--leading-code);
+  tab-size: 2;
+  white-space: pre;
+}
+
+/* `outline: 0` above outranks the global `:focus-visible` rule, so without this
+   the editor gave no focus indication at all. It fills its pane edge to edge,
+   where an outline would be drawn on the clipped boundary — an inset ring is
+   the version that stays visible. */
+.text-editor > textarea:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.editor-status {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  max-width: 26rem;
+  border: 1px solid var(--line);
+  border-radius: var(--orion-radius-xs);
+  padding: var(--orion-space-2) var(--orion-space-3);
+  background: var(--surface-raised);
+  color: var(--text-soft);
+  box-shadow: var(--orion-shadow-menu);
+  font-size: var(--text-xs);
+}
+
+/* Checkpoints. */
+.checkpoint-workspace {
+  display: flex;
+  min-height: 0;
+  height: 100%;
+  background: var(--ground);
+}
+
+.checkpoint-list {
+  width: 15rem;
+  min-width: 11rem;
+  max-width: 22rem;
+  overflow: auto;
+  border-right: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.checkpoint-list > header {
+  display: flex;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+  padding: 10px 11px;
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.checkpoint-list > button {
+  width: 100%;
+  display: grid;
+  gap: 3px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  padding: var(--orion-space-2) 11px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+
+.checkpoint-list > button:hover {
+  background: var(--surface-subtle);
+}
+
+.checkpoint-list > button.active {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 var(--accent);
+}
+
+.checkpoint-list strong {
+  overflow: hidden;
+  font-family: var(--orion-font-code);
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.checkpoint-list small {
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+}
+
+.checkpoint-detail {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.checkpoint-detail > header {
+  min-height: var(--row-lg);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--orion-space-3);
+  border-bottom: 1px solid var(--line);
+  padding: var(--orion-space-2) 10px;
+  background: var(--surface);
+}
+
+.checkpoint-detail > header div {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.checkpoint-detail > header strong {
+  font-family: var(--orion-font-code);
+  font-size: var(--text-base);
+}
+
+.checkpoint-detail > header small {
+  overflow: hidden;
+  color: var(--text-faint);
+  font-family: var(--orion-font-code);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+}
+
+.checkpoint-detail > header button {
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: var(--orion-space-1) var(--orion-space-2);
+  background: var(--surface-raised);
+  color: var(--text);
+  font-size: var(--text-sm);
+}
+
+.checkpoint-detail > header button:disabled {
+  opacity: 0.45;
+}
+
+.checkpoint-diff {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  padding: var(--orion-space-3);
+}
+
+.checkpoint-diff > p {
+  color: var(--text-faint);
+  font-size: var(--text-base);
+}
+
+/* Diff rendering. */
+.diff-view {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--orion-radius-sm);
+  background: var(--ground);
+}
+
+.diff-view > header {
+  min-height: var(--row-sm);
+  display: flex;
+  align-items: center;
+  gap: var(--orion-space-2);
+  border-bottom: 1px solid var(--line);
+  padding: var(--orion-space-1) var(--orion-space-2) var(--orion-space-1) 10px;
+  background: var(--surface);
+  font-family: var(--orion-font-code);
+  font-size: var(--text-xs);
+}
+
+.diff-added {
+  color: var(--success);
+}
+
+.diff-removed {
+  color: var(--danger);
+}
+
+.diff-mode {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 2px;
+  background: var(--ground);
+}
+
+.diff-mode button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--orion-space-1);
+  border: 0;
+  border-radius: 3px;
+  padding: 3px var(--orion-space-2);
+  background: transparent;
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+}
+
+.diff-mode button.active {
+  background: var(--surface-raised);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 10%);
+}
+
+.diff-unified,
+.diff-split {
+  max-height: min(58vh, 680px);
+  overflow: auto;
+  font-family: var(--orion-font-code);
+  font-size: var(--text-code);
+  line-height: var(--leading-snug);
+}
+
+.diff-line {
+  min-width: max-content;
+  display: grid;
+  grid-template-columns: 3rem minmax(0, 1fr);
+}
+
+.diff-line > span {
+  position: sticky;
+  left: 0;
+  border-right: 1px solid var(--line);
+  padding: 1px var(--orion-space-2);
+  background: var(--surface);
+  color: var(--text-faint);
+  text-align: right;
+  user-select: none;
+}
+
+.diff-line > code {
+  display: block;
+  padding: 1px 10px;
+  white-space: pre;
+}
+
+.diff-line.add,
+.diff-pair .add {
+  background: color-mix(in srgb, var(--success) 12%, var(--ground));
+  color: color-mix(in srgb, var(--success) 80%, var(--text));
+}
+
+.diff-line.del,
+.diff-pair .del {
+  background: color-mix(in srgb, var(--danger) 11%, var(--ground));
+  color: color-mix(in srgb, var(--danger) 82%, var(--text));
+}
+
+.diff-line.hunk,
+.diff-span.hunk {
+  background: color-mix(in srgb, var(--accent) 10%, var(--ground));
+  color: var(--accent);
+}
+
+.diff-line.meta,
+.diff-span.meta {
+  background: var(--surface-subtle);
+  color: var(--text-soft);
+  font-weight: 650;
+}
+
+.diff-split {
+  min-width: 620px;
+}
+
+.diff-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+}
+
+.diff-pair code {
+  min-height: 18px;
+  overflow-x: auto;
+  border-right: 1px solid var(--line);
+  padding: 1px var(--orion-space-2);
+  white-space: pre;
+}
+
+.diff-pair code:last-child {
+  border-right: 0;
+}
+
+.diff-span {
+  grid-column: 1 / -1;
+  border-bottom: 1px solid var(--line);
+  padding: 3px var(--orion-space-2);
+  white-space: pre;
+}
+
+/* Research: report editor and preview. */
+.report-workspace {
+  position: relative;
+  display: flex;
+  min-height: 0;
+  height: 100%;
+  flex-direction: column;
+}
+
+.research-toolbar {
+  min-height: var(--row-md);
+  display: flex;
+  align-items: center;
+  gap: var(--orion-space-2);
+  border-bottom: 1px solid var(--line);
+  padding: 5px var(--orion-space-2);
+  background: var(--surface);
+}
+
+.research-toolbar select {
+  min-width: 9rem;
+  max-width: 18rem;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: var(--orion-space-1) 7px;
+  background: var(--surface-raised);
+  color: var(--text);
+  font-size: var(--text-sm);
+}
+
+.research-toolbar > span {
+  min-width: 0;
+  flex: 1;
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+}
+
+.research-toolbar button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--orion-space-1);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: var(--orion-space-1) 7px;
+  background: var(--surface-raised);
+  font-size: var(--text-xs);
+}
+
+.research-toolbar button:disabled {
+  opacity: 0.4;
+}
+
+.report-editor {
+  min-height: 0;
+  flex: 1;
+  resize: none;
+  border: 0;
+  padding: clamp(18px, 4vw, 48px);
+  outline: 0;
+  background: var(--ground);
+  color: var(--text);
+  font-family: var(--orion-font-code);
+  font-size: var(--text-code);
+  line-height: var(--leading-relaxed);
+  tab-size: 2;
+}
+
+/* Same as the code editor above: `outline: 0` suppressed the global focus ring
+   and nothing replaced it. */
+.report-editor:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.report-mode {
+  display: flex;
+  gap: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--orion-radius-xs);
+  padding: 2px;
+  background: var(--ground);
+}
+
+.report-mode button {
+  border: 0;
+  background: transparent;
+  color: var(--text-faint);
+}
+
+.report-mode button.active {
+  background: var(--surface-raised);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 9%);
+}
+
+.report-preview-layout {
+  min-height: 0;
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 15rem;
+  overflow: hidden;
+}
+
+.report-preview {
+  overflow-y: auto;
+  padding: clamp(22px, 4vw, 52px);
+  background: var(--ground);
+}
+
+.report-preview > .markdown-message {
+  max-width: var(--chat-measure);
+  margin: 0 auto;
+  font-size: var(--text-lg);
+  line-height: 1.75;
+}
+
+.report-citations {
+  overflow-y: auto;
+  border-left: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.report-citations > header {
+  min-height: var(--row-md);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+  padding: 0 10px;
+  font-size: var(--text-xs);
+  text-transform: uppercase;
+}
+
+.report-citations > button {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 5px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  padding: var(--orion-space-2);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+
+.report-citations > button:hover {
+  background: var(--accent-soft);
+}
+
+.report-citations > button > span:first-child {
+  color: var(--accent);
+  font-family: var(--orion-font-code);
+  font-size: var(--text-xs);
+  font-weight: 700;
+}
+
+.report-citations strong,
+.report-citations small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.report-citations strong {
+  font-size: var(--text-sm);
+}
+
+.report-citations small,
+.report-citations > p {
+  margin-top: 3px;
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+}
+
+.report-citations > p {
+  padding: 10px;
+  line-height: var(--leading-snug);
+}
+
+/* Research: source library. */
+.source-workspace {
+  display: grid;
+  min-height: 0;
+  height: 100%;
+  grid-template-columns: minmax(13rem, 16rem) minmax(20rem, 1fr) minmax(13rem, 17rem);
+}
+
+.source-list,
+.question-notes {
+  overflow-y: auto;
+  background: var(--surface);
+}
+
+.source-list {
+  border-right: 1px solid var(--line);
+}
+
+.question-notes {
+  border-left: 1px solid var(--line);
+}
+
+.source-list > header,
+.question-notes > header {
+  min-height: var(--row-md);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+  padding: 0 10px;
+  font-size: var(--text-xs);
+  text-transform: uppercase;
+}
+
+.evidence-indicator {
+  margin: 7px;
+  border-radius: 5px;
+  padding: var(--orion-space-2);
+  font-size: var(--text-xs);
+}
+
+.evidence-indicator.warning {
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  color: var(--warning);
+}
+
+.evidence-indicator.ok {
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+  color: var(--success);
+}
+
+.source-list > button {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr);
+  align-items: start;
+  gap: 7px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  padding: var(--orion-space-2);
+  background: transparent;
+  text-align: left;
+}
+
+.source-list > button:hover,
+.source-list > button.active {
+  background: var(--accent-soft);
+}
+
+.retrieval-dot {
+  width: 6px;
+  height: 6px;
+  margin-top: var(--orion-space-1);
+  border-radius: 50%;
+  background: var(--warning);
+}
+
+.retrieval-dot.fetched {
+  background: var(--success);
+}
+
+.source-list strong,
+.source-list small,
+.source-list em {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.source-list strong {
+  font-size: var(--text-sm);
+}
+
+.source-list small {
+  margin-top: 3px;
+  color: var(--text-faint);
+  font-family: var(--orion-font-code);
+  font-size: var(--text-xs);
+}
+
+.source-list em {
+  margin-top: var(--orion-space-1);
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+  font-style: normal;
+  text-transform: uppercase;
+}
+
+.source-preview {
+  min-width: 0;
+  overflow-y: auto;
+}
+
+.source-preview > header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 15px;
+  border-bottom: 1px solid var(--line);
+  padding: 17px 20px;
+  background: var(--surface);
+}
+
+.source-preview h2 {
+  margin: 0 0 5px;
+  font-size: var(--text-xl);
+}
+
+.source-preview .source-url {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--orion-space-1);
+  max-width: 40rem;
+  overflow: hidden;
+  color: var(--accent);
+  font-family: var(--orion-font-code);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.source-preview .source-url.invalid {
+  color: var(--muted);
+}
+
+.source-preview > header > span {
+  border-radius: 99px;
+  padding: 3px 7px;
+  background: var(--surface-subtle);
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+}
+
+.source-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--orion-space-3);
+  border-bottom: 1px solid var(--line);
+  padding: 7px 20px;
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+}
+
+.source-meta > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.source-meta select {
+  margin-left: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--orion-radius-xs);
+  padding: 2px 5px;
+  background: var(--surface);
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+}
+
+.source-trust-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--orion-space-2);
+  border-bottom: 1px solid color-mix(in srgb, var(--warning) 28%, var(--line));
+  padding: 7px 20px;
+  background: color-mix(in srgb, var(--warning) 7%, var(--surface));
+  color: var(--warning);
+  font-size: var(--text-xs);
+}
+
+.source-trust-banner button {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--orion-space-1);
+  border: 1px solid var(--line);
+  border-radius: var(--orion-radius-xs);
+  padding: 3px var(--orion-space-2);
+  background: var(--surface-raised);
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+}
+
+.source-document {
+  max-height: 52%;
+  min-height: 180px;
+  margin: 0;
+  overflow: auto;
+  border-bottom: 1px solid var(--line);
+  padding: 18px 20px;
+  background: var(--ground);
+  color: var(--text-soft);
+  font-family: var(--orion-font-code);
+  font-size: var(--text-code);
+  line-height: var(--leading-code);
+  white-space: pre-wrap;
+}
+
+.source-notes {
+  padding: 14px 20px 30px;
+}
+
+.source-notes h3 {
+  margin: 0 0 var(--orion-space-2);
+  font-size: var(--text-md);
+}
+
+.source-notes article {
+  margin: 7px 0;
+  border: 1px solid var(--line);
+  border-radius: var(--orion-radius-sm);
+  padding: var(--orion-space-2);
+  background: var(--surface);
+}
+
+.source-notes p {
+  margin: 0;
+  font-size: var(--text-base);
+}
+
+.source-notes blockquote {
+  margin: 7px 0;
+  border-left: 2px solid var(--accent);
+  padding-left: var(--orion-space-2);
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+}
+
+.source-notes small {
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+}
+
+.source-filter {
+  height: var(--row-sm);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 7px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 0 7px;
+  background: var(--ground);
+  color: var(--text-faint);
+}
+
+.source-filter input {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--text-sm);
+}
+
+/* `outline: 0` above is more specific than the global `:focus-visible` rule, so
+   it suppressed the focus ring rather than deferring to it. The input is
+   borderless by design and sits inside a bordered wrapper — so ring the
+   wrapper, which is what a sighted keyboard user is actually looking at. */
+.source-filter:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.question-notes details {
+  border-bottom: 1px solid var(--line);
+  padding: var(--orion-space-2);
+}
+
+.question-notes summary {
+  cursor: pointer;
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.question-notes summary span {
+  float: right;
+}
+
+.question-notes p {
+  margin: var(--orion-space-2) 0 0;
+  border-left: 2px solid var(--line-strong);
+  padding-left: var(--orion-space-2);
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+  line-height: var(--leading-snug);
+}
+
+.question-notes details > em {
+  display: inline-block;
+  margin-top: 5px;
+  border-radius: 99px;
+  padding: 2px 5px;
+  font-size: var(--text-xs);
+  font-style: normal;
+  text-transform: uppercase;
+}
+
+.question-notes details > em.needs-evidence {
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  color: var(--warning);
+}
+
+.question-notes details > em.comparison-ready {
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+  color: var(--success);
+}
+
+.compact-source-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.compact-source-list button {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  gap: 5px;
+  border: 0;
+  border-radius: 5px;
+  padding: var(--orion-space-2);
+  background: transparent;
+  text-align: left;
+}
+
+.compact-source-list button:hover {
+  background: var(--surface-subtle);
+}
+
+.compact-source-list strong,
+.compact-source-list small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compact-source-list strong {
+  font-size: var(--text-sm);
+}
+
+.compact-source-list small {
+  margin-top: 2px;
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+}
+
+.open-library {
+  width: 100%;
+  margin-top: var(--orion-space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--orion-radius-xs);
+  padding: var(--orion-space-2);
+  background: var(--surface);
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+}
+
+/* Artifact surfaces live inside a resizable panel, so they collapse against the
+   panel's own width rather than the viewport's. Without this, the three-column
+   source library and the report+citations split overflow whenever the panel is
+   narrower than the window. */
+@container artifact (max-width: 60rem) {
+  .source-workspace {
+    grid-template-columns: minmax(11rem, 15rem) minmax(0, 1fr);
+  }
+
+  .question-notes {
+    display: none;
+  }
+
+  .report-preview-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .report-citations {
+    display: none;
+  }
+}
+
+@container artifact (max-width: 34rem) {
+  .source-workspace {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 2fr) minmax(0, 3fr);
+  }
+
+  .source-list {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .code-workspace {
+    flex-direction: column;
+  }
+
+  .file-explorer {
+    width: 100%;
+    max-width: none;
+    max-height: 40%;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .checkpoint-workspace {
+    flex-direction: column;
+  }
+
+  .checkpoint-list {
+    width: 100%;
+    max-width: none;
+    max-height: 35%;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+}
+
+@media (max-width: 1100px) {
+  .source-workspace {
+    grid-template-columns: minmax(12rem, 15rem) 1fr;
+  }
+
+  .question-notes {
+    display: none;
+  }
+}
+
+@media (max-width: 820px) {
+  .research-toolbar {
+    overflow-x: auto;
+  }
+
+  .research-toolbar > * {
+    flex-shrink: 0;
+  }
+
+  .source-workspace {
+    position: relative;
+    display: block;
+    overflow-y: auto;
+  }
+
+  .source-list {
+    max-height: 42%;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .source-preview {
+    min-height: 58%;
+    overflow: visible;
+  }
+
+  .source-document {
+    max-height: 330px;
+  }
+
+  .report-editor {
+    padding: var(--orion-space-4);
+  }
+
+  .report-preview-layout {
+    display: block;
+    overflow-y: auto;
+  }
+
+  .report-preview {
+    overflow: visible;
+    padding: 20px 16px;
+  }
+
+  .report-citations {
+    overflow: visible;
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+}

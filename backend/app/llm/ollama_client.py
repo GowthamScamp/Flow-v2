@@ -1,0 +1,462 @@
+"""Direct Ollama adapter for model discovery and NDJSON chat streaming."""
+
+from __future__ import annotations
+
+import asyncio
+import inspect
+import json
+from collections.abc import Awaitable, Callable
+from datetime import datetime
+from typing import Any, AsyncIterator
+
+import httpx
+
+from ..agent.events import ChatMessage, Usage
+from ..settings.models import (
+    ModelInfo,
+    OLLAMA_DEFAULT_BASE_URL,
+    ProviderCapabilities,
+    ProviderKind,
+    normalize_provider_base_url,
+)
+from .base import (
+    CompletionRequest,
+    CompletionResult,
+    StreamDone,
+    StreamEvent,
+    StreamRetry,
+    StreamTextDelta,
+)
+from .errors import ProviderConnectionError
+from .http_utils import (
+    ProviderProtocolError,
+    ToolCallAccumulator,
+    provider_error_message,
+    to_openai_messages,
+    to_openai_tools,
+)
+from .http_limits import IDENTITY_ENCODING, iter_bounded_utf8_lines, read_bounded_body
+
+
+_MAX_JSON_RESPONSE_BYTES = 5_000_000
+_MAX_ERROR_RESPONSE_BYTES = 1_000_000
+_MAX_STREAM_LINE_BYTES = 1_000_000
+_MAX_STREAM_BYTES = 16_000_000
+
+
+class OllamaClient:
+    def __init__(
+        self,
+        *,
+        model: str,
+        base_url: str = OLLAMA_DEFAULT_BASE_URL,
+        context_window: int | None = None,
+        default_max_tokens: int = 4_096,
+        temperature: float = 0.2,
+        supports_tools: bool | None = None,
+        max_retries: int = 1,
+        base_backoff: float = 0.25,
+        timeout: float = 90.0,
+        client: httpx.AsyncClient | None = None,
+    ) -> None:
+        self._base_url = normalize_provider_base_url(ProviderKind.OLLAMA, base_url)
+        self._model = model.strip()
+        self._context_window = context_window
+        self._default_max_tokens = default_max_tokens
+        self._temperature = temperature
+        self._supports_tools = supports_tools
+        self._max_retries = max_retries
+        self._base_backoff = base_backoff
+        self._total_timeout = max(1.0, float(timeout))
+        self._owns_client = client is None
+        self._client = client or httpx.AsyncClient(
+            timeout=httpx.Timeout(timeout, connect=min(timeout, 10.0)),
+            follow_redirects=False,
+        )
+
+    async def aclose(self) -> None:
+        if self._owns_client:
+            await self._client.aclose()
+
+    async def list_models(self) -> list[ModelInfo]:
+        payload = await self._request_json("GET", "/api/tags")
+        raw_models = payload.get("models", [])
+        if not isinstance(raw_models, list):
+            raise ProviderProtocolError("Ollama /api/tags returned an invalid models list")
+        models: list[ModelInfo] = []
+        for raw in raw_models:
+            if not isinstance(raw, dict):
+                continue
+            name = str(raw.get("name") or raw.get("model") or "").strip()
+            if not name:
+                continue
+            modified_at = _parse_datetime(raw.get("modified_at"))
+            models.append(
+                ModelInfo(
+                    id=str(raw.get("model") or name),
+                    name=name,
+                    size=_as_int(raw.get("size")),
+                    modified_at=modified_at,
+                    details=raw.get("details") if isinstance(raw.get("details"), dict) else {},
+                )
+            )
+        return models
+
+    async def show_model(self, model: str | None = None) -> ModelInfo:
+        selected = (model or self._model).strip()
+        if not selected:
+            raise ProviderConnectionError(
+                "Select an installed Ollama model before running the agent.",
+                code="model_missing",
+            )
+        payload = await self._request_json("POST", "/api/show", json_body={"model": selected})
+        capability_names = payload.get("capabilities", [])
+        if not isinstance(capability_names, list):
+            capability_names = []
+        details = payload.get("details") if isinstance(payload.get("details"), dict) else {}
+        return ModelInfo(
+            id=selected,
+            name=selected,
+            context_window=_find_context_window(payload.get("model_info")),
+            capabilities=ProviderCapabilities.from_names(capability_names),
+            details=details,
+        )
+
+    async def pull_model(
+        self,
+        model: str,
+        on_progress: Callable[[dict[str, Any]], Awaitable[None] | None] | None = None,
+    ) -> None:
+        """Pull a model through Ollama's NDJSON API.
+
+        Cancelling the surrounding task closes the streaming response, which
+        gives the operation manager a reliable stop mechanism.
+        """
+
+        selected = model.strip()
+        if not selected:
+            raise ProviderConnectionError("Enter an Ollama model name.", code="model_missing")
+        try:
+            async with self._client.stream(
+                "POST",
+                self._url("/api/pull"),
+                json={"model": selected, "stream": True},
+                headers=self._headers("application/x-ndjson"),
+            ) as response:
+                if response.status_code >= 400:
+                    body = await _bounded_response_json(response)
+                    raise ProviderConnectionError(
+                        provider_error_message(
+                            body,
+                            fallback=f"Ollama returned HTTP {response.status_code}",
+                        ),
+                        code="ollama_error",
+                        retryable=response.status_code == 429 or response.status_code >= 500,
+                    )
+                saw_event = False
+                async for line in iter_bounded_utf8_lines(
+                    response,
+                    max_line_bytes=_MAX_STREAM_LINE_BYTES,
+                    line_too_large_message="Ollama pull event exceeded the 1 MB limit",
+                    invalid_utf8_message="Ollama pull stream contained invalid UTF-8",
+                ):
+                    if not line.strip():
+                        continue
+                    try:
+                        chunk = json.loads(line)
+                    except json.JSONDecodeError as exc:
+                        raise ProviderProtocolError(
+                            "Ollama returned malformed pull progress NDJSON"
+                        ) from exc
+                    if not isinstance(chunk, dict):
+                        raise ProviderProtocolError(
+                            "Ollama returned a non-object pull progress event"
+                        )
+                    if chunk.get("error"):
+                        raise ProviderConnectionError(
+                            provider_error_message(chunk, fallback="Ollama pull failed"),
+                            code="ollama_error",
+                        )
+                    saw_event = True
+                    if on_progress is not None:
+                        callback_result = on_progress(chunk)
+                        if inspect.isawaitable(callback_result):
+                            await callback_result
+                if not saw_event:
+                    raise ProviderProtocolError("Ollama pull returned no progress events")
+        except (httpx.TimeoutException, httpx.TransportError) as exc:
+            raise ProviderConnectionError(
+                self._friendly_error(exc),
+                code="ollama_unavailable",
+            ) from exc
+
+    async def stream(self, request: CompletionRequest) -> AsyncIterator[StreamEvent]:
+        if not self._model:
+            yield _error_result("No Ollama model is selected. Install a model and select it in Settings.")
+            return
+        if request.tools and self._supports_tools is None:
+            try:
+                inspected = await self.show_model()
+                self._supports_tools = inspected.capabilities.tool_calling
+            except Exception as exc:
+                yield _error_result(self._friendly_error(exc))
+                return
+        if request.tools and self._supports_tools is False:
+            yield _error_result(
+                f"Ollama model '{self._model}' does not support native tool calling; "
+                "select a tool-capable model."
+            )
+            return
+
+        attempt = 0
+        while True:
+            emitted_content = False
+            try:
+                async with asyncio.timeout(self._total_timeout):
+                    async for event in self._stream_once(request):
+                        if isinstance(event, StreamTextDelta):
+                            emitted_content = True
+                        yield event
+                return
+            except Exception as exc:
+                retryable = isinstance(
+                    exc, (TimeoutError, httpx.TimeoutException, httpx.TransportError)
+                ) or bool(
+                    getattr(exc, "retryable", False)
+                )
+                if retryable and not emitted_content and attempt < self._max_retries:
+                    attempt += 1
+                    delay = self._base_backoff * (2 ** (attempt - 1))
+                    yield StreamRetry(
+                        attempt=attempt,
+                        max_attempts=self._max_retries,
+                        delay_s=delay,
+                        reason=f"{type(exc).__name__}: {exc}",
+                    )
+                    await asyncio.sleep(delay)
+                    continue
+                yield _error_result(self._friendly_error(exc))
+                return
+
+    async def _stream_once(self, request: CompletionRequest) -> AsyncIterator[StreamEvent]:
+        options: dict[str, Any] = {
+            "temperature": request.temperature if request.temperature is not None else self._temperature,
+            "num_predict": request.max_tokens or self._default_max_tokens,
+        }
+        if self._context_window is not None:
+            options["num_ctx"] = self._context_window
+        payload: dict[str, Any] = {
+            "model": self._model,
+            "messages": to_openai_messages(request.messages, ollama=True),
+            "stream": True,
+            "options": options,
+        }
+        if request.tools:
+            payload["tools"] = to_openai_tools(request.tools)
+
+        content_parts: list[str] = []
+        content_chars = 0
+        content_limit = _content_limit(
+            request.max_tokens or self._default_max_tokens
+        )
+        tool_calls = ToolCallAccumulator(id_prefix="ollama_call")
+        usage = Usage()
+        saw_done = False
+        async with self._client.stream(
+            "POST",
+            self._url("/api/chat"),
+            json=payload,
+            headers=self._headers("application/x-ndjson"),
+        ) as response:
+            if response.status_code >= 400:
+                body = await _bounded_response_json(response)
+                message = provider_error_message(
+                    body, fallback=f"Ollama returned HTTP {response.status_code}"
+                )
+                code = "model_missing" if response.status_code == 404 else "ollama_error"
+                raise ProviderConnectionError(
+                    message,
+                    code=code,
+                    retryable=response.status_code == 429 or response.status_code >= 500,
+                )
+            stream_chars = 0
+            event_count = 0
+            async for line in iter_bounded_utf8_lines(
+                response,
+                max_line_bytes=_MAX_STREAM_LINE_BYTES,
+                line_too_large_message="Ollama stream event exceeded the 1 MB limit",
+                invalid_utf8_message="Ollama stream contained invalid UTF-8",
+                max_total_bytes=_MAX_STREAM_BYTES,
+                total_too_large_message="Ollama stream exceeded its cumulative limit",
+            ):
+                if not line.strip():
+                    continue
+                stream_chars += len(line)
+                event_count += 1
+                if stream_chars > _MAX_STREAM_BYTES or event_count > 100_000:
+                    raise ProviderProtocolError("Ollama stream exceeded its cumulative limit")
+                try:
+                    chunk = json.loads(line)
+                except json.JSONDecodeError as exc:
+                    raise ProviderProtocolError("Ollama returned malformed NDJSON") from exc
+                if not isinstance(chunk, dict):
+                    raise ProviderProtocolError("Ollama returned a non-object stream event")
+                if chunk.get("error"):
+                    raise ProviderConnectionError(
+                        provider_error_message(chunk, fallback="Ollama chat failed"),
+                        code="ollama_error",
+                    )
+                message = chunk.get("message")
+                if isinstance(message, dict):
+                    text = message.get("content")
+                    if text:
+                        delta = str(text)
+                        content_chars += len(delta)
+                        if content_chars > content_limit:
+                            raise ProviderProtocolError(
+                                "Ollama output exceeded the configured completion limit"
+                            )
+                        content_parts.append(delta)
+                        yield StreamTextDelta(delta=delta)
+                    raw_calls = message.get("tool_calls")
+                    if isinstance(raw_calls, list):
+                        tool_calls.add(raw_calls)
+                if chunk.get("done") is True:
+                    saw_done = True
+                    prompt = _as_int(chunk.get("prompt_eval_count")) or 0
+                    completion = _as_int(chunk.get("eval_count")) or 0
+                    usage = Usage(
+                        prompt_tokens=prompt,
+                        completion_tokens=completion,
+                        total_tokens=prompt + completion,
+                    )
+                    break
+        if not saw_done:
+            raise ProviderProtocolError("Ollama stream ended without a terminal event")
+
+        calls = tool_calls.finish()
+        text = "".join(content_parts) or None
+        yield StreamDone(
+            result=CompletionResult(
+                message=ChatMessage(role="assistant", content=text, tool_calls=calls),
+                stop_reason="tool_calls" if calls else "end_turn",
+                usage=usage,
+            )
+        )
+
+    async def _request_json(
+        self, method: str, path: str, *, json_body: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        try:
+            async with asyncio.timeout(self._total_timeout):
+                async with self._client.stream(
+                    method,
+                    self._url(path),
+                    json=json_body,
+                    headers=self._headers("application/json"),
+                ) as response:
+                    if response.status_code >= 400:
+                        body = await _bounded_response_json(response)
+                        code = "model_missing" if response.status_code == 404 else "ollama_error"
+                        raise ProviderConnectionError(
+                            provider_error_message(
+                                body,
+                                fallback=f"Ollama returned HTTP {response.status_code}",
+                            ),
+                            code=code,
+                        )
+                    content = await read_bounded_body(
+                        response,
+                        max_bytes=_MAX_JSON_RESPONSE_BYTES,
+                        too_large_message="Ollama response exceeded the 5 MB limit",
+                    )
+        except (TimeoutError, httpx.TimeoutException, httpx.TransportError) as exc:
+            raise ProviderConnectionError(
+                self._friendly_error(exc), code="ollama_unavailable"
+            ) from exc
+        try:
+            payload = json.loads(content)
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise ProviderProtocolError("Ollama returned invalid JSON") from exc
+        if not isinstance(payload, dict):
+            raise ProviderProtocolError("Ollama returned a non-object response")
+        return payload
+
+    def _url(self, path: str) -> str:
+        return f"{self._base_url}{path}"
+
+    @staticmethod
+    def _headers(accept: str) -> dict[str, str]:
+        return {"Accept": accept, **IDENTITY_ENCODING}
+
+    def _friendly_error(self, exc: Exception) -> str:
+        if isinstance(exc, ProviderConnectionError):
+            return str(exc)
+        if isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout)):
+            return (
+                f"Ollama is not reachable at {self._base_url}. Install Ollama, start its daemon, "
+                "and verify the address in Settings."
+            )
+        if isinstance(exc, (TimeoutError, httpx.TimeoutException)):
+            return f"Ollama timed out at {self._base_url}."
+        return f"Ollama request failed: {str(exc)[:1_500]}"
+
+
+async def _bounded_response_json(response: httpx.Response) -> Any:
+    try:
+        content = await read_bounded_body(
+            response,
+            max_bytes=_MAX_ERROR_RESPONSE_BYTES,
+            too_large_message="provider error response exceeded 1 MB",
+        )
+    except ProviderProtocolError:
+        return {"error": "provider error response exceeded 1 MB"}
+    try:
+        return json.loads(content)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return {}
+
+
+def _find_context_window(model_info: Any) -> int | None:
+    if not isinstance(model_info, dict):
+        return None
+    values: list[int] = []
+    for key, value in model_info.items():
+        if "context_length" in str(key).lower():
+            parsed = _as_int(value)
+            if parsed and parsed > 0:
+                values.append(parsed)
+    return max(values) if values else None
+
+
+def _content_limit(max_tokens: int) -> int:
+    return min(8_000_000, max(16_384, max(1, int(max_tokens)) * 16))
+
+
+def _as_int(value: Any) -> int | None:
+    try:
+        return int(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _parse_datetime(value: Any) -> datetime | None:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _error_result(message: str) -> StreamDone:
+    return StreamDone(
+        result=CompletionResult(
+            message=ChatMessage(role="assistant", content=None),
+            stop_reason="error",
+            error=message,
+        )
+    )
+
+
+__all__ = ["OllamaClient"]

@@ -1,0 +1,331 @@
+/**
+ * The workbench keyboard shortcuts.
+ *
+ * `Ctrl B`, `Ctrl J`, `Ctrl N`, and `Ctrl Shift I` are documented in readme.md and
+ * shipped broken in every build: the handler bailed out whenever
+ * `document.querySelector('[role="dialog"]')` matched, and the Settings drawer was
+ * `forceMount`ed on every screen, so it always matched. Only `Ctrl K` survived,
+ * because it is checked before the guard. The drawer no longer force-mounts, but
+ * the guard still has to hold for any dialog that lingers in the DOM while
+ * closed, so the closed-dialog case below is asserted directly rather than
+ * through Settings.
+ *
+ * Nothing caught it because `Workbench.tsx` had no test. `lib/shortcuts.test.ts`
+ * pins `modalIsOpen()` in isolation; this file pins the wiring around it — that
+ * each binding reaches its action, and that the guard suppresses them only when a
+ * modal is genuinely open.
+ *
+ * The heavy children are mocked. They are not what is under test here, and each
+ * has its own test file; rendering them for real would make this a slow smoke test
+ * of the whole shell rather than a sharp regression pin on the handler.
+ */
+import { fireEvent, render as renderBare, screen } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { MemoryNavigationProvider } from "../app/navigation";
+import { backend } from "../api/client";
+import type { AppSettings, Bootstrap } from "../api/types";
+import { useApp } from "../store/app";
+import { useSession } from "../store/session";
+import { ConfirmProvider } from "./ConfirmDialog";
+import { Workbench } from "./Workbench";
+
+vi.mock("./ArtifactPanel", () => ({ ArtifactPanel: () => <div /> }));
+vi.mock("./Conversation", () => ({ Conversation: () => <div /> }));
+vi.mock("./RuntimePanel", () => ({ RuntimePanel: () => <div /> }));
+// Not a display stub: the sidebar is where the workbench's own wiring is
+// observable, so the stub exposes the props it is handed.
+vi.mock("./SessionSidebar", () => ({
+  SessionSidebar: ({
+    onOpenSettings,
+    onOpenAudit,
+    onSessionDeleted,
+    settingsActive,
+    auditActive,
+  }: {
+    onOpenSettings: () => void;
+    onOpenAudit: () => void;
+    onSessionDeleted?: (id: string) => void;
+    settingsActive: boolean;
+    auditActive: boolean;
+  }) => (
+    <div>
+      <button onClick={onOpenSettings}>stub settings</button>
+      <button onClick={onOpenAudit}>stub audit</button>
+      <button onClick={() => onSessionDeleted?.("open-session")}>stub delete open</button>
+      <button onClick={() => onSessionDeleted?.("other-session")}>stub delete other</button>
+      <span data-testid="settings-active">{String(settingsActive)}</span>
+      <span data-testid="audit-active">{String(auditActive)}</span>
+    </div>
+  ),
+}));
+vi.mock("./TopBar", () => ({ TopBar: () => <div /> }));
+vi.mock("./CommandPalette", () => ({
+  CommandPalette: ({ open }: { open: boolean }) =>
+    open ? <div data-testid="palette" /> : null,
+}));
+
+const settings = {
+  schema_version: 1,
+  onboarding_completed: true,
+  selected_provider_id: null,
+  selected_workspace_id: null,
+  default_permission_mode: "supervised",
+  permissions: { defaults: {} },
+  agent: { max_turns: 20, context_window: 32768, max_output_tokens: 4096, retry_count: 3 },
+  research: {
+    selected_search_profile_id: null,
+    search_backend: "disabled",
+    searxng_base_url: null,
+    max_sources: 20,
+    fetch_timeout_seconds: 20,
+  },
+  privacy: {
+    retain_history: true,
+    history_retention_days: 30,
+    audit_enabled: true,
+    audit_retention_days: 30,
+    vector_memory_enabled: false,
+  },
+  memory: {
+    enabled: false,
+    url: "",
+    collection_prefix: "orion_memory",
+    embedding_model: "",
+    timeout_seconds: 10,
+    api_key_configured: false,
+  },
+  appearance: { theme: "system", reduced_motion: false, font_scale: 1 },
+  desktop: { launch_on_startup: false, restore_window: true, open_logs_on_error: false },
+  // Empty, so the shortcuts fall back to their documented defaults. That is the
+  // configuration every fresh install runs with, and the one that was broken.
+  keyboard_shortcuts: {},
+  updated_at: "2026-01-01T00:00:00Z",
+} as unknown as AppSettings;
+
+const bootstrap = {
+  api_version: "v1",
+  auth_required: true,
+  onboarding_required: false,
+  settings,
+  providers: [],
+  search_profiles: [],
+  workspaces: [],
+  sessions: [],
+  features: {},
+  security: {
+    credential_store: "windows_credential_manager",
+    credential_store_durable: true,
+    authenticated_transport: true,
+  },
+  memory: { enabled: false, adapter: "disabled", healthy: true },
+} as unknown as Bootstrap;
+
+const startConversation = vi.fn();
+
+const onOpenSettings = vi.fn();
+
+function renderWorkbench({
+  settingsSection = null,
+  requestedSessionId = null,
+  path = "/coding/new",
+}: {
+  settingsSection?: string | null;
+  requestedSessionId?: string | null;
+  path?: string;
+} = {}) {
+  return renderBare(
+    <MemoryNavigationProvider initialPath={path}>
+      <ConfirmProvider>
+        <Workbench
+          bootstrap={bootstrap}
+          mode="coding"
+          requestedSessionId={requestedSessionId}
+          draft={false}
+          onOpenSettings={onOpenSettings}
+          settingsSection={settingsSection}
+          onBack={() => {}}
+        />
+      </ConfirmProvider>
+    </MemoryNavigationProvider>
+  );
+}
+
+/** A Radix dialog as it actually appears in the DOM, open or closed. */
+function mountDialog(state: "open" | "closed"): HTMLElement {
+  const dialog = document.createElement("div");
+  dialog.setAttribute("role", "dialog");
+  dialog.setAttribute("data-state", state);
+  document.body.appendChild(dialog);
+  return dialog;
+}
+
+describe("Workbench keyboard shortcuts", () => {
+  beforeEach(() => {
+    startConversation.mockReset();
+    useApp.setState({ sidebarOpen: true, artifactOpen: false, runtimeOpen: false });
+    useSession.setState({
+      connect: vi.fn(),
+      setTransportEnabled: vi.fn(),
+      startConversation,
+      timeline: [],
+      sessionId: null,
+      connected: false,
+    });
+    vi.spyOn(backend, "git").mockResolvedValue({ branch: "main" } as never);
+  });
+
+  it("toggles the conversation sidebar on Ctrl B", () => {
+    renderWorkbench();
+    fireEvent.keyDown(window, { key: "b", ctrlKey: true });
+    expect(useApp.getState().sidebarOpen).toBe(false);
+  });
+
+  it("toggles tool output on Ctrl J", () => {
+    renderWorkbench();
+    fireEvent.keyDown(window, { key: "j", ctrlKey: true });
+    expect(useApp.getState().runtimeOpen).toBe(true);
+  });
+
+  it("toggles the artifact panel on Ctrl Shift I", () => {
+    renderWorkbench();
+    fireEvent.keyDown(window, { key: "i", ctrlKey: true, shiftKey: true });
+    expect(useApp.getState().artifactOpen).toBe(true);
+  });
+
+  it("starts a conversation on Ctrl N", () => {
+    renderWorkbench();
+    fireEvent.keyDown(window, { key: "n", ctrlKey: true });
+    expect(startConversation).toHaveBeenCalledWith("coding");
+  });
+
+  it("still opens the command palette on Ctrl K", () => {
+    renderWorkbench();
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    expect(screen.getByTestId("palette")).toBeInTheDocument();
+  });
+
+  it("keeps firing while a closed dialog sits in the DOM", () => {
+    // The exact shape of the bug: a `role="dialog"` element present on every
+    // screen even when nothing is open. Matching the role alone disabled all
+    // four shortcuts, always.
+    renderWorkbench();
+    mountDialog("closed");
+
+    fireEvent.keyDown(window, { key: "b", ctrlKey: true });
+    fireEvent.keyDown(window, { key: "j", ctrlKey: true });
+
+    expect(useApp.getState().sidebarOpen).toBe(false);
+    expect(useApp.getState().runtimeOpen).toBe(true);
+  });
+
+  it("stands down while a dialog is actually open", () => {
+    renderWorkbench();
+    mountDialog("open");
+
+    fireEvent.keyDown(window, { key: "b", ctrlKey: true });
+    fireEvent.keyDown(window, { key: "j", ctrlKey: true });
+    fireEvent.keyDown(window, { key: "i", ctrlKey: true, shiftKey: true });
+    fireEvent.keyDown(window, { key: "n", ctrlKey: true });
+
+    expect(useApp.getState().sidebarOpen).toBe(true);
+    expect(useApp.getState().runtimeOpen).toBe(false);
+    expect(useApp.getState().artifactOpen).toBe(false);
+    expect(startConversation).not.toHaveBeenCalled();
+  });
+
+  it("stands down while a destructive confirm is open", () => {
+    // `alertdialog`, not `dialog` — a shortcut firing underneath "delete this
+    // conversation?" is the case the guard most needs to cover.
+    renderWorkbench();
+    const confirmDialog = document.createElement("div");
+    confirmDialog.setAttribute("role", "alertdialog");
+    confirmDialog.setAttribute("data-state", "open");
+    document.body.appendChild(confirmDialog);
+
+    fireEvent.keyDown(window, { key: "b", ctrlKey: true });
+
+    expect(useApp.getState().sidebarOpen).toBe(true);
+  });
+
+  it("ignores shortcuts typed into the composer", () => {
+    renderWorkbench();
+    const input = document.createElement("textarea");
+    document.body.appendChild(input);
+    input.focus();
+
+    fireEvent.keyDown(input, { key: "b", ctrlKey: true });
+
+    expect(useApp.getState().sidebarOpen).toBe(true);
+  });
+});
+
+/**
+ * The two sidebar destinations and the delete path, which are wired here rather
+ * than in the sidebar itself.
+ */
+describe("Workbench sidebar wiring", () => {
+  beforeEach(() => {
+    startConversation.mockReset();
+    onOpenSettings.mockReset();
+    useApp.setState({ sidebarOpen: true, artifactOpen: false, runtimeOpen: false });
+    useSession.setState({
+      connect: vi.fn(),
+      setTransportEnabled: vi.fn(),
+      startConversation,
+      timeline: [],
+      sessionId: "open-session",
+      connected: false,
+    });
+    vi.spyOn(backend, "git").mockResolvedValue({ branch: "main" } as never);
+  });
+
+  it("opens the audit log over this screen instead of navigating to /audit", () => {
+    // `/audit` matches no workbench route, so navigating there unmounted the
+    // whole workbench — dropping the socket and the composer draft — and closing
+    // the drawer landed on the workspace chooser, not the conversation.
+    renderWorkbench({ path: "/coding/open-session", requestedSessionId: "open-session" });
+
+    fireEvent.click(screen.getByText("stub audit"));
+
+    expect(onOpenSettings).toHaveBeenCalledWith("audit");
+  });
+
+  it("opens Settings over this screen", () => {
+    renderWorkbench();
+    fireEvent.click(screen.getByText("stub settings"));
+    expect(onOpenSettings).toHaveBeenCalledWith("providers");
+  });
+
+  it("marks whichever destination is open, and neither when none is", () => {
+    const view = renderWorkbench();
+    expect(screen.getByTestId("settings-active")).toHaveTextContent("false");
+    expect(screen.getByTestId("audit-active")).toHaveTextContent("false");
+
+    view.unmount();
+    renderWorkbench({ settingsSection: "providers" });
+    expect(screen.getByTestId("settings-active")).toHaveTextContent("true");
+    expect(screen.getByTestId("audit-active")).toHaveTextContent("false");
+  });
+
+  it("marks audit, not settings, while the audit section is open", () => {
+    renderWorkbench({ settingsSection: "audit" });
+    expect(screen.getByTestId("settings-active")).toHaveTextContent("false");
+    expect(screen.getByTestId("audit-active")).toHaveTextContent("true");
+  });
+
+  it("leaves the route when the conversation being read is deleted", () => {
+    renderWorkbench({ path: "/coding/open-session", requestedSessionId: "open-session" });
+
+    fireEvent.click(screen.getByText("stub delete open"));
+
+    expect(startConversation).toHaveBeenCalledWith("coding");
+  });
+
+  it("stays put when a different conversation is deleted", () => {
+    renderWorkbench({ path: "/coding/open-session", requestedSessionId: "open-session" });
+
+    fireEvent.click(screen.getByText("stub delete other"));
+
+    expect(startConversation).not.toHaveBeenCalled();
+  });
+});

@@ -1,0 +1,140 @@
+"""Hash-checked exact-string and line-hunk workspace editing."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from ...sandbox.jail import JailError, resolve_in_jail
+from ..base import Tool, ToolContext, ToolResult
+from .diff import (
+    WriteConflictError,
+    atomic_write_text,
+    read_snapshot,
+    record_file_checkpoint,
+    unified_diff,
+)
+from .gate import gate_write
+
+
+class EditFileTool(Tool):
+    name = "edit_file"
+    description = (
+        "Apply a hash-checked edit to a workspace file. Replace an exact old_string, "
+        "or replace an inclusive start_line/end_line hunk. expected_sha256 rejects "
+        "stale edits. Use write_file for new files."
+    )
+    requires_approval = True
+    parameters = {
+        "type": "object",
+        "properties": {
+            "file_path": {"type": "string", "description": "Workspace-relative path."},
+            "old_string": {"type": "string", "description": "Exact text to replace."},
+            "new_string": {"type": "string", "description": "Replacement text."},
+            "replace_all": {"type": "boolean", "description": "Replace all exact matches."},
+            "start_line": {"type": "integer", "description": "First 1-based hunk line."},
+            "end_line": {"type": "integer", "description": "Last 1-based hunk line, inclusive."},
+            "expected_sha256": {
+                "type": "string",
+                "description": "Optional prior SHA-256; refuse if stale.",
+            },
+        },
+        "required": ["file_path", "new_string"],
+        "anyOf": [
+            {"required": ["old_string"]},
+            {"required": ["start_line", "end_line"]},
+        ],
+    }
+
+    async def execute(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+        rel = str(args["file_path"])
+        new = str(args["new_string"])
+        replace_all = bool(args.get("replace_all", False))
+        try:
+            path = resolve_in_jail(ctx.workspace_dir or ".", rel)
+        except JailError as exc:
+            return ToolResult.failure(str(exc))
+        if not path.exists() or path.is_dir():
+            return ToolResult.failure(f"file not found: {rel}")
+        try:
+            snapshot = read_snapshot(path)
+        except (OSError, UnicodeError) as exc:
+            return ToolResult.failure(f"could not read file: {exc}")
+
+        expected = str(args.get("expected_sha256") or "").strip() or None
+        if expected is not None and expected != snapshot.sha256:
+            return ToolResult.failure(
+                f"edit conflict for {rel}: expected SHA-256 {expected}, "
+                f"current is {snapshot.sha256}. Re-read the file first."
+            )
+
+        content = snapshot.content
+        if "old_string" in args:
+            old = str(args["old_string"])
+            if old == new:
+                return ToolResult.failure("old_string and new_string are identical — nothing to change.")
+            if not old:
+                return ToolResult.failure("old_string must not be empty.")
+            count = content.count(old)
+            if count == 0:
+                return ToolResult.failure(
+                    f"old_string not found in {rel}. It must match the current content exactly."
+                )
+            if count > 1 and not replace_all:
+                return ToolResult.failure(
+                    f"old_string appears {count} times in {rel}; it must be unique. "
+                    "Include more context, or set replace_all to true."
+                )
+            updated = content.replace(old, new) if replace_all else content.replace(old, new, 1)
+            where = f"{count} occurrences" if replace_all else "1 occurrence"
+        else:
+            try:
+                start = int(args["start_line"])
+                end = int(args["end_line"])
+            except (KeyError, TypeError, ValueError):
+                return ToolResult.failure(
+                    "provide old_string, or valid integer start_line and end_line values."
+                )
+            lines = content.splitlines(keepends=True)
+            if start < 1 or end < start or end > len(lines):
+                return ToolResult.failure(
+                    f"invalid line hunk {start}-{end}; {rel} has {len(lines)} lines."
+                )
+            updated = "".join(lines[: start - 1]) + new + "".join(lines[end:])
+            where = f"lines {start}-{end}"
+
+        diff = unified_diff(rel, content, updated)
+        gate = await gate_write(
+            ctx,
+            summary=f"edit {rel}",
+            detail=diff,
+            proposed_content=updated,
+        )
+        if isinstance(gate, ToolResult):
+            return gate
+        if isinstance(gate, str):
+            updated = gate
+
+        try:
+            new_hash = atomic_write_text(
+                path,
+                updated,
+                expected_exists=True,
+                expected_sha256=snapshot.sha256,
+            )
+        except WriteConflictError as exc:
+            return ToolResult.failure(
+                f"edit conflict for {rel}: {exc}. Re-read the file and prepare a new diff."
+            )
+        except OSError as exc:
+            return ToolResult.failure(f"could not write file: {exc}")
+        checkpoint_error = await record_file_checkpoint(
+            ctx,
+            path=rel,
+            before=snapshot,
+            after_content=updated,
+            after_sha256=new_hash,
+        )
+        suffix = f" Warning: {checkpoint_error}." if checkpoint_error else ""
+        return ToolResult.success(
+            f"Edited {rel} ({where} replaced, sha256 {new_hash}).{suffix}"
+        )

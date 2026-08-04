@@ -1,0 +1,245 @@
+"""
+FastAPI application entry point.
+
+Exposes a health check, the ``/api/v2/ws`` WebSocket that drives the agent loop,
+the ``/api/v1`` REST router, and — when a built frontend is present — the React
+app itself.
+
+Serving the UI from the same server is what makes the desktop build simple: the
+renderer loads ``http://127.0.0.1:<port>`` and every same-origin default (the
+WebSocket URL and ``/api/v1/*``) just works, with no CORS, no custom protocol,
+and no dev-only proxy in the packaged app.
+
+Run:  uvicorn app.main:app --reload
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import os
+import re
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, WebSocket
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from . import config as config_module
+from .api_v1 import router as api_v1_router
+from .auth import auth_required
+from .desktop_control import router as desktop_control_router
+from .llm.select import active_backend_name
+from .http_security import RequestBodyLimitMiddleware, safe_validation_error
+from .memory.db import SessionStore
+from .memory.vector import active_vector_name
+from .run_registry import shutdown_session_runs
+from .sandbox.select import active_sandbox_name
+from .search.select import active_search_name
+from .services import shutdown_services
+from .ws import chat_socket
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    # A process-local run registry cannot survive a backend crash. Reconcile
+    # durable non-terminal rows once, before accepting work, so Task Center never
+    # reports ghost runs as active forever.
+    await SessionStore(config_module.config.db_path).interrupt_incomplete_runs()
+    try:
+        yield
+    finally:
+        # Managed model runtimes and provider operations are child processes or
+        # tasks owned by this backend. Reap them before the desktop shell exits.
+        await shutdown_session_runs()
+        await shutdown_services()
+
+
+app = FastAPI(
+    title="Orion",
+    version="2.0.0",
+    description="Local-first AI coding and research workspace.",
+    lifespan=_lifespan,
+)
+app.add_middleware(RequestBodyLimitMiddleware)
+app.add_exception_handler(RequestValidationError, safe_validation_error)
+
+# The packaged app is same-origin — the backend serves the very page that calls
+# it — so it needs no CORS at all. Only the Vite dev server, on a different
+# port, is genuinely cross-origin. Registering the permissive any-localhost rule
+# unconditionally shipped a dev affordance to users: with it, any page served
+# from any loopback port could read API responses. Authentication still gated
+# every route, so this widened the surface rather than opening a hole, but the
+# packaged build has no reason to carry it.
+if not auth_required():
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origin_regex=r"http://(localhost|127\.0\.0\.1):\d+",
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+app.include_router(api_v1_router)
+app.include_router(desktop_control_router)
+
+
+@app.get("/health")
+async def health() -> dict[str, object]:
+    """Liveness plus legacy/headless adapter diagnostics."""
+    return {
+        "status": "ok",
+        "adapters": {
+            "llm": active_backend_name(),
+            "search": active_search_name(),
+            "memory": active_vector_name(),
+        },
+        "sandbox": active_sandbox_name(),
+    }
+
+
+@app.websocket("/api/v2/ws")
+async def ws_chat_v2(ws: WebSocket) -> None:
+    """Orion protocol v2 with subprotocol authentication and strict envelopes."""
+    await chat_socket(ws)
+
+
+# ---- The built frontend (desktop app / single-server deployments) -----------
+# Mounted LAST, on purpose: this catch-all would otherwise shadow /health,
+# /sessions, /audit, and /ws/chat. FastAPI matches routes in registration order,
+# so every API route above wins.
+
+
+def _frontend_dir() -> Path | None:
+    """Locate a built React app, or None when only the API should be served.
+
+    Checked in order:
+      1. ``FRONTEND_DIR`` — what the packaged desktop app sets, pointing at the
+         frontend copied in beside the bundled backend binary.
+      2. ``../frontend/dist`` — a local `npm run build` during development.
+    """
+    configured = os.getenv("FRONTEND_DIR", "").strip()
+    if configured:
+        path = Path(configured)
+        return path if (path / "index.html").is_file() else None
+
+    local = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+    return local if (local / "index.html").is_file() else None
+
+
+_FRONTEND = _frontend_dir()
+
+def _inline_script_hashes(index_html: Path) -> list[str]:
+    """CSP source expressions for the inline scripts in the built shell.
+
+    `index.html` carries one inline script: the pre-paint theme setter, which
+    cannot be externalised without reintroducing a light/dark flash on every
+    launch. Hashing it keeps `script-src` free of 'unsafe-inline' — which would
+    otherwise hand any future injection a working execution path.
+
+    The hashes are derived from the file at startup rather than hardcoded, so
+    editing the shell cannot silently leave a stale hash behind and break boot.
+    """
+    try:
+        html = index_html.read_text(encoding="utf-8")
+    except OSError:
+        return []
+
+    hashes: list[str] = []
+    # Inline scripts only: anything with a src= attribute is covered by 'self'.
+    for match in re.finditer(r"<script\b([^>]*)>(.*?)</script\s*>", html, re.DOTALL | re.IGNORECASE):
+        if re.search(r"\bsrc\s*=", match.group(1), re.IGNORECASE):
+            continue
+        body = match.group(2)
+        if not body.strip():
+            continue
+        digest = hashlib.sha256(body.encode("utf-8")).digest()
+        hashes.append(f"'sha256-{base64.b64encode(digest).decode('ascii')}'")
+    return hashes
+
+
+def _build_spa_csp(index_html: Path) -> str:
+    """Content Security Policy for the app shell itself.
+
+    Nothing currently injects markup — React escapes output, the Markdown
+    surface only linkifies http(s) URLs, and no code uses innerHTML — so this is
+    defence in depth rather than a fix. Its real value is the egress limit: even
+    if injection became possible, `default-src 'self'` denies the page any route
+    for shipping a transcript or an auth token to a remote host.
+
+    Notes on the deliberate allowances:
+
+    * `style-src` needs 'unsafe-inline' because React sets inline style
+      attributes for the context meter and plan progress bars. No equivalent
+      allowance is made for script.
+    * `font-src` needs `data:` because Vite inlines small font subsets as data
+      URIs at build time; those bytes ship inside our own bundle.
+    * `connect-src 'self'` also authorises the chat WebSocket: under CSP3 scheme
+      matching, an http origin's 'self' covers ws:// to that same origin.
+
+    Applied as a response header rather than a <meta> tag so the Vite dev
+    server, which needs inline scripts and eval for HMR, is unaffected.
+    """
+    script_src = " ".join(["'self'", *_inline_script_hashes(index_html)])
+    return (
+        "default-src 'self'; "
+        f"script-src {script_src}; "
+        "style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data:; "
+        "font-src 'self' data:; "
+        "connect-src 'self'; "
+        "object-src 'none'; "
+        "base-uri 'none'; "
+        "form-action 'none'; "
+        "frame-ancestors 'none'"
+    )
+
+
+_SPA_HEADERS: dict[str, str] = {}
+if _FRONTEND is not None:
+    _SPA_HEADERS = {
+        "Content-Security-Policy": _build_spa_csp(_FRONTEND / "index.html"),
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+    }
+
+# Paths the server owns. The catch-all below must answer these with a JSON 404
+# rather than the app shell; everything else is client-side routing and gets the
+# shell. `full_path` arrives without its leading slash.
+_RESERVED_API_PREFIXES = re.compile(r"^(api|health|ws)(/|$)")
+
+if _FRONTEND is not None:
+    # Hashed asset files: safe to serve straight from disk.
+    app.mount("/assets", StaticFiles(directory=_FRONTEND / "assets"), name="assets")
+
+    @app.get("/{full_path:path}")
+    async def spa(full_path: str) -> FileResponse:
+        """Serve index.html for any non-API path.
+
+        The app is a single-page client with no server-side routes, so anything
+        that isn't a real file resolves to the shell and React takes over. A
+        requested file that *does* exist (favicon, manifest) is served directly.
+        """
+        # A path under an API prefix that reached here matched no route, so it
+        # does not exist. Falling through to the shell would answer 200 with
+        # HTML; the client parses that as JSON, gets nothing, sees a 2xx, and
+        # hands the caller `null` instead of raising — a mistyped or removed
+        # endpoint would fail silently rather than loudly.
+        if _RESERVED_API_PREFIXES.match(full_path):
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "not_found", "message": "No such endpoint."},
+            )
+        candidate = (_FRONTEND / full_path).resolve()
+        # Keep the traversal guard: only serve files genuinely inside the bundle.
+        if full_path and candidate.is_file() and candidate.is_relative_to(_FRONTEND):
+            return FileResponse(candidate, headers=_SPA_HEADERS)
+        return FileResponse(_FRONTEND / "index.html", headers=_SPA_HEADERS)
+
+
+def frontend_is_bundled() -> bool:
+    """Whether this process is also serving the UI (used by /health and tests)."""
+    return _FRONTEND is not None

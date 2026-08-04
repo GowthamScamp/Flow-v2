@@ -1,0 +1,1925 @@
+"""
+The WebSocket bridge: it drives the agent loop from the workbench.
+
+One socket == one conversation. On connect we build a single ``AgentLoop`` (the
+mode is chosen from a query param, defaulting to skeleton), and that loop's
+history persists for the life of the connection, so each new prompt continues the
+same conversation.
+
+Protocol (client -> server):
+    {"type": "prompt", "text": "..."}       run a turn
+    {"type": "approval", "id": "...", "approved": true,
+     "edited_content": "..."}               answer a review ask (edited_content
+                                            optional — the "Edit" path)
+    {"type": "stop"}                        cancel the turn in flight
+
+Protocol (server -> client): every event leaves through :meth:`RunIdentity.envelope`
+in ``protocol.py``, which is the authority on the wire shape. Each frame carries a
+version, session/run/turn ids, a monotonic sequence, and a timestamp around a typed
+payload, so reconnects can resume from a cursor and audits can be correlated.
+Internal agent events are mapped to their public names by
+:func:`canonical_event_payloads`; the connection additionally emits ``ready``,
+``prompt_ack``, ``capabilities_updated``, ``artifact_upserted``, ``approval_request``,
+``run_completed``, and ``error``.
+
+``/api/v2/ws`` is the only route registered for this handler, so the negotiated
+version is a constant. The retired ``/ws/chat`` route and its unversioned event
+shapes have been removed entirely rather than left as unreachable branches.
+
+Every event is persisted before it is written to the socket, so the backend owns an
+active run: losing a renderer detaches live delivery without cancelling the work,
+and the durable log is replayed when the session is opened again.
+
+A per-connection lock serializes turns so two prompts can't interleave on one
+socket. Everything is wrapped so a disconnect mid-turn tears down cleanly.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import re
+import time
+import uuid
+from datetime import datetime, timezone
+from typing import Any
+
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from pydantic import ValidationError
+
+from .auth import auth_required, authorize_websocket, websocket_subprotocol
+from .agent.cancel import CancelToken
+from .agent.budget import Budget
+from .agent.events import ChatMessage
+from .audit import get_audit_log
+from .agent.factory import build_coding_loop, build_general_loop, build_loop, build_research_loop
+from .agent.loop import AgentLoop
+from . import config as config_module
+from .llm.select import active_backend_name
+from .llm.factory import build_provider_client
+from .memory.db import SessionStore
+from .memory.research_adapter import ResearchPersistence
+from .memory.vector import VectorStore, build_vector_store
+from .protocol import (
+    PROTOCOL_VERSION_V2,
+    RunIdentity,
+    canonical_event_payloads,
+)
+from .realtime import (
+    ApprovalMessage,
+    ArtifactUpdateMessage,
+    CancelMessage,
+    PromptMessage,
+    TerminalInputMessage,
+    parse_client_message,
+)
+# Re-exported for the schema regression tests, which assert the strict client
+# contract through the module that actually serves it. Not used in this file.
+from .realtime.schemas import CLIENT_MESSAGE_ADAPTER as _CLIENT_MESSAGE_ADAPTER
+from .run_registry import (
+    active_session_task,
+    cancel_session_run,
+    canonical_workspace_key,
+    register_session_run,
+    resolve_session_approval,
+    workspace_mutation_active,
+)
+from .sandbox.select import active_sandbox_name
+from .sandbox.local_sandbox import LocalSandbox
+from .sandbox.docker_sandbox import (
+    DockerSandbox,
+    docker_available,
+    docker_image_available,
+    project_runtime_image,
+)
+from .search.base import SearchError, SearchProvider
+from .search.select import active_search_name, build_profile_search_provider
+from .services import get_settings_service
+from .settings import (
+    ProviderProfile,
+    SecretStoreError,
+    SettingsNotFoundError,
+    SettingsService,
+    SettingsValidationError,
+)
+from .tools.base import ApprovalDecision, ApprovalMode, ApprovalRequest
+from .tools.code.diff import content_hash
+from .tools.research.notes import NotesStore
+from .tools.research.synthesize import invalid_citations
+
+router = APIRouter()
+
+# How long token text may buffer before being flushed as one frame. ~one animation
+# frame: short enough to still read as live typing, long enough to collapse a
+# 200-token answer into ~10 sends instead of 200.
+_TEXT_FLUSH_INTERVAL_S = 0.016
+
+# The events that constitute the accountable record. Everything else (state,
+# usage, plan, text) is conversation noise the audit log deliberately omits.
+_AUDITED_EVENTS = frozenset({"tool_call", "tool_result", "retry", "error", "turn_end"})
+
+def _selected_search_runtime(
+    settings_service: SettingsService,
+) -> tuple[SearchProvider, str, dict[str, Any]]:
+    """Resolve the explicitly selected real search adapter for a workbench run.
+
+    This intentionally does not call the environment-variable selector, which
+    exists only for headless development. An authenticated workbench run must be
+    reproducible from persisted settings and must stop with an actionable error
+    when that configuration is incomplete.
+    """
+
+    try:
+        profile = settings_service.get_selected_search_profile(require_enabled=True)
+    except SettingsValidationError as exc:
+        raise SearchError(
+            f"{exc}. Enable it or choose another profile in Settings > Search & research."
+        ) from exc
+    except SettingsNotFoundError as exc:
+        raise SearchError(
+            "The selected search profile no longer exists. Choose another profile "
+            "in Settings > Search & research."
+        ) from exc
+    if profile is None:
+        raise SearchError(
+            "No search profile is selected. Configure Tavily or SearXNG in "
+            "Settings > Search & research before starting a research run."
+        )
+
+    try:
+        api_key = settings_service.resolve_search_secret(profile)
+    except (SecretStoreError, OSError) as exc:
+        raise SearchError(
+            f"Could not read the credential for search profile '{profile.name}'. "
+            "Re-enter its API key in Settings > Search & research."
+        ) from exc
+    try:
+        provider = build_profile_search_provider(profile, api_key=api_key)
+    except SearchError as exc:
+        raise SearchError(
+            f"Search profile '{profile.name}' is not ready: {exc}. "
+            "Update it in Settings > Search & research."
+        ) from exc
+
+    # Opaque credential references are intentionally excluded alongside the
+    # plaintext credential. This snapshot may be persisted in runs and exported.
+    snapshot = profile.model_dump(mode="json", exclude={"secret_ref"})
+    return provider, profile.id, snapshot
+
+
+def _optional_search_runtime(
+    settings_service: SettingsService,
+) -> tuple[SearchProvider | None, str | None, dict[str, Any] | None, str, str | None]:
+    """Resolve web research when available, otherwise return a safe capability state.
+
+    A missing or unhealthy optional search integration must never prevent the
+    model itself from answering a research question.
+    """
+
+    try:
+        profile = settings_service.get_selected_search_profile(require_enabled=True)
+    except (SettingsValidationError, SettingsNotFoundError) as exc:
+        return None, None, None, "verification_unavailable", str(exc)
+    if profile is None:
+        return None, None, None, "model_knowledge", None
+    snapshot = profile.model_dump(mode="json", exclude={"secret_ref"})
+    try:
+        api_key = settings_service.resolve_search_secret(profile)
+        provider = build_profile_search_provider(profile, api_key=api_key)
+    except (SearchError, SecretStoreError, OSError) as exc:
+        return None, profile.id, snapshot, "verification_unavailable", str(exc)
+    return provider, profile.id, snapshot, "model_knowledge", None
+
+
+def _build_for_mode(
+    mode: str,
+    workspace: str | None,
+    approval: str,
+    approve,
+    demo: bool = False,
+    history: list[ChatMessage] | None = None,
+    llm=None,
+    sandbox=None,
+    notes: NotesStore | None = None,
+    research_persistence: ResearchPersistence | None = None,
+    search_provider=None,
+    budget: Budget | None = None,
+    temperature: float | None = None,
+    max_tokens: int | None = None,
+    max_sources: int | None = None,
+    fetch_timeout_seconds: float | None = None,
+    permission_policy: dict[str, str] | None = None,
+    research_web_enabled: bool | None = None,
+    tools_enabled: bool = True,
+) -> AgentLoop:
+    """Build the loop for a mode.
+
+    ``demo`` swaps in the scripted offline scenario for that mode (and, for
+    research, the canned corpus) so the full workflow — plan, edits with diffs,
+    verification, citations — is drivable from the browser with **no API key**.
+    Without it the auto-selected client is used: the real model when a key is set,
+    otherwise the generic echo mock, which isn't mode-aware.
+    """
+    # A provider without native function calling is still useful for ordinary
+    # questions. Expose no tools to that model instead of rejecting the entire
+    # Coding/Research session during WebSocket initialization.
+    if not tools_enabled and not demo:
+        return build_general_loop(
+            llm=llm,
+            initial_history=history,
+            budget=budget,
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
+    if mode == "coding":
+        if not workspace and not demo:
+            return build_general_loop(
+                llm=llm,
+                initial_history=history,
+                budget=budget,
+                temperature=temperature,
+                max_tokens=max_tokens,
+            )
+        if demo:
+            from .llm.mock_client import MockLLMClient
+            from .llm.scenarios import fix_bank_overdraft_scenario
+
+            llm = MockLLMClient(fix_bank_overdraft_scenario())
+        return build_coding_loop(
+            workspace_dir=workspace,
+            llm=llm,
+            sandbox=sandbox,
+            approval_mode=ApprovalMode(approval),
+            approve=approve,
+            # In the browser we review every edit as a diff before it lands.
+            confirm_writes=True,
+            permission_policy=permission_policy,
+            initial_history=history,
+            budget=budget,
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
+    if mode == "research":
+        if demo:
+            from .llm.mock_client import MockLLMClient
+            from .llm.scenarios import research_mona_lisa_scenario
+            from .search.corpus import CorpusSearchProvider, mona_lisa_corpus
+
+            corpus = mona_lisa_corpus()
+            return build_research_loop(
+                llm=MockLLMClient(research_mona_lisa_scenario()),
+                search_provider=CorpusSearchProvider(corpus),
+                page_fetcher=corpus.fetch,
+                initial_history=history,
+                notes=notes,
+                budget=budget,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                max_sources=max_sources,
+                fetch_timeout_seconds=fetch_timeout_seconds,
+                web_enabled=True,
+                permission_policy=permission_policy,
+                persist_source=(
+                    research_persistence.persist_source if research_persistence else None
+                ),
+                persist_note=(
+                    research_persistence.persist_note if research_persistence else None
+                ),
+            )
+        return build_research_loop(
+            llm=llm,
+            initial_history=history,
+            notes=notes,
+            search_provider=search_provider,
+            budget=budget,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            max_sources=max_sources,
+            fetch_timeout_seconds=fetch_timeout_seconds,
+            web_enabled=research_web_enabled,
+            permission_policy=permission_policy,
+            persist_source=(research_persistence.persist_source if research_persistence else None),
+            persist_note=(research_persistence.persist_note if research_persistence else None),
+        )
+    return build_loop(
+        llm=llm,
+        initial_history=history,
+        budget=budget,
+        temperature=temperature,
+        max_tokens=max_tokens,
+    )
+
+
+def _message_to_wire(m: ChatMessage) -> dict[str, Any]:
+    """A restored message in the shape the UI rebuilds its timeline from.
+
+    Deliberately not the full ``ChatMessage``: the browser only needs enough to
+    redraw the conversation (who said what, which tools ran, and with what).
+
+    ``tool_call_id`` and the call ``arguments`` are both load-bearing. Without the
+    id the UI can only pair a result to its call by *tool name*, which silently
+    mis-attributes results whenever the same tool is called more than once — the
+    normal case for a coding agent. Without the arguments a restored card renders
+    as a bare ``read_file()``, so the user cannot even see the mistake.
+    """
+    return {
+        "role": m.role,
+        "content": m.content,
+        "name": m.name,
+        "tool_call_id": m.tool_call_id,
+        "tool_calls": [
+            {"id": tc.id, "name": tc.name, "arguments": tc.arguments} for tc in m.tool_calls
+        ],
+    }
+
+
+def _report_title(markdown: str) -> str:
+    for line in markdown.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("# "):
+            return stripped[2:].strip()[:200] or "Research report"
+    return "Research report"
+
+
+def _citation_claims(markdown: str) -> list[tuple[int, str]]:
+    """Extract inline report claims without mistaking bibliography rows for claims."""
+
+    claims: list[tuple[int, str]] = []
+    in_source_list = False
+    for raw_line in markdown.splitlines():
+        line = raw_line.strip()
+        heading = re.match(r"^#{1,6}\s+(.+)$", line)
+        if heading:
+            in_source_list = "source" in heading.group(1).lower()
+            continue
+        if not line or in_source_list or re.match(r"^\[\d+\]\s+https?://", line):
+            continue
+        numbers = [int(value) for value in re.findall(r"\[(\d+)\]", line)]
+        if not numbers:
+            continue
+        claim = re.sub(r"\[(\d+)\]", "", line)
+        claim = re.sub(r"\s+([,.;:!?])", r"\1", claim).strip(" -*_`")[:4_000]
+        if not claim:
+            continue
+        claims.extend((number, claim) for number in numbers)
+    return claims
+
+
+class _Connection:
+    """Owns one socket's loop, turn lock, cancel token, and approval futures."""
+
+    def __init__(
+        self,
+        ws: WebSocket,
+        loop: AgentLoop,
+        *,
+        store: SessionStore | None = None,
+        session_id: str | None = None,
+        vectors: VectorStore | None = None,
+        persisted: int = 0,
+        mode: str = "skeleton",
+        protocol_version: str = PROTOCOL_VERSION_V2,
+        run_snapshot: dict[str, Any] | None = None,
+        research_persistence: ResearchPersistence | None = None,
+        retain_history: bool = True,
+        audit_enabled: bool = True,
+        research_notes: NotesStore | None = None,
+        research_basis: str = "model_knowledge",
+        research_web_available: bool = False,
+    ) -> None:
+        self._ws = ws
+        self._loop = loop
+        self._mode = mode
+        self._turn_lock = asyncio.Lock()
+        self._send_lock = asyncio.Lock()
+        self._pending: dict[str, asyncio.Future[ApprovalDecision]] = {}
+        # The token for the turn currently in flight (None when idle).
+        self._cancel: CancelToken | None = None
+        # Persistence. ``_persisted`` is a watermark into loop.history: everything
+        # below it is already in SQLite, so after each turn we only write the tail.
+        self._store = store
+        self._session_id = session_id
+        self._vectors = vectors
+        self._persisted = persisted
+        self._identity = RunIdentity(
+            session_id=session_id,
+            protocol_version=protocol_version,
+        )
+        self._active_task: asyncio.Task[None] | None = None
+        self._terminal_sent = False
+        self._message_text: list[str] = []
+        self._last_usage: dict[str, int] | None = None
+        self._run_snapshot = run_snapshot or {"mode": mode}
+        self._research_persistence = research_persistence
+        self._retain_history = retain_history
+        self._audit_enabled = audit_enabled
+        self._research_notes = research_notes
+        self._synthesis_used = False
+        self._research_basis = research_basis
+        self._research_web_available = research_web_available
+        self._research_degraded_sent = False
+        self._research_failure_count = 0
+        self._transport_attached = True
+
+    @property
+    def session_id(self) -> str | None:
+        return self._session_id
+
+    @property
+    def busy(self) -> bool:
+        return self._active_task is not None and not self._active_task.done()
+
+    @property
+    def detached(self) -> bool:
+        return not self._transport_attached
+
+    def attach_task(self, task: asyncio.Task[None]) -> None:
+        self._active_task = task
+
+    async def send(self, event_type: str, payload: dict[str, Any]) -> None:
+        """Send one event in the stable v2 envelope, persisting it first."""
+        async with self._send_lock:
+            frame = self._identity.envelope(event_type, payload)
+            if (
+                self._store is not None
+                and self._identity.run_id is not None
+                and event_type not in {"prompt_ack"}
+            ):
+                try:
+                    await self._store.append_run_event(
+                        self._identity.run_id,
+                        int(frame["sequence"]),
+                        event_type,
+                        frame,
+                        float(frame["timestamp"]),
+                    )
+                except Exception:
+                    pass
+            if (
+                self._store is not None
+                and self._identity.run_id is not None
+                and event_type == "run_state"
+            ):
+                runtime_state = {
+                    "calling_model": "planning",
+                    "running_tool": "executing",
+                    "awaiting_approval": "awaiting_approval",
+                    "done": "verifying",
+                    "stopped": "cancelled",
+                }.get(str(payload.get("state")))
+                if runtime_state:
+                    try:
+                        await self._store.update_run_status(
+                            self._identity.run_id, runtime_state
+                        )
+                    except Exception:
+                        pass
+            if self._transport_attached:
+                try:
+                    await self._ws.send_json(frame)
+                except (WebSocketDisconnect, RuntimeError):
+                    # The backend owns active runs. Losing a renderer merely
+                    # detaches live delivery; the event above remains durable
+                    # and can be replayed when the session is opened again.
+                    self._transport_attached = False
+
+    async def send_ready(self, payload: dict[str, Any]) -> None:
+        await self.send("ready", payload)
+
+    async def send_tool_output(
+        self, tool_call_id: str, name: str, stream: str, delta: str
+    ) -> None:
+        await self.send(
+            "tool_output_delta",
+            {
+                "tool_call_id": tool_call_id,
+                "name": name,
+                "stream": stream,
+                "delta": delta,
+            },
+        )
+
+    async def record_file_change(self, change: dict[str, Any]) -> None:
+        """Persist the pre-change file body as a session-owned revert point."""
+
+        if self._store is None or self._session_id is None:
+            return
+        before_content = str(change.get("before_content", ""))
+        if len(before_content.encode("utf-8")) > 5 * 1024 * 1024:
+            raise ValueError("file is too large for a local checkpoint")
+        relative_path = str(change.get("path", ""))[:2_000]
+        if not relative_path:
+            raise ValueError("checkpoint path is missing")
+        workspace = self._run_snapshot.get("workspace")
+        workspace_root = workspace.get("path") if isinstance(workspace, dict) else None
+        workspace_profile_id = self._run_snapshot.get("workspace_profile_id")
+        if not isinstance(workspace_root, str) or not workspace_root:
+            raise ValueError("checkpoint workspace is missing")
+        if not isinstance(workspace_profile_id, str) or not workspace_profile_id:
+            raise ValueError("checkpoint workspace profile is missing")
+        before_exists = change.get("before_exists") is True
+        before_sha256 = change.get("before_sha256")
+        after_sha256 = str(change.get("after_sha256", ""))
+        if re.fullmatch(r"[a-f0-9]{64}", after_sha256) is None:
+            raise ValueError("checkpoint after hash is invalid")
+        if before_exists:
+            if (
+                not isinstance(before_sha256, str)
+                or re.fullmatch(r"[a-f0-9]{64}", before_sha256) is None
+                or content_hash(before_content) != before_sha256
+            ):
+                raise ValueError("checkpoint preimage hash is invalid")
+        elif before_sha256 is not None or before_content:
+            raise ValueError("new-file checkpoint has an invalid preimage")
+        metadata = {
+            "path": relative_path,
+            "workspace_profile_id": workspace_profile_id,
+            "workspace_root": canonical_workspace_key(workspace_root),
+            "before_exists": before_exists,
+            "before_sha256": before_sha256,
+            "after_sha256": after_sha256,
+            "diff": str(change.get("diff", ""))[:200_000],
+            "tool_call_id": change.get("tool_call_id"),
+            "reverted": False,
+            "revert_state": "ready",
+        }
+        checkpoint = await self._store.upsert_artifact(
+            uuid.uuid4().hex,
+            self._session_id,
+            run_id=self._identity.run_id,
+            kind="file_checkpoint",
+            title=f"Checkpoint · {relative_path}"[:500],
+            content=before_content,
+            metadata=metadata,
+        )
+        await self.send(
+            "artifact_upserted",
+            {
+                "id": checkpoint.id,
+                "kind": checkpoint.kind,
+                "title": checkpoint.title,
+                # Checkpoint preimages can be several MiB and are not editable
+                # in the renderer. Revert resolves the durable server copy.
+                "content": "",
+                "metadata": checkpoint.metadata,
+            },
+        )
+
+    async def send_busy(self) -> None:
+        await self.send(
+            "error",
+            {
+                "code": "session_busy",
+                "message": "This session already has an active run.",
+                "retryable": True,
+            },
+        )
+
+    async def approve(self, req: ApprovalRequest) -> ApprovalDecision:
+        """Ask the browser to review an action; block on its decision.
+
+        For a write/edit the request carries a unified diff (``detail``) and the
+        proposed content, so the UI can render red/green and offer Approve /
+        Reject / Edit. An "Edit" comes back as an approval with replacement text.
+        """
+        req_id = uuid.uuid4().hex
+        fut: asyncio.Future[ApprovalDecision] = asyncio.get_event_loop().create_future()
+        self._pending[req_id] = fut
+        await self.send(
+            "approval_required",
+            {
+                "id": req_id,
+                "kind": req.kind,
+                "summary": req.summary,
+                "detail": req.detail,
+                "proposed_content": req.proposed_content,
+                "tool_call_id": req.tool_call_id,
+            },
+        )
+        try:
+            decision = await fut
+            # The accountability record: what was proposed, and what the human said.
+            if self._audit_enabled:
+                await get_audit_log().approval(
+                    self._session_id,
+                    kind=req.kind,
+                    summary=req.summary,
+                    approved=decision.approved,
+                    edited=decision.edited_content is not None,
+                    tool_call_id=req.tool_call_id,
+                    run_id=self._identity.run_id,
+                    turn_id=self._identity.turn_id,
+                )
+            if self._store is not None and self._session_id is not None:
+                try:
+                    await self._store.record_approval(
+                        req_id,
+                        self._session_id,
+                        run_id=self._identity.run_id,
+                        turn_id=self._identity.turn_id,
+                        tool_call_id=req.tool_call_id,
+                        kind=req.kind,
+                        summary=req.summary,
+                        decision=(
+                            "edited"
+                            if decision.approved and decision.edited_content is not None
+                            else "approved"
+                            if decision.approved
+                            else "rejected"
+                        ),
+                    )
+                except Exception:
+                    pass
+            return decision
+        finally:
+            self._pending.pop(req_id, None)
+
+    def resolve_approval(self, req_id: str, approved: bool, edited: str | None = None) -> None:
+        fut = self._pending.get(req_id)
+        if fut is not None and not fut.done():
+            fut.set_result(ApprovalDecision(approved=approved, edited_content=edited))
+
+    def stop(self) -> None:
+        """Trip the current turn's cancel token (the UI's Stop button).
+
+        Any approval the turn is blocked on is also released as a rejection, so a
+        run waiting on a diff review stops immediately rather than hanging.
+        """
+        if self._cancel is not None:
+            self._cancel.cancel()
+        for fut in list(self._pending.values()):
+            if not fut.done():
+                fut.set_result(ApprovalDecision.reject())
+
+    def detach(self) -> None:
+        """Detach the renderer while allowing an active backend run to finish."""
+        self._transport_attached = False
+        # Pending approvals remain owned by the backend run. A reconnected
+        # renderer restores the persisted approval event and delivers its answer
+        # through the process-wide run registry.
+
+    async def forward_persisted(self, frame: dict[str, Any]) -> bool:
+        """Forward an already-persisted envelope without assigning a new ID."""
+
+        if not self._transport_attached:
+            return False
+        async with self._send_lock:
+            try:
+                await self._ws.send_json(frame)
+                return True
+            except (WebSocketDisconnect, RuntimeError):
+                self._transport_attached = False
+                return False
+
+    async def run_prompt(self, text: str) -> None:
+        """Drive one turn, streaming every event to the socket, then persist it."""
+        audit = get_audit_log()
+        async with self._turn_lock:
+            self._cancel = CancelToken()
+            self._identity.run_id = uuid.uuid4().hex
+            self._identity.turn_id = uuid.uuid4().hex
+            if self._research_persistence is not None:
+                self._research_persistence.begin_run(self._identity.run_id, text)
+            self._terminal_sent = False
+            self._message_text = []
+            self._last_usage = None
+            self._synthesis_used = False
+            self._research_degraded_sent = False
+            self._research_failure_count = 0
+            if self._research_notes is not None:
+                self._research_notes.begin_run()
+            stopped = False
+            try:
+                if self._vectors is not None:
+                    try:
+                        recalled = await self._vectors.recall(
+                            text,
+                            limit=3,
+                            session_id=self._session_id,
+                        )
+                        self._loop.set_recollections([item.text for item in recalled])
+                    except Exception as exc:
+                        self._loop.set_recollections([])
+                        await self._report_memory_degraded("recall", exc)
+                await self.send(
+                    "prompt_ack",
+                    {"accepted": True, "text_length": len(text)},
+                )
+                if self._mode == "research":
+                    await self.send(
+                        "research_basis_changed",
+                        {
+                            "basis": self._research_basis,
+                            "web_search_available": self._research_web_available,
+                        },
+                    )
+                if self._store is not None and self._session_id is not None:
+                    try:
+                        await self._store.create_run(
+                            self._session_id,
+                            self._identity.run_id,
+                            self._identity.turn_id,
+                            self._run_snapshot,
+                        )
+                    except Exception:
+                        # A run can still proceed if persistence is temporarily
+                        # unavailable; transcript saving reports its own error.
+                        pass
+                await self.send(
+                    "run_snapshot",
+                    {
+                        "state": "planning",
+                        "snapshot": self._run_snapshot,
+                    },
+                )
+                await self.send(
+                    "task_progress",
+                    {
+                        "state": "planning",
+                        "message": "Preparing context and plan",
+                    },
+                )
+                if self._audit_enabled:
+                    await audit.turn(
+                        self._session_id,
+                        "start",
+                        mode=self._mode,
+                        prompt=text,
+                        run_id=self._identity.run_id,
+                        turn_id=self._identity.turn_id,
+                    )
+                pending_text: list[str] = []
+                last_flush = time.monotonic()
+
+                async def flush_text() -> None:
+                    """Emit buffered token text as one frame."""
+                    if pending_text:
+                        delta = "".join(pending_text)
+                        self._message_text.append(delta)
+                        await self.send(
+                            "message_delta",
+                            {"delta": delta},
+                        )
+                        pending_text.clear()
+
+                async for event in self._loop.run_turn(text, cancel=self._cancel):
+                    # Coalesce token deltas. A 200-token answer otherwise sends 200
+                    # separate JSON frames — 200 socket writes on this side and 200
+                    # state updates plus re-renders on the browser's. Buffering to a
+                    # ~16 ms window (about one animation frame) keeps the output
+                    # visibly streaming while cutting frames by an order of magnitude.
+                    if event.type == "text_delta":
+                        pending_text.append(event.delta)
+                        now = time.monotonic()
+                        if (now - last_flush) >= _TEXT_FLUSH_INTERVAL_S:
+                            await flush_text()
+                            last_flush = now
+                        continue
+
+                    # Any other event is a boundary: flush first so ordering holds.
+                    await flush_text()
+                    last_flush = time.monotonic()
+                    if event.type == "turn_end":
+                        stopped = event.stopped
+                    else:
+                        for event_type, payload in canonical_event_payloads(event):
+                            await self.send(event_type, payload)
+                    if event.type == "usage":
+                        self._last_usage = {
+                            "prompt_tokens": event.usage.prompt_tokens,
+                            "completion_tokens": event.usage.completion_tokens,
+                            "total_tokens": event.usage.total_tokens,
+                        }
+                    elif (
+                        event.type == "plan"
+                        and self._store is not None
+                        and self._session_id is not None
+                    ):
+                        await self._store.save_plan(
+                            self._session_id,
+                            self._identity.run_id,
+                            [
+                                {"text": step.text, "status": step.status}
+                                for step in event.steps
+                            ],
+                        )
+                    elif event.type == "tool_result" and event.name == "synthesize" and event.ok:
+                        # The tool returns evidence scaffolding for the model. The
+                        # actual editable artifact is the final assistant Markdown,
+                        # validated and persisted in `_complete_run` below.
+                        self._synthesis_used = True
+                        self._research_basis = "externally_verified"
+                        await self.send(
+                            "research_basis_changed",
+                            {
+                                "basis": self._research_basis,
+                                "web_search_available": self._research_web_available,
+                            },
+                        )
+                    elif (
+                        event.type == "tool_result"
+                        and event.name in {"web_search", "fetch_page"}
+                        and not event.ok
+                    ):
+                        self._research_failure_count += 1
+                        has_evidence = bool(
+                            self._research_notes is not None
+                            and self._research_notes.run_sources()
+                        )
+                        self._research_basis = (
+                            "mixed" if has_evidence else "verification_unavailable"
+                        )
+                        if not self._research_degraded_sent:
+                            self._research_degraded_sent = True
+                            await self.send(
+                                "research_basis_changed",
+                                {
+                                    "basis": self._research_basis,
+                                    "web_search_available": False,
+                                },
+                            )
+                            await self.send(
+                                "error",
+                                {
+                                    "code": "search_degraded",
+                                    "message": (
+                                        "Web verification became unavailable during this run. "
+                                        "Orion will continue with clearly labelled model knowledge "
+                                        "where that remains useful."
+                                    ),
+                                    "fatal": False,
+                                },
+                            )
+                    # Only a few event types are auditable; checking here avoids
+                    # allocating and awaiting a coroutine that does nothing for
+                    # every state/usage/plan event in the stream.
+                    if self._audit_enabled and event.type in _AUDITED_EVENTS:
+                        await self._audit_event(audit, event)
+
+                await flush_text()
+                # Persist on the *normal* path, not in `finally`. If the task is
+                # being cancelled (client vanished mid-turn), every `await` — including
+                # the thread hop SQLite needs — raises CancelledError immediately, so a
+                # `finally` save writes the first message and loses the rest. Shielding
+                # the save covers the cancel-during-save case.
+                await asyncio.shield(self._persist_tail())
+                await self._complete_run(
+                    status="cancelled" if stopped else "completed",
+                    outcome="cancelled" if stopped else "success",
+                    stopped=stopped,
+                )
+            except asyncio.CancelledError:
+                # Torn down mid-turn: still try to save, shielded so the write can
+                # finish even though this task is cancelled.
+                await asyncio.shield(self._persist_tail())
+                raise
+            finally:
+                self._cancel = None
+
+    async def _complete_run(
+        self,
+        *,
+        status: str,
+        outcome: str,
+        stopped: bool,
+        error_code: str | None = None,
+        error_message: str | None = None,
+    ) -> None:
+        """Persist and emit the one terminal event for the current run."""
+        if self._terminal_sent:
+            return
+        self._terminal_sent = True
+        report_artifact = None
+        report_error: str | None = None
+        report_error_code: str | None = None
+        report_text = ""
+        if self._mode == "research" and self._synthesis_used and not stopped:
+            report_text = next(
+                (
+                    message.content or ""
+                    for message in reversed(self._loop.history)
+                    if message.role == "assistant" and message.content
+                ),
+                "",
+            ).strip()
+            source_count = (
+                len(self._research_notes.run_unique_sources()) if self._research_notes else 0
+            )
+            claim_citations = _citation_claims(report_text) if report_text else []
+            cited = sorted({number for number, _claim in claim_citations})
+            invalid = (
+                invalid_citations(
+                    " ".join(f"[{number}]" for number in cited), source_count
+                )
+                if cited
+                else []
+            )
+            if not report_text:
+                report_error = "The research run produced no final report text."
+                report_error_code = "citation_validation_failed"
+            elif source_count and not cited:
+                report_error = "The final report contains no citations to the fetched sources."
+                report_error_code = "citation_validation_failed"
+            elif invalid:
+                report_error = (
+                    "The final report cites source numbers that were not fetched: "
+                    + ", ".join(str(value) for value in invalid)
+                    + "."
+                )
+                report_error_code = "citation_validation_failed"
+            elif self._store is not None and self._session_id is not None:
+                artifact_id = uuid.uuid4().hex
+                citation_rows: list[dict[str, Any]] = []
+                citation_sources: list[dict[str, Any]] = []
+                if self._research_persistence is not None and self._research_notes is not None:
+                    run_sources = self._research_notes.run_unique_sources()
+                    run_notes = self._research_notes.run_notes()
+                    try:
+                        targets: dict[int, tuple[str, str | None]] = {}
+                        for number, source_url in enumerate(run_sources, start=1):
+                            local_source = self._research_notes.source_for(source_url)
+                            persistent_source_id = (
+                                self._research_persistence.source_id(local_source.id)
+                                if local_source is not None
+                                else None
+                            )
+                            if persistent_source_id is None:
+                                raise ValueError("a cited source was not durably registered")
+                            local_note = next(
+                                (note for note in run_notes if note.source == source_url),
+                                None,
+                            )
+                            persistent_note_id = (
+                                self._research_persistence.note_id(local_note.id)
+                                if local_note is not None
+                                else None
+                            )
+                            targets[number] = (persistent_source_id, persistent_note_id)
+                            citation_sources.append(
+                                {
+                                    "number": number,
+                                    "source_id": persistent_source_id,
+                                }
+                            )
+                        for occurrence, (number, claim) in enumerate(claim_citations, start=1):
+                            source_id, note_id = targets[number]
+                            citation_rows.append(
+                                {
+                                    "id": uuid.uuid4().hex,
+                                    "source_id": source_id,
+                                    "note_id": note_id,
+                                    "citation_number": number,
+                                    "locator": f"[{number}] occurrence {occurrence}",
+                                    "claim_text": claim,
+                                }
+                            )
+                    except (KeyError, ValueError):
+                        report_error = (
+                            "The report citation map could not be linked to durable fetched evidence."
+                        )
+                        report_error_code = "citation_persistence_failed"
+                try:
+                    if report_error is None:
+                        metadata: dict[str, Any] = {
+                            "format": "markdown",
+                            "grounded": True,
+                            "citations_validated": True,
+                            "source_count": source_count,
+                            "citation_numbers": cited,
+                        }
+                        if self._research_persistence is not None:
+                            metadata["citation_sources"] = citation_sources
+                        report_artifact = await self._store.upsert_artifact(
+                            artifact_id,
+                            self._session_id,
+                            run_id=self._identity.run_id,
+                            kind="report",
+                            title=_report_title(report_text),
+                            content=report_text,
+                            metadata=metadata,
+                        )
+                        if citation_rows:
+                            await self._store.replace_citations(artifact_id, citation_rows)
+                except Exception:
+                    if report_artifact is not None:
+                        try:
+                            await self._store.delete_artifact(report_artifact.id)
+                        except Exception:
+                            pass
+                        report_artifact = None
+                    # Artifact persistence is part of successful synthesis.  Do
+                    # not lose the terminal event (or claim success) if storage
+                    # fails; keep the raw exception out of the renderer/logs.
+                    report_error = "The final report could not be saved to local storage."
+                    report_error_code = "artifact_persistence_failed"
+            if report_error is not None:
+                status = "failed"
+                outcome = report_error_code or "report_failed"
+                error_code = report_error_code or "report_failed"
+                error_message = report_error
+        await self.send(
+            "notification",
+            {
+                "level": "error" if status == "failed" else "info",
+                "title": (
+                    "Orion task failed"
+                    if status == "failed"
+                    else "Orion task cancelled"
+                    if status == "cancelled"
+                    else "Orion task completed"
+                ),
+                "message": error_message or outcome,
+            },
+        )
+        if self._store is not None and self._identity.run_id is not None:
+            try:
+                await self._store.finish_run(
+                    self._identity.run_id,
+                    status=status,
+                    outcome=outcome,
+                    error_code=error_code,
+                    usage=self._last_usage,
+                )
+            except Exception:
+                pass
+        text = "".join(self._message_text)
+        if text:
+            await self.send("message_completed", {"content": text})
+        if report_artifact is not None:
+            await self.send(
+                "artifact_upserted",
+                {
+                    "id": report_artifact.id,
+                    "kind": report_artifact.kind,
+                    "title": report_artifact.title,
+                    "content": report_artifact.content,
+                    "metadata": report_artifact.metadata,
+                },
+            )
+        if report_error is not None:
+            await self.send(
+                "error",
+                {
+                    "code": report_error_code or "report_failed",
+                    "message": report_error,
+                    "fatal": False,
+                },
+            )
+        await self.send(
+            "run_completed",
+            {
+                "status": status,
+                "outcome": outcome,
+                "stopped": stopped,
+                "error_code": error_code,
+                "error": error_message,
+            },
+        )
+
+    async def fail_run(self, message: str, code: str = "run_failed") -> None:
+        self._loop.seal_failed_turn()
+        await asyncio.shield(self._persist_tail())
+        await self.send(
+            "error",
+            {"code": code, "message": message},
+        )
+        await self._complete_run(
+            status="failed",
+            outcome="error",
+            stopped=False,
+            error_code=code,
+            error_message=message,
+        )
+
+    async def close(self) -> None:
+        """Release this connection and cancel a run only for an explicit close."""
+        self._transport_attached = False
+        self.stop()
+        task = self._active_task
+        current = asyncio.current_task()
+        if task is not None and task is not current and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        client = getattr(self._loop, "_llm", None)
+        closer = getattr(client, "aclose", None)
+        if closer is not None:
+            try:
+                await closer()
+            except Exception:
+                pass
+
+    async def _audit_event(self, audit, event) -> None:
+        """Record the events that constitute *what the agent did* to the machine.
+
+        Text deltas and state changes are conversation noise; tool calls, their
+        results, retries, and turn boundaries are the accountable record.
+        """
+        if event.type == "tool_call":
+            await audit.record(
+                "tool_call",
+                self._session_id,
+                run_id=self._identity.run_id,
+                turn_id=self._identity.turn_id,
+                tool_call_id=event.tool_call_id,
+                tool=event.name,
+                args=event.args,
+            )
+        elif event.type == "tool_result":
+            await audit.record(
+                "tool_result",
+                self._session_id,
+                run_id=self._identity.run_id,
+                turn_id=self._identity.turn_id,
+                tool_call_id=event.tool_call_id,
+                tool=event.name,
+                ok=event.ok,
+                summary=event.summary,
+            )
+        elif event.type == "retry":
+            await audit.record(
+                "retry",
+                self._session_id,
+                run_id=self._identity.run_id,
+                turn_id=self._identity.turn_id,
+                attempt=event.attempt,
+                max_attempts=event.max_attempts,
+                reason=event.reason,
+            )
+        elif event.type == "error":
+            await audit.record(
+                "error",
+                self._session_id,
+                run_id=self._identity.run_id,
+                turn_id=self._identity.turn_id,
+                message=event.message,
+            )
+        elif event.type == "turn_end":
+            await audit.turn(
+                self._session_id,
+                "end",
+                run_id=self._identity.run_id,
+                turn_id=self._identity.turn_id,
+                stopped=event.stopped,
+            )
+
+    async def _persist_tail(self) -> None:
+        """Write the messages appended since the last save, and index the turn.
+
+        Persistence is best-effort by design: a disk hiccup must not take down a
+        live conversation, so failures are reported to the client as a non-fatal
+        error rather than raised into the turn.
+        """
+        if not self._retain_history:
+            self._persisted = len(self._loop.history)
+            return
+        if self._store is None or self._session_id is None:
+            return
+        history = self._loop.history
+        tail = history[self._persisted :]
+        if not tail:
+            return
+        try:
+            await self._store.append_many(self._session_id, tail)
+            self._persisted = len(history)
+            if self._loop.context_summary:
+                await self._store.update_session(
+                    self._session_id, context_summary=self._loop.context_summary
+                )
+
+            # First user message doubles as the session title.
+            session = await self._store.get_session(self._session_id)
+            if session is not None and not session.title:
+                first_user = next((m for m in history if m.role == "user"), None)
+                if first_user and first_user.content:
+                    await self._store.set_title(self._session_id, first_user.content[:80])
+
+        except Exception as exc:
+            await self._send_soft_error(f"could not save session: {exc}")
+            return
+
+        # Vector memory is intentionally isolated from relational persistence.
+        # A degraded Qdrant endpoint must never make a saved chat look failed.
+        if self._vectors is not None:
+            try:
+                await self._index_turn(tail)
+            except Exception as exc:
+                await self._report_memory_degraded("write", exc)
+
+    async def _index_turn(self, tail: list) -> None:
+        """Summarize the turn as one memory: what was asked, what was answered."""
+        asked = next((m.content for m in tail if m.role == "user" and m.content), "")
+        answered = next(
+            (m.content for m in reversed(tail) if m.role == "assistant" and m.content), ""
+        )
+        if not asked and not answered:
+            return
+        assert self._vectors is not None and self._session_id is not None
+        await self._vectors.remember(
+            f"Q: {asked}\nA: {answered}",
+            {
+                "session_id": self._session_id,
+                "run_id": self._identity.run_id,
+                "turn_id": self._identity.turn_id,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "source_type": "conversation_turn",
+                "mode": self._mode,
+            },
+        )
+
+    async def _report_memory_degraded(self, phase: str, exc: Exception) -> None:
+        message = f"Qdrant memory is unavailable; continuing without {phase}."
+        try:
+            await self.send(
+                "error",
+                {
+                    "code": "memory_degraded",
+                    "message": message,
+                    "fatal": False,
+                },
+            )
+        except Exception:
+            pass
+        if self._audit_enabled:
+            await get_audit_log().record(
+                "memory_degraded",
+                self._session_id,
+                phase=phase,
+                run_id=self._identity.run_id,
+                turn_id=self._identity.turn_id,
+                outcome="degraded",
+                error=str(exc),
+            )
+
+    async def _send_soft_error(self, message: str) -> None:
+        try:
+            await self.send(
+                "error",
+                {"code": "persistence_error", "message": message, "fatal": False},
+            )
+        except Exception:
+            pass  # socket already gone; nothing useful left to do
+
+
+async def chat_socket(ws: WebSocket) -> None:
+    allowed, close_code = await authorize_websocket(ws)
+    if not allowed:
+        await ws.close(code=close_code)
+        return
+    await ws.accept(subprotocol=websocket_subprotocol(ws))
+
+    # `/api/v2/ws` is the only route registered for this handler (main.py), so the
+    # negotiated version is a constant. The retired `/ws/chat` route's branches and
+    # `legacy=` event shapes have been removed rather than left behind as dead
+    # residue; `PROTOCOL_VERSION` survives in protocol.py only because it is
+    # stamped on rows already written to disk.
+    protocol_version = PROTOCOL_VERSION_V2
+    mode = ws.query_params.get("mode", "skeleton")
+    workspace = None if auth_required() else ws.query_params.get("workspace")
+    approval = (
+        ApprovalMode.AUTO.value
+        if auth_required()
+        else ws.query_params.get("approval", ApprovalMode.AUTO.value)
+    )
+    demo_enabled = os.getenv("CODE_CHAT_ENABLE_DEMOS", "").lower() in {"1", "true", "yes"}
+    demo = (
+        ws.query_params.get("demo", "").lower() in ("1", "true", "yes")
+        and (demo_enabled or not auth_required())
+    )
+    if mode not in ("skeleton", "coding", "research"):
+        mode = "skeleton"
+    if approval not in {m.value for m in ApprovalMode}:
+        approval = ApprovalMode.AUTO.value
+
+    conn: _Connection | None = None
+
+    async def approve(req: ApprovalRequest) -> ApprovalDecision:
+        # conn is set before any turn can run, so it's non-None here.
+        return await conn.approve(req) if conn else ApprovalDecision.reject()
+
+    # ---- session: resume the one asked for, else start a fresh one ----------
+    store: SessionStore | None = None
+    vectors: VectorStore | None = None
+    restored: list[ChatMessage] = []
+    session_row = None
+    settings_service: SettingsService | None = None
+    app_settings = None
+    resolved_permission_policy: dict[str, str] | None = None
+    session_id = ws.query_params.get("session_id")
+    try:
+        store = SessionStore(config_module.config.db_path)
+        settings_service = get_settings_service()
+        app_settings = settings_service.get_settings()
+        vectors = await asyncio.to_thread(
+            build_vector_store,
+            enabled=(app_settings.memory.enabled if app_settings else None),
+        )
+        if session_id:
+            existing = await store.get_session(session_id)
+            if existing is None:
+                identity = RunIdentity(
+                    session_id=session_id,
+                    protocol_version=protocol_version,
+                )
+                await ws.send_json(
+                    identity.envelope(
+                        "error",
+                        {"code": "session_not_found", "message": "No such session."},
+                    )
+                )
+                await ws.close(code=4404)
+                return
+            if existing is None:
+                session_id = None  # unknown id — fall through to a new session
+            else:
+                session_row = existing
+                restored = await store.messages(session_id)
+                workspace_snapshot = existing.workspace_snapshot or {}
+                persisted_workspace = workspace_snapshot.get("path")
+                if isinstance(persisted_workspace, str) and persisted_workspace:
+                    workspace = persisted_workspace
+                permission_snapshot = existing.permission_snapshot or {}
+                persisted_permission = permission_snapshot.get("mode")
+                raw_capabilities = permission_snapshot.get("capabilities")
+                if isinstance(raw_capabilities, dict):
+                    resolved_permission_policy = {
+                        str(key): str(value)
+                        for key, value in raw_capabilities.items()
+                        if isinstance(key, str) and isinstance(value, str)
+                    }
+                approval = {
+                    "supervised": ApprovalMode.AUTO.value,
+                    "strict": ApprovalMode.READ_ONLY.value,
+                    "full": ApprovalMode.FULL.value,
+                }.get(str(persisted_permission), approval)
+                mode = existing.mode  # the session's mode wins over the query param
+        if not session_id:
+            identity = RunIdentity(
+                session_id=None,
+                protocol_version=protocol_version,
+            )
+            await ws.send_json(
+                identity.envelope(
+                    "error",
+                    {
+                        "code": "session_required",
+                        "message": "Create a session before opening the WebSocket.",
+                    },
+                )
+            )
+            await ws.close(code=4400)
+            return
+        if not session_id:
+            session_id = await store.create_session(mode)
+    except Exception as exc:
+        # Storage is a prerequisite, not a convenience: every run is persisted as
+        # it streams, so a broken store is reported and the socket is closed rather
+        # than silently downgrading to a conversation that would vanish.
+        await ws.send_json(
+            RunIdentity(
+                session_id=session_id,
+                protocol_version=protocol_version,
+            ).envelope(
+                "error",
+                {"code": "memory_unavailable", "message": f"memory unavailable: {exc}"},
+            )
+        )
+        await ws.close(code=1011)
+        return
+
+    provider_client = None
+    selected_profile: ProviderProfile | None = None
+    provider_name = active_backend_name()
+    selected_search_provider: SearchProvider | None = None
+    selected_search_profile_id: str | None = None
+    selected_search_profile_snapshot: dict[str, Any] | None = None
+    research_basis = "model_knowledge"
+    research_warning: str | None = None
+    search_name = active_search_name()
+    selected_sandbox = None
+    sandbox_name = active_sandbox_name()
+    research_persistence: ResearchPersistence | None = None
+    research_notes: NotesStore | None = None
+    try:
+        if session_row is not None:
+            if session_row.requires_rebind:
+                raise ValueError("legacy session requires an explicit provider/workspace rebind")
+            if session_row.provider_profile_id:
+                settings_service = settings_service or get_settings_service()
+                current_profile = settings_service.get_provider_profile(
+                    session_row.provider_profile_id
+                )
+                if not current_profile.enabled:
+                    raise ValueError(
+                        f"provider profile '{current_profile.name}' is disabled; "
+                        "enable it or bind a different provider before running this session"
+                    )
+                public_snapshot = (
+                    dict(session_row.provider_snapshot)
+                    if session_row.provider_snapshot is not None
+                    else current_profile.model_dump(mode="json", exclude={"secret_ref"})
+                )
+                # Use a separate construction copy. Mutating the session row here
+                # would put the opaque credential reference into the persisted run
+                # snapshot assembled below.
+                runtime_profile = dict(public_snapshot)
+                runtime_profile["secret_ref"] = current_profile.secret_ref
+                selected_profile = ProviderProfile.model_validate(runtime_profile)
+                provider_client = build_provider_client(
+                    selected_profile,
+                    secrets=settings_service.secrets,
+                    max_retries=(app_settings.agent.retry_count if app_settings else None),
+                )
+                provider_name = f"{selected_profile.kind.value}:{selected_profile.model}"
+            elif mode in {"coding", "research"}:
+                raise ValueError("this session has no provider snapshot; rebind it in settings")
+            if mode == "coding":
+                workspace_profile = session_row.workspace_snapshot or {}
+                execution_profile = str(workspace_profile.get("execution_profile", "no_exec"))
+                trusted = bool(workspace_profile.get("trusted", False))
+                if workspace and execution_profile == "trusted_host":
+                    if not trusted:
+                        raise ValueError("trusted host execution requires a trusted workspace")
+                    selected_sandbox = LocalSandbox(workspace, allow_host_execution=True)
+                    sandbox_name = "trusted-host"
+                elif workspace and execution_profile == "docker":
+                    if not docker_available():
+                        raise ValueError("Docker is selected but its daemon is not available")
+                    image = project_runtime_image(workspace)
+                    if not docker_image_available(image):
+                        raise ValueError(
+                            f"Docker image '{image}' is not installed. Pull and review it before use."
+                        )
+                    selected_sandbox = DockerSandbox(workspace, image=image)
+                    sandbox_name = f"docker:{image}"
+                elif workspace:
+                    selected_sandbox = LocalSandbox(workspace, allow_host_execution=False)
+                    sandbox_name = "no-exec"
+            if mode == "research" and not demo:
+                settings_service = settings_service or get_settings_service()
+                (
+                    selected_search_provider,
+                    selected_search_profile_id,
+                    selected_search_profile_snapshot,
+                    research_basis,
+                    research_warning,
+                ) = _optional_search_runtime(settings_service)
+                search_name = (
+                    selected_search_provider.name
+                    if selected_search_provider is not None
+                    else "model-knowledge"
+                )
+        if mode == "research" and store is not None and session_id is not None:
+            research_notes = NotesStore()
+            research_persistence = ResearchPersistence(store, session_id)
+            await research_persistence.hydrate(research_notes)
+        effective_context = app_settings.agent.context_window if app_settings else 48_000
+        effective_output = app_settings.agent.max_output_tokens if app_settings else None
+        effective_temperature = None
+        if session_row is not None and session_row.provider_profile_id:
+            effective_context = min(effective_context, selected_profile.context_window)
+            effective_output = min(
+                effective_output if effective_output is not None else selected_profile.max_output_tokens,
+                selected_profile.max_output_tokens,
+            )
+            effective_temperature = selected_profile.temperature
+        run_budget = Budget(
+            max_turns=app_settings.agent.max_turns if app_settings else 25,
+            max_tokens=effective_context,
+        )
+        loop = _build_for_mode(
+            mode,
+            workspace,
+            approval,
+            approve,
+            demo,
+            restored or None,
+            provider_client,
+            selected_sandbox,
+            research_notes,
+            research_persistence,
+            search_provider=selected_search_provider,
+            budget=run_budget,
+            temperature=effective_temperature,
+            max_tokens=effective_output,
+            max_sources=(app_settings.research.max_sources if app_settings else None),
+            fetch_timeout_seconds=(
+                app_settings.research.fetch_timeout_seconds if app_settings else None
+            ),
+            permission_policy=resolved_permission_policy,
+            research_web_enabled=selected_search_provider is not None,
+            tools_enabled=(
+                selected_profile is None
+                or selected_profile.capabilities.tool_calling is not False
+            ),
+        )
+    except Exception as exc:  # bad workspace, etc. — tell the client, don't 500 silently
+        await ws.send_json(
+            RunIdentity(
+                session_id=session_id,
+                protocol_version=protocol_version,
+            ).envelope(
+                "error",
+                {
+                    "code": "session_start_failed",
+                    "message": f"could not start {mode} mode: {exc}",
+                },
+            )
+        )
+        await ws.close()
+        return
+
+    conn = _Connection(
+        ws,
+        loop,
+        store=store,
+        session_id=session_id,
+        vectors=vectors,
+        # The restored messages are already in SQLite; the watermark starts past
+        # them (+1 for the system prompt the loop prepends) so we never re-save.
+        persisted=len(loop.history),
+        mode=mode,
+        protocol_version=protocol_version,
+        run_snapshot={
+            "mode": mode,
+            "provider_profile_id": getattr(session_row, "provider_profile_id", None),
+            "provider": getattr(session_row, "provider_snapshot", None),
+            "workspace_profile_id": getattr(session_row, "workspace_profile_id", None),
+            "workspace": getattr(session_row, "workspace_snapshot", None)
+            or ({"path": workspace} if workspace else None),
+            "permission": getattr(session_row, "permission_snapshot", None)
+            or {"mode": approval},
+            "search_profile_id": selected_search_profile_id,
+            "search_profile": selected_search_profile_snapshot,
+            "research_basis": research_basis,
+            "research_web_available": selected_search_provider is not None,
+        },
+        research_persistence=research_persistence,
+        retain_history=(app_settings.privacy.retain_history if app_settings else True),
+        audit_enabled=(app_settings.privacy.audit_enabled if app_settings else True),
+        research_notes=research_notes,
+        research_basis=research_basis,
+        research_web_available=selected_search_provider is not None,
+    )
+    loop.set_tool_output_callback(conn.send_tool_output)
+    loop.set_file_change_callback(conn.record_file_change)
+    await conn.send_ready(
+        {
+            "mode": mode,
+            "demo": demo,
+            "session_id": session_id,
+            # Replay the restored conversation so a reloaded page redraws it.
+            "history": [_message_to_wire(m) for m in restored],
+            "adapters": {
+                # In demo mode the scripted scenario drives the turn, whatever the
+                # configured client would have been.
+                "llm": "demo-script" if demo else provider_name,
+                "search": "corpus" if (demo and mode == "research") else search_name,
+                "sandbox": sandbox_name,
+                "memory": vectors.name if vectors is not None else "none",
+            },
+            "research": {
+                "basis": research_basis,
+                "web_search_available": selected_search_provider is not None,
+                "search_profile_id": selected_search_profile_id,
+                "warning": research_warning,
+            },
+        }
+    )
+    provider_capabilities = getattr(selected_profile, "capabilities", None)
+    await conn.send(
+        "capabilities_updated",
+        {
+            "mode": mode,
+            "workspace_available": bool(workspace),
+            "web_search_available": selected_search_provider is not None,
+            "provider": (
+                provider_capabilities.model_dump(mode="json")
+                if provider_capabilities is not None
+                else {}
+            ),
+            "permissions": resolved_permission_policy or {},
+        },
+    )
+    relay_task: asyncio.Task[None] | None = None
+    if store is not None and session_id:
+        try:
+            after_sequence = int(ws.query_params.get("after_sequence", "-1"))
+        except ValueError:
+            after_sequence = -1
+        after_sequence = max(-1, min(after_sequence, 10_000_000))
+        recent_runs = await store.runs(session_id, 1)
+        active = active_session_task(session_id)
+        # A brand-new renderer has no cursor. If the backend still owns a run,
+        # replay that run from its beginning so state and pending approvals can
+        # be reconstructed after a full renderer reload.
+        if recent_runs and (after_sequence >= 0 or active is not None):
+            run_id = recent_runs[0].id
+            # A completed run has no live relay to deliver pages after the first
+            # 1,000 events, so drain its durable backlog here. For an active run,
+            # replay only one page synchronously and hand off immediately to the
+            # background relay; otherwise a noisy command could indefinitely
+            # postpone the receive loop (including Stop/approval messages).
+            cursor = await _replay_persisted_run(
+                conn,
+                store,
+                run_id,
+                after_sequence=after_sequence,
+                drain_all=active is None,
+            )
+            if active is not None and not conn.detached:
+                relay_task = asyncio.create_task(
+                    _relay_active_run(conn, store, session_id, run_id, cursor),
+                    name=f"orion-run-relay-{session_id}",
+                )
+
+    try:
+        while True:
+            raw = await ws.receive_json()
+            try:
+                message = parse_client_message(raw)
+            except ValidationError:
+                await conn.send(
+                    "error",
+                    {
+                        "code": "invalid_message",
+                        "message": "Message does not match the strict WebSocket schema.",
+                    },
+                )
+                continue
+
+            if isinstance(message, PromptMessage):
+                supplied = message.text
+                if len(supplied.encode("utf-8")) > 64 * 1024:
+                    await conn.send(
+                        "error",
+                        {"code": "prompt_too_large", "message": "Prompt limit is 64 KiB."},
+                    )
+                    continue
+                text = supplied.strip()
+                if not text:
+                    await conn.send(
+                        "error",
+                        {
+                            "code": "empty_prompt",
+                            "message": "Prompt text must not be empty.",
+                        },
+                    )
+                    continue
+                # Run the turn concurrently so approval replies (which arrive on
+                # this same receive loop) aren't blocked behind the turn.
+                active = active_session_task(session_id)
+                if (
+                    conn.busy
+                    or active is not None
+                    or (workspace is not None and workspace_mutation_active(workspace))
+                ):
+                    await conn.send_busy()
+                    continue
+                task = asyncio.create_task(_guarded_run(conn, text))
+                if session_id:
+                    try:
+                        register_session_run(
+                            session_id,
+                            task,
+                            workspace_root=workspace,
+                            cancel=conn.stop,
+                            approval=conn.resolve_approval,
+                        )
+                    except RuntimeError:
+                        task.cancel()
+                        await conn.send_busy()
+                        continue
+                conn.attach_task(task)
+            elif isinstance(message, ApprovalMessage):
+                edited = message.edited_content
+                if edited is not None and len(edited.encode("utf-8")) > 2 * 1024 * 1024:
+                    await conn.send(
+                        "error",
+                        {
+                            "code": "approval_edit_too_large",
+                            "message": "Edited content limit is 2 MiB.",
+                        },
+                    )
+                    continue
+                if not resolve_session_approval(
+                    session_id,
+                    message.id,
+                    message.approved,
+                    edited,
+                ):
+                    conn.resolve_approval(
+                        message.id,
+                        message.approved,
+                        edited,
+                    )
+            elif isinstance(message, ArtifactUpdateMessage):
+                artifact_id = message.artifact_id
+                content = message.content
+                if (
+                    len(content.encode("utf-8")) > 5 * 1024 * 1024
+                    or store is None
+                    or session_id is None
+                ):
+                    await conn.send(
+                        "error",
+                        {
+                            "code": "invalid_artifact_update",
+                            "message": "Artifact updates require an id and at most 5 MiB of text.",
+                        },
+                    )
+                    continue
+                existing_artifact = await store.artifact(artifact_id)
+                if existing_artifact is None or existing_artifact.session_id != session_id:
+                    await conn.send(
+                        "error",
+                        {"code": "artifact_not_found", "message": "No such session artifact."},
+                    )
+                    continue
+                if existing_artifact.kind != "report":
+                    await conn.send(
+                        "error",
+                        {
+                            "code": "artifact_read_only",
+                            "message": "Only report artifacts can be edited.",
+                        },
+                    )
+                    continue
+                existing_citations = await store.citations(artifact_id)
+                edited_claims = _citation_claims(content)
+                edited_numbers = sorted({number for number, _claim in edited_claims})
+                source_count = int(existing_artifact.metadata.get("source_count", 0) or 0)
+                known_numbers = {
+                    citation.citation_number for citation in existing_citations
+                } or set(range(1, source_count + 1))
+                invalid_numbers = [
+                    number for number in edited_numbers if number not in known_numbers
+                ]
+                if (source_count and not edited_numbers) or invalid_numbers:
+                    message_text = (
+                        "Grounded reports must retain at least one citation."
+                        if not edited_numbers
+                        else "The edit cites source numbers that are not linked to this report: "
+                        + ", ".join(str(number) for number in invalid_numbers)
+                        + "."
+                    )
+                    await conn.send(
+                        "error",
+                        {
+                            "code": "citation_validation_failed",
+                            "message": message_text,
+                        },
+                    )
+                    continue
+                metadata = dict(existing_artifact.metadata)
+                metadata["citation_numbers"] = edited_numbers
+                metadata["citations_validated"] = True
+                updated = await store.upsert_artifact(
+                    artifact_id,
+                    session_id,
+                    run_id=existing_artifact.run_id,
+                    kind=existing_artifact.kind,
+                    title=existing_artifact.title,
+                    content=content,
+                    metadata=metadata,
+                )
+                if existing_citations:
+                    targets = {
+                        citation.citation_number: citation
+                        for citation in existing_citations
+                    }
+                    await store.replace_citations(
+                        artifact_id,
+                        [
+                            {
+                                "id": uuid.uuid4().hex,
+                                "source_id": targets[number].source_id,
+                                "note_id": targets[number].note_id,
+                                "citation_number": number,
+                                "locator": f"[{number}] occurrence {occurrence}",
+                                "claim_text": claim,
+                            }
+                            for occurrence, (number, claim) in enumerate(
+                                edited_claims, start=1
+                            )
+                        ],
+                    )
+                await conn.send(
+                    "artifact_upserted",
+                    {
+                        "id": updated.id,
+                        "kind": updated.kind,
+                        "title": updated.title,
+                        "content": updated.content,
+                        "metadata": updated.metadata,
+                    },
+                )
+            elif isinstance(message, TerminalInputMessage):
+                await conn.send(
+                    "error",
+                    {
+                        "code": "terminal_not_active",
+                        "message": "No approved interactive terminal is active for this session.",
+                    },
+                )
+            elif isinstance(message, CancelMessage):
+                # The Stop button: cooperative cancel, handled here on the receive
+                # loop so it lands even while a turn is running. On a reconnect
+                # the active run may still belong to the detached connection, so
+                # cancel through the process-wide registry first.
+                if not cancel_session_run(conn.session_id):
+                    conn.stop()
+    except WebSocketDisconnect:
+        pass
+    finally:
+        if relay_task is not None:
+            relay_task.cancel()
+            await asyncio.gather(relay_task, return_exceptions=True)
+        if conn.busy:
+            # Navigation and renderer reloads must not own agent lifetime. The
+            # run continues, writing replayable events to SQLite.
+            conn.detach()
+        else:
+            await conn.close()
+
+
+async def _guarded_run(conn: _Connection, text: str) -> None:
+    """Run a prompt, converting any unexpected error into a wire error event."""
+    try:
+        await conn.run_prompt(text)
+    except WebSocketDisconnect:
+        pass
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        try:
+            await conn.fail_run(f"turn failed: {exc}")
+        except Exception:
+            pass
+    finally:
+        if conn.detached:
+            await conn.close()
+
+
+async def _replay_persisted_run(
+    conn: _Connection,
+    store: SessionStore,
+    run_id: str,
+    *,
+    after_sequence: int,
+    drain_all: bool,
+) -> int:
+    """Forward persisted run pages in order and return the last sequence sent.
+
+    Completed runs use ``drain_all=True`` because no live relay exists to send
+    their remaining pages. Active runs deliberately replay one page only before
+    the caller starts :func:`_relay_active_run`, keeping the control channel
+    responsive even while output is still arriving.
+    """
+
+    cursor = after_sequence
+    while not conn.detached:
+        replay = await store.run_events(
+            run_id,
+            after_sequence=cursor,
+            limit=1_000,
+        )
+        for event in replay:
+            if not await conn.forward_persisted(event.payload):
+                return cursor
+            cursor = max(cursor, event.sequence)
+        if not drain_all or len(replay) < 1_000:
+            return cursor
+    return cursor
+
+
+async def _relay_active_run(
+    conn: _Connection,
+    store: SessionStore,
+    session_id: str,
+    run_id: str,
+    cursor: int,
+) -> None:
+    """Relay durable future events to a renderer that reattached mid-run."""
+
+    while not conn.detached:
+        events = await store.run_events(
+            run_id,
+            after_sequence=cursor,
+            limit=1_000,
+        )
+        for event in events:
+            if not await conn.forward_persisted(event.payload):
+                return
+            cursor = max(cursor, event.sequence)
+        if active_session_task(session_id) is None:
+            # Drain every final page: a command may persist several thousand
+            # output events between this relay's polls and task completion.
+            await _replay_persisted_run(
+                conn,
+                store,
+                run_id,
+                after_sequence=cursor,
+                drain_all=True,
+            )
+            return
+        await asyncio.sleep(0.1)

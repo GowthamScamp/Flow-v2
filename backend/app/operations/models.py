@@ -1,0 +1,59 @@
+"""Strict public models for background work such as Ollama model pulls."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from enum import Enum
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from ..settings.models import utc_now
+
+
+class OperationKind(str, Enum):
+    OLLAMA_PULL = "ollama_pull"
+
+
+class OperationStatus(str, Enum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    INTERRUPTED = "interrupted"
+
+
+TERMINAL_OPERATION_STATUSES = {
+    OperationStatus.SUCCEEDED,
+    OperationStatus.FAILED,
+    OperationStatus.CANCELLED,
+    OperationStatus.INTERRUPTED,
+}
+
+
+class OperationRecord(BaseModel):
+    model_config = ConfigDict(extra="forbid", validate_assignment=True, str_strip_whitespace=True)
+
+    id: str = Field(default_factory=lambda: uuid.uuid4().hex, min_length=1, max_length=64)
+    kind: OperationKind
+    provider_id: str = Field(min_length=1, max_length=64)
+    target: str = Field(min_length=1, max_length=200)
+    status: OperationStatus = OperationStatus.QUEUED
+    progress: float | None = Field(default=None, ge=0.0, le=1.0)
+    completed: int | None = Field(default=None, ge=0)
+    total: int | None = Field(default=None, ge=0)
+    message: str = Field(default="Queued", max_length=2_000)
+    error: str | None = Field(default=None, max_length=2_000)
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+
+
+__all__ = [
+    "OperationKind",
+    "OperationRecord",
+    "OperationStatus",
+    "TERMINAL_OPERATION_STATUSES",
+]

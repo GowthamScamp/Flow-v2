@@ -1,0 +1,211 @@
+import { useEffect, useMemo } from "react";
+import { useLocation, useNavigate } from "./app/navigation";
+import { ApprovalDialog } from "./components/ApprovalDialog";
+import { ConfirmProvider } from "./components/ConfirmDialog";
+import { ModeHome } from "./components/ModeHome";
+import { Onboarding } from "./components/Onboarding";
+import { SettingsDrawer } from "./components/SettingsDrawer";
+import { TaskCenter } from "./components/TaskCenter";
+import { type Section } from "./components/SettingsView";
+import { Workbench } from "./components/Workbench";
+import { WorkflowLanding } from "./components/WorkflowLanding";
+import { OrionLogo } from "./components/brand/OrionLogo";
+import { useApp } from "./store/app";
+import { useTheme } from "./store/theme";
+
+const SETTINGS_SECTIONS = new Set<Section>([
+  "providers",
+  "workspaces",
+  "permissions",
+  "research",
+  "memory",
+  "agent",
+  "limits",
+  "privacy",
+  "appearance",
+  "shortcuts",
+  "desktop",
+  "diagnostics",
+  "audit",
+]);
+
+export default function App() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const initialize = useApp((state) => state.initialize);
+  const refresh = useApp((state) => state.refresh);
+  const bootstrap = useApp((state) => state.bootstrap);
+  const loading = useApp((state) => state.loading);
+  const error = useApp((state) => state.error);
+  const initTheme = useTheme((state) => state.init);
+  const setTheme = useTheme((state) => state.setTheme);
+
+  useEffect(() => initTheme(), [initTheme]);
+  useEffect(() => {
+    void initialize();
+  }, [initialize]);
+  useEffect(() => {
+    if (!bootstrap) return;
+    const appearance = bootstrap.settings.appearance;
+    setTheme(appearance.theme);
+    document.documentElement.style.fontSize = `${Math.round(appearance.font_scale * 100)}%`;
+    document.documentElement.classList.toggle(
+      "reduced-motion",
+      appearance.reduced_motion
+    );
+  }, [bootstrap?.settings.updated_at, setTheme]);
+  useEffect(() => {
+    if (bootstrap && !loading && !error) {
+      window.codeChatDesktop?.rendererReady?.();
+    }
+  }, [bootstrap?.settings.updated_at, error, loading]);
+
+  const legacySection = useMemo(() => {
+    if (!location.pathname.startsWith("/settings")) return null;
+    const requested = location.pathname.split("/")[2] as Section | undefined;
+    return requested && SETTINGS_SECTIONS.has(requested) ? requested : "providers";
+  }, [location.pathname]);
+
+  useEffect(() => {
+    if (!legacySection) return;
+    navigate(`/?settings=${legacySection}`, { replace: true });
+  }, [legacySection, navigate]);
+
+  if (loading) {
+    return (
+      <AppStatus
+        busy
+        title="Starting Orion"
+        detail="Loading secure local settings and provider health…"
+      />
+    );
+  }
+  if (error || !bootstrap) {
+    return (
+      <AppStatus
+        title="The local agent is unavailable"
+        detail={error ?? "Bootstrap did not return data."}
+        action={
+          <button className="primary-action" onClick={() => void initialize()}>
+            Retry connection
+          </button>
+        }
+      />
+    );
+  }
+  if (bootstrap.onboarding_required) {
+    return <Onboarding bootstrap={bootstrap} onComplete={refresh} />;
+  }
+
+  const params = new URLSearchParams(location.search);
+  const requestedSection = params.get("settings") as Section | null;
+  const auditRoute = location.pathname === "/audit";
+  const section =
+    auditRoute
+      ? "audit"
+      : requestedSection && SETTINGS_SECTIONS.has(requestedSection)
+        ? requestedSection
+        : "providers";
+  const settingsOpen = auditRoute || requestedSection !== null;
+
+  function openSettings(nextSection = "providers") {
+    const next = new URLSearchParams(location.search);
+    next.set("settings", nextSection);
+    navigate(`${location.pathname}?${next.toString()}`);
+  }
+
+  function closeSettings() {
+    if (auditRoute) {
+      navigate("/");
+      return;
+    }
+    const next = new URLSearchParams(location.search);
+    next.delete("settings");
+    const suffix = next.toString();
+    navigate(`${location.pathname}${suffix ? `?${suffix}` : ""}`, { replace: true });
+  }
+
+  const codingMatch = /^\/coding\/([^/]+)$/.exec(location.pathname);
+  const researchMatch = /^\/research\/([^/]+)$/.exec(location.pathname);
+  let screen: React.ReactNode;
+  if (codingMatch) {
+    screen = (
+      <Workbench
+        bootstrap={bootstrap}
+        mode="coding"
+        requestedSessionId={codingMatch[1] === "new" ? null : codingMatch[1]}
+        draft={codingMatch[1] === "new"}
+        onOpenSettings={openSettings}
+        settingsSection={settingsOpen ? section : null}
+        onBack={() => navigate("/coding")}
+      />
+    );
+  } else if (researchMatch) {
+    screen = (
+      <Workbench
+        bootstrap={bootstrap}
+        mode="research"
+        requestedSessionId={researchMatch[1] === "new" ? null : researchMatch[1]}
+        draft={researchMatch[1] === "new"}
+        onOpenSettings={openSettings}
+        settingsSection={settingsOpen ? section : null}
+        onBack={() => navigate("/research")}
+      />
+    );
+  } else if (location.pathname === "/coding") {
+    screen = (
+      <ModeHome bootstrap={bootstrap} mode="coding" onOpenSettings={openSettings} />
+    );
+  } else if (location.pathname === "/research") {
+    screen = (
+      <ModeHome bootstrap={bootstrap} mode="research" onOpenSettings={openSettings} />
+    );
+  } else {
+    screen = (
+      <WorkflowLanding bootstrap={bootstrap} onOpenSettings={openSettings} />
+    );
+  }
+
+  return (
+    <ConfirmProvider>
+      {screen}
+      <SettingsDrawer
+        bootstrap={bootstrap}
+        open={settingsOpen}
+        section={section}
+        onClose={closeSettings}
+      />
+      <TaskCenter sessions={bootstrap.sessions} />
+      <ApprovalDialog />
+    </ConfirmProvider>
+  );
+}
+
+function AppStatus({
+  title,
+  detail,
+  action,
+  busy = false,
+}: {
+  title: string;
+  detail: string;
+  action?: React.ReactNode;
+  /** Show that work is still in progress, rather than looking hung. */
+  busy?: boolean;
+}) {
+  return (
+    <main className="app-status" role="status" aria-busy={busy}>
+      <div className="status-mark">
+        <OrionLogo size={24} />
+      </div>
+      <h1>{title}</h1>
+      <p>{detail}</p>
+      {busy && (
+        <div className="status-progress" aria-hidden>
+          <span />
+        </div>
+      )}
+      {action}
+    </main>
+  );
+}

@@ -1,0 +1,116 @@
+import { useState } from "react";
+import { ArrowRight, Check, Pencil, Trash2, X } from "lucide-react";
+import type { SessionSummary } from "../api/types";
+import { useSessionActions } from "./useSessionActions";
+
+/**
+ * One conversation in a list, with the actions that manage it.
+ *
+ * The mode home and the launch screen used to render a conversation as a single
+ * `<button>` wrapping the whole row, which left opening it as the only thing you
+ * could do — and made rename and delete impossible to add, because a button
+ * cannot contain buttons. The row is a wrapper here, and the open target is one
+ * control inside it alongside the others.
+ */
+export function SessionEntry({
+  session,
+  leading,
+  subtitle,
+  onOpen,
+  onChanged,
+  selected,
+  onToggleSelected,
+}: {
+  session: SessionSummary;
+  /** Optional badge shown ahead of the title, e.g. the conversation's mode. */
+  leading?: React.ReactNode;
+  subtitle: React.ReactNode;
+  onOpen: () => void;
+  onChanged: () => void | Promise<void>;
+  /** Omit both to render a list with no selection column at all. */
+  selected?: boolean;
+  onToggleSelected?: () => void;
+}) {
+  const { rename, remove, error } = useSessionActions(onChanged);
+  const [editing, setEditing] = useState(false);
+  const [title, setTitle] = useState("");
+
+  function beginRename() {
+    setTitle(session.title === "(untitled)" ? "" : session.title);
+    setEditing(true);
+  }
+
+  if (editing) {
+    return (
+      <div className="session-entry">
+        <form
+          className="session-rename"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void rename(session, title).then((saved) => {
+              if (saved) setEditing(false);
+            });
+          }}
+        >
+          <input
+            autoFocus
+            maxLength={200}
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+            aria-label="Conversation title"
+          />
+          <button type="submit" disabled={!title.trim()} aria-label="Save title">
+            <Check aria-hidden size={12} />
+          </button>
+          <button type="button" onClick={() => setEditing(false)} aria-label="Cancel rename">
+            <X aria-hidden size={12} />
+          </button>
+        </form>
+      </div>
+    );
+  }
+
+  return (
+    <div className={`session-entry ${selected ? "selected" : ""}`}>
+      {onToggleSelected && (
+        <input
+          type="checkbox"
+          className="session-entry-select"
+          checked={Boolean(selected)}
+          onChange={onToggleSelected}
+          aria-label={`Select ${session.title}`}
+        />
+      )}
+      <button
+        className="session-entry-open"
+        onClick={onOpen}
+        disabled={session.requires_rebind}
+        title={
+          session.requires_rebind
+            ? "This legacy session must be rebound to a provider and workspace."
+            : session.title
+        }
+      >
+        {leading}
+        <span className="session-entry-text">
+          <strong>{session.title}</strong>
+          <small>{subtitle}</small>
+        </span>
+        <ArrowRight aria-hidden size={14} />
+      </button>
+      <div className="session-actions">
+        <button onClick={beginRename} aria-label={`Rename ${session.title}`}>
+          <Pencil aria-hidden size={11} />
+        </button>
+        <button onClick={() => void remove(session)} aria-label={`Delete ${session.title}`}>
+          <Trash2 aria-hidden size={11} />
+        </button>
+      </div>
+      {error && (
+        <p className="session-entry-error" role="status">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}

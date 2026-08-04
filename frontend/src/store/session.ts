@@ -1,0 +1,828 @@
+// The single source of UI truth (Zustand). It consumes ServerEvents from the
+// socket and turns them into a renderable timeline; components subscribe to
+// slices of it. All socket wiring lives here so components stay declarative.
+
+import { create } from "zustand";
+import { backend } from "../api/client";
+import type { ArtifactRecord } from "../api/types";
+import type { ResearchBasis } from "../api/types";
+import { ChatSocket, type Mode } from "../ws/client";
+import type {
+  AgentState,
+  NotificationEvent,
+  PlanStep,
+  RestoredMessage,
+  RunProgressState,
+  ServerEvent,
+} from "../ws/events";
+
+const MODES: readonly Mode[] = ["coding", "research", "skeleton"];
+
+/** Guards the free-form `mode` string a stored session summary carries. */
+function isMode(value: unknown): value is Mode {
+  return typeof value === "string" && (MODES as readonly string[]).includes(value);
+}
+
+export interface UserMessage {
+  kind: "user";
+  id: string;
+  text: string;
+}
+export interface AssistantMessage {
+  kind: "assistant";
+  id: string;
+  text: string;
+  streaming: boolean;
+}
+export interface ToolCard {
+  kind: "tool";
+  id: string;
+  toolCallId: string;
+  name: string;
+  args: Record<string, unknown>;
+  status: "running" | "ok" | "error";
+  result?: string;
+  liveOutput?: string;
+}
+export interface ErrorItem {
+  kind: "error";
+  id: string;
+  message: string;
+  code?: string;
+}
+/** A transient provider failure being retried — a warning, not a failure. */
+export interface RetryItem {
+  kind: "retry";
+  id: string;
+  attempt: number;
+  maxAttempts: number;
+  reason: string;
+}
+
+export type TimelineItem = UserMessage | AssistantMessage | ToolCard | ErrorItem | RetryItem;
+
+export interface PendingApproval {
+  id: string;
+  kind: string;
+  summary: string;
+  /** A unified diff for write/edit requests; a command string otherwise. */
+  detail: string;
+  /** The proposed file content, present only for write/edit requests. */
+  proposedContent: string | null;
+}
+
+export interface Adapters {
+  llm: string;
+  search: string;
+  sandbox: string;
+  memory: string;
+}
+
+export interface CapabilitySnapshot {
+  mode: string;
+  workspaceAvailable: boolean;
+  webSearchAvailable: boolean;
+  provider: Record<string, unknown>;
+  permissions: Record<string, unknown>;
+}
+
+export interface TaskProgress {
+  state: RunProgressState;
+  message: string;
+}
+
+interface SessionState {
+  mode: Mode;
+  /** Whether a valid provider selection allows a backend session/socket. */
+  transportEnabled: boolean;
+  connected: boolean;
+  agentState: AgentState;
+  busy: boolean; // a turn is in flight
+  adapters: Adapters | null;
+  timeline: TimelineItem[];
+  usage: { context: number; budget: number } | null;
+  approval: PendingApproval | null;
+  /** The agent's live checklist; empty until it publishes one. */
+  plan: PlanStep[];
+  artifacts: ArtifactRecord[];
+  /** Set while a Stop has been sent but the turn hasn't ended yet. */
+  stopping: boolean;
+  /** Drive the scripted offline scenario, so the full flow works with no API key. */
+  demo: boolean;
+  /** The conversation this socket is attached to; survives reloads. */
+  sessionId: string | null;
+  /** Reconnect attempt in flight; 0 when connected or cleanly closed. */
+  reconnectAttempt: number;
+  researchBasis: ResearchBasis;
+  researchWebAvailable: boolean;
+  researchWarning: string | null;
+  taskProgress: TaskProgress | null;
+  capabilities: CapabilitySnapshot | null;
+  notifications: NotificationEvent[];
+
+  connect: (mode?: Mode, sessionId?: string | null) => void;
+  setTransportEnabled: (enabled: boolean) => void;
+  /**
+   * Choose the mode for the conversation being started. Never discards an
+   * existing transcript — see `startConversation` for the explicit path.
+   */
+  setMode: (mode: Mode) => void;
+  setDemo: (demo: boolean) => void;
+  /** Reopen a past conversation by id (null starts a fresh one). */
+  resumeSession: (sessionId: string | null) => void;
+  /** Start a new snapshotted session after provider/workspace/safety changes. */
+  newSession: () => void;
+  /**
+   * The one deliberate way to abandon the current conversation and open a fresh
+   * one, optionally in a different mode. Everything destructive goes through
+   * here so it can never happen as a side effect of a toggle.
+   */
+  startConversation: (mode?: Mode) => void;
+  /** Skip the reconnect backoff and retry now. */
+  reconnectNow: () => void;
+  /** Send immediately; false means the caller must preserve the draft. */
+  sendPrompt: (text: string) => Promise<boolean>;
+  /** Approve (optionally with hand-edited content) or reject the pending review. */
+  answerApproval: (approved: boolean, editedContent?: string) => void;
+  /** Ask the backend to cancel the turn in flight. */
+  stop: () => void;
+  updateArtifact: (artifactId: string, content: string) => boolean;
+}
+
+let socket: ChatSocket | null = null;
+let connectionGeneration = 0;
+let transportEnabled = false;
+let idSeq = 0;
+const nextId = () => `i${++idSeq}`;
+
+/** Where the last conversation id is kept so a reload can reattach to it. */
+const LAST_SESSION_KEY = "orion:last-session";
+
+function rememberSession(sessionId: string): void {
+  try {
+    localStorage.setItem(LAST_SESSION_KEY, sessionId);
+  } catch {
+    // The durable session remains in SQLite; this is only a reload convenience.
+  }
+}
+
+function forgetSession(): void {
+  try {
+    localStorage.removeItem(LAST_SESSION_KEY);
+  } catch {
+    // Storage can be unavailable under hardened browser policy.
+  }
+}
+
+/**
+ * Turn a restored message list back into a renderable timeline.
+ *
+ * The stored shape is the model's view (assistant messages carry tool_calls, tool
+ * messages carry their results). The UI's view is flat: bubbles and tool cards.
+ *
+ * Pairing is **by `tool_call_id`**, never by tool name. Name-matching looks fine
+ * in testing and then silently mis-attributes results the moment the same tool
+ * runs twice — which for a coding agent (three `read_file`s, two `run_command`s)
+ * is the normal case, not an edge case. A user who spots the transcript claiming
+ * file A's contents came from file B has no reason to trust the approval dialog
+ * either, so this is worth being strict about.
+ */
+function rebuildTimeline(history: RestoredMessage[]): TimelineItem[] {
+  const items: TimelineItem[] = [];
+  // tool_call id -> the card awaiting its result.
+  const pending = new Map<string, ToolCard>();
+
+  for (const m of history) {
+    if (m.role === "system") continue;
+
+    if (m.role === "user") {
+      items.push({ kind: "user", id: nextId(), text: m.content ?? "" });
+      continue;
+    }
+
+    if (m.role === "assistant") {
+      if (m.content) {
+        items.push({ kind: "assistant", id: nextId(), text: m.content, streaming: false });
+      }
+      for (const tc of m.tool_calls) {
+        const card: ToolCard = {
+          kind: "tool",
+          id: nextId(),
+          toolCallId: tc.id,
+          name: tc.name,
+          args: parseArgs(tc.arguments),
+          status: "running",
+        };
+        pending.set(tc.id, card);
+        items.push(card);
+      }
+      continue;
+    }
+
+    if (m.role === "tool" && m.tool_call_id) {
+      const card = pending.get(m.tool_call_id);
+      if (card) {
+        card.status = "ok";
+        card.result = m.content ?? "";
+        pending.delete(m.tool_call_id);
+      }
+    }
+  }
+
+  // Anything never answered (an interrupted turn) shouldn't spin forever.
+  for (const card of pending.values()) card.status = "error";
+  return items;
+}
+
+/** Tool arguments arrive as the raw JSON string the model produced, which may be
+ *  malformed — that's exactly why the loop keeps it as a string. Never throw. */
+function parseArgs(raw: string | undefined): Record<string, unknown> {
+  if (!raw) return {};
+  try {
+    const value = JSON.parse(raw);
+    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  } catch {
+    return {};
+  }
+}
+
+export const useSession = create<SessionState>((set, get) => {
+  let textDeltaBuffer = "";
+  let textDeltaFrame: number | null = null;
+
+  function flushTextDeltas(): void {
+    if (!textDeltaBuffer) return;
+    const delta = textDeltaBuffer;
+    textDeltaBuffer = "";
+    textDeltaFrame = null;
+    set((state) => reduce(state, { type: "text_delta", delta }));
+  }
+
+  function resetTextDeltas(): void {
+    textDeltaBuffer = "";
+    if (textDeltaFrame !== null) {
+      window.cancelAnimationFrame(textDeltaFrame);
+      textDeltaFrame = null;
+    }
+  }
+
+  function retireConnection(): void {
+    connectionGeneration += 1;
+    socket?.close();
+    socket = null;
+    resetTextDeltas();
+  }
+
+  function handleEvent(ev: ServerEvent): void {
+    if (ev.type === "text_delta") {
+      textDeltaBuffer += ev.delta;
+      if (textDeltaFrame === null) {
+        textDeltaFrame = window.requestAnimationFrame(flushTextDeltas);
+      }
+      return;
+    }
+    flushTextDeltas();
+    set((s) => reduce(s, ev));
+  }
+
+  async function openSocket(
+    requestedMode: Mode,
+    demo: boolean,
+    sessionId: string | null,
+    initialPrompt?: string
+  ): Promise<boolean> {
+    const generation = ++connectionGeneration;
+    socket?.close();
+    socket = null;
+    set({ connected: false, reconnectAttempt: 0 });
+    let resolvedSession = sessionId;
+    let mode = requestedMode;
+    try {
+      if (resolvedSession) {
+        const rows = await backend.sessions();
+        if (generation !== connectionGeneration) return false;
+        const row = rows.find(
+          (item) => item.id === resolvedSession && !item.requires_rebind
+        );
+        if (!row) {
+          resolvedSession = null;
+        } else if (isMode(row.mode) && row.mode !== mode) {
+          // A conversation carries the mode it was created in. Adopting it on
+          // resume keeps the badge, the prompt composition, and the tool
+          // registry in agreement with the transcript being reopened.
+          mode = row.mode;
+          set({ mode });
+        }
+      }
+      if (!resolvedSession) {
+        if (!initialPrompt) {
+          set({ sessionId: null });
+          return false;
+        }
+        const created = await backend.createSession({ mode });
+        if (generation !== connectionGeneration) return false;
+        resolvedSession = created.id;
+      }
+      rememberSession(resolvedSession);
+      const artifacts = await backend.artifacts(resolvedSession).catch(() => []);
+      if (generation !== connectionGeneration) return false;
+      set({ sessionId: resolvedSession, artifacts });
+    } catch (error) {
+      if (generation !== connectionGeneration) return false;
+      set((state) => ({
+        connected: false,
+        timeline: [
+          ...state.timeline,
+          {
+            kind: "error",
+            id: nextId(),
+            message: error instanceof Error ? error.message : String(error),
+          },
+        ],
+      }));
+      return false;
+    }
+    let settle: ((value: boolean) => void) | null = null;
+    let settled = false;
+    const opened = new Promise<boolean>((resolve) => {
+      settle = resolve;
+    });
+    const finishOpen = (value: boolean) => {
+      if (settled) return;
+      settled = true;
+      settle?.(value);
+    };
+    const nextSocket = new ChatSocket(
+      mode,
+      {
+        onEvent: (event) => {
+          if (generation !== connectionGeneration) return;
+          handleEvent(event);
+          if (event.type === "ready") {
+            set({ connected: true, reconnectAttempt: 0 });
+            if (initialPrompt) {
+              const sent = nextSocket.send({ type: "prompt", text: initialPrompt });
+              if (sent) {
+                set((state) => ({
+                  busy: true,
+                  stopping: false,
+                  timeline: [
+                    ...state.timeline,
+                    { kind: "user", id: nextId(), text: initialPrompt },
+                  ],
+                }));
+              }
+              finishOpen(sent);
+            } else {
+              finishOpen(true);
+            }
+          }
+        },
+        onOpen: () => undefined,
+        // A transient drop does not end the backend-owned run. Keep active and
+        // approval state until replay supplies a terminal event.
+        onClose: (attempt) => {
+          if (generation !== connectionGeneration) return;
+          set({
+            connected: false,
+            reconnectAttempt: attempt,
+          });
+          finishOpen(false);
+        },
+      },
+      demo,
+      resolvedSession
+    );
+    if (generation !== connectionGeneration) {
+      nextSocket.close();
+      return false;
+    }
+    socket = nextSocket;
+    nextSocket.connect();
+    return opened;
+  }
+
+  return {
+    mode: "coding",
+    transportEnabled: false,
+    connected: false,
+    agentState: "idle",
+    busy: false,
+    adapters: null,
+    timeline: [],
+    usage: null,
+    approval: null,
+    plan: [],
+    artifacts: [],
+    stopping: false,
+    demo: false,
+    sessionId: null,
+    reconnectAttempt: 0,
+    researchBasis: "model_knowledge",
+    researchWebAvailable: false,
+    researchWarning: null,
+    taskProgress: null,
+    capabilities: null,
+    notifications: [],
+
+    connect: (mode, requestedSessionId = null) => {
+      const m = mode ?? get().mode;
+      retireConnection();
+      set({
+        ...FRESH,
+        mode: m,
+        sessionId: requestedSessionId,
+        adapters: null,
+        connected: false,
+        busy: false,
+        reconnectAttempt: 0,
+      });
+      if (transportEnabled && requestedSessionId) {
+        void openSocket(m, get().demo, requestedSessionId);
+      }
+    },
+
+    setTransportEnabled: (enabled) => {
+      transportEnabled = enabled;
+      if (!enabled) {
+        retireConnection();
+        set({
+          transportEnabled: false,
+          connected: false,
+          busy: false,
+          stopping: false,
+          approval: null,
+        });
+        return;
+      }
+      set({ transportEnabled: true });
+      if (!get().connected && get().sessionId) {
+        void openSocket(get().mode, get().demo, get().sessionId);
+      }
+    },
+
+    setMode: (mode) => {
+      if (mode === get().mode) return;
+      // Mode belongs to the conversation, so choosing one never discards a
+      // transcript. An untouched conversation is simply reopened in the new
+      // mode — there is nothing to lose, and the backend fixes mode at session
+      // creation. Once a turn exists, the choice applies to the next
+      // conversation and the caller must go through `startConversation`.
+      if (get().sessionId || get().timeline.length > 0) return;
+      forgetSession();
+      retireConnection();
+      set({
+        ...FRESH,
+        mode,
+        busy: false,
+        connected: false,
+        reconnectAttempt: 0,
+        sessionId: null,
+      });
+    },
+
+    setDemo: (demo) => {
+      if (demo === get().demo) return;
+      // The scripted client is chosen at connect time, so this reconnects.
+      retireConnection();
+      set({
+        ...FRESH,
+        demo,
+        busy: false,
+        connected: false,
+        reconnectAttempt: 0,
+        sessionId: null,
+      });
+      if (!import.meta.env.DEV) return;
+    },
+
+    resumeSession: (sessionId) => {
+      retireConnection();
+      set({
+        ...FRESH,
+        busy: false,
+        connected: false,
+        reconnectAttempt: 0,
+        sessionId,
+      });
+      if (transportEnabled && sessionId) {
+        void openSocket(get().mode, get().demo, sessionId);
+      }
+    },
+
+    newSession: () => {
+      get().startConversation();
+    },
+
+    startConversation: (mode) => {
+      const next = mode ?? get().mode;
+      forgetSession();
+      retireConnection();
+      set({
+        ...FRESH,
+        mode: next,
+        busy: false,
+        connected: false,
+        reconnectAttempt: 0,
+        sessionId: null,
+      });
+    },
+
+    sendPrompt: async (text) => {
+      const trimmed = text.trim();
+      if (!trimmed || get().busy) return false;
+      if (get().connected) {
+        const ok = socket?.send({ type: "prompt", text: trimmed });
+        if (!ok) return false;
+        set((s) => ({
+          busy: true,
+          stopping: false,
+          timeline: [...s.timeline, { kind: "user", id: nextId(), text: trimmed }],
+        }));
+        return true;
+      }
+      if (!transportEnabled) return false;
+      return openSocket(get().mode, get().demo, get().sessionId, trimmed);
+    },
+
+    answerApproval: (approved, editedContent) => {
+      const pending = get().approval;
+      if (!pending) return;
+      const sent = socket?.send({
+        type: "approval",
+        id: pending.id,
+        approved,
+        ...(editedContent !== undefined ? { edited_content: editedContent } : {}),
+      });
+      if (sent) set({ approval: null });
+    },
+
+    stop: () => {
+      if (!get().busy) return;
+      // Only go optimistic if the message actually went out. If the socket is
+      // down, send() returns false and setting `stopping` would disable the
+      // button forever with no turn_end coming to clear it.
+      if (socket?.send({ type: "cancel" })) set({ stopping: true });
+    },
+
+    updateArtifact: (artifactId, content) =>
+      Boolean(socket?.send({ type: "artifact_update", artifact_id: artifactId, content })),
+
+    reconnectNow: () => {
+      set({ reconnectAttempt: 0 });
+      socket?.reconnectNow();
+    },
+  };
+});
+
+/** The per-conversation state reset when a conversation is opened or started. */
+const FRESH = {
+  adapters: null as Adapters | null,
+  timeline: [] as TimelineItem[],
+  usage: null,
+  approval: null,
+  plan: [] as PlanStep[],
+  artifacts: [] as ArtifactRecord[],
+  stopping: false,
+  agentState: "idle" as AgentState,
+  researchBasis: "model_knowledge" as ResearchBasis,
+  researchWebAvailable: false,
+  researchWarning: null as string | null,
+  taskProgress: null as TaskProgress | null,
+  capabilities: null as CapabilitySnapshot | null,
+  notifications: [] as NotificationEvent[],
+};
+
+// Pure reducer: (state, event) -> next state. Kept separate so it's easy to
+// reason about and could be unit-tested without a socket.
+function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> {
+  switch (ev.type) {
+    case "ready": {
+      if (ev.session_id) {
+        // Remember the conversation so a reload reattaches to it...
+        rememberSession(ev.session_id);
+        // ...and, critically, tell the live socket which session it is on. The
+        // socket was constructed before the server assigned one; without this
+        // its auto-reconnect would rebuild the URL with no `session` param, the
+        // server would open a fresh conversation, and the next prompt would
+        // reach a model with none of the history still on screen.
+        socket?.setSessionId(ev.session_id);
+      }
+      return {
+        adapters: ev.adapters,
+        mode: ev.mode as Mode,
+        sessionId: ev.session_id,
+        // A resumed session arrives with its history; redraw it as a timeline.
+        timeline: ev.history?.length ? rebuildTimeline(ev.history) : s.timeline,
+        researchBasis: ev.research?.basis ?? s.researchBasis,
+        researchWebAvailable:
+          ev.research?.web_search_available ?? s.researchWebAvailable,
+        researchWarning: ev.research?.warning ?? null,
+      };
+    }
+
+    case "state":
+      return { agentState: ev.state };
+
+    case "run_snapshot":
+      return progressUpdate(ev.state, ev.state.replace(/_/g, " "));
+
+    case "task_progress":
+      return progressUpdate(ev.state, ev.message);
+
+    case "capabilities_updated":
+      return {
+        researchWebAvailable: ev.webSearchAvailable,
+        capabilities: {
+          mode: ev.mode,
+          workspaceAvailable: ev.workspaceAvailable,
+          webSearchAvailable: ev.webSearchAvailable,
+          provider: ev.provider,
+          permissions: ev.permissions,
+        },
+      };
+
+    case "notification":
+      return { notifications: [...s.notifications, ev].slice(-20) };
+
+    case "text_delta": {
+      const tl = [...s.timeline];
+      const last = tl[tl.length - 1];
+      if (last && last.kind === "assistant" && last.streaming) {
+        tl[tl.length - 1] = { ...last, text: last.text + ev.delta };
+      } else {
+        tl.push({ kind: "assistant", id: nextId(), text: ev.delta, streaming: true });
+      }
+      return { timeline: tl };
+    }
+
+    case "tool_call":
+      return {
+        timeline: [
+          ...s.timeline,
+          {
+            kind: "tool",
+            id: nextId(),
+            toolCallId: ev.tool_call_id,
+            name: ev.name,
+            args: ev.args,
+            status: "running",
+          },
+        ],
+      };
+
+    case "tool_result": {
+      // Correlate by provider call id; repeated same-name calls are common.
+      const tl = [...s.timeline];
+      for (let i = tl.length - 1; i >= 0; i--) {
+        const item = tl[i];
+        if (
+          item.kind === "tool" &&
+          item.toolCallId === ev.tool_call_id &&
+          item.status === "running"
+        ) {
+          tl[i] = { ...item, status: ev.ok ? "ok" : "error", result: ev.summary };
+          break;
+        }
+      }
+      return { timeline: tl };
+    }
+
+    case "tool_output_delta": {
+      const tl = [...s.timeline];
+      for (let i = tl.length - 1; i >= 0; i--) {
+        const item = tl[i];
+        if (item.kind === "tool" && item.toolCallId === ev.tool_call_id) {
+          // The final synthetic `result` delta is followed by tool_completed;
+          // only retain real process streams here to avoid duplicating output.
+          if (ev.stream !== "result") {
+            tl[i] = {
+              ...item,
+              liveOutput: `${item.liveOutput ?? ""}${ev.delta}`.slice(-100_000),
+            };
+          }
+          break;
+        }
+      }
+      return { timeline: tl };
+    }
+
+    case "usage":
+      return { usage: { context: ev.context_tokens, budget: ev.context_budget } };
+
+    case "plan":
+      // The backend republishes the whole plan on every change, so replacing is
+      // correct — no merging needed.
+      return { plan: ev.steps };
+
+    case "artifact_upserted": {
+      const artifacts = s.artifacts.filter((item) => item.id !== ev.artifact.id);
+      return { artifacts: [ev.artifact, ...artifacts] };
+    }
+
+    case "approval_request":
+      return {
+        approval: {
+          id: ev.id,
+          kind: ev.kind,
+          summary: ev.summary,
+          detail: ev.detail,
+          proposedContent: ev.proposed_content,
+        },
+        agentState: "awaiting_approval",
+      };
+
+    case "retry":
+      return {
+        timeline: [
+          ...s.timeline,
+          {
+            kind: "retry",
+            id: nextId(),
+            attempt: ev.attempt,
+            maxAttempts: ev.max_attempts,
+            reason: ev.reason,
+          },
+        ],
+      };
+
+    case "error": {
+      const terminal = ev.retryable === false
+        ? { busy: false, stopping: false, agentState: "idle" as AgentState }
+        : {};
+      if (
+        s.timeline.some(
+          (item) =>
+            item.kind === "error" &&
+            item.message === ev.message &&
+            item.code === ev.code
+        )
+      ) {
+        return terminal;
+      }
+      return {
+        ...terminal,
+        timeline: [
+          ...s.timeline,
+          { kind: "error", id: nextId(), message: ev.message, code: ev.code },
+        ],
+      };
+    }
+
+    case "research_basis":
+      return {
+        researchBasis: ev.basis,
+        researchWebAvailable: ev.webSearchAvailable,
+      };
+
+    case "turn_end": {
+      const timeline = finalizeStreaming(s);
+      if (ev.stopped) {
+        timeline.push({ kind: "error", id: nextId(), message: "Turn stopped." });
+      }
+      return {
+        busy: false,
+        stopping: false,
+        // A cancelled turn stays visibly distinct from a completed one.
+        agentState: ev.stopped ? "stopped" : "idle",
+        // A stop can land while a review is open; clear it so nothing dangles.
+        approval: null,
+        timeline,
+      };
+    }
+
+    default:
+      return {};
+  }
+}
+
+function progressUpdate(
+  state: RunProgressState,
+  message: string
+): Partial<SessionState> {
+  const terminal = state === "completed" || state === "failed" || state === "cancelled";
+  const agentState: AgentState =
+    state === "executing"
+      ? "running_tool"
+      : state === "awaiting_approval"
+        ? "awaiting_approval"
+        : state === "completed"
+          ? "done"
+          : state === "cancelled" || state === "failed"
+            ? "stopped"
+            : "calling_model";
+  return {
+    taskProgress: { state, message },
+    busy: !terminal,
+    agentState,
+    ...(terminal ? { stopping: false } : {}),
+  };
+}
+
+// Mark any still-streaming assistant message as complete when the turn ends.
+// Returns a fresh array (safe for the caller to push onto).
+function finalizeStreaming(s: SessionState): TimelineItem[] {
+  return s.timeline.map((item) =>
+    item.kind === "assistant" && item.streaming ? { ...item, streaming: false } : item
+  );
+}

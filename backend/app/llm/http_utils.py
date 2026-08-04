@@ -1,0 +1,237 @@
+"""Pure translation helpers shared by HTTP-based chat providers."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from typing import Any
+
+from ..agent.events import ChatMessage, ToolCall
+
+
+class ProviderProtocolError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class ProviderErrorDetails:
+    """Bounded, non-secret fields extracted from a provider error envelope."""
+
+    message: str
+    status_code: int | None = None
+    error_type: str | None = None
+    provider_code: str | None = None
+
+
+def json_object(value: str) -> dict[str, Any]:
+    if not value or not value.strip():
+        return {}
+    try:
+        parsed = json.loads(value)
+    except json.JSONDecodeError:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def to_openai_messages(messages: list[ChatMessage], *, ollama: bool = False) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for message in messages:
+        item: dict[str, Any] = {"role": message.role, "content": message.content or ""}
+        if message.role == "assistant" and message.tool_calls:
+            calls: list[dict[str, Any]] = []
+            for index, call in enumerate(message.tool_calls):
+                function: dict[str, Any] = {
+                    "name": call.name,
+                    "arguments": json_object(call.arguments) if ollama else call.arguments,
+                }
+                if ollama:
+                    function["index"] = index
+                wire_call: dict[str, Any] = {"type": "function", "function": function}
+                if call.id and not ollama:
+                    wire_call["id"] = call.id
+                calls.append(wire_call)
+            item["tool_calls"] = calls
+        elif message.role == "tool":
+            if message.tool_call_id and not ollama:
+                item["tool_call_id"] = message.tool_call_id
+            if ollama and message.name:
+                item["tool_name"] = message.name
+        out.append(item)
+    return out
+
+
+def to_openai_tools(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    converted: list[dict[str, Any]] = []
+    for tool in tools:
+        converted.append(
+            {
+                "type": "function",
+                "function": {
+                    "name": tool["name"],
+                    "description": tool.get("description", ""),
+                    "parameters": tool.get("parameters", {"type": "object", "properties": {}}),
+                },
+            }
+        )
+    return converted
+
+
+@dataclass
+class _AccumulatedCall:
+    id: str | None = None
+    name: str = ""
+    argument_fragments: list[str] = field(default_factory=list)
+    argument_object: dict[str, Any] | None = None
+
+
+class ToolCallAccumulator:
+    """Accumulate streamed function names and JSON argument fragments by index."""
+
+    def __init__(
+        self,
+        *,
+        id_prefix: str = "call",
+        max_calls: int = 128,
+        max_argument_chars: int = 2_000_000,
+    ) -> None:
+        self._calls: dict[int, _AccumulatedCall] = {}
+        self._id_prefix = id_prefix
+        self._max_calls = max(1, max_calls)
+        self._max_argument_chars = max(1_024, max_argument_chars)
+        self._argument_chars = 0
+
+    def add(self, raw_calls: list[Any]) -> None:
+        for position, raw in enumerate(raw_calls):
+            if not isinstance(raw, dict):
+                continue
+            function = raw.get("function") if isinstance(raw.get("function"), dict) else raw
+            raw_index = raw.get("index", function.get("index", position))
+            try:
+                index = int(raw_index)
+            except (TypeError, ValueError):
+                index = position
+            if index not in self._calls and len(self._calls) >= self._max_calls:
+                raise ProviderProtocolError("provider exceeded the streamed tool-call limit")
+            state = self._calls.setdefault(index, _AccumulatedCall())
+            if raw.get("id"):
+                state.id = str(raw["id"])[:512]
+            name = function.get("name")
+            if name:
+                fragment = str(name)
+                if not state.name:
+                    state.name = fragment
+                elif fragment != state.name:
+                    state.name += fragment
+                if len(state.name) > 512:
+                    raise ProviderProtocolError("provider tool name exceeded 512 characters")
+            arguments = function.get("arguments")
+            if isinstance(arguments, dict):
+                argument_size = len(
+                    json.dumps(arguments, ensure_ascii=False, separators=(",", ":"))
+                )
+                self._consume_arguments(argument_size)
+                if state.argument_object is None:
+                    state.argument_object = {}
+                state.argument_object.update(arguments)
+            elif arguments is not None:
+                fragment = str(arguments)
+                self._consume_arguments(len(fragment))
+                state.argument_fragments.append(fragment)
+
+    def _consume_arguments(self, amount: int) -> None:
+        self._argument_chars += max(0, amount)
+        if self._argument_chars > self._max_argument_chars:
+            raise ProviderProtocolError(
+                "provider exceeded the 2 MB streamed tool-argument limit"
+            )
+
+    def finish(self) -> list[ToolCall]:
+        calls: list[ToolCall] = []
+        for index, state in sorted(self._calls.items()):
+            arguments = "".join(state.argument_fragments)
+            if not arguments:
+                arguments = json.dumps(state.argument_object or {}, separators=(",", ":"))
+            calls.append(
+                ToolCall(
+                    id=state.id or f"{self._id_prefix}_{index + 1}",
+                    name=state.name,
+                    arguments=arguments,
+                )
+            )
+        return calls
+
+
+def provider_error_details(payload: Any, *, fallback: str) -> ProviderErrorDetails:
+    """Extract typed error fields without serializing headers or whole metadata.
+
+    OpenRouter and several OpenAI-compatible services return failures inside an
+    HTTP-200 SSE event.  The stable category is commonly nested under
+    ``error.metadata.error_type`` while the upstream code is stored separately.
+    Keeping only these allowlisted scalar fields prevents a provider from
+    reflecting prompts, credentials, or large debugging objects into the UI.
+    """
+
+    message: str | None = None
+    status_code: int | None = None
+    error_type: str | None = None
+    provider_code: str | None = None
+    if isinstance(payload, dict):
+        error = payload.get("error")
+        if isinstance(error, dict):
+            candidate = error.get("message") or error.get("detail")
+            message = str(candidate) if candidate else None
+            raw_error_code = error.get("status") or error.get("code")
+            status_code = _http_status(raw_error_code)
+            metadata = error.get("metadata")
+            if isinstance(metadata, dict):
+                error_type = _bounded_label(metadata.get("error_type"))
+                provider_code = _bounded_label(metadata.get("provider_code"))
+            error_type = error_type or _bounded_label(error.get("error_type"))
+            if status_code is None:
+                provider_code = provider_code or _bounded_label(raw_error_code)
+        elif error:
+            message = str(error)
+        elif payload.get("message"):
+            message = str(payload["message"])
+        status_code = status_code or _http_status(payload.get("status") or payload.get("code"))
+        error_type = error_type or _bounded_label(payload.get("error_type"))
+    result = (message or fallback).replace("\x00", "").strip()
+    return ProviderErrorDetails(
+        message=result[:2_000],
+        status_code=status_code,
+        error_type=error_type,
+        provider_code=provider_code,
+    )
+
+
+def provider_error_message(payload: Any, *, fallback: str) -> str:
+    """Backward-compatible message-only view of :func:`provider_error_details`."""
+
+    return provider_error_details(payload, fallback=fallback).message
+
+
+def _http_status(value: Any) -> int | None:
+    try:
+        status = int(value)
+    except (TypeError, ValueError):
+        return None
+    return status if 100 <= status <= 599 else None
+
+
+def _bounded_label(value: Any) -> str | None:
+    if value is None or isinstance(value, (dict, list, tuple, set)):
+        return None
+    label = str(value).replace("\x00", "").strip()
+    return label[:120] or None
+
+
+__all__ = [
+    "ProviderProtocolError",
+    "ProviderErrorDetails",
+    "ToolCallAccumulator",
+    "json_object",
+    "provider_error_details",
+    "provider_error_message",
+    "to_openai_messages",
+    "to_openai_tools",
+]

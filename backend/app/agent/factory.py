@@ -1,0 +1,204 @@
+"""
+Assembles a ready-to-run loop for a given mode. This is the one place that wires
+together the three things that define an agent: the LLM client, the registered
+tools, and the system prompt.
+
+Phase 1 only knows one mode ("skeleton") with the echo tool and the mock client.
+As real modes land, this grows a ``mode`` switch (coding vs. research) that
+swaps the prompt and the tool set — the loop itself never changes.
+"""
+
+from __future__ import annotations
+
+import os
+
+from ..llm.base import LLMClient
+from ..llm.select import build_llm_client
+from ..prompts.coding import coding_system_prompt
+from ..prompts.research import research_system_prompt
+from ..prompts.sections import GENERAL_ASSISTANCE
+from ..sandbox.base import Sandbox
+from ..sandbox.select import build_sandbox
+from ..search.base import SearchProvider
+from ..search.select import build_search_provider
+from ..tools.base import ApprovalCallback, ApprovalMode, PageFetcher, ToolContext, _deny_all
+from ..tools.code.all import coding_tools
+from ..tools.echo import EchoTool
+from ..tools.plan import PlanTool
+from ..tools.registry import ToolRegistry
+from ..tools.research.all import research_tools
+from ..tools.research.notes import NotesStore
+from .budget import Budget
+from .events import ChatMessage
+from .loop import AgentLoop
+from .plan import PlanStore
+
+_SKELETON_PROMPT = (
+    "You are a minimal agent used to exercise the loop. When asked to do "
+    "something, call the echo tool, then report what it returned."
+)
+
+
+def build_loop(
+    *,
+    llm: LLMClient | None = None,
+    budget: Budget | None = None,
+    temperature: float | None = None,
+    max_tokens: int | None = None,
+    initial_history: list[ChatMessage] | None = None,
+) -> AgentLoop:
+    """Build the skeleton loop: echo tool + the auto-selected LLM client.
+
+    ``llm`` overrides selection (tests pass a scripted mock); otherwise the client
+    is chosen by the explicit headless configuration; the scripted mock remains
+    available only when no provider is selected for development.
+    """
+    registry = ToolRegistry(ToolContext())
+    registry.register(EchoTool())
+    return AgentLoop(
+        llm=llm or build_llm_client(),
+        tools=registry,
+        system_prompt=_SKELETON_PROMPT,
+        budget=budget,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        initial_history=initial_history,
+    )
+
+
+def build_general_loop(
+    *,
+    llm: LLMClient | None = None,
+    budget: Budget | None = None,
+    temperature: float | None = None,
+    max_tokens: int | None = None,
+    initial_history: list[ChatMessage] | None = None,
+) -> AgentLoop:
+    """General conversation without workspace or research tools."""
+
+    return AgentLoop(
+        llm=llm or build_llm_client(),
+        tools=ToolRegistry(ToolContext()),
+        system_prompt=GENERAL_ASSISTANCE,
+        budget=budget,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        initial_history=initial_history,
+    )
+
+
+def build_coding_loop(
+    *,
+    workspace_dir: str | os.PathLike[str] | None = None,
+    llm: LLMClient | None = None,
+    sandbox: Sandbox | None = None,
+    approval_mode: ApprovalMode = ApprovalMode.AUTO,
+    approve: ApprovalCallback = _deny_all,
+    confirm_writes: bool = False,
+    permission_policy: dict[str, str] | None = None,
+    budget: Budget | None = None,
+    temperature: float | None = None,
+    max_tokens: int | None = None,
+    initial_history: list[ChatMessage] | None = None,
+) -> AgentLoop:
+    """Build the coding-mode loop: the seven coding tools, the coding system
+    prompt, a sandbox (Docker if available, else local), and the approval gate.
+
+    ``workspace_dir`` defaults to the configured workspace. ``llm``/``sandbox``
+    can be injected for tests; otherwise they're auto-selected. ``confirm_writes``
+    routes every file edit through the approval callback as a diff (the browser
+    review flow); off by default so scripted/headless runs aren't gated.
+    """
+    box = sandbox or build_sandbox(workspace_dir)
+    ws = str(workspace_dir) if workspace_dir is not None else str(box_workspace(box))
+    plan = PlanStore()
+    ctx = ToolContext(
+        workspace_dir=ws,
+        sandbox=box,
+        approval_mode=approval_mode,
+        approve=approve,
+        confirm_writes=confirm_writes,
+        permission_policy=permission_policy,
+        plan=plan,
+    )
+    registry = ToolRegistry(ctx)
+    for tool in coding_tools():
+        registry.register(tool)
+    registry.register(PlanTool())
+    return AgentLoop(
+        llm=llm or build_llm_client(),
+        tools=registry,
+        system_prompt=coding_system_prompt(ws),
+        budget=budget,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        plan=plan,
+        initial_history=initial_history,
+    )
+
+
+def box_workspace(sandbox: Sandbox) -> object:
+    """Best-effort read of a sandbox's workspace dir (both sandboxes store it)."""
+    return getattr(sandbox, "_workspace", ".")
+
+
+def build_research_loop(
+    *,
+    llm: LLMClient | None = None,
+    search_provider: SearchProvider | None = None,
+    notes: NotesStore | None = None,
+    page_fetcher: PageFetcher | None = None,
+    budget: Budget | None = None,
+    temperature: float | None = None,
+    max_tokens: int | None = None,
+    initial_history: list[ChatMessage] | None = None,
+    persist_source=None,
+    persist_note=None,
+    max_sources: int | None = None,
+    fetch_timeout_seconds: float | None = None,
+    web_enabled: bool | None = None,
+    permission_policy: dict[str, str] | None = None,
+) -> AgentLoop:
+    """Build the research-mode loop: web_search / fetch_page / save_note /
+    synthesize, the research system prompt, a search provider (Tavily if a key is
+    set, else mock), and a fresh shared notes store.
+
+    ``llm``/``search_provider``/``notes`` can be injected for tests; otherwise
+    they're auto-selected/created. ``page_fetcher`` lets fetch_page read from an
+    offline corpus instead of the network (used by the research demo/e2e).
+    """
+    # Use explicit None checks, not ``x or default``: an *empty* NotesStore is
+    # falsy (it defines __len__), so ``notes or NotesStore()`` would silently
+    # discard a caller-supplied empty store and create a fresh one.
+    plan = PlanStore()
+    selected_search = (
+        build_search_provider()
+        if search_provider is None and web_enabled is not False
+        else search_provider
+    )
+    ctx = ToolContext(
+        search_provider=selected_search,
+        notes=NotesStore() if notes is None else notes,
+        page_fetcher=page_fetcher,
+        plan=plan,
+        persist_source=persist_source,
+        persist_note=persist_note,
+        max_sources=max_sources,
+        fetch_timeout_seconds=fetch_timeout_seconds,
+        permission_policy=permission_policy,
+    )
+    registry = ToolRegistry(ctx)
+    if web_enabled is not False:
+        for tool in research_tools():
+            registry.register(tool)
+    registry.register(PlanTool())
+    return AgentLoop(
+        llm=llm or build_llm_client(),
+        tools=registry,
+        system_prompt=research_system_prompt(web_available=web_enabled is not False),
+        budget=budget,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        plan=plan,
+        initial_history=initial_history,
+    )

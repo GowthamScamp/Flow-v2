@@ -1,0 +1,153 @@
+"""Dedicated OpenRouter adapter built on the OpenAI-compatible wire protocol."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import httpx
+
+from ..settings.models import OPENROUTER_DEFAULT_BASE_URL, ProviderKind
+from ..agent.events import ChatMessage
+from .base import CompletionRequest
+from .errors import ProviderConnectionError
+from .http_utils import ProviderErrorDetails
+from .openai_compatible_client import OpenAICompatibleClient
+
+
+class OpenRouterClient(OpenAICompatibleClient):
+    """Use OpenRouter's official API root and application-attribution header."""
+
+    def __init__(
+        self,
+        *,
+        api_key: str,
+        model: str,
+        base_url: str = OPENROUTER_DEFAULT_BASE_URL,
+        default_max_tokens: int = 4_096,
+        temperature: float = 0.2,
+        supports_tools: bool | None = None,
+        max_retries: int = 1,
+        base_backoff: float = 1.0,
+        timeout: float = 90.0,
+        client: httpx.AsyncClient | None = None,
+    ) -> None:
+        super().__init__(
+            api_key=api_key,
+            model=model,
+            base_url=base_url,
+            default_max_tokens=default_max_tokens,
+            temperature=temperature,
+            supports_tools=supports_tools,
+            max_retries=max_retries,
+            base_backoff=base_backoff,
+            timeout=timeout,
+            client=client,
+            provider_kind=ProviderKind.OPENROUTER,
+            provider_name="OpenRouter",
+            extra_headers={
+                # OpenRouter has used both names across API revisions. Sending
+                # both is harmless and keeps attribution working for either.
+                "X-Title": "Orion",
+                "X-OpenRouter-Title": "Orion",
+                # Adds typed routing fields to failures. Only allowlisted scalar
+                # error fields are surfaced by the base adapter.
+                "X-OpenRouter-Metadata": "enabled",
+            },
+        )
+
+    async def probe_chat(self) -> None:
+        """Verify streamed inference and tool acceptance, not only key discovery."""
+
+        request = CompletionRequest(
+            messages=[ChatMessage(role="user", content="Reply with OK.")],
+            tools=[
+                {
+                    "name": "code_chat_health_check",
+                    "description": "A no-op tool used only to verify tool-schema support.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {},
+                        "additionalProperties": False,
+                    },
+                }
+            ],
+            temperature=0.0,
+            max_tokens=8,
+        )
+        async for event in self.stream(request):
+            if event.type != "done":
+                continue
+            if event.result.stop_reason == "error":
+                raise ProviderConnectionError(
+                    event.result.error or "OpenRouter inference health check failed.",
+                    code="provider_inference_probe_failed",
+                )
+            return
+        raise ProviderConnectionError(
+            "OpenRouter inference health check ended without a completion.",
+            code="provider_inference_probe_failed",
+        )
+
+    def _customize_payload(
+        self, payload: dict[str, Any], request: CompletionRequest
+    ) -> None:
+        # Do not route a coding/research request to an endpoint that silently
+        # ignores tools. Provider failover remains enabled for model uptime.
+        payload["provider"] = {
+            "allow_fallbacks": True,
+            "require_parameters": bool(request.tools),
+        }
+
+    def _format_provider_error(
+        self, details: ProviderErrorDetails, status_code: int | None
+    ) -> str:
+        category = (details.error_type or details.provider_code or "").strip()
+        label = f" ({category})" if category else ""
+        http_label = f"HTTP {status_code}" if status_code is not None else "provider error"
+        raw = details.message.strip()
+        generic = raw.lower() in {
+            "provider returned error",
+            "provider chat request failed",
+            "internal server error",
+        }
+
+        if status_code in {401, 403} or category in {"authentication", "invalid_api_key"}:
+            return (
+                f"OpenRouter rejected the API key ({http_label}){label}. Re-enter the key in "
+                "Settings and test the provider again."
+            )
+        if status_code == 402 or category in {"insufficient_credits", "payment_required"}:
+            return (
+                f"OpenRouter has insufficient credits or free quota ({http_label}){label}. "
+                "Check the OpenRouter account limits or select an available free model."
+            )
+        if status_code == 404 or category == "not_found":
+            return (
+                f"OpenRouter could not find model '{self._model}' ({http_label}){label}. "
+                "Refresh models in Settings and select a current tool-capable model."
+            )
+        if status_code == 429 or category in {"rate_limit_exceeded", "rate_limited"}:
+            return (
+                f"OpenRouter rate-limited model '{self._model}' ({http_label}){label}. "
+                "Orion will back off before retrying; if it persists, select "
+                "'openrouter/free' or another tool-capable model."
+            )
+        if (status_code is not None and status_code >= 500) or category in {
+            "provider_overloaded",
+            "provider_unavailable",
+            "server",
+            "server_error",
+            "timeout",
+            "temporarily_unavailable",
+            "unmapped",
+        }:
+            detail = "" if generic else f" Provider message: {raw}"
+            return (
+                f"OpenRouter's upstream provider is temporarily unable to serve model "
+                f"'{self._model}' ({http_label}){label}.{detail} The API key was accepted; "
+                "retry or select 'openrouter/free' for broader model fallback."
+            )
+        return f"OpenRouter request failed ({http_label}){label}: {raw}"
+
+
+__all__ = ["OpenRouterClient"]

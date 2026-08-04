@@ -1,0 +1,326 @@
+import {
+  ArrowLeft,
+  ArrowRight,
+  Braces,
+  FolderOpen,
+  FlaskConical,
+  Plus,
+  Search,
+  Settings,
+  Trash2,
+} from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { useNavigate } from "../app/navigation";
+import { backend } from "../api/client";
+import type { Bootstrap } from "../api/types";
+import { useApp } from "../store/app";
+import { useComposer } from "../store/composer";
+import { OrionLogo } from "./brand/OrionLogo";
+import { SessionEntry } from "./SessionEntry";
+import { useSessionActions } from "./useSessionActions";
+
+type WorkspaceMode = "coding" | "research";
+
+const SUGGESTIONS: Record<WorkspaceMode, { title: string; prompt: string }[]> = {
+  coding: [
+    { title: "Understand a repository", prompt: "Explain how this project is structured and identify its main entry points." },
+    { title: "Fix failing tests", prompt: "Run the relevant tests, diagnose the failures, implement a focused fix, and verify it." },
+    { title: "Review changes", prompt: "Review the current changes for bugs, security issues, and missing tests." },
+    { title: "Implement a feature", prompt: "Help me plan and implement a production-quality feature in this project." },
+  ],
+  research: [
+    { title: "Investigate a topic", prompt: "Research this topic from first principles and clearly separate verified evidence from model knowledge." },
+    { title: "Compare approaches", prompt: "Compare the leading approaches, their tradeoffs, and the strength of available evidence." },
+    { title: "Validate a claim", prompt: "Assess this claim, identify what evidence would verify it, and report any uncertainty." },
+    { title: "Create a report", prompt: "Create a structured research plan and an editable report for this question." },
+  ],
+};
+
+export function ModeHome({
+  bootstrap,
+  mode,
+  onOpenSettings,
+}: {
+  bootstrap: Bootstrap;
+  mode: WorkspaceMode;
+  onOpenSettings: (section?: string) => void;
+}) {
+  const navigate = useNavigate();
+  const refresh = useApp((state) => state.refresh);
+  const setDraft = useComposer((state) => state.setDraft);
+  const [query, setQuery] = useState("");
+  const [status, setStatus] = useState("");
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [deleting, setDeleting] = useState(false);
+  const { removeMany, error: bulkError } = useSessionActions(refresh);
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+  const sessions = useMemo(
+    () =>
+      bootstrap.sessions.filter(
+        (item) =>
+          item.mode === mode &&
+          (!query.trim() ||
+            item.title.toLowerCase().includes(query.trim().toLowerCase()))
+      ),
+    [bootstrap.sessions, mode, query]
+  );
+  const research = mode === "research";
+  const provider = bootstrap.providers.find(
+    (item) => item.id === bootstrap.settings.selected_provider_id
+  );
+
+  const allSelected = sessions.length > 0 && selected.size === sessions.length;
+
+  function toggleSelected(id: string) {
+    setSelected((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  async function deleteSelected() {
+    const chosen = sessions.filter((item) => selected.has(item.id));
+    if (!chosen.length) return;
+    setDeleting(true);
+    try {
+      const removed = await removeMany(chosen);
+      // Keep anything that failed selected, so a retry does not need reselecting.
+      if (removed) setSelected(removed === chosen.length ? new Set() : selected);
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  function start(prompt?: string) {
+    if (prompt) {
+      setDraft(prompt);
+    }
+    navigate(`/${mode}/new`);
+  }
+
+  async function openProject() {
+    const path = await window.codeChatDesktop?.selectWorkspace?.();
+    if (!path) {
+      onOpenSettings("workspaces");
+      return;
+    }
+    try {
+      const name = path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "Project";
+      const workspace = await backend.createWorkspace({
+        name,
+        path,
+        permission_mode: "supervised",
+        execution_profile: "no_exec",
+        trusted: false,
+        research_enabled: false,
+      });
+      await backend.saveSettings({
+        ...bootstrap.settings,
+        selected_workspace_id: workspace.id,
+      });
+      await refresh();
+      start();
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  return (
+    <main className="mode-home">
+      <header className="hub-topbar">
+        <button className="back-workspaces" onClick={() => navigate("/")}>
+          <ArrowLeft aria-hidden size={15} />
+          Workspaces
+        </button>
+        <span className="hub-brand">
+          <OrionLogo size={20} />
+          Orion
+        </span>
+        <button
+          className="icon-button"
+          onClick={() => onOpenSettings("providers")}
+          aria-label="Open Settings"
+        >
+          <Settings aria-hidden size={17} />
+        </button>
+      </header>
+
+      <section className="mode-hero">
+        <span className={`mode-hero-icon ${research ? "research" : ""}`}>
+          {research ? <FlaskConical aria-hidden size={24} /> : <Braces aria-hidden size={24} />}
+        </span>
+        <div>
+          <p className="eyebrow">{research ? "Research workspace" : "Coding workspace"}</p>
+          <h1>{research ? "Research Assistant" : "Coding Assistant"}</h1>
+          <p>
+            {research
+              ? "Investigate questions, evaluate evidence, and build structured reports."
+              : "Understand repositories, make focused changes, and verify the result."}
+          </p>
+        </div>
+        <div className="mode-health">
+          <i className={provider?.last_health === "healthy" ? "ready" : ""} />
+          {provider ? `${provider.name} · ${provider.model || "model not selected"}` : "No model connected"}
+        </div>
+      </section>
+
+      <section className="mode-primary-actions">
+        <button className="new-task-card" onClick={() => start()}>
+          <Plus aria-hidden size={20} />
+          <span>
+            <strong>New {research ? "research" : "coding"} task</strong>
+            <small>Start with a fresh, focused conversation.</small>
+          </span>
+          <ArrowRight aria-hidden size={17} />
+        </button>
+        {!research && (
+          <button className="open-project-card" onClick={() => void openProject()}>
+            <FolderOpen aria-hidden size={20} />
+            <span>
+              <strong>Open project folder</strong>
+              <small>
+                {bootstrap.workspaces.length
+                  ? `${bootstrap.workspaces.length} project${bootstrap.workspaces.length === 1 ? "" : "s"} available`
+                  : "Select a local project for file and terminal tools"}
+              </small>
+            </span>
+            <ArrowRight aria-hidden size={17} />
+          </button>
+        )}
+        {research && (
+          <div className={`research-capability ${bootstrap.settings.research.selected_search_profile_id ? "verified" : ""}`}>
+            <FlaskConical aria-hidden size={18} />
+            <span>
+              <strong>
+                {bootstrap.settings.research.selected_search_profile_id
+                  ? "Web verification available"
+                  : "Model knowledge mode"}
+              </strong>
+              <small>
+                {bootstrap.settings.research.selected_search_profile_id
+                  ? "Orion can search, fetch, and cite configured sources."
+                  : "Research remains available; current facts will be marked as unverified."}
+              </small>
+            </span>
+            <button onClick={() => onOpenSettings("research")}>Configure</button>
+          </div>
+        )}
+      </section>
+
+      <section className="mode-content-grid">
+        <div className="mode-recents">
+          <header>
+            <h2>Recent conversations</h2>
+            {sessions.length > 0 && (
+              <label className="select-all">
+                <input
+                  type="checkbox"
+                  checked={allSelected}
+                  ref={(node) => {
+                    // Some but not all: neither checked nor unchecked describes
+                    // it, and clicking must extend the selection rather than
+                    // silently drop what is already picked.
+                    if (node) node.indeterminate = selected.size > 0 && !allSelected;
+                  }}
+                  onChange={() =>
+                    setSelected(
+                      allSelected ? new Set() : new Set(sessions.map((item) => item.id))
+                    )
+                  }
+                  aria-label="Select all conversations"
+                />
+                Select all
+              </label>
+            )}
+            <label>
+              <Search aria-hidden size={14} />
+              <input
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Search"
+                aria-label="Search recent conversations"
+              />
+            </label>
+          </header>
+          {sessions.length ? (
+            <>
+              {selected.size > 0 && (
+                <div className="bulk-bar" role="status">
+                  <strong>
+                    {selected.size} selected
+                  </strong>
+                  <button className="quiet-action" onClick={() => setSelected(new Set())}>
+                    Clear
+                  </button>
+                  <button
+                    className="confirm-danger"
+                    disabled={deleting}
+                    onClick={() => void deleteSelected()}
+                  >
+                    <Trash2 aria-hidden size={13} />
+                    {deleting ? "Deleting…" : "Delete selected"}
+                  </button>
+                </div>
+              )}
+              {bulkError && (
+                <p className="session-status" role="status">
+                  {bulkError}
+                </p>
+              )}
+              {/* Every conversation, not the first handful — the list scrolls
+                  inside its own box so a long history stays reachable without
+                  the page growing without bound. */}
+              <div className="mode-session-list">
+                {sessions.map((session) => (
+                  <SessionEntry
+                    key={session.id}
+                    session={session}
+                    subtitle={
+                      <>
+                        {session.message_count} messages · {formatRelative(session.updated_at)}
+                        {session.requires_rebind ? " · rebind required" : ""}
+                      </>
+                    }
+                    onOpen={() => navigate(`/${mode}/${session.id}`)}
+                    onChanged={refresh}
+                    selected={selected.has(session.id)}
+                    onToggleSelected={() => toggleSelected(session.id)}
+                  />
+                ))}
+              </div>
+            </>
+          ) : (
+            <div className="hub-empty">
+              <strong>{query ? "No matching conversations" : "No saved conversations"}</strong>
+              <span>Start a task to create one.</span>
+            </div>
+          )}
+        </div>
+        <aside className="suggested-tasks">
+          <h2>Start with an idea</h2>
+          {SUGGESTIONS[mode].map((item) => (
+            <button key={item.title} onClick={() => start(item.prompt)}>
+              <strong>{item.title}</strong>
+              <small>{item.prompt}</small>
+              <ArrowRight aria-hidden size={13} />
+            </button>
+          ))}
+        </aside>
+      </section>
+      {status && <p className="mode-home-status" role="status">{status}</p>}
+    </main>
+  );
+}
+
+function formatRelative(timestamp: number): string {
+  const minutes = Math.max(0, Math.floor((Date.now() - timestamp * 1_000) / 60_000));
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return `${Math.floor(hours / 24)}d ago`;
+}

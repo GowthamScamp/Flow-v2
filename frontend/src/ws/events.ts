@@ -1,0 +1,546 @@
+// The wire contract, mirroring backend/app/agent/serialize.py + ws.py.
+// These are exactly the JSON shapes the WebSocket sends; the store switches on
+// `type`. Keep this file in lockstep with the backend serializer.
+
+import { z } from "zod";
+import type { ResearchBasis } from "../api/types";
+
+export type AgentState =
+  | "idle"
+  | "calling_model"
+  | "awaiting_approval"
+  | "running_tool"
+  | "stopped"
+  | "done";
+
+export type PlanStatus = "pending" | "active" | "done";
+
+export interface PlanStep {
+  text: string;
+  status: PlanStatus;
+}
+
+export interface Usage {
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+}
+
+/** One message replayed from a restored session (not a live event). */
+export interface RestoredMessage {
+  role: "system" | "user" | "assistant" | "tool";
+  content: string | null;
+  name: string | null;
+  /** On `role: "tool"` — which call this result answers. Pair by this, not name. */
+  tool_call_id: string | null;
+  /** `arguments` is the raw JSON string the model produced. */
+  tool_calls: { id: string; name: string; arguments: string }[];
+}
+
+export interface ReadyEvent {
+  type: "ready";
+  mode: string;
+  demo: boolean;
+  /** The conversation this socket is attached to; persists across reloads. */
+  session_id: string | null;
+  /** Prior messages to redraw when resuming a session; empty for a new one. */
+  history: RestoredMessage[];
+  adapters: { llm: string; search: string; sandbox: string; memory: string };
+  research?: {
+    basis: ResearchBasis;
+    web_search_available: boolean;
+    search_profile_id: string | null;
+    warning: string | null;
+  };
+}
+export interface StateEvent {
+  type: "state";
+  state: AgentState;
+}
+export interface TextDeltaEvent {
+  type: "text_delta";
+  delta: string;
+}
+export interface ToolCallEvent {
+  type: "tool_call";
+  tool_call_id: string;
+  name: string;
+  args: Record<string, unknown>;
+}
+export interface ToolResultEvent {
+  type: "tool_result";
+  tool_call_id: string;
+  name: string;
+  ok: boolean;
+  summary: string;
+}
+export interface ToolOutputDeltaEvent {
+  type: "tool_output_delta";
+  tool_call_id: string;
+  name: string;
+  stream: "stdout" | "stderr" | "result";
+  delta: string;
+}
+export interface UsageEvent {
+  type: "usage";
+  usage: Usage;
+  context_tokens: number;
+  context_budget: number;
+}
+export interface RetryEvent {
+  type: "retry";
+  attempt: number;
+  max_attempts: number;
+  delay_s: number;
+  reason: string;
+}
+export interface ErrorEvent {
+  type: "error";
+  message: string;
+  code?: string;
+  retryable?: boolean;
+}
+export interface TurnEndEvent {
+  type: "turn_end";
+  // True when the turn ended because the user hit Stop, rather than completing.
+  stopped: boolean;
+}
+export interface PlanEvent {
+  type: "plan";
+  steps: PlanStep[];
+}
+export interface ApprovalRequestEvent {
+  type: "approval_request";
+  id: string;
+  kind: string;
+  summary: string;
+  // For a write/edit this is a unified diff, rendered red/green in review.
+  detail: string;
+  // The full proposed file content, so the user can hand-edit before approving.
+  proposed_content: string | null;
+}
+export interface ArtifactUpsertedEvent {
+  type: "artifact_upserted";
+  artifact: {
+    id: string;
+    session_id: string;
+    run_id: string | null;
+    kind: string;
+    title: string;
+    content: string;
+    metadata: Record<string, unknown>;
+    created_at: number;
+    updated_at: number;
+  };
+}
+export interface ResearchBasisEvent {
+  type: "research_basis";
+  basis: ResearchBasis;
+  webSearchAvailable: boolean;
+}
+
+export type RunProgressState =
+  | "queued"
+  | "planning"
+  | "executing"
+  | "verifying"
+  | "awaiting_approval"
+  | "completed"
+  | "failed"
+  | "cancelled";
+
+export interface RunSnapshotEvent {
+  type: "run_snapshot";
+  state: RunProgressState;
+  snapshot: Record<string, unknown>;
+}
+
+export interface TaskProgressEvent {
+  type: "task_progress";
+  state: RunProgressState;
+  message: string;
+}
+
+export interface CapabilitiesUpdatedEvent {
+  type: "capabilities_updated";
+  mode: string;
+  workspaceAvailable: boolean;
+  webSearchAvailable: boolean;
+  provider: Record<string, unknown>;
+  permissions: Record<string, unknown>;
+}
+
+export interface NotificationEvent {
+  type: "notification";
+  level: "info" | "warning" | "error";
+  title: string;
+  message: string;
+}
+
+export type ServerEvent =
+  | ReadyEvent
+  | StateEvent
+  | TextDeltaEvent
+  | ToolCallEvent
+  | ToolResultEvent
+  | ToolOutputDeltaEvent
+  | UsageEvent
+  | PlanEvent
+  | RetryEvent
+  | ErrorEvent
+  | TurnEndEvent
+  | ApprovalRequestEvent
+  | ArtifactUpsertedEvent
+  | ResearchBasisEvent
+  | RunSnapshotEvent
+  | TaskProgressEvent
+  | CapabilitiesUpdatedEvent
+  | NotificationEvent;
+
+// Client -> server messages.
+export type ClientMessage =
+  | { type: "prompt"; text: string }
+  // `edited_content` set => the "Edit" path: apply this instead of the proposal.
+  | { type: "approval"; id: string; approved: boolean; edited_content?: string }
+  | { type: "cancel" }
+  | { type: "artifact_update"; artifact_id: string; content: string }
+  | { type: "terminal_input"; data: string };
+
+const restoredMessageSchema = z.object({
+  role: z.enum(["system", "user", "assistant", "tool"]),
+  content: z.string().nullable(),
+  name: z.string().nullable(),
+  tool_call_id: z.string().nullable(),
+  tool_calls: z.array(z.object({
+    id: z.string(),
+    name: z.string(),
+    arguments: z.string(),
+  }).strict()),
+}).strict();
+
+const adaptersSchema = z.object({
+  llm: z.string(),
+  search: z.string(),
+  sandbox: z.string(),
+  memory: z.string(),
+}).strict();
+
+const planStepSchema = z.object({
+  text: z.string(),
+  status: z.enum(["pending", "active", "done"]),
+}).strict();
+
+const usageSchema = z.object({
+  prompt_tokens: z.number(),
+  completion_tokens: z.number(),
+  total_tokens: z.number(),
+}).strict();
+
+const runProgressStateSchema = z.enum([
+  "queued",
+  "planning",
+  "executing",
+  "verifying",
+  "awaiting_approval",
+  "completed",
+  "failed",
+  "cancelled",
+]);
+
+const envelopeSchema = z.object({
+  version: z.enum(["1.0", "2.0"]),
+  type: z.string(),
+  session_id: z.string().nullable(),
+  run_id: z.string().nullable(),
+  turn_id: z.string().nullable(),
+  sequence: z.number().int().nonnegative(),
+  timestamp: z.number(),
+  payload: z.record(z.unknown()),
+}).strict();
+
+function decodePayload<T>(schema: z.ZodType<T>, value: unknown): T | null {
+  const parsed = schema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
+/** Decode both the v1 envelope and the prototype's additive legacy frames. */
+export function normalizeServerEvent(value: unknown): ServerEvent | null {
+  if (!value || typeof value !== "object") return null;
+  const frame = value as Record<string, unknown>;
+  if (!frame.version || !frame.payload) {
+    // Ignore additive control events old clients never rendered.
+    if (frame.type === "prompt_ack") return null;
+    return frame as unknown as ServerEvent;
+  }
+  const parsedEnvelope = envelopeSchema.safeParse(value);
+  if (!parsedEnvelope.success) return null;
+  const envelope = parsedEnvelope.data;
+  const rawPayload = envelope.payload;
+  switch (envelope.type) {
+    case "ready": {
+      const payload = decodePayload(z.object({
+        mode: z.string(),
+        demo: z.boolean(),
+        history: z.array(restoredMessageSchema),
+        adapters: adaptersSchema,
+      }).passthrough(), rawPayload);
+      if (!payload) return null;
+      return {
+        type: "ready",
+        mode: payload.mode,
+        demo: payload.demo,
+        session_id: envelope.session_id,
+        history: payload.history,
+        adapters: payload.adapters,
+        research: readResearchPayload(rawPayload),
+      };
+    }
+    case "run_state": {
+      const payload = decodePayload(z.object({
+        state: z.string(),
+        attempt: z.number().optional(),
+        max_attempts: z.number().optional(),
+        delay_s: z.number().optional(),
+        reason: z.string().optional(),
+      }).passthrough(), rawPayload);
+      if (!payload) return null;
+      if (payload.state === "retrying") {
+        return {
+          type: "retry",
+          attempt: payload.attempt ?? 1,
+          max_attempts: payload.max_attempts ?? 1,
+          delay_s: payload.delay_s ?? 0,
+          reason: payload.reason ?? "provider retry",
+        };
+      }
+      if (!["idle", "calling_model", "awaiting_approval", "running_tool", "stopped", "done"].includes(payload.state)) return null;
+      return { type: "state", state: payload.state as AgentState };
+    }
+    case "message_delta": {
+      const payload = decodePayload(z.object({ delta: z.string() }).passthrough(), rawPayload);
+      return payload ? { type: "text_delta", delta: payload.delta } : null;
+    }
+    case "tool_started": {
+      const payload = decodePayload(z.object({
+        tool_call_id: z.string().min(1),
+        name: z.string().min(1),
+        arguments: z.record(z.unknown()),
+      }).passthrough(), rawPayload);
+      if (!payload) return null;
+      return {
+        type: "tool_call",
+        tool_call_id: payload.tool_call_id,
+        name: payload.name,
+        args: payload.arguments,
+      };
+    }
+    case "tool_completed": {
+      const payload = decodePayload(z.object({
+        tool_call_id: z.string().min(1),
+        name: z.string().min(1),
+        ok: z.boolean(),
+        summary: z.string(),
+      }).passthrough(), rawPayload);
+      if (!payload) return null;
+      return {
+        type: "tool_result",
+        tool_call_id: payload.tool_call_id,
+        name: payload.name,
+        ok: payload.ok,
+        summary: payload.summary,
+      };
+    }
+    case "tool_output_delta": {
+      const payload = decodePayload(z.object({
+        tool_call_id: z.string().min(1),
+        name: z.string().min(1),
+        stream: z.enum(["stdout", "stderr", "result"]),
+        delta: z.string(),
+      }).passthrough(), rawPayload);
+      if (!payload) return null;
+      return {
+        type: "tool_output_delta",
+        tool_call_id: payload.tool_call_id,
+        name: payload.name,
+        stream: payload.stream,
+        delta: payload.delta,
+      };
+    }
+    case "plan_updated": {
+      const payload = decodePayload(z.object({
+        steps: z.array(planStepSchema),
+      }).passthrough(), rawPayload);
+      return payload ? { type: "plan", steps: payload.steps } : null;
+    }
+    case "approval_required": {
+      const payload = decodePayload(z.object({
+        id: z.string().min(1),
+        kind: z.string(),
+        summary: z.string(),
+        detail: z.string(),
+        proposed_content: z.string().nullable().optional(),
+      }).passthrough(), rawPayload);
+      if (!payload) return null;
+      return {
+        type: "approval_request",
+        id: payload.id,
+        kind: payload.kind,
+        summary: payload.summary,
+        detail: payload.detail,
+        proposed_content: payload.proposed_content ?? null,
+      };
+    }
+    case "usage": {
+      const payload = decodePayload(z.object({
+        usage: usageSchema,
+        context_tokens: z.number(),
+        context_budget: z.number().positive(),
+      }).passthrough(), rawPayload);
+      if (!payload) return null;
+      return {
+        type: "usage",
+        usage: payload.usage,
+        context_tokens: payload.context_tokens,
+        context_budget: payload.context_budget,
+      };
+    }
+    case "error": {
+      const payload = decodePayload(z.object({
+        message: z.string(),
+        code: z.string().optional(),
+        retryable: z.boolean().optional(),
+      }).passthrough(), rawPayload);
+      return payload
+        ? {
+            type: "error",
+            message: payload.message,
+            code: payload.code,
+            retryable: payload.retryable,
+          }
+        : null;
+    }
+    case "run_completed": {
+      const payload = decodePayload(z.object({
+        stopped: z.boolean().optional(),
+      }).passthrough(), rawPayload);
+      return payload ? { type: "turn_end", stopped: payload.stopped ?? false } : null;
+    }
+    case "artifact_upserted": {
+      const payload = decodePayload(z.object({
+        id: z.string().min(1),
+        kind: z.string(),
+        title: z.string(),
+        content: z.string(),
+        metadata: z.record(z.unknown()),
+      }).passthrough(), rawPayload);
+      if (!payload) return null;
+      return {
+        type: "artifact_upserted",
+        artifact: {
+          id: payload.id,
+          session_id: String(envelope.session_id ?? ""),
+          run_id: envelope.run_id,
+          kind: payload.kind,
+          title: payload.title,
+          content: payload.content,
+          metadata: payload.metadata,
+          created_at: envelope.timestamp,
+          updated_at: envelope.timestamp,
+        },
+      };
+    }
+    case "research_basis_changed": {
+      const payload = decodePayload(z.object({
+        basis: z.enum([
+          "model_knowledge",
+          "externally_verified",
+          "mixed",
+          "verification_unavailable",
+        ]),
+        web_search_available: z.boolean(),
+      }).passthrough(), rawPayload);
+      return payload
+        ? {
+            type: "research_basis",
+            basis: payload.basis,
+            webSearchAvailable: payload.web_search_available,
+          }
+        : null;
+    }
+    case "run_snapshot": {
+      const payload = decodePayload(z.object({
+        state: runProgressStateSchema,
+        snapshot: z.record(z.unknown()),
+      }).passthrough(), rawPayload);
+      return payload
+        ? { type: "run_snapshot", state: payload.state, snapshot: payload.snapshot }
+        : null;
+    }
+    case "task_progress": {
+      const payload = decodePayload(z.object({
+        state: runProgressStateSchema,
+        message: z.string(),
+      }).passthrough(), rawPayload);
+      return payload
+        ? { type: "task_progress", state: payload.state, message: payload.message }
+        : null;
+    }
+    case "capabilities_updated": {
+      const payload = decodePayload(z.object({
+        mode: z.string(),
+        workspace_available: z.boolean(),
+        web_search_available: z.boolean(),
+        provider: z.record(z.unknown()),
+        permissions: z.record(z.unknown()),
+      }).passthrough(), rawPayload);
+      return payload
+        ? {
+            type: "capabilities_updated",
+            mode: payload.mode,
+            workspaceAvailable: payload.workspace_available,
+            webSearchAvailable: payload.web_search_available,
+            provider: payload.provider,
+            permissions: payload.permissions,
+          }
+        : null;
+    }
+    case "notification": {
+      const payload = decodePayload(z.object({
+        level: z.enum(["info", "warning", "error"]),
+        title: z.string(),
+        message: z.string(),
+      }).passthrough(), rawPayload);
+      return payload
+        ? {
+            type: "notification",
+            level: payload.level,
+            title: payload.title,
+            message: payload.message,
+          }
+        : null;
+    }
+    // Deltas already built the visible assistant/tool output.
+    case "prompt_ack":
+    case "message_completed":
+      return null;
+    default:
+      return null;
+  }
+}
+
+function readResearchPayload(value: Record<string, unknown>): ReadyEvent["research"] {
+  const parsed = z.object({
+    research: z.object({
+      basis: z.enum([
+        "model_knowledge",
+        "externally_verified",
+        "mixed",
+        "verification_unavailable",
+      ]),
+      web_search_available: z.boolean(),
+      search_profile_id: z.string().nullable(),
+      warning: z.string().nullable(),
+    }).passthrough().optional(),
+  }).passthrough().safeParse(value);
+  return parsed.success ? parsed.data.research : undefined;
+}

@@ -1,0 +1,123 @@
+import { act, render } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MemoryNavigationProvider } from "../app/navigation";
+import { backend } from "../api/client";
+import type { RunRecord } from "../api/types";
+import { TaskCenter } from "./TaskCenter";
+
+vi.mock("../api/client", () => ({
+  backend: { runs: vi.fn(), sessions: vi.fn() },
+}));
+
+const idleRun = {
+  id: "run-1",
+  session_id: "session-1",
+  status: "completed",
+  started_at: 0,
+} as unknown as RunRecord;
+
+const activeRun = { ...idleRun, id: "run-2", status: "executing" } as RunRecord;
+
+function mount() {
+  render(
+    <MemoryNavigationProvider>
+      <TaskCenter sessions={[]} />
+    </MemoryNavigationProvider>
+  );
+}
+
+/** Let the in-flight poll settle, then advance the scheduled wait. */
+async function advance(ms: number) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
+describe("TaskCenter polling", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.mocked(backend.sessions).mockResolvedValue([]);
+    vi.mocked(backend.runs).mockReset();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("polls slowly while nothing is running", async () => {
+    // An idle desktop app should be idle. This used to fire two requests every
+    // 2.5s for the lifetime of the process, whatever was or was not happening.
+    vi.mocked(backend.runs).mockResolvedValue([idleRun]);
+    mount();
+    await advance(0);
+    expect(backend.runs).toHaveBeenCalledTimes(1);
+
+    await advance(2_500);
+    expect(backend.runs).toHaveBeenCalledTimes(1);
+
+    await advance(13_000);
+    expect(backend.runs).toHaveBeenCalledTimes(2);
+  });
+
+  it("polls quickly while a run is in flight", async () => {
+    vi.mocked(backend.runs).mockResolvedValue([activeRun]);
+    mount();
+    await advance(0);
+    expect(backend.runs).toHaveBeenCalledTimes(1);
+
+    await advance(2_100);
+    expect(backend.runs).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops entirely while the window is hidden", async () => {
+    vi.mocked(backend.runs).mockResolvedValue([activeRun]);
+    mount();
+    await advance(0);
+    const before = vi.mocked(backend.runs).mock.calls.length;
+
+    vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await advance(60_000);
+
+    expect(backend.runs).toHaveBeenCalledTimes(before);
+  });
+
+  it("catches up immediately when the window comes back", async () => {
+    vi.mocked(backend.runs).mockResolvedValue([activeRun]);
+    mount();
+    await advance(0);
+
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await advance(60_000);
+    const whileHidden = vi.mocked(backend.runs).mock.calls.length;
+
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await advance(0);
+
+    // Not after the next interval — what the user sees on return must be fresh.
+    expect(backend.runs).toHaveBeenCalledTimes(whileHidden + 1);
+  });
+
+  it("does not refetch the session list on every idle tick", async () => {
+    // Titles are all it contributes, and the set barely changes. Pairing it
+    // with every runs() call doubled the request rate for nothing.
+    vi.mocked(backend.runs).mockResolvedValue([]);
+    mount();
+    await advance(0);
+    await advance(16_000);
+
+    expect(backend.runs).toHaveBeenCalledTimes(2);
+    expect(backend.sessions).not.toHaveBeenCalled();
+  });
+
+  it("fetches session titles when a run names an unknown session", async () => {
+    vi.mocked(backend.runs).mockResolvedValue([activeRun]);
+    mount();
+    await advance(0);
+
+    expect(backend.sessions).toHaveBeenCalled();
+  });
+});

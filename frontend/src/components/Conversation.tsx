@@ -1,0 +1,304 @@
+import { memo, useEffect, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { ArrowDown, Check, Copy, RefreshCw, WifiOff } from "lucide-react";
+import { useSession, type TimelineItem } from "../store/session";
+import { useComposer } from "../store/composer";
+import { ToolCallCard } from "./ToolCallCard";
+import { Composer } from "./Composer";
+import { MarkdownMessage } from "./MarkdownMessage";
+
+const STARTERS: Record<"coding" | "research", string[]> = {
+  coding: [
+    "Explain how this project is structured",
+    "Find and fix the failing tests",
+    "Review my latest changes for bugs",
+  ],
+  research: [
+    "Explain this topic from first principles",
+    "Compare the leading approaches and their tradeoffs",
+    "Assess this claim and clearly state the uncertainty",
+  ],
+};
+
+/** Interleaved message/tool timeline with reconnect-safe composition. */
+export function Conversation() {
+  const timeline = useSession((state) => state.timeline);
+  const connected = useSession((state) => state.connected);
+  const reconnectAttempt = useSession((state) => state.reconnectAttempt);
+  const reconnectNow = useSession((state) => state.reconnectNow);
+  const sessionId = useSession((state) => state.sessionId);
+  const transportEnabled = useSession((state) => state.transportEnabled);
+  const mode = useSession((state) => state.mode);
+  const researchBasis = useSession((state) => state.researchBasis);
+  const researchWebAvailable = useSession((state) => state.researchWebAvailable);
+  const researchWarning = useSession((state) => state.researchWarning);
+  const usage = useSession((state) => state.usage);
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const [following, setFollowing] = useState(true);
+  const contextRatio = usage?.budget ? usage.context / usage.budget : 0;
+  const rows = useVirtualizer({
+    count: timeline.length,
+    getScrollElement: () => scrollerRef.current,
+    getItemKey: (index) => timeline[index]?.id ?? index,
+    estimateSize: (index) => {
+      const item = timeline[index];
+      if (item?.kind === "tool") return 112;
+      if (item?.kind === "assistant") return 150;
+      return 76;
+    },
+    overscan: 8,
+  });
+
+  // `useVirtualizer` returns a fresh object on every render, so it must never be
+  // an effect dependency — the effect would then run on every render, including
+  // the renders caused by scrolling itself.
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
+
+  // Streaming appends to the last item's text instead of pushing a new row, so
+  // following the tail needs a signal that changes while that row grows.
+  const tail = timeline[timeline.length - 1];
+  const tailLength =
+    tail && (tail.kind === "user" || tail.kind === "assistant")
+      ? tail.text.length
+      : 0;
+
+  // The transcript cannot carry `aria-live` itself: it is virtualized, so rows
+  // mount and unmount as the reader scrolls and every scroll would re-announce
+  // them. Mirror the assistant turn into a small live region instead — and only
+  // for a turn this view actually watched stream, so opening an existing
+  // conversation does not read its last answer aloud unprompted.
+  const announced = useRef(new Set<string>());
+  const reply = tail?.kind === "assistant" ? tail : null;
+  if (reply?.streaming) announced.current.add(reply.id);
+  const announcement =
+    reply && announced.current.has(reply.id)
+      ? reply.streaming
+        ? "Orion is responding…"
+        : reply.text
+      : "";
+
+  useEffect(() => {
+    setFollowing(true);
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (!following || !timeline.length) return;
+    rowsRef.current.scrollToIndex(timeline.length - 1, { align: "end" });
+    // `rows.measure()` is deliberately not called here. It resets the whole
+    // measurement cache, dropping every row back to `estimateSize` — an order of
+    // magnitude short for a long answer — which collapses the scroll height and
+    // throws the viewport. Per-row `measureElement` already keeps sizes current.
+  }, [following, timeline.length, tailLength]);
+
+  function onScroll() {
+    const element = scrollerRef.current;
+    if (!element) return;
+    const atBottom =
+      element.scrollHeight - element.scrollTop - element.clientHeight < 96;
+    // Only re-render on an actual edge crossing. Setting state on every scroll
+    // event would re-render mid-gesture and stutter the scroll.
+    setFollowing((current) => (current === atBottom ? current : atBottom));
+  }
+
+  function jumpToLatest() {
+    setFollowing(true);
+    if (timeline.length) {
+      rows.scrollToIndex(timeline.length - 1, {
+        align: "end",
+        behavior: "smooth",
+      });
+    }
+  }
+
+  return (
+    <div className="conversation-shell">
+      {!connected && sessionId && transportEnabled && (
+        <div className="connection-banner" role="status">
+          <WifiOff aria-hidden size={15} />
+          <span>
+            {reconnectAttempt
+              ? `Connection lost · retry ${reconnectAttempt} is scheduled. Your draft remains local.`
+              : "Connecting to the local agent…"}
+          </span>
+          <button onClick={reconnectNow}>
+            <RefreshCw aria-hidden size={12} />
+            Retry now
+          </button>
+        </div>
+      )}
+      {mode === "research" && (
+        <div className={`research-basis research-basis-${researchBasis}`} role="status">
+          <strong>{researchBasisLabel(researchBasis)}</strong>
+          <span>
+            {researchWarning ??
+              (researchWebAvailable
+                ? "Web verification is available for this run."
+                : "Answers use model knowledge unless web verification is configured. Citations will not be invented.")}
+          </span>
+        </div>
+      )}
+      {contextRatio >= 0.8 && (
+        <div className={`context-warning ${contextRatio >= 0.95 ? "critical" : ""}`}>
+          Context is {Math.round(contextRatio * 100)}% full. Orion will preserve
+          the plan, recent turns, and referenced artifacts while compacting older
+          completed rounds.
+        </div>
+      )}
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {announcement}
+      </div>
+      <div className="conversation-scroll" ref={scrollerRef} onScroll={onScroll}>
+        <div
+          className={`transcript ${timeline.length ? "virtual-transcript" : ""}`}
+          style={timeline.length ? { height: rows.getTotalSize() } : undefined}
+        >
+          {timeline.length === 0 && (
+            <EmptyState ready={connected || (transportEnabled && !sessionId)} />
+          )}
+          {rows.getVirtualItems().map((virtualRow) => {
+            const item = timeline[virtualRow.index];
+            return (
+              <div
+                key={item.id}
+                ref={rows.measureElement}
+                data-index={virtualRow.index}
+                className="virtual-transcript-row"
+                style={{ transform: `translateY(${virtualRow.start}px)` }}
+              >
+                <ConversationItem item={item} />
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      {!following && timeline.length > 0 && (
+        <button className="jump-latest" onClick={jumpToLatest}>
+          <ArrowDown aria-hidden size={14} />
+          Jump to latest
+        </button>
+      )}
+      <Composer />
+    </div>
+  );
+}
+
+function EmptyState({ ready }: { ready: boolean }) {
+  const mode = useSession((state) => state.mode);
+  const researchWebAvailable = useSession((state) => state.researchWebAvailable);
+  const setDraft = useComposer((state) => state.setDraft);
+  const kind = mode === "research" ? "research" : "coding";
+
+  return (
+    <div className="conversation-empty">
+      <BotMark />
+      <h2>{ready ? "What are we working on?" : "Connect a model to begin"}</h2>
+      <p>
+        {kind === "research"
+          ? researchWebAvailable
+            ? "Ask a question and Orion can fetch, read, and cite sources gathered during this run."
+            : "Ask any question. Orion will answer from model knowledge, label the basis, and avoid fabricated citations."
+          : "Ask for a code change or repository analysis. Orion keeps its plan, tool trace, and approvals visible."}
+      </p>
+      <div className="starter-chips">
+        {STARTERS[kind].map((text) => (
+          <button key={text} onClick={() => setDraft(text)}>
+            {text}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function researchBasisLabel(
+  basis: "model_knowledge" | "externally_verified" | "mixed" | "verification_unavailable"
+): string {
+  if (basis === "externally_verified") return "Externally verified";
+  if (basis === "mixed") return "Mixed evidence";
+  if (basis === "verification_unavailable") return "Verification unavailable";
+  return "Model knowledge";
+}
+
+const ConversationItem = memo(function ConversationItem({
+  item,
+}: {
+  item: TimelineItem;
+}) {
+  let content: React.ReactNode;
+  if (item.kind === "user") {
+    content = (
+      <>
+        <div className="user-message">{item.text}</div>
+        <MessageActions text={item.text} />
+      </>
+    );
+  } else if (item.kind === "assistant") {
+    content = (
+      <div className="assistant-message">
+        <MarkdownMessage text={item.text} />
+        {item.streaming ? (
+          // Decorative: the live region above carries the streaming state, so
+          // without this a screen reader reads the glyph itself as content.
+          <span className="caret" aria-hidden>
+            ▯
+          </span>
+        ) : (
+          <MessageActions text={item.text} />
+        )}
+      </div>
+    );
+  } else if (item.kind === "tool") {
+    content = <ToolCallCard card={item} />;
+  } else if (item.kind === "retry") {
+    content = (
+      <div className="retry-message">
+        <span />
+        <strong>
+          Provider retry {item.attempt}/{item.maxAttempts}
+        </strong>
+        <code>{item.reason}</code>
+      </div>
+    );
+  } else {
+    content = <div className="conversation-error">{item.message}</div>;
+  }
+  return <div className={`transcript-item transcript-${item.kind}`}>{content}</div>;
+});
+
+function MessageActions({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1600);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+    } catch {
+      // Clipboard access may be denied by the desktop shell.
+    }
+  }
+
+  return (
+    <div className="message-actions">
+      <button onClick={() => void copy()} aria-label="Copy message">
+        {copied ? <Check aria-hidden size={12} /> : <Copy aria-hidden size={12} />}
+        {copied ? "Copied" : "Copy"}
+      </button>
+    </div>
+  );
+}
+
+function BotMark() {
+  return (
+    <div className="conversation-mark" aria-hidden>
+      <span />
+      <span />
+    </div>
+  );
+}

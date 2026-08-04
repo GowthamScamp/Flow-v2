@@ -1,0 +1,207 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { backend } from "../api/client";
+import type { Bootstrap, ProviderProfile, WorkspaceProfile } from "../api/types";
+import { Onboarding } from "./Onboarding";
+
+const provider: ProviderProfile = {
+  id: "provider-1",
+  name: "OpenRouter",
+  kind: "openrouter",
+  base_url: "https://openrouter.ai/api/v1",
+  model: "openrouter/free",
+  context_window: 131_072,
+  max_output_tokens: 4_096,
+  temperature: 0.2,
+  capabilities: { tool_calling: true, vision: null, json_mode: null, raw: ["tools"] },
+  runtime: null,
+  enabled: true,
+  last_health: "healthy",
+  last_error: null,
+  last_checked_at: "2026-07-23T00:00:00Z",
+  created_at: "2026-07-23T00:00:00Z",
+  updated_at: "2026-07-23T00:00:00Z",
+  api_key_configured: true,
+  api_key_masked: "sk-or-••••",
+};
+
+const workspace: WorkspaceProfile = {
+  id: "workspace-1",
+  name: "Orion",
+  path: "C:\\Projects\\Orion",
+  permission_mode: "supervised",
+  execution_profile: "no_exec",
+  trusted: false,
+  research_enabled: false,
+  permission_overrides: {},
+};
+
+const bootstrap: Bootstrap = {
+  api_version: "v1",
+  auth_required: true,
+  onboarding_required: true,
+  settings: {
+    schema_version: 1,
+    onboarding_completed: false,
+    selected_provider_id: provider.id,
+    selected_workspace_id: workspace.id,
+    default_permission_mode: "supervised",
+    permissions: {
+      defaults: {
+        filesystem_read: "allow",
+        filesystem_write: "ask",
+        filesystem_delete: "ask",
+        terminal_access: "ask",
+        shell_commands: "ask",
+        code_execution: "ask",
+        package_installation: "ask",
+        git_read: "allow",
+        git_write: "ask",
+        git_remote: "ask",
+        browser_automation: "ask",
+        mcp_servers: "ask",
+        external_apis: "ask",
+        local_models: "allow",
+      },
+    },
+    agent: {
+      max_turns: 20,
+      context_window: 131_072,
+      max_output_tokens: 4_096,
+      retry_count: 3,
+    },
+    research: {
+      selected_search_profile_id: null,
+      search_backend: "disabled",
+      searxng_base_url: null,
+      max_sources: 20,
+      fetch_timeout_seconds: 20,
+    },
+    privacy: {
+      retain_history: true,
+      history_retention_days: 90,
+      audit_enabled: true,
+      audit_retention_days: 90,
+      vector_memory_enabled: true,
+    },
+    memory: {
+      enabled: false,
+      url: "http://127.0.0.1:6333",
+      collection_prefix: "orion_memory",
+      embedding_model: "BAAI/bge-small-en-v1.5",
+      timeout_seconds: 10,
+      api_key_configured: false,
+    },
+    appearance: { theme: "system", reduced_motion: false, font_scale: 1 },
+    desktop: {
+      launch_on_startup: false,
+      restore_window: true,
+      open_logs_on_error: true,
+    },
+    keyboard_shortcuts: {},
+    updated_at: "2026-07-23T00:00:00Z",
+  },
+  providers: [provider],
+  search_profiles: [],
+  workspaces: [workspace],
+  sessions: [],
+  features: {},
+  security: {
+    credential_store: "windows_credential_manager",
+    credential_store_durable: true,
+    authenticated_transport: true,
+  },
+  memory: { enabled: false, adapter: "disabled", healthy: true },
+};
+
+const healthy = {
+  ok: true,
+  provider_id: provider.id,
+  checked_at: "2026-07-23T00:00:00Z",
+  message: "Connected successfully.",
+  models: [],
+};
+
+async function reachSafetyStep() {
+  fireEvent.click(screen.getByRole("button", { name: /^continue$/i }));
+  expect(await screen.findByRole("heading", { name: /open a project folder/i })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /continue/i }));
+  expect(await screen.findByRole("heading", { name: /choose an approval posture/i })).toBeInTheDocument();
+}
+
+describe("Onboarding", () => {
+  beforeEach(() => {
+    vi.spyOn(backend, "updateProvider").mockResolvedValue(provider);
+    vi.spyOn(backend, "testProvider").mockResolvedValue(healthy);
+    vi.spyOn(backend, "bootstrap").mockResolvedValue(bootstrap);
+    vi.spyOn(backend, "updateWorkspace").mockResolvedValue(workspace);
+    vi.spyOn(backend, "saveSettings").mockResolvedValue(bootstrap.settings);
+  });
+
+  it("persists the selected workspace permission before completing setup", async () => {
+    const onComplete = vi.fn().mockResolvedValue(undefined);
+    render(<Onboarding bootstrap={bootstrap} onComplete={onComplete} />);
+    await reachSafetyStep();
+
+    fireEvent.click(screen.getByRole("radio", { name: /strict/i }));
+    fireEvent.click(screen.getByRole("button", { name: /open workbench/i }));
+
+    await waitFor(() =>
+      expect(backend.updateWorkspace).toHaveBeenCalledWith(workspace.id, {
+        permission_mode: "strict",
+      })
+    );
+    expect(backend.saveSettings).toHaveBeenCalledWith(
+      expect.objectContaining({
+        selected_provider_id: provider.id,
+        selected_workspace_id: workspace.id,
+        default_permission_mode: "strict",
+      })
+    );
+    expect(onComplete).toHaveBeenCalledOnce();
+  });
+
+  it("completes setup without requiring a provider health check", async () => {
+    const onComplete = vi.fn().mockResolvedValue(undefined);
+    render(<Onboarding bootstrap={bootstrap} onComplete={onComplete} />);
+    await reachSafetyStep();
+
+    fireEvent.click(screen.getByRole("button", { name: /open workbench/i }));
+
+    await waitFor(() => expect(onComplete).toHaveBeenCalledOnce());
+    expect(backend.testProvider).not.toHaveBeenCalled();
+  });
+
+  it("can skip both provider and workspace configuration", async () => {
+    const onComplete = vi.fn().mockResolvedValue(undefined);
+    const emptyBootstrap = {
+      ...bootstrap,
+      providers: [],
+      workspaces: [],
+      settings: {
+        ...bootstrap.settings,
+        selected_provider_id: null,
+        selected_workspace_id: null,
+      },
+    };
+    render(<Onboarding bootstrap={emptyBootstrap} onComplete={onComplete} />);
+
+    expect(screen.getAllByRole("button", { name: /openrouter|ollama|vllm/i })).toHaveLength(3);
+    fireEvent.click(screen.getByRole("button", { name: /configure later/i }));
+    expect(await screen.findByRole("heading", { name: /open a project folder/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /configure later/i }));
+    expect(await screen.findByRole("heading", { name: /choose an approval posture/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /open workbench/i }));
+
+    await waitFor(() => expect(onComplete).toHaveBeenCalledOnce());
+    expect(backend.saveSettings).toHaveBeenCalledWith(
+      expect.objectContaining({
+        onboarding_completed: true,
+        selected_provider_id: null,
+        selected_workspace_id: null,
+        default_permission_mode: "supervised",
+      })
+    );
+    expect(backend.testProvider).not.toHaveBeenCalled();
+  });
+});

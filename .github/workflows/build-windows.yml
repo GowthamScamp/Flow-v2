@@ -1,0 +1,128 @@
+name: Verify and build Windows packages
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  windows-x64:
+    runs-on: windows-2025
+    timeout-minutes: 60
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Use Node.js 22.16
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.16.0
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            desktop/package-lock.json
+
+      # The backend declares `requires-python = ">=3.11"`, so the two release
+      # pipelines are free to differ — but they must differ *on purpose*. This
+      # pin matches the Windows development environment, so a local
+      # `dist:win` and a CI build freeze the same interpreter. Ubuntu pins 3.12
+      # (see build-ubuntu.yml); raising it needs a real Linux run to confirm
+      # every dependency still has a wheel.
+      - name: Use Python 3.14
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.lock
+            backend/requirements-dev.lock
+            backend/pyproject.toml
+
+      - name: Install locked Node dependencies
+        run: |
+          npm --prefix frontend ci
+          npm --prefix desktop ci
+
+      - name: Prepare the isolated backend release environment
+        run: npm --prefix desktop run prepare:backend
+
+      - name: Run backend tests
+        run: backend\.release-venv\Scripts\python.exe -m pytest backend\tests -q -p no:cacheprovider
+
+      - name: Verify generated API contracts
+        shell: pwsh
+        run: |
+          npm --prefix frontend run generate:api
+          git diff --exit-code -- frontend/src/api/openapi.generated.json frontend/src/api/generated.ts
+
+      - name: Run frontend verification
+        run: |
+          npm --prefix frontend run typecheck
+          npm --prefix frontend test
+          npm --prefix frontend run build
+
+      - name: Audit locked Node dependencies
+        run: |
+          npm --prefix frontend audit --audit-level=moderate
+          npm --prefix desktop audit --audit-level=moderate
+
+      - name: Validate Electron scripts
+        run: |
+          node --check desktop/electron/main.cjs
+          node --check desktop/electron/preload.cjs
+          node --check desktop/scripts/boot-check.mjs
+
+      - name: Build Windows installer and portable executable
+        env:
+          CSC_LINK: ${{ secrets.WINDOWS_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WINDOWS_CSC_KEY_PASSWORD }}
+        run: npm --prefix desktop run dist:win
+
+      - name: Verify release checksums
+        shell: pwsh
+        run: |
+          $release = Resolve-Path desktop/release
+          foreach ($line in Get-Content "$release/SHA256SUMS-win32.txt") {
+            if ($line -notmatch '^([0-9a-f]{64})  (.+)$') { throw "Malformed checksum line: $line" }
+            $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $release $Matches[2])).Hash.ToLowerInvariant()
+            if ($actual -ne $Matches[1]) { throw "Checksum mismatch: $($Matches[2])" }
+          }
+
+      # Use the dedicated script, never `npm run boot-check -- --packaged`. The
+      # `--` forwarding is shell-dependent and this job's default shell is pwsh,
+      # where the flag is dropped — the step then boots the checkout instead of
+      # the built app and passes without testing the artifact at all.
+      - name: Smoke-test unpacked application
+        run: npm --prefix desktop run smoke:packaged
+
+      - name: Smoke-test portable application
+        run: npm --prefix desktop run smoke:portable
+
+      - name: Require signed tag artifacts
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: |
+          if (-not $env:CSC_LINK) { throw "WINDOWS_CSC_LINK is required for tag releases" }
+          $targets = Get-ChildItem desktop/release -File -Filter *.exe
+          foreach ($target in $targets) {
+            $signature = Get-AuthenticodeSignature -LiteralPath $target.FullName
+            if ($signature.Status -ne 'Valid') { throw "Invalid signature for $($target.Name): $($signature.Status)" }
+          }
+        env:
+          CSC_LINK: ${{ secrets.WINDOWS_CSC_LINK }}
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: orion-windows-x64
+          if-no-files-found: error
+          path: |
+            desktop/release/Orion Setup *.exe
+            desktop/release/Orion-*-portable.exe
+            desktop/release/SHA256SUMS-win32.txt

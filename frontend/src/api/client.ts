@@ -1,0 +1,333 @@
+import type {
+  AppSettings,
+  Bootstrap,
+  ModelInfo,
+  OperationRecord,
+  ProviderProfile,
+  ProviderProfileCreateInput,
+  ProviderProfileUpdateInput,
+  ProviderCatalogPreset,
+  ProviderTestResult,
+  ProviderRuntimeStatus,
+  MemoryHealth,
+  SessionSummary,
+  WorkspaceProfile,
+  PermissionMap,
+  ArtifactRecord,
+  ResearchDocument,
+  ResearchNote,
+  ResearchSource,
+  RunRecord,
+  ReportCitation,
+  SearchProfile,
+  SearchProfileCreateInput,
+  SearchProfileTestResult,
+  SearchProfileUpdateInput,
+} from "./types";
+
+let tokenPromise: Promise<string | null> | null = null;
+
+export function authToken(): Promise<string | null> {
+  if (!tokenPromise) {
+    tokenPromise = window.codeChatDesktop?.getAuthToken?.().catch(() => null) ?? Promise.resolve(null);
+  }
+  return tokenPromise;
+}
+
+const DEFAULT_API_TIMEOUT_MS = 30_000;
+
+function boundedSignal(source: AbortSignal | null | undefined, timeoutMs: number) {
+  const controller = new AbortController();
+  const onAbort = () => controller.abort(source?.reason);
+  if (source?.aborted) onAbort();
+  else source?.addEventListener("abort", onAbort, { once: true });
+  const timer = window.setTimeout(
+    () => controller.abort(new DOMException("Request timed out", "TimeoutError")),
+    timeoutMs
+  );
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      window.clearTimeout(timer);
+      source?.removeEventListener("abort", onAbort);
+    },
+  };
+}
+
+export async function api<T>(
+  path: string,
+  init: RequestInit = {},
+  timeoutMs = DEFAULT_API_TIMEOUT_MS
+): Promise<T> {
+  const token = await authToken();
+  const headers = new Headers(init.headers);
+  headers.set("accept", "application/json");
+  if (init.body) headers.set("content-type", "application/json");
+  if (token) headers.set("authorization", `Bearer ${token}`);
+  const bounded = boundedSignal(init.signal, timeoutMs);
+  let response: Response;
+  try {
+    response = await fetch(`/api/v1${path}`, {
+      ...init,
+      headers,
+      signal: bounded.signal,
+      cache: "no-store",
+    });
+  } catch (error) {
+    if (bounded.signal.aborted && !init.signal?.aborted) {
+      throw new Error(`Request timed out after ${Math.ceil(timeoutMs / 1000)} seconds`);
+    }
+    throw error;
+  } finally {
+    bounded.cleanup();
+  }
+  const body = await response.json().catch(() => null);
+  if (!response.ok) {
+    const detail = body?.detail;
+    const message = detail?.message ?? detail ?? body?.message ?? `Request failed (${response.status})`;
+    throw new Error(typeof message === "string" ? message : JSON.stringify(message));
+  }
+  return body as T;
+}
+
+export const backend = {
+  bootstrap: () => api<Bootstrap>("/bootstrap"),
+  saveSettings: (settings: AppSettings) =>
+    api<AppSettings>("/settings", { method: "PUT", body: JSON.stringify(settings) }),
+  permissionSettings: () =>
+    api<{ defaults: PermissionMap }>("/settings/permissions"),
+  savePermissionSettings: (defaults: PermissionMap) =>
+    api<{ defaults: PermissionMap }>("/settings/permissions", {
+      method: "PUT",
+      body: JSON.stringify({ defaults }),
+    }),
+  saveMemorySecret: (apiKey: string, clearApiKey = false) =>
+    api<AppSettings>("/settings/memory-secret", {
+      method: "PUT",
+      body: JSON.stringify({
+        ...(apiKey ? { api_key: apiKey } : {}),
+        clear_api_key: clearApiKey,
+      }),
+    }),
+  testMemory: () => api<MemoryHealth>("/memory/test", { method: "POST" }, 300_000),
+  createProvider: (value: ProviderProfileCreateInput) =>
+    api<ProviderProfile>("/providers", { method: "POST", body: JSON.stringify(value) }),
+  updateProvider: (id: string, value: ProviderProfileUpdateInput) =>
+    api<ProviderProfile>(`/providers/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(value),
+    }),
+  deleteProvider: (id: string) =>
+    api<ProviderProfile>(`/providers/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  testProvider: (id: string) =>
+    api<ProviderTestResult>(
+      `/providers/${encodeURIComponent(id)}/test`,
+      { method: "POST" },
+      90_000
+    ),
+  models: async (id: string) =>
+    (await api<{ models: ModelInfo[] }>(`/providers/${encodeURIComponent(id)}/models`)).models,
+  providerCatalog: async () =>
+    (await api<{ presets: ProviderCatalogPreset[] }>("/providers/catalog")).presets,
+  providerRuntime: (id: string) =>
+    api<ProviderRuntimeStatus>(`/providers/${encodeURIComponent(id)}/runtime`),
+  startProviderRuntime: (id: string) =>
+    api<ProviderRuntimeStatus>(`/providers/${encodeURIComponent(id)}/runtime/start`, {
+      method: "POST",
+    }, 150_000),
+  stopProviderRuntime: (id: string) =>
+    api<ProviderRuntimeStatus>(`/providers/${encodeURIComponent(id)}/runtime/stop`, {
+      method: "POST",
+    }),
+  restartProviderRuntime: (id: string) =>
+    api<ProviderRuntimeStatus>(`/providers/${encodeURIComponent(id)}/runtime/restart`, {
+      method: "POST",
+    }, 150_000),
+  providerRuntimeLogs: (id: string, limit = 300) =>
+    api<{ provider_id: string; lines: string[] }>(
+      `/providers/${encodeURIComponent(id)}/runtime/logs?limit=${limit}`
+    ),
+  pullOllamaModel: (id: string, model: string) =>
+    api<OperationRecord>(`/providers/${encodeURIComponent(id)}/models/pull`, {
+      method: "POST",
+      body: JSON.stringify({ model }),
+    }, 90_000),
+  operation: (id: string) =>
+    api<OperationRecord>(`/operations/${encodeURIComponent(id)}`),
+  cancelOperation: (id: string) =>
+    api<OperationRecord>(`/operations/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  operations: async (providerId?: string) =>
+    (
+      await api<{ operations: OperationRecord[] }>(
+        `/operations${providerId ? `?provider_id=${encodeURIComponent(providerId)}` : ""}`
+      )
+    ).operations,
+  searchProfiles: async () =>
+    (await api<{ search_profiles: SearchProfile[] }>("/search-profiles")).search_profiles,
+  getSearchProfile: (id: string) =>
+    api<SearchProfile>(`/search-profiles/${encodeURIComponent(id)}`),
+  createSearchProfile: (value: SearchProfileCreateInput) =>
+    api<SearchProfile>("/search-profiles", { method: "POST", body: JSON.stringify(value) }),
+  updateSearchProfile: (id: string, value: SearchProfileUpdateInput) =>
+    api<SearchProfile>(`/search-profiles/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(value),
+    }),
+  deleteSearchProfile: (id: string) =>
+    api<SearchProfile>(`/search-profiles/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  testSearchProfile: (id: string) =>
+    api<SearchProfileTestResult>(`/search-profiles/${encodeURIComponent(id)}/test`, {
+      method: "POST",
+    }),
+  createWorkspace: (value: Record<string, unknown>) =>
+    api<WorkspaceProfile>("/workspaces", { method: "POST", body: JSON.stringify(value) }),
+  updateWorkspace: (id: string, value: Record<string, unknown>) =>
+    api<WorkspaceProfile>(`/workspaces/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(value),
+    }),
+  workspacePermissions: (id: string) =>
+    api<{
+      workspace_id: string;
+      preset: string;
+      defaults: PermissionMap;
+      overrides: Partial<PermissionMap>;
+      resolved: PermissionMap;
+    }>(`/workspaces/${encodeURIComponent(id)}/permissions`),
+  saveWorkspacePermissions: (id: string, overrides: Partial<PermissionMap>) =>
+    api<{
+      workspace_id: string;
+      preset: string;
+      defaults: PermissionMap;
+      overrides: Partial<PermissionMap>;
+      resolved: PermissionMap;
+    }>(`/workspaces/${encodeURIComponent(id)}/permissions`, {
+      method: "PUT",
+      body: JSON.stringify({ overrides }),
+    }),
+  deleteWorkspace: (id: string) =>
+    api<WorkspaceProfile>(`/workspaces/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  workspaceTree: (id: string) =>
+    api<{ root: string; entries: WorkspaceTreeNode[] }>(`/workspaces/${encodeURIComponent(id)}/tree?depth=4`),
+  readFile: (id: string, path: string) =>
+    api<{ path: string; content: string; sha256: string; language: string }>(`/workspaces/${encodeURIComponent(id)}/file?path=${encodeURIComponent(path)}`),
+  saveFile: (id: string, value: { path: string; content: string; expected_sha256: string }) =>
+    api<{ path: string; sha256: string; saved: boolean }>(`/workspaces/${encodeURIComponent(id)}/file`, { method: "PUT", body: JSON.stringify(value) }),
+  createWorkspaceEntry: (id: string, value: { path: string; kind: "file" | "directory" }) =>
+    api<{ path: string; kind: "file" | "directory"; created: boolean }>(
+      `/workspaces/${encodeURIComponent(id)}/entry`,
+      { method: "POST", body: JSON.stringify(value) }
+    ),
+  renameWorkspaceEntry: (id: string, value: { path: string; new_path: string }) =>
+    api<{ path: string; previous_path?: string; renamed: boolean }>(
+      `/workspaces/${encodeURIComponent(id)}/entry/rename`,
+      { method: "POST", body: JSON.stringify(value) }
+    ),
+  deleteWorkspaceEntry: (id: string, path: string) =>
+    api<{ path: string; kind: "file" | "directory"; removed: number; deleted: boolean }>(
+      `/workspaces/${encodeURIComponent(id)}/entry?path=${encodeURIComponent(path)}`,
+      { method: "DELETE" }
+    ),
+  searchWorkspace: (id: string, query: string) =>
+    api<{ matches: { path: string; line: number; preview: string }[] }>(`/workspaces/${encodeURIComponent(id)}/search?q=${encodeURIComponent(query)}`),
+  git: (id: string) => api<{ available: boolean; branch: string | null; status: string[]; error: string | null }>(`/workspaces/${encodeURIComponent(id)}/git`),
+  instructions: (id: string) => api<{ instructions: { path: string; content: string }[] }>(`/workspaces/${encodeURIComponent(id)}/instructions`),
+  createSession: (value: Record<string, unknown>) =>
+    api<SessionSummary>("/sessions", { method: "POST", body: JSON.stringify(value) }),
+  sessions: async () => (await api<{ sessions: SessionSummary[] }>("/sessions")).sessions,
+  session: (id: string) =>
+    api<SessionSummary>(`/sessions/${encodeURIComponent(id)}`),
+  runs: async (status?: string) =>
+    (
+      await api<{ runs: RunRecord[] }>(
+        `/runs${status ? `?status=${encodeURIComponent(status)}` : ""}`
+      )
+    ).runs,
+  runEvents: async (runId: string, afterSequence = -1) =>
+    (
+      await api<{ events: Record<string, unknown>[] }>(
+        `/runs/${encodeURIComponent(runId)}/events?after_sequence=${afterSequence}`
+      )
+    ).events,
+  cancelRun: (runId: string) =>
+    api<{ accepted: boolean; status: string; run_id: string }>(
+      `/runs/${encodeURIComponent(runId)}/cancel`,
+      { method: "POST" }
+    ),
+  updateSession: (
+    id: string,
+    value: {
+      title?: string;
+      provider_id?: string | null;
+      workspace_id?: string | null;
+      permission_mode?: "strict" | "supervised" | "full";
+    }
+  ) =>
+    api<SessionSummary>(`/sessions/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(value),
+    }),
+  deleteSession: (id: string) =>
+    api<{ status: string }>(`/sessions/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  artifacts: async (sessionId: string) =>
+    (await api<{ artifacts: ArtifactRecord[] }>(`/sessions/${encodeURIComponent(sessionId)}/artifacts`)).artifacts,
+  revertCheckpoint: (sessionId: string, artifactId: string) =>
+    api<{
+      status: "reverted";
+      artifact_id: string;
+      path: string;
+      sha256: string | null;
+      deleted: boolean;
+      metadata: Record<string, unknown>;
+    }>(`/sessions/${encodeURIComponent(sessionId)}/checkpoints/${encodeURIComponent(artifactId)}/revert`, {
+      method: "POST",
+    }),
+  sources: async (sessionId: string) =>
+    (await api<{ sources: ResearchSource[] }>(`/sessions/${encodeURIComponent(sessionId)}/sources`)).sources,
+  notes: async (sessionId: string) =>
+    (await api<{ notes: ResearchNote[] }>(`/sessions/${encodeURIComponent(sessionId)}/notes`)).notes,
+  sourceDocuments: async (sessionId: string, sourceId: string) =>
+    (await api<{ documents: ResearchDocument[] }>(`/sessions/${encodeURIComponent(sessionId)}/sources/${encodeURIComponent(sourceId)}/documents`)).documents,
+  reportCitations: async (artifactId: string) =>
+    (await api<{ citations: ReportCitation[] }>(`/reports/${encodeURIComponent(artifactId)}/citations`)).citations,
+  exportReport: async (artifactId: string, format: "markdown" | "html" | "pdf") => {
+    const token = await authToken();
+    const bounded = boundedSignal(null, 120_000);
+    let response: Response;
+    try {
+      response = await fetch(`/api/v1/reports/${encodeURIComponent(artifactId)}/export`, {
+        method: "POST",
+        headers: {
+          accept: format === "pdf" ? "application/pdf" : "text/plain",
+          "content-type": "application/json",
+          ...(token ? { authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ format }),
+        cache: "no-store",
+        signal: bounded.signal,
+      });
+    } catch (error) {
+      if (bounded.signal.aborted) throw new Error("Report export timed out");
+      throw error;
+    } finally {
+      bounded.cleanup();
+    }
+    if (!response.ok) throw new Error(`Report export failed (${response.status})`);
+    const disposition = response.headers.get("content-disposition") ?? "";
+    const filename = /filename="([^"]+)"/.exec(disposition)?.[1] ?? `research-report.${format === "markdown" ? "md" : format}`;
+    const url = URL.createObjectURL(await response.blob());
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
+  },
+  audit: (limit = 100) => api<{ entries: Record<string, unknown>[] }>(`/audit?limit=${limit}`),
+};
+
+export interface WorkspaceTreeNode {
+  name: string;
+  path: string;
+  kind: "file" | "directory";
+  children?: WorkspaceTreeNode[];
+}

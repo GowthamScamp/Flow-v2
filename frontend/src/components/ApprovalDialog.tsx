@@ -1,0 +1,115 @@
+import { useEffect, useState } from "react";
+import * as Dialog from "@radix-ui/react-dialog";
+import { AlertTriangle, PencilLine, ShieldCheck, X } from "lucide-react";
+import { useSession } from "../store/session";
+import { DiffView } from "./DiffView";
+
+/**
+ * The human-in-the-loop review gate.
+ *
+ * A file write/edit arrives with a unified diff and the full proposed content, so
+ * the user gets three real choices: **Approve** it as proposed, **Reject** it (the
+ * agent gets a "not approved" observation and can try something else), or **Edit**
+ * the content by hand and approve *that* instead. Destructive commands arrive
+ * without proposed content and offer only approve/reject.
+ */
+export function ApprovalDialog() {
+  const approval = useSession((s) => s.approval);
+  const answer = useSession((s) => s.answerApproval);
+
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+
+  // Reset the editor whenever a new review opens.
+  useEffect(() => {
+    setEditing(false);
+    setDraft(approval?.proposedContent ?? "");
+  }, [approval?.id, approval?.proposedContent]);
+
+  if (!approval) return null;
+
+  const isWrite = approval.proposedContent !== null;
+  const looksLikeDiff = approval.detail.startsWith("---") || approval.detail.includes("@@");
+  const kind = approval.kind.toLowerCase();
+  const risk = kind.includes("network")
+    ? "This action can send data outside your machine."
+    : kind.includes("command") || kind.includes("shell") || kind.includes("process")
+      ? "This command can change files or system state. Review the exact command before allowing it."
+      : isWrite
+        ? "Only the reviewed content below will be applied. Orion will reject the write if the file changed meanwhile."
+        : "Review the requested action and its scope before allowing it.";
+
+  return (
+    <Dialog.Root open modal>
+      <Dialog.Portal>
+        <Dialog.Overlay className="approval-backdrop" />
+        <Dialog.Content
+          className="approval-dialog"
+          aria-label="Review the agent's proposed change"
+          aria-describedby="approval-risk"
+          onEscapeKeyDown={(event) => event.preventDefault()}
+          onPointerDownOutside={(event) => event.preventDefault()}
+        >
+        <header>
+          <p className="approval-kind">
+            <AlertTriangle aria-hidden size={15} />
+            Review needed · {approval.kind}
+          </p>
+          <Dialog.Title className="approval-summary" id="approval-summary">
+            {approval.summary}
+          </Dialog.Title>
+          <p className="approval-risk" id="approval-risk">{risk}</p>
+        </header>
+
+        <div className="approval-body">
+          {editing ? (
+            <>
+              <label htmlFor="edited-content" className="approval-label">
+                Edit the file content, then approve
+              </label>
+              <textarea
+                id="edited-content"
+                className="approval-editor"
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                spellCheck={false}
+              />
+            </>
+          ) : approval.detail && looksLikeDiff ? (
+            <DiffView diff={approval.detail} />
+          ) : approval.detail ? (
+            <pre className="approval-preview">{approval.detail}</pre>
+          ) : (
+            <p className="approval-risk">No preview available.</p>
+          )}
+        </div>
+
+        <footer>
+          {isWrite && !editing && (
+            <button className="approval-secondary" onClick={() => setEditing(true)}>
+              <PencilLine aria-hidden size={13} />
+              Edit…
+            </button>
+          )}
+          {editing && (
+            <button className="approval-secondary quiet" onClick={() => setEditing(false)}>
+              ← Back to diff
+            </button>
+          )}
+          <button className="approval-reject" onClick={() => answer(false)} autoFocus>
+            <X aria-hidden size={14} />
+            Reject
+          </button>
+          <button
+            className="approval-approve"
+            onClick={() => answer(true, editing ? draft : undefined)}
+          >
+            <ShieldCheck aria-hidden size={14} />
+            {editing ? "Apply my version" : "Approve"}
+          </button>
+        </footer>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}

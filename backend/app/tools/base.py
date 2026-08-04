@@ -1,0 +1,198 @@
+"""
+The uniform tool contract. Every tool — coding or research, dummy or real — is
+the same shape: a name, a description, a JSON-schema for its input, and an async
+executor. Modes differ only in *which* tools are registered, never in how a tool
+is defined or dispatched.
+
+A tool never raises to signal a normal failure: it returns ``ToolResult(ok=False,
+error=...)`` so the loop can feed the error back to the model for self-correction
+instead of crashing the turn.
+"""
+
+from __future__ import annotations
+
+import abc
+from dataclasses import dataclass
+from enum import Enum
+from typing import Any, Awaitable, Callable, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from ..agent.plan import PlanStore
+    from ..sandbox.base import Sandbox
+    from ..search.base import SearchProvider
+    from .research.notes import Note, NotesStore, Source
+
+
+@dataclass
+class ToolResult:
+    ok: bool
+    # Present when ok: the observation handed back to the model.
+    output: str | None = None
+    # Present when not ok: a message describing what went wrong.
+    error: str | None = None
+
+    @classmethod
+    def success(cls, output: str) -> "ToolResult":
+        return cls(ok=True, output=output)
+
+    @classmethod
+    def failure(cls, error: str) -> "ToolResult":
+        return cls(ok=False, error=error)
+
+
+class ApprovalMode(str, Enum):
+    """How much the tools may do without asking.
+
+    * ``read_only`` — no command may execute and no file may be written; those
+      tools ask for approval regardless.
+    * ``auto`` — ordinary commands/writes run without asking; only *destructive*
+      commands (per the policy) require confirmation.
+    * ``full`` — everything runs without asking (still denylist-blocked).
+    """
+
+    READ_ONLY = "read_only"
+    AUTO = "auto"
+    FULL = "full"
+
+
+@dataclass
+class ApprovalRequest:
+    kind: str          # "command" | "write" | "destructive_command"
+    summary: str       # one-line human description of what will happen
+    detail: str = ""   # e.g. the command, or a unified diff preview
+    # For write/edit requests: the proposed file content. When the user chooses
+    # "Edit" in the UI, the decision comes back with a replacement for this.
+    proposed_content: str | None = None
+    # Correlates the approval with the exact model tool invocation. This is
+    # populated by the registry at dispatch time and is never model-controlled.
+    tool_call_id: str | None = None
+
+
+@dataclass
+class ApprovalDecision:
+    """The user's answer to an ApprovalRequest.
+
+    * ``approved=True``  — proceed. If ``edited_content`` is set (write/edit only),
+      apply *that* instead of the tool's proposed content (the "Edit" path).
+    * ``approved=False`` — reject; the tool returns a not-approved observation.
+    """
+
+    approved: bool
+    edited_content: str | None = None
+
+    @classmethod
+    def approve(cls, edited_content: str | None = None) -> "ApprovalDecision":
+        return cls(approved=True, edited_content=edited_content)
+
+    @classmethod
+    def reject(cls) -> "ApprovalDecision":
+        return cls(approved=False)
+
+
+# An approval request handed to the UI/harness. Returns the user's decision.
+ApprovalCallback = Callable[["ApprovalRequest"], Awaitable["ApprovalDecision"]]
+ToolOutputCallback = Callable[[str, str, str, str], Awaitable[None]]
+PersistSourceCallback = Callable[["Source", str], Awaitable[Any]]
+PersistNoteCallback = Callable[["Note"], Awaitable[Any]]
+FileChangeCallback = Callable[[dict[str, Any]], Awaitable[None]]
+
+# An offline page fetcher: given a URL, return (body_text, content_type). Lets
+# fetch_page read from a canned corpus instead of the network in tests/demos.
+PageFetcher = Callable[[str], Awaitable["tuple[str, str]"]]
+
+
+async def _deny_all(_req: "ApprovalRequest") -> "ApprovalDecision":
+    """Default gate: refuse anything that needs approval. Safe by construction —
+    a caller that wants things to run must supply a real callback."""
+    return ApprovalDecision.reject()
+
+
+@dataclass
+class ToolContext:
+    """What a tool is allowed to touch: the workspace, the execution sandbox, the
+    approval mode, and a callback to request user confirmation."""
+
+    # The directory sandboxed/filesystem tools operate within (the jail root).
+    workspace_dir: str | None = None
+    # The execution sandbox for command-running tools. None until wired.
+    sandbox: "Sandbox | None" = None
+    # Current approval posture.
+    approval_mode: ApprovalMode = ApprovalMode.AUTO
+    # Called when a tool needs the user to confirm. Defaults to deny-all.
+    approve: ApprovalCallback = _deny_all
+    # When True (and mode is auto), every file write/edit is shown to the user as a
+    # diff to approve/reject before it lands — the Phase 8 human-in-the-loop review
+    # flow. Off by default so headless/scripted runs (demos, tests) aren't gated.
+    confirm_writes: bool = False
+    # Resolved, immutable capability policy captured when the session starts.
+    # Keys use PermissionCapability values and values are allow/ask/deny.
+    permission_policy: dict[str, str] | None = None
+    # Research mode: the web-search provider and the shared notes store.
+    search_provider: "SearchProvider | None" = None
+    notes: "NotesStore | None" = None
+    # Optional offline page fetcher for fetch_page: async url -> (body, content_type).
+    # When None, fetch_page uses the real network (httpx). A research corpus supplies
+    # one so the whole workflow runs offline; the real path stays untouched.
+    page_fetcher: "PageFetcher | None" = None
+    # The shared working plan the `plan` tool writes to. Both modes get one so the
+    # UI can render a live checklist; None means no plan tool is registered.
+    plan: "PlanStore | None" = None
+    # Set only while a tool is executing. Approval gates copy this into their
+    # request so repeated calls to the same tool remain independently auditable.
+    current_tool_call_id: str | None = None
+    current_tool_name: str | None = None
+    # Live process output bridge: (tool_call_id, tool_name, stream, text).
+    # It is installed by the WebSocket connection and absent in headless tests.
+    emit_output: ToolOutputCallback | None = None
+    persist_source: PersistSourceCallback | None = None
+    persist_note: PersistNoteCallback | None = None
+    # Coding mode: persist a durable, session-owned pre-change checkpoint after
+    # an approved atomic write has landed.
+    record_file_change: FileChangeCallback | None = None
+    # Per-run research limits from persisted application settings.
+    max_sources: int | None = None
+    fetch_timeout_seconds: float | None = None
+
+
+class Tool(abc.ABC):
+    """Base class for every tool.
+
+    Subclasses set ``name``/``description``/``parameters`` and implement
+    ``execute``. ``parameters`` is a JSON-Schema object describing the input, and
+    is what gets advertised to the model as the tool's signature.
+    """
+
+    #: Tool identifier the model calls by. Unique within a registry.
+    name: str
+    #: One-line description the model sees.
+    description: str
+    #: JSON-Schema (an object schema) for the tool's arguments.
+    parameters: dict[str, Any]
+    #: Whether this tool must be confirmed by the user before running. Phase 1
+    #: tools are all safe; the confirmation gate is wired up in Phase 3.
+    requires_approval: bool = False
+
+    @abc.abstractmethod
+    async def execute(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+        ...
+
+    def schema(self) -> dict[str, Any]:
+        """The advertised signature: name, description, JSON-Schema parameters."""
+        return {
+            "name": self.name,
+            "description": self.description,
+            "parameters": _strict_schema(self.parameters),
+        }
+
+
+def _strict_schema(value: Any) -> Any:
+    """Copy a tool schema and close every declared object to unknown fields."""
+
+    if isinstance(value, list):
+        return [_strict_schema(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    output = {key: _strict_schema(item) for key, item in value.items()}
+    if output.get("type") == "object":
+        output.setdefault("additionalProperties", False)
+    return output

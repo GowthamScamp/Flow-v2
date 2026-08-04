@@ -1,0 +1,705 @@
+"""Versioned SQLite persistence for non-secret application configuration."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+from pathlib import Path
+
+from ..file_security import ensure_private_directory, ensure_private_file
+from ..operations.models import OperationRecord, OperationStatus
+from .models import AppSettings, ProviderProfile, SearchProfile, WorkspaceProfile, utc_now
+
+SCHEMA_VERSION = 5
+
+
+class SettingsStoreError(RuntimeError):
+    pass
+
+
+class SettingsNotFoundError(SettingsStoreError):
+    pass
+
+
+class SettingsConflictError(SettingsStoreError):
+    pass
+
+
+class SettingsStore:
+    """Small synchronous store with one short-lived connection per operation.
+
+    SQLite WAL mode plus a busy timeout permits REST handlers and agent sessions
+    to read settings concurrently.  A process-local lock keeps related writes
+    deterministic and makes this class safe to call through ``asyncio.to_thread``.
+    """
+
+    def __init__(self, path: str | Path) -> None:
+        self.path = Path(path).expanduser().resolve(strict=False)
+        ensure_private_directory(self.path.parent)
+        ensure_private_file(self.path)
+        self._lock = threading.RLock()
+        self._migrate()
+
+    @property
+    def schema_version(self) -> int:
+        with self._connect() as conn:
+            row = conn.execute("PRAGMA user_version").fetchone()
+        return int(row[0])
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self.path, timeout=5.0)
+        ensure_private_file(self.path)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA busy_timeout = 5000")
+        return conn
+
+    def _migrate(self) -> None:
+        with self._lock, self._connect() as conn:
+            conn.execute("PRAGMA journal_mode = WAL")
+            current = int(conn.execute("PRAGMA user_version").fetchone()[0])
+            if current > SCHEMA_VERSION:
+                raise SettingsStoreError(
+                    f"settings database schema {current} is newer than supported {SCHEMA_VERSION}"
+                )
+            if current < 1:
+                conn.executescript(
+                    """
+                    CREATE TABLE IF NOT EXISTS settings_migrations (
+                        version INTEGER PRIMARY KEY,
+                        applied_at TEXT NOT NULL
+                    );
+
+                    CREATE TABLE IF NOT EXISTS app_settings (
+                        singleton_id INTEGER PRIMARY KEY CHECK (singleton_id = 1),
+                        payload_json TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    );
+
+                    CREATE TABLE IF NOT EXISTS provider_profiles (
+                        id TEXT PRIMARY KEY,
+                        name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+                        kind TEXT NOT NULL,
+                        base_url TEXT NOT NULL,
+                        model TEXT NOT NULL,
+                        secret_ref TEXT,
+                        context_window INTEGER NOT NULL,
+                        max_output_tokens INTEGER NOT NULL,
+                        temperature REAL NOT NULL,
+                        capabilities_json TEXT NOT NULL,
+                        enabled INTEGER NOT NULL,
+                        last_health TEXT NOT NULL,
+                        last_error TEXT,
+                        last_checked_at TEXT,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    );
+
+                    CREATE TABLE IF NOT EXISTS workspace_profiles (
+                        id TEXT PRIMARY KEY,
+                        name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+                        path TEXT NOT NULL COLLATE NOCASE UNIQUE,
+                        permission_mode TEXT NOT NULL,
+                        execution_profile TEXT NOT NULL,
+                        trusted INTEGER NOT NULL,
+                        research_enabled INTEGER NOT NULL,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    );
+
+                    CREATE INDEX IF NOT EXISTS idx_provider_profiles_enabled
+                        ON provider_profiles(enabled, name);
+                    CREATE INDEX IF NOT EXISTS idx_workspace_profiles_name
+                        ON workspace_profiles(name);
+                    """
+                )
+                now = utc_now().isoformat()
+                conn.execute(
+                    "INSERT OR REPLACE INTO settings_migrations(version, applied_at) VALUES (?, ?)",
+                    (1, now),
+                )
+                default_settings = AppSettings()
+                conn.execute(
+                    "INSERT OR IGNORE INTO app_settings(singleton_id, payload_json, updated_at) "
+                    "VALUES (1, ?, ?)",
+                    (default_settings.model_dump_json(), default_settings.updated_at.isoformat()),
+                )
+                conn.execute("PRAGMA user_version = 1")
+                current = 1
+            if current < 2:
+                conn.executescript(
+                    """
+                    CREATE TABLE IF NOT EXISTS search_profiles (
+                        id TEXT PRIMARY KEY,
+                        name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+                        kind TEXT NOT NULL,
+                        base_url TEXT NOT NULL,
+                        secret_ref TEXT,
+                        max_results INTEGER NOT NULL,
+                        timeout_seconds REAL NOT NULL,
+                        enabled INTEGER NOT NULL,
+                        last_health TEXT NOT NULL,
+                        last_error TEXT,
+                        last_checked_at TEXT,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    );
+
+                    CREATE INDEX IF NOT EXISTS idx_search_profiles_enabled
+                        ON search_profiles(enabled, name);
+                    """
+                )
+                conn.execute(
+                    "INSERT OR REPLACE INTO settings_migrations(version, applied_at) VALUES (?, ?)",
+                    (2, utc_now().isoformat()),
+                )
+                conn.execute("PRAGMA user_version = 2")
+                current = 2
+            if current < 3:
+                conn.executescript(
+                    """
+                    CREATE TABLE IF NOT EXISTS background_operations (
+                        id TEXT PRIMARY KEY,
+                        kind TEXT NOT NULL,
+                        provider_id TEXT NOT NULL,
+                        target TEXT NOT NULL,
+                        status TEXT NOT NULL,
+                        payload_json TEXT NOT NULL,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    );
+
+                    CREATE INDEX IF NOT EXISTS idx_background_operations_status
+                        ON background_operations(status, updated_at DESC);
+                    CREATE INDEX IF NOT EXISTS idx_background_operations_provider
+                        ON background_operations(provider_id, updated_at DESC);
+                    """
+                )
+                conn.execute(
+                    "INSERT OR REPLACE INTO settings_migrations(version, applied_at) VALUES (?, ?)",
+                    (3, utc_now().isoformat()),
+                )
+                conn.execute("PRAGMA user_version = 3")
+                current = 3
+            if current < 4:
+                columns = {
+                    row["name"]
+                    for row in conn.execute("PRAGMA table_info(provider_profiles)").fetchall()
+                }
+                if "runtime_config_json" not in columns:
+                    conn.execute(
+                        "ALTER TABLE provider_profiles ADD COLUMN runtime_config_json TEXT"
+                    )
+                if "archived" not in columns:
+                    conn.execute(
+                        "ALTER TABLE provider_profiles ADD COLUMN archived INTEGER NOT NULL DEFAULT 0"
+                    )
+                conn.executescript(
+                    """
+                    CREATE TABLE IF NOT EXISTS credential_refs (
+                        name TEXT PRIMARY KEY,
+                        secret_ref TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    );
+
+                    CREATE INDEX IF NOT EXISTS idx_provider_profiles_active
+                        ON provider_profiles(archived, enabled, name);
+                    """
+                )
+                # Older vLLM presets were stored as local OpenAI-compatible
+                # profiles. Convert only profiles with an unambiguous vLLM
+                # identity; every other unsupported provider is retained but
+                # archived and disabled.
+                conn.execute(
+                    """
+                    UPDATE provider_profiles
+                    SET kind = 'vllm',
+                        runtime_config_json = COALESCE(
+                            runtime_config_json,
+                            '{"mode":"external","served_model_name":""}'
+                        ),
+                        archived = 0
+                    WHERE kind = 'local_openai_compatible'
+                      AND (
+                        lower(id) LIKE '%vllm%'
+                        OR lower(name) LIKE '%vllm%'
+                        OR base_url LIKE '%:8000/%'
+                      )
+                    """
+                )
+                conn.execute(
+                    """
+                    UPDATE provider_profiles
+                    SET archived = 1, enabled = 0
+                    WHERE kind NOT IN ('ollama', 'openrouter', 'vllm')
+                    """
+                )
+                settings_row = conn.execute(
+                    "SELECT payload_json FROM app_settings WHERE singleton_id = 1"
+                ).fetchone()
+                if settings_row:
+                    try:
+                        payload = json.loads(settings_row["payload_json"])
+                        selected = payload.get("selected_provider_id")
+                        if selected:
+                            archived = conn.execute(
+                                "SELECT archived FROM provider_profiles WHERE id = ?",
+                                (selected,),
+                            ).fetchone()
+                            if archived is None or bool(archived["archived"]):
+                                payload["selected_provider_id"] = None
+                        # Existing installations have already completed the old
+                        # onboarding. Fresh databases retain the model default.
+                        payload.setdefault("onboarding_completed", True)
+                        conn.execute(
+                            "UPDATE app_settings SET payload_json = ?, updated_at = ? "
+                            "WHERE singleton_id = 1",
+                            (json.dumps(payload), utc_now().isoformat()),
+                        )
+                    except (TypeError, ValueError):
+                        pass
+                conn.execute(
+                    "INSERT OR REPLACE INTO settings_migrations(version, applied_at) VALUES (?, ?)",
+                    (4, utc_now().isoformat()),
+                )
+                conn.execute("PRAGMA user_version = 4")
+                current = 4
+            if current < 5:
+                columns = {
+                    row["name"]
+                    for row in conn.execute("PRAGMA table_info(workspace_profiles)").fetchall()
+                }
+                if "permission_overrides_json" not in columns:
+                    conn.execute(
+                        "ALTER TABLE workspace_profiles "
+                        "ADD COLUMN permission_overrides_json TEXT NOT NULL DEFAULT '{}'"
+                    )
+                conn.execute(
+                    "INSERT OR REPLACE INTO settings_migrations(version, applied_at) VALUES (?, ?)",
+                    (5, utc_now().isoformat()),
+                )
+                conn.execute("PRAGMA user_version = 5")
+
+    # -- global application settings -------------------------------------
+
+    def get_settings(self) -> AppSettings:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT payload_json FROM app_settings WHERE singleton_id = 1"
+            ).fetchone()
+        if row is None:
+            raise SettingsStoreError("settings singleton is missing")
+        try:
+            return AppSettings.model_validate_json(row["payload_json"])
+        except Exception as exc:
+            raise SettingsStoreError("stored application settings are invalid") from exc
+
+    def save_settings(self, settings: AppSettings) -> AppSettings:
+        saved = AppSettings.model_validate(settings.model_dump())
+        saved.updated_at = utc_now()
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "UPDATE app_settings SET payload_json = ?, updated_at = ? WHERE singleton_id = 1",
+                (saved.model_dump_json(), saved.updated_at.isoformat()),
+            )
+        return saved
+
+    # -- providers -------------------------------------------------------
+
+    def list_providers(self, *, enabled_only: bool = False) -> list[ProviderProfile]:
+        sql = "SELECT * FROM provider_profiles WHERE archived = 0"
+        params: tuple[object, ...] = ()
+        if enabled_only:
+            sql += " AND enabled = ?"
+            params = (1,)
+        sql += " ORDER BY name COLLATE NOCASE, id"
+        with self._connect() as conn:
+            rows = conn.execute(sql, params).fetchall()
+        return [self._provider_from_row(row) for row in rows]
+
+    def get_provider(self, provider_id: str) -> ProviderProfile:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM provider_profiles WHERE id = ?", (provider_id,)
+            ).fetchone()
+        if row is None:
+            raise SettingsNotFoundError(f"provider profile '{provider_id}' was not found")
+        return self._provider_from_row(row)
+
+    def save_provider(self, profile: ProviderProfile) -> ProviderProfile:
+        saved = ProviderProfile.model_validate(profile.model_dump())
+        saved.updated_at = utc_now()
+        values = (
+            saved.id,
+            saved.name,
+            saved.kind.value,
+            saved.base_url,
+            saved.model,
+            saved.secret_ref,
+            saved.context_window,
+            saved.max_output_tokens,
+            saved.temperature,
+            saved.capabilities.model_dump_json(),
+            saved.runtime.model_dump_json() if saved.runtime else None,
+            int(saved.enabled),
+            int(saved.archived),
+            saved.last_health.value,
+            saved.last_error,
+            saved.last_checked_at.isoformat() if saved.last_checked_at else None,
+            saved.created_at.isoformat(),
+            saved.updated_at.isoformat(),
+        )
+        try:
+            with self._lock, self._connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO provider_profiles(
+                        id, name, kind, base_url, model, secret_ref,
+                        context_window, max_output_tokens, temperature,
+                        capabilities_json, runtime_config_json, enabled, archived, last_health, last_error,
+                        last_checked_at, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        name=excluded.name,
+                        kind=excluded.kind,
+                        base_url=excluded.base_url,
+                        model=excluded.model,
+                        secret_ref=excluded.secret_ref,
+                        context_window=excluded.context_window,
+                        max_output_tokens=excluded.max_output_tokens,
+                        temperature=excluded.temperature,
+                        capabilities_json=excluded.capabilities_json,
+                        runtime_config_json=excluded.runtime_config_json,
+                        enabled=excluded.enabled,
+                        archived=excluded.archived,
+                        last_health=excluded.last_health,
+                        last_error=excluded.last_error,
+                        last_checked_at=excluded.last_checked_at,
+                        updated_at=excluded.updated_at
+                    """,
+                    values,
+                )
+        except sqlite3.IntegrityError as exc:
+            raise SettingsConflictError(f"provider name '{saved.name}' is already in use") from exc
+        return saved
+
+    def delete_provider(self, provider_id: str) -> ProviderProfile:
+        profile = self.get_provider(provider_id)
+        with self._lock, self._connect() as conn:
+            conn.execute("DELETE FROM provider_profiles WHERE id = ?", (provider_id,))
+        return profile
+
+    # -- opaque non-provider credential references ----------------------
+
+    def get_credential_ref(self, name: str) -> str | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT secret_ref FROM credential_refs WHERE name = ?", (name,)
+            ).fetchone()
+        return str(row["secret_ref"]) if row else None
+
+    def set_credential_ref(self, name: str, secret_ref: str | None) -> None:
+        with self._lock, self._connect() as conn:
+            if secret_ref is None:
+                conn.execute("DELETE FROM credential_refs WHERE name = ?", (name,))
+            else:
+                conn.execute(
+                    """
+                    INSERT INTO credential_refs(name, secret_ref, updated_at)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(name) DO UPDATE SET
+                        secret_ref=excluded.secret_ref,
+                        updated_at=excluded.updated_at
+                    """,
+                    (name, secret_ref, utc_now().isoformat()),
+                )
+
+    # -- background operations -----------------------------------------
+
+    def save_operation(self, operation: OperationRecord) -> OperationRecord:
+        saved = OperationRecord.model_validate(operation.model_dump())
+        saved.updated_at = utc_now()
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO background_operations(
+                    id, kind, provider_id, target, status, payload_json,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    status=excluded.status,
+                    payload_json=excluded.payload_json,
+                    updated_at=excluded.updated_at
+                """,
+                (
+                    saved.id,
+                    saved.kind.value,
+                    saved.provider_id,
+                    saved.target,
+                    saved.status.value,
+                    saved.model_dump_json(),
+                    saved.created_at.isoformat(),
+                    saved.updated_at.isoformat(),
+                ),
+            )
+        return saved
+
+    def get_operation(self, operation_id: str) -> OperationRecord:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT payload_json FROM background_operations WHERE id = ?",
+                (operation_id,),
+            ).fetchone()
+        if row is None:
+            raise SettingsNotFoundError(f"operation '{operation_id}' was not found")
+        try:
+            return OperationRecord.model_validate_json(row["payload_json"])
+        except Exception as exc:
+            raise SettingsStoreError("stored operation is invalid") from exc
+
+    def list_operations(
+        self,
+        *,
+        provider_id: str | None = None,
+        active_only: bool = False,
+        limit: int = 100,
+    ) -> list[OperationRecord]:
+        clauses: list[str] = []
+        params: list[object] = []
+        if provider_id is not None:
+            clauses.append("provider_id = ?")
+            params.append(provider_id)
+        if active_only:
+            clauses.append("status IN (?, ?)")
+            params.extend([OperationStatus.QUEUED.value, OperationStatus.RUNNING.value])
+        sql = "SELECT payload_json FROM background_operations"
+        if clauses:
+            sql += " WHERE " + " AND ".join(clauses)
+        sql += " ORDER BY updated_at DESC LIMIT ?"
+        params.append(max(1, min(limit, 1_000)))
+        with self._connect() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+        operations: list[OperationRecord] = []
+        for row in rows:
+            try:
+                operations.append(OperationRecord.model_validate_json(row["payload_json"]))
+            except Exception as exc:
+                raise SettingsStoreError("stored operation is invalid") from exc
+        return operations
+
+    def interrupt_active_operations(self) -> int:
+        operations = self.list_operations(active_only=True, limit=1_000)
+        now = utc_now()
+        for operation in operations:
+            operation.status = OperationStatus.INTERRUPTED
+            operation.message = "Interrupted because Orion restarted."
+            operation.error = "The operation did not finish before the previous process exited."
+            operation.finished_at = now
+            self.save_operation(operation)
+        return len(operations)
+
+    # -- search providers -----------------------------------------------
+
+    def list_search_profiles(self, *, enabled_only: bool = False) -> list[SearchProfile]:
+        sql = "SELECT * FROM search_profiles"
+        params: tuple[object, ...] = ()
+        if enabled_only:
+            sql += " WHERE enabled = ?"
+            params = (1,)
+        sql += " ORDER BY name COLLATE NOCASE, id"
+        with self._connect() as conn:
+            rows = conn.execute(sql, params).fetchall()
+        return [self._search_profile_from_row(row) for row in rows]
+
+    def get_search_profile(self, profile_id: str) -> SearchProfile:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM search_profiles WHERE id = ?", (profile_id,)
+            ).fetchone()
+        if row is None:
+            raise SettingsNotFoundError(f"search profile '{profile_id}' was not found")
+        return self._search_profile_from_row(row)
+
+    def save_search_profile(self, profile: SearchProfile) -> SearchProfile:
+        saved = SearchProfile.model_validate(profile.model_dump())
+        saved.updated_at = utc_now()
+        values = (
+            saved.id,
+            saved.name,
+            saved.kind.value,
+            saved.base_url,
+            saved.secret_ref,
+            saved.max_results,
+            saved.timeout_seconds,
+            int(saved.enabled),
+            saved.last_health.value,
+            saved.last_error,
+            saved.last_checked_at.isoformat() if saved.last_checked_at else None,
+            saved.created_at.isoformat(),
+            saved.updated_at.isoformat(),
+        )
+        try:
+            with self._lock, self._connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO search_profiles(
+                        id, name, kind, base_url, secret_ref, max_results,
+                        timeout_seconds, enabled, last_health, last_error,
+                        last_checked_at, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        name=excluded.name,
+                        kind=excluded.kind,
+                        base_url=excluded.base_url,
+                        secret_ref=excluded.secret_ref,
+                        max_results=excluded.max_results,
+                        timeout_seconds=excluded.timeout_seconds,
+                        enabled=excluded.enabled,
+                        last_health=excluded.last_health,
+                        last_error=excluded.last_error,
+                        last_checked_at=excluded.last_checked_at,
+                        updated_at=excluded.updated_at
+                    """,
+                    values,
+                )
+        except sqlite3.IntegrityError as exc:
+            raise SettingsConflictError(
+                f"search profile name '{saved.name}' is already in use"
+            ) from exc
+        return saved
+
+    def delete_search_profile(self, profile_id: str) -> SearchProfile:
+        profile = self.get_search_profile(profile_id)
+        with self._lock, self._connect() as conn:
+            conn.execute("DELETE FROM search_profiles WHERE id = ?", (profile_id,))
+        return profile
+
+    # -- workspaces ------------------------------------------------------
+
+    def list_workspaces(self) -> list[WorkspaceProfile]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM workspace_profiles ORDER BY name COLLATE NOCASE, id"
+            ).fetchall()
+        return [self._workspace_from_row(row) for row in rows]
+
+    def get_workspace(self, workspace_id: str) -> WorkspaceProfile:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM workspace_profiles WHERE id = ?", (workspace_id,)
+            ).fetchone()
+        if row is None:
+            raise SettingsNotFoundError(f"workspace profile '{workspace_id}' was not found")
+        return self._workspace_from_row(row)
+
+    def save_workspace(self, profile: WorkspaceProfile) -> WorkspaceProfile:
+        saved = WorkspaceProfile.model_validate(profile.model_dump())
+        saved.updated_at = utc_now()
+        values = (
+            saved.id,
+            saved.name,
+            str(saved.path),
+            saved.permission_mode.value,
+            saved.execution_profile.value,
+            int(saved.trusted),
+            int(saved.research_enabled),
+            json.dumps(
+                {
+                    capability.value: decision.value
+                    for capability, decision in saved.permission_overrides.items()
+                }
+            ),
+            saved.created_at.isoformat(),
+            saved.updated_at.isoformat(),
+        )
+        try:
+            with self._lock, self._connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO workspace_profiles(
+                        id, name, path, permission_mode, execution_profile,
+                        trusted, research_enabled, permission_overrides_json,
+                        created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        name=excluded.name,
+                        path=excluded.path,
+                        permission_mode=excluded.permission_mode,
+                        execution_profile=excluded.execution_profile,
+                        trusted=excluded.trusted,
+                        research_enabled=excluded.research_enabled,
+                        permission_overrides_json=excluded.permission_overrides_json,
+                        updated_at=excluded.updated_at
+                    """,
+                    values,
+                )
+        except sqlite3.IntegrityError as exc:
+            raise SettingsConflictError(
+                f"workspace name or path is already registered: '{saved.name}'"
+            ) from exc
+        return saved
+
+    def delete_workspace(self, workspace_id: str) -> WorkspaceProfile:
+        profile = self.get_workspace(workspace_id)
+        with self._lock, self._connect() as conn:
+            conn.execute("DELETE FROM workspace_profiles WHERE id = ?", (workspace_id,))
+        return profile
+
+    @staticmethod
+    def _provider_from_row(row: sqlite3.Row) -> ProviderProfile:
+        try:
+            return ProviderProfile.model_validate(
+                {
+                    "id": row["id"],
+                    "name": row["name"],
+                    "kind": row["kind"],
+                    "base_url": row["base_url"],
+                    "model": row["model"],
+                    "secret_ref": row["secret_ref"],
+                    "context_window": row["context_window"],
+                    "max_output_tokens": row["max_output_tokens"],
+                    "temperature": row["temperature"],
+                    "capabilities": json.loads(row["capabilities_json"]),
+                    "runtime": (
+                        json.loads(row["runtime_config_json"])
+                        if row["runtime_config_json"]
+                        else None
+                    ),
+                    "enabled": bool(row["enabled"]),
+                    "archived": bool(row["archived"]),
+                    "last_health": row["last_health"],
+                    "last_error": row["last_error"],
+                    "last_checked_at": row["last_checked_at"],
+                    "created_at": row["created_at"],
+                    "updated_at": row["updated_at"],
+                }
+            )
+        except Exception as exc:
+            raise SettingsStoreError(f"stored provider profile '{row['id']}' is invalid") from exc
+
+    @staticmethod
+    def _workspace_from_row(row: sqlite3.Row) -> WorkspaceProfile:
+        try:
+            data = dict(row)
+            raw_overrides = data.pop("permission_overrides_json", "{}")
+            data["permission_overrides"] = json.loads(raw_overrides or "{}")
+            return WorkspaceProfile.model_validate(data)
+        except Exception as exc:
+            raise SettingsStoreError(f"stored workspace profile '{row['id']}' is invalid") from exc
+
+    @staticmethod
+    def _search_profile_from_row(row: sqlite3.Row) -> SearchProfile:
+        try:
+            return SearchProfile.model_validate(dict(row))
+        except Exception as exc:
+            raise SettingsStoreError(f"stored search profile '{row['id']}' is invalid") from exc
+
+
+__all__ = [
+    "SCHEMA_VERSION",
+    "SettingsConflictError",
+    "SettingsNotFoundError",
+    "SettingsStore",
+    "SettingsStoreError",
+]

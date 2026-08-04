@@ -1,0 +1,174 @@
+"""
+Shared approval-gate helpers used by the mutating/executing tools. Centralizes the
+approval-mode logic so write_file, edit_file, run_command, and run_tests all apply
+the same rule.
+
+A gate returns one of:
+* ``None``  — the action may proceed as-is.
+* a ``ToolResult.failure(...)`` — the action is refused; the message goes back to
+  the model as an observation.
+* (for writes) a ``str`` — approved, but the user *edited* the content; write this
+  instead. Only ``gate_write`` can return this.
+"""
+
+from __future__ import annotations
+
+from ..base import (
+    ApprovalMode,
+    ApprovalRequest,
+    ToolContext,
+    ToolResult,
+)
+
+
+async def gate_write(
+    ctx: ToolContext,
+    summary: str,
+    detail: str = "",
+    *,
+    proposed_content: str | None = None,
+) -> ToolResult | str | None:
+    """Gate a file write/edit.
+
+    * read-only mode -> refused.
+    * auto/full with ``confirm_writes`` off -> proceeds silently (headless/scripted).
+    * auto with ``confirm_writes`` on -> the user is shown the diff and must approve;
+      rejecting refuses the write, and choosing "Edit" returns the edited content
+      (a ``str``) for the tool to write instead.
+    """
+    capability_decision = (
+        ctx.permission_policy.get("filesystem_write")
+        if ctx.permission_policy
+        else None
+    )
+    if capability_decision == "deny" or (
+        capability_decision is None and ctx.approval_mode == ApprovalMode.READ_ONLY
+    ):
+        return ToolResult.failure(
+            "write refused: the agent is in read-only mode. Switch to auto/full to allow edits."
+        )
+
+    # Only interactive review (confirm_writes) gates a write; otherwise permit it so
+    # demos/tests and `full` mode aren't blocked by the default deny-all callback.
+    if capability_decision == "ask" or (
+        capability_decision is None
+        and ctx.approval_mode == ApprovalMode.AUTO
+        and ctx.confirm_writes
+    ):
+        decision = await ctx.approve(
+            ApprovalRequest(
+                kind="write",
+                summary=summary,
+                detail=detail,
+                proposed_content=proposed_content,
+                tool_call_id=ctx.current_tool_call_id,
+            )
+        )
+        if not decision.approved:
+            return ToolResult.failure(f"change not approved by the user: {summary}")
+        if decision.edited_content is not None:
+            return decision.edited_content
+    return None
+
+
+async def gate_command(
+    ctx: ToolContext,
+    *,
+    needs_approval: bool,
+    summary: str,
+    detail: str = "",
+    kind: str = "command",
+    capability: str = "shell_commands",
+) -> ToolResult | None:
+    """Gate a command execution against the approval mode + policy verdict."""
+    capability_decision = (
+        ctx.permission_policy.get(capability) if ctx.permission_policy else None
+    )
+    if capability_decision == "deny" or (
+        capability_decision is None and ctx.approval_mode == ApprovalMode.READ_ONLY
+    ):
+        return ToolResult.failure(
+            "command refused: the agent is in read-only mode, which cannot execute commands."
+        )
+    if capability_decision == "allow":
+        return None
+    if capability_decision is None and ctx.approval_mode == ApprovalMode.FULL:
+        return None  # everything runs (still denylist-blocked upstream)
+
+    # AUTO: destructive commands require explicit confirmation.
+    if capability_decision == "ask" or needs_approval:
+        decision = await ctx.approve(
+            ApprovalRequest(
+                kind=kind,
+                summary=summary,
+                detail=detail,
+                tool_call_id=ctx.current_tool_call_id,
+            )
+        )
+        if not decision.approved:
+            return ToolResult.failure(f"command not approved by the user: {summary}")
+    return None
+
+
+async def gate_network(ctx: ToolContext, *, command: str) -> ToolResult | None:
+    """Require a separate one-shot decision for network egress.
+
+    Network permission applies even in full mode: autonomy over a trusted
+    workspace is not implicit permission to transmit its data externally.
+    """
+    capability_decision = (
+        ctx.permission_policy.get("external_apis") if ctx.permission_policy else None
+    )
+    if capability_decision == "deny" or (
+        capability_decision is None and ctx.approval_mode == ApprovalMode.READ_ONLY
+    ):
+        return ToolResult.failure(
+            "network command refused: read-only mode cannot execute commands."
+        )
+    if capability_decision == "allow":
+        return None
+    decision = await ctx.approve(
+        ApprovalRequest(
+            kind="network",
+            summary=f"allow network access for: {command}",
+            detail=(
+                "This command may send workspace data to, or download code from, "
+                "external systems. Permission applies only to this command."
+            ),
+            tool_call_id=ctx.current_tool_call_id,
+        )
+    )
+    if not decision.approved:
+        return ToolResult.failure(f"network access not approved by the user: {command}")
+    return None
+
+
+async def gate_unrecognized_command(
+    ctx: ToolContext,
+    *,
+    command: str,
+    kind: str = "unknown_test_command",
+    detail: str,
+    capability: str = "code_execution",
+) -> ToolResult | None:
+    """Always confirm opaque/unrecognized shell input, including in full mode."""
+    capability_decision = (
+        ctx.permission_policy.get(capability) if ctx.permission_policy else None
+    )
+    if capability_decision == "deny" or (
+        capability_decision is None and ctx.approval_mode == ApprovalMode.READ_ONLY
+    ):
+        return ToolResult.failure(
+            "command refused: the agent is in read-only mode, which cannot execute commands."
+        )
+    decision = await ctx.approve(
+        ApprovalRequest(
+            kind=kind,
+            summary=command,
+            detail=detail,
+            tool_call_id=ctx.current_tool_call_id,
+        )
+    )
+    if not decision.approved:
+        return ToolResult.failure(f"command not approved by the user: {command}")
+    return None
