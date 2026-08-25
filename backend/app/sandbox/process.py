@@ -14,8 +14,19 @@ from urllib.parse import urlsplit
 from .base import OutputChunk
 
 
+# A bare `key` term is included because `api_key`/`access_key` alone let
+# SSH_KEY, DEPLOY_KEY, OPENAI_KEY and LICENSE_KEY through. `pat` catches the
+# GH_PAT spelling of a personal access token; PATH and PATHEXT are unaffected
+# because the term must end at `_` or end-of-name.
+#
+# Two tempting terms are deliberately absent. `session` would strip
+# DBUS_SESSION_BUS_ADDRESS and XDG_SESSION_*, which are ordinary desktop
+# variables a subprocess may legitimately need -- SESSION_KEY and SESSION_TOKEN
+# are already covered by `key` and `token`. `pwd` would strip PWD, the POSIX
+# working directory, while `passwd` already covers the credential spelling.
 _SECRET_NAME = re.compile(
-    r"(?:^|_)(?:api_?key|access_?key|token|secret|password|passwd|credentials?|auth|private_?key)(?:_|$)"
+    r"(?:^|_)(?:key|api_?key|access_?key|private_?key|token|pat|secret|password|passwd"
+    r"|passphrase|credentials?|auth|cookie)(?:_|$)"
     r"|^(?:database_url|redis_url|mongodb_uri|connection_string|dsn)$",
     re.IGNORECASE,
 )

@@ -56,7 +56,7 @@ export function MarkdownMessage({
         }
         if (/^https?:\/\//i.test(href ?? "")) {
           return (
-            <a href={href} target="_blank" rel="noreferrer">
+            <a href={href} target="_blank" rel="noopener noreferrer">
               {children}
             </a>
           );

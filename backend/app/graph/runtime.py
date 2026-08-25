@@ -326,7 +326,13 @@ class GraphifyRuntime:
                 "automatically in the background, or can be started from the "
                 "Graph panel."
             )
-        if action not in {"query", "path", "explain", "affected", "god-nodes"}:
+        # Kept in step with the two callers that can actually reach here: the
+        # `code_graph` tool's validation and the REST `Literal` in
+        # api/schemas.py. This set also carried "god-nodes", which neither
+        # caller could produce -- an unreachable entry in a security-relevant
+        # allowlist, which is how such a list starts drifting away from what it
+        # is believed to permit.
+        if action not in {"query", "path", "explain", "affected"}:
             raise GraphifyError(f"unsupported graph action: {action}")
 
         # Free-text arguments here originate from the model (via the code_graph

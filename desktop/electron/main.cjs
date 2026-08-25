@@ -596,8 +596,16 @@ function createWindow(origin = "") {
     return { action: "deny" };
   });
 
+  // `will-navigate` fires only for navigation the *renderer* starts. The splash
+  // and failure pages are data: URLs, but every one of them is loaded from the
+  // main process via loadURL(), which does not emit this event -- so they never
+  // needed an exception here, and the one that used to be on this line only
+  // widened the guard. Without it, a compromised renderer could navigate itself
+  // to a data: URL and land in an opaque origin, where the app's CSP
+  // (connect-src 'self') no longer applies -- discarding the very egress limit
+  // that CSP is set for.
   win.webContents.on("will-navigate", (event, url) => {
-    if (!url.startsWith("data:text/html") && !isBackendUrl(url)) {
+    if (!isBackendUrl(url)) {
       event.preventDefault();
     }
   });

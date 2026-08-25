@@ -190,6 +190,38 @@ def test_subprocess_environment_scrubs_provider_secrets():
     assert safe == {"PATH": "bin", "NORMAL_SETTING": "kept"}
 
 
+def test_subprocess_environment_scrubs_bare_key_and_pat_spellings():
+    """Credential names that `api_key`/`access_key` alone did not catch.
+
+    The denylist is the documented seam for this boundary, so its coverage is
+    asserted rather than assumed: every name on the left must be removed, and
+    every name on the right is an ordinary variable a subprocess may need.
+    Naming them in one test makes a future widening show its blast radius --
+    `session` and `pwd` are absent from the pattern precisely because they would
+    have taken XDG_SESSION_TYPE and PWD with them.
+    """
+    secrets = {
+        "SSH_KEY": "private",
+        "DEPLOY_KEY": "private",
+        "OPENAI_KEY": "sk-secret",
+        "LICENSE_KEY": "serial",
+        "GH_PAT": "ghp_secret",
+        "SESSION_COOKIE": "sid",
+        "SSH_PASSPHRASE": "hunter2",
+    }
+    benign = {
+        "PATH": "bin",
+        "PATHEXT": ".EXE",
+        "PWD": "/work",
+        "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/bus",
+        "XDG_SESSION_TYPE": "wayland",
+    }
+
+    safe = scrubbed_environment({**secrets, **benign})
+
+    assert safe == benign
+
+
 def test_subprocess_environment_scrubs_proxy_userinfo_but_keeps_benign_proxies():
     safe = scrubbed_environment(
         {
