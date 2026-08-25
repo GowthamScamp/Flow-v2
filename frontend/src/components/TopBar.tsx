@@ -43,7 +43,14 @@ export function TopBar(props: Props) {
   const contextPercent = props.usage?.budget
     ? Math.min(100, Math.round((props.usage.context / props.usage.budget) * 100))
     : 0;
-  const research = props.mode === "research";
+  // Three modes, not two. Collapsing "not research" to code badged every chat
+  // conversation "code" and described it as exploring and editing a repository.
+  const badge =
+    props.mode === "research"
+      ? { label: "research", hint: "This conversation searches, reads, and cites sources." }
+      : props.mode === "chat"
+        ? { label: "chat", hint: "This conversation has no workspace or tools." }
+        : { label: "code", hint: "This conversation explores, edits, runs, and verifies code." };
 
   return (
     <header className="topbar">
@@ -103,15 +110,8 @@ export function TopBar(props: Props) {
       </Popover.Root>
 
       {/* Read-only: mode is fixed when the conversation is created. */}
-      <span
-        className={`mode-badge ${research ? "research" : ""}`}
-        title={
-          research
-            ? "This conversation searches, reads, and cites sources."
-            : "This conversation explores, edits, runs, and verifies code."
-        }
-      >
-        {research ? "research" : "code"}
+      <span className={`mode-badge ${badge.label}`} title={badge.hint}>
+        {badge.label}
       </span>
 
       <div className="topbar-meta">

@@ -181,7 +181,14 @@ export function TaskCenter({ sessions }: { sessions: SessionSummary[] }) {
           <div className="task-center-list">
             {runs.slice(0, 12).map((run) => {
               const session = sessionsById.get(run.session_id);
-              const mode = session?.mode === "research" ? "research" : "coding";
+              // A run belongs to the mode its conversation was created in.
+              // Collapsing anything-but-research to "coding" sent every chat
+              // task to /coding/<id>, where the workbench would mount the
+              // wrong loop for the transcript it was about to load.
+              const mode =
+                session?.mode === "research" || session?.mode === "chat"
+                  ? session.mode
+                  : "coding";
               return (
                 <article key={run.id}>
                   <button

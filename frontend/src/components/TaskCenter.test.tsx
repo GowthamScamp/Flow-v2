@@ -1,6 +1,6 @@
-import { act, render } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MemoryNavigationProvider } from "../app/navigation";
+import { MemoryNavigationProvider, useLocation } from "../app/navigation";
 import { backend } from "../api/client";
 import type { RunRecord } from "../api/types";
 import { TaskCenter } from "./TaskCenter";
@@ -119,5 +119,42 @@ describe("TaskCenter polling", () => {
     await advance(0);
 
     expect(backend.sessions).toHaveBeenCalled();
+  });
+});
+describe("TaskCenter routes a run to its own mode", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  /** Renders the current path so navigation can be asserted on. */
+  function Probe() {
+    return <b data-testid="path">{useLocation().pathname}</b>;
+  }
+
+  async function openTaskAndReadPath(mode: string): Promise<string | null> {
+    const session = { id: "session-1", title: "A task", mode } as never;
+    vi.mocked(backend.runs).mockResolvedValue([idleRun]);
+    vi.mocked(backend.sessions).mockResolvedValue([session]);
+    render(
+      <MemoryNavigationProvider>
+        <Probe />
+        <TaskCenter sessions={[session]} />
+      </MemoryNavigationProvider>
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Open Task Center" }));
+    fireEvent.click(await screen.findByText("A task"));
+    return screen.getByTestId("path").textContent;
+  }
+
+  it.each([
+    ["chat", "/chat/session-1"],
+    ["research", "/research/session-1"],
+    ["coding", "/coding/session-1"],
+  ])("opens a %s run at %s", async (mode, expected) => {
+    // Every non-research mode used to collapse to "coding", so a chat run
+    // opened at /coding/<id> and the workbench mounted the coding loop over a
+    // transcript that had no workspace and no tools.
+    expect(await openTaskAndReadPath(mode)).toBe(expected);
   });
 });

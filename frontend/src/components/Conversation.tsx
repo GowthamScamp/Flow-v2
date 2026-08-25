@@ -7,7 +7,12 @@ import { ToolCallCard } from "./ToolCallCard";
 import { Composer } from "./Composer";
 import { MarkdownMessage } from "./MarkdownMessage";
 
-const STARTERS: Record<"coding" | "research", string[]> = {
+const STARTERS: Record<"chat" | "coding" | "research", string[]> = {
+  chat: [
+    "Help me think through a decision I am weighing",
+    "Draft this, then tell me what is weak about it",
+    "Explain this the way you would explain it to a colleague",
+  ],
   coding: [
     "Explain how this project is structured",
     "Find and fix the failing tests",
@@ -187,7 +192,10 @@ function EmptyState({ ready }: { ready: boolean }) {
   const mode = useSession((state) => state.mode);
   const researchWebAvailable = useSession((state) => state.researchWebAvailable);
   const setDraft = useComposer((state) => state.setDraft);
-  const kind = mode === "research" ? "research" : "coding";
+  // Chat has no workspace, no tools, and no artifact panel, so it must not
+  // inherit the coding copy: that promised a plan and tool trace which cannot
+  // appear here, and offered "Find and fix the failing tests" as a starter.
+  const kind = mode === "research" || mode === "chat" ? mode : "coding";
 
   return (
     <div className="conversation-empty">
@@ -198,7 +206,9 @@ function EmptyState({ ready }: { ready: boolean }) {
           ? researchWebAvailable
             ? "Ask a question and open Friday can fetch, read, and cite sources gathered during this run."
             : "Ask any question. open Friday will answer from model knowledge, label the basis, and avoid fabricated citations."
-          : "Ask for a code change or repository analysis. open Friday keeps its plan, tool trace, and approvals visible."}
+          : kind === "chat"
+            ? "Think out loud, draft, and explore ideas. No workspace or tools, just the conversation."
+            : "Ask for a code change or repository analysis. open Friday keeps its plan, tool trace, and approvals visible."}
       </p>
       <div className="starter-chips">
         {STARTERS[kind].map((text) => (

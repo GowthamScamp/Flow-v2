@@ -9,8 +9,10 @@ import {
   FolderKanban,
   LayoutPanelLeft,
   ListChecks,
+  MessageCircle,
   MessageSquare,
   Microscope,
+  Network,
   PanelRight,
   Search,
   Settings,
@@ -45,7 +47,7 @@ interface Props {
   onSelectWorkspace: (id: string) => void;
   onNavigate: (route: string) => void;
   onArtifactTab: (tab: ArtifactTab) => void;
-  onStartConversation: (mode: "coding" | "research") => void;
+  onStartConversation: (mode: "chat" | "coding" | "research") => void;
   onToggleSidebar: () => void;
   onToggleArtifact: () => void;
   onToggleRuntime: () => void;
@@ -109,6 +111,13 @@ export function CommandPalette({
           icon: FlaskConical,
           run: () => onStartConversation("research"),
         },
+        {
+          id: "new-chat",
+          label: "New chat conversation",
+          keywords: ["think", "draft", "ideas"],
+          icon: MessageCircle,
+          run: () => onStartConversation("chat"),
+        },
       ],
     },
     {
@@ -118,6 +127,7 @@ export function CommandPalette({
           ["plan", "Show the plan", ListChecks],
           ["files", "Browse project files", Files],
           ["changes", "Review changed files", FileCode2],
+          ["graph", "Open the code graph", Network],
           ["sources", "Open research sources", FlaskConical],
           ["report", "Open the research report", Microscope],
           ["output", "Show tool trace", TerminalSquare],
@@ -199,7 +209,9 @@ export function CommandPalette({
       (row) =>
         row.id !== sessionId &&
         !row.requires_rebind &&
-        (row.mode === "coding" || row.mode === "research")
+        // Anything the workbench can actually route to. Listing only coding
+        // and research hid every chat conversation from the palette.
+        (row.mode === "coding" || row.mode === "research" || row.mode === "chat")
     )
     .slice(0, 8);
   if (recent.length) {

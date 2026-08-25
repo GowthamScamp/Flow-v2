@@ -370,6 +370,12 @@
   color: var(--warning);
 }
 
+.recent-mode.chat,
+.mode-hero-icon.chat {
+  background: color-mix(in srgb, var(--success) 13%, transparent);
+  color: var(--success);
+}
+
 .runtime-summary {
   padding: var(--friday-space-4);
 }

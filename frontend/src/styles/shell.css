@@ -402,10 +402,25 @@
   text-transform: uppercase;
 }
 
-.mode-badge.research {
+/* Same three-mode palette as the hub icons in hub.css: the topbar badge used
+   to paint research with the accent while the hub painted it with the warning
+   hue, so the two disagreed about what "research" looks like. */
+.mode-badge.code {
   border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
   background: var(--accent-soft);
   color: var(--accent);
+}
+
+.mode-badge.research {
+  border-color: color-mix(in srgb, var(--warning) 38%, var(--line));
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  color: var(--warning);
+}
+
+.mode-badge.chat {
+  border-color: color-mix(in srgb, var(--success) 38%, var(--line));
+  background: color-mix(in srgb, var(--success) 13%, transparent);
+  color: var(--success);
 }
 
 /* ---------- Main column ---------- */

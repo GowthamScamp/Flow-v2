@@ -16,7 +16,11 @@ import type {
   ServerEvent,
 } from "../ws/events";
 
-const MODES: readonly Mode[] = ["coding", "research", "skeleton"];
+// Every value the `Mode` union admits. Omitting "chat" made isMode("chat") false, which
+// silently disabled the mode-adoption guard below: a chat conversation opened
+// on a /coding route could not correct itself and ran with the coding prompt
+// and tool registry against a transcript that had neither.
+const MODES: readonly Mode[] = ["coding", "research", "chat", "skeleton"];
 
 /** Guards the free-form `mode` string a stored session summary carries. */
 function isMode(value: unknown): value is Mode {
