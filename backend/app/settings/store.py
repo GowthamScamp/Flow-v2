@@ -297,7 +297,7 @@ class SettingsStore:
                 conn.execute("PRAGMA user_version = 5")
                 current = 5
             if current < 6:
-                # v6 carries no DDL: it fences pre-Perplexica binaries away from
+                # v6 carried no DDL: it fences pre-Perplexica binaries away from
                 # databases that may contain the new search-profile kinds
                 # (perplexica/duckduckgo), Perplexica model-override fields, the
                 # research fallback settings, and code-graph settings — an old
@@ -310,10 +310,18 @@ class SettingsStore:
                 conn.execute("PRAGMA user_version = 6")
                 current = 6
             if current < 7:
-                # v6 fenced these fields off but never created columns for them,
-                # so every Perplexica model override was accepted, echoed back
-                # once, and silently dropped on the next read. Add the columns
-                # and let `SELECT *` pick them up.
+                # Two things ride this version.
+                #
+                # The columns: v6 fenced the Perplexica override fields off but
+                # never created any, so every override was accepted, echoed back
+                # once, and silently dropped on the next read. Adding them lets
+                # `SELECT *` pick them up.
+                #
+                # The fence: AppearanceSettings also gained `theme_family` and
+                # `accent`, which live in the JSON settings payload. A v6 binary
+                # would hit those unknown keys inside StrictModel and crash
+                # rather than failing with the clear "newer than supported"
+                # error raised above.
                 columns = {
                     row["name"]
                     for row in conn.execute("PRAGMA table_info(search_profiles)").fetchall()

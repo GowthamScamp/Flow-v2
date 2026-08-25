@@ -5,13 +5,21 @@
  *
  *   1. light / dark        — the `.dark` class on <html> (store/theme.ts)
  *   2. theme family        — html[data-theme-family="…"], the overall palette
- *   3. accent              — html[data-accent="…"], the interactive hue
+ *   3. accent              — [data-accent="…"], the interactive hue
  *
  * styles.css defines the default ("friday") family for both light and dark; a
  * family block below only restates the surface/line/text ramp it changes, so
  * every family inherits anything it does not override. Families set their own
  * default accent ramp too, which the Appearance accent picker can then override
  * because the accent selectors are declared after these blocks.
+ *
+ * The family selectors are attribute selectors rather than `html[...]` on
+ * purpose. The Appearance picker previews each family by stamping the
+ * attribute on a small swatch strip; scoped to `html` those rules could never
+ * match it, so all five previews rendered in the active family's colours and
+ * were pixel-identical. Each family therefore needs a `.dark X` form as well
+ * as `X.dark`, since <html> carries both the class and the attribute while a
+ * previewed span is a descendant of the element carrying `.dark`.
  *
  * Primitives live in tokens.css, mappings live here, and consumption happens
  * through the semantic names in styles.css — no component reaches past this.
@@ -25,8 +33,40 @@
   color-scheme: dark;
 }
 
+/* --- friday: the default ramp, restated so it can be previewed -----------
+ * <html> never carries this attribute (styles.css already defines the ramp on
+ * :root). It exists so the Appearance picker's "open Friday" swatch shows its
+ * own colours instead of inheriting the family currently applied. */
+[data-theme-family="friday"] {
+  --ground: #f4f4f2;
+  --surface: #fbfbfa;
+  --surface-raised: #ffffff;
+  --surface-subtle: #eeeeeb;
+  --line: #d8d8d3;
+  --line-strong: #c4c4bd;
+  --text: #202124;
+  --text-soft: #606168;
+  --text-faint: #85868d;
+  --friday-accent-400: #818cf8;
+  --friday-accent-500: #6366f1;
+  --friday-accent-600: #4f46e5;
+}
+
+[data-theme-family="friday"].dark,
+.dark [data-theme-family="friday"] {
+  --ground: #111214;
+  --surface: #17181b;
+  --surface-raised: #1d1f23;
+  --surface-subtle: #222429;
+  --line: #2d3036;
+  --line-strong: #3a3e46;
+  --text: #ececef;
+  --text-soft: #b0b2b8;
+  --text-faint: #7e8189;
+}
+
 /* --- aurora: cool blue-violet, higher contrast ------------------------- */
-html[data-theme-family="aurora"] {
+[data-theme-family="aurora"] {
   --ground: #f2f4fb;
   --surface: #fafbff;
   --surface-raised: #ffffff;
@@ -41,7 +81,8 @@ html[data-theme-family="aurora"] {
   --friday-accent-600: #4f46e5;
 }
 
-html[data-theme-family="aurora"].dark {
+[data-theme-family="aurora"].dark,
+.dark [data-theme-family="aurora"] {
   --ground: #0e1018;
   --surface: #151824;
   --surface-raised: #1b1f2e;
@@ -54,7 +95,7 @@ html[data-theme-family="aurora"].dark {
 }
 
 /* --- forest: muted green, low glare ----------------------------------- */
-html[data-theme-family="forest"] {
+[data-theme-family="forest"] {
   --ground: #f1f5f0;
   --surface: #f9fbf8;
   --surface-raised: #ffffff;
@@ -69,7 +110,8 @@ html[data-theme-family="forest"] {
   --friday-accent-600: #15803d;
 }
 
-html[data-theme-family="forest"].dark {
+[data-theme-family="forest"].dark,
+.dark [data-theme-family="forest"] {
   --ground: #0d1210;
   --surface: #141a16;
   --surface-raised: #1a221d;
@@ -82,7 +124,7 @@ html[data-theme-family="forest"].dark {
 }
 
 /* --- sand: warm paper, easy on long reading --------------------------- */
-html[data-theme-family="sand"] {
+[data-theme-family="sand"] {
   --ground: #f6f2ea;
   --surface: #fdfaf4;
   --surface-raised: #ffffff;
@@ -97,7 +139,8 @@ html[data-theme-family="sand"] {
   --friday-accent-600: #b45f18;
 }
 
-html[data-theme-family="sand"].dark {
+[data-theme-family="sand"].dark,
+.dark [data-theme-family="sand"] {
   --ground: #14110d;
   --surface: #1b1713;
   --surface-raised: #221d17;
@@ -110,7 +153,7 @@ html[data-theme-family="sand"].dark {
 }
 
 /* --- mono: neutral greyscale, accent used sparingly ------------------- */
-html[data-theme-family="mono"] {
+[data-theme-family="mono"] {
   --ground: #f2f2f2;
   --surface: #fafafa;
   --surface-raised: #ffffff;
@@ -125,7 +168,8 @@ html[data-theme-family="mono"] {
   --friday-accent-600: #4b5563;
 }
 
-html[data-theme-family="mono"].dark {
+[data-theme-family="mono"].dark,
+.dark [data-theme-family="mono"] {
   --ground: #101010;
   --surface: #171717;
   --surface-raised: #1e1e1e;
@@ -139,31 +183,31 @@ html[data-theme-family="mono"].dark {
 
 /* --- accent overrides -------------------------------------------------
  * Declared last so an explicit accent choice wins over a family default. */
-html[data-accent="blue"] {
+[data-accent="blue"] {
   --friday-accent-400: #60a5fa;
   --friday-accent-500: #3b82f6;
   --friday-accent-600: #2563eb;
 }
 
-html[data-accent="violet"] {
+[data-accent="violet"] {
   --friday-accent-400: #a78bfa;
   --friday-accent-500: #8b5cf6;
   --friday-accent-600: #7c3aed;
 }
 
-html[data-accent="teal"] {
+[data-accent="teal"] {
   --friday-accent-400: #2dd4bf;
   --friday-accent-500: #14b8a6;
   --friday-accent-600: #0d9488;
 }
 
-html[data-accent="amber"] {
+[data-accent="amber"] {
   --friday-accent-400: #fbbf24;
   --friday-accent-500: #f59e0b;
   --friday-accent-600: #d97706;
 }
 
-html[data-accent="rose"] {
+[data-accent="rose"] {
   --friday-accent-400: #fb7185;
   --friday-accent-500: #f43f5e;
   --friday-accent-600: #e11d48;

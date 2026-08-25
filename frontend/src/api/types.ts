@@ -26,6 +26,10 @@ export type ResearchBasis =
   | "mixed"
   | "verification_unavailable";
 export type ThemeMode = "light" | "dark" | "system";
+/** Palette family. Orthogonal to light/dark and to the accent. */
+export type ThemeFamily = "friday" | "aurora" | "forest" | "sand" | "mono";
+/** Interactive hue. "default" defers to whatever the family sets. */
+export type ThemeAccent = "default" | "blue" | "violet" | "teal" | "amber" | "rose";
 
 export interface ProviderProfile {
   id: string;
@@ -209,7 +213,13 @@ export interface AppSettings {
     timeout_seconds: number;
     api_key_configured: boolean;
   };
-  appearance: { theme: ThemeMode; reduced_motion: boolean; font_scale: number };
+  appearance: {
+    theme: ThemeMode;
+    theme_family: ThemeFamily;
+    accent: ThemeAccent;
+    reduced_motion: boolean;
+    font_scale: number;
+  };
   desktop: DesktopPreferences;
   keyboard_shortcuts: Record<string, string>;
   updated_at: string;

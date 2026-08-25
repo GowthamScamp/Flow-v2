@@ -948,6 +948,14 @@ class MemorySecretUpdate(StrictModel):
 class AppearanceSettings(StrictModel):
     # See ResearchSettings.search_backend for why this is a Literal, not a pattern.
     theme: Literal["system", "light", "dark"] = "system"
+    # The palette family and the interactive hue are independent of light/dark
+    # and of each other. They were renderer-local until now, which meant the
+    # sidebar theme toggle wrote localStorage while App.tsx re-applied the
+    # persisted `theme` on every bootstrap -- so the toggle silently reverted.
+    # The renderer still mirrors these into localStorage, because the pre-paint
+    # script has to read them before the backend is reachable.
+    theme_family: Literal["friday", "aurora", "forest", "sand", "mono"] = "friday"
+    accent: Literal["default", "blue", "violet", "teal", "amber", "rose"] = "default"
     reduced_motion: bool = False
     font_scale: float = Field(default=1.0, ge=0.75, le=2.0)
 

@@ -102,7 +102,13 @@ const bootstrap: Bootstrap = {
       timeout_seconds: 10,
       api_key_configured: false,
     },
-    appearance: { theme: "system", reduced_motion: false, font_scale: 1 },
+    appearance: {
+      theme: "system",
+      theme_family: "friday",
+      accent: "default",
+      reduced_motion: false,
+      font_scale: 1,
+    },
     desktop: {
       launch_on_startup: false,
       restore_window: true,

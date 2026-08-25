@@ -22,7 +22,7 @@ export default function App() {
   const loading = useApp((state) => state.loading);
   const error = useApp((state) => state.error);
   const initTheme = useTheme((state) => state.init);
-  const setTheme = useTheme((state) => state.setTheme);
+  const adoptTheme = useTheme((state) => state.adopt);
 
   useEffect(() => initTheme(), [initTheme]);
   useEffect(() => {
@@ -31,13 +31,13 @@ export default function App() {
   useEffect(() => {
     if (!bootstrap) return;
     const appearance = bootstrap.settings.appearance;
-    setTheme(appearance.theme);
+    adoptTheme(appearance);
     document.documentElement.style.fontSize = `${Math.round(appearance.font_scale * 100)}%`;
     document.documentElement.classList.toggle(
       "reduced-motion",
       appearance.reduced_motion
     );
-  }, [bootstrap?.settings.updated_at, setTheme]);
+  }, [bootstrap?.settings.updated_at, adoptTheme]);
   useEffect(() => {
     if (bootstrap && !loading && !error) {
       window.openFridayDesktop?.rendererReady?.();

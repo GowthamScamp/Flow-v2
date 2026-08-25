@@ -8,19 +8,44 @@
     <meta name="description" content="open Friday — local-first AI coding and research workspace" />
     <title>open Friday</title>
     <script>
-      // Apply the saved theme before first paint. Without this the page renders
-      // in the default theme for one frame and then flips — a visible flash.
+      // Apply the saved appearance before first paint. Without this the page
+      // renders in the default theme for one frame and then flips - a visible
+      // flash.
+      //
+      // All three axes, not just light/dark. The family and accent were left
+      // to React, so anyone not on the default palette saw a frame of "open
+      // Friday" indigo before their own colours arrived, on every launch.
+      //
+      // Reads localStorage rather than the backend because the backend is not
+      // reachable this early; store/theme.ts keeps that mirror in step with
+      // the persisted appearance settings.
+      //
+      // Deliberately no legacy-key fallbacks. There used to be a lone
+      // "code-chat:theme" read here which skipped the Orion generation
+      // entirely, and keeping a second copy of that key list in sync with
+      // lib/storage/migrateLegacyStorage.ts is how it drifted in the first
+      // place. The cost is one frame of the default palette on the first
+      // launch after upgrading from an older name, before main.tsx runs the
+      // migration; every launch after that is clean.
       (function () {
+        var root = document.documentElement;
         try {
-          var saved =
-            localStorage.getItem("friday:theme") ||
-            localStorage.getItem("code-chat:theme") ||
-            "system";
+          var saved = localStorage.getItem("friday:theme") || "system";
           var dark =
             saved === "dark" ||
             (saved === "system" &&
               window.matchMedia("(prefers-color-scheme: dark)").matches);
-          document.documentElement.classList.toggle("dark", dark);
+          root.classList.toggle("dark", dark);
+
+          // "friday" and "default" are the base ramps, and carry no attribute.
+          var family = localStorage.getItem("friday:theme-family");
+          if (family && /^(aurora|forest|sand|mono)$/.test(family)) {
+            root.dataset.themeFamily = family;
+          }
+          var accent = localStorage.getItem("friday:accent");
+          if (accent && /^(blue|violet|teal|amber|rose)$/.test(accent)) {
+            root.dataset.accent = accent;
+          }
         } catch (e) {
           /* private mode / storage disabled: fall back to the light default */
         }

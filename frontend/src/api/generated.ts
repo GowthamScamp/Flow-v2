@@ -1014,6 +1014,18 @@ export interface components {
              */
             theme: "system" | "light" | "dark";
             /**
+             * Theme Family
+             * @default friday
+             * @enum {string}
+             */
+            theme_family: "friday" | "aurora" | "forest" | "sand" | "mono";
+            /**
+             * Accent
+             * @default default
+             * @enum {string}
+             */
+            accent: "default" | "blue" | "violet" | "teal" | "amber" | "rose";
+            /**
              * Reduced Motion
              * @default false
              */

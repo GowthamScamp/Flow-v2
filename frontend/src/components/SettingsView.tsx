@@ -11,7 +11,7 @@ import type {
   SearchProfileKind,
 } from "../api/types";
 import { useApp } from "../store/app";
-import { THEME_FAMILIES, useTheme } from "../store/theme";
+import { THEME_ACCENTS, THEME_FAMILIES, useTheme } from "../store/theme";
 import { useConfirm } from "./ConfirmDialog";
 import { ProviderSettingsPanel } from "./ProviderSettings";
 import {
@@ -82,7 +82,7 @@ export function SettingsView({
   const [status, setStatus] = useState("");
   const [saving, setSaving] = useState(false);
   const refresh = useApp((state) => state.refresh);
-  const setTheme = useTheme((state) => state.setTheme);
+  const adoptTheme = useTheme((state) => state.adopt);
 
   useEffect(() => {
     // Server-side deletes clear selected profile IDs. Only replace the local
@@ -93,19 +93,22 @@ export function SettingsView({
 
   useEffect(() => {
     const appearance = draft.appearance;
-    setTheme(appearance.theme);
+    // All three palette axes, not just light/dark: the family and accent
+    // pickers below paint live, and closing without saving must put every one
+    // of them back the way the persisted settings had them.
+    adoptTheme(appearance);
     document.documentElement.style.fontSize = `${Math.round(appearance.font_scale * 100)}%`;
     document.documentElement.classList.toggle("reduced-motion", appearance.reduced_motion);
     return () => {
       const persisted = bootstrap.settings.appearance;
-      setTheme(persisted.theme);
+      adoptTheme(persisted);
       document.documentElement.style.fontSize = `${Math.round(persisted.font_scale * 100)}%`;
       document.documentElement.classList.toggle("reduced-motion", persisted.reduced_motion);
     };
   }, [
     bootstrap.settings.appearance,
     draft.appearance,
-    setTheme,
+    adoptTheme,
   ]);
 
   async function saveSettings(next = draft) {
@@ -670,39 +673,83 @@ function PrivacySettings({ draft, setDraft }: DraftProps) {
   </div>;
 }
 /**
- * Theme families, applied live and persisted locally (like light/dark) rather
- * than in AppSettings — this is a per-device viewing preference, and painting
- * it immediately is how the picker previews itself.
+ * Theme family and accent: the two palette axes that are independent of both
+ * light/dark and of each other.
+ *
+ * Both paint immediately -- that is what makes the grid a preview -- and both
+ * go into the draft so Save persists them. They used to be renderer-local,
+ * which is why the sidebar theme toggle silently reverted on the next launch.
+ *
+ * The swatch strips carry `data-theme-family` themselves. themes.css scopes
+ * those rules with a bare attribute selector rather than `html[...]` so a
+ * nested strip resolves to that family's own tokens; scoped to `html` the
+ * rules could never match and every preview looked identical.
  */
-function ThemeFamilyPicker() {
-  const family = useTheme((state) => state.family);
+function ThemePalettePicker({ draft, setDraft }: DraftProps) {
   const setFamily = useTheme((state) => state.setFamily);
+  const setAccent = useTheme((state) => state.setAccent);
+  const family = draft.appearance.theme_family;
+  const accent = draft.appearance.accent;
+
   return (
-    <div className="settings-subsection">
-      <div className="settings-subsection-heading">
-        <div><strong>Theme family</strong><p>Applies to both light and dark; the accent stays independent.</p></div>
+    <>
+      <div className="settings-subsection">
+        <div className="settings-subsection-heading">
+          <div><strong>Theme family</strong><p>Applies to both light and dark; the accent stays independent.</p></div>
+        </div>
+        <div className="theme-family-grid">
+          {THEME_FAMILIES.map((item) => (
+            <button
+              type="button"
+              key={item.id}
+              className={`theme-family-card ${family === item.id ? "active" : ""}`}
+              aria-pressed={family === item.id}
+              onClick={() => {
+                setFamily(item.id);
+                setDraft({ ...draft, appearance: { ...draft.appearance, theme_family: item.id } });
+              }}
+            >
+              <span className="theme-family-swatches" data-theme-family={item.id} aria-hidden>
+                <i style={{ background: "var(--surface-raised)" }} />
+                <i style={{ background: "var(--surface-subtle)" }} />
+                <i style={{ background: "var(--accent)" }} />
+                <i style={{ background: "var(--text-soft)" }} />
+              </span>
+              <strong>{item.label}</strong>
+              <small>{item.blurb}</small>
+            </button>
+          ))}
+        </div>
       </div>
-      <div className="theme-family-grid">
-        {THEME_FAMILIES.map((item) => (
-          <button
-            type="button"
-            key={item.id}
-            className={`theme-family-card ${family === item.id ? "active" : ""}`}
-            aria-pressed={family === item.id}
-            onClick={() => setFamily(item.id)}
-          >
-            <span className="theme-family-swatches" data-theme-family={item.id === "friday" ? undefined : item.id} aria-hidden>
-              <i style={{ background: "var(--surface-raised)" }} />
-              <i style={{ background: "var(--surface-subtle)" }} />
-              <i style={{ background: "var(--accent)" }} />
-              <i style={{ background: "var(--text-soft)" }} />
-            </span>
-            <strong>{item.label}</strong>
-            <small>{item.blurb}</small>
-          </button>
-        ))}
+
+      <div className="settings-subsection">
+        <div className="settings-subsection-heading">
+          <div><strong>Accent</strong><p>The interactive hue: buttons, links, focus rings, and selection.</p></div>
+        </div>
+        <div className="accent-grid">
+          {THEME_ACCENTS.map((item) => (
+            <button
+              type="button"
+              key={item.id}
+              className={`accent-card ${accent === item.id ? "active" : ""}`}
+              aria-pressed={accent === item.id}
+              onClick={() => {
+                setAccent(item.id);
+                setDraft({ ...draft, appearance: { ...draft.appearance, accent: item.id } });
+              }}
+            >
+              <span
+                className="accent-swatch"
+                data-theme-family={family}
+                data-accent={item.id === "default" ? undefined : item.id}
+                aria-hidden
+              />
+              {item.label}
+            </button>
+          ))}
+        </div>
       </div>
-    </div>
+    </>
   );
 }
 
@@ -719,7 +766,7 @@ function AppearanceSettings({ draft, setDraft }: DraftProps) {
 
   return <div className="settings-stack">
     <SelectRow label="Theme" value={draft.appearance.theme} options={["system", "light", "dark"]} onChange={(theme) => setDraft({ ...draft, appearance: { ...draft.appearance, theme: theme as AppSettings["appearance"]["theme"] } })} />
-    <ThemeFamilyPicker />
+    <ThemePalettePicker draft={draft} setDraft={setDraft} />
     <NumberRow label="Interface scale" value={draft.appearance.font_scale} min={0.75} max={2} step={0.05} onChange={(font_scale) => setDraft({ ...draft, appearance: { ...draft.appearance, font_scale } })} />
     <ToggleRow label="Reduce motion" checked={draft.appearance.reduced_motion} onChange={(reduced_motion) => setDraft({ ...draft, appearance: { ...draft.appearance, reduced_motion } })} />
     <div className="settings-subsection">

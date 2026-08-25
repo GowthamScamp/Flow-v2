@@ -1,4 +1,5 @@
 import { Moon, Sun, SunMoon } from "lucide-react";
+import { useApp } from "../store/app";
 import { useTheme, type Theme } from "../store/theme";
 
 const OPTIONS: { id: Theme; label: string; icon: typeof Sun }[] = [
@@ -10,7 +11,16 @@ const OPTIONS: { id: Theme; label: string; icon: typeof Sun }[] = [
 /** A three-way light / dark / system switch. */
 export function ThemeToggle({ compact = false }: { compact?: boolean }) {
   const theme = useTheme((s) => s.theme);
-  const setTheme = useTheme((s) => s.setTheme);
+  const paintTheme = useTheme((s) => s.setTheme);
+  const saveAppearance = useApp((s) => s.saveAppearance);
+
+  // Paint locally *and* persist. Writing only the local store made this a
+  // preview: App.tsx re-applies the persisted appearance on every bootstrap
+  // revision, so the choice was silently undone on the next launch.
+  function setTheme(next: Theme) {
+    paintTheme(next);
+    void saveAppearance({ theme: next });
+  }
 
   if (compact) {
     const next: Theme = theme === "dark" ? "light" : "dark";

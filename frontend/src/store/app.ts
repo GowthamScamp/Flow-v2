@@ -32,6 +32,15 @@ interface AppState {
   sidebarOpen: boolean;
   initialize: () => Promise<void>;
   refresh: () => Promise<void>;
+  /**
+   * Persist an appearance change made outside the Settings drawer.
+   *
+   * The sidebar theme toggle used to write only localStorage while App.tsx
+   * re-applied the persisted `appearance.theme` on every bootstrap revision,
+   * so flipping dark there was reverted on the next launch -- and immediately
+   * if any setting was saved. Appearance has one home; this writes to it.
+   */
+  saveAppearance: (patch: Partial<Bootstrap["settings"]["appearance"]>) => Promise<void>;
   /** Selecting a tab also reveals the panel — choosing a surface implies showing it. */
   setArtifactTab: (tab: ArtifactTab) => void;
   toggleArtifact: () => void;
@@ -110,6 +119,26 @@ export const useApp = create<AppState>((set, get) => ({
     } catch {
       // A background refresh failure must not unmount a healthy workbench. The
       // next explicit action or reconnect will retry using the last snapshot.
+    }
+  },
+  saveAppearance: async (patch) => {
+    const current = get().bootstrap;
+    if (!current) return;
+    const settings = {
+      ...current.settings,
+      appearance: { ...current.settings.appearance, ...patch },
+    };
+    // Paint immediately, then persist: the toggle must feel instant even if
+    // the write is slow, and `adopt` on the next bootstrap is idempotent.
+    set({ bootstrap: { ...current, settings } });
+    try {
+      const saved = await backend.saveSettings(settings);
+      set((state) =>
+        state.bootstrap ? { bootstrap: { ...state.bootstrap, settings: saved } } : state
+      );
+    } catch {
+      // Appearance is cosmetic and already applied locally; a failed write
+      // must not tear down the workbench. The next save or reload reconciles.
     }
   },
   setArtifactTab: (artifactTab) => {

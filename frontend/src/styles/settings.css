@@ -649,6 +649,48 @@
   border-radius: var(--friday-radius-xs);
 }
 
+/* Accent picker. The swatch carries both data-theme-family and data-accent so
+   it resolves the hue exactly as the page would -- including "Family default",
+   which sets no accent attribute and shows whatever the family itself picks. */
+.accent-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--friday-space-2);
+}
+
+.accent-card {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--friday-space-2);
+  min-height: var(--row-md);
+  border: 1px solid var(--line);
+  border-radius: var(--friday-radius-sm);
+  padding: 0 var(--friday-space-3) 0 var(--friday-space-2);
+  background: var(--surface);
+  color: var(--text-soft);
+  font-size: var(--text-base);
+}
+
+.accent-card:hover {
+  border-color: var(--line-strong);
+}
+
+.accent-card.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.accent-swatch {
+  width: 1.1rem;
+  height: 1.1rem;
+  flex: 0 0 auto;
+  border: 1px solid color-mix(in srgb, var(--text) 18%, transparent);
+  border-radius: 50%;
+  background: var(--accent);
+}
+
 .settings-hint {
   margin: 0;
   color: var(--text-faint);
