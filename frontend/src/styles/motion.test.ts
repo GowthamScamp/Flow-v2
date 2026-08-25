@@ -54,6 +54,34 @@ describe("motion", () => {
     expect(tokens!.source).toMatch(/--ease-standard\s*:/);
   });
 
+  it("declares --accent-ink before the accent blocks that override it", () => {
+    // Stylesheet order is load-bearing here and invisible in review.
+    // main.tsx loads tokens.css, then themes.css, then styles.css. `:root` and
+    // `[data-accent="amber"]` have the same specificity, so whichever is
+    // declared last wins -- putting the base in styles.css silently reverted
+    // the amber light-mode override to white, which is the ~3.4:1 contrast
+    // failure the token exists to prevent.
+    const tokens = stylesheets().find((sheet) => sheet.name === "tokens.css");
+    const themes = stylesheets().find((sheet) => sheet.name === "themes.css");
+    const base = readFileSync(join(process.cwd(), "src", "styles.css"), "utf8");
+
+    expect(tokens!.source).toMatch(/--accent-ink\s*:/);
+    expect(themes!.source).toMatch(/--accent-ink\s*:/);
+    expect(base).not.toMatch(/--accent-ink\s*:/);
+  });
+
+  it("gives every light accent a foreground white cannot fail against", () => {
+    // Only the ramps too light for white need to say so; this pins the fact
+    // that the amber one does, in both light and dark.
+    const themes = stylesheets().find((sheet) => sheet.name === "themes.css")!.source;
+    const amber = themes
+      .split("}")
+      .filter((rule) => rule.includes('[data-accent="amber"]'));
+
+    expect(amber.length).toBeGreaterThanOrEqual(2);
+    expect(amber.filter((rule) => /--accent-ink/.test(rule)).length).toBe(2);
+  });
+
   it("keeps a reduced-motion escape hatch that outranks every transition", () => {
     // Appearance → reduced motion and the OS-level preference both have to win
     // against rules declared later and more specifically, which is the one

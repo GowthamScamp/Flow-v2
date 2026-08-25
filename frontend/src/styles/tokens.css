@@ -57,6 +57,13 @@
   --motion-base: 180ms;   /* a surface appearing or changing state */
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
 
+  /* Foreground for text sitting *on* a filled accent surface. White suits every
+     ramp in both light and dark except the light ones, which say so in
+     themes.css. Declared here rather than in styles.css because themes.css
+     loads between the two: `:root` and `[data-accent="amber"]` have the same
+     specificity, so whichever comes last wins, and styles.css comes last. */
+  --accent-ink: #ffffff;
+
   /* Accent ramp. themes.css overrides these per accent choice; every component
      must reach colour through here (or the semantic aliases in base.css) so the
      Appearance → accent setting actually takes effect. */

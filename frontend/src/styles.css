@@ -24,10 +24,6 @@
   --text-faint: #85868d;
   --accent: var(--friday-accent-600);
   --accent-soft: color-mix(in srgb, var(--friday-accent-600) 12%, transparent);
-  /* Foreground for text sitting *on* the accent. White fails AA against the
-     amber ramp (~3.4:1 on #d97706), so the accent blocks in themes.css
-     override this where they need to. */
-  --accent-ink: #ffffff;
   --success: #27815d;
   --danger: #b94c55;
   --warning: #a66b1f;
@@ -63,7 +59,6 @@
   --text-faint: #7e8189;
   --accent: var(--friday-accent-400);
   --accent-soft: color-mix(in srgb, var(--friday-accent-400) 14%, transparent);
-  --accent-ink: #ffffff;
   --success: #55b98a;
   --danger: #f07b83;
   --warning: #e2a14d;
