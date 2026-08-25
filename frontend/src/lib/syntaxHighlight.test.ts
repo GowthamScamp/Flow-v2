@@ -1,5 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { highlightCode, resolveHighlightLanguage } from "./syntaxHighlight";
+
+// Shiki loads lazily: the first highlightCode call pulls in shiki/core, the
+// JavaScript regex engine, two themes, and a grammar. Alone that costs ~300ms,
+// but under the full suite's parallel workers it contended past the 5s default
+// and failed the run - a release gate reddening for a reason unrelated to the
+// change under test. Warm it once here, with a timeout sized for the cold load,
+// so the assertions below stay fast and deterministic. Raising the global
+// testTimeout instead would only have hidden the next genuinely slow test.
+beforeAll(async () => {
+  await highlightCode("const warm = 1", "ts", true);
+}, 60_000);
 
 describe("syntaxHighlight", () => {
   it("normalizes common aliases into the explicit language catalog", () => {
