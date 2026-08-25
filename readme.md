@@ -484,9 +484,16 @@ landed against the build toolchain since the previous run — postcss, nanoid,
 js-yaml, and fast-uri/undici under electron-builder. None of them ships in the
 application: they run at build time only. They were fixed anyway, since a
 toolchain that reads attacker-controlled paths at build time is worth keeping
-current. The `js-yaml` override in `frontend/package.json` had to move from
-`4.3.0` to `5.4.0`; the advisory notes the fix was never backported to 4.x, so
-the old pin was holding the dependency *on* the vulnerable line.
+current.
+
+The `js-yaml` override in `frontend/package.json` is pinned to **`4.3.1`, and
+must stay on the 4.x line.** It was briefly moved to `5.4.0` on the theory that
+the advisory had not been backported. That was wrong twice over: `4.3.1` is the
+patched 4.x release and audits clean, and `5.x` removed `types.merge`, which
+`@redocly/openapi-core` (via `openapi-typescript`) calls on import. The result
+was that `npm run generate:api` crashed before emitting anything, so the CI
+contract gate could not run at all. If a future advisory forces this off 4.x,
+`openapi-typescript` has to move with it.
 
 Both executables report `Status: NotSigned` under `Get-AuthenticodeSignature`.
 Note that `electron-builder` logs `signing with signtool.exe` even when no
