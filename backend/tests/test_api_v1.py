@@ -544,8 +544,9 @@ def test_websocket_file_checkpoint_artifacts_are_immutable(api_client):
 
     session_id = asyncio.run(seed())
     with client.websocket_connect(
-        f"/api/v2/ws?session_id={session_id}&token={_TOKEN}",
+        f"/api/v2/ws?session_id={session_id}",
         headers={"origin": "http://127.0.0.1"},
+        subprotocols=["friday.v2", f"friday.auth.{_TOKEN}"],
     ) as ws:
         assert ws.receive_json()["type"] == "ready"
         ws.send_json(

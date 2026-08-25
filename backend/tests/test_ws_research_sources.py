@@ -125,7 +125,8 @@ def _drive(ws_module, monkeypatch, provider, session_id, prompt, turns):
     collected = []
     with TestClient(app) as client:
         with client.websocket_connect(
-            f"/api/v2/ws?session_id={session_id}&token=launch-token"
+            f"/api/v2/ws?session_id={session_id}",
+            subprotocols=["friday.v2", "friday.auth.launch-token"],
         ) as socket:
             collected.append(socket.receive_json())
             socket.send_json({"type": "prompt", "text": prompt})

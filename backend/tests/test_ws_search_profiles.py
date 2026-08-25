@@ -125,7 +125,8 @@ def test_v1_research_ready_and_run_snapshot_use_selected_profile(v1_runtime):
 
     with TestClient(app) as client:
         with client.websocket_connect(
-            f"/api/v2/ws?session_id={session_id}&token=launch-token"
+            f"/api/v2/ws?session_id={session_id}",
+            subprotocols=["friday.v2", "friday.auth.launch-token"],
         ) as socket:
             ready = socket.receive_json()
             assert ready["type"] == "ready"
@@ -165,7 +166,8 @@ def test_v1_research_without_profile_uses_builtin_fallback_not_environment_or_mo
 
     with TestClient(app) as client:
         with client.websocket_connect(
-            f"/api/v2/ws?session_id={session_id}&token=launch-token"
+            f"/api/v2/ws?session_id={session_id}",
+            subprotocols=["friday.v2", "friday.auth.launch-token"],
         ) as socket:
             event = socket.receive_json()
 
@@ -196,7 +198,8 @@ def test_v1_research_without_profile_and_fallback_disabled_uses_model_knowledge(
 
     with TestClient(app) as client:
         with client.websocket_connect(
-            f"/api/v2/ws?session_id={session_id}&token=launch-token"
+            f"/api/v2/ws?session_id={session_id}",
+            subprotocols=["friday.v2", "friday.auth.launch-token"],
         ) as socket:
             event = socket.receive_json()
 

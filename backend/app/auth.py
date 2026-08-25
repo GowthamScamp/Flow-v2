@@ -4,8 +4,9 @@ The desktop process generates a fresh token for every launch and passes it to
 the backend through ``OPEN_FRIDAY_AUTH_TOKEN``. The renderer receives the token
 through Electron's isolated preload bridge. HTTP uses a bearer header; modern
 WebSocket clients use a dedicated subprotocol token because browsers cannot set
-an Authorization header during the upgrade. The legacy query token remains
-accepted temporarily for protocol-v1 compatibility.
+an Authorization header during the upgrade. A query-parameter token is never
+accepted: a credential in a URL outlives the request in browser history, Referer
+headers, and proxy logs.
 
 Unauthenticated development must be explicitly enabled with
 ``OPEN_FRIDAY_ALLOW_NO_AUTH=1``; missing production configuration fails closed.
@@ -173,10 +174,13 @@ async def authorize_websocket(ws: WebSocket) -> tuple[bool, int]:
     if not origin_allowed(ws.headers.get("origin"), cfg=cfg):
         return False, 4403
     if cfg.required:
-        supplied = (
-            _websocket_subprotocol_token(ws)
-            or ws.query_params.get("token")
-            or _bearer(ws.headers.get("authorization"))
+        # Subprotocol first, because a browser cannot set an Authorization
+        # header on an upgrade; the bearer header then covers CLI clients. The
+        # retired `/ws/chat` route also honoured `?token=`. Nothing has sent
+        # that since protocol v2 became the only route, and accepting it kept a
+        # credential-in-a-URL path alive for no caller.
+        supplied = _websocket_subprotocol_token(ws) or _bearer(
+            ws.headers.get("authorization")
         )
         if not _matches(cfg.token or "", supplied):
             return False, 4401
