@@ -560,14 +560,39 @@
   min-height: var(--row-md);
 }
 
-.diagnostics {
-  max-height: 16rem;
-  overflow: auto;
+/* Diagnostics, as labelled rows. This was a raw JSON dump, which asked the
+   reader to parse a nested object to find the log path or the backend port --
+   the two things anyone opens this panel for. */
+.diagnostics-report {
+  display: grid;
+  gap: 1px;
+  margin: 0;
+  overflow: hidden;
   border: 1px solid var(--line);
   border-radius: var(--friday-radius-sm);
-  padding: 11px;
+  background: var(--line);
+}
+
+.diagnostics-report > div {
+  display: flex;
+  align-items: baseline;
+  gap: var(--friday-space-3);
+  padding: 7px var(--friday-space-3);
   background: var(--surface);
-  color: var(--text-soft);
+}
+
+.diagnostics-report dt {
+  min-width: 8rem;
+  flex: 0 0 auto;
+  color: var(--text-faint);
+  font-size: var(--text-sm);
+}
+
+.diagnostics-report dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--text);
   font-size: var(--text-sm);
 }
 

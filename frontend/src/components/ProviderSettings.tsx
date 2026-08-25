@@ -319,27 +319,98 @@ export function ProviderSettingsPanel({
         const managed = provider.kind === "vllm" && provider.runtime?.mode === "managed";
         const live = runtimeStatus[provider.id];
         return (
-          <article className={`settings-card ${selected ? "selected" : ""}`} key={provider.id}>
+          <article
+            className={`settings-card ${selected ? "selected" : ""}`}
+            key={provider.id}
+          >
             <div className="settings-card-main">
-              <span className={`provider-badge ${provider.kind}`}>{providerPresets[provider.kind].badge}</span>
-              <div><strong>{provider.name}{selected ? " · active" : ""}</strong><code>{provider.model || "No model selected"}</code><small>{managed ? provider.runtime?.model_path || "No model folder" : provider.base_url}</small></div>
+              <span className={`provider-badge ${provider.kind}`}>
+                {providerPresets[provider.kind].badge}
+              </span>
+              <div>
+                <strong>
+                  {provider.name}
+                  {selected ? " · active" : ""}
+                </strong>
+                <code>{provider.model || "No model selected"}</code>
+                <small>
+                  {managed
+                    ? provider.runtime?.model_path || "No model folder"
+                    : provider.base_url}
+                </small>
+              </div>
             </div>
+
             <div className="settings-card-meta">
-              <span className={`health-pill ${provider.last_health}`}>{provider.last_health}</span>
-              <span>{provider.api_key_configured ? "Key stored" : providerNeedsApiKey(provider.kind) ? "No key" : "Local / optional key"}</span>
+              <span className={`health-pill ${provider.last_health}`}>
+                {provider.last_health}
+              </span>
+              <span>
+                {provider.api_key_configured
+                  ? "Key stored"
+                  : providerNeedsApiKey(provider.kind)
+                    ? "No key"
+                    : "Local / optional key"}
+              </span>
               {managed && <span>{live?.state ?? "stopped"}</span>}
             </div>
+
             <div className="card-actions">
-              {!selected && <button disabled={!provider.enabled || !provider.model.trim() || (providerNeedsApiKey(provider.kind) && !provider.api_key_configured)} onClick={() => void onSelect(provider.id)}>Use</button>}
+              {!selected && (
+                <button
+                  disabled={
+                    !provider.enabled ||
+                    !provider.model.trim() ||
+                    (providerNeedsApiKey(provider.kind) &&
+                      !provider.api_key_configured)
+                  }
+                  onClick={() => void onSelect(provider.id)}
+                >
+                  Use
+                </button>
+              )}
               <button onClick={() => void test(provider)}>Test</button>
-              {managed && <button onClick={() => void controlRuntime(provider.id, live?.state === "running" ? "stop" : "start")}>{live?.state === "running" ? "Stop" : "Start"}</button>}
-              {managed && live?.state === "running" && <button onClick={() => void controlRuntime(provider.id, "restart")}>Restart</button>}
-              {managed && <button onClick={() => void showRuntimeLogs(provider.id)}>Logs</button>}
+              {managed && (
+                <button
+                  onClick={() =>
+                    void controlRuntime(
+                      provider.id,
+                      live?.state === "running" ? "stop" : "start"
+                    )
+                  }
+                >
+                  {live?.state === "running" ? "Stop" : "Start"}
+                </button>
+              )}
+              {managed && live?.state === "running" && (
+                <button onClick={() => void controlRuntime(provider.id, "restart")}>
+                  Restart
+                </button>
+              )}
+              {managed && (
+                <button onClick={() => void showRuntimeLogs(provider.id)}>Logs</button>
+              )}
               <button onClick={() => beginEdit(provider)}>Edit</button>
-              <button className="danger-link" onClick={() => void remove(provider)}>Remove</button>
+              <button className="danger-link" onClick={() => void remove(provider)}>
+                Remove
+              </button>
             </div>
-            {(status[provider.id] || provider.last_error) && <p className={`inline-status ${provider.last_health === "unhealthy" ? "error" : ""}`}>{status[provider.id] || provider.last_error}</p>}
-            {runtimeLogs[provider.id] && <pre className="runtime-log" aria-label={`${provider.name} runtime logs`}>{runtimeLogs[provider.id].join("\n") || "No runtime output yet."}</pre>}
+
+            {(status[provider.id] || provider.last_error) && (
+              <p
+                className={`inline-status ${provider.last_health === "unhealthy" ? "error" : ""}`}
+              >
+                {status[provider.id] || provider.last_error}
+              </p>
+            )}
+            {runtimeLogs[provider.id] && (
+              <pre
+                className="runtime-log"
+                aria-label={`${provider.name} runtime logs`}
+              >
+                {runtimeLogs[provider.id].join("\n") || "No runtime output yet."}
+              </pre>
+            )}
           </article>
         );
       })}
@@ -347,18 +418,247 @@ export function ProviderSettingsPanel({
       {editing && (
         <article className="settings-card form-card">
           <h3>{editing === "new" ? "Add provider" : "Edit provider"}</h3>
-          {editing === "new" && <label className="setting-row"><span>Provider</span><select value={kind} onChange={(event) => resetForm(event.target.value as ProviderKind)}>{providerTemplates.map((item) => <option key={item.id} value={item.kind}>{item.label}</option>)}</select></label>}
-          <label className="setting-row"><span>Name</span><input value={name} onChange={(event) => setName(event.target.value)} /></label>
-          {kind !== "openrouter" && <label className="setting-row"><span>Base URL</span><input className="mono" value={url} onChange={(event) => setUrl(event.target.value)} /></label>}
-          {kind === "vllm" && <label className="setting-row"><span>Runtime mode</span><select value={runtime.mode} onChange={(event) => setRuntime({ ...runtime, mode: event.target.value as VllmRuntimeConfig["mode"] })}><option value="managed">Managed</option><option value="external">External endpoint</option></select></label>}
-          {kind === "vllm" && runtime.mode === "managed" && <label className="setting-row"><span>Model folder (.safetensors)</span><span className="inline-control"><input className="mono" value={runtime.model_path ?? ""} onChange={(event) => setRuntime({ ...runtime, model_path: event.target.value || null })} /><button type="button" onClick={() => void browseModel()}>Browse…</button></span></label>}
-          <label className="setting-row"><span>{kind === "vllm" ? "Served model name" : "Model"}</span><span className="inline-control"><input className="mono" list="provider-model-options" value={model} onChange={(event) => { setModel(event.target.value); if (kind === "vllm") setRuntime({ ...runtime, served_model_name: event.target.value }); }} />{editing !== "new" && <button onClick={() => void discover(editing)}>Discover</button>}</span><datalist id="provider-model-options">{models.map((item) => <option value={item} key={item} />)}</datalist></label>
-          {kind === "ollama" && editing !== "new" && <label className="setting-row"><span>Pull a model</span><span className="inline-control"><input className="mono" value={pullModel} onChange={(event) => setPullModel(event.target.value)} placeholder="qwen3:8b" /><button disabled={!pullModel.trim() || pullOperation?.status === "running"} onClick={() => void startPull(editing)}>Pull</button>{pullOperation && ["queued", "running"].includes(pullOperation.status) && <button onClick={() => void cancelPull()}>Cancel</button>}</span></label>}
-          {kind === "vllm" && runtime.mode === "managed" && <><label className="setting-row"><span>Chat template path (optional)</span><input className="mono" value={runtime.chat_template_path ?? ""} onChange={(event) => setRuntime({ ...runtime, chat_template_path: event.target.value || null })} /></label><label className="setting-row"><span>Tool-call parser</span><input className="mono" value={runtime.tool_call_parser ?? ""} onChange={(event) => setRuntime({ ...runtime, tool_call_parser: event.target.value || null })} /></label><label className="setting-row"><span>Tensor parallel size</span><input type="number" min={1} max={64} value={runtime.tensor_parallel_size} onChange={(event) => setRuntime({ ...runtime, tensor_parallel_size: Number(event.target.value) || 1 })} /></label><label className="setting-row"><span>GPU memory utilization</span><input type="number" min={0.1} max={1} step={0.05} value={runtime.gpu_memory_utilization} onChange={(event) => setRuntime({ ...runtime, gpu_memory_utilization: Number(event.target.value) || 0.9 })} /></label>{window.openFridayDesktop?.platform === "win32" && <label className="setting-row"><span>WSL distribution (optional)</span><input value={runtime.wsl_distribution ?? ""} onChange={(event) => setRuntime({ ...runtime, wsl_distribution: event.target.value || null })} /></label>}</>}
-          {(kind === "openrouter" || (kind === "vllm" && runtime.mode === "external")) && <label className="setting-row"><span>{kind === "openrouter" ? "OpenRouter API key" : "API key (optional)"}</span><input type="password" autoComplete="new-password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} /></label>}
-          <label className="toggle-row"><span>Profile enabled</span><input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} /></label>
-          <div className="button-row"><button className="quiet-action" onClick={() => { setEditing(null); setApiKey(""); }}>Cancel</button><button className="primary-action" disabled={!valid} onClick={() => void save()}>Save provider</button></div>
-          {status[editing] && <p className="inline-status error">{status[editing]}</p>}
+          {editing === "new" && (
+            <label className="setting-row">
+              <span>Provider</span>
+              <select
+                value={kind}
+                onChange={(event) => resetForm(event.target.value as ProviderKind)}
+              >
+                {providerTemplates.map((item) => (
+                  <option key={item.id} value={item.kind}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+
+          <label className="setting-row">
+            <span>Name</span>
+            <input value={name} onChange={(event) => setName(event.target.value)} />
+          </label>
+
+          {kind !== "openrouter" && (
+            <label className="setting-row">
+              <span>Base URL</span>
+              <input
+                className="mono"
+                value={url}
+                onChange={(event) => setUrl(event.target.value)}
+              />
+            </label>
+          )}
+
+          {kind === "vllm" && (
+            <label className="setting-row">
+              <span>Runtime mode</span>
+              <select
+                value={runtime.mode}
+                onChange={(event) =>
+                  setRuntime({
+                    ...runtime,
+                    mode: event.target.value as VllmRuntimeConfig["mode"],
+                  })
+                }
+              >
+                <option value="managed">Managed</option>
+                <option value="external">External endpoint</option>
+              </select>
+            </label>
+          )}
+
+          {kind === "vllm" && runtime.mode === "managed" && (
+            <label className="setting-row">
+              <span>Model folder (.safetensors)</span>
+              <span className="inline-control">
+                <input
+                  className="mono"
+                  value={runtime.model_path ?? ""}
+                  onChange={(event) =>
+                    setRuntime({ ...runtime, model_path: event.target.value || null })
+                  }
+                />
+                <button type="button" onClick={() => void browseModel()}>
+                  Browse…
+                </button>
+              </span>
+            </label>
+          )}
+
+          <label className="setting-row">
+            <span>{kind === "vllm" ? "Served model name" : "Model"}</span>
+            <span className="inline-control">
+              <input
+                className="mono"
+                list="provider-model-options"
+                value={model}
+                onChange={(event) => {
+                  setModel(event.target.value);
+                  if (kind === "vllm") {
+                    setRuntime({ ...runtime, served_model_name: event.target.value });
+                  }
+                }}
+              />
+              {editing !== "new" && (
+                <button onClick={() => void discover(editing)}>Discover</button>
+              )}
+            </span>
+            <datalist id="provider-model-options">
+              {models.map((item) => (
+                <option value={item} key={item} />
+              ))}
+            </datalist>
+          </label>
+
+          {kind === "ollama" && editing !== "new" && (
+            <label className="setting-row">
+              <span>Pull a model</span>
+              <span className="inline-control">
+                <input
+                  className="mono"
+                  value={pullModel}
+                  onChange={(event) => setPullModel(event.target.value)}
+                  placeholder="qwen3:8b"
+                />
+                <button
+                  disabled={!pullModel.trim() || pullOperation?.status === "running"}
+                  onClick={() => void startPull(editing)}
+                >
+                  Pull
+                </button>
+                {pullOperation &&
+                  ["queued", "running"].includes(pullOperation.status) && (
+                    <button onClick={() => void cancelPull()}>Cancel</button>
+                  )}
+              </span>
+            </label>
+          )}
+
+          {kind === "vllm" && runtime.mode === "managed" && (
+            <>
+              <label className="setting-row">
+                <span>Chat template path (optional)</span>
+                <input
+                  className="mono"
+                  value={runtime.chat_template_path ?? ""}
+                  onChange={(event) =>
+                    setRuntime({
+                      ...runtime,
+                      chat_template_path: event.target.value || null,
+                    })
+                  }
+                />
+              </label>
+              <label className="setting-row">
+                <span>Tool-call parser</span>
+                <input
+                  className="mono"
+                  value={runtime.tool_call_parser ?? ""}
+                  onChange={(event) =>
+                    setRuntime({
+                      ...runtime,
+                      tool_call_parser: event.target.value || null,
+                    })
+                  }
+                />
+              </label>
+              <label className="setting-row">
+                <span>Tensor parallel size</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={64}
+                  value={runtime.tensor_parallel_size}
+                  onChange={(event) =>
+                    setRuntime({
+                      ...runtime,
+                      tensor_parallel_size: Number(event.target.value) || 1,
+                    })
+                  }
+                />
+              </label>
+              <label className="setting-row">
+                <span>GPU memory utilization</span>
+                <input
+                  type="number"
+                  min={0.1}
+                  max={1}
+                  step={0.05}
+                  value={runtime.gpu_memory_utilization}
+                  onChange={(event) =>
+                    setRuntime({
+                      ...runtime,
+                      gpu_memory_utilization: Number(event.target.value) || 0.9,
+                    })
+                  }
+                />
+              </label>
+              {window.openFridayDesktop?.platform === "win32" && (
+                <label className="setting-row">
+                  <span>WSL distribution (optional)</span>
+                  <input
+                    value={runtime.wsl_distribution ?? ""}
+                    onChange={(event) =>
+                      setRuntime({
+                        ...runtime,
+                        wsl_distribution: event.target.value || null,
+                      })
+                    }
+                  />
+                </label>
+              )}
+            </>
+          )}
+
+          {(kind === "openrouter" ||
+            (kind === "vllm" && runtime.mode === "external")) && (
+            <label className="setting-row">
+              <span>
+                {kind === "openrouter"
+                  ? "OpenRouter API key"
+                  : "API key (optional)"}
+              </span>
+              <input
+                type="password"
+                autoComplete="new-password"
+                value={apiKey}
+                onChange={(event) => setApiKey(event.target.value)}
+              />
+            </label>
+          )}
+
+          <label className="toggle-row">
+            <span>Profile enabled</span>
+            <input
+              type="checkbox"
+              checked={enabled}
+              onChange={(event) => setEnabled(event.target.checked)}
+            />
+          </label>
+
+          <div className="button-row">
+            <button
+              className="quiet-action"
+              onClick={() => {
+                setEditing(null);
+                setApiKey("");
+              }}
+            >
+              Cancel
+            </button>
+            <button
+              className="primary-action"
+              disabled={!valid}
+              onClick={() => void save()}
+            >
+              Save provider
+            </button>
+          </div>
+
+          {status[editing] && (
+            <p className="inline-status error">{status[editing]}</p>
+          )}
         </article>
       )}
       {!editing && <button className="add-card" onClick={beginAdd}>＋ Add provider profile</button>}

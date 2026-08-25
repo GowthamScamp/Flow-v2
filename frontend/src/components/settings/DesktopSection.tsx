@@ -1,0 +1,142 @@
+import { useState } from "react";
+import type { Bootstrap } from "../../api/types";
+import { ToggleRow, type DraftProps } from "./rows";
+
+export function DesktopSection({ bootstrap, draft, setDraft }: DraftProps & { bootstrap: Bootstrap }) {
+  const bridge = window.openFridayDesktop;
+  const [diagnostics, setDiagnostics] = useState<FridayDesktopDiagnostics | null>(null);
+  const [status, setStatus] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function collectDiagnostics() {
+    if (!bridge) return;
+    setBusy(true);
+    setStatus("Collecting diagnostics…");
+    try {
+      setDiagnostics(await bridge.getDiagnostics());
+      setStatus("Diagnostics collected.");
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function openLogs() {
+    if (!bridge) return;
+    setBusy(true);
+    try {
+      await bridge.openLogs();
+      setStatus("Opened the backend log location.");
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function restartBackend() {
+    if (!bridge) return;
+    setBusy(true);
+    setStatus("Restarting the local backend…");
+    try {
+      await bridge.restartBackend();
+      setStatus("Local backend restarted.");
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const security = bootstrap.security;
+  const patch = (next: Partial<typeof draft.desktop>) =>
+    setDraft({ ...draft, desktop: { ...draft.desktop, ...next } });
+
+  return (
+    <div className="settings-stack">
+      <div className="safety-callout">
+        <strong>Credential storage</strong>
+        <p>
+          {security.credential_store.replaceAll("_", " ")} ·{" "}
+          {security.credential_store_durable ? "durable" : "process only"}
+          {security.authenticated_transport
+            ? " · authenticated local transport"
+            : " · development transport"}
+        </p>
+      </div>
+
+      <ToggleRow
+        label="Launch on startup"
+        checked={draft.desktop.launch_on_startup}
+        onChange={(launch_on_startup) => patch({ launch_on_startup })}
+      />
+      <ToggleRow
+        label="Restore window and panels"
+        checked={draft.desktop.restore_window}
+        onChange={(restore_window) => patch({ restore_window })}
+      />
+      <ToggleRow
+        label="Open logs when startup fails"
+        checked={draft.desktop.open_logs_on_error}
+        onChange={(open_logs_on_error) => patch({ open_logs_on_error })}
+      />
+
+      <div className="diagnostic-actions">
+        <button disabled={!bridge || busy} onClick={() => void restartBackend()}>
+          Restart backend
+        </button>
+        <button disabled={!bridge || busy} onClick={() => void openLogs()}>
+          Open logs
+        </button>
+        <button disabled={!bridge || busy} onClick={() => void collectDiagnostics()}>
+          Collect diagnostics
+        </button>
+      </div>
+
+      {status && (
+        <p className="inline-status" role="status">
+          {status}
+        </p>
+      )}
+
+      {diagnostics && <DiagnosticsReport report={diagnostics} />}
+
+      {!bridge && (
+        <p className="inline-status">
+          Desktop controls are unavailable in browser development mode.
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The collected diagnostics, as labelled rows.
+ *
+ * This was a raw `JSON.stringify(..., null, 2)` dump, which asked the reader to
+ * parse a nested object to find the log path or the backend port -- the two
+ * things anyone opens this panel for.
+ */
+function DiagnosticsReport({ report }: { report: FridayDesktopDiagnostics }) {
+  const rows: [string, string][] = [
+    ["open Friday", report.desktopVersion],
+    ["Electron", report.electronVersion],
+    ["Platform", report.platform],
+    ["Build", report.packaged ? "packaged" : "development checkout"],
+    ["Backend", report.backendOrigin ?? "not running"],
+    ["Backend PID", report.backendPid === null ? "none" : String(report.backendPid)],
+    ["Log file", report.logFile],
+  ];
+
+  return (
+    <dl className="diagnostics-report">
+      {rows.map(([label, value]) => (
+        <div key={label}>
+          <dt>{label}</dt>
+          <dd className="mono">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}

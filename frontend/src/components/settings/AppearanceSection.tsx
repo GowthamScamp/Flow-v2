@@ -1,0 +1,132 @@
+import {
+  configuredShortcut,
+  SHORTCUT_DEFINITIONS,
+  type ShortcutAction,
+} from "../../lib/shortcuts";
+import { THEME_ACCENTS, THEME_FAMILIES, useTheme } from "../../store/theme";
+import type { AppSettings } from "../../api/types";
+import { NumberRow, SelectRow, TextRow, ToggleRow, type DraftProps } from "./rows";
+
+export function ThemePalettePicker({ draft, setDraft }: DraftProps) {
+  const setFamily = useTheme((state) => state.setFamily);
+  const setAccent = useTheme((state) => state.setAccent);
+  const family = draft.appearance.theme_family;
+  const accent = draft.appearance.accent;
+
+  return (
+    <>
+      <div className="settings-subsection">
+        <div className="settings-subsection-heading">
+          <div><strong>Theme family</strong><p>Applies to both light and dark; the accent stays independent.</p></div>
+        </div>
+        <div className="theme-family-grid">
+          {THEME_FAMILIES.map((item) => (
+            <button
+              type="button"
+              key={item.id}
+              className={`theme-family-card ${family === item.id ? "active" : ""}`}
+              aria-pressed={family === item.id}
+              onClick={() => {
+                setFamily(item.id);
+                setDraft({ ...draft, appearance: { ...draft.appearance, theme_family: item.id } });
+              }}
+            >
+              <span className="theme-family-swatches" data-theme-family={item.id} aria-hidden>
+                <i style={{ background: "var(--surface-raised)" }} />
+                <i style={{ background: "var(--surface-subtle)" }} />
+                <i style={{ background: "var(--accent)" }} />
+                <i style={{ background: "var(--text-soft)" }} />
+              </span>
+              <strong>{item.label}</strong>
+              <small>{item.blurb}</small>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="settings-subsection">
+        <div className="settings-subsection-heading">
+          <div><strong>Accent</strong><p>The interactive hue: buttons, links, focus rings, and selection.</p></div>
+        </div>
+        <div className="accent-grid">
+          {THEME_ACCENTS.map((item) => (
+            <button
+              type="button"
+              key={item.id}
+              className={`accent-card ${accent === item.id ? "active" : ""}`}
+              aria-pressed={accent === item.id}
+              onClick={() => {
+                setAccent(item.id);
+                setDraft({ ...draft, appearance: { ...draft.appearance, accent: item.id } });
+              }}
+            >
+              <span
+                className="accent-swatch"
+                data-theme-family={family}
+                data-accent={item.id === "default" ? undefined : item.id}
+                aria-hidden
+              />
+              {item.label}
+            </button>
+          ))}
+        </div>
+      </div>
+    </>
+  );
+}
+
+export function AppearanceSection({ draft, setDraft }: DraftProps) {
+  function setShortcut(action: ShortcutAction, value: string) {
+    setDraft({
+      ...draft,
+      keyboard_shortcuts: {
+        ...draft.keyboard_shortcuts,
+        [action]: value,
+      },
+    });
+  }
+
+  const patch = (next: Partial<typeof draft.appearance>) =>
+    setDraft({ ...draft, appearance: { ...draft.appearance, ...next } });
+
+  return <div className="settings-stack">
+    <SelectRow
+      label="Theme"
+      value={draft.appearance.theme}
+      options={["system", "light", "dark"]}
+      onChange={(theme) =>
+        patch({ theme: theme as AppSettings["appearance"]["theme"] })
+      }
+    />
+    <ThemePalettePicker draft={draft} setDraft={setDraft} />
+    <NumberRow
+      label="Interface scale"
+      value={draft.appearance.font_scale}
+      min={0.75}
+      max={2}
+      step={0.05}
+      onChange={(font_scale) => patch({ font_scale })}
+    />
+    <ToggleRow
+      label="Reduce motion"
+      checked={draft.appearance.reduced_motion}
+      onChange={(reduced_motion) => patch({ reduced_motion })}
+    />
+    <div className="settings-subsection">
+      <div className="settings-subsection-heading">
+        <div><strong>Keyboard shortcuts</strong><p>Use Mod for Ctrl on Windows/Linux and Command on macOS.</p></div>
+        <button type="button" onClick={() => setDraft({ ...draft, keyboard_shortcuts: {} })}>Reset defaults</button>
+      </div>
+      {SHORTCUT_DEFINITIONS.map((item) => (
+        <TextRow
+          key={item.action}
+          label={item.label}
+          value={configuredShortcut(draft.keyboard_shortcuts, item.action)}
+          onChange={(value) => setShortcut(item.action, value)}
+          mono
+        />
+      ))}
+      <p className="field-help">Message send remains Enter; use Shift+Enter for a new line.</p>
+    </div>
+  </div>;
+}
