@@ -55,7 +55,7 @@ def atomic_write_text(
         raise WriteConflictError("file changed after the edit was prepared")
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temp_name = tempfile.mkstemp(prefix=f".{path.name}.code-chat-", dir=path.parent)
+    fd, temp_name = tempfile.mkstemp(prefix=f".{path.name}.open-friday-", dir=path.parent)
     temp_path = Path(temp_name)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
@@ -94,6 +94,10 @@ def atomic_delete_text(path: Path, *, expected_sha256: str) -> None:
     if not current.exists or current.sha256 != expected_sha256:
         raise WriteConflictError("file changed after the delete was prepared")
 
+    # STORAGE ANCHOR (small one). Unlike the temp prefix above, a recovery file
+    # outlives the process: it is what a user is told to look for after a failed
+    # delete. Renaming the prefix would leave any file written by an earlier
+    # build unfindable by the name the docs give, so it keeps the legacy name.
     recovery = path.with_name(f".{path.name}.code-chat-recovery-{uuid.uuid4().hex}")
     os.replace(path, recovery)
     try:

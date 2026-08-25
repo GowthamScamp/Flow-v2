@@ -20,8 +20,8 @@ __pycache__/
 .pytest_cache/
 .pytest-*/
 .test-runtime/
-.code-chat-test-tmp/
-backend/.code-chat-test-tmp/
+.open-friday-test-tmp/
+backend/.open-friday-test-tmp/
 
 # Node / frontend
 node_modules/
