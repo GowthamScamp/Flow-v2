@@ -22,4 +22,63 @@ describe("ToolCallCard", () => {
     expect(screen.getByText(/PASS src\/example\.test\.ts/)).toBeInTheDocument();
     expect(screen.getByRole("button")).toHaveAttribute("aria-expanded", "true");
   });
+
+  it("identifies a call by its argument value, not its argument names", () => {
+    // The header used to read "(command)" -- the one part of a call already
+    // implied by the tool name. Scanning a trace means asking *which* file or
+    // *which* command, so the value is what belongs here.
+    render(
+      <ToolCallCard
+        card={{
+          kind: "tool",
+          id: "timeline-2",
+          toolCallId: "call-2",
+          name: "read_file",
+          args: { path: "src/app/main.py", start: 1 },
+          status: "ok",
+          result: "ok",
+        }}
+      />
+    );
+
+    expect(screen.getByText("src/app/main.py")).toBeInTheDocument();
+    expect(screen.queryByText("(path, start)")).toBeNull();
+  });
+
+  it("truncates a long argument rather than wrapping the header", () => {
+    const long = `src/${"nested/".repeat(30)}file.ts`;
+    render(
+      <ToolCallCard
+        card={{
+          kind: "tool",
+          id: "timeline-3",
+          toolCallId: "call-3",
+          name: "read_file",
+          args: { path: long },
+          status: "ok",
+        }}
+      />
+    );
+
+    const summary = screen.getByText(/^src\/nested/);
+    expect(summary.textContent!.length).toBeLessThanOrEqual(72);
+    expect(summary.textContent!.endsWith("…")).toBe(true);
+  });
+
+  it("falls back to a count when no argument is a string", () => {
+    render(
+      <ToolCallCard
+        card={{
+          kind: "tool",
+          id: "timeline-4",
+          toolCallId: "call-4",
+          name: "plan",
+          args: { steps: 3, done: true },
+          status: "ok",
+        }}
+      />
+    );
+
+    expect(screen.getByText("2 arguments")).toBeInTheDocument();
+  });
 });

@@ -1,5 +1,4 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import * as Tooltip from "@radix-ui/react-tooltip";
 import { useState, type PropsWithChildren } from "react";
 import { ErrorBoundary } from "./ErrorBoundary";
 
@@ -31,11 +30,7 @@ export function AppProviders({ children }: PropsWithChildren) {
 
   return (
     <ErrorBoundary>
-      <QueryClientProvider client={queryClient}>
-        <Tooltip.Provider delayDuration={450} skipDelayDuration={200}>
-          {children}
-        </Tooltip.Provider>
-      </QueryClientProvider>
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
     </ErrorBoundary>
   );
 }

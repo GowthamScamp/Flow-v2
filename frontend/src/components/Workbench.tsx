@@ -14,7 +14,6 @@ import { useConfirm } from "./ConfirmDialog";
 import { Conversation } from "./Conversation";
 import { RuntimePanel } from "./RuntimePanel";
 import { SessionSidebar } from "./SessionSidebar";
-import { Toasts } from "./Toasts";
 import { TopBar } from "./TopBar";
 
 type WorkbenchMode = "coding" | "research" | "chat";
@@ -415,7 +414,7 @@ export function Workbench({
         </div>
       )}
 
-      <CapabilityChips />
+      <CapabilityChips onOpenSettings={onOpenSettings} />
 
       {chatOnly ? (
         <div className="workbench-stack">{workArea}</div>
@@ -506,7 +505,6 @@ export function Workbench({
         onToggleArtifact={toggleArtifact}
         onToggleRuntime={toggleRuntime}
       />
-      <Toasts />
     </div>
   );
 }

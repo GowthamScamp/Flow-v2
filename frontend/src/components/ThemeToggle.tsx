@@ -1,6 +1,7 @@
 import { Moon, Sun, SunMoon } from "lucide-react";
 import { useApp } from "../store/app";
 import { useTheme, type Theme } from "../store/theme";
+import { Tip } from "./Tip";
 
 const OPTIONS: { id: Theme; label: string; icon: typeof Sun }[] = [
   { id: "light", label: "Light", icon: Sun },
@@ -26,14 +27,15 @@ export function ThemeToggle({ compact = false }: { compact?: boolean }) {
     const next: Theme = theme === "dark" ? "light" : "dark";
     const Icon = theme === "dark" ? Sun : Moon;
     return (
-      <button
-        className="icon-button"
-        onClick={() => setTheme(next)}
-        title={`Switch to ${next} theme`}
-        aria-label={`Switch to ${next} theme`}
-      >
-        <Icon aria-hidden size={15} />
-      </button>
+      <Tip label={`Switch to ${next} theme`}>
+        <button
+          className="icon-button"
+          onClick={() => setTheme(next)}
+          aria-label={`Switch to ${next} theme`}
+        >
+          <Icon aria-hidden size={15} />
+        </button>
+      </Tip>
     );
   }
 

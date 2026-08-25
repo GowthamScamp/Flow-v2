@@ -474,7 +474,7 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
                 </button>
               </div>
               <div className="search-results">
-                <header><span>{matches.length} results</span>{matches.length > 0 && <button onClick={() => setMatches([])}><X aria-hidden size={11} /></button>}</header>
+                <header><span>{matches.length} results</span>{matches.length > 0 && <button aria-label="Clear search results" title="Clear results" onClick={() => setMatches([])}><X aria-hidden size={11} /></button>}</header>
                 {matches.map((match) => (
                   <button key={`${match.path}:${match.line}`} onClick={() => void open(match.path)}>
                     <strong>{match.path}:{match.line}</strong>

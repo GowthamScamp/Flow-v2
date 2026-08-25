@@ -15,6 +15,7 @@ import { SessionEntry } from "./SessionEntry";
 import { ThemeToggle } from "./ThemeToggle";
 import { useApp } from "../store/app";
 import { researchCapability } from "../lib/researchCapability";
+import { Tip } from "./Tip";
 
 export function WorkflowLanding({
   bootstrap,
@@ -59,13 +60,15 @@ export function WorkflowLanding({
               : "Model not connected"}
           </span>
           <ThemeToggle compact />
-          <button
-            className="icon-button"
-            onClick={() => onOpenSettings("providers")}
-            aria-label="Open Settings"
-          >
-            <Settings aria-hidden size={17} />
-          </button>
+          <Tip label="Settings">
+            <button
+              className="icon-button"
+              onClick={() => onOpenSettings("providers")}
+              aria-label="Open Settings"
+            >
+              <Settings aria-hidden size={17} />
+            </button>
+          </Tip>
         </div>
       </header>
 

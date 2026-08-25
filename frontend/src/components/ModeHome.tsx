@@ -16,6 +16,7 @@ import { backend } from "../api/client";
 import type { Bootstrap } from "../api/types";
 import { useApp } from "../store/app";
 import { researchCapability } from "../lib/researchCapability";
+import { Tip } from "./Tip";
 import { useComposer } from "../store/composer";
 import { FridayLogo } from "./brand/FridayLogo";
 import { SessionEntry } from "./SessionEntry";
@@ -150,13 +151,15 @@ export function ModeHome({
           <FridayLogo size={20} />
           open Friday
         </span>
-        <button
-          className="icon-button"
-          onClick={() => onOpenSettings("providers")}
-          aria-label="Open Settings"
-        >
-          <Settings aria-hidden size={17} />
-        </button>
+        <Tip label="Settings">
+          <button
+            className="icon-button"
+            onClick={() => onOpenSettings("providers")}
+            aria-label="Open Settings"
+          >
+            <Settings aria-hidden size={17} />
+          </button>
+        </Tip>
       </header>
 
       <section className="mode-hero">

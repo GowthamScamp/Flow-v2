@@ -213,7 +213,7 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
             {kind === "vllm" && (
               <>
                 <label className="field-group"><span>Runtime mode</span><select className="field-control" value={runtime.mode} onChange={(event) => setRuntime({ ...runtime, mode: event.target.value as VllmRuntimeConfig["mode"] })}><option value="managed">Managed local model</option><option value="external">External vLLM endpoint</option></select></label>
-                {runtime.mode === "managed" && <div className="field-group"><span>Model folder (.safetensors)</span><div className="path-picker"><input value={runtime.model_path ?? ""} onChange={(event) => setRuntime({ ...runtime, model_path: event.target.value || null })} placeholder="Select a model directory" /><button type="button" onClick={() => void browseModel()}>Browse…</button></div></div>}
+                {runtime.mode === "managed" && <div className="field-group"><label htmlFor="onboarding-model-folder">Model folder (.safetensors)</label><div className="path-picker"><input id="onboarding-model-folder" value={runtime.model_path ?? ""} onChange={(event) => setRuntime({ ...runtime, model_path: event.target.value || null })} placeholder="Select a model directory" /><button type="button" onClick={() => void browseModel()}>Browse…</button></div></div>}
                 {runtime.mode === "managed" && <Field label="Tool-call parser (optional)" value={runtime.tool_call_parser ?? ""} onChange={(value) => setRuntime({ ...runtime, tool_call_parser: value || null })} mono />}
               </>
             )}

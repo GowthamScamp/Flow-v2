@@ -129,7 +129,7 @@
   border-radius: 99px;
   padding: 0 3px;
   background: var(--accent);
-  color: white;
+  color: var(--accent-ink);
   font-size: var(--text-xs);
   line-height: 1.35;
 }
@@ -190,7 +190,7 @@
 }
 
 .tree-chevron {
-  transition: transform 0.12s ease;
+  transition: transform var(--motion-fast) var(--ease-standard);
 }
 
 .tree-children {
@@ -517,7 +517,7 @@
 .editor-toolbar > button.save-file {
   border-color: var(--friday-accent-600);
   background: var(--friday-accent-600);
-  color: white;
+  color: var(--accent-ink);
 }
 
 .editor-toolbar > button:disabled {
@@ -625,7 +625,7 @@
   padding: var(--friday-space-2) var(--friday-space-3);
   background: var(--surface-raised);
   color: var(--text-soft);
-  box-shadow: var(--friday-shadow-menu);
+  box-shadow: var(--shadow-menu);
   font-size: var(--text-xs);
 }
 
@@ -806,7 +806,7 @@
 .diff-mode button.active {
   background: var(--surface-raised);
   color: var(--text);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 10%);
+  box-shadow: var(--shadow-1);
 }
 
 .diff-unified,
@@ -986,7 +986,7 @@
 .report-mode button.active {
   background: var(--surface-raised);
   color: var(--text);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 9%);
+  box-shadow: var(--shadow-1);
 }
 
 .report-preview-layout {

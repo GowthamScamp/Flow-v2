@@ -12,6 +12,11 @@ import { describe, expect, it } from "vitest";
  * behavioural test finds the button by its accessible name whether it is
  * painted or not.
  *
+ * `.message-actions` was a fourth instance, found later: copy and retry sat at
+ * `opacity: 0` in chat.css while this test watched only the other two
+ * surfaces. Guarding one surface at a time is how the fourth happened, so any
+ * new row-action strip belongs in the list below.
+ *
  * Read from disk rather than imported: Vitest stubs CSS modules with an empty
  * string, and the `?raw` query does not opt out of that.
  */
@@ -36,6 +41,7 @@ function blocksFor(source: string, selector: string): string[] {
 const SURFACES: { sheet: string; selector: string; label: string }[] = [
   { sheet: "shell.css", selector: ".session-actions", label: "conversation sidebar" },
   { sheet: "artifacts.css", selector: ".tree-actions", label: "file explorer" },
+  { sheet: "chat.css", selector: ".message-actions", label: "transcript message" },
 ];
 
 describe("row action affordances", () => {

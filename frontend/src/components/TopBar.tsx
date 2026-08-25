@@ -1,4 +1,5 @@
 import * as Popover from "@radix-ui/react-popover";
+import { Tip } from "./Tip";
 import {
   ArrowLeft,
   Check,
@@ -54,18 +55,17 @@ export function TopBar(props: Props) {
 
   return (
     <header className="topbar">
-      <button
-        className="icon-button"
-        onClick={props.onBack}
-        aria-label="Back to mode home"
-        title="Back to Workspaces"
-      >
-        <ArrowLeft aria-hidden size={17} />
-      </button>
-      {props.showSidebarToggle && (
-        <button className="icon-button" onClick={props.onToggleSidebar} aria-label="Toggle sidebar">
-          <Menu aria-hidden size={17} />
+      <Tip label="Back to workspaces">
+        <button className="icon-button" onClick={props.onBack} aria-label="Back to mode home">
+          <ArrowLeft aria-hidden size={17} />
         </button>
+      </Tip>
+      {props.showSidebarToggle && (
+        <Tip label="Toggle sidebar">
+          <button className="icon-button" onClick={props.onToggleSidebar} aria-label="Toggle sidebar">
+            <Menu aria-hidden size={17} />
+          </button>
+        </Tip>
       )}
 
       <Popover.Root>
@@ -132,14 +132,16 @@ export function TopBar(props: Props) {
           </span>
         )}
         <span className={`posture posture-${props.permission}`}>{props.permission}</span>
-        <button
-          className={`icon-button ${props.artifactOpen ? "active" : ""}`}
-          onClick={props.onToggleArtifact}
-          aria-label="Toggle artifact panel"
-          aria-pressed={props.artifactOpen}
-        >
-          <PanelRight aria-hidden size={16} />
-        </button>
+        <Tip label={props.artifactOpen ? "Hide artifact panel" : "Show artifact panel"}>
+          <button
+            className={`icon-button ${props.artifactOpen ? "active" : ""}`}
+            onClick={props.onToggleArtifact}
+            aria-label="Toggle artifact panel"
+            aria-pressed={props.artifactOpen}
+          >
+            <PanelRight aria-hidden size={16} />
+          </button>
+        </Tip>
       </div>
     </header>
   );

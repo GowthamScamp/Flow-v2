@@ -112,8 +112,13 @@
   background: color-mix(in srgb, var(--surface) 92%, transparent);
   color: var(--text);
   text-align: left;
-  box-shadow: 0 12px 40px rgb(0 0 0 / 7%);
-  transition: border-color 150ms ease, transform 150ms ease, background 150ms ease;
+  box-shadow: var(--shadow-3);
+  /* `background-color`, not `background`: the shorthand sweeps in
+     background-image, and these cards sit on a gradient ground. */
+  transition:
+    border-color var(--motion-base) var(--ease-standard),
+    transform var(--motion-base) var(--ease-standard),
+    background-color var(--motion-base) var(--ease-standard);
 }
 
 .workflow-card:hover,
@@ -662,7 +667,7 @@
   padding: 0 12px;
   background: var(--surface-raised);
   color: var(--text-soft);
-  box-shadow: var(--friday-shadow-menu);
+  box-shadow: var(--shadow-menu);
 }
 
 .task-center-trigger b {
@@ -670,7 +675,7 @@
   border-radius: 99px;
   padding: 1px 5px;
   background: var(--accent);
-  color: white;
+  color: var(--accent-ink);
   font-size: var(--text-xs);
 }
 
@@ -682,7 +687,7 @@
   border: 1px solid var(--line-strong);
   border-radius: var(--friday-radius-md);
   background: var(--surface-raised);
-  box-shadow: var(--friday-shadow-dialog);
+  box-shadow: var(--shadow-dialog);
 }
 
 .task-center > header {

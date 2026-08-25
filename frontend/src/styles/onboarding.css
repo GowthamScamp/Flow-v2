@@ -20,7 +20,7 @@
   border-radius: var(--friday-radius-lg);
   padding: 28px 34px 32px;
   background: color-mix(in srgb, var(--surface-raised) 94%, transparent);
-  box-shadow: 0 20px 60px rgb(0 0 0 / 12%);
+  box-shadow: var(--shadow-dialog);
 }
 
 .brand-lockup {
@@ -40,7 +40,7 @@
   place-items: center;
   border-radius: var(--friday-radius-sm);
   background: linear-gradient(145deg, var(--friday-accent-500), color-mix(in srgb, var(--friday-accent-600) 78%, #15172a));
-  color: white;
+  color: var(--accent-ink);
   box-shadow: inset 0 1px rgb(255 255 255 / 16%);
 }
 

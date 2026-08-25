@@ -601,7 +601,7 @@
   border-radius: var(--friday-radius-sm);
   padding: var(--friday-space-1);
   background: var(--surface-raised);
-  box-shadow: var(--friday-shadow-menu);
+  box-shadow: var(--shadow-menu);
 }
 
 .workspace-menu > p {
@@ -907,7 +907,7 @@
 .theme-toggle button.active {
   background: var(--surface-raised);
   color: var(--text);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 12%);
+  box-shadow: var(--shadow-1);
 }
 
 /* ---------- Approval dialog ---------- */
@@ -938,7 +938,7 @@
   border: 1px solid var(--line-strong);
   border-radius: var(--friday-radius-lg);
   background: var(--surface-raised);
-  box-shadow: var(--friday-shadow-dialog);
+  box-shadow: var(--shadow-dialog);
 }
 
 .approval-dialog > header {
@@ -1093,7 +1093,7 @@
   border: 1px solid var(--line-strong);
   border-radius: var(--friday-radius-lg);
   background: var(--surface-raised);
-  box-shadow: var(--friday-shadow-dialog);
+  box-shadow: var(--shadow-dialog);
 }
 
 .confirm-dialog > header {
@@ -1609,7 +1609,7 @@
   border: 1px solid var(--line-strong);
   border-radius: var(--friday-radius-lg);
   background: var(--surface-raised);
-  box-shadow: var(--friday-shadow-dialog);
+  box-shadow: var(--shadow-dialog);
 }
 
 .palette-search {
@@ -1721,7 +1721,7 @@
   z-index: 30;
   inset: auto 0 0;
   height: min(22rem, 58%);
-  box-shadow: 0 -20px 40px rgb(0 0 0 / 20%);
+  box-shadow: 0 -20px 40px rgb(var(--shadow-ink) / var(--shadow-cast));
 }
 
 @media (max-width: 1100px) {
@@ -1729,7 +1729,7 @@
     position: fixed;
     inset: 0 auto 0 0;
     z-index: 25;
-    box-shadow: 20px 0 40px rgb(0 0 0 / 22%);
+    box-shadow: 20px 0 40px rgb(var(--shadow-ink) / var(--shadow-cast));
   }
 
   .artifact-panel {
@@ -1737,7 +1737,7 @@
     inset: 0 0 0 auto;
     z-index: 20;
     width: min(30rem, 85vw);
-    box-shadow: -20px 0 40px rgb(0 0 0 / 20%);
+    box-shadow: -20px 0 40px rgb(var(--shadow-ink) / var(--shadow-cast));
   }
 
   .provider-label {
@@ -1822,7 +1822,7 @@
   background: var(--surface-raised);
   color: var(--text);
   font-weight: 600;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
+  box-shadow: var(--shadow-1);
 }
 
 /* --- Capability chips -------------------------------------------------- */
@@ -1844,6 +1844,17 @@
   border-radius: 999px;
   color: var(--text-soft);
   font-size: var(--text-xs);
+}
+
+/* Only the chips that lead somewhere look clickable. */
+.capability-chip.capability-actionable {
+  cursor: pointer;
+}
+
+.capability-chip.capability-actionable:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-subtle);
+  color: var(--text);
 }
 
 .capability-chip.capability-ok {
@@ -1878,11 +1889,17 @@
 .toast-stack {
   position: fixed;
   right: var(--friday-space-4);
-  bottom: var(--friday-space-4);
+  /* Clear of .task-center-trigger, which is fixed at the same corner with a
+     lower z-index -- the first toast used to cover the Tasks button outright. */
+  bottom: calc(var(--friday-space-4) + 3rem);
   z-index: 60;
   display: grid;
   gap: var(--friday-space-2);
   width: min(23rem, calc(100vw - 2 * var(--friday-space-4)));
+  /* Errors never auto-expire, so a run with several of them would otherwise
+     build a stack taller than the window with no way to reach the top one. */
+  max-height: calc(100vh - 6rem);
+  overflow-y: auto;
 }
 
 .toast {
@@ -1893,7 +1910,7 @@
   border: 1px solid var(--line);
   border-radius: var(--friday-radius-md);
   background: var(--surface-raised);
-  box-shadow: var(--friday-shadow-menu);
+  box-shadow: var(--shadow-menu);
   animation: toast-in var(--motion-base) var(--ease-standard);
 }
 

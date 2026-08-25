@@ -6,6 +6,7 @@ import { ModeHome } from "./components/ModeHome";
 import { Onboarding } from "./components/Onboarding";
 import { SettingsDrawer } from "./components/SettingsDrawer";
 import { TaskCenter } from "./components/TaskCenter";
+import { Toasts } from "./components/Toasts";
 import { SETTINGS_SECTION_IDS, type Section } from "./components/SettingsView";
 import { Workbench } from "./components/Workbench";
 import { WorkflowLanding } from "./components/WorkflowLanding";
@@ -193,6 +194,10 @@ export default function App() {
       />
       <TaskCenter sessions={bootstrap.sessions} />
       <ApprovalDialog />
+      {/* Above the route switch, not inside the workbench: a notification
+          raised from the hub, Onboarding, or Settings had no surface before
+          and was dropped silently. */}
+      <Toasts />
     </ConfirmProvider>
   );
 }
@@ -210,7 +215,14 @@ function AppStatus({
   busy?: boolean;
 }) {
   return (
-    <main className="app-status" role="status" aria-busy={busy}>
+    // `alert` when this is the terminal failure screen: "The local agent is
+    // unavailable" is not a status update a reader should hear only if they
+    // happen to navigate to it.
+    <main
+      className={`app-status ${busy ? "" : "app-status-fatal"}`.trim()}
+      role={busy ? "status" : "alert"}
+      aria-busy={busy}
+    >
       <div className="status-mark">
         <FridayLogo size={24} />
       </div>

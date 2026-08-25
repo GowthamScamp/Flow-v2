@@ -5,11 +5,24 @@ import { useSession } from "../store/session";
  * Compact capability chips fed by the capabilities_updated stream: active
  * search adapter (including fallback state), code-graph status, workspace.
  */
-export function CapabilityChips() {
+export function CapabilityChips({
+  onOpenSettings,
+}: {
+  /** Lets a chip that reports a problem open the section that fixes it. */
+  onOpenSettings?: (section: string) => void;
+}) {
   const capabilities = useSession((s) => s.capabilities);
   if (!capabilities) return null;
 
-  const chips: { key: string; icon: React.ReactNode; label: string; tone: string; title: string }[] = [];
+  const chips: {
+    key: string;
+    icon: React.ReactNode;
+    label: string;
+    tone: string;
+    title: string;
+    /** Settings section to open. Present only when there is something to fix. */
+    fix?: string;
+  }[] = [];
 
   if (capabilities.mode === "research" || capabilities.webSearchAvailable) {
     const search = capabilities.search ?? "";
@@ -26,6 +39,7 @@ export function CapabilityChips() {
       title: capabilities.webSearchAvailable
         ? `Web search via ${label}`
         : "Web search unavailable — answers use model knowledge",
+      fix: capabilities.webSearchAvailable ? undefined : "research",
     });
   }
 
@@ -51,6 +65,7 @@ export function CapabilityChips() {
           : capabilities.codeGraph === "building"
             ? "Code knowledge graph is building in the background"
             : "Code knowledge graph unavailable (install graphify or enable it in Settings)",
+      fix: capabilities.codeGraph === "unavailable" ? "code-graph" : undefined,
     });
   }
 
@@ -63,18 +78,38 @@ export function CapabilityChips() {
       title: capabilities.workspaceAvailable
         ? "A workspace is attached"
         : "No workspace attached — coding tools are unavailable",
+      fix: capabilities.workspaceAvailable ? undefined : "workspaces",
     });
   }
 
   if (chips.length === 0) return null;
   return (
-    <div className="capability-chips" aria-label="Session capabilities">
-      {chips.map((chip) => (
-        <span key={chip.key} className={`capability-chip capability-${chip.tone}`} title={chip.title}>
-          {chip.icon}
-          {chip.label}
-        </span>
-      ))}
+    // `role="group"`: aria-label on a bare div is not exposed to assistive
+    // technology, so this strip had an accessible name that reached nobody.
+    <div className="capability-chips" role="group" aria-label="Session capabilities">
+      {chips.map((chip) => {
+        const className = `capability-chip capability-${chip.tone}`;
+        // A chip that reports something broken should lead somewhere. These
+        // were inert spans, so "no graph" named a problem and offered no way
+        // to act on it.
+        return chip.fix && onOpenSettings ? (
+          <button
+            key={chip.key}
+            type="button"
+            className={`${className} capability-actionable`}
+            title={`${chip.title}. Opens Settings.`}
+            onClick={() => onOpenSettings(chip.fix as string)}
+          >
+            {chip.icon}
+            {chip.label}
+          </button>
+        ) : (
+          <span key={chip.key} className={className} title={chip.title}>
+            {chip.icon}
+            {chip.label}
+          </span>
+        );
+      })}
     </div>
   );
 }

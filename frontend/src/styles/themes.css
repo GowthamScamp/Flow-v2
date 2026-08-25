@@ -182,7 +182,12 @@
 }
 
 /* --- accent overrides -------------------------------------------------
- * Declared last so an explicit accent choice wins over a family default. */
+ * Declared last so an explicit accent choice wins over a family default.
+ *
+ * `--accent-ink` is the foreground for text sitting *on* a filled accent
+ * surface. Most ramps are dark enough for white; the ones that are not say so.
+ * In dark mode `--accent` resolves to the lighter 400 step, so a ramp can need
+ * a dark ink there and not in light. */
 [data-accent="blue"] {
   --friday-accent-400: #60a5fa;
   --friday-accent-500: #3b82f6;
@@ -201,10 +206,30 @@
   --friday-accent-600: #0d9488;
 }
 
+/* In dark mode the accent resolves to the 400 step, and #2dd4bf / #fbbf24 /
+   #fb7185 are all far too light to carry white text. */
+.dark [data-accent="teal"],
+[data-accent="teal"].dark {
+  --accent-ink: #04231f;
+}
+
+.dark [data-accent="amber"],
+[data-accent="amber"].dark {
+  --accent-ink: #291a04;
+}
+
+.dark [data-accent="rose"],
+[data-accent="rose"].dark {
+  --accent-ink: #2b0710;
+}
+
 [data-accent="amber"] {
   --friday-accent-400: #fbbf24;
   --friday-accent-500: #f59e0b;
   --friday-accent-600: #d97706;
+  /* White on #d97706 is ~3.4:1, below AA for body text. Amber is the one ramp
+     in the set light enough to need a dark foreground on a filled control. */
+  --accent-ink: #291a04;
 }
 
 [data-accent="rose"] {

@@ -24,9 +24,31 @@
   --text-faint: #85868d;
   --accent: var(--friday-accent-600);
   --accent-soft: color-mix(in srgb, var(--friday-accent-600) 12%, transparent);
+  /* Foreground for text sitting *on* the accent. White fails AA against the
+     amber ramp (~3.4:1 on #d97706), so the accent blocks in themes.css
+     override this where they need to. */
+  --accent-ink: #ffffff;
   --success: #27815d;
   --danger: #b94c55;
   --warning: #a66b1f;
+
+  /* Elevation.
+     A tinted near-black rather than pure black, so a raised surface reads as
+     lit rather than smudged. There were nine hand-written `rgb(0 0 0 / N%)`
+     shadows across five stylesheets before this; at 7-12% they are invisible
+     on the dark ground, so every card that looked raised in light mode went
+     flat in dark. The dark values below are both stronger and darker for that
+     reason -- a shadow has less contrast to work with there, not more. */
+  --shadow-1: 0 1px 2px rgb(16 18 24 / 9%);
+  --shadow-2: 0 4px 14px rgb(16 18 24 / 10%);
+  --shadow-3: 0 14px 44px rgb(16 18 24 / 12%);
+  --shadow-menu: 0 18px 50px rgb(20 22 31 / 18%);
+  --shadow-dialog: 0 28px 90px rgb(10 12 18 / 30%);
+
+  /* Drawer edges cast sideways or upward, so they need a direction the scale
+     above cannot carry. These give them the same theme-awareness instead. */
+  --shadow-ink: 16 18 24;
+  --shadow-cast: 20%;
 }
 
 .dark {
@@ -41,9 +63,19 @@
   --text-faint: #7e8189;
   --accent: var(--friday-accent-400);
   --accent-soft: color-mix(in srgb, var(--friday-accent-400) 14%, transparent);
+  --accent-ink: #ffffff;
   --success: #55b98a;
   --danger: #f07b83;
   --warning: #e2a14d;
+
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 45%);
+  --shadow-2: 0 6px 18px rgb(0 0 0 / 50%);
+  --shadow-3: 0 18px 52px rgb(0 0 0 / 58%);
+  --shadow-menu: 0 18px 50px rgb(0 0 0 / 62%);
+  --shadow-dialog: 0 28px 90px rgb(0 0 0 / 70%);
+
+  --shadow-ink: 0 0 0;
+  --shadow-cast: 55%;
 }
 
 html,
@@ -53,7 +85,12 @@ body,
 }
 
 body {
-  @apply bg-ink-50 text-ink-900 dark:bg-ink-950 dark:text-ink-100;
+  /* Tokens, not Tailwind. `@apply bg-ink-50 ... dark:bg-ink-950` pinned the
+     page to a fixed grey, so the body did not follow the theme family: pick
+     Forest or Sand and any sliver of body showing through -- overscroll,
+     an unpainted gap -- stayed the default cool grey. */
+  background: var(--ground);
+  color: var(--text);
   margin: 0;
   overflow: hidden;
   font-family: var(--friday-font-ui);
@@ -85,11 +122,8 @@ button:not(:disabled) {
 /* A quiet, thin scrollbar that suits the dense panes. */
 * {
   scrollbar-width: thin;
-  scrollbar-color: theme("colors.ink.300") transparent;
-}
-
-.dark * {
-  scrollbar-color: theme("colors.ink.700") transparent;
+  /* Also tokens: theme("colors.ink.300") ignored the family entirely. */
+  scrollbar-color: var(--line-strong) transparent;
 }
 
 /* The blinking caret shown while the assistant is streaming. */

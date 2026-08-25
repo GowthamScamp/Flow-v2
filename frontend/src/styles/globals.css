@@ -51,6 +51,26 @@ a,
     opacity var(--motion-fast) var(--ease-standard);
 }
 
+/* Themed tooltips for icon-only chrome, replacing the native `title` on those
+   controls -- that one is drawn by the OS, waits about a second, and ignores
+   the theme. Radix positions and portals it; this only paints it. */
+.tip {
+  z-index: 70;
+  max-width: 18rem;
+  border: 1px solid var(--line);
+  border-radius: var(--friday-radius-sm);
+  padding: 5px var(--friday-space-2);
+  background: var(--surface-raised);
+  color: var(--text);
+  box-shadow: var(--shadow-2);
+  font-size: var(--text-sm);
+  line-height: var(--leading-snug);
+}
+
+.tip-arrow {
+  fill: var(--surface-raised);
+}
+
 .sr-only {
   position: absolute;
   width: 1px;
@@ -95,7 +115,7 @@ kbd {
 .primary-action {
   border: 1px solid var(--friday-accent-600);
   background: var(--friday-accent-600);
-  color: white;
+  color: var(--accent-ink);
 }
 
 .primary-action:hover:not(:disabled) {
@@ -207,6 +227,7 @@ kbd {
 
 .button-row {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--friday-space-2);
   margin-top: var(--friday-space-5);

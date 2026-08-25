@@ -63,7 +63,14 @@ export function MarkdownMessage({
         }
         // Model output is untrusted. Relative URLs, file: links, javascript:,
         // custom protocols, and data: URLs must not navigate the desktop shell.
-        return <span className="unsafe-markdown-link">{children}</span>;
+        return (
+          <span
+            className="unsafe-markdown-link"
+            title="This link was not made clickable: its address does not use http or https."
+          >
+            {children}
+          </span>
+        );
       },
     }),
     [onCitation]
