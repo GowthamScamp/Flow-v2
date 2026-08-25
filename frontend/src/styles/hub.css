@@ -486,6 +486,27 @@
   background: color-mix(in srgb, var(--accent) 6%, var(--surface));
 }
 
+/* Three states for how research search will actually behave. `.verified` was
+   already being set by ModeHome and had no rule, so a configured search
+   service looked exactly like no search service at all. */
+.research-capability.verified {
+  border-color: color-mix(in srgb, var(--success) 42%, var(--line));
+  background: color-mix(in srgb, var(--success) 7%, var(--surface));
+}
+
+.research-capability.verified > svg {
+  color: var(--success);
+}
+
+.research-capability.fallback {
+  border-color: color-mix(in srgb, var(--warning) 42%, var(--line));
+  background: color-mix(in srgb, var(--warning) 7%, var(--surface));
+}
+
+.research-capability.fallback > svg {
+  color: var(--warning);
+}
+
 .new-task-card:hover,
 .open-project-card:hover {
   border-color: var(--accent);

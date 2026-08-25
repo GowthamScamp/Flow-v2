@@ -53,11 +53,27 @@ const sections: { id: Section; label: string; description: string }[] = [
   { id: "audit", label: "Audit log", description: "Durable record of approvals and tools" },
 ];
 
+/**
+ * Every section a URL may name.
+ *
+ * Derived from the nav rather than hand-listed, plus "limits", which has a
+ * panel and is deep-linkable but shares the Agent nav entry. App.tsx used to
+ * keep a second hand-written copy of this and had already drifted out of step
+ * with it.
+ */
+export const SETTINGS_SECTION_IDS: ReadonlySet<Section> = new Set<Section>([
+  ...sections.map((item) => item.id),
+  "limits",
+]);
+
 export function SettingsView({
   bootstrap,
   initialSection = "providers",
+  onSectionChange,
 }: {
   bootstrap: Bootstrap;
+  /** Report nav moves so the URL keeps naming the section on screen. */
+  onSectionChange?: (section: Section) => void;
   initialSection?: Section;
 }) {
   const [section, setSection] = useState<Section>(initialSection);
@@ -127,7 +143,7 @@ export function SettingsView({
     <div className="settings-layout">
       <nav className="settings-nav" aria-label="Settings sections">
         <div className="settings-heading"><p className="eyebrow">Configuration</p><h1>Settings</h1></div>
-        {sections.map((item) => <button aria-current={section === item.id ? "page" : undefined} key={item.id} className={section === item.id ? "active" : ""} onClick={() => { setSection(item.id); setStatus(""); }}><strong>{item.label}</strong><span>{item.description}</span></button>)}
+        {sections.map((item) => <button aria-current={section === item.id ? "page" : undefined} key={item.id} className={section === item.id ? "active" : ""} onClick={() => { setSection(item.id); setStatus(""); onSectionChange?.(item.id); }}><strong>{item.label}</strong><span>{item.description}</span></button>)}
       </nav>
       <section className="settings-content">
         <header><p className="eyebrow">{sections.find((item) => item.id === section)?.description}</p><h2>{sections.find((item) => item.id === section)?.label}</h2></header>
@@ -568,7 +584,7 @@ function ResearchSettings({ bootstrap, refresh, draft, setDraft, onDeactivate }:
   const profiles = bootstrap.search_profiles ?? [];
   return <div className="settings-stack">
     <article className={`settings-card ${draft.research.selected_search_profile_id === null ? "selected" : ""}`}>
-      <div className="settings-card-main"><input type="radio" name="search-profile" checked={draft.research.selected_search_profile_id === null} onChange={() => selectProfile(null)} /><span className="provider-badge">AI</span><div><strong>Model knowledge only</strong><small>Research remains available without a search service. open Friday labels unverified answers and never fabricates citations.</small></div></div>
+      <div className="settings-card-main"><input type="radio" name="search-profile" checked={draft.research.selected_search_profile_id === null} onChange={() => selectProfile(null)} /><span className="provider-badge">AI</span><div><strong>No search service</strong><small>{draft.research.fallback_enabled ? "The built-in DuckDuckGo fallback below still runs, so research keeps searching the web. Turn the fallback off to answer from model knowledge alone." : "Research answers from model knowledge, labels what is unverified, and never fabricates citations."}</small></div></div>
     </article>
     {profiles.map((profile) => <article className={`settings-card ${draft.research.selected_search_profile_id === profile.id ? "selected" : ""}`} key={profile.id}>
       <div className="settings-card-main"><input type="radio" name="search-profile" disabled={!profile.enabled || (profile.kind === "tavily" && !profile.api_key_configured)} checked={draft.research.selected_search_profile_id === profile.id} onChange={() => selectProfile(profile)} /><span className="provider-badge">{SEARCH_KIND_BADGE[profile.kind] ?? "??"}</span><div><strong>{profile.name}</strong><code>{profile.kind} · {profile.max_results} results · {profile.timeout_seconds}s</code><small>{profile.base_url}</small></div></div>

@@ -6,28 +6,12 @@ import { ModeHome } from "./components/ModeHome";
 import { Onboarding } from "./components/Onboarding";
 import { SettingsDrawer } from "./components/SettingsDrawer";
 import { TaskCenter } from "./components/TaskCenter";
-import { type Section } from "./components/SettingsView";
+import { SETTINGS_SECTION_IDS, type Section } from "./components/SettingsView";
 import { Workbench } from "./components/Workbench";
 import { WorkflowLanding } from "./components/WorkflowLanding";
 import { FridayLogo } from "./components/brand/FridayLogo";
 import { useApp } from "./store/app";
 import { useTheme } from "./store/theme";
-
-const SETTINGS_SECTIONS = new Set<Section>([
-  "providers",
-  "workspaces",
-  "permissions",
-  "research",
-  "memory",
-  "agent",
-  "limits",
-  "privacy",
-  "appearance",
-  "shortcuts",
-  "desktop",
-  "diagnostics",
-  "audit",
-]);
 
 export default function App() {
   const location = useLocation();
@@ -63,7 +47,7 @@ export default function App() {
   const legacySection = useMemo(() => {
     if (!location.pathname.startsWith("/settings")) return null;
     const requested = location.pathname.split("/")[2] as Section | undefined;
-    return requested && SETTINGS_SECTIONS.has(requested) ? requested : "providers";
+    return requested && SETTINGS_SECTION_IDS.has(requested) ? requested : "providers";
   }, [location.pathname]);
 
   useEffect(() => {
@@ -103,7 +87,7 @@ export default function App() {
   const section =
     auditRoute
       ? "audit"
-      : requestedSection && SETTINGS_SECTIONS.has(requestedSection)
+      : requestedSection && SETTINGS_SECTION_IDS.has(requestedSection)
         ? requestedSection
         : "providers";
   const settingsOpen = auditRoute || requestedSection !== null;
@@ -112,6 +96,20 @@ export default function App() {
     const next = new URLSearchParams(location.search);
     next.set("settings", nextSection);
     navigate(`${location.pathname}?${next.toString()}`);
+  }
+
+  /**
+   * Keep the URL naming the section on screen.
+   *
+   * `replace`, not `push`: clicking through the settings nav should not build
+   * a back-button history of every panel you glanced at. The audit route is
+   * left alone -- it is a route, not a query parameter.
+   */
+  function syncSettingsSection(nextSection: Section) {
+    if (auditRoute) return;
+    const next = new URLSearchParams(location.search);
+    next.set("settings", nextSection);
+    navigate(`${location.pathname}?${next.toString()}`, { replace: true });
   }
 
   function closeSettings() {
@@ -191,6 +189,7 @@ export default function App() {
         open={settingsOpen}
         section={section}
         onClose={closeSettings}
+        onSectionChange={syncSettingsSection}
       />
       <TaskCenter sessions={bootstrap.sessions} />
       <ApprovalDialog />

@@ -161,6 +161,47 @@
 }
 
 /* Empty state. */
+/* Restoring a reopened conversation.
+   Its own keyframe rather than borrowing `status-progress` from
+   onboarding.css: keyframe names are global, so sharing one across
+   stylesheets is a dependency nothing here would show you.
+   The reduced-motion rules in styles.css neutralise the animation. */
+.transcript-restoring {
+  display: grid;
+  justify-items: center;
+  gap: var(--friday-space-3);
+  padding: clamp(48px, 12vh, 120px) var(--friday-space-4) 0;
+  color: var(--text-faint);
+  font-size: var(--text-sm);
+}
+
+.transcript-restoring-bar {
+  width: 9rem;
+  height: 2px;
+  display: block;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--surface-subtle);
+}
+
+.transcript-restoring-bar > i {
+  display: block;
+  width: 40%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  animation: transcript-restoring 1.4s var(--ease-standard) infinite;
+}
+
+@keyframes transcript-restoring {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(250%);
+  }
+}
+
 .conversation-empty {
   min-height: 48vh;
   display: grid;

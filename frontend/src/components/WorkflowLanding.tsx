@@ -14,6 +14,7 @@ import { FridayLogo } from "./brand/FridayLogo";
 import { SessionEntry } from "./SessionEntry";
 import { ThemeToggle } from "./ThemeToggle";
 import { useApp } from "../store/app";
+import { researchCapability } from "../lib/researchCapability";
 
 export function WorkflowLanding({
   bootstrap,
@@ -139,11 +140,7 @@ export function WorkflowLanding({
             </div>
             <div>
               <dt>Research search</dt>
-              <dd>
-                {bootstrap.settings.research.selected_search_profile_id
-                  ? "Web verification available"
-                  : "Model knowledge only"}
-              </dd>
+              <dd>{researchCapability(bootstrap.settings).title}</dd>
             </div>
             <div>
               <dt>Vector memory</dt>

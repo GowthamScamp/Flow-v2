@@ -26,19 +26,22 @@ import { SettingsView, type Section } from "./SettingsView";
  *
  * Unmounting on close is deliberate: closing now discards an unsaved draft and
  * reverts the live appearance preview, which is what "close without saving"
- * should mean. `SettingsView` reads its section from the URL, so reopening lands
- * where it should.
+ * should mean. `SettingsView` reads its section from the URL and reports every
+ * nav move back through `onSectionChange`, so reopening lands where you left
+ * off rather than where you first opened it.
  */
 export function SettingsDrawer({
   bootstrap,
   open,
   section,
   onClose,
+  onSectionChange,
 }: {
   bootstrap: Bootstrap;
   open: boolean;
   section: Section;
   onClose: () => void;
+  onSectionChange?: (section: Section) => void;
 }) {
   return (
     <Dialog.Root open={open} onOpenChange={(next) => !next && onClose()}>
@@ -60,7 +63,11 @@ export function SettingsDrawer({
               </button>
             </Dialog.Close>
           </header>
-          <SettingsView bootstrap={bootstrap} initialSection={section} />
+          <SettingsView
+            bootstrap={bootstrap}
+            initialSection={section}
+            onSectionChange={onSectionChange}
+          />
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

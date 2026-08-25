@@ -158,9 +158,17 @@ export function Conversation() {
           className={`transcript ${timeline.length ? "virtual-transcript" : ""}`}
           style={timeline.length ? { height: rows.getTotalSize() } : undefined}
         >
-          {timeline.length === 0 && (
-            <EmptyState ready={connected || (transportEnabled && !sessionId)} />
-          )}
+          {timeline.length === 0 &&
+            // Reopening a conversation resets the store to FRESH -- empty
+            // timeline, not yet connected -- with the session id already set.
+            // That used to fall through to the empty state, which announced
+            // "Connect a model to begin" directly under a banner reading
+            // "Connecting to the local agent". Restoring is its own state.
+            (sessionId && !connected ? (
+              <RestoringTranscript />
+            ) : (
+              <EmptyState ready={connected || (transportEnabled && !sessionId)} />
+            ))}
           {rows.getVirtualItems().map((virtualRow) => {
             const item = timeline[virtualRow.index];
             return (
@@ -184,6 +192,18 @@ export function Conversation() {
         </button>
       )}
       <Composer />
+    </div>
+  );
+}
+
+/** Shown while a reopened conversation's transcript is still being restored. */
+function RestoringTranscript() {
+  return (
+    <div className="transcript-restoring" role="status" aria-live="polite">
+      <span className="transcript-restoring-bar" aria-hidden>
+        <i />
+      </span>
+      Restoring this conversation...
     </div>
   );
 }

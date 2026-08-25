@@ -15,6 +15,7 @@ import { useNavigate } from "../app/navigation";
 import { backend } from "../api/client";
 import type { Bootstrap } from "../api/types";
 import { useApp } from "../store/app";
+import { researchCapability } from "../lib/researchCapability";
 import { useComposer } from "../store/composer";
 import { FridayLogo } from "./brand/FridayLogo";
 import { SessionEntry } from "./SessionEntry";
@@ -74,6 +75,7 @@ export function ModeHome({
     [bootstrap.sessions, mode, query]
   );
   const research = mode === "research";
+  const searchState = researchCapability(bootstrap.settings);
   const chat = mode === "chat";
   const provider = bootstrap.providers.find(
     (item) => item.id === bootstrap.settings.selected_provider_id
@@ -212,19 +214,11 @@ export function ModeHome({
           </button>
         )}
         {research && (
-          <div className={`research-capability ${bootstrap.settings.research.selected_search_profile_id ? "verified" : ""}`}>
+          <div className={`research-capability ${searchState.tone}`}>
             <FlaskConical aria-hidden size={18} />
             <span>
-              <strong>
-                {bootstrap.settings.research.selected_search_profile_id
-                  ? "Web verification available"
-                  : "Model knowledge mode"}
-              </strong>
-              <small>
-                {bootstrap.settings.research.selected_search_profile_id
-                  ? "open Friday can search, fetch, and cite configured sources."
-                  : "Research remains available; current facts will be marked as unverified."}
-              </small>
+              <strong>{searchState.title}</strong>
+              <small>{searchState.detail}</small>
             </span>
             <button onClick={() => onOpenSettings("research")}>Configure</button>
           </div>
