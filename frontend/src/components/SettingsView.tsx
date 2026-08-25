@@ -789,7 +789,7 @@ function AppearanceSettings({ draft, setDraft }: DraftProps) {
 }
 function DesktopSettings({ bootstrap, draft, setDraft }: DraftProps & { bootstrap: Bootstrap }) {
   const bridge = window.openFridayDesktop;
-  const [diagnostics, setDiagnostics] = useState<CodeChatDesktopDiagnostics | null>(null);
+  const [diagnostics, setDiagnostics] = useState<FridayDesktopDiagnostics | null>(null);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
 

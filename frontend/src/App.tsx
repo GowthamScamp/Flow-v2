@@ -38,6 +38,13 @@ export default function App() {
       "reduced-motion",
       appearance.reduced_motion
     );
+    // The shell creates its window and splash before this renderer exists, so
+    // it cannot ask what colour to paint. Reporting the resolved ground lets
+    // the *next* launch open in the theme actually in use instead of a
+    // hardcoded dark -- which a light-theme user saw as a dark flash.
+    window.openFridayDesktop?.reportGround?.(
+      getComputedStyle(document.documentElement).getPropertyValue("--ground").trim()
+    );
   }, [bootstrap?.settings.updated_at, adoptTheme]);
   useEffect(() => {
     if (bootstrap && !loading && !error) {

@@ -126,6 +126,9 @@ function log(...parts) {
   process.stdout.write(line);
 }
 
+/** The default dark ground from styles.css. Shared by the window and the splash. */
+const DEFAULT_GROUND = "#111214";
+
 function readWindowState() {
   try {
     const value = JSON.parse(fs.readFileSync(windowStateFile, "utf8"));
@@ -160,7 +163,9 @@ function normalizedWindowState() {
 function saveWindowState() {
   if (!desktopPreferences.restore_window || !win || win.isDestroyed()) return;
   const bounds = win.getNormalBounds();
-  const state = { ...bounds, maximized: win.isMaximized() };
+  // Spread the existing state first: this file also carries the ground colour,
+  // which rebuilding from bounds alone would silently drop.
+  const state = { ...readWindowState(), ...bounds, maximized: win.isMaximized() };
   const temp = `${windowStateFile}.tmp`;
   try {
     fs.writeFileSync(temp, JSON.stringify(state), { encoding: "utf8", mode: 0o600 });
@@ -170,11 +175,50 @@ function saveWindowState() {
   }
 }
 
+/**
+ * The ground colour to paint the window with before the renderer takes over.
+ *
+ * Read from window-state.json, which the renderer keeps current through the
+ * apply-desktop-settings channel. Falls back to the default dark ground, which
+ * is what a first launch gets -- there is nothing to know yet, and the app
+ * opens dark unless told otherwise.
+ */
+function rememberedGround() {
+  const saved = readWindowState().ground;
+  return typeof saved === "string" && /^#[0-9a-f]{6}$/i.test(saved)
+    ? saved
+    : DEFAULT_GROUND;
+}
+
+function rememberGround(ground) {
+  if (typeof ground !== "string" || !/^#[0-9a-f]{6}$/i.test(ground)) return;
+  const state = { ...readWindowState(), ground };
+  const temp = `${windowStateFile}.tmp`;
+  try {
+    fs.writeFileSync(temp, JSON.stringify(state), { encoding: "utf8", mode: 0o600 });
+    fs.renameSync(temp, windowStateFile);
+  } catch (err) {
+    log("could not save ground colour:", err.message);
+  }
+}
+
 function loadingPage(message = "Starting the secure local agent…") {
   const escaped = String(message).replace(/[&<>"']/g, (character) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
   })[character]);
-  const html = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>open Friday</title><style>body{margin:0;background:#111318;color:#e8e8ea;font:14px system-ui;display:grid;place-items:center;height:100vh}.wrap{text-align:center}.mark{width:38px;height:38px;border:2px solid #313540;border-top-color:#7c83ff;border-radius:50%;margin:0 auto 18px;animation:s 1s linear infinite}@keyframes s{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.mark{animation:none}}</style><div class="wrap"><div class="mark"></div><div>${escaped}</div></div>`;
+  // Same ground as the window and the app, so the splash-to-app handoff is not
+  // a visible colour step -- these were three different darks (#0b1020,
+  // #111318, #111214) before. Inline SVG rather than an <img>: the CSP here is
+  // `default-src 'none'`, which blocks every resource load, but markup in the
+  // document is not a load.
+  const ground = rememberedGround();
+  const mark =
+    '<svg width="34" height="34" viewBox="0 0 32 32" fill="none" aria-hidden="true">' +
+    '<path d="M18.8 6.5H10.6A4.1 4.1 0 0 0 6.5 10.6v10.8a4.1 4.1 0 0 0 4.1 4.1h10.8a4.1 4.1 0 0 0 4.1-4.1v-9.1" stroke="#7c83ff" stroke-width="1.7" stroke-linecap="round"/>' +
+    '<path d="M12.9 21.6V12.3h6" stroke="#e8e8ea" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>' +
+    '<path d="M12.9 16.7h4.2" stroke="#e8e8ea" stroke-width="2.3" stroke-linecap="round"/>' +
+    '<circle cx="25.1" cy="7.6" r="2.4" fill="#7c83ff"/></svg>';
+  const html = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>open Friday</title><style>body{margin:0;background:${ground};color:#e8e8ea;font:14px system-ui;display:grid;place-items:center;height:100vh}.wrap{text-align:center;display:grid;gap:16px;justify-items:center}.bar{width:132px;height:2px;border-radius:2px;background:#2d3036;overflow:hidden}.bar i{display:block;width:40%;height:100%;border-radius:inherit;background:#7c83ff;animation:s 1.4s cubic-bezier(.2,0,0,1) infinite}@keyframes s{0%{transform:translateX(-100%)}100%{transform:translateX(250%)}}@media(prefers-reduced-motion:reduce){.bar i{animation:none}}</style><div class="wrap">${mark}<div class="bar"><i></i></div><div>${escaped}</div></div>`;
   return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
 }
 
@@ -516,9 +560,14 @@ function createWindow(origin = "") {
     ...(Number.isFinite(saved.x) && Number.isFinite(saved.y) ? { x: saved.x, y: saved.y } : {}),
     minWidth: 900,
     minHeight: 600,
-    // Match the app's dark ground so there's no white flash before first paint.
-    backgroundColor: "#0b1020",
+    // The ground the renderer will paint, so there is no flash before first
+    // paint. This used to be a fixed "#0b1020" -- a navy that appears in no
+    // theme the app ships, and dark even for someone using a light theme, who
+    // therefore got a dark flash instead of a white one. The renderer reports
+    // its resolved ground on every appearance change; see rememberGround().
+    backgroundColor: rememberedGround(),
     show: false,
+    icon: path.join(__dirname, "..", "build", "icon.png"),
     title: "open Friday",
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
@@ -632,18 +681,32 @@ function restartBackend() {
   return backendRestart;
 }
 
-ipcMain.on("code-chat:renderer-ready", (event) => {
+ipcMain.on("open-friday:ground", (event, color) => {
+  if (!trustedRenderer(event)) return;
+  rememberGround(color);
+  // Apply it now too, so a theme change mid-session does not leave the window
+  // flashing the previous ground on the next resize or restore.
+  if (win && !win.isDestroyed() && /^#[0-9a-f]{6}$/i.test(String(color))) {
+    try {
+      win.setBackgroundColor(String(color));
+    } catch {
+      /* older Electron on some platforms; the persisted value still applies */
+    }
+  }
+});
+
+ipcMain.on("open-friday:renderer-ready", (event) => {
   if (!trustedRenderer(event)) return;
   log("renderer ready");
   for (const waiter of [...rendererReadyWaiters]) waiter.resolve();
 });
 
-ipcMain.handle("code-chat:get-auth-token", (event) => {
+ipcMain.handle("open-friday:get-auth-token", (event) => {
   if (!trustedRenderer(event)) throw new Error("untrusted renderer");
   return authToken;
 });
 
-ipcMain.handle("code-chat:select-workspace", async (event) => {
+ipcMain.handle("open-friday:select-workspace", async (event) => {
   if (!trustedRenderer(event)) throw new Error("untrusted renderer");
   const result = await dialog.showOpenDialog(win, {
     title: "Select a workspace",
@@ -652,7 +715,7 @@ ipcMain.handle("code-chat:select-workspace", async (event) => {
   return result.canceled ? null : result.filePaths[0] || null;
 });
 
-ipcMain.handle("code-chat:select-model-folder", async (event) => {
+ipcMain.handle("open-friday:select-model-folder", async (event) => {
   if (!trustedRenderer(event)) throw new Error("untrusted renderer");
   const result = await dialog.showOpenDialog(win, {
     title: "Select a vLLM model folder",
@@ -661,18 +724,18 @@ ipcMain.handle("code-chat:select-model-folder", async (event) => {
   return result.canceled ? null : result.filePaths[0] || null;
 });
 
-ipcMain.handle("code-chat:restart-backend", async (event) => {
+ipcMain.handle("open-friday:restart-backend", async (event) => {
   if (!trustedRenderer(event)) throw new Error("untrusted renderer");
   return restartBackend();
 });
 
-ipcMain.handle("code-chat:open-logs", async (event) => {
+ipcMain.handle("open-friday:open-logs", async (event) => {
   if (!trustedRenderer(event)) throw new Error("untrusted renderer");
   await shell.showItemInFolder(logFile);
   return true;
 });
 
-ipcMain.handle("code-chat:diagnostics", (event) => {
+ipcMain.handle("open-friday:diagnostics", (event) => {
   if (!trustedRenderer(event)) throw new Error("untrusted renderer");
   return {
     desktopVersion: app.getVersion(),
@@ -686,12 +749,12 @@ ipcMain.handle("code-chat:diagnostics", (event) => {
   };
 });
 
-ipcMain.handle("code-chat:apply-desktop-settings", (event, value) => {
+ipcMain.handle("open-friday:apply-desktop-settings", (event, value) => {
   if (!trustedRenderer(event)) throw new Error("untrusted renderer");
   return applyDesktopPreferences(value);
 });
 
-ipcMain.handle("code-chat:notify", (event, value) => {
+ipcMain.handle("open-friday:notify", (event, value) => {
   if (!trustedRenderer(event)) throw new Error("untrusted renderer");
   if (!Notification.isSupported()) return false;
   const title = String(value?.title || "open Friday").replace(/[\r\n]+/g, " ").slice(0, 100);
@@ -703,47 +766,106 @@ ipcMain.handle("code-chat:notify", (event, value) => {
 // Guarded by the lock: `app.quit()` above only *requests* a quit, so without
 // this a second launch still reaches `ready` and races the first — spawning a
 // second Python backend, with its own auth token, against the same database.
+/**
+ * Offer a way out of a failed launch instead of dead-ending.
+ *
+ * The old path showed an error box and left the window on a static `data:`
+ * page. That page runs under `default-src 'none'` and has no scripting, so it
+ * could not offer a retry: a transient failure (a port still held by a
+ * previous run, an antivirus scan delaying the first exec) bricked the launch
+ * and the only recourse was to quit and start again. A native message box
+ * needs no renderer, so it works even here.
+ *
+ * @returns true when the user asked to try again.
+ */
+async function offerRecovery(title, message) {
+  const { response } = await dialog.showMessageBox({
+    type: "error",
+    title,
+    message: title,
+    detail: `${message}
+
+Log: ${logFile}`,
+    buttons: ["Try again", "Open logs", "Quit"],
+    defaultId: 0,
+    cancelId: 2,
+    noLink: true,
+  });
+  if (response === 1) {
+    try { shell.showItemInFolder(logFile); } catch {}
+    return offerRecovery(title, message);
+  }
+  if (response === 0) return true;
+  applicationQuitting = true;
+  app.quit();
+  return false;
+}
+
+// Guarded by the lock: `app.quit()` above only *requests* a quit, so without
+// this a second launch still reaches `ready` and races the first, spawning a
+// second Python backend, with its own auth token, against the same database.
 if (hasSingleInstanceLock) app.whenReady().then(async () => {
   log("app ready; packaged =", String(isPackaged));
   Menu.setApplicationMenu(null);
   createWindow();
 
-  try {
-    backendOrigin = await startBackend();
-    log("backend origin", backendOrigin);
-    await waitForHealth(backendOrigin, STARTUP_TIMEOUT_MS);
-    log("backend healthy");
-    await verifyAuthenticatedTransport(backendOrigin);
-    log("authenticated transport healthy");
-    const settings = await authenticatedRequest(backendOrigin, "/api/v1/settings");
-    applyDesktopPreferences(settings.desktop);
-  } catch (err) {
-    log("startup failed:", err.message);
-    dialog.showErrorBox(
-      "open Friday failed to start",
-      `The agent backend could not be started.\n\n${err.message}\n\nLog: ${logFile}`
-    );
-    if (win && !win.isDestroyed()) {
-      await win.loadURL(loadingPage(`Startup failed: ${err.message}`));
+  // Each pass is driven by the user pressing "Try again", never by a timer.
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      backendOrigin = await startBackend();
+      log("backend origin", backendOrigin);
+      await waitForHealth(backendOrigin, STARTUP_TIMEOUT_MS);
+      log("backend healthy");
+      await verifyAuthenticatedTransport(backendOrigin);
+      log("authenticated transport healthy");
+      const settings = await authenticatedRequest(backendOrigin, "/api/v1/settings");
+      applyDesktopPreferences(settings.desktop);
+      break;
+    } catch (err) {
+      log(`startup failed (attempt ${attempt}):`, err.message);
+      if (desktopPreferences.open_logs_on_error) {
+        try { shell.showItemInFolder(logFile); } catch {}
+      }
+      if (win && !win.isDestroyed()) {
+        await win.loadURL(loadingPage(`Startup failed: ${err.message}`));
+      }
+      const retry = await offerRecovery(
+        "open Friday failed to start",
+        `The agent backend could not be started.
+
+${err.message}`
+      );
+      if (!retry) return;
+      // A half-started backend would otherwise hold the port against the retry.
+      await stopBackend().catch(() => undefined);
+      if (win && !win.isDestroyed()) {
+        await win.loadURL(loadingPage("Starting the secure local agent..."));
+      }
     }
-    if (desktopPreferences.open_logs_on_error) {
-      try { shell.showItemInFolder(logFile); } catch {}
-    }
-    return;
   }
 
-  try {
-    if (win && !win.isDestroyed()) {
-      const rendererReady = waitForRendererReady();
-      await Promise.all([win.loadURL(backendOrigin), rendererReady]);
+  for (;;) {
+    try {
+      if (win && !win.isDestroyed()) {
+        const rendererReady = waitForRendererReady();
+        await Promise.all([win.loadURL(backendOrigin), rendererReady]);
+      }
+      break;
+    } catch (err) {
+      log("renderer startup failed:", err.message);
+      // Unlike the backend path, this used to leave the window showing whatever
+      // the failed load produced, with no explanation on screen at all.
+      if (win && !win.isDestroyed()) {
+        await win.loadURL(loadingPage(`Interface failed to load: ${err.message}`));
+      }
+      const retry = await offerRecovery(
+        "open Friday failed to load",
+        `The desktop interface did not finish starting.
+
+${err.message}`
+      );
+      if (!retry) return;
     }
-  } catch (err) {
-    log("renderer startup failed:", err.message);
-    dialog.showErrorBox(
-      "open Friday failed to load",
-      `The desktop interface did not finish starting.\n\n${err.message}\n\nLog: ${logFile}`
-    );
-    return;
   }
 
   // macOS convention; harmless elsewhere.

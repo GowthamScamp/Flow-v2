@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 
-interface CodeChatDesktopBridge {
+interface FridayDesktopBridge {
   isDesktop: boolean;
   platform: string;
   version: string;
@@ -10,20 +10,22 @@ interface CodeChatDesktopBridge {
   selectModelFolder: () => Promise<string | null>;
   restartBackend: () => Promise<{ ok: boolean; origin: string }>;
   openLogs: () => Promise<boolean>;
-  getDiagnostics: () => Promise<CodeChatDesktopDiagnostics>;
+  getDiagnostics: () => Promise<FridayDesktopDiagnostics>;
   applyDesktopSettings: (
-    value: CodeChatDesktopPreferences
-  ) => Promise<CodeChatDesktopPreferences>;
+    value: FridayDesktopPreferences
+  ) => Promise<FridayDesktopPreferences>;
   notify: (title: string, body: string) => Promise<boolean>;
+  /** Report the resolved --ground so the shell can match it before first paint. */
+  reportGround?: (color: string) => void;
 }
 
-interface CodeChatDesktopPreferences {
+interface FridayDesktopPreferences {
   launch_on_startup: boolean;
   restore_window: boolean;
   open_logs_on_error: boolean;
 }
 
-interface CodeChatDesktopDiagnostics {
+interface FridayDesktopDiagnostics {
   desktopVersion: string;
   electronVersion: string;
   platform: string;
@@ -31,11 +33,11 @@ interface CodeChatDesktopDiagnostics {
   backendOrigin: string | null;
   backendPid: number | null;
   logFile: string;
-  desktopPreferences: CodeChatDesktopPreferences;
+  desktopPreferences: FridayDesktopPreferences;
 }
 
 interface Window {
-  openFridayDesktop?: CodeChatDesktopBridge;
+  openFridayDesktop?: FridayDesktopBridge;
 }
 
 interface ImportMetaEnv {

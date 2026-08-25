@@ -14,13 +14,21 @@ contextBridge.exposeInMainWorld("openFridayDesktop", {
   isDesktop: true,
   platform: process.platform,
   version: process.versions.electron,
-  getAuthToken: () => ipcRenderer.invoke("code-chat:get-auth-token"),
-  rendererReady: () => ipcRenderer.send("code-chat:renderer-ready"),
-  selectWorkspace: () => ipcRenderer.invoke("code-chat:select-workspace"),
-  selectModelFolder: () => ipcRenderer.invoke("code-chat:select-model-folder"),
-  restartBackend: () => ipcRenderer.invoke("code-chat:restart-backend"),
-  openLogs: () => ipcRenderer.invoke("code-chat:open-logs"),
-  getDiagnostics: () => ipcRenderer.invoke("code-chat:diagnostics"),
-  applyDesktopSettings: (value) => ipcRenderer.invoke("code-chat:apply-desktop-settings", value),
-  notify: (title, body) => ipcRenderer.invoke("code-chat:notify", { title, body }),
+  getAuthToken: () => ipcRenderer.invoke("open-friday:get-auth-token"),
+  rendererReady: () => ipcRenderer.send("open-friday:renderer-ready"),
+  selectWorkspace: () => ipcRenderer.invoke("open-friday:select-workspace"),
+  selectModelFolder: () => ipcRenderer.invoke("open-friday:select-model-folder"),
+  restartBackend: () => ipcRenderer.invoke("open-friday:restart-backend"),
+  openLogs: () => ipcRenderer.invoke("open-friday:open-logs"),
+  getDiagnostics: () => ipcRenderer.invoke("open-friday:diagnostics"),
+  applyDesktopSettings: (value) => ipcRenderer.invoke("open-friday:apply-desktop-settings", value),
+  notify: (title, body) => ipcRenderer.invoke("open-friday:notify", { title, body }),
+  /**
+   * Tell the shell what colour the app is painting.
+   *
+   * The window and the splash are created before the renderer exists, so they
+   * cannot ask; remembering the last value is the only way for them to match
+   * the theme the user actually chose rather than a hardcoded dark.
+   */
+  reportGround: (color) => ipcRenderer.send("open-friday:ground", color),
 });

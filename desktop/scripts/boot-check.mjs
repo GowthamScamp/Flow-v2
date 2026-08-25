@@ -72,8 +72,8 @@ function resolveTarget() {
 const { command, args } = resolveTarget();
 const env = { ...process.env };
 delete env.ELECTRON_RUN_AS_NODE; // see dev.mjs
-// A smoke run must not contend with an installed open Friday/CODE_CHAT instance for
-// the single-instance lock or Chromium caches.
+// A smoke run must not contend with an installed open Friday instance for the
+// single-instance lock or Chromium caches.
 const smokeUserData = mkdtempSync(path.join(os.tmpdir(), "open-friday-smoke-"));
 env.OPEN_FRIDAY_SMOKE_USER_DATA = smokeUserData;
 
