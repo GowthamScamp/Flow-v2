@@ -49,14 +49,6 @@ class FallbackSearchProvider:
     def name(self) -> str:
         return f"auto:{self._active}"
 
-    @property
-    def active_provider(self) -> str:
-        return self._active
-
-    @property
-    def members(self) -> list[str]:
-        return [p.name for p in self._providers]
-
     def consume_switch(self) -> tuple[str, str] | None:
         """One-shot (from, to) of the most recent provider switch, then cleared."""
 
@@ -114,7 +106,14 @@ class FallbackSearchProvider:
                     response = SearchResponse(
                         results=results, answer=None, provider_name=provider.name
                     )
-            except SearchError as exc:
+            except Exception as exc:
+                # Deliberately broader than SearchError. Every provider shipped
+                # today funnels its failures into one, but the whole point of
+                # this class is that one provider going wrong must not take the
+                # chain down with it -- a stray ValueError from a future adapter
+                # would otherwise silently void the fallback guarantee.
+                # CancelledError derives from BaseException, so shutdown still
+                # propagates.
                 self._record_failure(provider, time.monotonic())
                 errors.append(f"{provider.name}: {exc}")
                 continue

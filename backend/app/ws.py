@@ -45,7 +45,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
 
 from .auth import auth_required, authorize_websocket, websocket_subprotocol
@@ -113,8 +113,6 @@ from .tools.code.diff import content_hash
 from .tools.research.notes import NotesStore
 from .tools.research.synthesize import invalid_citations
 
-router = APIRouter()
-
 # How long token text may buffer before being flushed as one frame. ~one animation
 # frame: short enough to still read as live typing, long enough to collapse a
 # 200-token answer into ~10 sends instead of 200.
@@ -148,8 +146,8 @@ def _selected_search_runtime(
         ) from exc
     if profile is None:
         raise SearchError(
-            "No search profile is selected. Configure Tavily or SearXNG in "
-            "Settings > Search & research before starting a research run."
+            "No search profile is selected. Configure Tavily, Perplexica, or "
+            "SearXNG in Settings > Search & research before starting a research run."
         )
 
     try:
@@ -1498,7 +1496,11 @@ async def chat_socket(ws: WebSocket) -> None:
     selected_search_profile_snapshot: dict[str, Any] | None = None
     research_basis = "model_knowledge"
     research_warning: str | None = None
-    search_name = active_search_name()
+    # Search reaches the agent through the research loop only — the coding
+    # and chat loops register no web_search tool — so naming an adapter there
+    # implied a misconfiguration the user could not act on. The research
+    # branch below replaces this with whichever provider actually answered.
+    search_name = active_search_name() if mode == "research" else "unused"
     selected_sandbox = None
     sandbox_name = active_sandbox_name()
     research_persistence: ResearchPersistence | None = None
@@ -1715,6 +1717,11 @@ async def chat_socket(ws: WebSocket) -> None:
         # Wrap the raw persistence sink so each landed source is also streamed
         # to the client as a research_source_added frame.
         loop.set_persist_source_callback(conn.persist_and_announce_source)
+    # One resolution for both the ready frame and the capabilities payload —
+    # they used to compute this separately and disagreed in demo research.
+    reported_search_name = (
+        "corpus" if (demo and mode == "research") else search_name
+    )
     await conn.send_ready(
         {
             "mode": mode,
@@ -1726,7 +1733,7 @@ async def chat_socket(ws: WebSocket) -> None:
                 # In demo mode the scripted scenario drives the turn, whatever the
                 # configured client would have been.
                 "llm": "demo-script" if demo else provider_name,
-                "search": "corpus" if (demo and mode == "research") else search_name,
+                "search": reported_search_name,
                 "sandbox": sandbox_name,
                 "memory": vectors.name if vectors is not None else "none",
             },
@@ -1743,7 +1750,7 @@ async def chat_socket(ws: WebSocket) -> None:
         "mode": mode,
         "workspace_available": bool(workspace),
         "web_search_available": selected_search_provider is not None,
-        "search": search_name,
+        "search": reported_search_name,
         "code_graph": code_graph_state,
         "provider": (
             provider_capabilities.model_dump(mode="json")

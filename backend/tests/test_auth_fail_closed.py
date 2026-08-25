@@ -14,7 +14,7 @@ async def test_missing_auth_configuration_fails_closed(monkeypatch):
     config = load_local_auth()
     assert config.required is True
     with pytest.raises(HTTPException) as raised:
-        await require_http_auth(None, None)
+        await require_http_auth(None)
     assert raised.value.status_code == 401
 
 
@@ -24,7 +24,7 @@ async def test_no_auth_requires_explicit_development_flag(monkeypatch):
     monkeypatch.setenv("OPEN_FRIDAY_ALLOW_NO_AUTH", "1")
 
     assert load_local_auth().required is False
-    await require_http_auth(None, None)
+    await require_http_auth(None)
 
 
 def test_authenticated_build_ships_without_permissive_cors(monkeypatch):

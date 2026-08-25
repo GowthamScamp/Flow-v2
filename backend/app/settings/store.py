@@ -11,7 +11,17 @@ from ..file_security import ensure_private_directory, ensure_private_file
 from ..operations.models import OperationRecord, OperationStatus
 from .models import AppSettings, ProviderProfile, SearchProfile, WorkspaceProfile, utc_now
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
+
+#: Columns added in v7 for the Perplexica model overrides. `optimization_mode`
+#: is non-nullable in the model, so existing rows need a value rather than NULL.
+_SEARCH_PROFILE_V7_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("chat_provider", "chat_provider TEXT"),
+    ("chat_model", "chat_model TEXT"),
+    ("embedding_provider", "embedding_provider TEXT"),
+    ("embedding_model", "embedding_model TEXT"),
+    ("optimization_mode", "optimization_mode TEXT NOT NULL DEFAULT 'balanced'"),
+)
 
 
 class SettingsStoreError(RuntimeError):
@@ -138,6 +148,11 @@ class SettingsStore:
                         secret_ref TEXT,
                         max_results INTEGER NOT NULL,
                         timeout_seconds REAL NOT NULL,
+                        chat_provider TEXT,
+                        chat_model TEXT,
+                        embedding_provider TEXT,
+                        embedding_model TEXT,
+                        optimization_mode TEXT NOT NULL DEFAULT 'balanced',
                         enabled INTEGER NOT NULL,
                         last_health TEXT NOT NULL,
                         last_error TEXT,
@@ -293,6 +308,24 @@ class SettingsStore:
                     (6, utc_now().isoformat()),
                 )
                 conn.execute("PRAGMA user_version = 6")
+                current = 6
+            if current < 7:
+                # v6 fenced these fields off but never created columns for them,
+                # so every Perplexica model override was accepted, echoed back
+                # once, and silently dropped on the next read. Add the columns
+                # and let `SELECT *` pick them up.
+                columns = {
+                    row["name"]
+                    for row in conn.execute("PRAGMA table_info(search_profiles)").fetchall()
+                }
+                for column, ddl in _SEARCH_PROFILE_V7_COLUMNS:
+                    if column not in columns:
+                        conn.execute(f"ALTER TABLE search_profiles ADD COLUMN {ddl}")
+                conn.execute(
+                    "INSERT OR REPLACE INTO settings_migrations(version, applied_at) VALUES (?, ?)",
+                    (7, utc_now().isoformat()),
+                )
+                conn.execute("PRAGMA user_version = 7")
 
     # -- global application settings -------------------------------------
 
@@ -545,6 +578,11 @@ class SettingsStore:
             saved.secret_ref,
             saved.max_results,
             saved.timeout_seconds,
+            saved.chat_provider,
+            saved.chat_model,
+            saved.embedding_provider,
+            saved.embedding_model,
+            saved.optimization_mode,
             int(saved.enabled),
             saved.last_health.value,
             saved.last_error,
@@ -558,9 +596,11 @@ class SettingsStore:
                     """
                     INSERT INTO search_profiles(
                         id, name, kind, base_url, secret_ref, max_results,
-                        timeout_seconds, enabled, last_health, last_error,
+                        timeout_seconds, chat_provider, chat_model,
+                        embedding_provider, embedding_model, optimization_mode,
+                        enabled, last_health, last_error,
                         last_checked_at, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(id) DO UPDATE SET
                         name=excluded.name,
                         kind=excluded.kind,
@@ -568,6 +608,11 @@ class SettingsStore:
                         secret_ref=excluded.secret_ref,
                         max_results=excluded.max_results,
                         timeout_seconds=excluded.timeout_seconds,
+                        chat_provider=excluded.chat_provider,
+                        chat_model=excluded.chat_model,
+                        embedding_provider=excluded.embedding_provider,
+                        embedding_model=excluded.embedding_model,
+                        optimization_mode=excluded.optimization_mode,
                         enabled=excluded.enabled,
                         last_health=excluded.last_health,
                         last_error=excluded.last_error,
@@ -704,7 +749,14 @@ class SettingsStore:
     @staticmethod
     def _search_profile_from_row(row: sqlite3.Row) -> SearchProfile:
         try:
-            return SearchProfile.model_validate(dict(row))
+            data = dict(row)
+            # `optimization_mode` is a non-nullable Literal on the model. The v7
+            # ALTER backfills it, but a row inserted by a v7 binary against a
+            # database another tool had touched could still read NULL — drop the
+            # key so the model default applies rather than failing validation.
+            if data.get("optimization_mode") is None:
+                data.pop("optimization_mode", None)
+            return SearchProfile.model_validate(data)
         except Exception as exc:
             raise SettingsStoreError(f"stored search profile '{row['id']}' is invalid") from exc
 

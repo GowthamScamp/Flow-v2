@@ -27,6 +27,17 @@ def _mock_explicitly_enabled() -> bool:
 
 
 def build_search_provider(cfg: Config | None = None) -> SearchProvider:
+    """Resolve a provider from the environment alone, with no fallback chain.
+
+    Deliberately *not* wrapped with ``wrap_with_fallback``. Every product path
+    reaches research through ``ws.py``, which passes an already-wrapped
+    provider into ``build_research_loop``; this is only reached when that
+    caller passes ``None``, which happens when the user has switched the
+    fallback off. Wrapping here would reinstate the DuckDuckGo call they just
+    declined, and would put an outbound request on a path that otherwise makes
+    none.
+    """
+
     cfg = cfg or default_config
     if cfg.has_tavily_key:
         from .tavily import TavilySearchProvider

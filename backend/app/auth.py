@@ -86,7 +86,6 @@ def _websocket_subprotocol_token(ws: WebSocket) -> str | None:
 
 async def require_http_auth(
     authorization: str | None = Header(default=None),
-    x_code_chat_token: str | None = Header(default=None),
 ) -> None:
     """FastAPI dependency for local API routes.
 
@@ -97,7 +96,7 @@ async def require_http_auth(
     cfg = load_local_auth()
     if not cfg.required:
         return
-    supplied = _bearer(authorization) or x_code_chat_token
+    supplied = _bearer(authorization)
     if not _matches(cfg.token or "", supplied):
         raise HTTPException(
             status_code=401,
@@ -111,7 +110,6 @@ async def require_http_auth(
 
 async def require_desktop_control_auth(
     authorization: str | None = Header(default=None),
-    x_code_chat_token: str | None = Header(default=None),
 ) -> None:
     """Require the per-launch token for process-control endpoints.
 
@@ -131,7 +129,7 @@ async def require_desktop_control_auth(
                 "message": "Desktop process control requires a configured launch token.",
             },
         )
-    supplied = _bearer(authorization) or x_code_chat_token
+    supplied = _bearer(authorization)
     if not _matches(cfg.token, supplied):
         raise HTTPException(
             status_code=401,

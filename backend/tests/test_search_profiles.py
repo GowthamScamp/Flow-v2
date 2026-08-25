@@ -36,8 +36,8 @@ def test_schema_v1_database_migrates_search_profiles_without_losing_data(tmp_pat
         connection.execute("PRAGMA user_version = 1")
 
     migrated = SettingsStore(db_path)
-    assert SCHEMA_VERSION == 6
-    assert migrated.schema_version == 6
+    assert SCHEMA_VERSION == 7
+    assert migrated.schema_version == 7
     assert migrated.get_provider("local").name == "Local"
     assert migrated.list_search_profiles() == []
     with sqlite3.connect(db_path) as connection:
@@ -211,3 +211,95 @@ def test_search_profile_models_are_strict_and_searxng_rejects_secret_refs():
             kind="searxng",
             secret_ref="memory:opaque-reference",
         )
+
+
+def test_perplexica_model_overrides_survive_a_reload(tmp_path):
+    # These five fields reach the wire in `PerplexicaSearchProvider`, but the
+    # v6 table had no columns for them: the API echoed them back on create and
+    # dropped them on every read afterwards, so every search silently ran with
+    # Perplexica's default models. Nothing exercised a perplexica profile
+    # through the store, which is why it shipped.
+    db_path = tmp_path / "settings.db"
+    service = SettingsService(SettingsStore(db_path), MemorySecretStore())
+    service.create_search_profile(
+        SearchProfileCreate(
+            id="px",
+            name="Perplexica",
+            kind=SearchProfileKind.PERPLEXICA,
+            base_url="http://127.0.0.1:3000",
+            chat_provider="ollama",
+            chat_model="qwen2.5:14b",
+            embedding_provider="ollama",
+            embedding_model="nomic-embed-text",
+            optimization_mode="quality",
+        )
+    )
+
+    # A fresh store over the same file: nothing may be served from memory.
+    reloaded = SettingsStore(db_path).get_search_profile("px")
+
+    assert reloaded.chat_provider == "ollama"
+    assert reloaded.chat_model == "qwen2.5:14b"
+    assert reloaded.embedding_provider == "ollama"
+    assert reloaded.embedding_model == "nomic-embed-text"
+    assert reloaded.optimization_mode == "quality"
+
+
+def test_duckduckgo_profile_round_trips(tmp_path):
+    db_path = tmp_path / "settings.db"
+    service = SettingsService(SettingsStore(db_path), MemorySecretStore())
+    service.create_search_profile(
+        SearchProfileCreate(
+            id="ddg", name="DuckDuckGo", kind=SearchProfileKind.DUCKDUCKGO
+        )
+    )
+
+    reloaded = SettingsStore(db_path).get_search_profile("ddg")
+
+    assert reloaded.kind is SearchProfileKind.DUCKDUCKGO
+    # No overrides were given, so the model default has to survive the trip.
+    assert reloaded.optimization_mode == "balanced"
+    assert reloaded.chat_model is None
+
+
+def test_v6_database_gains_the_override_columns_without_losing_profiles(tmp_path):
+    db_path = tmp_path / "settings.db"
+    service = SettingsService(SettingsStore(db_path), MemorySecretStore())
+    service.create_search_profile(
+        SearchProfileCreate(
+            id="px", name="Perplexica", kind=SearchProfileKind.PERPLEXICA,
+            base_url="http://127.0.0.1:3000", chat_model="qwen2.5:14b",
+        )
+    )
+
+    # Rewind to a v6 database: the columns did not exist, so drop them and put
+    # the version marker back.
+    with sqlite3.connect(db_path) as connection:
+        for column in (
+            "chat_provider", "chat_model", "embedding_provider",
+            "embedding_model", "optimization_mode",
+        ):
+            connection.execute(f"ALTER TABLE search_profiles DROP COLUMN {column}")
+        connection.execute("DELETE FROM settings_migrations WHERE version = 7")
+        connection.execute("PRAGMA user_version = 6")
+
+    migrated = SettingsStore(db_path)
+
+    assert migrated.schema_version == 7
+    profile = migrated.get_search_profile("px")
+    assert profile.name == "Perplexica"
+    # The override is gone — it was never stored in v6 — but the row survives
+    # and the non-nullable Literal is backfilled rather than reading NULL.
+    assert profile.chat_model is None
+    assert profile.optimization_mode == "balanced"
+
+
+def test_a_v7_database_is_refused_by_a_v6_binary(tmp_path, monkeypatch):
+    db_path = tmp_path / "settings.db"
+    SettingsStore(db_path)
+
+    monkeypatch.setattr("app.settings.store.SCHEMA_VERSION", 6)
+    with pytest.raises(Exception) as excinfo:
+        SettingsStore(db_path)
+
+    assert "newer than supported" in str(excinfo.value)

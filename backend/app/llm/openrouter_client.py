@@ -62,7 +62,7 @@ class OpenRouterClient(OpenAICompatibleClient):
             messages=[ChatMessage(role="user", content="Reply with OK.")],
             tools=[
                 {
-                    "name": "code_chat_health_check",
+                    "name": "open_friday_health_check",
                     "description": "A no-op tool used only to verify tool-schema support.",
                     "parameters": {
                         "type": "object",

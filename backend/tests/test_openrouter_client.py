@@ -298,7 +298,7 @@ async def test_openrouter_probe_verifies_streaming_and_requires_tool_parameters(
     }
     tools = seen_payload["tools"]
     assert isinstance(tools, list)
-    assert tools[0]["function"]["name"] == "code_chat_health_check"
+    assert tools[0]["function"]["name"] == "open_friday_health_check"
 
 
 @pytest.mark.asyncio

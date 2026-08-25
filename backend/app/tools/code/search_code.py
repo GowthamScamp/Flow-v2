@@ -22,7 +22,13 @@ _MAX_MATCHES = 200
 _MAX_PATTERN_CHARS = 500
 _MAX_SEARCH_FILE_BYTES = 2 * 1024 * 1024
 _MAX_MATCH_LINE_CHARS = 4_000
-_SKIP_DIRS = {".git", "node_modules", ".venv", "__pycache__", "dist", "build", ".pytest_cache"}
+# "graphify-out" holds the machine-generated code graph this workspace builds
+# for the agent. Both REST tree walkers already skip it; without it here the
+# agent greps its own index and spends the match budget on graph internals.
+_SKIP_DIRS = {
+    ".git", "node_modules", ".venv", "__pycache__", "dist", "build",
+    ".pytest_cache", "graphify-out",
+}
 
 
 class SearchCodeTool(Tool):

@@ -1652,7 +1652,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -1686,7 +1685,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -1718,7 +1716,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -1754,7 +1751,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -1786,7 +1782,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -1822,7 +1817,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -1858,7 +1852,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -1892,7 +1885,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -1926,7 +1918,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -1962,7 +1953,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -1996,7 +1986,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 provider_id: string;
@@ -2030,7 +2019,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 provider_id: string;
@@ -2068,7 +2056,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 provider_id: string;
@@ -2102,7 +2089,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 provider_id: string;
@@ -2136,7 +2122,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 provider_id: string;
@@ -2172,7 +2157,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 provider_id: string;
@@ -2208,7 +2192,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 provider_id: string;
@@ -2244,7 +2227,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 provider_id: string;
@@ -2280,7 +2262,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 provider_id: string;
@@ -2318,7 +2299,6 @@ export interface operations {
             };
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 provider_id: string;
@@ -2354,7 +2334,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 provider_id: string;
@@ -2396,7 +2375,6 @@ export interface operations {
             };
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -2430,7 +2408,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 operation_id: string;
@@ -2464,7 +2441,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 operation_id: string;
@@ -2498,7 +2474,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -2532,7 +2507,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -2568,7 +2542,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 profile_id: string;
@@ -2602,7 +2575,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 profile_id: string;
@@ -2640,7 +2612,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 profile_id: string;
@@ -2674,7 +2645,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 profile_id: string;
@@ -2708,7 +2678,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -2742,7 +2711,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -2778,7 +2746,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 workspace_id: string;
@@ -2812,7 +2779,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 workspace_id: string;
@@ -2850,7 +2816,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 workspace_id: string;
@@ -2884,7 +2849,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 workspace_id: string;
@@ -2920,7 +2884,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 workspace_id: string;
@@ -2963,7 +2926,6 @@ export interface operations {
             };
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 workspace_id: string;
@@ -3001,7 +2963,6 @@ export interface operations {
             };
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 workspace_id: string;
@@ -3037,7 +2998,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 workspace_id: string;
@@ -3077,7 +3037,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 workspace_id: string;
@@ -3119,7 +3078,6 @@ export interface operations {
             };
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 workspace_id: string;
@@ -3155,7 +3113,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 workspace_id: string;
@@ -3198,7 +3155,6 @@ export interface operations {
             };
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 workspace_id: string;
@@ -3234,7 +3190,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 workspace_id: string;
@@ -3270,7 +3225,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 workspace_id: string;
@@ -3306,7 +3260,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 workspace_id: string;
@@ -3342,7 +3295,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 workspace_id: string;
@@ -3378,7 +3330,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 workspace_id: string;
@@ -3423,7 +3374,6 @@ export interface operations {
             };
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -3457,7 +3407,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -3495,7 +3444,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 session_id: string;
@@ -3531,7 +3479,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 session_id: string;
@@ -3567,7 +3514,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 session_id: string;
@@ -3609,7 +3555,6 @@ export interface operations {
             };
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 session_id: string;
@@ -3648,7 +3593,6 @@ export interface operations {
             };
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -3682,7 +3626,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 run_id: string;
@@ -3721,7 +3664,6 @@ export interface operations {
             };
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 run_id: string;
@@ -3757,7 +3699,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 run_id: string;
@@ -3795,7 +3736,6 @@ export interface operations {
             };
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 session_id: string;
@@ -3831,7 +3771,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 session_id: string;
@@ -3870,7 +3809,6 @@ export interface operations {
             };
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 session_id: string;
@@ -3909,7 +3847,6 @@ export interface operations {
             };
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 session_id: string;
@@ -3947,7 +3884,6 @@ export interface operations {
             };
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 session_id: string;
@@ -3984,7 +3920,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 artifact_id: string;
@@ -4020,7 +3955,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path: {
                 artifact_id: string;
@@ -4063,7 +3997,6 @@ export interface operations {
             };
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -4100,7 +4033,6 @@ export interface operations {
             };
             header?: {
                 authorization?: string | null;
-                "x-code-chat-token"?: string | null;
             };
             path?: never;
             cookie?: never;
