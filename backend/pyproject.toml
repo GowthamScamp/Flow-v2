@@ -14,7 +14,11 @@ dependencies = [
     "python-dotenv>=1.0",
     "httpx>=0.27",
     "reportlab>=4.2",
-    "pypdf>=5.0",
+    # Security floor, not just a compatibility floor: 6.15.0 fixes
+    # PYSEC-2026-3655/3656, two crafted-PDF resource-exhaustion bugs in text
+    # extraction. fetch_page.py runs extraction on PDFs downloaded from the
+    # open web, so that is this project's exact code path.
+    "pypdf>=6.15.0",
     "qdrant-client[fastembed]>=1.12",
 ]
 
@@ -22,6 +26,11 @@ dependencies = [
 dev = [
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
+    # Dependency vulnerability scanning, matching the CI gate. Deliberately not
+    # in requirements-dev.lock: that lock builds the environment PyInstaller
+    # freezes from, and an audit tool has no business inside the shipped app.
+    # CI installs it standalone and audits the lock files instead.
+    "pip-audit>=2.10",
 ]
 # Non-Windows headless users may opt into their platform keyring. Windows
 # desktop builds use the native ctypes Credential Manager adapter and need no
