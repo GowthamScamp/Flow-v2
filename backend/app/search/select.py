@@ -11,6 +11,7 @@ from .base import SearchError, SearchProvider, UnavailableSearchProvider
 
 if TYPE_CHECKING:
     from ..settings import SettingsService
+    from ..settings.models import ResearchSettings
 
 
 def _searxng_url() -> str | None:
@@ -20,7 +21,7 @@ def _searxng_url() -> str | None:
 def _mock_explicitly_enabled() -> bool:
     # Retained for test/demo harnesses, never selected merely because a real
     # provider is missing.
-    return (os.getenv("CODE_CHAT_ENABLE_MOCK_SEARCH") or "").strip().lower() in {
+    return (os.getenv("OPEN_FRIDAY_ENABLE_MOCK_SEARCH") or "").strip().lower() in {
         "1", "true", "yes", "on"
     }
 
@@ -76,7 +77,56 @@ def build_profile_search_provider(
             timeout_seconds=profile.timeout_seconds,
             max_results=profile.max_results,
         )
+    if profile.kind is SearchProfileKind.PERPLEXICA:
+        from .perplexica import PerplexicaSearchProvider
+
+        return PerplexicaSearchProvider(
+            profile.base_url,
+            timeout_seconds=profile.timeout_seconds,
+            max_results=profile.max_results,
+            chat_provider=profile.chat_provider,
+            chat_model=profile.chat_model,
+            embedding_provider=profile.embedding_provider,
+            embedding_model=profile.embedding_model,
+            optimization_mode=profile.optimization_mode,
+        )
+    if profile.kind is SearchProfileKind.DUCKDUCKGO:
+        from .duckduckgo import DuckDuckGoSearchProvider
+
+        return DuckDuckGoSearchProvider(
+            timeout_seconds=profile.timeout_seconds,
+            max_results=min(profile.max_results, 30),
+        )
     raise SearchError(f"unsupported search profile kind: {profile.kind}")
+
+
+def wrap_with_fallback(
+    primary: SearchProvider | None,
+    research: "ResearchSettings | None" = None,
+) -> SearchProvider | None:
+    """Chain the built-in no-key DuckDuckGo fallback behind the selected provider.
+
+    This is what makes research work with zero configuration: no profile at all
+    still yields a DuckDuckGo-backed provider. When the fallback is disabled in
+    settings, the primary passes through unchanged (which may be ``None``).
+    """
+
+    fallback_enabled = research.fallback_enabled if research is not None else True
+    cooldown = research.fallback_cooldown_seconds if research is not None else 120.0
+    if not fallback_enabled:
+        return primary
+    from .duckduckgo import DuckDuckGoSearchProvider
+    from .fallback import FallbackSearchProvider
+
+    if primary is None or isinstance(primary, UnavailableSearchProvider):
+        return FallbackSearchProvider(
+            [DuckDuckGoSearchProvider()], cooldown_seconds=cooldown
+        )
+    if isinstance(primary, DuckDuckGoSearchProvider):
+        return primary
+    return FallbackSearchProvider(
+        [primary, DuckDuckGoSearchProvider()], cooldown_seconds=cooldown
+    )
 
 
 def build_persisted_search_provider(

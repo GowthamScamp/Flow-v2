@@ -74,7 +74,7 @@ export function Conversation() {
   const announcement =
     reply && announced.current.has(reply.id)
       ? reply.streaming
-        ? "Orion is responding…"
+        ? "open Friday is responding…"
         : reply.text
       : "";
 
@@ -140,7 +140,7 @@ export function Conversation() {
       )}
       {contextRatio >= 0.8 && (
         <div className={`context-warning ${contextRatio >= 0.95 ? "critical" : ""}`}>
-          Context is {Math.round(contextRatio * 100)}% full. Orion will preserve
+          Context is {Math.round(contextRatio * 100)}% full. open Friday will preserve
           the plan, recent turns, and referenced artifacts while compacting older
           completed rounds.
         </div>
@@ -196,9 +196,9 @@ function EmptyState({ ready }: { ready: boolean }) {
       <p>
         {kind === "research"
           ? researchWebAvailable
-            ? "Ask a question and Orion can fetch, read, and cite sources gathered during this run."
-            : "Ask any question. Orion will answer from model knowledge, label the basis, and avoid fabricated citations."
-          : "Ask for a code change or repository analysis. Orion keeps its plan, tool trace, and approvals visible."}
+            ? "Ask a question and open Friday can fetch, read, and cite sources gathered during this run."
+            : "Ask any question. open Friday will answer from model knowledge, label the basis, and avoid fabricated citations."
+          : "Ask for a code change or repository analysis. open Friday keeps its plan, tool trace, and approvals visible."}
       </p>
       <div className="starter-chips">
         {STARTERS[kind].map((text) => (
@@ -219,6 +219,19 @@ function researchBasisLabel(
   if (basis === "verification_unavailable") return "Verification unavailable";
   return "Model knowledge";
 }
+
+/** Tool card plus the research sources it registered (streamed mid-run). */
+function ToolCardWithSources({ card }: { card: Extract<TimelineItem, { kind: "tool" }> }) {
+  const sources = useSession((s) =>
+    s.liveSources.some((source) => source.toolCallId === card.toolCallId)
+      ? s.liveSources
+      : EMPTY_SOURCES
+  );
+  const own = sources.filter((source) => source.toolCallId === card.toolCallId);
+  return <ToolCallCard card={card} sources={own} />;
+}
+
+const EMPTY_SOURCES: never[] = [];
 
 const ConversationItem = memo(function ConversationItem({
   item,
@@ -249,7 +262,7 @@ const ConversationItem = memo(function ConversationItem({
       </div>
     );
   } else if (item.kind === "tool") {
-    content = <ToolCallCard card={item} />;
+    content = <ToolCardWithSources card={item} />;
   } else if (item.kind === "retry") {
     content = (
       <div className="retry-message">

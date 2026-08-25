@@ -13,6 +13,10 @@ from ..settings.models import utc_now
 
 class OperationKind(str, Enum):
     OLLAMA_PULL = "ollama_pull"
+    # Code-knowledge-graph build for a coding workspace. ``provider_id`` holds
+    # the workspace profile id for these records; ``target`` is the workspace
+    # directory name.
+    GRAPH_BUILD = "graph_build"
 
 
 class OperationStatus(str, Enum):

@@ -8,7 +8,7 @@
  *
  *   node scripts/boot-check.mjs            # from the checkout
  *   node scripts/boot-check.mjs --packaged # the built platform-unpacked app
- *   node scripts/boot-check.mjs --target /path/to/orion # installed artifact
+ *   node scripts/boot-check.mjs --target /path/to/open-friday # installed artifact
  *
  * Prefer the `smoke:packaged` / `smoke:portable` npm scripts over passing flags
  * through `npm run boot-check -- …`: `--` forwarding is shell-dependent, and a
@@ -48,7 +48,7 @@ function resolveTarget() {
     const executable = path.join(
       projectDir,
       "release",
-      `Orion-${process.env.npm_package_version ?? "2.0.0"}-portable.exe`
+      `open Friday-${process.env.npm_package_version ?? "2.0.0"}-portable.exe`
     );
     if (!existsSync(executable)) {
       console.error(`[boot-check] portable app not found: ${executable}\nRun "npm run dist:win" first.`);
@@ -60,7 +60,7 @@ function resolveTarget() {
     return { command: process.env.npm_node_execpath ?? "node", args: [path.join(here, "dev.mjs")] };
   }
   const unpackedDirectory = process.platform === "win32" ? "win-unpacked" : "linux-unpacked";
-  const executableName = process.platform === "win32" ? "Orion.exe" : "orion";
+  const executableName = process.platform === "win32" ? "open Friday.exe" : "open-friday";
   const executable = path.join(projectDir, "release", unpackedDirectory, executableName);
   if (!existsSync(executable)) {
     console.error(`[boot-check] packaged app not found: ${executable}\nRun "npm run dist" first.`);
@@ -72,10 +72,10 @@ function resolveTarget() {
 const { command, args } = resolveTarget();
 const env = { ...process.env };
 delete env.ELECTRON_RUN_AS_NODE; // see dev.mjs
-// A smoke run must not contend with an installed Orion/CODE_CHAT instance for
+// A smoke run must not contend with an installed open Friday/CODE_CHAT instance for
 // the single-instance lock or Chromium caches.
-const smokeUserData = mkdtempSync(path.join(os.tmpdir(), "orion-smoke-"));
-env.ORION_SMOKE_USER_DATA = smokeUserData;
+const smokeUserData = mkdtempSync(path.join(os.tmpdir(), "open-friday-smoke-"));
+env.OPEN_FRIDAY_SMOKE_USER_DATA = smokeUserData;
 
 const targetLabel = explicitTarget ? "release artifact" : portable ? "portable" : packaged ? "packaged" : "dev";
 console.log(`[boot-check] launching ${targetLabel} app…`);

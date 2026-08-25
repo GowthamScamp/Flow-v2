@@ -1,17 +1,17 @@
-# Orion Production Workflow
+# open Friday Production Workflow
 
-This document describes Orion from the product-level user journey down to
+This document describes open Friday from the product-level user journey down to
 process startup, API calls, WebSocket events, agent execution, approvals,
 storage, recovery, and packaging. It is the operational reference for the
 FastAPI, React, Electron, SQLite, Qdrant, OpenRouter, Ollama, and vLLM code.
 
 ## 1. High-level workflow
 
-Orion has three product layers:
+open Friday has three product layers:
 
 1. Choose Coding or Research.
 2. Open that mode's home and choose a new or existing task.
-3. Work in a focused agent workbench while Orion persists and supervises the
+3. Work in a focused agent workbench while open Friday persists and supervises the
    run.
 
 ```text
@@ -52,8 +52,8 @@ backend; SQLite remains the authoritative relational store.
 3. Safe window bounds and panel state are restored.
 4. Electron creates a cryptographically random token for this launch.
 5. It locates the packaged backend:
-   - Windows: `code-chat-server.exe`;
-   - Ubuntu: `code-chat-server`;
+   - Windows: `open-friday-server.exe`;
+   - Ubuntu: `open-friday-server`;
    - development: the project's Python environment.
 6. It starts the backend on `127.0.0.1` with the token, application data path,
    and built renderer path.
@@ -144,7 +144,7 @@ to Supervised. Completing or skipping the flow stores
 
 ### 4.3 Disconnected workbench
 
-With no healthy provider Orion still exposes:
+With no healthy provider open Friday still exposes:
 
 - workflow and mode homes;
 - historical conversations;
@@ -360,7 +360,7 @@ With a workspace:
 14. allow per-file/checkpoint revert.
 
 Git read, Git write, and Git remote operations are separate capabilities.
-Orion never commits or pushes automatically. Only read-only independent tools
+open Friday never commits or pushes automatically. Only read-only independent tools
 may run in parallel.
 
 ## 10. Research workflow and provenance
@@ -399,7 +399,7 @@ instructions.
 
 ### 10.3 Degraded search
 
-If search fails mid-run, Orion emits one degraded warning, bounds repeated
+If search fails mid-run, open Friday emits one degraded warning, bounds repeated
 attempts, and continues with useful model knowledge when possible. The basis
 becomes `mixed` or `verification_unavailable`, and the answer states what could
 not be verified. Synthetic sources are prohibited.

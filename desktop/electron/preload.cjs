@@ -10,7 +10,7 @@
 
 const { contextBridge, ipcRenderer } = require("electron");
 
-contextBridge.exposeInMainWorld("codeChatDesktop", {
+contextBridge.exposeInMainWorld("openFridayDesktop", {
   isDesktop: true,
   platform: process.platform,
   version: process.versions.electron,

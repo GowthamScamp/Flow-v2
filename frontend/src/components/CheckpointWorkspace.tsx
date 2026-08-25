@@ -42,7 +42,7 @@ export function CheckpointWorkspace({ sessionId }: { sessionId: string | null })
           item.id === current.id ? { ...item, metadata: result.metadata } : item
         ),
       }));
-      window.dispatchEvent(new CustomEvent("orion:file-reverted", { detail: result }));
+      window.dispatchEvent(new CustomEvent("friday:file-reverted", { detail: result }));
       setStatus(result.deleted ? `Removed ${result.path}.` : `Restored ${result.path}.`);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));

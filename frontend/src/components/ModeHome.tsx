@@ -4,6 +4,7 @@ import {
   Braces,
   FolderOpen,
   FlaskConical,
+  MessageCircle,
   Plus,
   Search,
   Settings,
@@ -15,13 +16,19 @@ import { backend } from "../api/client";
 import type { Bootstrap } from "../api/types";
 import { useApp } from "../store/app";
 import { useComposer } from "../store/composer";
-import { OrionLogo } from "./brand/OrionLogo";
+import { FridayLogo } from "./brand/FridayLogo";
 import { SessionEntry } from "./SessionEntry";
 import { useSessionActions } from "./useSessionActions";
 
-type WorkspaceMode = "coding" | "research";
+type WorkspaceMode = "coding" | "research" | "chat";
 
 const SUGGESTIONS: Record<WorkspaceMode, { title: string; prompt: string }[]> = {
+  chat: [
+    { title: "Think something through", prompt: "Help me think through this decision, laying out the options and tradeoffs." },
+    { title: "Explain a concept", prompt: "Explain this concept clearly, starting from the fundamentals." },
+    { title: "Draft some writing", prompt: "Help me draft and refine a piece of writing." },
+    { title: "Brainstorm ideas", prompt: "Brainstorm ideas with me and help me pick the strongest ones." },
+  ],
   coding: [
     { title: "Understand a repository", prompt: "Explain how this project is structured and identify its main entry points." },
     { title: "Fix failing tests", prompt: "Run the relevant tests, diagnose the failures, implement a focused fix, and verify it." },
@@ -67,6 +74,7 @@ export function ModeHome({
     [bootstrap.sessions, mode, query]
   );
   const research = mode === "research";
+  const chat = mode === "chat";
   const provider = bootstrap.providers.find(
     (item) => item.id === bootstrap.settings.selected_provider_id
   );
@@ -103,7 +111,7 @@ export function ModeHome({
   }
 
   async function openProject() {
-    const path = await window.codeChatDesktop?.selectWorkspace?.();
+    const path = await window.openFridayDesktop?.selectWorkspace?.();
     if (!path) {
       onOpenSettings("workspaces");
       return;
@@ -137,8 +145,8 @@ export function ModeHome({
           Workspaces
         </button>
         <span className="hub-brand">
-          <OrionLogo size={20} />
-          Orion
+          <FridayLogo size={20} />
+          open Friday
         </span>
         <button
           className="icon-button"
@@ -150,16 +158,28 @@ export function ModeHome({
       </header>
 
       <section className="mode-hero">
-        <span className={`mode-hero-icon ${research ? "research" : ""}`}>
-          {research ? <FlaskConical aria-hidden size={24} /> : <Braces aria-hidden size={24} />}
+        <span className={`mode-hero-icon ${research ? "research" : chat ? "chat" : ""}`}>
+          {research ? (
+            <FlaskConical aria-hidden size={24} />
+          ) : chat ? (
+            <MessageCircle aria-hidden size={24} />
+          ) : (
+            <Braces aria-hidden size={24} />
+          )}
         </span>
         <div>
-          <p className="eyebrow">{research ? "Research workspace" : "Coding workspace"}</p>
-          <h1>{research ? "Research Assistant" : "Coding Assistant"}</h1>
+          <p className="eyebrow">
+            {research ? "Research workspace" : chat ? "Chat workspace" : "Coding workspace"}
+          </p>
+          <h1>
+            {research ? "Research Assistant" : chat ? "Chat Assistant" : "Coding Assistant"}
+          </h1>
           <p>
             {research
               ? "Investigate questions, evaluate evidence, and build structured reports."
-              : "Understand repositories, make focused changes, and verify the result."}
+              : chat
+                ? "Think out loud, draft, and explore ideas — no workspace or tools required."
+                : "Understand repositories, make focused changes, and verify the result."}
           </p>
         </div>
         <div className="mode-health">
@@ -172,12 +192,12 @@ export function ModeHome({
         <button className="new-task-card" onClick={() => start()}>
           <Plus aria-hidden size={20} />
           <span>
-            <strong>New {research ? "research" : "coding"} task</strong>
+            <strong>New {research ? "research" : chat ? "chat" : "coding"} task</strong>
             <small>Start with a fresh, focused conversation.</small>
           </span>
           <ArrowRight aria-hidden size={17} />
         </button>
-        {!research && (
+        {!research && !chat && (
           <button className="open-project-card" onClick={() => void openProject()}>
             <FolderOpen aria-hidden size={20} />
             <span>
@@ -202,7 +222,7 @@ export function ModeHome({
               </strong>
               <small>
                 {bootstrap.settings.research.selected_search_profile_id
-                  ? "Orion can search, fetch, and cite configured sources."
+                  ? "open Friday can search, fetch, and cite configured sources."
                   : "Research remains available; current facts will be marked as unverified."}
               </small>
             </span>

@@ -31,7 +31,7 @@ def _memory_store(model: str = "BAAI/bge-small-en-v1.5") -> QdrantVectorStore:
     store._url = ":memory:"
     store._model_name = model
     store._collection = (
-        f"orion_test_{hashlib.sha256(model.encode()).hexdigest()[:10]}"
+        f"open_friday_test_{hashlib.sha256(model.encode()).hexdigest()[:10]}"
     )
     store._client = QdrantClient(location=":memory:")
     store._embedder = _FakeEmbedder()

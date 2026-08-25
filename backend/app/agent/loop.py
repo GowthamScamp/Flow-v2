@@ -102,6 +102,15 @@ class AgentLoop:
         """Install the durable checkpoint sink used by coding write tools."""
         self._tools.set_file_change_callback(callback)
 
+    def set_persist_source_callback(self, callback) -> None:
+        """Install (or wrap) the research source persistence sink."""
+        self._tools.set_persist_source_callback(callback)
+
+    @property
+    def current_tool_call_id(self) -> str | None:
+        """The tool call currently dispatching, for event correlation."""
+        return self._tools.current_tool_call_id
+
     def seal_failed_turn(self) -> None:
         """Make an unexpectedly interrupted turn safe to persist and resume.
 

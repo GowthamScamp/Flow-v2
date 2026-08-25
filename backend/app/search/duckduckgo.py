@@ -1,0 +1,188 @@
+"""DuckDuckGo HTML fallback adapter — the built-in, no-key search provider.
+
+This is a best-effort fallback that parses the public ``html.duckduckgo.com``
+endpoint with the stdlib ``HTMLParser``; DuckDuckGo may change its markup or
+rate-limit automated queries at any time. The ``FallbackSearchProvider`` chain
+makes either failure non-fatal: a configured Tavily/Perplexica/SearXNG profile
+is always preferred, and a DuckDuckGo failure surfaces as an actionable
+``SearchError`` observation, never fabricated results.
+
+The host is pinned — no user-configurable base URL — so this provider can never
+be redirected at an internal service.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from html.parser import HTMLParser
+from urllib.parse import parse_qs, unquote, urlsplit
+
+import httpx
+
+from .base import SearchError, SearchResult
+from .http_limits import SearchResponseTooLarge, request_bounded
+
+_ENDPOINT = "https://html.duckduckgo.com/html/"
+_TIMEOUT_S = 15.0
+_MAX_RESULTS = 10
+_MAX_RESPONSE_BYTES = 2_000_000
+_MAX_TITLE_CHARS = 500
+_MAX_URL_CHARS = 4_000
+_MAX_SNIPPET_CHARS = 20_000
+
+# The html endpoint serves an empty shell to unknown user agents.
+_USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+)
+
+
+def _unwrap_redirect(href: str) -> str:
+    """Resolve DDG's ``//duckduckgo.com/l/?uddg=<urlencoded>`` redirect links."""
+
+    candidate = href.strip()
+    if candidate.startswith("//"):
+        candidate = f"https:{candidate}"
+    parsed = urlsplit(candidate)
+    if parsed.hostname and parsed.hostname.endswith("duckduckgo.com") and parsed.path.startswith("/l/"):
+        target = parse_qs(parsed.query).get("uddg", [""])[0]
+        return unquote(target)
+    return candidate
+
+
+class _DDGResultParser(HTMLParser):
+    """Collects ``result__a`` anchors (title + href) and ``result__snippet`` text."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.results: list[dict[str, str]] = []
+        self._in_title = False
+        self._in_snippet = False
+        self._current: dict[str, str] | None = None
+        self._is_ad = False
+
+    @staticmethod
+    def _classes(attrs: list[tuple[str, str | None]]) -> set[str]:
+        for key, value in attrs:
+            if key == "class" and value:
+                return set(value.split())
+        return set()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        classes = self._classes(attrs)
+        if "result--ad" in classes or "result--ad--small" in classes:
+            self._is_ad = True
+            return
+        if tag == "a" and "result__a" in classes:
+            href = next((v for k, v in attrs if k == "href" and v), "")
+            if self._is_ad:
+                self._is_ad = False
+                return
+            self._current = {"href": href, "title": "", "snippet": ""}
+            self.results.append(self._current)
+            self._in_title = True
+        elif "result__snippet" in classes and self._current is not None:
+            self._in_snippet = True
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "a" and self._in_title:
+            self._in_title = False
+        elif self._in_snippet and tag in {"a", "div", "td", "span"}:
+            self._in_snippet = False
+
+    def handle_data(self, data: str) -> None:
+        if self._current is None:
+            return
+        if self._in_title:
+            self._current["title"] += data
+        elif self._in_snippet:
+            self._current["snippet"] += data
+
+
+class DuckDuckGoSearchProvider:
+    name = "duckduckgo"
+
+    def __init__(
+        self,
+        *,
+        timeout_seconds: float = _TIMEOUT_S,
+        max_results: int = _MAX_RESULTS,
+    ) -> None:
+        timeout = float(timeout_seconds)
+        limit = int(max_results)
+        if not 1.0 <= timeout <= 120.0:
+            raise ValueError("DuckDuckGo timeout_seconds must be between 1 and 120")
+        if not 1 <= limit <= 30:
+            raise ValueError("DuckDuckGo max_results must be between 1 and 30")
+        self._timeout_seconds = timeout
+        self._max_results = limit
+
+    async def search(self, query: str, *, max_results: int = 5) -> list[SearchResult]:
+        limit = max(1, min(int(max_results), self._max_results))
+        try:
+            async with asyncio.timeout(self._timeout_seconds):
+                async with httpx.AsyncClient(timeout=self._timeout_seconds) as client:
+                    resp = await request_bounded(
+                        client,
+                        "POST",
+                        _ENDPOINT,
+                        data={"q": query, "kl": "wt-wt"},
+                        headers={
+                            "User-Agent": _USER_AGENT,
+                            "Accept": "text/html",
+                            "Content-Type": "application/x-www-form-urlencoded",
+                        },
+                        max_bytes=_MAX_RESPONSE_BYTES,
+                    )
+        except TimeoutError as exc:
+            raise SearchError(
+                f"DuckDuckGo did not complete within {self._timeout_seconds:g} seconds."
+            ) from exc
+        except SearchResponseTooLarge as exc:
+            raise SearchError(
+                f"DuckDuckGo response exceeded the {_MAX_RESPONSE_BYTES}-byte limit."
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise SearchError(f"could not reach DuckDuckGo: {exc}") from exc
+
+        if resp.status_code in {202, 403, 429}:
+            raise SearchError(
+                "DuckDuckGo is rate-limiting automated queries right now; retry "
+                "later, or configure a Tavily, Perplexica, or SearXNG search "
+                "profile for reliable results."
+            )
+        if resp.status_code != 200:
+            raise SearchError(f"DuckDuckGo returned HTTP {resp.status_code}.")
+
+        body = resp.text
+        if "anomaly-modal" in body or "challenge-form" in body:
+            raise SearchError(
+                "DuckDuckGo flagged this client as automated; configure a Tavily, "
+                "Perplexica, or SearXNG search profile for reliable results."
+            )
+
+        parser = _DDGResultParser()
+        try:
+            parser.feed(body)
+            parser.close()
+        except Exception as exc:  # HTMLParser rarely raises, but never crash the loop
+            raise SearchError("DuckDuckGo returned unparseable HTML.") from exc
+
+        output: list[SearchResult] = []
+        for item in parser.results:
+            url = _unwrap_redirect(item["href"])[:_MAX_URL_CHARS]
+            parsed = urlsplit(url)
+            if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+                continue
+            title = " ".join(item["title"].split())[:_MAX_TITLE_CHARS]
+            snippet = " ".join(item["snippet"].split())[:_MAX_SNIPPET_CHARS]
+            output.append(SearchResult(title=title or url, url=url, snippet=snippet))
+            if len(output) >= limit:
+                break
+        if not output:
+            raise SearchError(
+                "DuckDuckGo returned no parseable results — its markup may have "
+                "changed, or the query was blocked. Configure a Tavily, Perplexica, "
+                "or SearXNG search profile for reliable results."
+            )
+        return output

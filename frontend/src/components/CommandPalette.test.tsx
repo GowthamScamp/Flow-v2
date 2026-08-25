@@ -84,12 +84,12 @@ describe("CommandPalette", () => {
         {...baseProps}
         onOpenChange={vi.fn()}
         onSelectWorkspace={onSelectWorkspace}
-        workspaces={[{ id: "w1", name: "orion", path: "C:/repos/orion" }] as never}
+        workspaces={[{ id: "w1", name: "sample-repo", path: "C:/repos/sample-repo" }] as never}
         selectedWorkspaceId="w2"
       />
     );
 
-    fireEvent.click(screen.getByText("orion"));
+    fireEvent.click(screen.getByText("sample-repo"));
     expect(onSelectWorkspace).toHaveBeenCalledWith("w1");
   });
 });

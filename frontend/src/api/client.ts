@@ -14,6 +14,9 @@ import type {
   WorkspaceProfile,
   PermissionMap,
   ArtifactRecord,
+  GraphBuildResponse,
+  GraphQueryInput,
+  GraphStatus,
   ResearchDocument,
   ResearchNote,
   ResearchSource,
@@ -29,7 +32,7 @@ let tokenPromise: Promise<string | null> | null = null;
 
 export function authToken(): Promise<string | null> {
   if (!tokenPromise) {
-    tokenPromise = window.codeChatDesktop?.getAuthToken?.().catch(() => null) ?? Promise.resolve(null);
+    tokenPromise = window.openFridayDesktop?.getAuthToken?.().catch(() => null) ?? Promise.resolve(null);
   }
   return tokenPromise;
 }
@@ -231,6 +234,17 @@ export const backend = {
   searchWorkspace: (id: string, query: string) =>
     api<{ matches: { path: string; line: number; preview: string }[] }>(`/workspaces/${encodeURIComponent(id)}/search?q=${encodeURIComponent(query)}`),
   git: (id: string) => api<{ available: boolean; branch: string | null; status: string[]; error: string | null }>(`/workspaces/${encodeURIComponent(id)}/git`),
+  graphStatus: (id: string) =>
+    api<GraphStatus>(`/workspaces/${encodeURIComponent(id)}/graph`),
+  buildGraph: (id: string) =>
+    api<GraphBuildResponse>(`/workspaces/${encodeURIComponent(id)}/graph/build`, {
+      method: "POST",
+    }),
+  queryGraph: (id: string, value: GraphQueryInput) =>
+    api<{ output: string }>(`/workspaces/${encodeURIComponent(id)}/graph/query`, {
+      method: "POST",
+      body: JSON.stringify(value),
+    }, 90_000),
   instructions: (id: string) => api<{ instructions: { path: string; content: string }[] }>(`/workspaces/${encodeURIComponent(id)}/instructions`),
   createSession: (value: Record<string, unknown>) =>
     api<SessionSummary>("/sessions", { method: "POST", body: JSON.stringify(value) }),

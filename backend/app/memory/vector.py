@@ -183,7 +183,7 @@ class QdrantVectorStore:
             metadata.get("memory_id")
             or hashlib.sha256(f"{session_id}\0{text}".encode("utf-8")).hexdigest()
         )
-        point_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"orion-memory:{digest}"))
+        point_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"open-friday-memory:{digest}"))
         scalar_metadata = {
             key: value
             for key, value in metadata.items()

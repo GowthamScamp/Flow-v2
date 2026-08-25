@@ -1,9 +1,17 @@
 import { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight, TerminalSquare } from "lucide-react";
-import type { ToolCard } from "../store/session";
+import type { LiveSource, ToolCard } from "../store/session";
+import { SourceChipRow } from "./SourceCard";
 
 /** A collapsible card for one tool call: name + args, expandable to the result. */
-export function ToolCallCard({ card }: { card: ToolCard }) {
+export function ToolCallCard({
+  card,
+  sources = [],
+}: {
+  card: ToolCard;
+  /** Research sources this call registered, rendered as chips beneath it. */
+  sources?: LiveSource[];
+}) {
   const [open, setOpen] = useState(card.status === "error");
   const argKeys = Object.keys(card.args);
   const output = card.liveOutput ?? card.result;
@@ -48,6 +56,7 @@ export function ToolCallCard({ card }: { card: ToolCard }) {
           )}
         </div>
       )}
+      <SourceChipRow sources={sources} />
     </div>
   );
 }

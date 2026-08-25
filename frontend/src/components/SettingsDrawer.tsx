@@ -51,7 +51,7 @@ export function SettingsDrawer({
         >
           <header className="settings-drawer-head">
             <div>
-              <p className="eyebrow">Orion</p>
+              <p className="eyebrow">open Friday</p>
               <Dialog.Title>Settings</Dialog.Title>
             </div>
             <Dialog.Close asChild>

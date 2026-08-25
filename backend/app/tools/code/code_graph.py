@@ -1,0 +1,104 @@
+"""code_graph — query the workspace's graphify knowledge graph.
+
+Read-only: every action maps to a fixed-argv graphify subcommand run against
+the workspace's ``graphify-out/graph.json``. The graph is built and updated in
+the background by :class:`app.graph.runtime.GraphifyRuntime`; a missing graph
+or binary is a normal failure observation, never a crash.
+"""
+
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING
+
+from ..base import Tool, ToolContext, ToolResult
+
+if TYPE_CHECKING:
+    from ...graph.runtime import GraphifyRuntime
+
+_MAX_INPUT_CHARS = 500
+
+
+class CodeGraphTool(Tool):
+    name = "code_graph"
+    description = (
+        "Query the pre-built code knowledge graph of this workspace. Prefer this "
+        "over repeated search_code for structural questions: action='query' answers "
+        "'where/how is X implemented, what calls Y' (BFS over the graph); "
+        "action='path' finds the relationship chain between two named nodes; "
+        "action='explain' describes one node and its neighbors; action='affected' "
+        "lists what breaks if a node changes. Fall back to search_code when the "
+        "graph lacks an answer."
+    )
+    parameters = {
+        "type": "object",
+        "properties": {
+            "action": {
+                "type": "string",
+                "enum": ["query", "path", "explain", "affected"],
+                "description": "Which graph operation to run.",
+            },
+            "query": {
+                "type": "string",
+                "description": "The question (query), node name (explain/affected).",
+            },
+            "source": {"type": "string", "description": "path action: the start node."},
+            "target": {"type": "string", "description": "path action: the end node."},
+            "depth": {
+                "type": "integer",
+                "description": "affected action: reverse traversal depth (1-5, default 2).",
+            },
+        },
+        "required": ["action"],
+    }
+
+    def __init__(self, runtime: "GraphifyRuntime | None" = None) -> None:
+        self._runtime = runtime
+
+    def _resolve_runtime(self) -> "GraphifyRuntime":
+        if self._runtime is not None:
+            return self._runtime
+        from ...services import get_graphify_runtime
+
+        return get_graphify_runtime()
+
+    async def execute(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+        if ctx.workspace_dir is None:
+            return ToolResult.failure("code_graph requires a workspace.")
+        action = str(args.get("action") or "").strip()
+
+        def clean(key: str) -> str:
+            return str(args.get(key) or "").strip()[:_MAX_INPUT_CHARS]
+
+        if action == "query":
+            question = clean("query")
+            if not question:
+                return ToolResult.failure("action 'query' requires a non-empty 'query'.")
+            arguments = [question, "--budget", "2000"]
+        elif action == "explain":
+            node = clean("query")
+            if not node:
+                return ToolResult.failure("action 'explain' requires 'query' (the node name).")
+            arguments = [node]
+        elif action == "affected":
+            node = clean("query")
+            if not node:
+                return ToolResult.failure("action 'affected' requires 'query' (the node name).")
+            depth = args.get("depth")
+            depth_value = depth if isinstance(depth, int) and 1 <= depth <= 5 else 2
+            arguments = [node, "--depth", str(depth_value)]
+        elif action == "path":
+            source, target = clean("source"), clean("target")
+            if not source or not target:
+                return ToolResult.failure("action 'path' requires both 'source' and 'target'.")
+            arguments = [source, target]
+        else:
+            return ToolResult.failure(
+                "action must be one of: query, path, explain, affected."
+            )
+
+        runtime = self._resolve_runtime()
+        try:
+            output = await runtime.run_query(ctx.workspace_dir, action, arguments)
+        except Exception as exc:
+            return ToolResult.failure(f"code_graph failed: {exc}")
+        return ToolResult.success(output.strip() or "(the graph returned no output)")

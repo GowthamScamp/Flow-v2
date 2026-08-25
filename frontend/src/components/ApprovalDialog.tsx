@@ -36,7 +36,7 @@ export function ApprovalDialog() {
     : kind.includes("command") || kind.includes("shell") || kind.includes("process")
       ? "This command can change files or system state. Review the exact command before allowing it."
       : isWrite
-        ? "Only the reviewed content below will be applied. Orion will reject the write if the file changed meanwhile."
+        ? "Only the reviewed content below will be applied. open Friday will reject the write if the file changed meanwhile."
         : "Review the requested action and its scope before allowing it.";
 
   return (

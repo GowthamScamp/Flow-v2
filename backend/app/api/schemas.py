@@ -24,7 +24,7 @@ class SearchProfileTestResult(StrictRequest):
 
 
 class SessionCreate(StrictRequest):
-    mode: Literal["coding", "research", "skeleton"] = "coding"
+    mode: Literal["coding", "research", "chat", "skeleton"] = "coding"
     title: str = Field(default="", max_length=200)
     provider_id: str | None = Field(default=None, max_length=64)
     workspace_id: str | None = Field(default=None, max_length=64)
@@ -48,6 +48,14 @@ class OllamaPullRequest(StrictRequest):
         max_length=200,
         pattern=r"^[A-Za-z0-9][A-Za-z0-9._/+:-]{0,199}$",
     )
+
+
+class GraphQueryRequest(StrictRequest):
+    action: Literal["query", "path", "explain", "affected"]
+    query: str | None = Field(default=None, min_length=1, max_length=500)
+    source: str | None = Field(default=None, min_length=1, max_length=500)
+    target: str | None = Field(default=None, min_length=1, max_length=500)
+    depth: int | None = Field(default=None, ge=1, le=5)
 
 
 class FileWrite(StrictRequest):

@@ -100,6 +100,7 @@ def build_coding_loop(
     temperature: float | None = None,
     max_tokens: int | None = None,
     initial_history: list[ChatMessage] | None = None,
+    graph_available: bool = False,
 ) -> AgentLoop:
     """Build the coding-mode loop: the seven coding tools, the coding system
     prompt, a sandbox (Docker if available, else local), and the approval gate.
@@ -108,6 +109,8 @@ def build_coding_loop(
     can be injected for tests; otherwise they're auto-selected. ``confirm_writes``
     routes every file edit through the approval callback as a diff (the browser
     review flow); off by default so scripted/headless runs aren't gated.
+    ``graph_available`` registers the ``code_graph`` tool and its prompt section
+    when a graphify knowledge graph exists (or is building) for this workspace.
     """
     box = sandbox or build_sandbox(workspace_dir)
     ws = str(workspace_dir) if workspace_dir is not None else str(box_workspace(box))
@@ -122,13 +125,13 @@ def build_coding_loop(
         plan=plan,
     )
     registry = ToolRegistry(ctx)
-    for tool in coding_tools():
+    for tool in coding_tools(include_graph=graph_available):
         registry.register(tool)
     registry.register(PlanTool())
     return AgentLoop(
         llm=llm or build_llm_client(),
         tools=registry,
-        system_prompt=coding_system_prompt(ws),
+        system_prompt=coding_system_prompt(ws, graph_available=graph_available),
         budget=budget,
         temperature=temperature,
         max_tokens=max_tokens,

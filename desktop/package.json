@@ -1,9 +1,9 @@
 {
-  "name": "orion",
-  "productName": "Orion",
+  "name": "open-friday",
+  "productName": "open Friday",
   "version": "2.0.0",
   "author": "Gowtham",
-  "description": "Orion local-first AI coding and research workspace.",
+  "description": "open Friday local-first AI coding and research workspace.",
   "private": true,
   "main": "electron/main.cjs",
   "engines": {

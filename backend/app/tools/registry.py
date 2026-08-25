@@ -43,6 +43,14 @@ class ToolRegistry:
     def set_file_change_callback(self, callback) -> None:
         self._ctx.record_file_change = callback
 
+    def set_persist_source_callback(self, callback) -> None:
+        self._ctx.persist_source = callback
+
+    @property
+    def current_tool_call_id(self) -> str | None:
+        """The model tool invocation currently executing, if any."""
+        return self._ctx.current_tool_call_id
+
     async def dispatch(
         self, name: str, raw_arguments: str, *, tool_call_id: str | None = None
     ) -> ToolResult:
@@ -142,6 +150,10 @@ _TOOL_CAPABILITIES = {
     "list_dir": "filesystem_read",
     "read_file": "filesystem_read",
     "search_code": "filesystem_read",
+    # Fixed argv against the user-pinned local graphify binary, reading a
+    # workspace artifact (graphify-out/graph.json) — read-only, not shell or
+    # code execution.
+    "code_graph": "filesystem_read",
     "write_file": "filesystem_write",
     "edit_file": "filesystem_write",
     "run_command": "shell_commands",

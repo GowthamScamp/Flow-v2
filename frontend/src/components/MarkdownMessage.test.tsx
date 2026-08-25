@@ -47,8 +47,13 @@ describe("MarkdownMessage", () => {
     const { container, rerender } = render(
       <MarkdownMessage text={"```python\nx = 1\n```"} />
     );
-    await waitFor(() =>
-      expect(container.querySelector(".shiki-line")).not.toBeNull()
+    // Shiki loads its grammar through a dynamic import, so the first highlight
+    // is bounded by module loading rather than by rendering. The default 1s
+    // budget is met when this file runs alone but not when the whole suite
+    // loads in parallel.
+    await waitFor(
+      () => expect(container.querySelector(".shiki-line")).not.toBeNull(),
+      { timeout: 10_000 }
     );
 
     rerender(<MarkdownMessage text={"```python\nx = 1\ny = 2\n```"} />);

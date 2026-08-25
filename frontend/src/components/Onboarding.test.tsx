@@ -27,8 +27,8 @@ const provider: ProviderProfile = {
 
 const workspace: WorkspaceProfile = {
   id: "workspace-1",
-  name: "Orion",
-  path: "C:\\Projects\\Orion",
+  name: "open Friday",
+  path: "C:\\Projects\\open Friday",
   permission_mode: "supervised",
   execution_profile: "no_exec",
   trusted: false,
@@ -76,6 +76,16 @@ const bootstrap: Bootstrap = {
       searxng_base_url: null,
       max_sources: 20,
       fetch_timeout_seconds: 20,
+      fallback_enabled: true,
+      fallback_cooldown_seconds: 120,
+    },
+    code_graph: {
+      enabled: true,
+      binary_path: null,
+      auto_build: true,
+      auto_update: true,
+      update_debounce_seconds: 30,
+      build_timeout_seconds: 600,
     },
     privacy: {
       retain_history: true,
@@ -87,7 +97,7 @@ const bootstrap: Bootstrap = {
     memory: {
       enabled: false,
       url: "http://127.0.0.1:6333",
-      collection_prefix: "orion_memory",
+      collection_prefix: "open_friday_memory",
       embedding_model: "BAAI/bge-small-en-v1.5",
       timeout_seconds: 10,
       api_key_configured: false,

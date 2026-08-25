@@ -71,12 +71,12 @@ export function TaskCenter({ sessions }: { sessions: SessionSummary[] }) {
               const session = latestSessions.find(
                 (item) => item.id === run.session_id
               );
-              void window.codeChatDesktop?.notify?.(
+              void window.openFridayDesktop?.notify?.(
                 run.status === "awaiting_approval"
-                  ? "Orion needs approval"
+                  ? "open Friday needs approval"
                   : run.status === "completed"
-                    ? "Orion task completed"
-                    : "Orion task failed",
+                    ? "open Friday task completed"
+                    : "open Friday task failed",
                 session?.title ?? "Agent task"
               );
             }

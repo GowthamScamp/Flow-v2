@@ -29,11 +29,11 @@ const releasePython = path.join(
   windows ? "Scripts" : "bin",
   windows ? "python.exe" : "python"
 );
-const stampFile = path.join(releaseVenv, ".orion-release-environment.json");
+const stampFile = path.join(releaseVenv, ".open-friday-release-environment.json");
 const requirementFile = windows ? "requirements-dev.lock" : "requirements-ubuntu.txt";
-const configuredPython = process.env.ORION_BUILD_PYTHON?.trim();
+const configuredPython = process.env.OPEN_FRIDAY_BUILD_PYTHON?.trim();
 if (configuredPython && (!path.isAbsolute(configuredPython) || !existsSync(configuredPython))) {
-  throw new Error("ORION_BUILD_PYTHON must point to an existing absolute Python executable");
+  throw new Error("OPEN_FRIDAY_BUILD_PYTHON must point to an existing absolute Python executable");
 }
 const sourcePython = configuredPython || (windows ? "py" : "python3");
 const sourcePythonArgs = !configuredPython && sourcePython === "py" ? ["-3"] : [];

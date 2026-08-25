@@ -8,14 +8,16 @@ import { formatShortcut, matchesShortcut, modalIsOpen } from "../lib/shortcuts";
 import { useApp } from "../store/app";
 import { useSession } from "../store/session";
 import { ArtifactPanel } from "./ArtifactPanel";
+import { CapabilityChips } from "./CapabilityChips";
 import { CommandPalette } from "./CommandPalette";
 import { useConfirm } from "./ConfirmDialog";
 import { Conversation } from "./Conversation";
 import { RuntimePanel } from "./RuntimePanel";
 import { SessionSidebar } from "./SessionSidebar";
+import { Toasts } from "./Toasts";
 import { TopBar } from "./TopBar";
 
-type WorkbenchMode = "coding" | "research";
+type WorkbenchMode = "coding" | "research" | "chat";
 
 /**
  * The application shell.
@@ -283,6 +285,13 @@ export function Workbench({
     <SessionSidebar
       onNewConversation={newConversation}
       mode={requestedMode}
+      // A conversation's mode is fixed at creation, so switching modes starts a
+      // new one in that workspace rather than converting this one.
+      onSelectMode={(next) => {
+        if (next === requestedMode) return;
+        startConversation(next);
+        goto(`/${next}/new`);
+      }}
       onOpenSession={(id) => goto(`/${requestedMode}/${id}`)}
       // Both open the drawer over this screen. Audit used to navigate to
       // `/audit`, which matches no workbench route — so opening the activity log
@@ -302,7 +311,16 @@ export function Workbench({
     />
   );
 
-  const workArea = compact ? (
+  // Chat is conversation-only: no artifact or runtime surfaces, wide measure.
+  const chatOnly = requestedMode === "chat";
+
+  const workArea = chatOnly ? (
+    <div className="work-area">
+      <section className="center-surface">
+        <Conversation />
+      </section>
+    </div>
+  ) : compact ? (
     <div className="work-area">
       <section className="center-surface">
         <Conversation />
@@ -324,7 +342,7 @@ export function Workbench({
     </div>
   ) : (
     <PanelGroup
-      autoSaveId="orion:artifact-layout"
+      autoSaveId="friday:artifact-layout"
       className="work-area"
       direction="horizontal"
     >
@@ -397,7 +415,11 @@ export function Workbench({
         </div>
       )}
 
-      {compact ? (
+      <CapabilityChips />
+
+      {chatOnly ? (
+        <div className="workbench-stack">{workArea}</div>
+      ) : compact ? (
         <div className="workbench-stack">
           {workArea}
           {runtimeOpen && (
@@ -415,7 +437,7 @@ export function Workbench({
         </div>
       ) : (
         <PanelGroup
-          autoSaveId="orion:runtime-layout"
+          autoSaveId="friday:runtime-layout"
           className="workbench-stack"
           direction="vertical"
         >
@@ -452,7 +474,7 @@ export function Workbench({
           {main}
         </>
       ) : (
-        <PanelGroup autoSaveId="orion:primary-layout" className="app-panels" direction="horizontal">
+        <PanelGroup autoSaveId="friday:primary-layout" className="app-panels" direction="horizontal">
           {sidebarOpen && (
             <>
               <Panel id="sidebar" order={1} defaultSize={19} minSize={14} maxSize={32}>
@@ -478,12 +500,13 @@ export function Workbench({
         onArtifactTab={setArtifactTab}
         onStartConversation={(next) => {
           startConversation(next);
-          goto(next === "research" ? "/research/new" : "/coding/new");
+          goto(`/${next}/new`);
         }}
         onToggleSidebar={toggleSidebar}
         onToggleArtifact={toggleArtifact}
         onToggleRuntime={toggleRuntime}
       />
+      <Toasts />
     </div>
   );
 }

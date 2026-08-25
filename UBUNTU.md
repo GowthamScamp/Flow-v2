@@ -27,7 +27,7 @@ sudo apt-get install -y \
 
 Install Node.js 22.12 or later using the organization-approved method.
 
-Optional runtime prerequisites are not installed by Orion:
+Optional runtime prerequisites are not installed by open Friday:
 
 - Ollama daemon and models;
 - Qdrant endpoint;
@@ -47,7 +47,7 @@ backend/.release-venv/bin/python -m pytest -q backend/tests
 ```
 
 The release environment uses `python3` by default. Set
-`ORION_BUILD_PYTHON=/absolute/path/to/python3` when the intended Python 3.11+
+`OPEN_FRIDAY_BUILD_PYTHON=/absolute/path/to/python3` when the intended Python 3.11+
 interpreter is not the first `python3` on `PATH`.
 
 Then:
@@ -64,8 +64,8 @@ Finally:
 
 ```bash
 cd ../desktop
-export ORION_PROJECT_HOMEPAGE="https://github.com/your-account/your-repository"
-export ORION_LINUX_MAINTAINER="Your Name <you@example.com>"
+export OPEN_FRIDAY_PROJECT_HOMEPAGE="https://github.com/your-account/your-repository"
+export OPEN_FRIDAY_LINUX_MAINTAINER="Your Name <you@example.com>"
 npm run dist:linux
 ```
 
@@ -103,7 +103,7 @@ The release gate must confirm:
 
 ## Managed vLLM on Ubuntu
 
-Managed mode expects `vllm` to be available on `PATH`. Orion does not create a
+Managed mode expects `vllm` to be available on `PATH`. open Friday does not create a
 Python environment or install GPU packages.
 
 Select a model folder containing:
@@ -123,7 +123,7 @@ tensor parallel size
 GPU memory utilization
 ```
 
-Orion launches:
+open Friday launches:
 
 ```text
 vllm serve <canonical-model-folder>
@@ -172,7 +172,7 @@ ollama --version
 ollama list
 ```
 
-The Settings UI can discover, inspect, and pull a model. Orion does not install
+The Settings UI can discover, inspect, and pull a model. open Friday does not install
 the daemon.
 
 ## Qdrant
@@ -184,7 +184,7 @@ or cloud endpoint:
 http://127.0.0.1:6333
 ```
 
-Orion does not start Qdrant through Docker. FastEmbed runs in the packaged
+open Friday does not start Qdrant through Docker. FastEmbed runs in the packaged
 backend process and may prepare the configured embedding model on first use.
 
 The Qdrant test must report healthy before vector memory is enabled for release

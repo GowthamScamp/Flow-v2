@@ -8,7 +8,7 @@
 import { authToken } from "../api/client";
 import { normalizeServerEvent, type ClientMessage, type ServerEvent } from "./events";
 
-export type Mode = "skeleton" | "coding" | "research";
+export type Mode = "skeleton" | "coding" | "research" | "chat";
 
 export interface WsHandlers {
   onEvent: (event: ServerEvent) => void;
@@ -91,7 +91,7 @@ export class ChatSocket {
       return;
     }
     if (this.closedByUser || generation !== this.generation) return;
-    const protocols = token ? ["orion.v2", `orion.auth.${token}`] : ["orion.v2"];
+    const protocols = token ? ["friday.v2", `friday.auth.${token}`] : ["friday.v2"];
     let ws: WebSocket;
     try {
       ws = new WebSocket(

@@ -11,7 +11,7 @@ import type {
   SearchProfileKind,
 } from "../api/types";
 import { useApp } from "../store/app";
-import { useTheme } from "../store/theme";
+import { THEME_FAMILIES, useTheme } from "../store/theme";
 import { useConfirm } from "./ConfirmDialog";
 import { ProviderSettingsPanel } from "./ProviderSettings";
 import {
@@ -26,6 +26,7 @@ export type Section =
   | "workspaces"
   | "permissions"
   | "research"
+  | "code-graph"
   | "memory"
   | "agent"
   | "appearance"
@@ -41,6 +42,7 @@ const sections: { id: Section; label: string; description: string }[] = [
   { id: "workspaces", label: "Workspaces", description: "Projects and recent folders" },
   { id: "permissions", label: "Permissions & sandbox", description: "Approval and execution posture" },
   { id: "research", label: "Search & research", description: "Sources, fetch, and search backends" },
+  { id: "code-graph", label: "Code graph", description: "graphify indexing for coding workspaces" },
   { id: "memory", label: "Vector memory", description: "Qdrant, FastEmbed, and health" },
   { id: "agent", label: "Agent", description: "Context, output, turns, and retries" },
   { id: "appearance", label: "Appearance", description: "Theme, scale, and reduced motion" },
@@ -100,9 +102,9 @@ export function SettingsView({
     try {
       const saved = await backend.saveSettings(next);
       let desktopWarning = "";
-      if (window.codeChatDesktop) {
+      if (window.openFridayDesktop) {
         try {
-          await window.codeChatDesktop.applyDesktopSettings(saved.desktop);
+          await window.openFridayDesktop.applyDesktopSettings(saved.desktop);
         } catch (error) {
           desktopWarning = error instanceof Error ? error.message : String(error);
         }
@@ -147,6 +149,7 @@ export function SettingsView({
             },
           });
         }} />}
+        {section === "code-graph" && <CodeGraphSettings draft={draft} setDraft={setDraft} />}
         {(section === "agent" || section === "limits") && <LimitSettings draft={draft} setDraft={setDraft} />}
         {(section === "privacy" || section === "memory") && <PrivacySettings draft={draft} setDraft={setDraft} />}
         {(section === "appearance" || section === "shortcuts") && <AppearanceSettings draft={draft} setDraft={setDraft} />}
@@ -165,9 +168,9 @@ function WorkspaceSettings({ bootstrap, refresh, onSelect, onRuntimeChange }: { 
   const confirm = useConfirm();
   async function add() {
     try {
-      const path = await window.codeChatDesktop?.selectWorkspace();
+      const path = await window.openFridayDesktop?.selectWorkspace();
       if (!path) {
-        setStatus(window.codeChatDesktop ? "No folder selected." : "The native folder picker is available in the desktop app.");
+        setStatus(window.openFridayDesktop ? "No folder selected." : "The native folder picker is available in the desktop app.");
         return;
       }
       const parts = path.split(/[\\/]/).filter(Boolean);
@@ -277,7 +280,7 @@ function PermissionSettings({
       workspace.permission_mode !== "full" &&
       !(await confirm({
         title: `Enable full permissions for “${workspace.name}”?`,
-        body: "Orion stops asking for approval on most actions in this workspace. Hard policy blocks stay active.",
+        body: "open Friday stops asking for approval on most actions in this workspace. Hard policy blocks stay active.",
         confirmLabel: "Enable full permissions",
         tone: "danger",
       }))
@@ -466,6 +469,21 @@ function PermissionRow({
   );
 }
 
+/** Per-kind defaults for the "add search profile" form. */
+const SEARCH_KIND_DEFAULTS: Record<SearchProfileKind, { name: string; baseUrl: string }> = {
+  tavily: { name: "Tavily", baseUrl: "https://api.tavily.com" },
+  searxng: { name: "Local SearXNG", baseUrl: "http://127.0.0.1:8080" },
+  perplexica: { name: "Perplexica", baseUrl: "http://127.0.0.1:3000" },
+  duckduckgo: { name: "DuckDuckGo", baseUrl: "https://html.duckduckgo.com" },
+};
+
+const SEARCH_KIND_BADGE: Record<SearchProfileKind, string> = {
+  tavily: "TV",
+  searxng: "SX",
+  perplexica: "PX",
+  duckduckgo: "DG",
+};
+
 function ResearchSettings({ bootstrap, refresh, draft, setDraft, onDeactivate }: DraftProps & { bootstrap: Bootstrap; refresh: () => Promise<void>; onDeactivate: (profileId: string) => Promise<void> }) {
   const [adding, setAdding] = useState(false);
   const [kind, setKind] = useState<SearchProfileKind>("tavily");
@@ -474,7 +492,10 @@ function ResearchSettings({ bootstrap, refresh, draft, setDraft, onDeactivate }:
   const [apiKey, setApiKey] = useState("");
   const [maxResults, setMaxResults] = useState(10);
   const [timeoutSeconds, setTimeoutSeconds] = useState(20);
+  const [chatProvider, setChatProvider] = useState("");
+  const [chatModel, setChatModel] = useState("");
   const [status, setStatus] = useState<Record<string, string>>({});
+  const keyRequired = kind === "tavily";
 
   function selectProfile(profile: SearchProfile | null) {
     setDraft({
@@ -496,7 +517,10 @@ function ResearchSettings({ bootstrap, refresh, draft, setDraft, onDeactivate }:
         base_url: baseUrl,
         max_results: maxResults,
         timeout_seconds: timeoutSeconds,
-        ...(kind === "tavily" && apiKey.trim() ? { api_key: apiKey.trim() } : {}),
+        ...(keyRequired && apiKey.trim() ? { api_key: apiKey.trim() } : {}),
+        ...(kind === "perplexica" && chatProvider.trim() && chatModel.trim()
+          ? { chat_provider: chatProvider.trim(), chat_model: chatModel.trim() }
+          : {}),
       });
       setApiKey("");
       setAdding(false);
@@ -544,27 +568,46 @@ function ResearchSettings({ bootstrap, refresh, draft, setDraft, onDeactivate }:
   const profiles = bootstrap.search_profiles ?? [];
   return <div className="settings-stack">
     <article className={`settings-card ${draft.research.selected_search_profile_id === null ? "selected" : ""}`}>
-      <div className="settings-card-main"><input type="radio" name="search-profile" checked={draft.research.selected_search_profile_id === null} onChange={() => selectProfile(null)} /><span className="provider-badge">AI</span><div><strong>Model knowledge only</strong><small>Research remains available without a search service. Orion labels unverified answers and never fabricates citations.</small></div></div>
+      <div className="settings-card-main"><input type="radio" name="search-profile" checked={draft.research.selected_search_profile_id === null} onChange={() => selectProfile(null)} /><span className="provider-badge">AI</span><div><strong>Model knowledge only</strong><small>Research remains available without a search service. open Friday labels unverified answers and never fabricates citations.</small></div></div>
     </article>
     {profiles.map((profile) => <article className={`settings-card ${draft.research.selected_search_profile_id === profile.id ? "selected" : ""}`} key={profile.id}>
-      <div className="settings-card-main"><input type="radio" name="search-profile" disabled={!profile.enabled || (profile.kind === "tavily" && !profile.api_key_configured)} checked={draft.research.selected_search_profile_id === profile.id} onChange={() => selectProfile(profile)} /><span className="provider-badge">{profile.kind === "tavily" ? "TV" : "SX"}</span><div><strong>{profile.name}</strong><code>{profile.kind} · {profile.max_results} results · {profile.timeout_seconds}s</code><small>{profile.base_url}</small></div></div>
-      <div className="settings-card-meta"><span className={`health-pill ${profile.last_health}`}>{profile.last_health}</span><span>{profile.kind === "searxng" ? "No key required" : profile.api_key_configured ? "Key stored" : "No key"}</span><span>{profile.enabled ? "Enabled" : "Disabled"}</span></div>
+      <div className="settings-card-main"><input type="radio" name="search-profile" disabled={!profile.enabled || (profile.kind === "tavily" && !profile.api_key_configured)} checked={draft.research.selected_search_profile_id === profile.id} onChange={() => selectProfile(profile)} /><span className="provider-badge">{SEARCH_KIND_BADGE[profile.kind] ?? "??"}</span><div><strong>{profile.name}</strong><code>{profile.kind} · {profile.max_results} results · {profile.timeout_seconds}s</code><small>{profile.base_url}</small></div></div>
+      <div className="settings-card-meta"><span className={`health-pill ${profile.last_health}`}>{profile.last_health}</span><span>{profile.kind !== "tavily" ? "No key required" : profile.api_key_configured ? "Key stored" : "No key"}</span><span>{profile.enabled ? "Enabled" : "Disabled"}</span></div>
       <div className="card-actions"><button onClick={() => void test(profile)}>Test</button><button onClick={() => void toggle(profile)}>{profile.enabled ? "Disable" : "Enable"}</button><button className="danger-link" onClick={() => void remove(profile)}>Remove</button></div>
       {(status[profile.id] || profile.last_error) && <p className={`inline-status ${profile.last_health === "unhealthy" ? "error" : ""}`}>{status[profile.id] || profile.last_error}</p>}
     </article>)}
     {adding ? <article className="settings-card form-card">
-      <SelectRow label="Search service" value={kind} options={["tavily", "searxng"]} onChange={(value) => { const next = value as SearchProfileKind; setKind(next); setApiKey(""); setName(next === "tavily" ? "Tavily" : "Local SearXNG"); setBaseUrl(next === "tavily" ? "https://api.tavily.com" : "http://127.0.0.1:8080"); }} />
+      <SelectRow label="Search service" value={kind} options={["tavily", "perplexica", "searxng", "duckduckgo"]} onChange={(value) => { const next = value as SearchProfileKind; setKind(next); setApiKey(""); setChatProvider(""); setChatModel(""); setName(SEARCH_KIND_DEFAULTS[next].name); setBaseUrl(SEARCH_KIND_DEFAULTS[next].baseUrl); }} />
+      <p className="settings-hint">{kind === "perplexica" ? "Perplexica is self-hosted and returns a synthesized answer with cited sources. Point this at your instance (localhost is expected); its own provider keys stay in Perplexica." : kind === "duckduckgo" ? "The built-in no-key fallback. Best effort — DuckDuckGo may rate-limit automated queries, so prefer Tavily or Perplexica as the primary." : kind === "searxng" ? "A trusted SearXNG instance you host. No API key is sent." : "Tavily's hosted search API. Requires an API key, stored in the OS credential store."}</p>
       <TextRow label="Profile name" value={name} onChange={setName} />
-      <TextRow label="Base URL" value={baseUrl} onChange={setBaseUrl} mono readOnly={kind === "tavily"} />
-      {kind === "tavily" && <label className="setting-row"><span>API key</span><input type="password" autoComplete="new-password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} /></label>}
+      <TextRow label="Base URL" value={baseUrl} onChange={setBaseUrl} mono readOnly={kind === "tavily" || kind === "duckduckgo"} />
+      {keyRequired && <label className="setting-row"><span>API key</span><input type="password" autoComplete="new-password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} /></label>}
+      {kind === "perplexica" && <><TextRow label="Chat provider id (optional)" value={chatProvider} onChange={setChatProvider} mono /><TextRow label="Chat model key (optional)" value={chatModel} onChange={setChatModel} mono /></>}
       <NumberRow label="Maximum results" value={maxResults} min={1} max={100} onChange={setMaxResults} />
       <NumberRow label="Timeout (seconds)" value={timeoutSeconds} min={1} max={120} onChange={setTimeoutSeconds} />
-      <div className="button-row"><button className="quiet-action" onClick={() => { setAdding(false); setApiKey(""); }}>Cancel</button><button className="primary-action" disabled={!name.trim() || !baseUrl.trim() || (kind === "tavily" && !apiKey.trim()) || maxResults < 1 || maxResults > 100 || timeoutSeconds < 1 || timeoutSeconds > 120} onClick={() => void add()}>Add & test search profile</button></div>
+      <div className="button-row"><button className="quiet-action" onClick={() => { setAdding(false); setApiKey(""); }}>Cancel</button><button className="primary-action" disabled={!name.trim() || !baseUrl.trim() || (keyRequired && !apiKey.trim()) || maxResults < 1 || maxResults > 100 || timeoutSeconds < 1 || timeoutSeconds > 120} onClick={() => void add()}>Add & test search profile</button></div>
       {status.new && <p className="inline-status error">{status.new}</p>}
     </article> : <button className="add-card" onClick={() => setAdding(true)}>＋ Add search profile</button>}
+    <ToggleRow label="Fall back to built-in DuckDuckGo search" checked={draft.research.fallback_enabled} onChange={(fallback_enabled) => setDraft({ ...draft, research: { ...draft.research, fallback_enabled } })} />
+    <p className="settings-hint">When the selected profile is unavailable — or none is configured — research keeps working through the built-in no-key DuckDuckGo adapter, and the run reports which provider actually answered.</p>
+    <NumberRow label="Fallback cooldown (seconds)" value={draft.research.fallback_cooldown_seconds} min={10} max={3600} onChange={(fallback_cooldown_seconds) => setDraft({ ...draft, research: { ...draft.research, fallback_cooldown_seconds } })} />
     <NumberRow label="Maximum sources per run" value={draft.research.max_sources} min={1} max={200} onChange={(max_sources) => setDraft({ ...draft, research: { ...draft.research, max_sources } })} />
     <NumberRow label="Fetch timeout (seconds)" value={draft.research.fetch_timeout_seconds} min={1} max={120} onChange={(fetch_timeout_seconds) => setDraft({ ...draft, research: { ...draft.research, fetch_timeout_seconds } })} />
-    <div className="safety-callout"><strong>Provenance boundary</strong><p>Private and metadata addresses are blocked, redirects are revalidated, downloads are bounded, and notes must cite fetched source excerpts.</p></div>
+    <div className="safety-callout"><strong>Provenance boundary</strong><p>Private and metadata addresses are blocked for hosted services, redirects are revalidated, downloads are bounded, and notes must cite fetched source excerpts. A provider's synthesized answer is treated as a lead to verify, never as evidence.</p></div>
+  </div>;
+}
+
+/** graphify code-knowledge-graph integration for coding workspaces. */
+function CodeGraphSettings({ draft, setDraft }: DraftProps) {
+  return <div className="settings-stack">
+    <ToggleRow label="Enable the code knowledge graph" checked={draft.code_graph.enabled} onChange={(enabled) => setDraft({ ...draft, code_graph: { ...draft.code_graph, enabled } })} />
+    <p className="settings-hint">open Friday indexes an attached coding workspace with the external <code>graphify</code> CLI (<code>pip install graphifyy</code>) so the agent can answer structural questions — what calls what, what breaks if this changes — instead of grepping repeatedly. Indexing is local AST parsing only: builds run with credentials stripped from the environment, so nothing is sent to a model.</p>
+    <TextRow label="graphify binary path (optional)" value={draft.code_graph.binary_path ?? ""} onChange={(value) => setDraft({ ...draft, code_graph: { ...draft.code_graph, binary_path: value.trim() ? value : null } })} mono />
+    <ToggleRow label="Build automatically when a workspace is attached" checked={draft.code_graph.auto_build} onChange={(auto_build) => setDraft({ ...draft, code_graph: { ...draft.code_graph, auto_build } })} />
+    <ToggleRow label="Update automatically after file edits" checked={draft.code_graph.auto_update} onChange={(auto_update) => setDraft({ ...draft, code_graph: { ...draft.code_graph, auto_update } })} />
+    <NumberRow label="Update debounce (seconds)" value={draft.code_graph.update_debounce_seconds} min={5} max={600} onChange={(update_debounce_seconds) => setDraft({ ...draft, code_graph: { ...draft.code_graph, update_debounce_seconds } })} />
+    <NumberRow label="Build timeout (seconds)" value={draft.code_graph.build_timeout_seconds} min={30} max={3600} onChange={(build_timeout_seconds) => setDraft({ ...draft, code_graph: { ...draft.code_graph, build_timeout_seconds } })} />
+    <div className="safety-callout"><strong>Where the graph lives</strong><p>Each workspace keeps its graph in its own <code>graphify-out/</code> directory, which is graphify&apos;s convention. Add that directory to the repository&apos;s .gitignore — open Friday never edits your files to do it.</p></div>
   </div>;
 }
 function LimitSettings({ draft, setDraft }: DraftProps) { return <div className="settings-stack"><NumberRow label="Maximum agent turns" value={draft.agent.max_turns} min={1} max={200} onChange={(max_turns) => setDraft({ ...draft, agent: { ...draft.agent, max_turns } })} /><NumberRow label="Context window" value={draft.agent.context_window} min={1024} max={10_000_000} onChange={(context_window) => setDraft({ ...draft, agent: { ...draft.agent, context_window } })} /><NumberRow label="Maximum output tokens" value={draft.agent.max_output_tokens} min={1} max={1_000_000} onChange={(max_output_tokens) => setDraft({ ...draft, agent: { ...draft.agent, max_output_tokens } })} /><NumberRow label="Provider retries" value={draft.agent.retry_count} min={0} max={10} onChange={(retry_count) => setDraft({ ...draft, agent: { ...draft.agent, retry_count } })} /></div>; }
@@ -610,6 +653,43 @@ function PrivacySettings({ draft, setDraft }: DraftProps) {
     </div>
   </div>;
 }
+/**
+ * Theme families, applied live and persisted locally (like light/dark) rather
+ * than in AppSettings — this is a per-device viewing preference, and painting
+ * it immediately is how the picker previews itself.
+ */
+function ThemeFamilyPicker() {
+  const family = useTheme((state) => state.family);
+  const setFamily = useTheme((state) => state.setFamily);
+  return (
+    <div className="settings-subsection">
+      <div className="settings-subsection-heading">
+        <div><strong>Theme family</strong><p>Applies to both light and dark; the accent stays independent.</p></div>
+      </div>
+      <div className="theme-family-grid">
+        {THEME_FAMILIES.map((item) => (
+          <button
+            type="button"
+            key={item.id}
+            className={`theme-family-card ${family === item.id ? "active" : ""}`}
+            aria-pressed={family === item.id}
+            onClick={() => setFamily(item.id)}
+          >
+            <span className="theme-family-swatches" data-theme-family={item.id === "friday" ? undefined : item.id} aria-hidden>
+              <i style={{ background: "var(--surface-raised)" }} />
+              <i style={{ background: "var(--surface-subtle)" }} />
+              <i style={{ background: "var(--accent)" }} />
+              <i style={{ background: "var(--text-soft)" }} />
+            </span>
+            <strong>{item.label}</strong>
+            <small>{item.blurb}</small>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function AppearanceSettings({ draft, setDraft }: DraftProps) {
   function setShortcut(action: ShortcutAction, value: string) {
     setDraft({
@@ -623,6 +703,7 @@ function AppearanceSettings({ draft, setDraft }: DraftProps) {
 
   return <div className="settings-stack">
     <SelectRow label="Theme" value={draft.appearance.theme} options={["system", "light", "dark"]} onChange={(theme) => setDraft({ ...draft, appearance: { ...draft.appearance, theme: theme as AppSettings["appearance"]["theme"] } })} />
+    <ThemeFamilyPicker />
     <NumberRow label="Interface scale" value={draft.appearance.font_scale} min={0.75} max={2} step={0.05} onChange={(font_scale) => setDraft({ ...draft, appearance: { ...draft.appearance, font_scale } })} />
     <ToggleRow label="Reduce motion" checked={draft.appearance.reduced_motion} onChange={(reduced_motion) => setDraft({ ...draft, appearance: { ...draft.appearance, reduced_motion } })} />
     <div className="settings-subsection">
@@ -644,7 +725,7 @@ function AppearanceSettings({ draft, setDraft }: DraftProps) {
   </div>;
 }
 function DesktopSettings({ bootstrap, draft, setDraft }: DraftProps & { bootstrap: Bootstrap }) {
-  const bridge = window.codeChatDesktop;
+  const bridge = window.openFridayDesktop;
   const [diagnostics, setDiagnostics] = useState<CodeChatDesktopDiagnostics | null>(null);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);

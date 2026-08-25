@@ -28,6 +28,8 @@ VLLM_DEFAULT_BASE_URL = "http://127.0.0.1:8000/v1"
 QDRANT_DEFAULT_URL = "http://127.0.0.1:6333"
 TAVILY_DEFAULT_BASE_URL = "https://api.tavily.com"
 SEARXNG_DEFAULT_BASE_URL = "http://127.0.0.1:8080"
+PERPLEXICA_DEFAULT_BASE_URL = "http://127.0.0.1:3000"
+DUCKDUCKGO_DEFAULT_BASE_URL = "https://html.duckduckgo.com"
 
 _PROFILE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 _SECRET_REF = re.compile(r"^(?:keyring|memory|env):[A-Za-z0-9_.:-]{1,240}$")
@@ -124,6 +126,8 @@ class ProviderHealth(str, Enum):
 class SearchProfileKind(str, Enum):
     TAVILY = "tavily"
     SEARXNG = "searxng"
+    PERPLEXICA = "perplexica"
+    DUCKDUCKGO = "duckduckgo"
 
 
 class SearchProfileHealth(str, Enum):
@@ -276,19 +280,27 @@ def normalize_provider_base_url(kind: ProviderKind | str, value: str | None) -> 
 def normalize_search_base_url(kind: SearchProfileKind | str, value: str | None) -> str:
     """Canonicalize a search endpoint without enabling credential exfiltration.
 
-    Tavily keys may only be sent to Tavily's official HTTPS API. SearXNG is
-    intentionally configurable for a local instance, so loopback/private HTTP
-    endpoints are accepted while public endpoints must use HTTPS. Credential-
-    bearing URLs, metadata targets, ambiguous numeric hosts, queries, and
-    fragments are rejected for both kinds.
+    Tavily keys may only be sent to Tavily's official HTTPS API, and DuckDuckGo
+    is pinned to its public HTML endpoint (no override at all). SearXNG and
+    Perplexica are self-hosted by definition, so loopback/private HTTP endpoints
+    are the *expected* configuration — the same trust decision already made for
+    SearXNG and local provider endpoints (Ollama/vLLM). SSRF exposure for those
+    kinds stays bounded because the URL is set only by the authenticated local
+    user through settings REST, no stored credential is ever attached to search
+    requests, cloud metadata hosts and link-local/multicast/reserved addresses
+    remain hard-blocked, and every response is size/time-bounded. Credential-
+    bearing URLs, ambiguous numeric hosts, queries, and fragments are rejected
+    for every kind.
     """
 
     search_kind = SearchProfileKind(kind)
-    default = (
-        TAVILY_DEFAULT_BASE_URL
-        if search_kind is SearchProfileKind.TAVILY
-        else SEARXNG_DEFAULT_BASE_URL
-    )
+    defaults = {
+        SearchProfileKind.TAVILY: TAVILY_DEFAULT_BASE_URL,
+        SearchProfileKind.SEARXNG: SEARXNG_DEFAULT_BASE_URL,
+        SearchProfileKind.PERPLEXICA: PERPLEXICA_DEFAULT_BASE_URL,
+        SearchProfileKind.DUCKDUCKGO: DUCKDUCKGO_DEFAULT_BASE_URL,
+    }
+    default = defaults[search_kind]
     raw = (value or default).strip()
     parts = urlsplit(raw)
     if parts.scheme not in {"http", "https"} or not parts.hostname:
@@ -337,13 +349,21 @@ def normalize_search_base_url(kind: SearchProfileKind | str, value: str | None) 
             raise ValueError("Tavily base_url must not contain a custom API path")
         return TAVILY_DEFAULT_BASE_URL
 
+    if search_kind is SearchProfileKind.DUCKDUCKGO:
+        if parts.scheme != "https" or hostname != "html.duckduckgo.com":
+            raise ValueError("DuckDuckGo base_url is fixed and cannot be overridden")
+        if port not in {None, 443} or path not in {"", "/html"}:
+            raise ValueError("DuckDuckGo base_url is fixed and cannot be overridden")
+        return DUCKDUCKGO_DEFAULT_BASE_URL
+
+    kind_label = "Perplexica" if search_kind is SearchProfileKind.PERPLEXICA else "SearXNG"
     if address is not None and not address.is_loopback and (
         address.is_link_local
         or address.is_multicast
         or address.is_unspecified
         or address.is_reserved
     ):
-        raise ValueError("SearXNG base_url targets an unsafe address")
+        raise ValueError(f"{kind_label} base_url targets an unsafe address")
     local_http = bool(
         hostname == "localhost"
         or hostname.endswith(_BLOCKED_HOST_SUFFIXES)
@@ -351,8 +371,13 @@ def normalize_search_base_url(kind: SearchProfileKind | str, value: str | None) 
         or (address is not None and (address.is_loopback or address.is_private))
     )
     if parts.scheme == "http" and not local_http:
-        raise ValueError("public SearXNG base_url must use HTTPS")
-    if path.endswith("/search"):
+        raise ValueError(f"public {kind_label} base_url must use HTTPS")
+    if search_kind is SearchProfileKind.PERPLEXICA:
+        for suffix in ("/api/search", "/search", "/api"):
+            if path.endswith(suffix):
+                path = path[: -len(suffix)].rstrip("/")
+                break
+    elif path.endswith("/search"):
         path = path[:-7].rstrip("/")
     host_for_url = f"[{hostname}]" if ":" in hostname else hostname
     netloc = f"{host_for_url}:{port}" if port is not None else host_for_url
@@ -492,6 +517,13 @@ class SearchProfile(StrictModel):
     secret_ref: str | None = Field(default=None, max_length=256, repr=False)
     max_results: int = Field(default=10, ge=1, le=100)
     timeout_seconds: float = Field(default=20.0, ge=1.0, le=120.0)
+    # Perplexica-only model overrides (no key material — Perplexica holds its
+    # own provider credentials; these merely select which of its models to use).
+    chat_provider: str | None = Field(default=None, max_length=200)
+    chat_model: str | None = Field(default=None, max_length=200)
+    embedding_provider: str | None = Field(default=None, max_length=200)
+    embedding_model: str | None = Field(default=None, max_length=200)
+    optimization_mode: Literal["speed", "balanced", "quality"] = "balanced"
     enabled: bool = True
     last_health: SearchProfileHealth = SearchProfileHealth.UNKNOWN
     last_error: str | None = Field(default=None, max_length=2_000)
@@ -513,11 +545,29 @@ class SearchProfile(StrictModel):
             raise ValueError("secret_ref must be an opaque keyring, memory, or env reference")
         return value
 
+    @field_validator("chat_provider", "chat_model", "embedding_provider", "embedding_model")
+    @classmethod
+    def validate_model_override(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}", cleaned):
+            raise ValueError("model overrides contain unsupported characters")
+        return cleaned
+
     @model_validator(mode="after")
     def normalize_and_validate(self) -> "SearchProfile":
         object.__setattr__(self, "base_url", normalize_search_base_url(self.kind, self.base_url))
-        if self.kind is SearchProfileKind.SEARXNG and self.secret_ref is not None:
-            raise ValueError("SearXNG profiles do not accept API-key credentials")
+        if self.kind is not SearchProfileKind.TAVILY and self.secret_ref is not None:
+            raise ValueError(
+                f"{self.kind.value} profiles do not accept API-key credentials"
+            )
+        if self.kind is not SearchProfileKind.PERPLEXICA and any(
+            (self.chat_provider, self.chat_model, self.embedding_provider, self.embedding_model)
+        ):
+            raise ValueError("model overrides are only valid on Perplexica profiles")
         return self
 
 
@@ -529,6 +579,11 @@ class SearchProfileCreate(StrictModel):
     api_key: SecretStr | None = Field(default=None, exclude=True, repr=False)
     max_results: int = Field(default=10, ge=1, le=100)
     timeout_seconds: float = Field(default=20.0, ge=1.0, le=120.0)
+    chat_provider: str | None = Field(default=None, max_length=200)
+    chat_model: str | None = Field(default=None, max_length=200)
+    embedding_provider: str | None = Field(default=None, max_length=200)
+    embedding_model: str | None = Field(default=None, max_length=200)
+    optimization_mode: Literal["speed", "balanced", "quality"] = "balanced"
     enabled: bool = True
 
 
@@ -539,6 +594,11 @@ class SearchProfileUpdate(StrictModel):
     clear_api_key: bool = False
     max_results: int | None = Field(default=None, ge=1, le=100)
     timeout_seconds: float | None = Field(default=None, ge=1.0, le=120.0)
+    chat_provider: str | None = Field(default=None, max_length=200)
+    chat_model: str | None = Field(default=None, max_length=200)
+    embedding_provider: str | None = Field(default=None, max_length=200)
+    embedding_model: str | None = Field(default=None, max_length=200)
+    optimization_mode: Literal["speed", "balanced", "quality"] | None = None
     enabled: bool | None = None
 
     @model_validator(mode="after")
@@ -555,6 +615,11 @@ class SearchProfilePublic(StrictModel):
     base_url: str
     max_results: int
     timeout_seconds: float
+    chat_provider: str | None = None
+    chat_model: str | None = None
+    embedding_provider: str | None = None
+    embedding_model: str | None = None
+    optimization_mode: Literal["speed", "balanced", "quality"] = "balanced"
     enabled: bool
     last_health: SearchProfileHealth
     last_error: str | None
@@ -757,10 +822,42 @@ class ResearchSettings(StrictModel):
     # Literal, not a patterned `str`: both reject exactly the same values, but a
     # pattern is erased to a bare `string` in the OpenAPI schema, so the generated
     # client contract could not express the constraint the backend already enforces.
-    search_backend: Literal["disabled", "tavily", "searxng"] = "disabled"
+    search_backend: Literal[
+        "disabled", "tavily", "searxng", "perplexica", "duckduckgo"
+    ] = "disabled"
     searxng_base_url: str | None = None
     max_sources: int = Field(default=20, ge=1, le=200)
     fetch_timeout_seconds: float = Field(default=20.0, ge=1.0, le=120.0)
+    # The built-in no-key DuckDuckGo fallback keeps research working when the
+    # selected profile is down or nothing is configured yet.
+    fallback_enabled: bool = True
+    fallback_cooldown_seconds: float = Field(default=120.0, ge=10.0, le=3_600.0)
+
+
+class CodeGraphSettings(StrictModel):
+    """graphify code-knowledge-graph integration for coding workspaces.
+
+    The graph is built by the external ``graphify`` CLI (``pip install
+    graphifyy``) with local AST parsing only — builds run under a scrubbed
+    environment so graphify's optional LLM community-labeling never activates.
+    """
+
+    enabled: bool = True
+    # Explicit binary override for installs not on PATH (e.g. the packaged app).
+    binary_path: Path | None = None
+    auto_build: bool = True
+    auto_update: bool = True
+    update_debounce_seconds: float = Field(default=30.0, ge=5.0, le=600.0)
+    build_timeout_seconds: float = Field(default=600.0, ge=30.0, le=3_600.0)
+
+    @field_validator("binary_path")
+    @classmethod
+    def normalize_binary_path(cls, value: Path | None) -> Path | None:
+        if value is None:
+            return None
+        if len(str(value)) > 4_096:
+            raise ValueError("binary_path must not exceed 4096 characters")
+        return value.expanduser().resolve(strict=False)
 
 
 class PrivacySettings(StrictModel):
@@ -775,7 +872,7 @@ class VectorMemorySettings(StrictModel):
     enabled: bool = False
     url: str = Field(default=QDRANT_DEFAULT_URL, max_length=2_048)
     collection_prefix: str = Field(
-        default="orion_memory", min_length=1, max_length=100, pattern=r"^[A-Za-z0-9_-]+$"
+        default="open_friday_memory", min_length=1, max_length=100, pattern=r"^[A-Za-z0-9_-]+$"
     )
     embedding_model: str = Field(
         default="BAAI/bge-small-en-v1.5", min_length=1, max_length=300
@@ -870,6 +967,7 @@ class AppSettings(StrictModel):
     permissions: PermissionSettings = Field(default_factory=PermissionSettings)
     agent: AgentLimits = Field(default_factory=AgentLimits)
     research: ResearchSettings = Field(default_factory=ResearchSettings)
+    code_graph: CodeGraphSettings = Field(default_factory=CodeGraphSettings)
     privacy: PrivacySettings = Field(default_factory=PrivacySettings)
     memory: VectorMemorySettings = Field(default_factory=VectorMemorySettings)
     appearance: AppearanceSettings = Field(default_factory=AppearanceSettings)
@@ -918,9 +1016,12 @@ __all__ = [
     "QDRANT_DEFAULT_URL",
     "SEARXNG_DEFAULT_BASE_URL",
     "TAVILY_DEFAULT_BASE_URL",
+    "PERPLEXICA_DEFAULT_BASE_URL",
+    "DUCKDUCKGO_DEFAULT_BASE_URL",
     "AgentLimits",
     "AppearanceSettings",
     "AppSettings",
+    "CodeGraphSettings",
     "DesktopSettings",
     "ExecutionProfile",
     "ModelInfo",

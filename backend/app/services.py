@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from . import config as config_module
+from .graph.runtime import GraphifyRuntime
 from .llm.provider_service import ProviderRuntimeService
 from .llm.vllm_runtime import VllmRuntimeSupervisor
 from .operations.manager import OperationManager
@@ -16,6 +17,8 @@ _operation_manager: OperationManager | None = None
 _operation_path: Path | None = None
 _provider_runtime: ProviderRuntimeService | None = None
 _provider_runtime_path: Path | None = None
+_graphify_runtime: GraphifyRuntime | None = None
+_graphify_path: Path | None = None
 
 
 def get_settings_service() -> SettingsService:
@@ -48,6 +51,15 @@ def get_operation_manager() -> OperationManager:
     return _operation_manager
 
 
+def get_graphify_runtime() -> GraphifyRuntime:
+    global _graphify_runtime, _graphify_path
+    path = Path(config_module.config.settings_db_path)
+    if _graphify_runtime is None or _graphify_path != path:
+        _graphify_runtime = GraphifyRuntime(get_settings_service())
+        _graphify_path = path
+    return _graphify_runtime
+
+
 async def shutdown_services() -> None:
     """Stop process-owned work before application shutdown.
 
@@ -60,24 +72,29 @@ async def shutdown_services() -> None:
         await _operation_manager.aclose()
     if _provider_runtime is not None:
         await _provider_runtime.aclose()
+    if _graphify_runtime is not None:
+        await _graphify_runtime.aclose()
 
 
 def reset_services() -> None:
     """Discard cached services after a test or explicit data-directory change."""
     global _operation_manager, _operation_path, _provider_runtime, _provider_runtime_path
-    global _settings_service, _settings_path
+    global _settings_service, _settings_path, _graphify_runtime, _graphify_path
     _settings_service = None
     _settings_path = None
     _operation_manager = None
     _operation_path = None
     _provider_runtime = None
     _provider_runtime_path = None
+    _graphify_runtime = None
+    _graphify_path = None
     from .memory.vector import reset_vector_store_cache
 
     reset_vector_store_cache()
 
 
 __all__ = [
+    "get_graphify_runtime",
     "get_operation_manager",
     "get_provider_runtime",
     "get_settings_service",

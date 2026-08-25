@@ -60,7 +60,7 @@ def render_pdf(title: str, markdown: str) -> bytes:
         topMargin=20 * mm,
         bottomMargin=18 * mm,
         title=title,
-        author="Orion",
+        author="open Friday",
     )
     styles = getSampleStyleSheet()
     styles.add(
@@ -135,7 +135,7 @@ def render_pdf(title: str, markdown: str) -> bytes:
         canvas.saveState()
         canvas.setFont("Helvetica", 8)
         canvas.setFillColor(colors.HexColor("#777980"))
-        canvas.drawCentredString(A4[0] / 2, 9 * mm, f"Orion research report - {doc.page}")
+        canvas.drawCentredString(A4[0] / 2, 9 * mm, f"open Friday research report - {doc.page}")
         canvas.restoreState()
 
     document.build(story, onFirstPage=footer, onLaterPages=footer)

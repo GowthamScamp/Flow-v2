@@ -25,7 +25,7 @@ def api_client(tmp_path, monkeypatch):
     from app.main import app
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.setenv("CODE_CHAT_AUTH_TOKEN", _TOKEN)
+    monkeypatch.setenv("OPEN_FRIDAY_AUTH_TOKEN", _TOKEN)
     monkeypatch.setattr(config_module, "config", config_module.load_config())
     reset_services()
     reset_audit_log()
@@ -74,10 +74,10 @@ def test_v2_websocket_uses_subprotocol_auth_and_v2_envelope(api_client):
     with client.websocket_connect(
         f"/api/v2/ws?session_id={created.json()['id']}",
         headers={"origin": "http://127.0.0.1"},
-        subprotocols=["orion.v2", f"orion.auth.{_TOKEN}"],
+        subprotocols=["friday.v2", f"friday.auth.{_TOKEN}"],
     ) as ws:
         ready = ws.receive_json()
-        assert ws.accepted_subprotocol == "orion.v2"
+        assert ws.accepted_subprotocol == "friday.v2"
         assert ready["version"] == "2.0"
         assert ready["type"] == "ready"
         assert ready["session_id"] == created.json()["id"]

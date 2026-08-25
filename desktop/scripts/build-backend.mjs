@@ -2,7 +2,7 @@
  * Build the standalone backend binary with PyInstaller.
  *
  * Run from the desktop workspace so `npm run dist` is a single command; the spec
- * file itself (backend/code-chat-server.spec) owns what goes in and what stays
+ * file itself (backend/open-friday-server.spec) owns what goes in and what stays
  * out.
  */
 
@@ -38,7 +38,7 @@ const preflight = spawnSync(
       "import os",
       "import fastapi, fastembed, httpx, pydantic, pypdf, qdrant_client, reportlab, uvicorn",
       "from app.settings import build_secret_store",
-      "store = build_secret_store(service_name='CODE_CHAT_BUILD_PREFLIGHT')",
+      "store = build_secret_store(service_name='OPEN_FRIDAY_BUILD_PREFLIGHT')",
       "assert os.name != 'nt' or store.durable, 'Windows Credential Manager is unavailable'",
     ].join("; "),
   ],
@@ -57,7 +57,7 @@ const result = spawnSync(
   [
     "-m",
     "PyInstaller",
-    "code-chat-server.spec",
+    "open-friday-server.spec",
     "--clean",
     "--noconfirm",
     "--distpath",
@@ -73,8 +73,8 @@ if (result.status !== 0) {
   process.exit(result.status ?? 1);
 }
 
-const binaryName = isWindows ? "code-chat-server.exe" : "code-chat-server";
-const out = path.join(backendDir, "dist-server", "code-chat-server", binaryName);
+const binaryName = isWindows ? "open-friday-server.exe" : "open-friday-server";
+const out = path.join(backendDir, "dist-server", "open-friday-server", binaryName);
 if (!existsSync(out)) {
   console.error(`[build-backend] expected binary missing: ${out}`);
   process.exit(1);

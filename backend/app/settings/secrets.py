@@ -113,6 +113,7 @@ class KeyringSecretStore:
     """OS credential-store adapter loaded lazily so keyring remains optional."""
 
     def __init__(self, *, service_name: str = "CODE_CHAT", backend=None) -> None:
+        # "CODE_CHAT" is a storage anchor — see CREDENTIAL_SERVICE_NAME below.
         if backend is None:
             try:
                 import keyring
@@ -293,6 +294,7 @@ class WindowsCredentialSecretStore:
     def __init__(
         self,
         *,
+        # "CODE_CHAT" is a storage anchor — see CREDENTIAL_SERVICE_NAME below.
         service_name: str = "CODE_CHAT",
         api: _WindowsCredentialApi | None = None,
     ) -> None:
@@ -421,7 +423,18 @@ class CompositeSecretStore:
             self._memory.delete(reference)
 
 
-def build_secret_store(*, service_name: str = "CODE_CHAT") -> CompositeSecretStore:
+#: STORAGE ANCHOR — do not rename to match the product.
+#:
+#: This is the service name every credential is filed under in Windows
+#: Credential Manager / the OS keyring. Profiles store only an opaque
+#: ``keyring:<uuid>`` reference, so changing this string makes every saved API
+#: key unreadable with no way to recover it — the user would have to re-enter
+#: them all. It intentionally outlives the code-chat -> Orion -> open Friday
+#: renames, exactly like the userData directory in desktop/electron/main.cjs.
+CREDENTIAL_SERVICE_NAME = "CODE_CHAT"
+
+
+def build_secret_store(*, service_name: str = CREDENTIAL_SERVICE_NAME) -> CompositeSecretStore:
     if os.name == "nt":
         # Desktop credentials must either persist durably or fail visibly. A
         # successful-looking save that becomes a memory reference is unsafe and

@@ -559,6 +559,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_id}/graph": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Workspace Graph Status
+         * @description Code-knowledge-graph status for a workspace (graphify integration).
+         */
+        get: operations["workspace_graph_status_api_v1_workspaces__workspace_id__graph_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/graph/build": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Build Workspace Graph
+         * @description Start (or return the in-flight) background graph build for a workspace.
+         */
+        post: operations["build_workspace_graph_api_v1_workspaces__workspace_id__graph_build_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/graph/query": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Query Workspace Graph
+         * @description Run a read-only graph query with the same argv/caps as the agent tool.
+         */
+        post: operations["query_workspace_graph_api_v1_workspaces__workspace_id__graph_query_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions": {
         parameters: {
             query?: never;
@@ -930,6 +990,7 @@ export interface components {
             permissions?: components["schemas"]["PermissionSettings"];
             agent?: components["schemas"]["AgentLimits"];
             research?: components["schemas"]["ResearchSettings"];
+            code_graph?: components["schemas"]["CodeGraphSettings"];
             privacy?: components["schemas"]["PrivacySettings"];
             memory?: components["schemas"]["VectorMemorySettings"];
             appearance?: components["schemas"]["AppearanceSettings"];
@@ -963,6 +1024,43 @@ export interface components {
              */
             font_scale: number;
         };
+        /**
+         * CodeGraphSettings
+         * @description graphify code-knowledge-graph integration for coding workspaces.
+         *
+         *     The graph is built by the external ``graphify`` CLI (``pip install
+         *     graphifyy``) with local AST parsing only — builds run under a scrubbed
+         *     environment so graphify's optional LLM community-labeling never activates.
+         */
+        CodeGraphSettings: {
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /** Binary Path */
+            binary_path?: string | null;
+            /**
+             * Auto Build
+             * @default true
+             */
+            auto_build: boolean;
+            /**
+             * Auto Update
+             * @default true
+             */
+            auto_update: boolean;
+            /**
+             * Update Debounce Seconds
+             * @default 30
+             */
+            update_debounce_seconds: number;
+            /**
+             * Build Timeout Seconds
+             * @default 600
+             */
+            build_timeout_seconds: number;
+        };
         /** DesktopSettings */
         DesktopSettings: {
             /**
@@ -994,6 +1092,22 @@ export interface components {
             content: string;
             /** Expected Sha256 */
             expected_sha256: string;
+        };
+        /** GraphQueryRequest */
+        GraphQueryRequest: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "query" | "path" | "explain" | "affected";
+            /** Query */
+            query?: string | null;
+            /** Source */
+            source?: string | null;
+            /** Target */
+            target?: string | null;
+            /** Depth */
+            depth?: number | null;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -1161,7 +1275,7 @@ export interface components {
              * @default disabled
              * @enum {string}
              */
-            search_backend: "disabled" | "tavily" | "searxng";
+            search_backend: "disabled" | "tavily" | "searxng" | "perplexica" | "duckduckgo";
             /** Searxng Base Url */
             searxng_base_url?: string | null;
             /**
@@ -1174,6 +1288,16 @@ export interface components {
              * @default 20
              */
             fetch_timeout_seconds: number;
+            /**
+             * Fallback Enabled
+             * @default true
+             */
+            fallback_enabled: boolean;
+            /**
+             * Fallback Cooldown Seconds
+             * @default 120
+             */
+            fallback_cooldown_seconds: number;
         };
         /** SearchProfileCreate */
         SearchProfileCreate: {
@@ -1196,6 +1320,20 @@ export interface components {
              * @default 20
              */
             timeout_seconds: number;
+            /** Chat Provider */
+            chat_provider?: string | null;
+            /** Chat Model */
+            chat_model?: string | null;
+            /** Embedding Provider */
+            embedding_provider?: string | null;
+            /** Embedding Model */
+            embedding_model?: string | null;
+            /**
+             * Optimization Mode
+             * @default balanced
+             * @enum {string}
+             */
+            optimization_mode: "speed" | "balanced" | "quality";
             /**
              * Enabled
              * @default true
@@ -1211,7 +1349,7 @@ export interface components {
          * SearchProfileKind
          * @enum {string}
          */
-        SearchProfileKind: "tavily" | "searxng";
+        SearchProfileKind: "tavily" | "searxng" | "perplexica" | "duckduckgo";
         /** SearchProfilePublic */
         SearchProfilePublic: {
             /** Id */
@@ -1225,6 +1363,20 @@ export interface components {
             max_results: number;
             /** Timeout Seconds */
             timeout_seconds: number;
+            /** Chat Provider */
+            chat_provider?: string | null;
+            /** Chat Model */
+            chat_model?: string | null;
+            /** Embedding Provider */
+            embedding_provider?: string | null;
+            /** Embedding Model */
+            embedding_model?: string | null;
+            /**
+             * Optimization Mode
+             * @default balanced
+             * @enum {string}
+             */
+            optimization_mode: "speed" | "balanced" | "quality";
             /** Enabled */
             enabled: boolean;
             last_health: components["schemas"]["SearchProfileHealth"];
@@ -1284,6 +1436,16 @@ export interface components {
             max_results?: number | null;
             /** Timeout Seconds */
             timeout_seconds?: number | null;
+            /** Chat Provider */
+            chat_provider?: string | null;
+            /** Chat Model */
+            chat_model?: string | null;
+            /** Embedding Provider */
+            embedding_provider?: string | null;
+            /** Embedding Model */
+            embedding_model?: string | null;
+            /** Optimization Mode */
+            optimization_mode?: ("speed" | "balanced" | "quality") | null;
             /** Enabled */
             enabled?: boolean | null;
         };
@@ -1294,7 +1456,7 @@ export interface components {
              * @default coding
              * @enum {string}
              */
-            mode: "coding" | "research" | "skeleton";
+            mode: "coding" | "research" | "chat" | "skeleton";
             /**
              * Title
              * @default
@@ -1343,7 +1505,7 @@ export interface components {
             url: string;
             /**
              * Collection Prefix
-             * @default orion_memory
+             * @default open_friday_memory
              */
             collection_prefix: string;
             /**
@@ -3139,11 +3301,123 @@ export interface operations {
             };
         };
     };
+    workspace_graph_status_api_v1_workspaces__workspace_id__graph_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-code-chat-token"?: string | null;
+            };
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    build_workspace_graph_api_v1_workspaces__workspace_id__graph_build_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-code-chat-token"?: string | null;
+            };
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    query_workspace_graph_api_v1_workspaces__workspace_id__graph_query_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-code-chat-token"?: string | null;
+            };
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GraphQueryRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     sessions_api_v1_sessions_get: {
         parameters: {
             query?: {
                 limit?: number;
-                mode?: ("coding" | "research" | "skeleton") | null;
+                mode?: ("coding" | "research" | "chat" | "skeleton") | null;
                 cursor?: number | null;
                 status?: ("active" | "idle") | null;
             };

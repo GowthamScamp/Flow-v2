@@ -71,6 +71,9 @@ class Config:
 
     @property
     def db_path(self) -> Path:
+        # STORAGE ANCHOR — do not rename to match the product. This filename
+        # holds every persisted session, message, run, and research source.
+        # See desktop/electron/main.cjs for the matching userData anchor.
         return self.data_dir / "code_chat.db"
 
     @property

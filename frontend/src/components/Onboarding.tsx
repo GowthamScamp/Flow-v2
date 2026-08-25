@@ -7,7 +7,7 @@ import type {
   VllmRuntimeConfig,
 } from "../api/types";
 import { providerNeedsApiKey, providerPresets, providerTemplates } from "../providers";
-import { OrionLogo } from "./brand/OrionLogo";
+import { FridayLogo } from "./brand/FridayLogo";
 
 interface Props {
   bootstrap: Bootstrap;
@@ -108,7 +108,7 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
   }
 
   async function browseModel() {
-    const selected = await window.codeChatDesktop?.selectModelFolder?.();
+    const selected = await window.openFridayDesktop?.selectModelFolder?.();
     if (selected) {
       setRuntime({ ...runtime, model_path: selected });
       if (!runtime.served_model_name) {
@@ -121,7 +121,7 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
   }
 
   async function browseWorkspace() {
-    const selected = await window.codeChatDesktop?.selectWorkspace?.();
+    const selected = await window.openFridayDesktop?.selectWorkspace?.();
     if (!selected) return;
     setWorkspacePath(selected);
     const parts = selected.split(/[\\/]/).filter(Boolean);
@@ -189,7 +189,7 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
     <main className="onboarding-shell">
       <section className="onboarding-card" aria-labelledby="onboarding-title">
         <div className="brand-lockup">
-          <span className="brand-mark"><OrionLogo size={21} /></span> ORION
+          <span className="brand-mark"><FridayLogo size={21} /></span> open Friday
         </div>
         <div className="step-track" role="progressbar" aria-label="Initial setup progress" aria-valuemin={1} aria-valuemax={3} aria-valuenow={step + 1}>
           {[0, 1, 2].map((item) => <span aria-hidden="true" key={item} className={item <= step ? "active" : ""} />)}
@@ -233,7 +233,7 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
           <div className="setup-step">
             <p className="eyebrow">Step 2 · workspace</p>
             <h1 id="onboarding-title">Open a project folder</h1>
-            <p className="muted">A workspace is optional until you ask Orion to inspect or modify project files.</p>
+            <p className="muted">A workspace is optional until you ask open Friday to inspect or modify project files.</p>
             {bootstrap.workspaces.length > 0 && <select className="field-control" value={workspaceId ?? ""} onChange={(event) => setWorkspaceId(event.target.value || null)}><option value="">No workspace yet</option>{bootstrap.workspaces.map((item) => <option value={item.id} key={item.id}>{item.name} — {item.path}</option>)}</select>}
             {!workspaceId && <><Field label="Workspace name" value={workspaceName} onChange={setWorkspaceName} /><div className="field-group"><label htmlFor={workspacePathId}>Folder</label><div className="path-picker"><input id={workspacePathId} value={workspacePath} onChange={(event) => setWorkspacePath(event.target.value)} placeholder="Select a project folder" /><button type="button" onClick={() => void browseWorkspace()}>Browse…</button></div></div></>}
             {message && <Status text={message} />}

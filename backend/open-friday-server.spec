@@ -89,7 +89,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name="code-chat-server",
+    name="open-friday-server",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -115,5 +115,5 @@ coll = COLLECT(
     strip=False,
     upx=False,
     upx_exclude=[],
-    name="code-chat-server",
+    name="open-friday-server",
 )

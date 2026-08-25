@@ -25,7 +25,7 @@ _MAX_TEXT_CHARS = 20_000
 _MAX_RETURN_CHARS = 100_000
 _MAX_REDIRECTS = 5
 _REDIRECT_CODES = {301, 302, 303, 307, 308}
-_USER_AGENT = "orion-research/2.0"
+_USER_AGENT = "open-friday-research/2.0"
 _CACHE_TTL_S = 15 * 60
 _CACHE_MAX_ENTRIES = 128
 _CACHE_MAX_BYTES = 32 * 1024 * 1024
@@ -456,7 +456,7 @@ async def _run_pdf_worker(
         target=_pdf_worker_main,
         args=(body, result_writer, int(math.ceil(timeout_s))),
         daemon=True,
-        name="orion-pdf-extractor",
+        name="open-friday-pdf-extractor",
     )
     windows_job = None
     started = False

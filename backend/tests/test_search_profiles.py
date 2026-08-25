@@ -36,8 +36,8 @@ def test_schema_v1_database_migrates_search_profiles_without_losing_data(tmp_pat
         connection.execute("PRAGMA user_version = 1")
 
     migrated = SettingsStore(db_path)
-    assert SCHEMA_VERSION == 5
-    assert migrated.schema_version == 5
+    assert SCHEMA_VERSION == 6
+    assert migrated.schema_version == 6
     assert migrated.get_provider("local").name == "Local"
     assert migrated.list_search_profiles() == []
     with sqlite3.connect(db_path) as connection:
@@ -161,9 +161,9 @@ def test_search_profile_environment_secret_and_duplicate_names(tmp_path, monkeyp
     service.create_search_profile(
         SearchProfileCreate(id="first", name="Research", kind="tavily")
     )
-    monkeypatch.setenv("CODE_CHAT_TAVILY_TEST_KEY", "from-environment")
+    monkeypatch.setenv("OPEN_FRIDAY_TAVILY_TEST_KEY", "from-environment")
     attached = service.attach_search_environment_secret(
-        "first", "CODE_CHAT_TAVILY_TEST_KEY"
+        "first", "OPEN_FRIDAY_TAVILY_TEST_KEY"
     )
     assert attached.api_key_configured is True
     assert service.resolve_search_secret("first") == "from-environment"

@@ -1,9 +1,17 @@
-# Orion (CODE_CHAT)
+# open Friday
 
-Orion is a local-first desktop workspace for coding, research, and general AI
+open Friday is a local-first desktop workspace for coding, research, and general AI
 assistance. It combines a FastAPI agent runtime, React workbench, Electron
 desktop shell, transactional SQLite storage, and optional Qdrant semantic
 memory.
+
+> **A note on the name.** This project was previously called Orion, and
+> code-chat before that. Three identifiers deliberately still carry the
+> original name, because they address existing user data: the Electron
+> `userData` directory (`%APPDATA%\code-chat`), the OS credential-store service
+> name (`CODE_CHAT`), and the sessions database filename (`code_chat.db`).
+> Renaming any of them would strand a user's conversations, settings, or saved
+> API keys. Each is marked `STORAGE ANCHOR` in the source.
 
 ## Supported model providers
 
@@ -22,16 +30,19 @@ and provider snapshots remain readable and can be explicitly rebound.
 ## Core behavior
 
 - Onboarding can be completed with no provider and no workspace.
-- Every launch opens a Coding/Research workflow chooser.
+- Every launch opens a Chat/Coding/Research workflow chooser.
 - Selecting a workflow opens its mode home instead of creating a blank session.
 - Sessions are created lazily only when the first prompt is sent.
 - The full workbench is available while disconnected.
-- General and educational questions are answered in coding or research mode.
-- Research works without Tavily/SearXNG and labels the answer Model knowledge.
+- General and educational questions are answered in any mode.
+- Research works with no configured search profile: it falls back to the
+  built-in no-key DuckDuckGo adapter, and reports which provider answered.
 - Active runs continue while navigating and are visible in Task Center.
 - Settings opens as a drawer over the mounted current screen.
 - Coding tools remain workspace-bounded and approval-controlled.
 - Research sources are fetched, persisted, and citation-validated.
+- A coding workspace is indexed into a code knowledge graph in the background
+  when the graphify CLI is available; the agent prefers it over repeated greps.
 - Qdrant is the only optional vector database; SQLite remains the relational
   store.
 - Secrets never enter SQLite, agent subprocesses, normal logs, or API responses.
@@ -39,12 +50,113 @@ and provider snapshots remain readable and can be explicitly rebound.
 See [workflow.md](workflow.md) for the complete high-level and low-level runtime
 workflow and [ARCHITECTURE.md](ARCHITECTURE.md) for subsystem boundaries.
 
-## Using Orion
+## Install and run locally
+
+This gets open Friday running on your machine from source. For the full production
+build/verification process, see [Production verification](#production-verification)
+further down.
+
+### 1. Prerequisites
+
+Install these first:
+
+- **[Python 3.11+](https://www.python.org/downloads/)** — check with `python --version`
+- **[Node.js 22.12+](https://nodejs.org/)** — check with `node --version`
+- **Windows build tools** — needed by Electron/PyInstaller. If `npm install`
+  fails on a native dependency, install the
+  [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
+  ("Desktop development with C++" workload).
+
+Everything else (Ollama, Qdrant, vLLM/WSL) is optional and only needed if you
+want to connect a real model provider — see [Supported model
+providers](#supported-model-providers) below. open Friday runs and is fully usable
+without any of them.
+
+### 2. Clone the repository
+
+```powershell
+git clone https://github.com/GowthamScamp/open Friday-Studio.git
+cd open Friday-Studio
+```
+
+### 3. Install backend dependencies
+
+```powershell
+cd backend
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.lock
+cd ..
+```
+
+This creates a Python virtual environment in `backend/.venv` and installs
+everything open Friday's backend needs. It only has to be done once.
+
+### 4. Install frontend dependencies
+
+```powershell
+cd frontend
+npm ci
+cd ..
+```
+
+`npm ci` installs the exact versions recorded in `package-lock.json`. This
+only has to be done once (repeat it after pulling changes that touch
+`package-lock.json`).
+
+### 5. Install desktop (Electron) dependencies
+
+```powershell
+cd desktop
+npm ci
+cd ..
+```
+
+### 6. Run open Friday
+
+From the `desktop` folder:
+
+```powershell
+cd desktop
+npm start
+```
+
+This starts the backend, builds the frontend in dev mode, and opens the open Friday
+desktop window. Leave the terminal running while you use the app; closing the
+terminal or pressing `Ctrl C` in it stops open Friday.
+
+The first launch opens onboarding, then the Coding/Research workflow chooser.
+No model provider is required to explore the app — see [Using
+open Friday](#using-open-friday) below. To connect a real model, open **Settings →
+Providers** inside the app once it's running (OpenRouter needs only an API
+key; Ollama/vLLM need the corresponding local service already running).
+
+### Everyday use after the first setup
+
+Once steps 1–5 are done, starting open Friday again is just:
+
+```powershell
+cd desktop
+npm start
+```
+
+You don't need to repeat `npm ci` or reinstall the Python environment unless
+dependencies changed (e.g. after `git pull`).
+
+### If something goes wrong
+
+- **`npm start` fails with a Python-related error** — confirm
+  `backend\.venv\Scripts\python.exe` exists; re-run step 3 if not.
+- **`npm ci` fails on a native module** — install the Visual Studio Build
+  Tools from step 1, then re-run `npm ci`.
+- **Port already in use** — close any previous open Friday process still running
+  (check Task Manager for `python.exe` / `electron.exe`), then retry.
+
+## Using open Friday
 
 Every launch opens the workflow chooser. Coding Assistant and Research
 Assistant each open a mode home with New Task, recent conversations,
 background tasks, and the current provider/search capability. Opening a mode
-does not create a database session; Orion creates it only when the first prompt
+does not create a database session; open Friday creates it only when the first prompt
 is sent. Conversations can be opened, renamed, and deleted from every list that
 shows them — the mode homes, the launch screen, and the workbench sidebar. The
 mode home lists every conversation and scrolls; tick the checkbox on any row (or
@@ -57,13 +169,41 @@ conversation sidebar | primary transcript | contextual artifacts
                      | terminal/test/problems panel below
 ```
 
-**Modes.** A conversation is either **Coding** or **Research**. Its mode is
-immutable after creation. Coding and Research mode homes and sidebars list only
-their own sessions.
+**Modes.** A conversation is **Chat**, **Coding**, or **Research**. Its mode is
+immutable after creation, so the sidebar's mode switcher starts a new
+conversation in that workspace rather than converting the current one. Each mode
+home and sidebar lists only its own sessions. Chat is conversation-only: no
+workspace, no tools, and no artifact or runtime panels.
 
-**Context and runtime.** Plan, Files, Changes, Sources, Report, and Trace share
-the contextual panel. Approved commands, tests, and Problems use the resizable
-runtime panel. Both become drawers on narrow windows.
+**Context and runtime.** Plan, Files, Changes, Graph, Sources, Report, and Trace
+share the contextual panel. Approved commands, tests, and Problems use the
+resizable runtime panel. Both become drawers on narrow windows.
+
+**Search providers.** Settings > Search & research holds the search profiles:
+**Tavily** (hosted, API key), **Perplexica** (self-hosted answering engine —
+give it your instance URL; it returns a synthesized answer plus cited sources,
+which open Friday treats as a lead to verify with `fetch_page` before citing),
+**SearXNG** (a trusted instance you host), and **DuckDuckGo** (the built-in
+no-key adapter). Whichever profile is selected, the built-in DuckDuckGo adapter
+sits behind it as a fallback, so research works before anything is configured
+and keeps working when the primary is down or rate-limited. A fallback raises a
+toast and updates the capability chip, so the answer's provenance is never
+silently different from what you selected. Turn that off with "Fall back to
+built-in DuckDuckGo search".
+
+**Code knowledge graph.** When a coding workspace is attached, open Friday indexes it
+with the external [graphify](https://github.com/Graphify-Labs/graphify) CLI
+(`pip install graphifyy`, or pin the binary in Settings > Code graph) and
+refreshes the index after edits. Indexing is local AST parsing only: builds run
+with credentials stripped from the environment, so nothing reaches a model. The
+agent gains a `code_graph` tool for structural questions — where something is
+implemented, what calls it, what breaks if it changes — and prefers it over
+repeated `search_code` sweeps. The Graph panel shows node/edge counts, a
+Build/Rebuild control, and an ad-hoc query box. Each workspace stores its graph
+in its own `graphify-out/` directory (graphify's convention), which is worth
+adding to that repository's `.gitignore`; open Friday never edits your files to do it.
+If the CLI is absent the feature reports itself unavailable and the agent simply
+uses `search_code`.
 
 **Working with the project.** Once a project folder is open, the Files explorer
 can create, open, edit, save, rename, and delete files and folders. Deleting
@@ -90,10 +230,13 @@ Default keys:
 | Toggle artifact panel | `Ctrl Shift I` |
 | Show tool output | `Ctrl J` |
 
-**Appearance.** Theme, accent colour, font scale, and reduced motion are under
-Settings > Appearance and apply across the whole interface. The smallest text
-in the product is 11px at 100% scale. Reduced motion disables every transition
-and animation, including the hover feedback on controls.
+**Appearance.** Theme, theme family, accent colour, font scale, and reduced
+motion are under Settings > Appearance and apply across the whole interface.
+Five theme families (open Friday, Aurora, Forest, Sand, Mono) each define a full
+surface/text ramp for both light and dark; the accent stays independent of the
+family. The smallest text in the product is 11px at 100% scale. Reduced motion
+disables every transition and animation, including the hover feedback on
+controls.
 
 **Confirmations.** Anything destructive or trust-changing — deleting a
 conversation, removing a provider or workspace, discarding unsaved edits,
@@ -141,7 +284,7 @@ The production desktop provides the authentication token. For a direct
 headless backend run, set a token and start on loopback:
 
 ```powershell
-$env:CODE_CHAT_AUTH_TOKEN = "replace-with-a-random-development-token"
+$env:OPEN_FRIDAY_AUTH_TOKEN = "replace-with-a-random-development-token"
 cd backend
 .\.venv\Scripts\python.exe -m app.server
 ```
@@ -183,10 +326,10 @@ Managed mode needs a Hugging Face-style model directory with:
 - optional vLLM tool-call parser.
 
 On Ubuntu, `vllm` must be on `PATH`. On Windows, vLLM must be installed inside
-the selected/default WSL distribution. Orion starts it on an ephemeral loopback
+the selected/default WSL distribution. open Friday starts it on an ephemeral loopback
 port and exposes status, bounded logs, restart, and stop controls.
 
-Orion detects prerequisites but never installs vLLM, WSL, drivers, or models.
+open Friday detects prerequisites but never installs vLLM, WSL, drivers, or models.
 
 ## Qdrant memory
 
@@ -194,7 +337,7 @@ Qdrant is disabled by default. Configure it in **Settings → Memory & privacy**
 
 ```text
 URL: http://127.0.0.1:6333
-Collection prefix: orion_memory
+Collection prefix: open_friday_memory
 FastEmbed model: BAAI/bge-small-en-v1.5
 Timeout: 10 seconds
 ```
@@ -274,7 +417,7 @@ executable must be smoke-tested on Windows. Packaging uses the dedicated
 `backend/.release-venv`; it is rebuilt from the reviewed lock whenever its
 Python version, inputs, or installed package set changes. It never falls back to
 the checkout virtual environment or an arbitrary global package set.
-Set `ORION_BUILD_PYTHON` to an absolute Python executable when the standard
+Set `OPEN_FRIDAY_BUILD_PYTHON` to an absolute Python executable when the standard
 Windows `py -3` launcher is unavailable.
 
 Ubuntu `.deb` and AppImage artifacts are built natively on Ubuntu or Linux CI.
@@ -305,7 +448,7 @@ Two skips are the opt-in live gates below. The third is the symlink refusal in
 or elevation, so the end-to-end case cannot run here. The same refusal is
 covered directly by `test_symlink_refusal_branch_holds_without_creating_one`,
 which drives the branch rather than leaving the rule unverified on the machine
-the release is built on. Set `CODE_CHAT_TEST_SYMLINKS=1` on a host that can
+the release is built on. Set `OPEN_FRIDAY_TEST_SYMLINKS=1` on a host that can
 create them to run both.
 
 Checksums for the current artifacts are in

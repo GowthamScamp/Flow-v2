@@ -28,6 +28,13 @@ _CITATION_RULE = """When producing a sourced research report, every factual clai
 carry an inline citation like [1] that maps to the source list. A sourced report without citations, or
 with citations to sources you didn't read, is a failure."""
 
+_ANSWER_ENGINE_RULE = """Some search providers return a synthesized answer alongside their results, with
+sources marked [sN]. Treat that answer as a LEAD, not as evidence: it orients your research, but before
+citing any load-bearing claim from it you must fetch_page the underlying source and confirm the claim in
+the actual page text. Registered [sN] sources become citeable only after you have read them. Search may
+also transparently fall back to a secondary provider when the primary is unavailable — the provenance
+rules are identical regardless of which provider served the query."""
+
 _MODEL_KNOWLEDGE_ONLY = """External search and page fetching are not available for this conversation.
 Continue to answer research, educational, comparison, and synthesis questions using your internal
 knowledge. Clearly label factual answers as "Model knowledge" and mention that current facts have not
@@ -49,5 +56,6 @@ def research_system_prompt(*, web_available: bool = True) -> str:
         _RESEARCH_WORKFLOW,
         PLANNING_DISCIPLINE,
         _CITATION_RULE,
+        _ANSWER_ENGINE_RULE,
         VERIFY_BEFORE_DONE,
     )

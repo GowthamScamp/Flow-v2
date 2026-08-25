@@ -33,8 +33,18 @@ _GUIDANCE_NAMES = ("AGENTS.md", "CLAUDE.md", "README.md", "README")
 _MAX_GUIDANCE_FILE_CHARS = 64_000
 _MAX_GUIDANCE_TOTAL_CHARS = 128_000
 
+_CODE_GRAPH = """A pre-built code knowledge graph of this workspace is available through the code_graph
+tool. For structural questions — where is X implemented, what calls Y, how do two components relate,
+what breaks if Z changes — prefer one code_graph call (action=query, path, explain, or affected) over
+repeated search_code sweeps: it returns a scoped, cross-file answer instead of raw matches. Fall back
+to search_code when the graph lacks an answer or you need exact line-level text."""
 
-def coding_system_prompt(workspace_dir: str | Path | None = None) -> str:
+
+def coding_system_prompt(
+    workspace_dir: str | Path | None = None,
+    *,
+    graph_available: bool = False,
+) -> str:
     """Build the coding prompt and include bounded, root-level workspace guidance.
 
     The workbench already exposes these files for human inspection. Supplying the
@@ -52,6 +62,8 @@ def coding_system_prompt(workspace_dir: str | Path | None = None) -> str:
         TOOL_DISCIPLINE,
         ACTION_SAFETY,
     ]
+    if graph_available:
+        sections.insert(2, _CODE_GRAPH)
     guidance = discover_workspace_guidance(workspace_dir)
     if guidance:
         sections.append(

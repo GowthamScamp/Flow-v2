@@ -1,5 +1,5 @@
-appId: com.gowtham.codechat
-productName: Orion
+appId: com.gowtham.openfriday
+productName: open Friday
 copyright: Copyright © 2026
 
 directories:
@@ -22,7 +22,7 @@ files:
 #   backend/  the PyInstaller bundle (its own Python + our code)
 #   frontend/ the built React app, which the backend serves
 extraResources:
-  - from: ../backend/dist-server/code-chat-server
+  - from: ../backend/dist-server/open-friday-server
     to: backend
   - from: ../frontend/dist
     to: frontend
@@ -43,7 +43,7 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: Orion
+  shortcutName: open Friday
 
 portable:
   artifactName: ${productName}-${version}-portable.${ext}
@@ -60,7 +60,7 @@ linux:
     - target: AppImage
       arch: [x64]
   category: Development
-  executableName: orion
+  executableName: open-friday
   artifactName: ${productName}-${version}-ubuntu-${arch}.${ext}
   synopsis: Local-first coding and research agent
   description: Local-first coding, research, and general AI workspace for OpenRouter, Ollama, and vLLM.

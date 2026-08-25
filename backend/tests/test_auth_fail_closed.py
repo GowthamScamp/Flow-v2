@@ -8,8 +8,8 @@ from app.auth import load_local_auth, require_http_auth
 
 @pytest.mark.asyncio
 async def test_missing_auth_configuration_fails_closed(monkeypatch):
-    monkeypatch.delenv("CODE_CHAT_AUTH_TOKEN", raising=False)
-    monkeypatch.delenv("CODE_CHAT_ALLOW_NO_AUTH", raising=False)
+    monkeypatch.delenv("OPEN_FRIDAY_AUTH_TOKEN", raising=False)
+    monkeypatch.delenv("OPEN_FRIDAY_ALLOW_NO_AUTH", raising=False)
 
     config = load_local_auth()
     assert config.required is True
@@ -20,8 +20,8 @@ async def test_missing_auth_configuration_fails_closed(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_no_auth_requires_explicit_development_flag(monkeypatch):
-    monkeypatch.delenv("CODE_CHAT_AUTH_TOKEN", raising=False)
-    monkeypatch.setenv("CODE_CHAT_ALLOW_NO_AUTH", "1")
+    monkeypatch.delenv("OPEN_FRIDAY_AUTH_TOKEN", raising=False)
+    monkeypatch.setenv("OPEN_FRIDAY_ALLOW_NO_AUTH", "1")
 
     assert load_local_auth().required is False
     await require_http_auth(None, None)
@@ -40,8 +40,8 @@ def test_authenticated_build_ships_without_permissive_cors(monkeypatch):
 
     from starlette.middleware.cors import CORSMiddleware
 
-    monkeypatch.setenv("CODE_CHAT_AUTH_TOKEN", "launch-token")
-    monkeypatch.delenv("CODE_CHAT_ALLOW_NO_AUTH", raising=False)
+    monkeypatch.setenv("OPEN_FRIDAY_AUTH_TOKEN", "launch-token")
+    monkeypatch.delenv("OPEN_FRIDAY_ALLOW_NO_AUTH", raising=False)
 
     import app.main as main_module
 

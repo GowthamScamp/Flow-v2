@@ -38,3 +38,7 @@ desktop/release/
 # Misc
 *.log
 .DS_Store
+
+# Code knowledge graphs are generated per workspace by the graphify CLI and
+# are rebuilt on demand; they are cache, not source.
+graphify-out/

@@ -180,12 +180,12 @@ def test_pdf_worker_removes_launch_provider_search_and_proxy_secrets(monkeypatch
             return None
 
     inspected = (
-        "CODE_CHAT_AUTH_TOKEN",
+        "OPEN_FRIDAY_AUTH_TOKEN",
         "OPENROUTER_API_KEY",
         "TAVILY_API_KEY",
         "QDRANT_API_KEY",
         "HTTPS_PROXY",
-        "ORION_SMOKE_USER_DATA",
+        "OPEN_FRIDAY_SMOKE_USER_DATA",
         "PATH",
     )
     original_environment = dict(os.environ)
@@ -193,12 +193,12 @@ def test_pdf_worker_removes_launch_provider_search_and_proxy_secrets(monkeypatch
     try:
         os.environ.update(
             {
-                "CODE_CHAT_AUTH_TOKEN": "launch-secret",
+                "OPEN_FRIDAY_AUTH_TOKEN": "launch-secret",
                 "OPENROUTER_API_KEY": "provider-secret",
                 "TAVILY_API_KEY": "search-secret",
                 "QDRANT_API_KEY": "memory-secret",
                 "HTTPS_PROXY": "https://user:proxy-secret@example.test",
-                "ORION_SMOKE_USER_DATA": "application-state",
+                "OPEN_FRIDAY_SMOKE_USER_DATA": "application-state",
                 "PATH": "safe-runtime-path",
             }
         )

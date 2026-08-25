@@ -89,7 +89,7 @@ const settings = {
   memory: {
     enabled: false,
     url: "",
-    collection_prefix: "orion_memory",
+    collection_prefix: "open_friday_memory",
     embedding_model: "",
     timeout_seconds: 10,
     api_key_configured: false,

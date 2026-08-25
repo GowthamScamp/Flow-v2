@@ -1,8 +1,8 @@
-# Orion Architecture
+# open Friday Architecture
 
 ## System boundary
 
-Orion is a single-user local desktop application:
+open Friday is a single-user local desktop application:
 
 ```text
 Electron shell

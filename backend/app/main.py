@@ -59,7 +59,7 @@ async def _lifespan(_app: FastAPI):
 
 
 app = FastAPI(
-    title="Orion",
+    title="open Friday",
     version="2.0.0",
     description="Local-first AI coding and research workspace.",
     lifespan=_lifespan,
@@ -103,7 +103,7 @@ async def health() -> dict[str, object]:
 
 @app.websocket("/api/v2/ws")
 async def ws_chat_v2(ws: WebSocket) -> None:
-    """Orion protocol v2 with subprotocol authentication and strict envelopes."""
+    """open Friday protocol v2 with subprotocol authentication and strict envelopes."""
     await chat_socket(ws)
 
 

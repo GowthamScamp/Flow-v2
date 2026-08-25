@@ -56,7 +56,7 @@ class OperationManager:
             )
             task = asyncio.create_task(
                 self._run_ollama_pull(operation.id),
-                name=f"orion-operation-{operation.id}",
+                name=f"open-friday-operation-{operation.id}",
             )
             self._tasks[operation.id] = task
             task.add_done_callback(lambda _task, operation_id=operation.id: self._tasks.pop(operation_id, None))

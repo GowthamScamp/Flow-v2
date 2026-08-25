@@ -23,7 +23,7 @@ def search_api(tmp_path, monkeypatch):
         "config",
         replace(config_module.config, data_dir=data_dir, workspace_dir=workspace),
     )
-    monkeypatch.setenv("CODE_CHAT_AUTH_TOKEN", "search-launch-token")
+    monkeypatch.setenv("OPEN_FRIDAY_AUTH_TOKEN", "search-launch-token")
     secrets = MemorySecretStore()
     monkeypatch.setattr(services, "build_secret_store", lambda: secrets)
     services.reset_services()
@@ -113,7 +113,7 @@ def test_search_profile_connection_test_records_success_and_failure(
 
     class Healthy:
         async def search(self, query, *, max_results=5):
-            assert query == "Orion connectivity test"
+            assert query == "open Friday connectivity test"
             assert max_results == 1
             return [
                 SearchResult(

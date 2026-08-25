@@ -82,8 +82,23 @@ export interface CapabilitySnapshot {
   mode: string;
   workspaceAvailable: boolean;
   webSearchAvailable: boolean;
+  /** Active search adapter, e.g. "tavily" or "auto:duckduckgo" after a fallback. */
+  search?: string;
+  /** Code knowledge-graph state for coding sessions. */
+  codeGraph?: "unavailable" | "building" | "ready";
   provider: Record<string, unknown>;
   permissions: Record<string, unknown>;
+}
+
+/** A research source streamed mid-run (research_source_added). */
+export interface LiveSource {
+  /** Durable row id when persisted; null in degraded persistence states. */
+  sourceId: string | null;
+  /** The in-run [n] ordinal used by citations. */
+  ordinal: number;
+  title: string | null;
+  url: string;
+  toolCallId: string | null;
 }
 
 export interface TaskProgress {
@@ -119,8 +134,11 @@ interface SessionState {
   taskProgress: TaskProgress | null;
   capabilities: CapabilitySnapshot | null;
   notifications: NotificationEvent[];
+  /** Sources streamed during the current conversation, deduped by URL. */
+  liveSources: LiveSource[];
 
   connect: (mode?: Mode, sessionId?: string | null) => void;
+  dismissNotification: (index: number) => void;
   setTransportEnabled: (enabled: boolean) => void;
   /**
    * Choose the mode for the conversation being started. Never discards an
@@ -156,7 +174,7 @@ let idSeq = 0;
 const nextId = () => `i${++idSeq}`;
 
 /** Where the last conversation id is kept so a reload can reattach to it. */
-const LAST_SESSION_KEY = "orion:last-session";
+const LAST_SESSION_KEY = "friday:last-session";
 
 function rememberSession(sessionId: string): void {
   try {
@@ -424,6 +442,13 @@ export const useSession = create<SessionState>((set, get) => {
     taskProgress: null,
     capabilities: null,
     notifications: [],
+    liveSources: [],
+
+    dismissNotification: (index) => {
+      set((state) => ({
+        notifications: state.notifications.filter((_item, i) => i !== index),
+      }));
+    },
 
     connect: (mode, requestedSessionId = null) => {
       const m = mode ?? get().mode;
@@ -591,11 +616,12 @@ const FRESH = {
   taskProgress: null as TaskProgress | null,
   capabilities: null as CapabilitySnapshot | null,
   notifications: [] as NotificationEvent[],
+  liveSources: [] as LiveSource[],
 };
 
 // Pure reducer: (state, event) -> next state. Kept separate so it's easy to
-// reason about and could be unit-tested without a socket.
-function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> {
+// reason about and is unit-tested without a socket (store/session.test.ts).
+export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> {
   switch (ev.type) {
     case "ready": {
       if (ev.session_id) {
@@ -637,6 +663,8 @@ function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> {
           mode: ev.mode,
           workspaceAvailable: ev.workspaceAvailable,
           webSearchAvailable: ev.webSearchAvailable,
+          search: ev.search,
+          codeGraph: ev.codeGraph,
           provider: ev.provider,
           permissions: ev.permissions,
         },
@@ -644,6 +672,23 @@ function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> {
 
     case "notification":
       return { notifications: [...s.notifications, ev].slice(-20) };
+
+    case "research_source_added": {
+      const incoming: LiveSource = {
+        sourceId: ev.sourceId,
+        ordinal: ev.ordinal,
+        title: ev.title,
+        url: ev.url,
+        toolCallId: ev.toolCallId,
+      };
+      const existing = s.liveSources.findIndex((item) => item.url === ev.url);
+      if (existing >= 0) {
+        const next = [...s.liveSources];
+        next[existing] = incoming;
+        return { liveSources: next };
+      }
+      return { liveSources: [...s.liveSources, incoming] };
+    }
 
     case "text_delta": {
       const tl = [...s.timeline];

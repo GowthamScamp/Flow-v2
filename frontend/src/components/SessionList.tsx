@@ -13,7 +13,7 @@ export function SessionList({
   onSessionDeleted,
 }: {
   expanded?: boolean;
-  mode?: "coding" | "research";
+  mode?: "coding" | "research" | "chat";
   onOpenSession?: (id: string) => void;
   /**
    * Called after a conversation is deleted. The workbench uses this to leave a
@@ -167,8 +167,20 @@ export function SessionList({
                       <small>
                         {/* The mode a conversation was created in, shown as a
                             badge because it can never be changed in place. */}
-                        <span className={`mode-badge ${row.mode === "research" ? "research" : ""}`}>
-                          {row.mode === "research" ? "research" : "code"}
+                        <span
+                          className={`mode-badge ${
+                            row.mode === "research"
+                              ? "research"
+                              : row.mode === "chat"
+                                ? "chat"
+                                : ""
+                          }`}
+                        >
+                          {row.mode === "research"
+                            ? "research"
+                            : row.mode === "chat"
+                              ? "chat"
+                              : "code"}
                         </span>
                         {row.message_count} msg
                         {activeSessionIds.has(row.id) ? " · running" : ""}

@@ -17,8 +17,8 @@ vi.mock("../api/client", () => ({
 
 const workspace = {
   id: "w1",
-  name: "orion",
-  path: "C:/repos/orion",
+  name: "sample-repo",
+  path: "C:/repos/sample-repo",
   permission_mode: "supervised",
   execution_profile: "local",
 } as never;

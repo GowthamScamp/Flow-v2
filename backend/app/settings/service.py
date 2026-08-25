@@ -260,8 +260,10 @@ class SettingsService:
             **({"id": request.id} if request.id else {}),
         )
         api_key = request.api_key.get_secret_value() if request.api_key else None
-        if profile.kind is SearchProfileKind.SEARXNG and api_key:
-            raise SettingsValidationError("SearXNG profiles do not use API keys")
+        if profile.kind is not SearchProfileKind.TAVILY and api_key:
+            raise SettingsValidationError(
+                f"{profile.kind.value} profiles do not use API keys"
+            )
         if api_key:
             profile.secret_ref = self.secrets.put(api_key)
         try:
@@ -286,8 +288,10 @@ class SettingsService:
         SearchProfile.model_validate(candidate_data)
 
         api_key = request.api_key.get_secret_value() if request.api_key else None
-        if api_key and current.kind is SearchProfileKind.SEARXNG:
-            raise SettingsValidationError("SearXNG profiles do not use API keys")
+        if api_key and current.kind is not SearchProfileKind.TAVILY:
+            raise SettingsValidationError(
+                f"{current.kind.value} profiles do not use API keys"
+            )
         old_ref = current.secret_ref
         new_ref = old_ref
         if request.clear_api_key:
@@ -322,8 +326,13 @@ class SettingsService:
         self, profile_id: str, variable_name: str
     ) -> SearchProfilePublic:
         profile = self.store.get_search_profile(profile_id)
-        if profile.kind is SearchProfileKind.SEARXNG:
-            raise SettingsValidationError("SearXNG profiles do not use API keys")
+        # Only Tavily authenticates. The model validator would also reject this
+        # on assignment, but as an unhandled ValidationError; refusing here
+        # keeps the failure the same shape as the create/update paths.
+        if profile.kind is not SearchProfileKind.TAVILY:
+            raise SettingsValidationError(
+                f"{profile.kind.value} profiles do not use API keys"
+            )
         old_ref = profile.secret_ref
         profile.secret_ref = EnvironmentSecretStore.reference(variable_name)
         saved = self.store.save_search_profile(profile)

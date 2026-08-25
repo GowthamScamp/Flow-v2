@@ -3,13 +3,14 @@ import {
   Braces,
   FlaskConical,
   History,
+  MessageCircle,
   Settings,
   ShieldCheck,
 } from "lucide-react";
 import { useEffect } from "react";
 import { useNavigate } from "../app/navigation";
 import type { Bootstrap, SessionSummary } from "../api/types";
-import { OrionLogo } from "./brand/OrionLogo";
+import { FridayLogo } from "./brand/FridayLogo";
 import { SessionEntry } from "./SessionEntry";
 import { ThemeToggle } from "./ThemeToggle";
 import { useApp } from "../store/app";
@@ -39,14 +40,15 @@ export function WorkflowLanding({
   const counts = {
     coding: bootstrap.sessions.filter((item) => item.mode === "coding").length,
     research: bootstrap.sessions.filter((item) => item.mode === "research").length,
+    chat: bootstrap.sessions.filter((item) => item.mode === "chat").length,
   };
 
   return (
     <main className="workflow-landing">
       <header className="hub-topbar">
         <span className="hub-brand">
-          <OrionLogo size={22} />
-          Orion
+          <FridayLogo size={22} />
+          open Friday
         </span>
         <div>
           <span className={`hub-health ${providerReady ? "ready" : ""}`}>
@@ -75,7 +77,14 @@ export function WorkflowLanding({
         </p>
       </section>
 
-      <section className="workflow-grid" aria-label="Orion workspaces">
+      <section className="workflow-grid" aria-label="open Friday workspaces">
+        <WorkflowCard
+          icon={<MessageCircle aria-hidden size={22} />}
+          title="Chat"
+          description="Think out loud, draft, and explore ideas."
+          detail={`${counts.chat} saved conversation${counts.chat === 1 ? "" : "s"}`}
+          onOpen={() => navigate("/chat")}
+        />
         <WorkflowCard
           icon={<Braces aria-hidden size={22} />}
           title="Coding Assistant"
@@ -186,7 +195,9 @@ function RecentSession({
   onChanged: () => void | Promise<void>;
 }) {
   const navigate = useNavigate();
-  const mode = session.mode === "research" ? "research" : "coding";
+  const mode =
+    session.mode === "research" ? "research" : session.mode === "chat" ? "chat" : "coding";
+  const label = mode === "research" ? "Research" : mode === "chat" ? "Chat" : "Coding";
   return (
     <SessionEntry
       session={session}
@@ -194,12 +205,14 @@ function RecentSession({
         <span className={`recent-mode ${mode}`}>
           {mode === "research" ? (
             <FlaskConical aria-hidden size={13} />
+          ) : mode === "chat" ? (
+            <MessageCircle aria-hidden size={13} />
           ) : (
             <Braces aria-hidden size={13} />
           )}
         </span>
       }
-      subtitle={`${mode === "research" ? "Research" : "Coding"} · ${session.message_count} messages`}
+      subtitle={`${label} · ${session.message_count} messages`}
       onOpen={() => navigate(`/${mode}/${session.id}`)}
       onChanged={onChanged}
     />

@@ -1,10 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Orion">
-  <rect width="512" height="512" rx="112" fill="#5857c8"/>
-  <path d="M392 174a166 166 0 1 1-72-65" fill="none" stroke="#f7f7fb" stroke-linecap="round" stroke-width="30"/>
-  <path d="m312 77 91 20-57 72-34-92Z" fill="#f7f7fb"/>
-  <path d="m137 294 96-51 61 29 75-50" fill="none" stroke="#c8c9ff" stroke-linecap="round" stroke-linejoin="round" stroke-width="22"/>
-  <circle cx="151" cy="286" r="29" fill="#fff"/>
-  <circle cx="234" cy="242" r="29" fill="#fff"/>
-  <circle cx="297" cy="270" r="29" fill="#fff"/>
-  <circle cx="371" cy="220" r="19" fill="#fff"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="open Friday">
+  <rect width="512" height="512" rx="112" fill="#4f46e5"/>
+  <path d="M300 104H178A74 74 0 0 0 104 178V334A74 74 0 0 0 178 408H334A74 74 0 0 0 408 334V196"
+        fill="none" stroke="#4338ca" stroke-width="26" stroke-linecap="round"/>
+  <path d="M196 330V186H300" fill="none" stroke="#fff"
+        stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M196 258H276" fill="none" stroke="#fff"
+        stroke-width="34" stroke-linecap="round"/>
+  <circle cx="392" cy="120" r="34" fill="#a5b4fc"/>
 </svg>

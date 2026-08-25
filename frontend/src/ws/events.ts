@@ -166,8 +166,24 @@ export interface CapabilitiesUpdatedEvent {
   mode: string;
   workspaceAvailable: boolean;
   webSearchAvailable: boolean;
+  /** Active search adapter name, e.g. "tavily" or "auto:duckduckgo" after a fallback. */
+  search?: string;
+  /** Code knowledge-graph state for coding sessions. */
+  codeGraph?: "unavailable" | "building" | "ready";
   provider: Record<string, unknown>;
   permissions: Record<string, unknown>;
+}
+
+/** A research source persisted mid-run, streamed so sources render as they land. */
+export interface ResearchSourceAddedEvent {
+  type: "research_source_added";
+  /** Durable research_sources row id (null when persistence is unavailable). */
+  sourceId: string | null;
+  /** The in-run [n] ordinal used by citations. */
+  ordinal: number;
+  title: string | null;
+  url: string;
+  toolCallId: string | null;
 }
 
 export interface NotificationEvent {
@@ -195,6 +211,7 @@ export type ServerEvent =
   | RunSnapshotEvent
   | TaskProgressEvent
   | CapabilitiesUpdatedEvent
+  | ResearchSourceAddedEvent
   | NotificationEvent;
 
 // Client -> server messages.
@@ -490,6 +507,8 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
         mode: z.string(),
         workspace_available: z.boolean(),
         web_search_available: z.boolean(),
+        search: z.string().optional(),
+        code_graph: z.enum(["unavailable", "building", "ready"]).optional(),
         provider: z.record(z.unknown()),
         permissions: z.record(z.unknown()),
       }).passthrough(), rawPayload);
@@ -499,8 +518,29 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
             mode: payload.mode,
             workspaceAvailable: payload.workspace_available,
             webSearchAvailable: payload.web_search_available,
+            search: payload.search,
+            codeGraph: payload.code_graph,
             provider: payload.provider,
             permissions: payload.permissions,
+          }
+        : null;
+    }
+    case "research_source_added": {
+      const payload = decodePayload(z.object({
+        source_id: z.string().nullable(),
+        ordinal: z.number().int().positive(),
+        title: z.string().nullable(),
+        url: z.string().min(1),
+        tool_call_id: z.string().nullable(),
+      }).passthrough(), rawPayload);
+      return payload
+        ? {
+            type: "research_source_added",
+            sourceId: payload.source_id,
+            ordinal: payload.ordinal,
+            title: payload.title,
+            url: payload.url,
+            toolCallId: payload.tool_call_id,
           }
         : null;
     }

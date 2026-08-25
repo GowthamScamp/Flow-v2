@@ -1,5 +1,6 @@
 export type ProviderKind = "ollama" | "openrouter" | "vllm";
-export type SearchProfileKind = "tavily" | "searxng";
+export type SearchProfileKind = "tavily" | "searxng" | "perplexica" | "duckduckgo";
+export type SearchOptimizationMode = "speed" | "balanced" | "quality";
 export type SearchProfileHealth = "unknown" | "healthy" | "unhealthy";
 export type PermissionMode = "supervised" | "strict" | "full";
 export type PermissionDecision = "allow" | "ask" | "deny";
@@ -108,6 +109,11 @@ export interface SearchProfile {
   base_url: string;
   max_results: number;
   timeout_seconds: number;
+  chat_provider: string | null;
+  chat_model: string | null;
+  embedding_provider: string | null;
+  embedding_model: string | null;
+  optimization_mode: SearchOptimizationMode;
   enabled: boolean;
   last_health: SearchProfileHealth;
   last_error: string | null;
@@ -126,6 +132,11 @@ export interface SearchProfileCreateInput {
   api_key?: string;
   max_results?: number;
   timeout_seconds?: number;
+  chat_provider?: string;
+  chat_model?: string;
+  embedding_provider?: string;
+  embedding_model?: string;
+  optimization_mode?: SearchOptimizationMode;
   enabled?: boolean;
 }
 
@@ -136,6 +147,11 @@ export interface SearchProfileUpdateInput {
   clear_api_key?: boolean;
   max_results?: number;
   timeout_seconds?: number;
+  chat_provider?: string;
+  chat_model?: string;
+  embedding_provider?: string;
+  embedding_model?: string;
+  optimization_mode?: SearchOptimizationMode;
   enabled?: boolean;
 }
 
@@ -163,10 +179,20 @@ export interface AppSettings {
   };
   research: {
     selected_search_profile_id: string | null;
-    search_backend: "disabled" | "tavily" | "searxng";
+    search_backend: "disabled" | "tavily" | "searxng" | "perplexica" | "duckduckgo";
     searxng_base_url: string | null;
     max_sources: number;
     fetch_timeout_seconds: number;
+    fallback_enabled: boolean;
+    fallback_cooldown_seconds: number;
+  };
+  code_graph: {
+    enabled: boolean;
+    binary_path: string | null;
+    auto_build: boolean;
+    auto_update: boolean;
+    update_debounce_seconds: number;
+    build_timeout_seconds: number;
   };
   privacy: {
     retain_history: boolean;
@@ -197,7 +223,7 @@ export interface DesktopPreferences {
 
 export interface SessionSummary {
   id: string;
-  mode: "coding" | "research" | "skeleton";
+  mode: "coding" | "research" | "chat" | "skeleton";
   title: string;
   created_at: number;
   updated_at: number;
@@ -319,7 +345,7 @@ export type OperationStatus =
 
 export interface OperationRecord {
   id: string;
-  kind: "ollama_pull";
+  kind: "ollama_pull" | "graph_build";
   provider_id: string;
   target: string;
   status: OperationStatus;
@@ -388,4 +414,30 @@ export interface ReportCitation {
   citation_number: number;
   locator: string | null;
   claim_text: string;
+}
+
+export interface GraphStatus {
+  available: boolean;
+  binary: string | null;
+  enabled: boolean;
+  built: boolean;
+  building: boolean;
+  node_count: number | null;
+  edge_count: number | null;
+  built_at: string | null;
+  graph_bytes: number | null;
+  last_error: string | null;
+}
+
+export interface GraphQueryInput {
+  action: "query" | "path" | "explain" | "affected";
+  query?: string;
+  source?: string;
+  target?: string;
+  depth?: number;
+}
+
+export interface GraphBuildResponse {
+  operation: OperationRecord;
+  status: GraphStatus;
 }

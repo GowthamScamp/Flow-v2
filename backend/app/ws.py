@@ -20,7 +20,8 @@ payload, so reconnects can resume from a cursor and audits can be correlated.
 Internal agent events are mapped to their public names by
 :func:`canonical_event_payloads`; the connection additionally emits ``ready``,
 ``prompt_ack``, ``capabilities_updated``, ``artifact_upserted``, ``approval_request``,
-``run_completed``, and ``error``.
+``research_source_added`` (a research source persisted mid-run, streamed so the UI
+can render sources as they land), ``run_completed``, and ``error``.
 
 ``/api/v2/ws`` is the only route registered for this handler, so the negotiated
 version is a constant. The retired ``/ws/chat`` route and its unversioned event
@@ -93,10 +94,15 @@ from .sandbox.docker_sandbox import (
     project_runtime_image,
 )
 from .search.base import SearchError, SearchProvider
-from .search.select import active_search_name, build_profile_search_provider
-from .services import get_settings_service
+from .search.select import (
+    active_search_name,
+    build_profile_search_provider,
+    wrap_with_fallback,
+)
+from .services import get_graphify_runtime, get_settings_service
 from .settings import (
     ProviderProfile,
+    ResearchSettings,
     SecretStoreError,
     SettingsNotFoundError,
     SettingsService,
@@ -169,26 +175,52 @@ def _selected_search_runtime(
 
 def _optional_search_runtime(
     settings_service: SettingsService,
+    research: "ResearchSettings | None" = None,
 ) -> tuple[SearchProvider | None, str | None, dict[str, Any] | None, str, str | None]:
     """Resolve web research when available, otherwise return a safe capability state.
 
     A missing or unhealthy optional search integration must never prevent the
-    model itself from answering a research question.
+    model itself from answering a research question. When the built-in fallback
+    is enabled (the default), a missing or broken profile degrades to the no-key
+    DuckDuckGo chain instead of ``None`` — web search stays available and
+    ``research_warning`` carries the underlying problem so the UI can explain
+    the degraded-but-working state.
     """
+
+    def _degraded(
+        profile_id: str | None,
+        snapshot: dict[str, Any] | None,
+        warning: str,
+    ) -> tuple[SearchProvider | None, str | None, dict[str, Any] | None, str, str | None]:
+        fallback = wrap_with_fallback(None, research)
+        if fallback is None:
+            return None, profile_id, snapshot, "verification_unavailable", warning
+        return fallback, profile_id, snapshot, "model_knowledge", warning
 
     try:
         profile = settings_service.get_selected_search_profile(require_enabled=True)
     except (SettingsValidationError, SettingsNotFoundError) as exc:
-        return None, None, None, "verification_unavailable", str(exc)
+        return _degraded(None, None, str(exc))
     if profile is None:
-        return None, None, None, "model_knowledge", None
+        fallback = wrap_with_fallback(None, research)
+        if fallback is None:
+            return None, None, None, "model_knowledge", None
+        return (
+            fallback,
+            None,
+            None,
+            "model_knowledge",
+            "No search profile is selected; using the built-in DuckDuckGo fallback. "
+            "Configure Tavily, Perplexica, or SearXNG in Settings > Search & research "
+            "for reliable results.",
+        )
     snapshot = profile.model_dump(mode="json", exclude={"secret_ref"})
     try:
         api_key = settings_service.resolve_search_secret(profile)
         provider = build_profile_search_provider(profile, api_key=api_key)
     except (SearchError, SecretStoreError, OSError) as exc:
-        return None, profile.id, snapshot, "verification_unavailable", str(exc)
-    return provider, profile.id, snapshot, "model_knowledge", None
+        return _degraded(profile.id, snapshot, str(exc))
+    return wrap_with_fallback(provider, research), profile.id, snapshot, "model_knowledge", None
 
 
 def _build_for_mode(
@@ -211,6 +243,7 @@ def _build_for_mode(
     permission_policy: dict[str, str] | None = None,
     research_web_enabled: bool | None = None,
     tools_enabled: bool = True,
+    graph_available: bool = False,
 ) -> AgentLoop:
     """Build the loop for a mode.
 
@@ -254,6 +287,16 @@ def _build_for_mode(
             # In the browser we review every edit as a diff before it lands.
             confirm_writes=True,
             permission_policy=permission_policy,
+            initial_history=history,
+            budget=budget,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            graph_available=graph_available,
+        )
+    if mode == "chat":
+        # First-class general conversation: no workspace, no research tools.
+        return build_general_loop(
+            llm=llm,
             initial_history=history,
             budget=budget,
             temperature=temperature,
@@ -386,6 +429,7 @@ class _Connection:
         research_notes: NotesStore | None = None,
         research_basis: str = "model_knowledge",
         research_web_available: bool = False,
+        search_provider: "SearchProvider | None" = None,
     ) -> None:
         self._ws = ws
         self._loop = loop
@@ -420,6 +464,12 @@ class _Connection:
         self._research_degraded_sent = False
         self._research_failure_count = 0
         self._transport_attached = True
+        self._search_provider = search_provider
+        self._fallback_notified = False
+        # The session-start capabilities payload, kept so later updates (e.g. a
+        # search-provider fallback) re-emit the full shape rather than a
+        # fragment that would clobber client-side capability state.
+        self._capabilities_payload: dict[str, Any] | None = None
 
     @property
     def session_id(self) -> str | None:
@@ -498,6 +548,31 @@ class _Connection:
                 "delta": delta,
             },
         )
+
+    async def persist_and_announce_source(self, source, content_type: str):
+        """Persist a research source, then stream it to the client as it lands.
+
+        Installed over the raw ``ResearchPersistence.persist_source`` so the UI
+        can render sources as they are discovered instead of only after the run.
+        Persistence happens first; the event uses the same persisted-before-send
+        envelope machinery as every other frame, so replay after a reconnect
+        includes it automatically.
+        """
+
+        row = None
+        if self._research_persistence is not None:
+            row = await self._research_persistence.persist_source(source, content_type)
+        await self.send(
+            "research_source_added",
+            {
+                "source_id": getattr(row, "id", None),
+                "ordinal": source.id,
+                "title": source.title,
+                "url": source.url,
+                "tool_call_id": self._loop.current_tool_call_id,
+            },
+        )
+        return row
 
     async def record_file_change(self, change: dict[str, Any]) -> None:
         """Persist the pre-change file body as a session-owned revert point."""
@@ -686,6 +761,7 @@ class _Connection:
             self._synthesis_used = False
             self._research_degraded_sent = False
             self._research_failure_count = 0
+            self._fallback_notified = False
             if self._research_notes is not None:
                 self._research_notes.begin_run()
             stopped = False
@@ -844,12 +920,40 @@ class _Connection:
                                     "code": "search_degraded",
                                     "message": (
                                         "Web verification became unavailable during this run. "
-                                        "Orion will continue with clearly labelled model knowledge "
+                                        "open Friday will continue with clearly labelled model knowledge "
                                         "where that remains useful."
                                     ),
                                     "fatal": False,
                                 },
                             )
+                    if event.type == "tool_result" and event.name == "web_search":
+                        # A fallback chain records which member actually served
+                        # the query; surface a provider switch to the user once
+                        # per run so degraded-but-working search is visible.
+                        consume = getattr(self._search_provider, "consume_switch", None)
+                        switched = consume() if callable(consume) else None
+                        if switched is not None and not self._fallback_notified:
+                            self._fallback_notified = True
+                            previous, current = switched
+                            await self.send(
+                                "notification",
+                                {
+                                    "level": "warning",
+                                    "title": "Search provider fallback",
+                                    "message": (
+                                        f"Web search fell back from {previous} to "
+                                        f"{current} for this query."
+                                    ),
+                                },
+                            )
+                            if self._capabilities_payload is not None:
+                                await self.send(
+                                    "capabilities_updated",
+                                    {
+                                        **self._capabilities_payload,
+                                        "search": self._search_provider.name,
+                                    },
+                                )
                     # Only a few event types are auditable; checking here avoids
                     # allocating and awaiting a coroutine that does nothing for
                     # every state/usage/plan event in the stream.
@@ -1022,11 +1126,11 @@ class _Connection:
             {
                 "level": "error" if status == "failed" else "info",
                 "title": (
-                    "Orion task failed"
+                    "open Friday task failed"
                     if status == "failed"
-                    else "Orion task cancelled"
+                    else "open Friday task cancelled"
                     if status == "cancelled"
-                    else "Orion task completed"
+                    else "open Friday task completed"
                 ),
                 "message": error_message or outcome,
             },
@@ -1280,12 +1384,12 @@ async def chat_socket(ws: WebSocket) -> None:
         if auth_required()
         else ws.query_params.get("approval", ApprovalMode.AUTO.value)
     )
-    demo_enabled = os.getenv("CODE_CHAT_ENABLE_DEMOS", "").lower() in {"1", "true", "yes"}
+    demo_enabled = os.getenv("OPEN_FRIDAY_ENABLE_DEMOS", "").lower() in {"1", "true", "yes"}
     demo = (
         ws.query_params.get("demo", "").lower() in ("1", "true", "yes")
         and (demo_enabled or not auth_required())
     )
-    if mode not in ("skeleton", "coding", "research"):
+    if mode not in ("skeleton", "coding", "research", "chat"):
         mode = "skeleton"
     if approval not in {m.value for m in ApprovalMode}:
         approval = ApprovalMode.AUTO.value
@@ -1430,7 +1534,7 @@ async def chat_socket(ws: WebSocket) -> None:
                     max_retries=(app_settings.agent.retry_count if app_settings else None),
                 )
                 provider_name = f"{selected_profile.kind.value}:{selected_profile.model}"
-            elif mode in {"coding", "research"}:
+            elif mode in {"coding", "research", "chat"}:
                 raise ValueError("this session has no provider snapshot; rebind it in settings")
             if mode == "coding":
                 workspace_profile = session_row.workspace_snapshot or {}
@@ -1462,7 +1566,10 @@ async def chat_socket(ws: WebSocket) -> None:
                     selected_search_profile_snapshot,
                     research_basis,
                     research_warning,
-                ) = _optional_search_runtime(settings_service)
+                ) = _optional_search_runtime(
+                    settings_service,
+                    app_settings.research if app_settings else None,
+                )
                 search_name = (
                     selected_search_provider.name
                     if selected_search_provider is not None
@@ -1472,6 +1579,33 @@ async def chat_socket(ws: WebSocket) -> None:
             research_notes = NotesStore()
             research_persistence = ResearchPersistence(store, session_id)
             await research_persistence.hydrate(research_notes)
+        graph_available = False
+        graph_runtime = None
+        code_graph_state = "unavailable"
+        if mode == "coding" and workspace and not demo:
+            try:
+                graph_runtime = get_graphify_runtime()
+                graph_status = graph_runtime.status(workspace)
+                if graph_status.enabled and graph_status.available:
+                    if graph_status.built:
+                        graph_available = True
+                        code_graph_state = "ready"
+                    elif app_settings is None or app_settings.code_graph.auto_build:
+                        # Fire-and-forget: never block session start on indexing.
+                        workspace_profile_id = (
+                            getattr(session_row, "workspace_profile_id", None) or "adhoc"
+                        )
+                        asyncio.create_task(
+                            graph_runtime.ensure_built(workspace_profile_id, workspace)
+                        )
+                        graph_available = True  # tool registered; queries fail soft until built
+                        code_graph_state = "building"
+            except Exception:
+                # Graph integration is strictly optional; a failure here must
+                # never prevent a coding session from starting.
+                graph_available = False
+                graph_runtime = None
+                code_graph_state = "unavailable"
         effective_context = app_settings.agent.context_window if app_settings else 48_000
         effective_output = app_settings.agent.max_output_tokens if app_settings else None
         effective_temperature = None
@@ -1511,6 +1645,7 @@ async def chat_socket(ws: WebSocket) -> None:
                 selected_profile is None
                 or selected_profile.capabilities.tool_calling is not False
             ),
+            graph_available=graph_available,
         )
     except Exception as exc:  # bad workspace, etc. — tell the client, don't 500 silently
         await ws.send_json(
@@ -1559,9 +1694,27 @@ async def chat_socket(ws: WebSocket) -> None:
         research_notes=research_notes,
         research_basis=research_basis,
         research_web_available=selected_search_provider is not None,
+        search_provider=selected_search_provider,
     )
     loop.set_tool_output_callback(conn.send_tool_output)
-    loop.set_file_change_callback(conn.record_file_change)
+    if graph_runtime is not None and workspace:
+        graph_workspace = workspace
+
+        async def _record_change_and_refresh_graph(change: dict[str, Any]) -> None:
+            try:
+                await conn.record_file_change(change)
+            finally:
+                # Debounced incremental re-index after every landed edit; the
+                # runtime no-ops when auto-update is off or no graph exists.
+                graph_runtime.schedule_update(graph_workspace)
+
+        loop.set_file_change_callback(_record_change_and_refresh_graph)
+    else:
+        loop.set_file_change_callback(conn.record_file_change)
+    if research_persistence is not None:
+        # Wrap the raw persistence sink so each landed source is also streamed
+        # to the client as a research_source_added frame.
+        loop.set_persist_source_callback(conn.persist_and_announce_source)
     await conn.send_ready(
         {
             "mode": mode,
@@ -1586,20 +1739,21 @@ async def chat_socket(ws: WebSocket) -> None:
         }
     )
     provider_capabilities = getattr(selected_profile, "capabilities", None)
-    await conn.send(
-        "capabilities_updated",
-        {
-            "mode": mode,
-            "workspace_available": bool(workspace),
-            "web_search_available": selected_search_provider is not None,
-            "provider": (
-                provider_capabilities.model_dump(mode="json")
-                if provider_capabilities is not None
-                else {}
-            ),
-            "permissions": resolved_permission_policy or {},
-        },
-    )
+    capabilities_payload = {
+        "mode": mode,
+        "workspace_available": bool(workspace),
+        "web_search_available": selected_search_provider is not None,
+        "search": search_name,
+        "code_graph": code_graph_state,
+        "provider": (
+            provider_capabilities.model_dump(mode="json")
+            if provider_capabilities is not None
+            else {}
+        ),
+        "permissions": resolved_permission_policy or {},
+    }
+    conn._capabilities_payload = capabilities_payload
+    await conn.send("capabilities_updated", capabilities_payload)
     relay_task: asyncio.Task[None] | None = None
     if store is not None and session_id:
         try:
@@ -1629,7 +1783,7 @@ async def chat_socket(ws: WebSocket) -> None:
             if active is not None and not conn.detached:
                 relay_task = asyncio.create_task(
                     _relay_active_run(conn, store, session_id, run_id, cursor),
-                    name=f"orion-run-relay-{session_id}",
+                    name=f"open-friday-run-relay-{session_id}",
                 )
 
     try:

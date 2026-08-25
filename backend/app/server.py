@@ -10,7 +10,7 @@ Contract with the Electron shell (``desktop/electron/main.cjs``):
 * ``--port 0`` (the default) binds an OS-assigned free port, so two instances
   never collide and we never guess at what's already taken.
 * Once listening, exactly one line is written to stdout:
-      ``CODE_CHAT_READY {"port": 51234}``
+      ``OPEN_FRIDAY_READY {"port": 51234}``
   The shell waits for that line rather than polling a guessed port — no race, no
   fixed-port assumption, and a clean failure if the backend dies at startup.
 * Everything else goes to stderr, so that handshake line is never polluted.
@@ -26,11 +26,11 @@ import secrets
 import socket
 import sys
 
-READY_PREFIX = "CODE_CHAT_READY"
+READY_PREFIX = "OPEN_FRIDAY_READY"
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="code-chat-server")
+    parser = argparse.ArgumentParser(prog="open-friday-server")
     parser.add_argument(
         "--port",
         type=int,
@@ -45,12 +45,12 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError:
         loopback = False
     if not loopback:
-        parser.error("Orion is a single-user local application and only binds to loopback")
+        parser.error("open Friday is a single-user local application and only binds to loopback")
 
     generated_token: str | None = None
-    if not os.getenv("CODE_CHAT_AUTH_TOKEN") and os.getenv("CODE_CHAT_ALLOW_NO_AUTH") != "1":
+    if not os.getenv("OPEN_FRIDAY_AUTH_TOKEN") and os.getenv("OPEN_FRIDAY_ALLOW_NO_AUTH") != "1":
         generated_token = secrets.token_urlsafe(32)
-        os.environ["CODE_CHAT_AUTH_TOKEN"] = generated_token
+        os.environ["OPEN_FRIDAY_AUTH_TOKEN"] = generated_token
 
     # Imported here, not at module scope: it pulls in the whole app (and its
     # config/.env read), which we don't want to pay for on `--help`.

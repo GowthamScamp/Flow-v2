@@ -1,0 +1,202 @@
+"""Streamed research sources and search-fallback surfacing over the WebSocket.
+
+Sources are persisted before they are sent, so a reconnect replays them from the
+durable run log like any other frame — that replay path is asserted here too.
+"""
+
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import config as config_module
+from app import services
+from app.agent.events import ToolCall
+from app.llm.mock_client import MockLLMClient, MockTurn
+from app.memory.db import SessionStore
+from app.search.base import SearchResponse, SearchResult
+from app.settings import MemorySecretStore, ProviderProfileCreate
+
+
+def _search_turn(call_id: str, query: str) -> MockTurn:
+    return MockTurn(
+        tool_calls=[
+            ToolCall(id=call_id, name="web_search", arguments=f'{{"query": "{query}"}}')
+        ]
+    )
+
+
+class _AnswerProvider:
+    """Perplexica-shaped provider: a synthesized answer plus cited sources."""
+
+    name = "perplexica"
+
+    async def search(self, query: str, *, max_results: int = 5):
+        return (await self.search_with_answer(query, max_results=max_results)).results
+
+    async def search_with_answer(self, query: str, *, max_results: int = 5):
+        return SearchResponse(
+            results=[
+                SearchResult(
+                    title="Registered page",
+                    url="https://sources.example/one",
+                    snippet="a snippet worth verifying",
+                )
+            ],
+            answer="A synthesized answer.",
+            provider_name=self.name,
+        )
+
+
+class _SwitchingProvider:
+    """Stands in for a FallbackSearchProvider that just changed member."""
+
+    def __init__(self) -> None:
+        self._switch: tuple[str, str] | None = ("tavily", "duckduckgo")
+
+    @property
+    def name(self) -> str:
+        return "auto:duckduckgo"
+
+    def consume_switch(self):
+        switch, self._switch = self._switch, None
+        return switch
+
+    async def search(self, query: str, *, max_results: int = 5):
+        return [
+            SearchResult(title="Fallback hit", url="https://fallback.example/a", snippet="s")
+        ]
+
+
+@pytest.fixture
+def runtime(tmp_path, monkeypatch):
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    monkeypatch.setenv("DATA_DIR", str(data_dir))
+    monkeypatch.setenv("OPEN_FRIDAY_AUTH_TOKEN", "launch-token")
+    monkeypatch.delenv("OPEN_FRIDAY_ENABLE_DEMOS", raising=False)
+    monkeypatch.setattr(config_module, "config", config_module.load_config())
+    monkeypatch.setattr(services, "build_secret_store", lambda: MemorySecretStore())
+    services.reset_services()
+
+    import app.ws as ws_module
+
+    service = services.get_settings_service()
+    service.create_provider(
+        ProviderProfileCreate(
+            id="local-model",
+            name="Local model",
+            kind="ollama",
+            model="tool-model",
+            capabilities={"tool_calling": True},
+        )
+    )
+    yield ws_module, service, config_module.config
+    services.reset_services()
+
+
+def _session(service, cfg) -> str:
+    provider = service.get_provider_profile("local-model")
+    return asyncio.run(
+        SessionStore(cfg.db_path).create_session(
+            "research",
+            "Streamed sources",
+            provider_profile_id=provider.id,
+            provider_snapshot=provider.model_dump(mode="json", exclude={"secret_ref"}),
+            permission_snapshot={"mode": "supervised"},
+        )
+    )
+
+
+def _drive(ws_module, monkeypatch, provider, session_id, prompt, turns):
+    monkeypatch.setattr(
+        ws_module, "build_provider_client", lambda *a, **k: MockLLMClient(turns)
+    )
+    monkeypatch.setattr(
+        ws_module,
+        "_optional_search_runtime",
+        lambda service, research=None: (provider, None, None, "model_knowledge", None),
+    )
+
+    from app.main import app
+
+    collected = []
+    with TestClient(app) as client:
+        with client.websocket_connect(
+            f"/api/v2/ws?session_id={session_id}&token=launch-token"
+        ) as socket:
+            collected.append(socket.receive_json())
+            socket.send_json({"type": "prompt", "text": prompt})
+            while True:
+                event = socket.receive_json()
+                collected.append(event)
+                if event["type"] == "run_completed":
+                    break
+    return collected
+
+
+def test_registered_sources_stream_to_the_client_and_replay(runtime, monkeypatch):
+    ws_module, service, cfg = runtime
+    session_id = _session(service, cfg)
+
+    events = _drive(
+        ws_module,
+        monkeypatch,
+        _AnswerProvider(),
+        session_id,
+        "Investigate the claim.",
+        [_search_turn("call-1", "the claim"), MockTurn(text="Done.")],
+    )
+
+    added = [e for e in events if e["type"] == "research_source_added"]
+    assert len(added) == 1
+    payload = added[0]["payload"]
+    assert payload["url"] == "https://sources.example/one"
+    assert payload["title"] == "Registered page"
+    assert payload["ordinal"] == 1
+    assert payload["source_id"]
+    # Correlated to the tool call that produced it, so the UI can attach it.
+    assert payload["tool_call_id"]
+
+    # Persisted before it was sent: the durable run log replays it verbatim.
+    run_id = added[0]["run_id"]
+    stored = asyncio.run(SessionStore(cfg.db_path).run_events(run_id, after_sequence=-1))
+    replayed = [row for row in stored if row.event_type == "research_source_added"]
+    assert len(replayed) == 1
+    assert replayed[0].payload["payload"]["url"] == "https://sources.example/one"
+
+
+def test_provider_fallback_is_reported_once_per_run(runtime, monkeypatch):
+    ws_module, service, cfg = runtime
+    session_id = _session(service, cfg)
+
+    events = _drive(
+        ws_module,
+        monkeypatch,
+        _SwitchingProvider(),
+        session_id,
+        "Search twice.",
+        [
+            _search_turn("call-1", "one"),
+            _search_turn("call-2", "two"),
+            MockTurn(text="Done."),
+        ],
+    )
+
+    fallback_notices = [
+        e
+        for e in events
+        if e["type"] == "notification"
+        and "fell back" in e["payload"].get("message", "")
+    ]
+    assert len(fallback_notices) == 1
+    assert fallback_notices[0]["payload"]["level"] == "warning"
+    assert "tavily" in fallback_notices[0]["payload"]["message"]
+    assert "duckduckgo" in fallback_notices[0]["payload"]["message"]
+
+    # The capability chip must track the provider that actually answered.
+    capability_updates = [e for e in events if e["type"] == "capabilities_updated"]
+    assert capability_updates[-1]["payload"]["search"] == "auto:duckduckgo"
+    assert capability_updates[-1]["payload"]["mode"] == "research"

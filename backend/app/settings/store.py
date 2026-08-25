@@ -11,7 +11,7 @@ from ..file_security import ensure_private_directory, ensure_private_file
 from ..operations.models import OperationRecord, OperationStatus
 from .models import AppSettings, ProviderProfile, SearchProfile, WorkspaceProfile, utc_now
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 
 class SettingsStoreError(RuntimeError):
@@ -280,6 +280,19 @@ class SettingsStore:
                     (5, utc_now().isoformat()),
                 )
                 conn.execute("PRAGMA user_version = 5")
+                current = 5
+            if current < 6:
+                # v6 carries no DDL: it fences pre-Perplexica binaries away from
+                # databases that may contain the new search-profile kinds
+                # (perplexica/duckduckgo), Perplexica model-override fields, the
+                # research fallback settings, and code-graph settings — an old
+                # binary would crash inside StrictModel validation instead of
+                # failing with the clear "newer than supported" error above.
+                conn.execute(
+                    "INSERT OR REPLACE INTO settings_migrations(version, applied_at) VALUES (?, ?)",
+                    (6, utc_now().isoformat()),
+                )
+                conn.execute("PRAGMA user_version = 6")
 
     # -- global application settings -------------------------------------
 
@@ -493,7 +506,7 @@ class SettingsStore:
         now = utc_now()
         for operation in operations:
             operation.status = OperationStatus.INTERRUPTED
-            operation.message = "Interrupted because Orion restarted."
+            operation.message = "Interrupted because open Friday restarted."
             operation.error = "The operation did not finish before the previous process exited."
             operation.finished_at = now
             self.save_operation(operation)

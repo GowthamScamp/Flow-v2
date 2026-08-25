@@ -226,8 +226,8 @@ export function CommandPalette({
       <Dialog.Portal>
         <Dialog.Overlay className="palette-backdrop" />
         <Dialog.Content className="command-palette" aria-describedby={undefined}>
-          <Dialog.Title className="sr-only">Orion command palette</Dialog.Title>
-          <Command label="Orion commands" loop>
+          <Dialog.Title className="sr-only">open Friday command palette</Dialog.Title>
+          <Command label="open Friday commands" loop>
             <div className="palette-search">
               <Search aria-hidden size={16} />
               <Command.Input

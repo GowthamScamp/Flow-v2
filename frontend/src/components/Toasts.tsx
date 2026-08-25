@@ -1,0 +1,82 @@
+import { useEffect, useRef } from "react";
+import { AlertTriangle, Info, X, XCircle } from "lucide-react";
+import { useSession } from "../store/session";
+
+const AUTO_DISMISS_MS = 8_000;
+
+/**
+ * Renders the session store's notification feed as dismissible toasts.
+ * Info/warning toasts auto-expire; errors stay until dismissed.
+ */
+export function Toasts() {
+  const notifications = useSession((s) => s.notifications);
+  const dismiss = useSession((s) => s.dismissNotification);
+  const timers = useRef(new Map<string, number>());
+
+  useEffect(() => {
+    const active = new Set<string>();
+    notifications.forEach((item, index) => {
+      const key = `${item.level}:${item.title}:${item.message}`;
+      active.add(key);
+      if (item.level !== "error" && !timers.current.has(key)) {
+        timers.current.set(
+          key,
+          window.setTimeout(() => {
+            timers.current.delete(key);
+            const state = useSession.getState();
+            const current = state.notifications.findIndex(
+              (n) => `${n.level}:${n.title}:${n.message}` === key
+            );
+            if (current >= 0) state.dismissNotification(current);
+          }, AUTO_DISMISS_MS)
+        );
+      }
+      void index;
+    });
+    for (const [key, timer] of timers.current) {
+      if (!active.has(key)) {
+        window.clearTimeout(timer);
+        timers.current.delete(key);
+      }
+    }
+  }, [notifications]);
+
+  useEffect(() => {
+    const held = timers.current;
+    return () => {
+      for (const timer of held.values()) window.clearTimeout(timer);
+      held.clear();
+    };
+  }, []);
+
+  if (notifications.length === 0) return null;
+  return (
+    <div className="toast-stack" role="region" aria-live="polite" aria-label="Notifications">
+      {notifications.map((item, index) => (
+        <div key={`${index}:${item.title}:${item.message}`} className={`toast toast-${item.level}`}>
+          <span className="toast-icon" aria-hidden>
+            {item.level === "error" ? (
+              <XCircle size={15} />
+            ) : item.level === "warning" ? (
+              <AlertTriangle size={15} />
+            ) : (
+              <Info size={15} />
+            )}
+          </span>
+          <span className="toast-text">
+            <strong>{item.title}</strong>
+            <span>{item.message}</span>
+          </span>
+          <button
+            type="button"
+            className="toast-dismiss"
+            aria-label={`Dismiss: ${item.title}`}
+            onClick={() => dismiss(index)}
+          >
+            <X size={13} aria-hidden />
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}

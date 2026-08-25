@@ -19,6 +19,7 @@ from fastapi.responses import Response, StreamingResponse
 from . import config as config_module
 from .api.schemas import (
     FileWrite,
+    GraphQueryRequest,
     OllamaPullRequest,
     ReportExport,
     SearchProfileTestResult,
@@ -33,7 +34,12 @@ from .memory.db import SessionRow, SessionStore
 from .memory.vector import build_vector_store, flush_vector_deletions
 from .llm.errors import ProviderError
 from .llm.registry import provider_catalog
-from .services import get_operation_manager, get_provider_runtime, get_settings_service
+from .services import (
+    get_graphify_runtime,
+    get_operation_manager,
+    get_provider_runtime,
+    get_settings_service,
+)
 from .reports import markdown_to_html, render_pdf
 from .run_registry import (
     begin_workspace_mutation,
@@ -498,7 +504,7 @@ async def test_search_profile(profile_id: str) -> SearchProfileTestResult:
             require_enabled=False,
         )
         results = await asyncio.wait_for(
-            provider.search("Orion connectivity test", max_results=1),
+            provider.search("open Friday connectivity test", max_results=1),
             timeout=min(profile.timeout_seconds + 1.0, 121.0),
         )
         public = await asyncio.to_thread(
@@ -644,7 +650,7 @@ async def workspace_tree(
         start = resolve_in_jail(root, path or ".")
     except JailError as exc:
         raise HTTPException(status_code=400, detail={"code": "path_outside_workspace"}) from exc
-    skip = {".git", "node_modules", ".venv", "__pycache__", "dist", "build"}
+    skip = {".git", "node_modules", ".venv", "__pycache__", "dist", "build", "graphify-out"}
 
     def scan(directory, remaining: int, counter: list[int]) -> list[dict[str, Any]]:
         output: list[dict[str, Any]] = []
@@ -960,7 +966,7 @@ async def search_workspace(
     def search() -> list[dict[str, Any]]:
         matches: list[dict[str, Any]] = []
         needle = q.casefold()
-        skip = {".git", "node_modules", ".venv", "__pycache__", "dist", "build"}
+        skip = {".git", "node_modules", ".venv", "__pycache__", "dist", "build", "graphify-out"}
         for directory, dirs, files in os.walk(root):
             dirs[:] = [
                 name
@@ -1120,10 +1126,115 @@ async def workspace_instructions(workspace_id: str) -> dict[str, Any]:
     return {"instructions": discovered}
 
 
+def _graph_status_payload(status: Any) -> dict[str, Any]:
+    return {
+        "available": status.available,
+        "binary": status.binary,
+        "enabled": status.enabled,
+        "built": status.built,
+        "building": status.building,
+        "node_count": status.node_count,
+        "edge_count": status.edge_count,
+        "built_at": status.built_at.isoformat() if status.built_at else None,
+        "graph_bytes": status.graph_bytes,
+        "last_error": status.last_error,
+    }
+
+
+@router.get("/workspaces/{workspace_id}/graph")
+async def workspace_graph_status(workspace_id: str) -> dict[str, Any]:
+    """Code-knowledge-graph status for a workspace (graphify integration)."""
+
+    root = await asyncio.to_thread(_workspace_root, workspace_id)
+    runtime = get_graphify_runtime()
+    status = await asyncio.to_thread(runtime.status, root)
+    return _graph_status_payload(status)
+
+
+@router.post("/workspaces/{workspace_id}/graph/build", status_code=202)
+async def build_workspace_graph(workspace_id: str) -> dict[str, Any]:
+    """Start (or return the in-flight) background graph build for a workspace."""
+
+    root = await asyncio.to_thread(_workspace_root, workspace_id)
+    runtime = get_graphify_runtime()
+    status = await asyncio.to_thread(runtime.status, root)
+    if not status.enabled:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "graph_disabled",
+                "message": "The code graph integration is disabled in Settings > Code graph.",
+            },
+        )
+    if not status.available:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "graphify_missing",
+                "message": (
+                    "The graphify CLI was not found. Install it with `pip install "
+                    "graphifyy` or set its path in Settings > Code graph."
+                ),
+            },
+        )
+    operation = await runtime.ensure_built(workspace_id, root, force=True)
+    if operation is None:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "graph_build_unavailable", "message": "The graph build could not start."},
+        )
+    return {
+        "operation": operation.model_dump(mode="json"),
+        "status": _graph_status_payload(await asyncio.to_thread(runtime.status, root)),
+    }
+
+
+@router.post("/workspaces/{workspace_id}/graph/query")
+async def query_workspace_graph(workspace_id: str, request: GraphQueryRequest) -> dict[str, Any]:
+    """Run a read-only graph query with the same argv/caps as the agent tool."""
+
+    root = await asyncio.to_thread(_workspace_root, workspace_id)
+    runtime = get_graphify_runtime()
+    if request.action == "query":
+        if not request.query:
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "graph_query_invalid", "message": "'query' is required."},
+            )
+        arguments = [request.query, "--budget", "2000"]
+    elif request.action in {"explain", "affected"}:
+        if not request.query:
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "graph_query_invalid", "message": "'query' is required."},
+            )
+        arguments = [request.query]
+        if request.action == "affected":
+            arguments += ["--depth", str(request.depth or 2)]
+    else:  # path
+        if not request.source or not request.target:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "graph_query_invalid",
+                    "message": "'source' and 'target' are required.",
+                },
+            )
+        arguments = [request.source, request.target]
+    try:
+        output = await runtime.run_query(root, request.action, arguments)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "graph_query_failed", "message": str(exc)[:2_000]},
+        ) from exc
+    return {"output": output}
+
+
 @router.get("/sessions")
 async def sessions(
     limit: int = Query(default=50, ge=1, le=200),
-    mode: Literal["coding", "research", "skeleton"] | None = None,
+    mode: Literal["coding", "research", "chat", "skeleton"] | None = None,
     cursor: float | None = Query(default=None, gt=0),
     status: Literal["active", "idle"] | None = None,
 ) -> dict[str, Any]:
@@ -1803,7 +1914,7 @@ async def export_audit(
         log.iter_jsonl(session_id=session_id, run_id=run_id),
         media_type="application/x-ndjson",
         headers={
-            "Content-Disposition": 'attachment; filename="orion-audit.jsonl"',
+            "Content-Disposition": 'attachment; filename="open-friday-audit.jsonl"',
             "Cache-Control": "no-store",
             "X-Content-Type-Options": "nosniff",
         },

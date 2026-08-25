@@ -120,9 +120,9 @@ jobs:
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: orion-windows-x64
+          name: open-friday-windows-x64
           if-no-files-found: error
           path: |
-            desktop/release/Orion Setup *.exe
-            desktop/release/Orion-*-portable.exe
+            desktop/release/open Friday Setup *.exe
+            desktop/release/open Friday-*-portable.exe
             desktop/release/SHA256SUMS-win32.txt

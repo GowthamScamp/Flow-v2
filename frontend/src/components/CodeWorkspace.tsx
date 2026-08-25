@@ -133,8 +133,8 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
       }
       void refreshWorkspace();
     };
-    window.addEventListener("orion:file-reverted", handleRevert);
-    return () => window.removeEventListener("orion:file-reverted", handleRevert);
+    window.addEventListener("friday:file-reverted", handleRevert);
+    return () => window.removeEventListener("friday:file-reverted", handleRevert);
   }, [refreshWorkspace, workspace?.id]);
 
   const current = files.find((file) => file.path === active) ?? null;
@@ -358,7 +358,7 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
 
   return (
     <PanelGroup
-      autoSaveId="orion:code-workspace-layout"
+      autoSaveId="friday:code-workspace-layout"
       className="code-workspace"
       direction="horizontal"
     >

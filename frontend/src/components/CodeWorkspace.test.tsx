@@ -38,8 +38,8 @@ vi.mock("./CodeEditor", () => ({
 
 const workspace: WorkspaceProfile = {
   id: "workspace-1",
-  name: "Orion",
-  path: "C:\\Projects\\Orion",
+  name: "open Friday",
+  path: "C:\\Projects\\open Friday",
   permission_mode: "supervised",
   execution_profile: "no_exec",
   trusted: false,

@@ -87,8 +87,8 @@ async def test_openrouter_factory_sends_attribution_and_streams_from_official_en
     assert seen == {
         "path": "/api/v1/chat/completions",
         "authorization": "Bearer sk-or-test",
-        "title": "Orion",
-        "current_title": "Orion",
+        "title": "open Friday",
+        "current_title": "open Friday",
         "metadata": "enabled",
         "payload": {
             "model": "openrouter/free",

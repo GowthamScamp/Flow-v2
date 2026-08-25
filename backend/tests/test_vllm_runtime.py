@@ -38,11 +38,11 @@ def _service(tmp_path: Path, model: Path, **runtime_overrides) -> SettingsServic
             id="vllm",
             name="Managed vLLM",
             kind="vllm",
-            model="orion-local",
+            model="friday-local",
             runtime=VllmRuntimeConfig(
                 mode="managed",
                 model_path=model,
-                served_model_name="orion-local",
+                served_model_name="friday-local",
                 **runtime_overrides,
             ),
         )
@@ -258,7 +258,7 @@ async def test_startup_probe_refuses_an_unbounded_models_body(monkeypatch):
 
     monkeypatch.setattr(runtime_module, "_READY_RESPONSE_LIMIT_BYTES", 1_024)
     runtime = runtime_module._Runtime(provider_id="vllm", base_url="http://127.0.0.1:9/v1")
-    runtime.expected_model = "orion-local"
+    runtime.expected_model = "friday-local"
 
     async def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, content=b"{" + b" " * 8_192)
@@ -270,11 +270,11 @@ async def test_startup_probe_refuses_an_unbounded_models_body(monkeypatch):
 @pytest.mark.asyncio
 async def test_startup_probe_accepts_the_expected_served_model():
     runtime = runtime_module._Runtime(provider_id="vllm", base_url="http://127.0.0.1:9/v1")
-    runtime.expected_model = "orion-local"
+    runtime.expected_model = "friday-local"
 
     async def handler(request: httpx.Request) -> httpx.Response:
         assert request.headers["accept-encoding"] == "identity"
-        return httpx.Response(200, json={"data": [{"id": "orion-local"}]})
+        return httpx.Response(200, json={"data": [{"id": "friday-local"}]})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         assert await VllmRuntimeSupervisor._probe_ready(client, runtime) is True
@@ -283,7 +283,7 @@ async def test_startup_probe_accepts_the_expected_served_model():
 @pytest.mark.asyncio
 async def test_startup_probe_rejects_a_different_served_model():
     runtime = runtime_module._Runtime(provider_id="vllm", base_url="http://127.0.0.1:9/v1")
-    runtime.expected_model = "orion-local"
+    runtime.expected_model = "friday-local"
 
     async def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"data": [{"id": "some-other-model"}]})

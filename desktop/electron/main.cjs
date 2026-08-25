@@ -33,15 +33,20 @@ const path = require("node:path");
 const fs = require("node:fs");
 const http = require("node:http");
 
-// Keep the established storage directory so the Orion-branded upgrade opens
-// existing sessions, settings, audit history, and credential references.
+// STORAGE ANCHOR — do not rename to match the product.
+//
+// userData defaults to a directory derived from the app name, so every rebrand
+// would silently move it and strand the existing sessions database, settings,
+// audit history, and credential references. Pinning it to the original
+// "code-chat" directory is what lets the app be renamed without a migration.
+// It has survived code-chat -> Orion -> open Friday for exactly this reason.
 app.setPath(
   "userData",
-  process.env.ORION_SMOKE_USER_DATA || path.join(app.getPath("appData"), "code-chat")
+  process.env.OPEN_FRIDAY_SMOKE_USER_DATA || path.join(app.getPath("appData"), "code-chat")
 );
-app.setName("Orion");
+app.setName("open Friday");
 
-const READY_PREFIX = "CODE_CHAT_READY";
+const READY_PREFIX = "OPEN_FRIDAY_READY";
 /** How long the backend gets to come up before we surface a failure. */
 const STARTUP_TIMEOUT_MS = 60_000;
 const BACKEND_GRACEFUL_SHUTDOWN_MS = 15_000;
@@ -169,7 +174,7 @@ function loadingPage(message = "Starting the secure local agent…") {
   const escaped = String(message).replace(/[&<>"']/g, (character) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
   })[character]);
-  const html = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>Orion</title><style>body{margin:0;background:#111318;color:#e8e8ea;font:14px system-ui;display:grid;place-items:center;height:100vh}.wrap{text-align:center}.mark{width:38px;height:38px;border:2px solid #313540;border-top-color:#7c83ff;border-radius:50%;margin:0 auto 18px;animation:s 1s linear infinite}@keyframes s{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.mark{animation:none}}</style><div class="wrap"><div class="mark"></div><div>${escaped}</div></div>`;
+  const html = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>open Friday</title><style>body{margin:0;background:#111318;color:#e8e8ea;font:14px system-ui;display:grid;place-items:center;height:100vh}.wrap{text-align:center}.mark{width:38px;height:38px;border:2px solid #313540;border-top-color:#7c83ff;border-radius:50%;margin:0 auto 18px;animation:s 1s linear infinite}@keyframes s{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.mark{animation:none}}</style><div class="wrap"><div class="mark"></div><div>${escaped}</div></div>`;
   return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
 }
 
@@ -181,7 +186,7 @@ function loadingPage(message = "Starting the secure local agent…") {
  * pair (command + leading args) keeps both cases on one spawn path.
  */
 function resolveBackend() {
-  const binaryName = process.platform === "win32" ? "code-chat-server.exe" : "code-chat-server";
+  const binaryName = process.platform === "win32" ? "open-friday-server.exe" : "open-friday-server";
   if (isPackaged) {
     const binary = path.join(process.resourcesPath, "backend", binaryName);
     if (!fs.existsSync(binary)) return null;
@@ -189,7 +194,7 @@ function resolveBackend() {
   }
 
   const backendDir = path.resolve(__dirname, "..", "..", "backend");
-  const frozen = path.join(backendDir, "dist-server", "code-chat-server", binaryName);
+  const frozen = path.join(backendDir, "dist-server", "open-friday-server", binaryName);
   const venv = path.join(
     backendDir,
     ".venv",
@@ -199,7 +204,7 @@ function resolveBackend() {
   // Development must reflect the checked-out source. A stale frozen binary can
   // otherwise boot successfully while serving an older API contract. Opting in
   // to the frozen checkout binary remains useful for targeted smoke tests.
-  if (process.env.CODE_CHAT_USE_FROZEN_BACKEND === "1" && fs.existsSync(frozen)) {
+  if (process.env.OPEN_FRIDAY_USE_FROZEN_BACKEND === "1" && fs.existsSync(frozen)) {
     return { command: frozen, args: [], cwd: path.dirname(frozen) };
   }
   const python = fs.existsSync(venv)
@@ -263,7 +268,7 @@ async function verifyAuthenticatedTransport(origin) {
   try {
     await new Promise((resolve, reject) => {
       const url = `${origin.replace(/^http/, "ws")}/api/v2/ws?session_id=${encodeURIComponent(probe.id)}`;
-      const socket = new WebSocket(url, ["orion.v2", `orion.auth.${authToken}`]);
+      const socket = new WebSocket(url, ["friday.v2", `friday.auth.${authToken}`]);
       let settled = false;
       const finish = (error) => {
         if (settled) return;
@@ -315,7 +320,7 @@ function startBackend() {
   const env = {
     ...process.env,
     FRONTEND_DIR: frontendDir(),
-    CODE_CHAT_AUTH_TOKEN: authToken,
+    OPEN_FRIDAY_AUTH_TOKEN: authToken,
   };
   // Persist user data (sessions DB, audit log) beside the app's other state
   // rather than next to the binary, which may sit in Program Files.
@@ -514,7 +519,7 @@ function createWindow(origin = "") {
     // Match the app's dark ground so there's no white flash before first paint.
     backgroundColor: "#0b1020",
     show: false,
-    title: "Orion",
+    title: "open Friday",
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       // The renderer is a plain web app that needs no Node access; keeping the
@@ -602,10 +607,10 @@ function waitForRendererReady(timeoutMs = 30_000) {
 }
 
 async function performBackendRestart() {
-  if (applicationQuitting) throw new Error("Orion is shutting down");
+  if (applicationQuitting) throw new Error("open Friday is shutting down");
   if (win && !win.isDestroyed()) await win.loadURL(loadingPage("Restarting the local agent…"));
   await stopBackend();
-  if (applicationQuitting) throw new Error("Orion is shutting down");
+  if (applicationQuitting) throw new Error("open Friday is shutting down");
   backendOrigin = await startBackend();
   await waitForHealth(backendOrigin, STARTUP_TIMEOUT_MS);
   await verifyAuthenticatedTransport(backendOrigin);
@@ -689,7 +694,7 @@ ipcMain.handle("code-chat:apply-desktop-settings", (event, value) => {
 ipcMain.handle("code-chat:notify", (event, value) => {
   if (!trustedRenderer(event)) throw new Error("untrusted renderer");
   if (!Notification.isSupported()) return false;
-  const title = String(value?.title || "Orion").replace(/[\r\n]+/g, " ").slice(0, 100);
+  const title = String(value?.title || "open Friday").replace(/[\r\n]+/g, " ").slice(0, 100);
   const body = String(value?.body || "").replace(/[\r\n]+/g, " ").slice(0, 500);
   new Notification({ title, body }).show();
   return true;
@@ -715,7 +720,7 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
   } catch (err) {
     log("startup failed:", err.message);
     dialog.showErrorBox(
-      "Orion failed to start",
+      "open Friday failed to start",
       `The agent backend could not be started.\n\n${err.message}\n\nLog: ${logFile}`
     );
     if (win && !win.isDestroyed()) {
@@ -735,7 +740,7 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
   } catch (err) {
     log("renderer startup failed:", err.message);
     dialog.showErrorBox(
-      "Orion failed to load",
+      "open Friday failed to load",
       `The desktop interface did not finish starting.\n\n${err.message}\n\nLog: ${logFile}`
     );
     return;

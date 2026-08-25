@@ -54,14 +54,14 @@ jobs:
 
       - name: Build and smoke-test Ubuntu packages
         env:
-          ORION_PROJECT_HOMEPAGE: ${{ format('{0}/{1}', github.server_url, github.repository) }}
-          ORION_LINUX_MAINTAINER: ${{ format('Orion Maintainers <{0}@users.noreply.github.com>', github.repository_owner) }}
+          OPEN_FRIDAY_PROJECT_HOMEPAGE: ${{ format('{0}/{1}', github.server_url, github.repository) }}
+          OPEN_FRIDAY_LINUX_MAINTAINER: ${{ format('open Friday Maintainers <{0}@users.noreply.github.com>', github.repository_owner) }}
         run: bash desktop/scripts/build-ubuntu.sh
 
       - name: Upload DEB and AppImage
         uses: actions/upload-artifact@v4
         with:
-          name: orion-ubuntu-x64
+          name: open-friday-ubuntu-x64
           if-no-files-found: error
           path: |
             desktop/release/*.deb

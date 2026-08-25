@@ -1,1 +1,1 @@
-"""Orion backend: a dual-mode coding and research agent workspace."""
+"""open Friday backend: a dual-mode coding and research agent workspace."""

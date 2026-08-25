@@ -9,7 +9,7 @@ import { TaskCenter } from "./components/TaskCenter";
 import { type Section } from "./components/SettingsView";
 import { Workbench } from "./components/Workbench";
 import { WorkflowLanding } from "./components/WorkflowLanding";
-import { OrionLogo } from "./components/brand/OrionLogo";
+import { FridayLogo } from "./components/brand/FridayLogo";
 import { useApp } from "./store/app";
 import { useTheme } from "./store/theme";
 
@@ -56,7 +56,7 @@ export default function App() {
   }, [bootstrap?.settings.updated_at, setTheme]);
   useEffect(() => {
     if (bootstrap && !loading && !error) {
-      window.codeChatDesktop?.rendererReady?.();
+      window.openFridayDesktop?.rendererReady?.();
     }
   }, [bootstrap?.settings.updated_at, error, loading]);
 
@@ -75,7 +75,7 @@ export default function App() {
     return (
       <AppStatus
         busy
-        title="Starting Orion"
+        title="Starting open Friday"
         detail="Loading secure local settings and provider health…"
       />
     );
@@ -127,6 +127,7 @@ export default function App() {
 
   const codingMatch = /^\/coding\/([^/]+)$/.exec(location.pathname);
   const researchMatch = /^\/research\/([^/]+)$/.exec(location.pathname);
+  const chatMatch = /^\/chat\/([^/]+)$/.exec(location.pathname);
   let screen: React.ReactNode;
   if (codingMatch) {
     screen = (
@@ -152,6 +153,18 @@ export default function App() {
         onBack={() => navigate("/research")}
       />
     );
+  } else if (chatMatch) {
+    screen = (
+      <Workbench
+        bootstrap={bootstrap}
+        mode="chat"
+        requestedSessionId={chatMatch[1] === "new" ? null : chatMatch[1]}
+        draft={chatMatch[1] === "new"}
+        onOpenSettings={openSettings}
+        settingsSection={settingsOpen ? section : null}
+        onBack={() => navigate("/chat")}
+      />
+    );
   } else if (location.pathname === "/coding") {
     screen = (
       <ModeHome bootstrap={bootstrap} mode="coding" onOpenSettings={openSettings} />
@@ -159,6 +172,10 @@ export default function App() {
   } else if (location.pathname === "/research") {
     screen = (
       <ModeHome bootstrap={bootstrap} mode="research" onOpenSettings={openSettings} />
+    );
+  } else if (location.pathname === "/chat") {
+    screen = (
+      <ModeHome bootstrap={bootstrap} mode="chat" onOpenSettings={openSettings} />
     );
   } else {
     screen = (
@@ -196,7 +213,7 @@ function AppStatus({
   return (
     <main className="app-status" role="status" aria-busy={busy}>
       <div className="status-mark">
-        <OrionLogo size={24} />
+        <FridayLogo size={24} />
       </div>
       <h1>{title}</h1>
       <p>{detail}</p>

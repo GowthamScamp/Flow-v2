@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { backend } from "../api/client";
-import { useSession } from "./session";
+import { reduce, useSession } from "./session";
 
 vi.mock("../api/client", () => ({
   backend: {
@@ -77,5 +77,62 @@ describe("conversation mode", () => {
 
     expect(useSession.getState().sessionId).toBeNull();
     expect(createSession).not.toHaveBeenCalled();
+  });
+});
+
+describe("streamed research sources", () => {
+  function added(url: string, ordinal: number, toolCallId = "call-1") {
+    return {
+      type: "research_source_added" as const,
+      sourceId: `row-${ordinal}`,
+      ordinal,
+      title: `Source ${ordinal}`,
+      url,
+      toolCallId,
+    };
+  }
+
+  it("appends each new source in arrival order", () => {
+    const state = useSession.getState();
+    const first = reduce({ ...state, liveSources: [] }, added("https://a.example", 1));
+    const second = reduce(
+      { ...state, liveSources: first.liveSources! },
+      added("https://b.example", 2)
+    );
+
+    expect(second.liveSources!.map((item) => item.url)).toEqual([
+      "https://a.example",
+      "https://b.example",
+    ]);
+  });
+
+  it("replaces rather than duplicates a source seen again", () => {
+    // web_search registers a snippet-only source that fetch_page then replaces
+    // with the full page; the list must not show the same URL twice.
+    const state = useSession.getState();
+    const first = reduce({ ...state, liveSources: [] }, added("https://a.example", 1, "call-1"));
+    const again = reduce(
+      { ...state, liveSources: first.liveSources! },
+      added("https://a.example", 1, "call-2")
+    );
+
+    expect(again.liveSources).toHaveLength(1);
+    expect(again.liveSources![0].toolCallId).toBe("call-2");
+  });
+
+  it("keeps a dismissible notification feed capped", () => {
+    const state = useSession.getState();
+    let notifications = state.notifications;
+    for (let i = 0; i < 25; i += 1) {
+      notifications = reduce({ ...state, notifications }, {
+        type: "notification",
+        level: "info",
+        title: `n${i}`,
+        message: "m",
+      }).notifications!;
+    }
+
+    expect(notifications).toHaveLength(20);
+    expect(notifications[notifications.length - 1].title).toBe("n24");
   });
 });

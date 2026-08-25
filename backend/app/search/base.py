@@ -21,12 +21,45 @@ class SearchResult:
     snippet: str
 
 
+@dataclass
+class SearchResponse:
+    """Results plus the optional synthesized answer some engines return.
+
+    Plain providers never produce this; answer-capable ones (Perplexica) do.
+    ``provider_name`` records which backend actually served the query so a
+    fallback chain can surface the truth to the UI.
+    """
+
+    results: list[SearchResult]
+    answer: str | None = None
+    provider_name: str = ""
+
+
 @runtime_checkable
 class SearchProvider(Protocol):
     #: "tavily" | "mock" — for display/health.
     name: str
 
     async def search(self, query: str, *, max_results: int = 5) -> list[SearchResult]:
+        ...
+
+
+@runtime_checkable
+class AnswerSearchProvider(Protocol):
+    """Optional capability: engines that synthesize an answer alongside sources.
+
+    Callers feature-detect with ``isinstance(provider, AnswerSearchProvider)``;
+    existing plain providers are untouched by this widening.
+    """
+
+    name: str
+
+    async def search(self, query: str, *, max_results: int = 5) -> list[SearchResult]:
+        ...
+
+    async def search_with_answer(
+        self, query: str, *, max_results: int = 5
+    ) -> SearchResponse:
         ...
 
 
@@ -38,6 +71,8 @@ class UnavailableSearchProvider:
     async def search(self, query: str, *, max_results: int = 5) -> list[SearchResult]:
         del query, max_results
         raise SearchError(
-            "No real search provider is configured. Add a Tavily API key or set "
-            "SEARXNG_URL to a trusted SearXNG instance. Mock search is demo/test-only."
+            "No real search provider is configured. Add a Tavily API key, set "
+            "SEARXNG_URL to a trusted SearXNG instance, configure a Perplexica "
+            "profile, or enable the built-in DuckDuckGo fallback. Mock search is "
+            "demo/test-only."
         )

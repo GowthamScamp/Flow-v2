@@ -3,12 +3,20 @@ import { backend } from "../api/client";
 import type { Bootstrap } from "../api/types";
 
 /** Surfaces that share the single artifact panel on the right of the workbench. */
-export type ArtifactTab = "plan" | "files" | "changes" | "sources" | "report" | "output";
+export type ArtifactTab =
+  | "plan"
+  | "files"
+  | "changes"
+  | "graph"
+  | "sources"
+  | "report"
+  | "output";
 
 export const ARTIFACT_TABS: readonly ArtifactTab[] = [
   "plan",
   "files",
   "changes",
+  "graph",
   "sources",
   "report",
   "output",
@@ -34,7 +42,7 @@ interface AppState {
   setSidebarOpen: (open: boolean) => void;
 }
 
-const uiKey = "orion:workbench-ui";
+const uiKey = "friday:workbench-ui";
 
 function isArtifactTab(value: unknown): value is ArtifactTab {
   return typeof value === "string" && (ARTIFACT_TABS as readonly string[]).includes(value);

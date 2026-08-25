@@ -11,13 +11,13 @@
 .onboarding-shell {
   display: grid;
   place-items: center;
-  padding: 28px var(--orion-space-4);
+  padding: 28px var(--friday-space-4);
 }
 
 .onboarding-card {
   width: min(40.5rem, 100%);
   border: 1px solid var(--line);
-  border-radius: var(--orion-radius-lg);
+  border-radius: var(--friday-radius-lg);
   padding: 28px 34px 32px;
   background: color-mix(in srgb, var(--surface-raised) 94%, transparent);
   box-shadow: 0 20px 60px rgb(0 0 0 / 12%);
@@ -26,9 +26,9 @@
 .brand-lockup {
   display: flex;
   align-items: center;
-  gap: var(--orion-space-2);
+  gap: var(--friday-space-2);
   color: var(--text-soft);
-  font-family: var(--orion-font-code);
+  font-family: var(--friday-font-code);
   font-size: var(--text-sm);
   font-weight: 700;
   letter-spacing: 0.12em;
@@ -38,8 +38,8 @@
 .status-mark {
   display: grid;
   place-items: center;
-  border-radius: var(--orion-radius-sm);
-  background: linear-gradient(145deg, var(--orion-accent-500), color-mix(in srgb, var(--orion-accent-600) 78%, #15172a));
+  border-radius: var(--friday-radius-sm);
+  background: linear-gradient(145deg, var(--friday-accent-500), color-mix(in srgb, var(--friday-accent-600) 78%, #15172a));
   color: white;
   box-shadow: inset 0 1px rgb(255 255 255 / 16%);
 }
@@ -83,7 +83,7 @@
 .choice-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--orion-space-2);
+  gap: var(--friday-space-2);
   margin-bottom: 18px;
 }
 
@@ -94,8 +94,8 @@
 .choice-card {
   min-height: 78px;
   border: 1px solid var(--line);
-  border-radius: var(--orion-radius-sm);
-  padding: var(--orion-space-3);
+  border-radius: var(--friday-radius-sm);
+  padding: var(--friday-space-3);
   background: var(--surface);
   text-align: left;
 }
@@ -129,7 +129,7 @@
   display: inline-block;
   margin-left: 7px;
   border-radius: 99px;
-  padding: 2px var(--orion-space-2);
+  padding: 2px var(--friday-space-2);
   background: var(--accent-soft);
   color: var(--accent);
   font-size: var(--text-xs);
@@ -141,21 +141,21 @@
 
 .setup-step > .primary-action {
   width: 100%;
-  margin-top: var(--orion-space-2);
+  margin-top: var(--friday-space-2);
 }
 
 .permission-list {
   display: flex;
   flex-direction: column;
-  gap: var(--orion-space-2);
+  gap: var(--friday-space-2);
 }
 
 .permission-card {
   display: flex;
   gap: 10px;
   border: 1px solid var(--line);
-  border-radius: var(--orion-radius-sm);
-  padding: var(--orion-space-3);
+  border-radius: var(--friday-radius-sm);
+  padding: var(--friday-space-3);
   background: var(--surface);
 }
 
@@ -179,16 +179,16 @@
 }
 
 .permission-card small {
-  margin-top: var(--orion-space-1);
+  margin-top: var(--friday-space-1);
   color: var(--text-soft);
   font-size: var(--text-sm);
   line-height: var(--leading-snug);
 }
 
 .permission-card em {
-  margin-left: var(--orion-space-2);
+  margin-left: var(--friday-space-2);
   border-radius: 99px;
-  padding: 2px var(--orion-space-2);
+  padding: 2px var(--friday-space-2);
   background: var(--accent-soft);
   color: var(--accent);
   font-size: var(--text-xs);
@@ -200,14 +200,14 @@
   display: grid;
   place-content: center;
   justify-items: center;
-  padding: var(--orion-space-6);
+  padding: var(--friday-space-6);
   text-align: center;
 }
 
 .status-mark {
   width: 42px;
   height: 42px;
-  margin-bottom: var(--orion-space-4);
+  margin-bottom: var(--friday-space-4);
 }
 
 .app-status h1 {
@@ -217,7 +217,7 @@
 
 .app-status p {
   max-width: 32rem;
-  margin: var(--orion-space-2) 0 var(--orion-space-5);
+  margin: var(--friday-space-2) 0 var(--friday-space-5);
   color: var(--text-soft);
   font-size: var(--text-md);
 }

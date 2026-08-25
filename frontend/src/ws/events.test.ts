@@ -60,7 +60,7 @@ describe("normalizeServerEvent", () => {
     }))).toBeNull();
   });
 
-  it("accepts the Orion v2 envelope", () => {
+  it("accepts the open Friday v2 envelope", () => {
     expect(normalizeServerEvent(envelope("message_delta", {
       delta: "hello",
     }, "2.0"))).toEqual({ type: "text_delta", delta: "hello" });
@@ -99,12 +99,12 @@ describe("normalizeServerEvent", () => {
     });
     expect(normalizeServerEvent(envelope("notification", {
       level: "info",
-      title: "Orion task completed",
+      title: "open Friday task completed",
       message: "completed",
     }, "2.0"))).toEqual({
       type: "notification",
       level: "info",
-      title: "Orion task completed",
+      title: "open Friday task completed",
       message: "completed",
     });
   });
@@ -118,6 +118,61 @@ describe("normalizeServerEvent", () => {
       level: "fatal",
       title: "bad",
       message: "bad",
+    }, "2.0"))).toBeNull();
+  });
+
+  it("carries the active search adapter and code-graph state on capabilities", () => {
+    expect(normalizeServerEvent(envelope("capabilities_updated", {
+      mode: "coding",
+      workspace_available: true,
+      web_search_available: true,
+      search: "auto:duckduckgo",
+      code_graph: "building",
+      provider: {},
+      permissions: {},
+    }, "2.0"))).toEqual({
+      type: "capabilities_updated",
+      mode: "coding",
+      workspaceAvailable: true,
+      webSearchAvailable: true,
+      search: "auto:duckduckgo",
+      codeGraph: "building",
+      provider: {},
+      permissions: {},
+    });
+  });
+
+  it("decodes streamed research sources and rejects malformed ones", () => {
+    expect(normalizeServerEvent(envelope("research_source_added", {
+      source_id: "row-1",
+      ordinal: 2,
+      title: "A page",
+      url: "https://example.com/a",
+      tool_call_id: "call-9",
+    }, "2.0"))).toEqual({
+      type: "research_source_added",
+      sourceId: "row-1",
+      ordinal: 2,
+      title: "A page",
+      url: "https://example.com/a",
+      toolCallId: "call-9",
+    });
+
+    // Persistence can be unavailable; the ordinal and URL still identify it.
+    expect(normalizeServerEvent(envelope("research_source_added", {
+      source_id: null,
+      ordinal: 1,
+      title: null,
+      url: "https://example.com/b",
+      tool_call_id: null,
+    }, "2.0"))).toMatchObject({ sourceId: null, ordinal: 1 });
+
+    expect(normalizeServerEvent(envelope("research_source_added", {
+      source_id: "row-1",
+      ordinal: 0,
+      title: null,
+      url: "https://example.com/c",
+      tool_call_id: null,
     }, "2.0"))).toBeNull();
   });
 });

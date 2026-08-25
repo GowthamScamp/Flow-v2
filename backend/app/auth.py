@@ -1,14 +1,14 @@
 """Local transport authentication and browser-origin validation.
 
 The desktop process generates a fresh token for every launch and passes it to
-the backend through ``CODE_CHAT_AUTH_TOKEN``. The renderer receives the token
+the backend through ``OPEN_FRIDAY_AUTH_TOKEN``. The renderer receives the token
 through Electron's isolated preload bridge. HTTP uses a bearer header; modern
 WebSocket clients use a dedicated subprotocol token because browsers cannot set
 an Authorization header during the upgrade. The legacy query token remains
 accepted temporarily for protocol-v1 compatibility.
 
 Unauthenticated development must be explicitly enabled with
-``CODE_CHAT_ALLOW_NO_AUTH=1``; missing production configuration fails closed.
+``OPEN_FRIDAY_ALLOW_NO_AUTH=1``; missing production configuration fails closed.
 """
 
 from __future__ import annotations
@@ -20,8 +20,8 @@ from urllib.parse import urlparse
 
 from fastapi import Header, HTTPException, WebSocket
 
-_WS_AUTH_PREFIX = "orion.auth."
-_WS_PROTOCOLS = ("orion.v2", "orion.v1")
+_WS_AUTH_PREFIX = "friday.auth."
+_WS_PROTOCOLS = ("friday.v2",)
 
 
 def _clean(value: str | None) -> str | None:
@@ -43,11 +43,11 @@ class LocalAuthConfig:
 def load_local_auth() -> LocalAuthConfig:
     configured = {
         value.strip().rstrip("/")
-        for value in (os.getenv("CODE_CHAT_ALLOWED_ORIGINS") or "").split(",")
+        for value in (os.getenv("OPEN_FRIDAY_ALLOWED_ORIGINS") or "").split(",")
         if value.strip()
     }
-    token = _clean(os.getenv("CODE_CHAT_AUTH_TOKEN"))
-    allow_no_auth = token is None and _clean(os.getenv("CODE_CHAT_ALLOW_NO_AUTH")) == "1"
+    token = _clean(os.getenv("OPEN_FRIDAY_AUTH_TOKEN"))
+    allow_no_auth = token is None and _clean(os.getenv("OPEN_FRIDAY_ALLOW_NO_AUTH")) == "1"
     return LocalAuthConfig(
         token=token,
         allowed_origins=frozenset(configured),
@@ -118,7 +118,7 @@ async def require_desktop_control_auth(
     Normal API routes may intentionally run without authentication during
     explicit local-web development. Process-control routes are different: an
     unauthenticated HTTP request must never be able to stop the backend, even
-    when ``CODE_CHAT_ALLOW_NO_AUTH=1``. Packaged and standalone launches always
+    when ``OPEN_FRIDAY_ALLOW_NO_AUTH=1``. Packaged and standalone launches always
     configure a per-launch token before importing the application.
     """
 

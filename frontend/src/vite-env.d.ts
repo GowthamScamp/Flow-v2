@@ -35,7 +35,7 @@ interface CodeChatDesktopDiagnostics {
 }
 
 interface Window {
-  codeChatDesktop?: CodeChatDesktopBridge;
+  openFridayDesktop?: CodeChatDesktopBridge;
 }
 
 interface ImportMetaEnv {

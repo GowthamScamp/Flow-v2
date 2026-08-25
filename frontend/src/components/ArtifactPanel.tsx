@@ -8,6 +8,7 @@ import {
   LoaderCircle,
   ListChecks,
   Microscope,
+  Network,
   TerminalSquare,
   X,
   type LucideIcon,
@@ -17,6 +18,7 @@ import { useApp, type ArtifactTab } from "../store/app";
 import { useSession } from "../store/session";
 import { CheckpointWorkspace } from "./CheckpointWorkspace";
 import { CodeWorkspace } from "./CodeWorkspace";
+import { GraphPanel } from "./GraphPanel";
 import { PlanChecklist } from "./PlanChecklist";
 import { ResearchWorkspace } from "./ResearchWorkspace";
 
@@ -26,6 +28,7 @@ const TAB_META: Record<ArtifactTab, { label: string; icon: LucideIcon }> = {
   plan: { label: "Plan", icon: ListChecks },
   files: { label: "Files", icon: Files },
   changes: { label: "Changes", icon: FileCode2 },
+  graph: { label: "Graph", icon: Network },
   sources: { label: "Sources", icon: FlaskConical },
   report: { label: "Report", icon: Microscope },
   output: { label: "Trace", icon: TerminalSquare },
@@ -72,10 +75,11 @@ export function ArtifactPanel({
     const list: ArtifactTab[] = ["plan"];
     if (workspace) list.push("files");
     if (checkpoints.length) list.push("changes");
+    if (workspace && mode === "coding") list.push("graph");
     if (research && sessionId) list.push("sources", "report");
     if (tools.length || errors.length) list.push("output");
     return list;
-  }, [checkpoints.length, errors.length, research, sessionId, tools.length, workspace]);
+  }, [checkpoints.length, errors.length, mode, research, sessionId, tools.length, workspace]);
 
   // Keep the selection valid when a run ends or the workspace changes.
   useEffect(() => {
@@ -127,6 +131,11 @@ export function ArtifactPanel({
       {active === "changes" && (
         <div className="artifact-body">
           <CheckpointWorkspace sessionId={sessionId} />
+        </div>
+      )}
+      {active === "graph" && workspace && (
+        <div className="artifact-body padded">
+          <GraphPanel workspaceId={workspace.id} />
         </div>
       )}
       {(active === "sources" || active === "report") && (

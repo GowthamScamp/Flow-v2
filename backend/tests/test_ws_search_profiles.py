@@ -25,8 +25,8 @@ def v1_runtime(tmp_path, monkeypatch):
     data_dir = tmp_path / "data"
     data_dir.mkdir()
     monkeypatch.setenv("DATA_DIR", str(data_dir))
-    monkeypatch.setenv("CODE_CHAT_AUTH_TOKEN", "launch-token")
-    monkeypatch.delenv("CODE_CHAT_ENABLE_DEMOS", raising=False)
+    monkeypatch.setenv("OPEN_FRIDAY_AUTH_TOKEN", "launch-token")
+    monkeypatch.delenv("OPEN_FRIDAY_ENABLE_DEMOS", raising=False)
     monkeypatch.setattr(config_module, "config", config_module.load_config())
     secret_store = MemorySecretStore()
     monkeypatch.setattr(services, "build_secret_store", lambda: secret_store)
@@ -129,7 +129,8 @@ def test_v1_research_ready_and_run_snapshot_use_selected_profile(v1_runtime):
         ) as socket:
             ready = socket.receive_json()
             assert ready["type"] == "ready"
-            assert ready["payload"]["adapters"]["search"] == "tavily"
+            # The selected profile is the active head of the fallback chain.
+            assert ready["payload"]["adapters"]["search"] == "auto:tavily"
             assert secret not in json.dumps(ready)
 
             socket.send_json({"type": "prompt", "text": "Investigate the evidence."})
@@ -152,12 +153,43 @@ def test_v1_research_ready_and_run_snapshot_use_selected_profile(v1_runtime):
     assert secret not in serialized
 
 
-def test_v1_research_without_profile_uses_model_knowledge_not_environment_or_mock(
+def test_v1_research_without_profile_uses_builtin_fallback_not_environment_or_mock(
     v1_runtime, monkeypatch
 ):
     _, service, cfg = v1_runtime
     monkeypatch.setenv("TAVILY_API_KEY", "environment-fallback-must-not-be-used")
-    monkeypatch.setenv("CODE_CHAT_ENABLE_MOCK_SEARCH", "1")
+    monkeypatch.setenv("OPEN_FRIDAY_ENABLE_MOCK_SEARCH", "1")
+    session_id = _create_research_session(service, cfg)
+
+    from app.main import app
+
+    with TestClient(app) as client:
+        with client.websocket_connect(
+            f"/api/v2/ws?session_id={session_id}&token=launch-token"
+        ) as socket:
+            event = socket.receive_json()
+
+    assert event["type"] == "ready"
+    # Zero configuration now degrades to the built-in no-key DuckDuckGo chain —
+    # never the environment Tavily key, never the mock.
+    assert event["payload"]["adapters"]["search"] == "auto:duckduckgo"
+    research = event["payload"]["research"]
+    assert research["basis"] == "model_knowledge"
+    assert research["web_search_available"] is True
+    assert research["search_profile_id"] is None
+    assert "DuckDuckGo fallback" in research["warning"]
+    assert "environment-fallback-must-not-be-used" not in json.dumps(event)
+
+
+def test_v1_research_without_profile_and_fallback_disabled_uses_model_knowledge(
+    v1_runtime, monkeypatch
+):
+    _, service, cfg = v1_runtime
+    monkeypatch.setenv("TAVILY_API_KEY", "environment-fallback-must-not-be-used")
+    monkeypatch.setenv("OPEN_FRIDAY_ENABLE_MOCK_SEARCH", "1")
+    settings = service.get_settings()
+    settings.research.fallback_enabled = False
+    service.save_settings(settings)
     session_id = _create_research_session(service, cfg)
 
     from app.main import app

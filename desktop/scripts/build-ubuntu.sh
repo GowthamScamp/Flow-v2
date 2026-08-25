@@ -71,8 +71,8 @@ echo "[ubuntu-build] building DEB and AppImage packages"
 npm --prefix "${PROJECT_DIR}/desktop" run dist:linux
 
 VERSION="$(node -p "require('${PROJECT_DIR}/desktop/package.json').version")"
-APPIMAGE="${PROJECT_DIR}/desktop/release/Orion-${VERSION}-ubuntu-x64.AppImage"
-DEB="${PROJECT_DIR}/desktop/release/Orion-${VERSION}-ubuntu-x64.deb"
+APPIMAGE="${PROJECT_DIR}/desktop/release/open Friday-${VERSION}-ubuntu-x64.AppImage"
+DEB="${PROJECT_DIR}/desktop/release/open Friday-${VERSION}-ubuntu-x64.deb"
 CHECKSUMS="${PROJECT_DIR}/desktop/release/SHA256SUMS-linux.txt"
 
 for artifact in "${APPIMAGE}" "${DEB}" "${CHECKSUMS}"; do
@@ -94,7 +94,7 @@ if command -v xvfb-run >/dev/null 2>&1; then
   APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a npm --prefix "${PROJECT_DIR}/desktop" run boot-check -- --target "${APPIMAGE}"
   echo "[ubuntu-build] installing and smoke-testing the Debian package"
   sudo apt-get install --yes "${DEB}"
-  xvfb-run -a npm --prefix "${PROJECT_DIR}/desktop" run boot-check -- --target /usr/bin/orion
+  xvfb-run -a npm --prefix "${PROJECT_DIR}/desktop" run boot-check -- --target /usr/bin/open-friday
 elif [[ -n "${DISPLAY:-}" ]]; then
   echo "[ubuntu-build] running packaged desktop smoke test"
   npm --prefix "${PROJECT_DIR}/desktop" run boot-check -- --packaged
@@ -102,7 +102,7 @@ elif [[ -n "${DISPLAY:-}" ]]; then
   APPIMAGE_EXTRACT_AND_RUN=1 npm --prefix "${PROJECT_DIR}/desktop" run boot-check -- --target "${APPIMAGE}"
   echo "[ubuntu-build] installing and smoke-testing the Debian package"
   sudo apt-get install --yes "${DEB}"
-  npm --prefix "${PROJECT_DIR}/desktop" run boot-check -- --target /usr/bin/orion
+  npm --prefix "${PROJECT_DIR}/desktop" run boot-check -- --target /usr/bin/open-friday
 else
   echo "[ubuntu-build] release rejected: xvfb-run or DISPLAY is required for artifact smoke tests" >&2
   exit 1
