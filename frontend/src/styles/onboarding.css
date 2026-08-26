@@ -68,7 +68,9 @@
 
 .setup-step h1 {
   margin: 0 0 7px;
-  font-size: clamp(24px, 5vw, 32px);
+  /* Same reasoning as the landing hero: on the scale, and in rem so the
+     Appearance font-scale setting reaches the first screen a new user sees. */
+  font-size: var(--text-3xl);
   font-weight: 650;
   letter-spacing: -0.035em;
 }

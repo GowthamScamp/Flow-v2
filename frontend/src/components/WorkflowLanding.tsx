@@ -7,7 +7,8 @@ import {
   Settings,
   ShieldCheck,
 } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import { backend } from "../api/client";
 import { useNavigate } from "../app/navigation";
 import type { Bootstrap, SessionSummary } from "../api/types";
 import { FridayLogo } from "./brand/FridayLogo";
@@ -32,12 +33,52 @@ export function WorkflowLanding({
   const provider = bootstrap.providers.find(
     (item) => item.id === bootstrap.settings.selected_provider_id
   );
-  const providerReady = Boolean(
+  const configured = Boolean(
     provider?.enabled &&
-      provider.last_health === "healthy" &&
       provider.model.trim() &&
       (provider.kind !== "openrouter" || provider.api_key_configured)
   );
+  const providerReady = configured && provider?.last_health === "healthy";
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState("");
+
+  // last_health is written only by an explicit test, so it is a record of the
+  // last check rather than of the present. Three states, said plainly: an
+  // unverified profile is not a broken one, and the old two-state pill reported
+  // both as "Model not connected". Re-testing stays a click, never automatic --
+  // a managed vLLM profile would launch a GPU process on app start.
+  const health: "ready" | "failed" | "unverified" | "unconfigured" = !configured
+    ? "unconfigured"
+    : provider?.last_health === "healthy"
+      ? "ready"
+      : provider?.last_health === "unhealthy"
+        ? "failed"
+        : "unverified";
+  const healthLabel = {
+    ready: `${provider?.name} · ${provider?.model}`,
+    failed: "Connection failed - retest",
+    unverified: `${provider?.name ?? "Model"} - not verified yet`,
+    unconfigured: "No model connected",
+  }[health];
+
+  async function runTest() {
+    if (!provider || testing) return;
+    setTesting(true);
+    setTestResult("Testing...");
+    try {
+      const result = await backend.testProvider(provider.id);
+      setTestResult(result.message);
+    } catch (error) {
+      setTestResult(error instanceof Error ? error.message : String(error));
+    } finally {
+      setTesting(false);
+      try {
+        await refresh();
+      } catch {
+        /* the message above is what the user asked for; a stale list can wait */
+      }
+    }
+  }
   const recent = bootstrap.sessions.slice(0, 5);
   const counts = {
     coding: bootstrap.sessions.filter((item) => item.mode === "coding").length,
@@ -53,12 +94,25 @@ export function WorkflowLanding({
           open Friday
         </span>
         <div>
-          <span className={`hub-health ${providerReady ? "ready" : ""}`}>
-            <i />
-            {providerReady
-              ? `${provider?.name} · ${provider?.model}`
-              : "Model not connected"}
-          </span>
+          {health === "unconfigured" ? (
+            <span className="hub-health">
+              <i />
+              {healthLabel}
+            </span>
+          ) : (
+            <Tip label={testing ? "Testing connection" : "Test this connection"}>
+              <button
+                type="button"
+                className={`hub-health hub-health-action ${health}`}
+                onClick={() => void runTest()}
+                disabled={testing}
+                aria-label={`${healthLabel}. Test this connection.`}
+              >
+                <i />
+                {testing ? "Testing..." : healthLabel}
+              </button>
+            </Tip>
+          )}
           <ThemeToggle compact />
           <Tip label="Settings">
             <button
@@ -71,6 +125,12 @@ export function WorkflowLanding({
           </Tip>
         </div>
       </header>
+
+      {testResult && (
+        <p className="hub-test-result" role="status">
+          {testResult}
+        </p>
+      )}
 
       <section className="workflow-hero">
         <p className="eyebrow">Choose a workspace</p>

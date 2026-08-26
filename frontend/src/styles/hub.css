@@ -62,6 +62,51 @@
   background: var(--text-faint);
 }
 
+/* The pill is a button when there is something to re-test. It keeps the pill's
+   own metrics so the header does not shift between the two forms. */
+.hub-health-action {
+  border: 1px solid transparent;
+  border-radius: var(--friday-radius-sm);
+  padding: 3px var(--friday-space-2);
+  background: none;
+  cursor: pointer;
+  transition:
+    border-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
+}
+
+.hub-health-action:hover:not(:disabled),
+.hub-health-action:focus-visible {
+  border-color: var(--line);
+  color: var(--text-soft);
+}
+
+.hub-health-action:disabled {
+  cursor: progress;
+}
+
+.hub-health.failed i {
+  background: var(--danger);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--danger) 12%, transparent);
+}
+
+/* Unverified is deliberately not a warning colour. Nothing is known to be
+   wrong -- the profile has simply never been tested. */
+.hub-health.unverified i {
+  background: var(--text-faint);
+}
+
+.hub-test-result {
+  width: min(70rem, calc(100% - 40px));
+  margin: 0 auto;
+  padding: var(--friday-space-2) var(--friday-space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--friday-radius-sm);
+  background: var(--surface);
+  color: var(--text-soft);
+  font-size: var(--text-base);
+}
+
 .hub-health.ready i,
 .mode-health i.ready {
   background: var(--success);
@@ -71,17 +116,23 @@
 .workflow-hero {
   max-width: 52rem;
   margin: 0 auto;
-  padding: clamp(64px, 10vh, 112px) 24px 38px;
+  padding: clamp(32px, 6vh, 56px) 24px 30px;
   text-align: center;
 }
 
 .workflow-hero h1,
 .mode-hero h1 {
   margin: 8px 0 10px;
-  font-size: clamp(2rem, 4vw, 3.25rem);
+  /* On the type scale, not beside it. This was clamp(2rem, 4vw, 3.25rem) --
+     32-52px against a scale whose largest step is 28px, so the landing heading
+     was nearly twice anything else the product sanctions. The `vw` term carried
+     a second problem: viewport units ignore the Appearance -> font scale
+     setting, which every rem token honours, so the one heading a low-vision
+     user most wanted to enlarge was the one that would not move. */
+  font-size: var(--text-3xl);
   font-weight: 650;
-  letter-spacing: -0.045em;
-  line-height: 1.08;
+  letter-spacing: -0.035em;
+  line-height: 1.15;
 }
 
 .workflow-hero > p:last-child,
@@ -95,20 +146,23 @@
 .workflow-grid {
   width: min(70rem, calc(100% - 40px));
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  /* Three modes, three columns. A two-column track left the third card
+     orphaned on its own row at half width, which read as a layout bug and made
+     the landing taller than the 600px minimum window height. */
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--friday-space-3);
   margin: 0 auto;
 }
 
 .workflow-card {
-  min-height: 17rem;
+  min-height: 12rem;
   display: flex;
   align-items: flex-start;
   flex-direction: column;
   gap: var(--friday-space-4);
   border: 1px solid var(--line);
   border-radius: var(--friday-radius-lg);
-  padding: clamp(22px, 4vw, 36px);
+  padding: var(--friday-space-5);
   background: color-mix(in srgb, var(--surface) 92%, transparent);
   color: var(--text);
   text-align: left;
@@ -145,12 +199,12 @@
 }
 
 .workflow-card > span:nth-child(2) strong {
-  font-size: var(--text-xl);
+  font-size: var(--text-lg);
 }
 
 .workflow-card > span:nth-child(2) small {
   color: var(--text-soft);
-  font-size: var(--text-lg);
+  font-size: var(--text-base);
   line-height: var(--leading-normal);
 }
 
@@ -442,11 +496,13 @@
   align-items: center;
   gap: var(--friday-space-4);
   margin: 0 auto;
-  padding: clamp(50px, 8vh, 86px) 0 34px;
+  padding: clamp(28px, 5vh, 48px) 0 26px;
 }
 
 .mode-hero h1 {
-  font-size: clamp(1.8rem, 3.2vw, 2.7rem);
+  /* --text-2xl is documented as the page-heading step; the landing display
+     above is one step larger, which is the whole hierarchy this needs. */
+  font-size: var(--text-2xl);
 }
 
 .mode-health {
@@ -796,6 +852,12 @@
   fill: var(--surface-raised);
 }
 
+@media (max-width: 1100px) {
+  .workflow-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 @media (max-width: 820px) {
   .hub-health,
   .mode-health {
@@ -810,7 +872,7 @@
   }
 
   .workflow-card {
-    min-height: 13rem;
+    min-height: 10rem;
   }
 
   .mode-hero {
