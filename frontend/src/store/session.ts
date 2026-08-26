@@ -134,7 +134,10 @@ export interface TaskProgress {
   message: string;
 }
 
-interface SessionState {
+// Exported because `reduce` is: a public function whose parameter type callers
+// cannot name is awkward to test against, and the reducer tests are the reason
+// it can be tested without a socket at all.
+export interface SessionState {
   mode: Mode;
   /** Whether a valid provider selection allows a backend session/socket. */
   transportEnabled: boolean;
