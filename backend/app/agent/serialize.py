@@ -19,11 +19,23 @@ from .events import AgentEvent, Usage
 
 
 def usage_to_dict(usage: Usage) -> dict[str, int]:
-    return {
+    """Serialize usage, including reasoning tokens only when they are real.
+
+    The key is omitted rather than sent as 0 when the provider does not report
+    a split. A client seeing the key can trust it as an exact count; a client
+    not seeing it knows to approximate and to say that it is approximating.
+    Omission also keeps the payload identical for the providers that never
+    report it, so existing consumers see no change at all.
+    """
+
+    payload = {
         "prompt_tokens": usage.prompt_tokens,
         "completion_tokens": usage.completion_tokens,
         "total_tokens": usage.total_tokens,
     }
+    if usage.reasoning_tokens is not None:
+        payload["reasoning_tokens"] = usage.reasoning_tokens
+    return payload
 
 
 def event_to_dict(event: AgentEvent) -> dict[str, Any]:
@@ -50,6 +62,8 @@ def event_to_dict(event: AgentEvent) -> dict[str, Any]:
     # the dataclass, which is real machinery to pay per token on a streamed answer.
     if event.type == "text_delta":
         return {"type": "text_delta", "delta": event.delta}
+    if event.type == "reasoning_delta":
+        return {"type": "reasoning_delta", "delta": event.delta}
     if event.type == "state":
         return {"type": "state", "state": event.state}
     # tool_call / tool_result / retry / error / turn_end are low-frequency and flat.

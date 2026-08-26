@@ -862,6 +862,87 @@
 }
 
 /* Tool call cards in the transcript. */
+/* Thinking card ----------------------------------------------------------
+   Chain of thought from a reasoning model. Built on the tool-card idiom so the
+   transcript keeps one vocabulary for "a collapsible thing the agent did", and
+   deliberately quieter than a tool call: it is context for the answer, not a
+   step the user needs to read. */
+
+.thinking-card {
+  overflow: hidden;
+  border: 1px dashed var(--line);
+  border-radius: var(--friday-radius-sm);
+  background: color-mix(in srgb, var(--surface) 60%, transparent);
+}
+
+.thinking-card > button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--friday-space-2);
+  border: 0;
+  padding: var(--friday-space-2) var(--friday-space-3);
+  background: transparent;
+  color: var(--text-soft);
+  text-align: left;
+}
+
+.thinking-card > button:hover {
+  background: var(--surface-subtle);
+}
+
+.thinking-card-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  color: var(--text-faint);
+}
+
+.thinking-card.streaming .thinking-card-icon {
+  color: var(--accent);
+  animation: caret 1.6s ease-in-out infinite;
+}
+
+.thinking-card-name {
+  font-size: var(--text-base);
+  font-weight: 650;
+}
+
+.thinking-card-tokens {
+  color: var(--text-faint);
+  font-family: var(--friday-font-code);
+  font-size: var(--text-xs);
+}
+
+.thinking-card-elapsed {
+  margin-left: auto;
+  color: var(--text-faint);
+  font-family: var(--friday-font-code);
+  font-size: var(--text-xs);
+}
+
+.thinking-card-body {
+  border-top: 1px dashed var(--line);
+  padding: var(--friday-space-3);
+}
+
+.thinking-card-body pre {
+  max-height: 22rem;
+  overflow: auto;
+  margin: 0;
+  color: var(--text-soft);
+  font-family: var(--friday-font-code);
+  font-size: var(--text-code);
+  line-height: var(--leading-code);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thinking-card.streaming .thinking-card-icon {
+    animation: none;
+  }
+}
+
 .tool-card {
   overflow: hidden;
   border: 1px solid var(--line);

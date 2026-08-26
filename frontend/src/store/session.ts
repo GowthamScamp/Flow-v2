@@ -38,6 +38,24 @@ export interface AssistantMessage {
   text: string;
   streaming: boolean;
 }
+/**
+ * A reasoning model's chain of thought for one turn.
+ *
+ * A timeline item of its own rather than a field on AssistantMessage, because
+ * it arrives before the answer exists and must stay separate from it: the
+ * assistant text is what gets replayed to the model as history, and reasoning
+ * explicitly must not be.
+ */
+export interface ThinkingCard {
+  kind: "thinking";
+  id: string;
+  text: string;
+  streaming: boolean;
+  /** Exact count, when the provider reported one. Null means approximate. */
+  tokens: number | null;
+  startedAt: number;
+  endedAt: number | null;
+}
 export interface ToolCard {
   kind: "tool";
   id: string;
@@ -63,7 +81,13 @@ export interface RetryItem {
   reason: string;
 }
 
-export type TimelineItem = UserMessage | AssistantMessage | ToolCard | ErrorItem | RetryItem;
+export type TimelineItem =
+  | UserMessage
+  | AssistantMessage
+  | ThinkingCard
+  | ToolCard
+  | ErrorItem
+  | RetryItem;
 
 export interface PendingApproval {
   id: string;
@@ -271,8 +295,13 @@ function parseArgs(raw: string | undefined): Record<string, unknown> {
 export const useSession = create<SessionState>((set, get) => {
   let textDeltaBuffer = "";
   let textDeltaFrame: number | null = null;
+  let reasoningDeltaBuffer = "";
+  let reasoningDeltaFrame: number | null = null;
 
   function flushTextDeltas(): void {
+    // Reasoning is flushed first so the two streams cannot be reordered: an
+    // answer token must never be applied before the thought that preceded it.
+    flushReasoningDeltas();
     if (!textDeltaBuffer) return;
     const delta = textDeltaBuffer;
     textDeltaBuffer = "";
@@ -280,11 +309,24 @@ export const useSession = create<SessionState>((set, get) => {
     set((state) => reduce(state, { type: "text_delta", delta }));
   }
 
+  function flushReasoningDeltas(): void {
+    if (!reasoningDeltaBuffer) return;
+    const delta = reasoningDeltaBuffer;
+    reasoningDeltaBuffer = "";
+    reasoningDeltaFrame = null;
+    set((state) => reduce(state, { type: "reasoning_delta", delta }));
+  }
+
   function resetTextDeltas(): void {
     textDeltaBuffer = "";
+    reasoningDeltaBuffer = "";
     if (textDeltaFrame !== null) {
       window.cancelAnimationFrame(textDeltaFrame);
       textDeltaFrame = null;
+    }
+    if (reasoningDeltaFrame !== null) {
+      window.cancelAnimationFrame(reasoningDeltaFrame);
+      reasoningDeltaFrame = null;
     }
   }
 
@@ -300,6 +342,13 @@ export const useSession = create<SessionState>((set, get) => {
       textDeltaBuffer += ev.delta;
       if (textDeltaFrame === null) {
         textDeltaFrame = window.requestAnimationFrame(flushTextDeltas);
+      }
+      return;
+    }
+    if (ev.type === "reasoning_delta") {
+      reasoningDeltaBuffer += ev.delta;
+      if (reasoningDeltaFrame === null) {
+        reasoningDeltaFrame = window.requestAnimationFrame(flushReasoningDeltas);
       }
       return;
     }
@@ -694,12 +743,37 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
       return { liveSources: [...s.liveSources, incoming] };
     }
 
+    case "reasoning_delta": {
+      const tl = [...s.timeline];
+      const last = tl[tl.length - 1];
+      if (last && last.kind === "thinking" && last.streaming) {
+        tl[tl.length - 1] = { ...last, text: last.text + ev.delta };
+      } else {
+        tl.push({
+          kind: "thinking",
+          id: nextId(),
+          text: ev.delta,
+          streaming: true,
+          tokens: null,
+          startedAt: Date.now(),
+          endedAt: null,
+        });
+      }
+      return { timeline: tl };
+    }
+
     case "text_delta": {
       const tl = [...s.timeline];
       const last = tl[tl.length - 1];
       if (last && last.kind === "assistant" && last.streaming) {
         tl[tl.length - 1] = { ...last, text: last.text + ev.delta };
       } else {
+        // The first answer token ends the thinking phase. Sealing here rather
+        // than waiting for turn_end means the elapsed timer stops when thinking
+        // actually stopped, not when the whole answer finished streaming.
+        if (last && last.kind === "thinking" && last.streaming) {
+          tl[tl.length - 1] = { ...last, streaming: false, endedAt: Date.now() };
+        }
         tl.push({ kind: "assistant", id: nextId(), text: ev.delta, streaming: true });
       }
       return { timeline: tl };
@@ -756,8 +830,21 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
       return { timeline: tl };
     }
 
-    case "usage":
-      return { usage: { context: ev.context_tokens, budget: ev.context_budget } };
+    case "usage": {
+      const usage = { context: ev.context_tokens, budget: ev.context_budget };
+      // Providers that report a split let the card show an exact number instead
+      // of the character-derived approximation it starts with.
+      if (ev.usage.reasoning_tokens == null) return { usage };
+      const tl = [...s.timeline];
+      for (let i = tl.length - 1; i >= 0; i -= 1) {
+        const item = tl[i];
+        if (item.kind === "thinking") {
+          tl[i] = { ...item, tokens: ev.usage.reasoning_tokens };
+          return { usage, timeline: tl };
+        }
+      }
+      return { usage };
+    }
 
     case "plan":
       // The backend republishes the whole plan on every change, so replacing is
@@ -871,7 +958,13 @@ function progressUpdate(
 // Mark any still-streaming assistant message as complete when the turn ends.
 // Returns a fresh array (safe for the caller to push onto).
 function finalizeStreaming(s: SessionState): TimelineItem[] {
-  return s.timeline.map((item) =>
-    item.kind === "assistant" && item.streaming ? { ...item, streaming: false } : item
-  );
+  return s.timeline.map((item) => {
+    if (item.kind === "assistant" && item.streaming) return { ...item, streaming: false };
+    // A turn that ends without ever producing an answer -- stopped, or an error
+    // mid-thought -- still has to stop the thinking card's timer.
+    if (item.kind === "thinking" && item.streaming) {
+      return { ...item, streaming: false, endedAt: Date.now() };
+    }
+    return item;
+  });
 }

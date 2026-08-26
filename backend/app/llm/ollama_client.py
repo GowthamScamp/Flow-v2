@@ -25,9 +25,11 @@ from .base import (
     StreamDone,
     StreamEvent,
     StreamRetry,
+    StreamReasoningDelta,
     StreamTextDelta,
 )
 from .errors import ProviderConnectionError
+from .reasoning import ReasoningSplitter
 from .http_utils import (
     ProviderProtocolError,
     ToolCallAccumulator,
@@ -54,6 +56,7 @@ class OllamaClient:
         default_max_tokens: int = 4_096,
         temperature: float = 0.2,
         supports_tools: bool | None = None,
+        supports_reasoning: bool | None = None,
         max_retries: int = 1,
         base_backoff: float = 0.25,
         timeout: float = 90.0,
@@ -65,6 +68,7 @@ class OllamaClient:
         self._default_max_tokens = default_max_tokens
         self._temperature = temperature
         self._supports_tools = supports_tools
+        self._supports_reasoning = supports_reasoning
         self._max_retries = max_retries
         self._base_backoff = base_backoff
         self._total_timeout = max(1.0, float(timeout))
@@ -287,9 +291,17 @@ class OllamaClient:
         }
         if request.tools:
             payload["tools"] = to_openai_tools(request.tools)
+        if self._supports_reasoning:
+            # Opt in explicitly: Ollama returns thinking in its own field rather
+            # than inline, but only when asked, and it rejects the flag outright
+            # on models without the capability -- so this is gated on /api/show
+            # having reported it, never sent speculatively.
+            payload["think"] = True
 
         content_parts: list[str] = []
         content_chars = 0
+        reasoning_chars = 0
+        splitter = ReasoningSplitter()
         content_limit = _content_limit(
             request.max_tokens or self._default_max_tokens
         )
@@ -342,20 +354,45 @@ class OllamaClient:
                     )
                 message = chunk.get("message")
                 if isinstance(message, dict):
+                    thinking = message.get("thinking")
+                    if thinking:
+                        thought = str(thinking)
+                        reasoning_chars += len(thought)
+                        if reasoning_chars > content_limit:
+                            raise ProviderProtocolError(
+                                "Ollama reasoning exceeded the configured completion limit"
+                            )
+                        yield StreamReasoningDelta(delta=thought)
                     text = message.get("content")
                     if text:
-                        delta = str(text)
-                        content_chars += len(delta)
-                        if content_chars > content_limit:
-                            raise ProviderProtocolError(
-                                "Ollama output exceeded the configured completion limit"
-                            )
-                        content_parts.append(delta)
-                        yield StreamTextDelta(delta=delta)
+                        # Models pulled before Ollama had a thinking field, and
+                        # any served without `think`, put the block inline.
+                        for kind, delta in splitter.feed(str(text)):
+                            if kind == "reasoning":
+                                reasoning_chars += len(delta)
+                                if reasoning_chars > content_limit:
+                                    raise ProviderProtocolError(
+                                        "Ollama reasoning exceeded the configured completion limit"
+                                    )
+                                yield StreamReasoningDelta(delta=delta)
+                                continue
+                            content_chars += len(delta)
+                            if content_chars > content_limit:
+                                raise ProviderProtocolError(
+                                    "Ollama output exceeded the configured completion limit"
+                                )
+                            content_parts.append(delta)
+                            yield StreamTextDelta(delta=delta)
                     raw_calls = message.get("tool_calls")
                     if isinstance(raw_calls, list):
                         tool_calls.add(raw_calls)
                 if chunk.get("done") is True:
+                    for kind, delta in splitter.finish():
+                        if kind == "reasoning":
+                            yield StreamReasoningDelta(delta=delta)
+                        else:
+                            content_parts.append(delta)
+                            yield StreamTextDelta(delta=delta)
                     saw_done = True
                     prompt = _as_int(chunk.get("prompt_eval_count")) or 0
                     completion = _as_int(chunk.get("eval_count")) or 0

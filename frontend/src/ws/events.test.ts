@@ -15,6 +15,50 @@ function envelope(type: string, payload: Record<string, unknown>, version = "1.0
 }
 
 describe("normalizeServerEvent", () => {
+  it("decodes a thinking delta into its own event, distinct from message text", () => {
+    expect(normalizeServerEvent(envelope("thinking_delta", { delta: "weighing it" }))).toEqual({
+      type: "reasoning_delta",
+      delta: "weighing it",
+    });
+    // Same payload shape as message_delta, deliberately a different event: the
+    // store must never append reasoning to the assistant message, which is
+    // replayed to the model as history.
+    expect(normalizeServerEvent(envelope("message_delta", { delta: "weighing it" }))).toEqual({
+      type: "text_delta",
+      delta: "weighing it",
+    });
+  });
+
+  it("decodes usage, with and without a reasoning split", () => {
+    // usageSchema is strict, so an undeclared key would drop the whole event
+    // and take the context-budget reading with it.
+    expect(
+      normalizeServerEvent(
+        envelope("usage", {
+          usage: { prompt_tokens: 10, completion_tokens: 40, total_tokens: 50, reasoning_tokens: 33 },
+          context_tokens: 50,
+          context_budget: 8_000,
+        })
+      )
+    ).toEqual({
+      type: "usage",
+      usage: { prompt_tokens: 10, completion_tokens: 40, total_tokens: 50, reasoning_tokens: 33 },
+      context_tokens: 50,
+      context_budget: 8_000,
+    });
+
+    const plain = normalizeServerEvent(
+      envelope("usage", {
+        usage: { prompt_tokens: 1, completion_tokens: 2, total_tokens: 3 },
+        context_tokens: 3,
+        context_budget: 8_000,
+      })
+    );
+    expect(plain).not.toBeNull();
+    // Absent, not zero: the provider reported no split at all.
+    expect((plain as { usage: { reasoning_tokens?: number } }).usage.reasoning_tokens).toBeUndefined();
+  });
+
   it("preserves tool call identity across start and completion frames", () => {
     expect(normalizeServerEvent(envelope("tool_started", {
       tool_call_id: "call-17",

@@ -24,6 +24,8 @@ export interface Usage {
   prompt_tokens: number;
   completion_tokens: number;
   total_tokens: number;
+  /** Exact reasoning tokens, present only when the provider reports a split. */
+  reasoning_tokens?: number;
 }
 
 /** One message replayed from a restored session (not a live event). */
@@ -59,6 +61,10 @@ export interface StateEvent {
 }
 export interface TextDeltaEvent {
   type: "text_delta";
+  delta: string;
+}
+export interface ReasoningDeltaEvent {
+  type: "reasoning_delta";
   delta: string;
 }
 export interface ToolCallEvent {
@@ -197,6 +203,7 @@ export type ServerEvent =
   | ReadyEvent
   | StateEvent
   | TextDeltaEvent
+  | ReasoningDeltaEvent
   | ToolCallEvent
   | ToolResultEvent
   | ToolOutputDeltaEvent
@@ -251,6 +258,11 @@ const usageSchema = z.object({
   prompt_tokens: z.number(),
   completion_tokens: z.number(),
   total_tokens: z.number(),
+  // Present only when the provider reports a split, so its absence means "not
+  // reported" rather than zero. This schema is strict: without declaring the
+  // key here, a reasoning model's usage event would fail to decode and be
+  // dropped entirely, taking the context-budget reading down with it.
+  reasoning_tokens: z.number().optional(),
 }).strict();
 
 const runProgressStateSchema = z.enum([
@@ -336,6 +348,10 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
     case "message_delta": {
       const payload = decodePayload(z.object({ delta: z.string() }).passthrough(), rawPayload);
       return payload ? { type: "text_delta", delta: payload.delta } : null;
+    }
+    case "thinking_delta": {
+      const payload = decodePayload(z.object({ delta: z.string() }).passthrough(), rawPayload);
+      return payload ? { type: "reasoning_delta", delta: payload.delta } : null;
     }
     case "tool_started": {
       const payload = decodePayload(z.object({

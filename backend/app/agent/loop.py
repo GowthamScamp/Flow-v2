@@ -39,6 +39,7 @@ from .events import (
     PlanEvent,
     RetryEvent,
     StateEvent,
+    ReasoningDeltaEvent,
     TextDeltaEvent,
     ToolCallEvent,
     ToolResultEvent,
@@ -253,6 +254,12 @@ class AgentLoop:
                 if event.type == "text_delta":
                     text_buffer += event.delta
                     yield TextDeltaEvent(delta=event.delta)
+                elif event.type == "reasoning_delta":
+                    # Forwarded to the UI but deliberately kept out of
+                    # text_buffer: that buffer becomes the assistant message and
+                    # is replayed to the model next turn. Reasoning belongs to
+                    # the turn that produced it, not to the conversation.
+                    yield ReasoningDeltaEvent(delta=event.delta)
                 elif event.type == "retry":
                     # Pass the provider's backoff straight through to the UI.
                     yield RetryEvent(

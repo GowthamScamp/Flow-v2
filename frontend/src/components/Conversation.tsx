@@ -3,6 +3,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDown, Check, Copy, RefreshCw, WifiOff } from "lucide-react";
 import { useSession, type TimelineItem } from "../store/session";
 import { useComposer } from "../store/composer";
+import { ThinkingCard } from "./ThinkingCard";
 import { ToolCallCard } from "./ToolCallCard";
 import { Composer } from "./Composer";
 import { MarkdownMessage } from "./MarkdownMessage";
@@ -49,6 +50,8 @@ export function Conversation() {
       const item = timeline[index];
       if (item?.kind === "tool") return 112;
       if (item?.kind === "assistant") return 150;
+      // Collapsed by default, so a single header row.
+      if (item?.kind === "thinking") return 44;
       return 76;
     },
     overscan: 8,
@@ -293,6 +296,8 @@ const ConversationItem = memo(function ConversationItem({
     );
   } else if (item.kind === "tool") {
     content = <ToolCardWithSources card={item} />;
+  } else if (item.kind === "thinking") {
+    content = <ThinkingCard card={item} />;
   } else if (item.kind === "retry") {
     content = (
       <div className="retry-message">

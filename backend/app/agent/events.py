@@ -51,6 +51,12 @@ class Usage:
     prompt_tokens: int = 0
     completion_tokens: int = 0
     total_tokens: int = 0
+    # Only ever set when the provider reports it (OpenAI-compatible services
+    # send completion_tokens_details.reasoning_tokens). Left None rather than 0
+    # so "the provider does not tell us" stays distinguishable from "it thought
+    # for zero tokens" -- the UI shows an approximation for the former and says
+    # so. Ollama folds thinking into eval_count and reports no split.
+    reasoning_tokens: int | None = None
 
 
 # ---- Events the loop yields -------------------------------------------------
@@ -87,6 +93,12 @@ class StateEvent:
 class TextDeltaEvent:
     delta: str
     type: Literal["text_delta"] = "text_delta"
+
+
+@dataclass
+class ReasoningDeltaEvent:
+    delta: str
+    type: Literal["reasoning_delta"] = "reasoning_delta"
 
 
 @dataclass
@@ -154,6 +166,7 @@ class TurnEndEvent:
 AgentEvent = (
     StateEvent
     | TextDeltaEvent
+    | ReasoningDeltaEvent
     | ToolCallEvent
     | ToolResultEvent
     | UsageEvent

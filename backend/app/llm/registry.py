@@ -89,6 +89,10 @@ def _ollama(context: ProviderBuildContext) -> LLMClient:
         default_max_tokens=profile.max_output_tokens,
         temperature=profile.temperature,
         supports_tools=profile.capabilities.tool_calling,
+        # Ollama returns thinking in its own field, but only when the request
+        # asks for it -- and rejects the flag on models that cannot reason, so
+        # it is sent only once /api/show has reported the capability.
+        supports_reasoning=profile.capabilities.reasoning,
         max_retries=1 if context.max_retries is None else context.max_retries,
         client=context.http_client,
     )

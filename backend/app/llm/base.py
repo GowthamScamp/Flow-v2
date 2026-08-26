@@ -38,6 +38,21 @@ class StreamTextDelta:
 
 
 @dataclass
+class StreamReasoningDelta:
+    """Partial chain-of-thought from a reasoning model.
+
+    Kept separate from StreamTextDelta all the way to the UI for one reason
+    that matters beyond presentation: reasoning must never be appended to the
+    assistant message, or it would be replayed back to the model as context on
+    the next turn -- which providers explicitly say not to do, and which would
+    burn the context window on text the user never asked to keep.
+    """
+
+    delta: str
+    type: Literal["reasoning_delta"] = "reasoning_delta"
+
+
+@dataclass
 class CompletionResult:
     """The final assistant message plus metadata, delivered in StreamDone."""
 
@@ -70,7 +85,7 @@ class StreamDone:
     type: Literal["done"] = "done"
 
 
-StreamEvent = StreamTextDelta | StreamRetry | StreamDone
+StreamEvent = StreamTextDelta | StreamReasoningDelta | StreamRetry | StreamDone
 
 
 @runtime_checkable
@@ -85,6 +100,7 @@ __all__ = [
     "CompletionRequest",
     "CompletionResult",
     "StreamTextDelta",
+    "StreamReasoningDelta",
     "StreamRetry",
     "StreamDone",
     "StreamEvent",

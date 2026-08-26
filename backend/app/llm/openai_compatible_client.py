@@ -19,12 +19,14 @@ from ..settings.models import (
     ProviderKind,
     normalize_provider_base_url,
 )
+from .reasoning import ReasoningSplitter
 from .base import (
     CompletionRequest,
     CompletionResult,
     StreamDone,
     StreamEvent,
     StreamRetry,
+    StreamReasoningDelta,
     StreamTextDelta,
 )
 from .errors import ProviderConnectionError
@@ -216,6 +218,8 @@ class OpenAICompatibleClient:
 
         content_parts: list[str] = []
         content_chars = 0
+        reasoning_chars = 0
+        splitter = ReasoningSplitter()
         content_limit = _content_limit(
             request.max_tokens or self._default_max_tokens
         )
@@ -258,10 +262,17 @@ class OpenAICompatibleClient:
                     prompt = _as_int(raw_usage.get("prompt_tokens")) or 0
                     completion = _as_int(raw_usage.get("completion_tokens")) or 0
                     total = _as_int(raw_usage.get("total_tokens"))
+                    details = raw_usage.get("completion_tokens_details")
+                    reasoning_tokens = (
+                        _as_int(details.get("reasoning_tokens"))
+                        if isinstance(details, dict)
+                        else None
+                    )
                     usage = Usage(
                         prompt_tokens=prompt,
                         completion_tokens=completion,
                         total_tokens=total if total is not None else prompt + completion,
+                        reasoning_tokens=reasoning_tokens,
                     )
                 choices = chunk.get("choices", [])
                 if not isinstance(choices, list):
@@ -271,21 +282,54 @@ class OpenAICompatibleClient:
                         continue
                     delta = choice.get("delta")
                     if isinstance(delta, dict):
+                        # Reasoning models expose chain of thought out of band.
+                        # `reasoning_content` is the DeepSeek/vLLM spelling and
+                        # `reasoning` is OpenRouter's; both were being dropped.
+                        raw_reasoning = delta.get("reasoning_content") or delta.get(
+                            "reasoning"
+                        )
+                        if raw_reasoning:
+                            thought = str(raw_reasoning)
+                            reasoning_chars += len(thought)
+                            if reasoning_chars > content_limit:
+                                raise ProviderProtocolError(
+                                    "provider reasoning exceeded the configured completion limit"
+                                )
+                            yield StreamReasoningDelta(delta=thought)
                         text = delta.get("content")
                         if text:
-                            part = str(text)
-                            content_chars += len(part)
-                            if content_chars > content_limit:
-                                raise ProviderProtocolError(
-                                    "provider output exceeded the configured completion limit"
-                                )
-                            content_parts.append(part)
-                            yield StreamTextDelta(delta=part)
+                            # A raw endpoint has nowhere to put reasoning but the
+                            # content stream, so split a leading <think> block
+                            # back out. See llm/reasoning.py for why only a
+                            # leading one counts.
+                            for kind, part in splitter.feed(str(text)):
+                                if kind == "reasoning":
+                                    reasoning_chars += len(part)
+                                    if reasoning_chars > content_limit:
+                                        raise ProviderProtocolError(
+                                            "provider reasoning exceeded the configured completion limit"
+                                        )
+                                    yield StreamReasoningDelta(delta=part)
+                                    continue
+                                content_chars += len(part)
+                                if content_chars > content_limit:
+                                    raise ProviderProtocolError(
+                                        "provider output exceeded the configured completion limit"
+                                    )
+                                content_parts.append(part)
+                                yield StreamTextDelta(delta=part)
                         raw_calls = delta.get("tool_calls")
                         if isinstance(raw_calls, list):
                             tool_calls.add(raw_calls)
                     if choice.get("finish_reason") is not None:
                         saw_terminal = True
+
+        for kind, part in splitter.finish():
+            if kind == "reasoning":
+                yield StreamReasoningDelta(delta=part)
+            else:
+                content_parts.append(part)
+                yield StreamTextDelta(delta=part)
 
         if not saw_data:
             raise ProviderProtocolError("provider stream returned no completion events")

@@ -69,6 +69,12 @@ def canonical_event_payloads(event: AgentEvent) -> list[tuple[str, dict[str, Any
         return events
     if event.type == "text_delta":
         return [("message_delta", {"delta": event.delta})]
+    if event.type == "reasoning_delta":
+        # A separate wire event, not a flag on message_delta: clients that do not
+        # know about it drop it (normalizeServerEvent returns null for unknown
+        # types) and still render a correct answer, rather than splicing chain of
+        # thought into the visible reply.
+        return [("thinking_delta", {"delta": event.delta})]
     if event.type == "tool_call":
         return [
             (
