@@ -36,8 +36,8 @@ def test_schema_v1_database_migrates_search_profiles_without_losing_data(tmp_pat
         connection.execute("PRAGMA user_version = 1")
 
     migrated = SettingsStore(db_path)
-    assert SCHEMA_VERSION == 7
-    assert migrated.schema_version == 7
+    assert SCHEMA_VERSION == 8
+    assert migrated.schema_version == 8
     assert migrated.get_provider("local").name == "Local"
     assert migrated.list_search_profiles() == []
     with sqlite3.connect(db_path) as connection:
@@ -285,7 +285,7 @@ def test_v6_database_gains_the_override_columns_without_losing_profiles(tmp_path
 
     migrated = SettingsStore(db_path)
 
-    assert migrated.schema_version == 7
+    assert migrated.schema_version == 8
     profile = migrated.get_search_profile("px")
     assert profile.name == "Perplexica"
     # The override is gone — it was never stored in v6 — but the row survives

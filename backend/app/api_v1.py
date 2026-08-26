@@ -65,6 +65,7 @@ from .settings import (
     PermissionSettings,
     ProviderProfileCreate,
     ProviderProfileUpdate,
+    ProviderTestResult,
     SearchProfileCreate,
     SearchProfilePublic,
     SearchProfileUpdate,
@@ -318,8 +319,11 @@ async def delete_provider(provider_id: str) -> Any:
         raise _http_error(exc) from exc
 
 
-@router.post("/providers/{provider_id}/test")
-async def test_provider(provider_id: str) -> Any:
+# response_model, so the OpenAPI contract describes this response instead of
+# leaving it as an untyped object. The TypeScript type is generated from that
+# contract, so an untyped route let the hand-written client type drift silently.
+@router.post("/providers/{provider_id}/test", response_model=ProviderTestResult)
+async def test_provider(provider_id: str) -> ProviderTestResult:
     try:
         return await get_provider_runtime().test_provider(provider_id)
     except Exception as exc:

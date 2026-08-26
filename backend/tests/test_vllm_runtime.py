@@ -264,7 +264,9 @@ async def test_startup_probe_refuses_an_unbounded_models_body(monkeypatch):
         return httpx.Response(200, content=b"{" + b" " * 8_192)
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-        assert await VllmRuntimeSupervisor._probe_ready(client, runtime) is False
+        ready, reason = await VllmRuntimeSupervisor._probe_ready(client, runtime)
+    assert ready is False
+    assert "rejected" in reason
 
 
 @pytest.mark.asyncio
@@ -277,7 +279,9 @@ async def test_startup_probe_accepts_the_expected_served_model():
         return httpx.Response(200, json={"data": [{"id": "friday-local"}]})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-        assert await VllmRuntimeSupervisor._probe_ready(client, runtime) is True
+        ready, reason = await VllmRuntimeSupervisor._probe_ready(client, runtime)
+    assert ready is True
+    assert reason == ""
 
 
 @pytest.mark.asyncio
@@ -289,4 +293,24 @@ async def test_startup_probe_rejects_a_different_served_model():
         return httpx.Response(200, json={"data": [{"id": "some-other-model"}]})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-        assert await VllmRuntimeSupervisor._probe_ready(client, runtime) is False
+        ready, reason = await VllmRuntimeSupervisor._probe_ready(client, runtime)
+    assert ready is False
+    # The reason must name both sides: a mismatched served model is a
+    # configuration error the operator can fix, not a slow start to wait out.
+    assert "friday-local" in reason and "some-other-model" in reason
+
+
+@pytest.mark.asyncio
+async def test_startup_probe_reports_a_foreign_listener():
+    """A non-vLLM listener must not look like "still loading" for three minutes."""
+
+    runtime = runtime_module._Runtime(provider_id="vllm", base_url="http://127.0.0.1:9/v1")
+    runtime.expected_model = "friday-local"
+
+    async def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"<html>hello</html>")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        ready, reason = await VllmRuntimeSupervisor._probe_ready(client, runtime)
+    assert ready is False
+    assert "own this port" in reason

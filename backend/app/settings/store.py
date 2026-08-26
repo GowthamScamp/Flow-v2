@@ -11,7 +11,7 @@ from ..file_security import ensure_private_directory, ensure_private_file
 from ..operations.models import OperationRecord, OperationStatus
 from .models import AppSettings, ProviderProfile, SearchProfile, WorkspaceProfile, utc_now
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 #: Columns added in v7 for the Perplexica model overrides. `optimization_mode`
 #: is non-nullable in the model, so existing rows need a value rather than NULL.
@@ -334,6 +334,44 @@ class SettingsStore:
                     (7, utc_now().isoformat()),
                 )
                 conn.execute("PRAGMA user_version = 7")
+                current = 7
+            if current < 8:
+                # Repair, not schema. ProviderCapabilities is documented as
+                # tri-state, but from_names() used to collapse "the provider told
+                # us nothing" into tool_calling=false. Older Ollama daemons omit
+                # `capabilities` from /api/show entirely, so a single Test wrote
+                # false onto the profile, and OllamaClient.stream() then refused
+                # every tool call with a message claiming the model lacks tool
+                # support. The code no longer produces that value; this resets
+                # the ones already written so the next inspection re-derives it.
+                #
+                # Scoped to Ollama, and only where `raw` is empty -- that is the
+                # exact signature of the collapse. A profile whose provider did
+                # send a capability list without "tools" is legitimately false
+                # and must be left alone.
+                for row in conn.execute(
+                    "SELECT id, capabilities_json FROM provider_profiles WHERE kind = 'ollama'"
+                ).fetchall():
+                    try:
+                        capabilities = json.loads(row["capabilities_json"])
+                    except (TypeError, ValueError):
+                        continue
+                    if not isinstance(capabilities, dict):
+                        continue
+                    if capabilities.get("tool_calling") is not False:
+                        continue
+                    if capabilities.get("raw"):
+                        continue
+                    capabilities["tool_calling"] = None
+                    conn.execute(
+                        "UPDATE provider_profiles SET capabilities_json = ? WHERE id = ?",
+                        (json.dumps(capabilities), row["id"]),
+                    )
+                conn.execute(
+                    "INSERT OR REPLACE INTO settings_migrations(version, applied_at) VALUES (?, ?)",
+                    (8, utc_now().isoformat()),
+                )
+                conn.execute("PRAGMA user_version = 8")
 
     # -- global application settings -------------------------------------
 

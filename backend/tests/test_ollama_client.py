@@ -319,3 +319,97 @@ async def test_cancelling_ollama_stream_closes_http_response():
         with pytest.raises(asyncio.CancelledError):
             await task
         await asyncio.wait_for(closed.wait(), timeout=1.0)
+
+
+@pytest.mark.asyncio
+async def test_absent_capability_list_stays_unknown_not_unsupported():
+    """Older daemons omit `capabilities`; that must not read as "no tools".
+
+    ProviderCapabilities is tri-state on purpose and OllamaClient.stream() only
+    refuses tools when tool_calling is exactly False, so collapsing "unknown" to
+    False permanently disabled tool calling for any profile tested against a
+    daemon that does not report capabilities.
+    """
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/show"
+        return httpx.Response(200, json={"details": {"family": "llama"}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = OllamaClient(model="qwen3:8b", client=http, max_retries=0)
+        info = await client.show_model("qwen3:8b")
+
+    assert info.capabilities.tool_calling is None
+    assert info.capabilities.vision is None
+    assert info.capabilities.reasoning is None
+
+
+@pytest.mark.asyncio
+async def test_a_reported_capability_list_still_yields_false_for_absent_entries():
+    """The tri-state fix must not stop real "unsupported" answers landing."""
+
+    async def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"capabilities": ["completion"]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = OllamaClient(model="qwen3:8b", client=http, max_retries=0)
+        info = await client.show_model("qwen3:8b")
+
+    assert info.capabilities.tool_calling is False
+    assert info.capabilities.reasoning is False
+
+
+@pytest.mark.asyncio
+async def test_show_model_reports_the_thinking_capability():
+    async def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"capabilities": ["completion", "tools", "thinking"]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = OllamaClient(model="qwen3:8b", client=http, max_retries=0)
+        info = await client.show_model("qwen3:8b")
+
+    assert info.capabilities.reasoning is True
+    assert info.capabilities.tool_calling is True
+
+
+@pytest.mark.asyncio
+async def test_probe_chat_streams_a_bounded_completion_without_tools():
+    """The probe must run the model, and must not send a tools array.
+
+    Ollama rejects `tools` outright on text-only models, so probing with one
+    would fail a perfectly healthy profile.
+    """
+
+    seen: dict[str, object] = {}
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        seen.update(json.loads(request.content))
+        return httpx.Response(
+            200,
+            content=json.dumps(
+                {
+                    "message": {"role": "assistant", "content": "OK"},
+                    "done": True,
+                    "eval_count": 1,
+                }
+            ),
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = OllamaClient(model="qwen3:8b", client=http, max_retries=0)
+        await client.probe_chat()
+
+    assert seen["model"] == "qwen3:8b"
+    assert "tools" not in seen
+    assert seen["options"]["num_predict"] == 8
+
+
+@pytest.mark.asyncio
+async def test_probe_chat_raises_when_the_daemon_cannot_generate():
+    async def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("connection refused", request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = OllamaClient(model="qwen3:8b", client=http, max_retries=0)
+        with pytest.raises(ProviderConnectionError):
+            await client.probe_chat()

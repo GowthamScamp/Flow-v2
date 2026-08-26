@@ -122,6 +122,40 @@ class OllamaClient:
             details=details,
         )
 
+    async def probe_chat(self) -> None:
+        """Verify the daemon can actually stream a completion for this model.
+
+        Discovery (/api/tags) proves only that the daemon answers, and /api/show
+        proves only that the model is installed -- neither loads weights or runs
+        the model. Until this existed, "Test connection" reported success for an
+        Ollama profile that could not generate a single token, which is the one
+        thing the button is asked to establish.
+
+        Tools are deliberately not exercised here. Ollama rejects a `tools` array
+        outright on models that lack the capability, so probing with one would
+        turn a healthy text-only model into a failed test. Tool support is
+        reported separately from /api/show capabilities.
+        """
+
+        request = CompletionRequest(
+            messages=[ChatMessage(role="user", content="Reply with OK.")],
+            temperature=0.0,
+            max_tokens=8,
+        )
+        async for event in self.stream(request):
+            if event.type != "done":
+                continue
+            if event.result.stop_reason == "error":
+                raise ProviderConnectionError(
+                    event.result.error or "Ollama inference health check failed.",
+                    code="provider_inference_probe_failed",
+                )
+            return
+        raise ProviderConnectionError(
+            "Ollama inference health check ended without a completion.",
+            code="provider_inference_probe_failed",
+        )
+
     async def pull_model(
         self,
         model: str,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import httpx
@@ -54,6 +55,27 @@ class OpenRouterClient(OpenAICompatibleClient):
                 "X-OpenRouter-Metadata": "enabled",
             },
         )
+
+    async def verify_credentials(self) -> None:
+        """Confirm the API key itself is accepted, with no model involved.
+
+        OpenRouter serves /models without authentication, so listing models
+        proves nothing about the key. /key is authenticated and cheap: it is the
+        only way to distinguish a valid key from a typo before a model has been
+        chosen, which is exactly the state a first-time user tests from.
+        """
+
+        try:
+            async with asyncio.timeout(self._total_timeout):
+                async with self._client.stream(
+                    "GET", self._url("/key"), headers=self._headers()
+                ) as response:
+                    await self._checked_json(response)
+        except (TimeoutError, httpx.TimeoutException, httpx.TransportError) as exc:
+            raise ProviderConnectionError(
+                self._friendly_error(exc),
+                code="provider_unavailable",
+            ) from exc
 
     async def probe_chat(self) -> None:
         """Verify streamed inference and tool acceptance, not only key discovery."""

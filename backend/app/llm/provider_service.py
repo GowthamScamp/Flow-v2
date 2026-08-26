@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import cast
 
-from ..settings.models import ModelInfo, ProviderKind, ProviderTestResult
+from ..settings.models import ModelInfo, ProviderKind, ProviderProfile, ProviderTestResult
 from ..settings.service import SettingsService
 from .base import LLMClient
 from .errors import ProviderError
@@ -74,8 +74,17 @@ class ProviderRuntimeService:
             ):
                 await self.vllm.start(provider_id)
                 profile = self.settings.get_provider_profile(provider_id)
+
+            # Credentials first. OpenRouter serves /models unauthenticated, so
+            # discovery succeeds with a garbage key -- and when no model was
+            # selected the inference probe below was skipped entirely, so the
+            # whole test reported "Connected successfully" for a key the service
+            # would reject on the first real request.
+            await self._verify_credentials(profile)
+
             models = await self.list_models(provider_id)
             inference_verified = False
+            tools_verified = False
             if profile.model:
                 selected = next(
                     (model for model in models if profile.model in {model.id, model.name}),
@@ -91,7 +100,15 @@ class ProviderRuntimeService:
                 if selected is not None:
                     profile.capabilities = selected.capabilities
                     self.settings.store.save_provider(profile)
-                if profile.kind in {ProviderKind.OPENROUTER, ProviderKind.VLLM}:
+                # Ollama is in this set now. Discovery proves the daemon answers
+                # and /api/show proves the model is installed, but neither loads
+                # weights or runs the model, so an Ollama profile used to pass a
+                # test it had never generated a single token for.
+                if profile.kind in {
+                    ProviderKind.OLLAMA,
+                    ProviderKind.OPENROUTER,
+                    ProviderKind.VLLM,
+                }:
                     client = build_provider_client(
                         profile,
                         secrets=self.settings.secrets,
@@ -106,10 +123,21 @@ class ProviderRuntimeService:
                             )
                         await probe()
                         inference_verified = True
+                        # Only the OpenAI-compatible probe carries a tool schema.
+                        # Ollama rejects a tools array outright on text-only
+                        # models, so probing with one there would fail a healthy
+                        # profile -- and claiming tool support was verified when
+                        # it was not would be worse than saying nothing.
+                        tools_verified = profile.kind is not ProviderKind.OLLAMA
                     finally:
                         await _close(client)
-            self.settings.record_provider_health(provider_id, healthy=True)
-            verification = "; streamed inference and tool schemas verified" if inference_verified else ""
+            self._record_health(provider_id, healthy=True)
+            if inference_verified and tools_verified:
+                verification = "; streamed inference and tool schemas verified"
+            elif inference_verified:
+                verification = "; streamed inference verified"
+            else:
+                verification = "; select a model to verify inference"
             return ProviderTestResult(
                 ok=True,
                 provider_id=provider_id,
@@ -117,14 +145,48 @@ class ProviderRuntimeService:
                     f"Connected successfully; discovered {len(models)} model(s){verification}."
                 ),
                 models=models,
+                inference_verified=inference_verified,
             )
         except Exception as exc:
-            self.settings.record_provider_health(provider_id, healthy=False, error=str(exc))
+            self._record_health(provider_id, healthy=False, error=str(exc))
             return ProviderTestResult(
                 ok=False,
                 provider_id=provider_id,
                 message=str(exc)[:2_000] or type(exc).__name__,
+                # Carried so the UI can distinguish "daemon down" from "model not
+                # pulled" from "key rejected" without substring-matching prose.
+                code=getattr(exc, "code", None),
             )
+
+    async def _verify_credentials(self, profile: ProviderProfile) -> None:
+        """Prove a configured API key is accepted, independently of any model."""
+
+        if profile.kind is not ProviderKind.OPENROUTER or not profile.secret_ref:
+            return
+        client = build_provider_client(
+            profile, secrets=self.settings.secrets, require_model=False, max_retries=1
+        )
+        try:
+            verify = getattr(client, "verify_credentials", None)
+            if verify is not None:
+                await verify()
+        finally:
+            await _close(client)
+
+    def _record_health(
+        self, provider_id: str, *, healthy: bool, error: str | None = None
+    ) -> None:
+        """Persist health without letting a storage failure mask the real error.
+
+        This is called from the failure path above, where an exception would
+        replace the provider error the caller actually needs to see with an
+        unrelated database error. Health is advisory; the test result is not.
+        """
+
+        try:
+            self.settings.record_provider_health(provider_id, healthy=healthy, error=error)
+        except Exception:  # noqa: BLE001 - advisory write, never worth masking the result
+            pass
 
     async def runtime_status(self, provider_id: str) -> dict[str, object]:
         return await self.vllm.status(provider_id)

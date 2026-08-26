@@ -345,3 +345,39 @@ async def test_openrouter_settings_health_runs_inference_probe(tmp_path, monkeyp
     saved = service.get_provider_profile(created.id)
     assert saved.last_health is ProviderHealth.HEALTHY
     assert saved.capabilities.tool_calling is True
+
+
+@pytest.mark.asyncio
+async def test_verify_credentials_calls_the_authenticated_key_endpoint():
+    """/models is unauthenticated, so only /key can prove the key is good."""
+
+    seen: dict[str, str] = {}
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        seen["path"] = request.url.path
+        seen["auth"] = request.headers.get("authorization", "")
+        return httpx.Response(200, json={"data": {"label": "test", "usage": 0}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = OpenRouterClient(api_key="sk-real", model="", client=http, max_retries=0)
+        await client.verify_credentials()
+
+    assert seen["path"] == "/api/v1/key"
+    assert seen["auth"] == "Bearer sk-real"
+
+
+@pytest.mark.asyncio
+async def test_verify_credentials_rejects_a_bad_key_and_hides_it():
+    async def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, json={"error": {"message": "No auth credentials found"}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = OpenRouterClient(
+            api_key="sk-secret-value", model="", client=http, max_retries=0
+        )
+        with pytest.raises(Exception) as raised:
+            await client.verify_credentials()
+
+    message = str(raised.value)
+    assert "rejected the API key" in message
+    assert "sk-secret-value" not in message

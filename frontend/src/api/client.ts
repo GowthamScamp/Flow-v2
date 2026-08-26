@@ -39,6 +39,18 @@ export function authToken(): Promise<string | null> {
 
 const DEFAULT_API_TIMEOUT_MS = 30_000;
 
+/**
+ * Anything that can start or wait on a managed vLLM server.
+ *
+ * The supervisor gives vLLM 180s to load weights and advertise the model
+ * (_READY_DEADLINE_SECONDS in llm/vllm_runtime.py). The client used to abort a
+ * test at 90s and model discovery at 30s -- both of which can trigger that same
+ * start -- so a cold managed profile reliably reported a client-side timeout
+ * while the server was still doing exactly what it was asked to. This must stay
+ * above the server deadline so the server's own, specific error wins the race.
+ */
+const RUNTIME_START_TIMEOUT_MS = 200_000;
+
 function boundedSignal(source: AbortSignal | null | undefined, timeoutMs: number) {
   const controller = new AbortController();
   const onAbort = () => controller.abort(source?.reason);
@@ -126,10 +138,16 @@ export const backend = {
     api<ProviderTestResult>(
       `/providers/${encodeURIComponent(id)}/test`,
       { method: "POST" },
-      90_000
+      RUNTIME_START_TIMEOUT_MS
     ),
   models: async (id: string) =>
-    (await api<{ models: ModelInfo[] }>(`/providers/${encodeURIComponent(id)}/models`)).models,
+    (
+      await api<{ models: ModelInfo[] }>(
+        `/providers/${encodeURIComponent(id)}/models`,
+        {},
+        RUNTIME_START_TIMEOUT_MS
+      )
+    ).models,
   providerCatalog: async () =>
     (await api<{ presets: ProviderCatalogPreset[] }>("/providers/catalog")).presets,
   providerRuntime: (id: string) =>
@@ -137,7 +155,7 @@ export const backend = {
   startProviderRuntime: (id: string) =>
     api<ProviderRuntimeStatus>(`/providers/${encodeURIComponent(id)}/runtime/start`, {
       method: "POST",
-    }, 150_000),
+    }, RUNTIME_START_TIMEOUT_MS),
   stopProviderRuntime: (id: string) =>
     api<ProviderRuntimeStatus>(`/providers/${encodeURIComponent(id)}/runtime/stop`, {
       method: "POST",
@@ -145,7 +163,7 @@ export const backend = {
   restartProviderRuntime: (id: string) =>
     api<ProviderRuntimeStatus>(`/providers/${encodeURIComponent(id)}/runtime/restart`, {
       method: "POST",
-    }, 150_000),
+    }, RUNTIME_START_TIMEOUT_MS),
   providerRuntimeLogs: (id: string, limit = 300) =>
     api<{ provider_id: string; lines: string[] }>(
       `/providers/${encodeURIComponent(id)}/runtime/logs?limit=${limit}`

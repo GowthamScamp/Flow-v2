@@ -29,6 +29,30 @@ const defaultRuntime: VllmRuntimeConfig = {
   wsl_distribution: null,
 };
 
+/**
+ * What to do about a failed connection test.
+ *
+ * The backend now returns ProviderError.code alongside the message. Prose alone
+ * could not be acted on: "daemon not running", "model not pulled" and "key
+ * rejected" all arrived as a sentence the UI had to substring-match, so it
+ * matched none of them and showed the raw text for every failure.
+ */
+const TEST_FAILURE_HINTS: Record<string, string> = {
+  ollama_unavailable: "Start the Ollama daemon, then test again.",
+  model_missing: "Pull the model first - use Pull below, or `ollama pull <model>`.",
+  provider_auth_failed: "The provider rejected this API key. Check it in Edit.",
+  provider_inference_probe_failed:
+    "The endpoint answered but could not generate. The model may be too large to load.",
+  provider_inference_probe_unsupported:
+    "This adapter cannot verify inference; connectivity was checked instead.",
+  provider_unavailable: "Nothing answered at this base URL. Check the address and that the server is up.",
+  provider_secret_missing: "No API key is stored for this profile. Add one in Edit.",
+};
+
+function testFailureHint(code: string | null | undefined): string {
+  return code ? (TEST_FAILURE_HINTS[code] ?? "") : "";
+}
+
 export function ProviderSettingsPanel({
   bootstrap,
   refresh,
@@ -71,6 +95,41 @@ export function ProviderSettingsPanel({
       active = false;
     };
   }, [bootstrap.providers]);
+
+  // A managed vLLM server takes up to three minutes to load weights. The status
+  // above is fetched once, so a profile that was still "starting" then stayed
+  // that way on screen until some unrelated render happened to refetch it --
+  // making a working start look like a hang. Poll only while it is in motion.
+  const startingProviders = Object.entries(runtimeStatus)
+    .filter(([, value]) => value.state === "starting")
+    .map(([id]) => id)
+    .sort()
+    .join(",");
+
+  useEffect(() => {
+    if (!startingProviders) return;
+    const ids = startingProviders.split(",");
+    let active = true;
+    let inFlight = false;
+    const timer = window.setInterval(() => {
+      if (inFlight) return;
+      inFlight = true;
+      void Promise.allSettled(
+        ids.map((id) =>
+          backend.providerRuntime(id).then((result) => {
+            if (!active) return;
+            setRuntimeStatus((value) => ({ ...value, [id]: result }));
+          })
+        )
+      ).finally(() => {
+        inFlight = false;
+      });
+    }, 2_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [startingProviders]);
 
   useEffect(() => {
     if (!pullOperation || !["queued", "running"].includes(pullOperation.status)) return;
@@ -175,14 +234,25 @@ export function ProviderSettingsPanel({
     setStatus((value) => ({ ...value, [provider.id]: "Testing connection…" }));
     try {
       const result = await backend.testProvider(provider.id);
-      setStatus((value) => ({ ...value, [provider.id]: result.message }));
+      const hint = result.ok ? "" : testFailureHint(result.code);
+      setStatus((value) => ({
+        ...value,
+        [provider.id]: hint ? `${result.message} ${hint}` : result.message,
+      }));
     } catch (error) {
       setStatus((value) => ({
         ...value,
         [provider.id]: error instanceof Error ? error.message : String(error),
       }));
     } finally {
-      await refresh();
+      // Awaited without a catch, a failing refresh threw out of `finally` --
+      // replacing the test result the user had just asked for with an unhandled
+      // rejection. The stale list is the lesser problem, so it is kept.
+      try {
+        await refresh();
+      } catch {
+        /* the card keeps showing the test result, which is what was asked for */
+      }
     }
   }
 

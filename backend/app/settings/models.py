@@ -142,6 +142,7 @@ class ProviderCapabilities(StrictModel):
     tool_calling: bool | None = None
     vision: bool | None = None
     json_mode: bool | None = None
+    reasoning: bool | None = None
     raw: set[str] = Field(default_factory=set, max_length=64)
 
     @field_validator("raw")
@@ -154,10 +155,24 @@ class ProviderCapabilities(StrictModel):
 
     @classmethod
     def from_names(cls, names: list[str] | set[str] | tuple[str, ...]) -> "ProviderCapabilities":
+        """Build from a provider's capability list, preserving the tri-state.
+
+        An empty list means the provider told us nothing -- older Ollama daemons
+        omit `capabilities` from /api/show entirely -- so every field stays None,
+        meaning "unknown". Collapsing that to False was a real defect: the value
+        is persisted onto the profile, and OllamaClient.stream() refuses tools
+        outright when tool_calling is False, so a single Test against an older
+        daemon permanently bricked the profile with a message claiming the model
+        does not support tool calling. False is now only ever reported when the
+        provider did send a list and that capability was absent from it.
+        """
         normalized = {str(name).strip().lower() for name in names if str(name).strip()}
+        if not normalized:
+            return cls()
         return cls(
             tool_calling=("tools" in normalized or "tool_calling" in normalized),
             vision=("vision" in normalized),
+            reasoning=("thinking" in normalized or "reasoning" in normalized),
             raw=normalized,
         )
 
@@ -1011,7 +1026,14 @@ class ProviderTestResult(StrictModel):
     provider_id: str
     checked_at: datetime = Field(default_factory=utc_now)
     message: str
+    # ProviderError.code, carried through so the UI can tell "the daemon is not
+    # running" from "the model is not pulled" from "the key was rejected".
+    # Without it the only signal was prose, which callers had to substring-match.
+    code: str | None = Field(default=None, max_length=100)
     models: list[ModelInfo] = Field(default_factory=list)
+    # True only when a real streamed completion was performed. Discovering a
+    # model list proves the endpoint answers, not that inference works.
+    inference_verified: bool = False
 
 
 __all__ = [

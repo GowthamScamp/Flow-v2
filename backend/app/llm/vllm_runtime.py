@@ -318,6 +318,7 @@ class VllmRuntimeSupervisor:
     async def _wait_ready(self, runtime: _Runtime) -> None:
         assert runtime.base_url
         deadline = asyncio.get_running_loop().time() + _READY_DEADLINE_SECONDS
+        last_reason = ""
         async with httpx.AsyncClient(
             timeout=_READY_PROBE_TIMEOUT_SECONDS, follow_redirects=False
         ) as client:
@@ -328,22 +329,35 @@ class VllmRuntimeSupervisor:
                     runtime.state = "failed"
                     runtime.last_error = message
                     raise SettingsValidationError(message)
-                if await self._probe_ready(client, runtime):
+                ready, reason = await self._probe_ready(client, runtime)
+                if ready:
                     return
+                last_reason = reason
                 await asyncio.sleep(0.5)
         runtime.state = "failed"
+        # Report why the probe kept failing. "Did not become ready" alone is the
+        # same message whether vLLM is still loading weights, something else
+        # owns the port, or the served model name does not match -- and only the
+        # first is worth waiting three minutes for.
+        detail = f" Last probe: {last_reason}." if last_reason else ""
         runtime.last_error = (
-            f"vLLM did not become ready within {_READY_DEADLINE_SECONDS:g} seconds."
+            f"vLLM did not become ready within {_READY_DEADLINE_SECONDS:g} seconds.{detail}"
         )
         raise SettingsValidationError(runtime.last_error)
 
     @staticmethod
-    async def _probe_ready(client: httpx.AsyncClient, runtime: _Runtime) -> bool:
-        """Return True once the managed server advertises the expected model.
+    async def _probe_ready(
+        client: httpx.AsyncClient, runtime: _Runtime
+    ) -> tuple[bool, str]:
+        """Return readiness plus why it is not ready yet.
 
         The body is streamed under a ceiling because nothing guarantees the
         loopback port is answered by vLLM — a stale or unrelated listener could
         otherwise stream an unbounded response into a startup probe.
+
+        The reason string is diagnostic only and is surfaced in the timeout
+        message; it never carries response content, just the shape of the
+        failure.
         """
 
         try:
@@ -353,31 +367,37 @@ class VllmRuntimeSupervisor:
                 headers=IDENTITY_ENCODING,
             ) as response:
                 if response.status_code != 200:
-                    return False
+                    return False, f"HTTP {response.status_code} from /models"
                 body = await read_bounded_body(
                     response,
                     max_bytes=_READY_RESPONSE_LIMIT_BYTES,
                     too_large_message="vLLM /models response exceeded the 1 MB limit",
                 )
-        except (
-            ValueError,
-            ProviderProtocolError,
-            httpx.TimeoutException,
-            httpx.TransportError,
-        ):
-            return False
+        except (httpx.TimeoutException,):
+            return False, "the readiness probe timed out"
+        except (httpx.TransportError,) as exc:
+            return False, f"the port did not accept a connection ({type(exc).__name__})"
+        except (ValueError, ProviderProtocolError) as exc:
+            return False, f"the response was rejected ({exc})"
         try:
             payload = json.loads(body)
         except (json.JSONDecodeError, UnicodeDecodeError):
-            return False
+            return False, "/models did not return JSON, so something else may own this port"
         models = payload.get("data") if isinstance(payload, dict) else None
         if not isinstance(models, list):
-            return False
-        return any(
-            isinstance(item, dict)
-            and isinstance(item.get("id"), str)
-            and (runtime.expected_model is None or item["id"] == runtime.expected_model)
+            return False, "/models returned no model list"
+        served = [
+            item["id"]
             for item in models
+            if isinstance(item, dict) and isinstance(item.get("id"), str)
+        ]
+        if runtime.expected_model is None:
+            return bool(served), "" if served else "/models listed no models"
+        if runtime.expected_model in served:
+            return True, ""
+        return False, (
+            f"served model does not match: expected {runtime.expected_model!r}, "
+            f"got {served or 'nothing'}"
         )
 
     async def _stop_locked(self, runtime: _Runtime) -> None:

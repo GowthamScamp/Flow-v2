@@ -342,7 +342,11 @@ export interface ProviderTestResult {
   provider_id: string;
   checked_at: string;
   message: string;
+  /** ProviderError.code on failure, so the UI can offer the right next step. */
+  code?: string | null;
   models: ModelInfo[];
+  /** True only when a real streamed completion ran, not merely discovery. */
+  inference_verified?: boolean;
 }
 
 export type OperationStatus =
