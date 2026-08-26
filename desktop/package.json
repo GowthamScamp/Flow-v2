@@ -1,7 +1,7 @@
 {
   "name": "open-friday",
   "productName": "open Friday",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "author": "Gowtham",
   "description": "open Friday local-first AI coding and research workspace.",
   "private": true,

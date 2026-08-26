@@ -1,0 +1,167 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { backend } from "../api/client";
+import { ProviderSettingsPanel } from "./ProviderSettings";
+import type { Bootstrap, ProviderProfile } from "../api/types";
+
+/**
+ * The panel that owns Test, Discover, Start and Pull had no test at all, which
+ * is how it kept an `await refresh()` in a `finally` with no catch -- a failing
+ * refresh threw out of the handler as an unhandled rejection and replaced the
+ * result the user had just asked for.
+ */
+vi.mock("../api/client", () => ({
+  backend: {
+    testProvider: vi.fn(),
+    providerRuntime: vi.fn(async () => ({ state: "stopped" })),
+    providerCatalog: vi.fn(async () => []),
+    models: vi.fn(async () => []),
+  },
+}));
+
+vi.mock("./ConfirmDialog", () => ({
+  useConfirm: () => vi.fn(async () => true),
+}));
+
+function provider(over: Partial<ProviderProfile> = {}): ProviderProfile {
+  return {
+    id: "ollama",
+    name: "Ollama",
+    kind: "ollama",
+    base_url: "http://127.0.0.1:11434",
+    model: "qwen3:8b",
+    api_key_configured: false,
+    context_window: 32_768,
+    max_output_tokens: 4_096,
+    temperature: 0.2,
+    capabilities: { tool_calling: null, vision: null, json_mode: null, reasoning: null, raw: [] },
+    runtime: null,
+    enabled: true,
+    last_health: "unknown",
+    last_error: null,
+    last_checked_at: null,
+    ...over,
+  } as unknown as ProviderProfile;
+}
+
+function bootstrap(over: Partial<Bootstrap> = {}): Bootstrap {
+  return {
+    providers: [provider()],
+    settings: { selected_provider_id: "ollama" },
+    sessions: [],
+    ...over,
+  } as unknown as Bootstrap;
+}
+
+function renderPanel(refresh = vi.fn(async () => {})) {
+  render(
+    <ProviderSettingsPanel
+      bootstrap={bootstrap()}
+      refresh={refresh}
+      onSelect={vi.fn(async () => {})}
+      onRuntimeChange={vi.fn()}
+    />
+  );
+  return refresh;
+}
+
+describe("ProviderSettingsPanel connection test", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("turns a failure code into an actionable next step", async () => {
+    vi.mocked(backend.testProvider).mockResolvedValue({
+      ok: false,
+      provider_id: "ollama",
+      checked_at: "2026-08-26T00:00:00Z",
+      message: "Install Ollama and start its daemon.",
+      code: "ollama_unavailable",
+      models: [],
+    });
+    renderPanel();
+
+    fireEvent.click(screen.getByRole("button", { name: "Test" }));
+
+    expect(
+      await screen.findByText(/Start the Ollama daemon, then test again\./)
+    ).toBeInTheDocument();
+  });
+
+  it("distinguishes a missing model from an unreachable daemon", async () => {
+    vi.mocked(backend.testProvider).mockResolvedValue({
+      ok: false,
+      provider_id: "ollama",
+      checked_at: "2026-08-26T00:00:00Z",
+      message: "Ollama model 'qwen3:8b' is not installed.",
+      code: "model_missing",
+      models: [],
+    });
+    renderPanel();
+
+    fireEvent.click(screen.getByRole("button", { name: "Test" }));
+
+    expect(await screen.findByText(/Pull the model first/)).toBeInTheDocument();
+  });
+
+  it("shows a success message unadorned", async () => {
+    vi.mocked(backend.testProvider).mockResolvedValue({
+      ok: true,
+      provider_id: "ollama",
+      checked_at: "2026-08-26T00:00:00Z",
+      message: "Connected successfully; discovered 3 model(s); streamed inference verified.",
+      code: null,
+      models: [],
+      inference_verified: true,
+    });
+    renderPanel();
+
+    fireEvent.click(screen.getByRole("button", { name: "Test" }));
+
+    expect(await screen.findByText(/streamed inference verified/)).toBeInTheDocument();
+  });
+
+  it("keeps the test result when the follow-up refresh fails", async () => {
+    vi.mocked(backend.testProvider).mockResolvedValue({
+      ok: true,
+      provider_id: "ollama",
+      checked_at: "2026-08-26T00:00:00Z",
+      message: "Connected successfully; discovered 3 model(s).",
+      code: null,
+      models: [],
+    });
+    const refresh = vi.fn(async () => {
+      throw new Error("backend went away");
+    });
+
+    // The status text alone does not prove the fix: it is set before the
+    // refresh runs, so it survives either way. The defect was the handler
+    // rejecting, so that is what this watches for.
+    const rejections: unknown[] = [];
+    const onRejection = (reason: unknown) => rejections.push(reason);
+    process.on("unhandledRejection", onRejection);
+    try {
+      renderPanel(refresh);
+
+      fireEvent.click(screen.getByRole("button", { name: "Test" }));
+
+      expect(await screen.findByText(/Connected successfully/)).toBeInTheDocument();
+      await waitFor(() => expect(refresh).toHaveBeenCalled());
+      // Let the microtask queue settle so a rejection would have been reported.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(rejections).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onRejection);
+    }
+  });
+
+  it("surfaces a thrown request rather than swallowing it", async () => {
+    vi.mocked(backend.testProvider).mockRejectedValue(new Error("Request timed out"));
+    renderPanel();
+
+    fireEvent.click(screen.getByRole("button", { name: "Test" }));
+
+    expect(await screen.findByText(/Request timed out/)).toBeInTheDocument();
+  });
+});

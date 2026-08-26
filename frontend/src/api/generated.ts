@@ -1136,6 +1136,24 @@ export interface components {
              */
             clear_api_key: boolean;
         };
+        /** ModelInfo */
+        ModelInfo: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Context Window */
+            context_window?: number | null;
+            capabilities?: components["schemas"]["ProviderCapabilities"];
+            /** Size */
+            size?: number | null;
+            /** Modified At */
+            modified_at?: string | null;
+            /** Details */
+            details?: {
+                [key: string]: unknown;
+            };
+        };
         /** OllamaPullRequest */
         OllamaPullRequest: {
             /** Model */
@@ -1197,6 +1215,8 @@ export interface components {
             vision?: boolean | null;
             /** Json Mode */
             json_mode?: boolean | null;
+            /** Reasoning */
+            reasoning?: boolean | null;
             /** Raw */
             raw?: string[];
         };
@@ -1268,6 +1288,29 @@ export interface components {
             runtime?: components["schemas"]["VllmRuntimeConfig"] | null;
             /** Enabled */
             enabled?: boolean | null;
+        };
+        /** ProviderTestResult */
+        ProviderTestResult: {
+            /** Ok */
+            ok: boolean;
+            /** Provider Id */
+            provider_id: string;
+            /**
+             * Checked At
+             * Format: date-time
+             */
+            checked_at?: string;
+            /** Message */
+            message: string;
+            /** Code */
+            code?: string | null;
+            /** Models */
+            models?: components["schemas"]["ModelInfo"][];
+            /**
+             * Inference Verified
+             * @default false
+             */
+            inference_verified: boolean;
         };
         /** ReportExport */
         ReportExport: {
@@ -2115,7 +2158,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ProviderTestResult"];
                 };
             };
             /** @description Validation Error */
