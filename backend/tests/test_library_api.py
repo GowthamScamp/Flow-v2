@@ -45,6 +45,10 @@ def enabled(api_client, monkeypatch):
         async def remember(self, text, metadata):
             self.stored.append((text, metadata))
 
+        async def remember_many(self, items) -> None:
+            for text, metadata in items:
+                await self.remember(text, metadata)
+
         async def recall(self, query, limit=3, *, session_id=None, source_type=None):
             return [
                 Recollection(text=text, metadata=metadata, distance=0.1)
@@ -256,3 +260,70 @@ def test_reindexing_requires_authentication(api_client, enabled):
     )
 
     assert response.status_code in {401, 403}
+
+
+def _large_text(target_bytes: int) -> bytes:
+    """Real, chunkable text of about ``target_bytes`` bytes.
+
+    Japanese keeps the character count well under the library's text ceiling
+    while the byte count -- what the HTTP limit measures -- goes past 8 MiB
+    once base64 is applied. Paragraph breaks give the chunker real boundaries.
+    """
+
+    paragraph = "ウォンバットは夜行性の有袋類です。" + "\n\n"
+    unit = paragraph.encode("utf-8")
+    return unit * (target_bytes // len(unit) + 1)
+
+
+def test_a_document_over_the_general_body_limit_can_still_be_added(api_client, enabled):
+    # The library promises 20 MB. The server capped every mutation body at
+    # 8 MiB, and base64 makes a file a third larger, so anything past about
+    # 6 MB was refused with a 413 before the route ever saw it -- a 7 MB PDF
+    # simply could not be added.
+    from app.http_security import MAX_MUTATION_BODY
+
+    body = _large_text(7 * 1024 * 1024)
+    assert len(base64.b64encode(body)) > MAX_MUTATION_BODY
+
+    response = _upload(api_client, body=body)
+
+    assert response.status_code == 201, response.text[:500]
+    assert response.json()["status"] == "ready"
+
+
+def test_a_document_reindex_over_the_general_body_limit_is_accepted(api_client, enabled):
+    document = _upload(api_client).json()
+
+    response = _reindex(api_client, document["id"], _large_text(7 * 1024 * 1024))
+
+    assert response.status_code == 200, response.text[:500]
+
+
+def test_other_routes_keep_the_general_body_limit(api_client):
+    # Widening the library's limit must not widen anyone else's.
+    from app.http_security import MAX_MUTATION_BODY
+
+    response = api_client.post(
+        "/api/v1/sessions",
+        headers={**_headers(), "Content-Type": "application/json"},
+        content=b'{"title": "' + b"x" * (MAX_MUTATION_BODY + 1024) + b'"}',
+    )
+
+    assert response.status_code == 413
+    assert response.json()["detail"]["code"] == "request_too_large"
+
+
+def test_a_document_past_the_library_limit_is_refused_before_it_is_read(api_client, enabled):
+    from app.rag.limits import LIBRARY_UPLOAD_BODY
+
+    response = api_client.post(
+        "/api/v1/documents",
+        headers={
+            **_headers(),
+            "Content-Type": "application/json",
+            "Content-Length": str(LIBRARY_UPLOAD_BODY + 1),
+        },
+        content=b"{}",
+    )
+
+    assert response.status_code == 413

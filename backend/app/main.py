@@ -36,6 +36,7 @@ from .llm.select import active_backend_name
 from .http_security import RequestBodyLimitMiddleware, safe_validation_error
 from .memory.db import SessionStore
 from .memory.vector import active_vector_name
+from .rag.limits import LIBRARY_UPLOAD_BODY
 from .run_registry import shutdown_session_runs
 from .sandbox.select import active_sandbox_name
 from .search.select import active_search_name
@@ -48,7 +49,11 @@ async def _lifespan(_app: FastAPI):
     # A process-local run registry cannot survive a backend crash. Reconcile
     # durable non-terminal rows once, before accepting work, so Task Center never
     # reports ghost runs as active forever.
-    await SessionStore(config_module.config.db_path).interrupt_incomplete_runs()
+    store = SessionStore(config_module.config.db_path)
+    await store.interrupt_incomplete_runs()
+    # Library indexing is owned by this process too; a document it was halfway
+    # through when the last one exited will never finish on its own.
+    await store.interrupt_incomplete_documents()
     try:
         yield
     finally:
@@ -64,7 +69,16 @@ app = FastAPI(
     description="Local-first AI coding and research workspace.",
     lifespan=_lifespan,
 )
-app.add_middleware(RequestBodyLimitMiddleware)
+# A library document arrives as base64 in a JSON body and may be up to 20 MB,
+# which is far past the app-wide limit. Only its two upload routes get the
+# larger ceiling, derived from the document limit itself.
+app.add_middleware(
+    RequestBodyLimitMiddleware,
+    route_limits=(
+        ("POST", re.compile(r"/api/v1/documents"), LIBRARY_UPLOAD_BODY),
+        ("POST", re.compile(r"/api/v1/documents/[^/]+/reindex"), LIBRARY_UPLOAD_BODY),
+    ),
+)
 app.add_exception_handler(RequestValidationError, safe_validation_error)
 
 # The packaged app is same-origin — the backend serves the very page that calls

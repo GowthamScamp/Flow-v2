@@ -37,9 +37,17 @@ class _FakeMemory:
         self.error = error
         self.calls: list[dict] = []
 
-    async def recall(self, query, limit=3, *, session_id=None, source_type=None):
+    async def recall(
+        self, query, limit=3, *, session_id=None, source_type=None, exclude_source_type=None
+    ):
         self.calls.append(
-            {"query": query, "limit": limit, "session_id": session_id, "source_type": source_type}
+            {
+                "query": query,
+                "limit": limit,
+                "session_id": session_id,
+                "source_type": source_type,
+                "exclude_source_type": exclude_source_type,
+            }
         )
         if self.error is not None:
             raise self.error
@@ -120,7 +128,7 @@ def test_recall_memory_searches_only_this_conversation_by_default():
 
     assert result.ok
     assert memory.calls[0]["session_id"] == "s1"
-    assert memory.calls[0]["source_type"] == "conversation_turn"
+    assert memory.calls[0]["exclude_source_type"] == "document"
 
 
 def test_recall_memory_can_reach_across_conversations_when_asked():
@@ -144,7 +152,10 @@ def test_recall_memory_never_returns_library_documents():
     memory = _FakeMemory()
     _run(RecallMemoryTool(), {"query": "x"}, ToolContext(recall_memory=memory, session_id="s1"))
 
-    assert memory.calls[0]["source_type"] == "conversation_turn"
+    # Excluded rather than required: turns written before the source_type tag
+    # existed have none, and requiring it hid every one of them.
+    assert memory.calls[0]["exclude_source_type"] == "document"
+    assert memory.calls[0]["source_type"] is None
 
 
 def test_recall_memory_without_a_store_is_a_clear_refusal():

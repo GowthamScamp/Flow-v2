@@ -1795,6 +1795,47 @@ class SessionStore:
     async def delete_document(self, document_id: str) -> bool:
         return await asyncio.to_thread(self._delete_document_sync, document_id)
 
+    async def document_statuses(self, document_ids: list[str]) -> dict[str, str]:
+        """``{id: status}`` for the ids that exist; missing ids are absent."""
+
+        if not document_ids:
+            return {}
+        return await asyncio.to_thread(self._document_statuses_sync, list(document_ids))
+
+    async def interrupt_incomplete_documents(self) -> int:
+        return await asyncio.to_thread(self._interrupt_incomplete_documents_sync)
+
+    def _document_statuses_sync(self, document_ids: list[str]) -> dict[str, str]:
+        unique = list(dict.fromkeys(document_ids))
+        placeholders = ", ".join("?" for _ in unique)
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT id, status FROM documents WHERE id IN ({placeholders})",
+                unique,
+            ).fetchall()
+        return {row["id"]: row["status"] for row in rows}
+
+    def _interrupt_incomplete_documents_sync(self) -> int:
+        """Fail documents whose indexing lost its process, as runs are failed.
+
+        Indexing runs inside the backend. After a crash or an app close part-way
+        through, nothing will ever finish the job, and a row left ``pending`` or
+        ``indexing`` would show a spinner forever. The uploaded bytes are not
+        kept, so the user has to give the file again; the reason says so.
+        """
+
+        with self._connect() as conn:
+            cursor = conn.execute(
+                "UPDATE documents SET status = 'failed', error = ?, updated_at = ? "
+                "WHERE status IN ('pending', 'indexing')",
+                (
+                    "Indexing stopped when open Friday closed before it finished. "
+                    "Reindex the file to finish adding it.",
+                    time.time(),
+                ),
+            )
+            return cursor.rowcount
+
     def _add_document_sync(
         self, title: str, source: str, media_type: str, byte_size: int
     ) -> DocumentRow:

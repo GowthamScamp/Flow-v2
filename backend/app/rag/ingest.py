@@ -19,7 +19,8 @@ import os
 from ..tools.research.fetch_page import PdfLimits
 
 #: Generous for prose, far below the point where chunking becomes the problem.
-MAX_DOCUMENT_BYTES = 20 * 1024 * 1024
+#: Defined in `limits.py` so the request schema and body limit derive from it.
+from .limits import MAX_DOCUMENT_BYTES
 
 #: The most text one document may contribute, whatever format it arrived in.
 #: Around 5,000 chunks at the default size -- a long book -- and the ceiling

@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import os
 import threading
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -20,6 +22,14 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from .db import SessionStore
 
+
+#: Texts embedded and upserted per round trip when indexing a document. Large
+#: enough that a 2,000-page PDF is ~75 calls rather than ~4,700; small enough
+#: that one batch's vectors and payloads stay a few megabytes.
+EMBED_BATCH_SIZE = 64
+
+#: One text and the metadata stored beside its vector.
+MemoryItem = tuple[str, dict[str, Any]]
 
 _STORE_CACHE_LOCK = threading.Lock()
 _STORE_CACHE_KEY: tuple[Any, ...] | None = None
@@ -39,6 +49,7 @@ class VectorStoreUnavailable(RuntimeError):
 
 class VectorStore(Protocol):
     async def remember(self, text: str, metadata: dict[str, Any]) -> None: ...
+    async def remember_many(self, items: Sequence[MemoryItem]) -> None: ...
     async def recall(
         self,
         query: str,
@@ -46,6 +57,7 @@ class VectorStore(Protocol):
         *,
         session_id: str | None = None,
         source_type: str | None = None,
+        exclude_source_type: str | None = None,
     ) -> list[Recollection]: ...
     async def delete_session(self, session_id: str) -> None: ...
     async def forget_document(self, document_id: str) -> None: ...
@@ -65,6 +77,9 @@ class DisabledVectorStore:
     async def remember(self, text: str, metadata: dict[str, Any]) -> None:
         return None
 
+    async def remember_many(self, items: Sequence[MemoryItem]) -> None:
+        return None
+
     async def recall(
         self,
         query: str,
@@ -72,6 +87,7 @@ class DisabledVectorStore:
         *,
         session_id: str | None = None,
         source_type: str | None = None,
+        exclude_source_type: str | None = None,
     ) -> list[Recollection]:
         return []
 
@@ -99,6 +115,9 @@ class UnavailableQdrantVectorStore:
     async def remember(self, text: str, metadata: dict[str, Any]) -> None:
         raise VectorStoreUnavailable(self.error)
 
+    async def remember_many(self, items: Sequence[MemoryItem]) -> None:
+        raise VectorStoreUnavailable(self.error)
+
     async def recall(
         self,
         query: str,
@@ -106,6 +125,7 @@ class UnavailableQdrantVectorStore:
         *,
         session_id: str | None = None,
         source_type: str | None = None,
+        exclude_source_type: str | None = None,
     ) -> list[Recollection]:
         raise VectorStoreUnavailable(self.error)
 
@@ -164,6 +184,7 @@ class QdrantVectorStore:
         # Loading FastEmbed can download/initialize a model. Keep it lazy so a
         # deletion-only cleanup never performs embedding work.
         self._embedder = None
+        self._embedder_lock = threading.Lock()
         self._dimension: int | None = None
         self._ready = False
         self._collection_lock = threading.Lock()
@@ -174,19 +195,45 @@ class QdrantVectorStore:
     def name(self) -> str:
         return "qdrant-local" if self._local else "qdrant"
 
-    def _embed(self, text: str) -> list[float]:
-        if self._embedder is None:
-            from fastembed import TextEmbedding
+    def _embedder_instance(self):
+        """The FastEmbed model, constructed once however many threads ask.
 
-            self._embedder = TextEmbedding(model_name=self._model_name)
-        try:
-            vector = next(iter(self._embedder.embed([text])))
-        except StopIteration as exc:
-            raise VectorStoreUnavailable("FastEmbed returned no vector.") from exc
-        result = [float(value) for value in vector]
-        if not result:
+        Construction is what downloads the model on first use. Two callers
+        racing past an unlocked ``is None`` check -- a chat turn's memory write
+        and a document upload, say -- would each start the same download into
+        the same cache directory.
+        """
+
+        lock = getattr(self, "_embedder_lock", None)
+        if lock is None:
+            lock = threading.Lock()
+            self._embedder_lock = lock
+        with lock:
+            if self._embedder is None:
+                from fastembed import TextEmbedding
+
+                self._embedder = TextEmbedding(
+                    model_name=self._model_name, cache_dir=str(model_cache_dir())
+                )
+            return self._embedder
+
+    def _embed_many(self, texts: Sequence[str]) -> list[list[float]]:
+        vectors = [
+            [float(value) for value in vector]
+            for vector in self._embedder_instance().embed(list(texts))
+        ]
+        if not vectors:
+            raise VectorStoreUnavailable("FastEmbed returned no vector.")
+        if len(vectors) != len(texts):
+            raise VectorStoreUnavailable(
+                f"FastEmbed returned {len(vectors)} vectors for {len(texts)} texts."
+            )
+        if any(not vector for vector in vectors):
             raise VectorStoreUnavailable("FastEmbed returned an empty vector.")
-        return result
+        return vectors
+
+    def _embed(self, text: str) -> list[float]:
+        return self._embed_many([text])[0]
 
     def _ensure_collection(self, dimension: int) -> None:
         from qdrant_client.models import Distance, VectorParams
@@ -214,11 +261,19 @@ class QdrantVectorStore:
             self._dimension = dimension
             self._ready = True
 
-    def _remember_sync(self, text: str, metadata: dict[str, Any]) -> None:
+    @staticmethod
+    def _point(text: str, metadata: dict[str, Any], vector: list[float]):
+        """One Qdrant point, with an ID that is stable for its identity.
+
+        A conversation turn is identified by its session and text, so a retried
+        write is an upsert rather than a duplicate. Anything else that can share
+        text with another record -- a library chunk, which two documents can hold
+        verbatim -- must say who it is through ``memory_id``, or the second write
+        takes over the first one's point.
+        """
+
         from qdrant_client.models import PointStruct
 
-        vector = self._embed(text)
-        self._ensure_collection(len(vector))
         session_id = str(metadata.get("session_id") or "")
         digest = str(
             metadata.get("memory_id")
@@ -235,9 +290,22 @@ class QdrantVectorStore:
             "text": text,
             "content_hash": hashlib.sha256(text.encode("utf-8")).hexdigest(),
         }
+        return PointStruct(id=point_id, vector=vector, payload=payload)
+
+    def _remember_sync(self, text: str, metadata: dict[str, Any]) -> None:
+        self._remember_batch_sync([(text, metadata)])
+
+    def _remember_batch_sync(self, items: Sequence[MemoryItem]) -> None:
+        if not items:
+            return
+        vectors = self._embed_many([text for text, _metadata in items])
+        self._ensure_collection(len(vectors[0]))
         self._client.upsert(
             collection_name=self._collection,
-            points=[PointStruct(id=point_id, vector=vector, payload=payload)],
+            points=[
+                self._point(text, metadata, vector)
+                for (text, metadata), vector in zip(items, vectors, strict=True)
+            ],
             wait=True,
         )
 
@@ -247,6 +315,7 @@ class QdrantVectorStore:
         limit: int,
         session_id: str | None,
         source_type: str | None = None,
+        exclude_source_type: str | None = None,
     ) -> list[Recollection]:
         from qdrant_client.models import FieldCondition, Filter, MatchValue
 
@@ -260,7 +329,19 @@ class QdrantVectorStore:
             for key, value in (("session_id", session_id), ("source_type", source_type))
             if value
         ]
-        query_filter = Filter(must=conditions) if conditions else None
+        # Exclusion rather than inclusion is how conversation recall asks for
+        # "not a document": turns written before 2.1.2 carry no source_type at
+        # all, so requiring the tag would make every one of them unfindable.
+        excluded = (
+            [FieldCondition(key="source_type", match=MatchValue(value=exclude_source_type))]
+            if exclude_source_type
+            else []
+        )
+        query_filter = (
+            Filter(must=conditions or None, must_not=excluded or None)
+            if conditions or excluded
+            else None
+        )
         # query_points is the current Qdrant client API; the compatibility
         # branch supports older supported qdrant-client versions.
         if hasattr(self._client, "query_points"):
@@ -321,6 +402,20 @@ class QdrantVectorStore:
         if text.strip():
             await asyncio.to_thread(self._remember_sync, text, metadata)
 
+    async def remember_many(self, items: Sequence[MemoryItem]) -> None:
+        """Embed and store many texts, one batch per round trip.
+
+        Each batch is its own thread hop, so a long document yields to the event
+        loop between batches and a cancelled upload stops at the next boundary
+        instead of running to the end.
+        """
+
+        pending = [(text, metadata) for text, metadata in items if text.strip()]
+        for start in range(0, len(pending), EMBED_BATCH_SIZE):
+            await asyncio.to_thread(
+                self._remember_batch_sync, pending[start : start + EMBED_BATCH_SIZE]
+            )
+
     async def recall(
         self,
         query: str,
@@ -328,11 +423,12 @@ class QdrantVectorStore:
         *,
         session_id: str | None = None,
         source_type: str | None = None,
+        exclude_source_type: str | None = None,
     ) -> list[Recollection]:
         if not query.strip():
             return []
         return await asyncio.to_thread(
-            self._recall_sync, query, limit, session_id, source_type
+            self._recall_sync, query, limit, session_id, source_type, exclude_source_type
         )
 
     async def delete_session(self, session_id: str) -> None:
@@ -415,6 +511,24 @@ def local_vector_path() -> Path:
     from ..config import config
 
     return Path(config.data_dir) / "vectors"
+
+
+def model_cache_dir() -> Path:
+    """Where FastEmbed keeps the embedding model it downloads on first use.
+
+    FastEmbed's own default is the OS temp directory, which Windows Storage
+    Sense and a Linux reboot both empty -- so the ~130 MB model downloaded again
+    without a word, and offline the library simply stopped working. It lives
+    beside the vectors instead. ``FASTEMBED_CACHE_PATH``, FastEmbed's own
+    override, still wins for anyone who shares one cache between tools.
+    """
+
+    explicit = os.environ.get("FASTEMBED_CACHE_PATH", "").strip()
+    if explicit:
+        return Path(explicit)
+    from ..config import config
+
+    return Path(config.data_dir) / "models" / "fastembed"
 
 
 def build_vector_store(*, enabled: bool | None = None) -> VectorStore:

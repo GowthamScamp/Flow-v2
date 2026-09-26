@@ -71,7 +71,10 @@ class RecallMemoryTool(Tool):
                 session_id=session_id,
                 # Library documents are search_documents' job. Returning one
                 # here would present a document as something the user had said.
-                source_type="conversation_turn",
+                # Excluded rather than requiring "conversation_turn": turns
+                # written before that tag existed carry no source_type, and
+                # requiring it made every one of them unfindable.
+                exclude_source_type="document",
             )
         except Exception as exc:
             return ToolResult.failure(f"memory recall failed: {exc}")

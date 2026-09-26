@@ -114,3 +114,70 @@ async def test_a_chunk_knows_which_document_it_came_from(store):
 
     assert chunk.document_id == document.id
     assert chunk.id
+
+
+@pytest.mark.asyncio
+async def test_a_document_interrupted_mid_index_is_marked_failed_on_restart(store):
+    # The backend owns indexing in-process. If it exits part-way -- the app is
+    # closed, or it crashes -- nothing is left to finish the job, and a row that
+    # still says "indexing" shows a spinner forever.
+    indexing = await store.add_document(title="Long.pdf", source="upload")
+    await store.set_document_status(indexing.id, "indexing")
+    pending = await store.add_document(title="Queued.md", source="upload")
+    ready = await store.add_document(title="Done.md", source="upload")
+    await store.set_document_status(ready.id, "ready")
+    failed = await store.add_document(title="Broken.md", source="upload")
+    await store.set_document_status(failed.id, "failed", error="original reason")
+
+    assert await store.interrupt_incomplete_documents() == 2
+
+    after = {item.id: item for item in await store.documents()}
+    for stalled in (indexing, pending):
+        assert after[stalled.id].status == "failed"
+        assert "Reindex" in (after[stalled.id].error or "")
+    assert after[ready.id].status == "ready"
+    assert after[failed.id].error == "original reason"
+
+
+@pytest.mark.asyncio
+async def test_document_statuses_are_looked_up_in_one_call(store):
+    ready = await store.add_document(title="A", source="upload")
+    await store.set_document_status(ready.id, "ready")
+    failed = await store.add_document(title="B", source="upload")
+    await store.set_document_status(failed.id, "failed", error="x")
+
+    statuses = await store.document_statuses([ready.id, failed.id, "missing"])
+
+    assert statuses == {ready.id: "ready", failed.id: "failed"}
+    assert await store.document_statuses([]) == {}
+
+
+def test_startup_reconciles_documents_left_indexing(tmp_path, monkeypatch):
+    import asyncio
+
+    from fastapi.testclient import TestClient
+
+    import app.config as config_module
+    from app.services import reset_services
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("OPEN_FRIDAY_AUTH_TOKEN", "test-local-auth-token")
+    monkeypatch.setattr(config_module, "config", config_module.load_config())
+    seeded = SessionStore(config_module.config.db_path)
+
+    async def seed():
+        document = await seeded.add_document(title="Long.pdf", source="upload")
+        await seeded.set_document_status(document.id, "indexing")
+        return document.id
+
+    document_id = asyncio.run(seed())
+
+    from app.main import app
+
+    reset_services()
+    with TestClient(app):
+        pass
+    reset_services()
+
+    row = asyncio.run(seeded.document(document_id))
+    assert row.status == "failed"

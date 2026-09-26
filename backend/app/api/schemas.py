@@ -7,6 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from ..rag.limits import MAX_DOCUMENT_BASE64_CHARS
 from ..settings import SearchProfilePublic, WorkspacePermissionMode
 
 
@@ -61,7 +62,7 @@ class DocumentCreate(StrictRequest):
     """
 
     filename: str = Field(min_length=1, max_length=200)
-    content_base64: str = Field(min_length=1, max_length=32 * 1024 * 1024)
+    content_base64: str = Field(min_length=1, max_length=MAX_DOCUMENT_BASE64_CHARS)
     media_type: str | None = Field(default=None, max_length=200)
 
     @field_validator("filename")
@@ -88,7 +89,7 @@ class DocumentReindex(StrictRequest):
     keeps the library from doubling as a second copy of the user's disk.
     """
 
-    content_base64: str = Field(min_length=1, max_length=32 * 1024 * 1024)
+    content_base64: str = Field(min_length=1, max_length=MAX_DOCUMENT_BASE64_CHARS)
     media_type: str | None = Field(default=None, max_length=200)
 
 

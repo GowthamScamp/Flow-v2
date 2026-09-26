@@ -27,6 +27,10 @@ class _FakeVectors:
             raise VectorStoreUnavailable("Qdrant is not running")
         self.stored.append((text, metadata))
 
+    async def remember_many(self, items) -> None:
+        for text, metadata in items:
+            await self.remember(text, metadata)
+
     async def recall(self, query, limit=3, *, session_id=None, source_type=None):
         return [
             Recollection(text=text, metadata=metadata, distance=0.1)

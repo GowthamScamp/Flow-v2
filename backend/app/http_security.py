@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+from collections.abc import Iterable
 from typing import Any
 
 from fastapi import Request
@@ -10,14 +12,31 @@ from fastapi.responses import JSONResponse
 
 MAX_MUTATION_BODY = 8 * 1024 * 1024
 
+#: ``(method, full-match path pattern, byte limit)``. A route listed here gets
+#: its own ceiling instead of the app-wide one; every other route is unchanged.
+RouteBodyLimit = tuple[str, "re.Pattern[str]", int]
+
 
 class RequestBodyLimitMiddleware:
-    def __init__(self, app, max_bytes: int = MAX_MUTATION_BODY) -> None:
+    def __init__(
+        self,
+        app,
+        max_bytes: int = MAX_MUTATION_BODY,
+        route_limits: Iterable[RouteBodyLimit] = (),
+    ) -> None:
         self.app = app
         self.max_bytes = max_bytes
+        self.route_limits = tuple(route_limits)
+
+    def _limit_for(self, method: str, path: str) -> int:
+        for route_method, pattern, limit in self.route_limits:
+            if method == route_method and pattern.fullmatch(path):
+                return limit
+        return self.max_bytes
 
     async def __call__(self, scope, receive, send) -> None:
-        if scope["type"] != "http" or scope.get("method") not in {
+        method = scope.get("method")
+        if scope["type"] != "http" or method not in {
             "POST",
             "PUT",
             "PATCH",
@@ -25,18 +44,19 @@ class RequestBodyLimitMiddleware:
         }:
             await self.app(scope, receive, send)
             return
+        limit = self._limit_for(str(method), str(scope.get("path", "")))
         headers = {key.lower(): value for key, value in scope.get("headers", [])}
         raw_length = headers.get(b"content-length")
         try:
             declared = int(raw_length) if raw_length is not None else None
         except ValueError:
-            await self._reject(scope, receive, send, code="invalid_content_length", status=400)
+            await self._reject(scope, receive, send, limit, code="invalid_content_length", status=400)
             return
         if declared is not None and declared < 0:
-            await self._reject(scope, receive, send, code="invalid_content_length", status=400)
+            await self._reject(scope, receive, send, limit, code="invalid_content_length", status=400)
             return
-        if declared is not None and declared > self.max_bytes:
-            await self._reject(scope, receive, send)
+        if declared is not None and declared > limit:
+            await self._reject(scope, receive, send, limit)
             return
 
         # Buffer mutation bodies before dispatch. Limiting only inside a wrapped
@@ -55,8 +75,8 @@ class RequestBodyLimitMiddleware:
                 continue
             body = message.get("body", b"")
             consumed += len(body)
-            if consumed > self.max_bytes:
-                await self._reject(scope, receive, send)
+            if consumed > limit:
+                await self._reject(scope, receive, send, limit)
                 return
             chunks.append(body)
             if not message.get("more_body", False):
@@ -79,6 +99,7 @@ class RequestBodyLimitMiddleware:
         scope,
         receive,
         send,
+        limit: int,
         *,
         code: str = "request_too_large",
         status: int = 413,
@@ -89,7 +110,7 @@ class RequestBodyLimitMiddleware:
                 "detail": {
                     "code": code,
                     "message": (
-                        f"Request body exceeds the {self.max_bytes}-byte limit."
+                        f"Request body exceeds the {limit}-byte limit."
                         if status == 413
                         else "Content-Length is invalid."
                     ),
@@ -117,4 +138,9 @@ async def safe_validation_error(
     )
 
 
-__all__ = ["MAX_MUTATION_BODY", "RequestBodyLimitMiddleware", "safe_validation_error"]
+__all__ = [
+    "MAX_MUTATION_BODY",
+    "RequestBodyLimitMiddleware",
+    "RouteBodyLimit",
+    "safe_validation_error",
+]
