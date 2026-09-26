@@ -823,13 +823,21 @@ def _explorer_target(root: Path, requested: str) -> Path:
     return target
 
 
+def _workspace_relative(root: Path, target: Path) -> str:
+    """``target`` as a POSIX path relative to the resolved workspace root."""
+
+    return target.relative_to(Path(os.path.realpath(root))).as_posix()
+
+
 @router.post("/workspaces/{workspace_id}/entry", status_code=201)
 async def create_workspace_entry(
     workspace_id: str, request: WorkspaceEntryCreate
 ) -> dict[str, Any]:
     """Create an empty file or a directory. Never overwrites an existing entry."""
     root = await asyncio.to_thread(_workspace_root, workspace_id)
-    target = _explorer_target(root, request.path)
+    # Resolution touches the disk (realpath, symlink checks), so it runs off
+    # the event loop like the operation itself.
+    target = await asyncio.to_thread(_explorer_target, root, request.path)
 
     def create() -> None:
         if target.exists():
@@ -856,7 +864,7 @@ async def create_workspace_entry(
             detail={"code": "entry_unavailable", "message": "The entry could not be created."},
         ) from exc
 
-    relative_path = target.relative_to(Path(os.path.realpath(root))).as_posix()
+    relative_path = await asyncio.to_thread(_workspace_relative, root, target)
     await _record_audit(
         "user_entry_create",
         None,
@@ -874,11 +882,11 @@ async def rename_workspace_entry(
 ) -> dict[str, Any]:
     """Move a file or directory within the workspace. Never overwrites."""
     root = await asyncio.to_thread(_workspace_root, workspace_id)
-    source = _explorer_target(root, request.path)
-    destination = _explorer_target(root, request.new_path)
+    source = await asyncio.to_thread(_explorer_target, root, request.path)
+    destination = await asyncio.to_thread(_explorer_target, root, request.new_path)
     if source == destination:
         return {
-            "path": source.relative_to(Path(os.path.realpath(root))).as_posix(),
+            "path": await asyncio.to_thread(_workspace_relative, root, source),
             "renamed": False,
         }
 
@@ -910,9 +918,8 @@ async def rename_workspace_entry(
             detail={"code": "entry_unavailable", "message": "The entry could not be moved."},
         ) from exc
 
-    real_root = Path(os.path.realpath(root))
-    from_path = source.relative_to(real_root).as_posix()
-    to_path = destination.relative_to(real_root).as_posix()
+    from_path = await asyncio.to_thread(_workspace_relative, root, source)
+    to_path = await asyncio.to_thread(_workspace_relative, root, destination)
     await _record_audit(
         "user_entry_rename",
         None,
@@ -935,7 +942,7 @@ async def delete_workspace_entry(
     and returned so the caller can report exactly what went.
     """
     root = await asyncio.to_thread(_workspace_root, workspace_id)
-    target = _explorer_target(root, path)
+    target = await asyncio.to_thread(_explorer_target, root, path)
 
     def remove() -> tuple[str, int]:
         if not target.exists():
@@ -957,7 +964,7 @@ async def delete_workspace_entry(
             detail={"code": "entry_unavailable", "message": "The entry could not be deleted."},
         ) from exc
 
-    relative_path = target.relative_to(Path(os.path.realpath(root))).as_posix()
+    relative_path = await asyncio.to_thread(_workspace_relative, root, target)
     await _record_audit(
         "user_entry_delete",
         None,

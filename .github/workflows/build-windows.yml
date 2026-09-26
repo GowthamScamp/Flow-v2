@@ -89,7 +89,7 @@ jobs:
 
       - name: Validate backend source and environment
         run: |
-          backend\.release-venv\Scripts\python.exe -m ruff check --select E9,F backend/app backend/tests backend/live_tests
+          backend\.release-venv\Scripts\python.exe -m ruff check --select E9,F,B,ASYNC,RUF006 backend/app backend/tests backend/live_tests
           backend\.release-venv\Scripts\python.exe -m compileall -q backend/app backend/scripts backend/tests backend/live_tests
           backend\.release-venv\Scripts\python.exe -m pip check
           backend\.release-venv\Scripts\python.exe backend/scripts/check-secrets.py

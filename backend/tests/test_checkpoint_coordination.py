@@ -132,7 +132,7 @@ async def test_shutdown_reaps_all_registered_runs():
     register_session_run("shutdown-session", task)
     await started.wait()
 
-    await shutdown_session_runs(timeout=0.1)
+    await shutdown_session_runs(grace_seconds=0.1)
 
     assert task.done()
     assert not session_run_active("shutdown-session")

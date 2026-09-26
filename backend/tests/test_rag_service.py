@@ -11,6 +11,7 @@ import pytest
 
 from app.memory.db import SessionStore
 from app.memory.vector import Recollection, VectorStoreUnavailable
+from app.rag.ingest import IngestError
 from app.rag.service import LibraryService
 
 
@@ -79,7 +80,7 @@ async def test_adding_a_document_indexes_its_chunks(service):
 async def test_a_document_that_cannot_be_read_is_recorded_as_failed(service):
     library, store, _vectors = service
 
-    with pytest.raises(Exception):
+    with pytest.raises(IngestError):
         await library.add(b"   ", filename="empty.txt")
 
     # And nothing half-created is left behind claiming to be ready.

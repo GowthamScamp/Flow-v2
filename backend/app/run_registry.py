@@ -137,8 +137,12 @@ def resolve_session_approval(
     return True
 
 
-async def shutdown_session_runs(timeout: float = 15.0) -> None:
-    """Cooperatively stop and then reap every active agent task."""
+async def shutdown_session_runs(grace_seconds: float = 15.0) -> None:
+    """Cooperatively stop and then reap every active agent task.
+
+    Runs get ``grace_seconds`` to finish on their own after being asked to
+    stop; whatever is still running after that is cancelled outright.
+    """
 
     entries = [entry for entry in _SESSION_RUNS.values() if not entry.task.done()]
     for entry in entries:
@@ -148,7 +152,7 @@ async def shutdown_session_runs(timeout: float = 15.0) -> None:
             entry.task.cancel()
     tasks = [entry.task for entry in entries]
     if tasks:
-        _done, pending = await asyncio.wait(tasks, timeout=max(0.1, timeout))
+        _done, pending = await asyncio.wait(tasks, timeout=max(0.1, grace_seconds))
         for task in pending:
             task.cancel()
         if pending:

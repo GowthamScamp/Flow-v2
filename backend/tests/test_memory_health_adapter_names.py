@@ -34,17 +34,15 @@ def test_the_disabled_store_reports_disabled():
     assert _health(DisabledVectorStore())["adapter"] == "disabled"
 
 
-def test_an_unavailable_store_names_itself_degraded_but_does_not_say_so_in_health():
-    # A known inconsistency, pinned rather than papered over: every other store
-    # reports `self.name` in `health()`, but this one hardcodes "qdrant" while
-    # its `name` says "qdrant-degraded". Nothing reads it -- the UI branches on
-    # `healthy` and shows `error` -- so this is left as-is rather than changed
-    # under the cover of unrelated work. `test_qdrant_vector.py` pins the same
-    # payload; both would have to move together.
+def test_an_unavailable_store_reports_the_same_name_in_health():
+    # This store used to hardcode "qdrant" in `health()` while its `name` said
+    # "qdrant-degraded" -- the one store whose two answers disagreed. It was
+    # pinned as a known inconsistency and corrected in 2.1.3. The UI branches
+    # on `healthy` and shows `error`, so no reader depended on the old value.
     store = UnavailableQdrantVectorStore("Qdrant is unreachable")
 
     assert store.name == "qdrant-degraded"
-    assert _health(store)["adapter"] == "qdrant"
+    assert _health(store)["adapter"] == store.name
     assert _health(store)["healthy"] is False
 
 

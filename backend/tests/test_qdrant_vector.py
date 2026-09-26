@@ -99,7 +99,7 @@ async def test_unavailable_qdrant_is_explicitly_degraded():
     health = await store.health()
     assert health == {
         "enabled": True,
-        "adapter": "qdrant",
+        "adapter": "qdrant-degraded",
         "healthy": False,
         "error": "endpoint offline",
     }

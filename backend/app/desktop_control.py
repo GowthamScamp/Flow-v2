@@ -29,14 +29,14 @@ _SERVER_STATE_ATTRIBUTE = "_open_friday_uvicorn_server"
 def attach_runtime_server(application: object, server: GracefulServer) -> None:
     """Attach the process-owning server without importing Uvicorn here."""
 
-    state = getattr(application, "state")
+    state = application.state
     setattr(state, _SERVER_STATE_ATTRIBUTE, server)
 
 
 def detach_runtime_server(application: object, server: GracefulServer) -> None:
     """Remove only the server instance installed by ``attach_runtime_server``."""
 
-    state = getattr(application, "state")
+    state = application.state
     if getattr(state, _SERVER_STATE_ATTRIBUTE, None) is server:
         delattr(state, _SERVER_STATE_ATTRIBUTE)
 

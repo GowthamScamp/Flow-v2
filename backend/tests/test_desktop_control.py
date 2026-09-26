@@ -115,4 +115,4 @@ def test_detach_does_not_remove_a_replacement_server():
 
     detach_runtime_server(application, first)
 
-    assert getattr(application.state, "_open_friday_uvicorn_server") is replacement
+    assert application.state._open_friday_uvicorn_server is replacement

@@ -377,9 +377,9 @@ class VllmRuntimeSupervisor:
                     max_bytes=_READY_RESPONSE_LIMIT_BYTES,
                     too_large_message="vLLM /models response exceeded the 1 MB limit",
                 )
-        except (httpx.TimeoutException,):
+        except httpx.TimeoutException:
             return False, "the readiness probe timed out"
-        except (httpx.TransportError,) as exc:
+        except httpx.TransportError as exc:
             return False, f"the port did not accept a connection ({type(exc).__name__})"
         except (ValueError, ProviderProtocolError) as exc:
             return False, f"the response was rejected ({exc})"

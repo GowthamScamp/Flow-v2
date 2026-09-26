@@ -56,14 +56,20 @@ class SearchCodeTool(Tool):
         if glob is not None and len(str(glob)) > 500:
             return ToolResult.failure("search glob exceeds 500 characters")
 
+        def locate() -> tuple[Path, Path | None]:
+            # Jail resolution and the existence check both touch the disk, so
+            # they run off the event loop with the search itself.
+            found = resolve_in_jail(ctx.workspace_dir or ".", root_rel)
+            if not found.exists():
+                return found, None
+            return found, Path(ctx.workspace_dir or ".").resolve()
+
         try:
-            root = resolve_in_jail(ctx.workspace_dir or ".", root_rel)
+            root, workspace = await asyncio.to_thread(locate)
         except JailError as exc:
             return ToolResult.failure(str(exc))
-        if not root.exists():
+        if workspace is None:
             return ToolResult.failure(f"path not found: {root_rel}")
-
-        workspace = Path(ctx.workspace_dir or ".").resolve()
 
         if shutil.which("rg"):
             out = await asyncio.to_thread(_ripgrep, pattern, root, glob)

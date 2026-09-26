@@ -41,10 +41,12 @@ socket. Everything is wrapped so a disconnect mid-turn tears down cleanly.
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import re
 import time
 import uuid
+from collections.abc import Coroutine
 from datetime import datetime, timezone
 from typing import Any
 
@@ -132,6 +134,33 @@ _RELAY_HANDOFF_TIMEOUT_S = 10.0
 # The events that constitute the accountable record. Everything else (state,
 # usage, plan, text) is conversation noise the audit log deliberately omits.
 _AUDITED_EVENTS = frozenset({"tool_call", "tool_result", "retry", "error", "turn_end"})
+
+_log = logging.getLogger("open_friday.ws")
+
+# Work a session starts and does not wait for. The event loop keeps only a weak
+# reference to a task, so one nobody holds can be collected mid-run; holding it
+# here until it finishes is what keeps it alive.
+_BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
+
+
+def _finish_background(task: asyncio.Task[Any]) -> None:
+    _BACKGROUND_TASKS.discard(task)
+    if task.cancelled():
+        return
+    error = task.exception()
+    if error is not None:
+        # Retrieving the exception is also what stops asyncio reporting it as
+        # "never retrieved" at shutdown, far from where it happened.
+        _log.warning("%s failed: %s", task.get_name(), error, exc_info=error)
+
+
+def _spawn_background(coroutine: Coroutine[Any, Any, Any], *, label: str) -> asyncio.Task[Any]:
+    """Start work without waiting for it, keeping it referenced and reported."""
+
+    task = asyncio.create_task(coroutine, name=label)
+    _BACKGROUND_TASKS.add(task)
+    task.add_done_callback(_finish_background)
+    return task
 
 def _selected_search_runtime(
     settings_service: SettingsService,
@@ -1888,8 +1917,9 @@ async def chat_socket(ws: WebSocket) -> None:
                         workspace_profile_id = (
                             getattr(session_row, "workspace_profile_id", None) or "adhoc"
                         )
-                        asyncio.create_task(
-                            graph_runtime.ensure_built(workspace_profile_id, workspace)
+                        _spawn_background(
+                            graph_runtime.ensure_built(workspace_profile_id, workspace),
+                            label="code graph build",
                         )
                         graph_available = True  # tool registered; queries fail soft until built
                         code_graph_state = "building"

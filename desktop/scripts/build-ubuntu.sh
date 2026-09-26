@@ -45,7 +45,7 @@ RELEASE_PYTHON="${BACKEND_DIR}/.release-venv/bin/python"
 echo "[ubuntu-build] running release verification gates"
 (
   cd "${BACKEND_DIR}"
-  "${RELEASE_PYTHON}" -m ruff check --select E9,F app tests live_tests
+  "${RELEASE_PYTHON}" -m ruff check --select E9,F,B,ASYNC,RUF006 app tests live_tests
   "${RELEASE_PYTHON}" -m compileall -q app scripts tests live_tests
   "${RELEASE_PYTHON}" -m pip check
   "${RELEASE_PYTHON}" -m pytest -q

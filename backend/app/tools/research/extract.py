@@ -110,7 +110,9 @@ async def validate_public_destination(url: str) -> str:
             raise UrlError(f"could not resolve URL host '{parsed.hostname}': {exc}") from exc
         addresses = sorted({str(info[4][0]) for info in infos})
         if not addresses:
-            raise UrlError(f"URL host '{parsed.hostname}' resolved to no addresses.")
+            # `from None`: the ValueError above only meant "not an IP literal",
+            # and chaining it would suggest it caused this failure.
+            raise UrlError(f"URL host '{parsed.hostname}' resolved to no addresses.") from None
     for address in addresses:
         _assert_public_ip(address)
     return _ValidatedPublicURL(normalized, addresses)

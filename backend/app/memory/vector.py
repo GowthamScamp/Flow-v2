@@ -138,7 +138,7 @@ class UnavailableQdrantVectorStore:
     async def health(self) -> dict[str, Any]:
         return {
             "enabled": True,
-            "adapter": "qdrant",
+            "adapter": self.name,
             "healthy": False,
             "error": self.error,
         }

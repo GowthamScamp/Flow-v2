@@ -90,6 +90,12 @@ def _graph_json(workspace_dir: str | Path) -> Path:
     return Path(workspace_dir) / "graphify-out" / "graph.json"
 
 
+def _resolved_directory(path: Path) -> str | None:
+    """The resolved path of ``path`` if it is a directory, else None."""
+
+    return str(path.resolve()) if path.is_dir() else None
+
+
 def _read_confined(root: Path, relative: str) -> str | None:
     """Read one bounded text file, refusing anything that escapes ``root``.
 
@@ -319,16 +325,19 @@ class GraphifyRuntime:
         if not config.enabled:
             return None
         binary = self.resolve_binary()
-        workspace = Path(workspace_dir)
-        if binary is None or not workspace.is_dir():
+        if binary is None:
             return None
-        key = str(workspace.resolve())
+        # Resolving the workspace touches the disk; keep it off the event loop.
+        key = await asyncio.to_thread(_resolved_directory, Path(workspace_dir))
+        if key is None:
+            return None
+        workspace = Path(workspace_dir)
         lock = self._locks.setdefault(key, asyncio.Lock())
         async with lock:
             active = self._building.get(key)
             if active is not None:
                 return active
-            if _graph_json(workspace).is_file() and not force:
+            if not force and await asyncio.to_thread(_graph_json(workspace).is_file):
                 return None
             operation = self._settings.store.save_operation(
                 OperationRecord(
