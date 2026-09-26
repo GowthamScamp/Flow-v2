@@ -83,11 +83,13 @@ export function LibraryPanel() {
         await backend.addDocument({ filename: file.name, content_base64, ...media });
         setStatus(`${file.name} is indexed and searchable.`);
       }
-      await refresh();
     } catch (cause) {
       setStatus(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setBusy(false);
+      // Refresh on failure too: a document whose indexing failed is kept, with
+      // its reason and a retry button, and that row is what the user acts on.
+      await refresh();
     }
   }
 

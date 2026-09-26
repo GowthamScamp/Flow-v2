@@ -69,8 +69,26 @@ describe("CheckpointWorkspace", () => {
       checkpoint("c", "three.ts", "run-2", 3),
     ]);
 
-    expect(screen.getByText(/Turn 2 · 2 files/)).toBeInTheDocument();
-    expect(screen.getByText(/Turn 1 · 1 file$/)).toBeInTheDocument();
+    // Numbered by when each turn happened, whatever order the rows arrive in:
+    // run-1 came first, so it is Turn 1.
+    expect(screen.getByText(/Turn 1 · 2 files/)).toBeInTheDocument();
+    expect(screen.getByText(/Turn 2 · 1 file$/)).toBeInTheDocument();
+  });
+
+  it("keeps a turn together after a revert moves one of its files to the top", () => {
+    // The backend lists artifacts by last update, and a revert re-saves its
+    // checkpoint -- so after a reload a reverted file comes first, ahead of
+    // newer turns. Grouping consecutive rows then split its turn in two, and
+    // both halves carried the same React key.
+    show([
+      { ...checkpoint("a", "one.ts", "run-1", 1, true), updated_at: 9 },
+      checkpoint("c", "three.ts", "run-2", 3),
+      checkpoint("b", "two.ts", "run-1", 2),
+    ]);
+
+    expect(screen.getByText(/Turn 2 · 1 file$/)).toBeInTheDocument();
+    expect(screen.getByText(/Turn 1 · 2 files/)).toBeInTheDocument();
+    expect(screen.queryByText(/Turn 3/)).not.toBeInTheDocument();
   });
 
   it("offers a turn revert only where there is more than one file left to undo", () => {

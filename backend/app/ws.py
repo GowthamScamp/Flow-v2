@@ -1896,7 +1896,7 @@ async def chat_socket(ws: WebSocket) -> None:
         chat_library = None
         if mode == "chat" and store is not None:
             try:
-                chat_library = get_library_service(store)
+                chat_library = await asyncio.to_thread(get_library_service, store)
             except Exception:
                 # Retrieval is an enhancement; a session must still start
                 # without it, answering from the model's own knowledge.
@@ -1907,7 +1907,9 @@ async def chat_socket(ws: WebSocket) -> None:
         if mode == "coding" and workspace and not demo:
             try:
                 graph_runtime = get_graphify_runtime()
-                graph_status = graph_runtime.status(workspace)
+                # status() parses graph.json (up to 50 MB) to count it; on the
+                # event loop that froze every other session while it ran.
+                graph_status = await asyncio.to_thread(graph_runtime.status, workspace)
                 if graph_status.enabled and graph_status.available:
                     if graph_status.built:
                         graph_available = True

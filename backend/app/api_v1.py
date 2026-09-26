@@ -1364,8 +1364,10 @@ def _document_payload(document: Any) -> dict[str, Any]:
     }
 
 
-def _require_library(store: SessionStore):
-    library = get_library_service(store)
+async def _require_library(store: SessionStore):
+    # Opening the store reads embedded Qdrant's collection from disk; keep it
+    # off the event loop, as every other vector-store construction already is.
+    library = await asyncio.to_thread(get_library_service, store)
     if library is None:
         raise HTTPException(
             status_code=409,
@@ -1406,7 +1408,7 @@ def _document_bytes(content_base64: str) -> bytes:
 async def add_document(request: DocumentCreate) -> dict[str, Any]:
     """Read, chunk and index an uploaded file."""
 
-    library = _require_library(_store())
+    library = await _require_library(_store())
     data = _document_bytes(request.content_base64)
     filename = request.filename
     try:
@@ -1438,7 +1440,7 @@ async def reindex_document(document_id: str, request: DocumentReindex) -> dict[s
     changed on disk without losing its place in the library.
     """
 
-    library = _require_library(_store())
+    library = await _require_library(_store())
     data = _document_bytes(request.content_base64)
     try:
         document = await library.reindex(document_id, data)
@@ -1481,7 +1483,7 @@ async def document_chunks(
 async def delete_document(
     document_id: str,
 ) -> Response:
-    library = _require_library(_store())
+    library = await _require_library(_store())
     if not await library.delete(document_id):
         raise HTTPException(status_code=404, detail={"code": "document_not_found"})
     return Response(status_code=204)

@@ -49,6 +49,23 @@ class FallbackSearchProvider:
     def name(self) -> str:
         return f"auto:{self._active}"
 
+    @property
+    def sources(self) -> list[str] | None:
+        """The corpora the user enabled, taken from the first provider that has any.
+
+        `web_search` reads this to decide whether a per-question narrowing is
+        allowed. Without it the chain -- which wraps the selected profile by
+        default -- looked like a provider with no corpus concept, so a model's
+        narrowing was silently dropped and a request for a corpus the user
+        never enabled was not refused.
+        """
+
+        for provider in self._providers:
+            configured = getattr(provider, "sources", None)
+            if configured is not None:
+                return list(configured)
+        return None
+
     def consume_switch(self) -> tuple[str, str] | None:
         """One-shot (from, to) of the most recent provider switch, then cleared."""
 
@@ -78,12 +95,19 @@ class FallbackSearchProvider:
         return response.results
 
     async def search_with_answer(
-        self, query: str, *, max_results: int = 5
+        self, query: str, *, max_results: int = 5, sources: list[str] | None = None
     ) -> SearchResponse:
-        return await self._run(query, max_results=max_results, want_answer=True)
+        return await self._run(
+            query, max_results=max_results, want_answer=True, sources=sources
+        )
 
     async def _run(
-        self, query: str, *, max_results: int, want_answer: bool
+        self,
+        query: str,
+        *,
+        max_results: int,
+        want_answer: bool,
+        sources: list[str] | None = None,
     ) -> SearchResponse:
         now = time.monotonic()
         errors: list[str] = []
@@ -98,8 +122,15 @@ class FallbackSearchProvider:
         for provider in candidates + skipped:
             try:
                 if want_answer and isinstance(provider, AnswerSearchProvider):
+                    # Only a provider with corpora is handed the narrowing; the
+                    # DuckDuckGo fallback has none and answers the question as is.
+                    scoped = (
+                        {"sources": sources}
+                        if sources is not None and getattr(provider, "sources", None) is not None
+                        else {}
+                    )
                     response = await provider.search_with_answer(
-                        query, max_results=max_results
+                        query, max_results=max_results, **scoped
                     )
                 else:
                     results = await provider.search(query, max_results=max_results)

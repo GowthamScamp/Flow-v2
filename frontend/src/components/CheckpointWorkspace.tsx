@@ -25,7 +25,11 @@ interface Turn {
 
 function groupByTurn(checkpoints: ArtifactRecord[]): Turn[] {
   const turns: Turn[] = [];
-  for (const item of checkpoints) {
+  // Creation order, newest first. The list arrives ordered by last *update*,
+  // and a revert re-saves its checkpoint, so after a reload a reverted file
+  // would sit above newer turns and split its own turn in two.
+  const ordered = [...checkpoints].sort((a, b) => b.created_at - a.created_at);
+  for (const item of ordered) {
     const last = turns[turns.length - 1];
     // Checkpoints arrive in order, so a run change starts a new group. Grouping
     // into a map keyed by run id would instead merge two separate visits to the
@@ -44,8 +48,9 @@ export function CheckpointWorkspace({ sessionId }: { sessionId: string | null })
   const [status, setStatus] = useState("");
   const [reverting, setReverting] = useState(false);
   const confirm = useConfirm();
-  const current = checkpoints.find((item) => item.id === selected) ?? checkpoints[0] ?? null;
   const turns = useMemo(() => groupByTurn(checkpoints), [checkpoints]);
+  const current =
+    checkpoints.find((item) => item.id === selected) ?? turns[0]?.items[0] ?? null;
 
   /** Apply one revert and fold the result back into the session's artifacts. */
   async function revertOne(checkpoint: ArtifactRecord) {
@@ -148,7 +153,9 @@ export function CheckpointWorkspace({ sessionId }: { sessionId: string | null })
         {turns.map((turn, index) => {
           const pending = turn.items.filter((item) => item.metadata.reverted !== true);
           return (
-            <div key={turn.runId ?? `unattributed-${index}`} className="checkpoint-turn">
+            // Two visits to one run are separate groups, so the run id alone
+            // is not unique; the group's newest checkpoint is.
+            <div key={`${turn.runId ?? "unattributed"}:${turn.items[0].id}`} className="checkpoint-turn">
               <div className="checkpoint-turn-header">
                 <span>
                   Turn {turns.length - index} · {turn.items.length} file

@@ -202,3 +202,61 @@ def test_scoping_is_ignored_by_a_provider_that_cannot_do_it():
     )
 
     assert result.ok
+
+
+# -- scoping through the default fallback chain --------------------------------
+#
+# Research wraps the selected profile in a DuckDuckGo fallback by default. The
+# wrapper exposed no `sources`, so the tool concluded the provider had no corpus
+# concept: a narrowing was silently dropped, and a request for a corpus the
+# user never enabled was not refused either. Scoping only worked with the
+# fallback switched off.
+
+
+def _chain(primary):
+    from app.search.fallback import FallbackSearchProvider
+
+    return FallbackSearchProvider([primary, _PlainProvider()], cooldown_seconds=60)
+
+
+def test_narrowing_reaches_perplexica_through_the_fallback_chain():
+    provider = _ScopedProvider()
+    ctx = ToolContext(search_provider=_chain(provider), notes=NotesStore())
+
+    result = asyncio.run(
+        WebSearchTool().execute({"query": "q", "sources": ["academic"]}, ctx)
+    )
+
+    assert result.ok, result.error
+    assert provider.asked == [["academic"]]
+
+
+def test_the_fallback_chain_still_refuses_an_unconfigured_corpus():
+    provider = _ScopedProvider(configured=("web",))
+    ctx = ToolContext(search_provider=_chain(provider), notes=NotesStore())
+
+    result = asyncio.run(
+        WebSearchTool().execute({"query": "q", "sources": ["academic"]}, ctx)
+    )
+
+    assert not result.ok
+    assert "academic" in result.error
+    assert provider.asked == []
+
+
+def test_a_fallback_without_corpora_still_answers_a_scoped_question():
+    class _Failing(_ScopedProvider):
+        async def search_with_answer(self, query, *, max_results=5, sources=None):
+            self.asked.append(list(sources) if sources is not None else None)
+            raise RuntimeError("perplexica is down")
+
+    provider = _Failing()
+    ctx = ToolContext(search_provider=_chain(provider), notes=NotesStore())
+
+    result = asyncio.run(
+        WebSearchTool().execute({"query": "q", "sources": ["academic"]}, ctx)
+    )
+
+    # DuckDuckGo has no corpus concept; it answers without being handed one.
+    assert result.ok, result.error
+    assert provider.asked == [["academic"]]

@@ -279,6 +279,28 @@ describe("LibraryPanel reindexing", () => {
     expect(await screen.findByRole("status")).toHaveTextContent(/model download failed/);
   });
 
+  it("shows the failed row an unsuccessful upload leaves behind", async () => {
+    // The backend keeps a document whose indexing failed, with the reason, so
+    // it can be retried. The panel only refreshed on success, so that row --
+    // the one thing the user could act on -- stayed hidden until they found
+    // the refresh button.
+    vi.mocked(backend.documents)
+      .mockResolvedValueOnce([])
+      .mockResolvedValue([
+        document({ id: "d9", title: "Paper.pdf", status: "failed", error: "Qdrant is not running" }),
+      ]);
+    vi.mocked(backend.addDocument).mockRejectedValue(new Error("Qdrant is not running"));
+    const { container } = show();
+    await screen.findByText(/Nothing here yet/);
+
+    fireEvent.change(container.querySelector('input[type="file"]')!, {
+      target: { files: [file("Paper.pdf", [104, 105])] },
+    });
+
+    expect(await screen.findByText("Paper.pdf")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Reindex Paper.pdf/ })).toBeInTheDocument();
+  });
+
   it("can be cancelled without touching the document", async () => {
     vi.mocked(backend.documents).mockResolvedValue([document({ id: "d7" })]);
     show();

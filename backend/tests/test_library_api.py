@@ -327,3 +327,34 @@ def test_a_document_past_the_library_limit_is_refused_before_it_is_read(api_clie
     )
 
     assert response.status_code == 413
+
+
+def test_document_routes_open_the_library_off_the_event_loop(api_client, monkeypatch):
+    # Building the library opens the vector store, and embedded Qdrant reads
+    # its whole collection from disk when it opens. The first upload after a
+    # launch did that on the event loop, stalling every live session with it.
+    import asyncio
+
+    import app.api_v1 as api_module
+
+    on_loop: list[bool] = []
+
+    def recording_library(store):
+        try:
+            asyncio.get_running_loop()
+            on_loop.append(True)
+        except RuntimeError:
+            on_loop.append(False)
+        return None
+
+    monkeypatch.setattr(api_module, "get_library_service", recording_library)
+
+    _upload(api_client)
+    api_client.post(
+        "/api/v1/documents/whatever/reindex",
+        headers=_headers(),
+        json={"content_base64": "aGk="},
+    )
+    api_client.delete("/api/v1/documents/whatever", headers=_headers())
+
+    assert on_loop == [False, False, False]
