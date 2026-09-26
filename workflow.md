@@ -9,7 +9,7 @@ FastAPI, React, Electron, SQLite, Qdrant, OpenRouter, Ollama, and vLLM code.
 
 open Friday has three product layers:
 
-1. Choose Coding or Research.
+1. Choose Chat, Coding, or Research.
 2. Open that mode's home and choose a new or existing task.
 3. Work in a focused agent workbench while open Friday persists and supervises the
    run.
@@ -112,7 +112,7 @@ home, not an empty persisted conversation. Browser/Electron Back and Forward
 use normal route history. Returning to the chooser does not cancel backend-owned
 runs.
 
-Coding and Research modes are immutable for a persisted session. Starting the
+Chat, Coding, and Research modes are immutable for a persisted session. Starting the
 other mode creates a new draft. Recent lists are filtered by mode and may show
 active-run indicators.
 
@@ -169,6 +169,11 @@ reports, source collections, and the current verification capability:
 - Web verification available;
 - Model knowledge only;
 - Search service degraded.
+
+The Chat home provides New chat task, recent chat sessions, and suggestions. A
+chat has no workspace. With semantic memory on, its runs get the read-only
+`search_documents` and `recall_memory` tools, and its artifact panel gets the
+Library tab (section 13.1).
 
 Every list that shows a conversation — the mode homes, the launch screen's
 recent work, and the workbench sidebar — can open, rename, and delete it, using
@@ -362,7 +367,18 @@ With a workspace:
 11. stream stdout/stderr into the runtime panel;
 12. run tests/diagnostics through the same execution policy;
 13. verify the result and summarize changes;
-14. allow per-file/checkpoint revert.
+14. allow per-file/checkpoint revert, or revert a whole turn newest-first,
+    stopping at the first file that changed since.
+
+When graphify is available, a workspace's code graph is built in the background
+on session start, and the parse runs off the event loop. The agent answers
+structural questions from `code_graph` before text search. The user can browse
+the same graph in the Graph panel's Map, Overview, and Query tabs, and can `@`
+mention files or graph symbols in the composer.
+
+During a turn, the review dialog can approve that turn's remaining file writes.
+The grant covers writes only, never commands, and ends with the turn, on replay
+of its end, or when the conversation changes.
 
 Git read, Git write, and Git remote operations are separate capabilities.
 open Friday never commits or pushes automatically. Only read-only independent tools
@@ -386,7 +402,8 @@ When no Tavily/SearXNG profile is selected:
 With a healthy search profile:
 
 1. decompose the research question;
-2. search for candidate URLs;
+2. search for candidate URLs, optionally narrowed to some of the Perplexica
+   profile's enabled corpora (a corpus it does not enable is refused);
 3. validate URL, DNS, port, and every redirect;
 4. reject loopback/private/link-local/metadata/credential-bearing targets
    except the explicitly configured local SearXNG service;
@@ -395,7 +412,8 @@ With a healthy search profile:
 7. persist Source and Document records;
 8. create Notes that reference a fetched source and excerpt;
 9. identify conflicts or insufficient evidence;
-10. synthesize a Markdown report;
+10. synthesize a Markdown report in the analyst outline (Question, Key
+    findings, Evidence, Confidence, Gaps and next steps);
 11. validate every citation against fetched run sources;
 12. export Markdown, HTML, or PDF.
 
@@ -504,23 +522,43 @@ Three properties of the supervisor are load-bearing rather than incidental:
 
 ## 13. Qdrant vector memory
 
-Qdrant is opt-in and disabled by default. Configuration includes endpoint,
-optional credential-store key, collection prefix, timeout, and local FastEmbed
-model.
+Qdrant is opt-in and disabled by default. The default backend is embedded
+(`local`, under `DATA_DIR/vectors`, no server). A user-run server (`server`)
+is configured with endpoint, optional credential-store key, collection prefix,
+and timeout. Both use a local FastEmbed model cached under
+`DATA_DIR/models/fastembed`.
 
 When enabled:
 
 1. test endpoint and embedding readiness;
 2. namespace the collection by embedding-model identity;
-3. embed text locally;
-4. use deterministic point IDs;
-5. store session/run/time/source/hash/text metadata;
+3. embed text locally, in batches when indexing a document;
+4. use deterministic point IDs (session and text for a turn, document and
+   position for a library passage);
+5. store session/run/time/source/hash/text metadata, tagged by `source_type`;
 6. apply session filters to recall;
 7. delete matching points when a session expires or is deleted.
 
 If Qdrant is unavailable, the primary answer continues. Recall/write is skipped,
 a visible degraded warning and audit record are produced, and no other vector
 database is used.
+
+### 13.1 Document library
+
+1. The user adds a text, Markdown, code, or PDF file of up to 20 MB from the
+   Library tab. The request body limit for this route is derived from that cap.
+2. The backend extracts the text; an unreadable file is refused and leaves no
+   row behind.
+3. The document row is created, the passages are stored in SQLite, and the
+   vectors are written in batches of 64.
+4. On success the document is `ready`. On failure it is `failed`, with the
+   reason, and any vectors already written are removed.
+5. At startup, a document still `pending` or `indexing` is marked failed with a
+   Reindex instruction, because no process remains to finish it.
+6. Search returns passages only from `ready` documents. In chat,
+   `search_documents` announces each cited document once as a citation chip.
+7. Reindex replaces a document's passages and vectors in place, and delete
+   removes both. Changes to one document are serialized.
 
 ## 14. Persistence and migration
 
@@ -655,6 +693,12 @@ Qdrant, GPU drivers, and models are detected but never installed automatically.
 - OpenRouter, Ollama, and eligible vLLM complete streaming/tool rounds when
   their external prerequisites exist.
 - Qdrant recall/write/delete works when enabled and degrades safely when down.
+- A library document up to 20 MB can be added, searched, cited, reindexed, and
+  deleted. The same file added twice stays two independent documents, and a
+  failed or interrupted index never answers a search.
+- Perplexica source scoping narrows within the enabled corpora, and still does
+  so through the DuckDuckGo fallback chain.
+- Opening a coding or chat session never blocks other sessions on disk work.
 - Backend, frontend, generated-contract, security, and packaging checks pass.
 - Windows installer/portable artifacts pass Windows smoke tests.
 - AppImage and `.deb` are produced and tested natively on Ubuntu/Linux CI.

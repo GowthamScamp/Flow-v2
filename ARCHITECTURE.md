@@ -14,7 +14,8 @@ Electron shell
                  ├─ OpenRouter / Ollama / vLLM adapters
                  ├─ managed vLLM supervisor
                  ├─ SQLite persistence
-                 ├─ Qdrant + FastEmbed memory
+                 ├─ Qdrant + FastEmbed memory and document library
+                 ├─ graphify code graph
                  └─ research fetch/search/export
 ```
 
@@ -90,30 +91,76 @@ SQLite stores:
 - plans and approvals;
 - artifacts and checkpoints;
 - research sources/documents/notes/citations/reports;
+- library documents and their extracted passages (`documents`,
+  `document_chunks`);
 - background operation state.
 
 SQLite uses WAL, busy timeout, transactions, constraints, and session-level
-coordination.
+coordination. At startup, runs and library documents left mid-flight by a
+previous process are marked failed with a reason, so nothing reports progress
+that no process owns.
 
 ### Vector memory
 
 `backend/app/memory/vector.py`
 
 - explicit disabled state;
-- Qdrant-only enabled state;
+- Qdrant-only enabled state, embedded (`local`, the default, under
+  `DATA_DIR/vectors`) or a user-run server (`server`);
 - explicit degraded Qdrant state;
-- local FastEmbed inference;
+- local FastEmbed inference, with the model cached under
+  `DATA_DIR/models/fastembed` and constructed once behind a lock;
+- batched embedding and upsert (64 texts per round trip);
 - embedding-model-namespaced collections;
-- deterministic point IDs;
-- session-filtered recall and deletion.
+- deterministic point IDs: a conversation turn by session and text, a library
+  passage by document and position;
+- `source_type` separates conversation turns from library passages, and
+  conversation recall excludes documents rather than requiring a tag that
+  pre-2.1.2 turns lack;
+- session-filtered recall and deletion, and per-document deletion.
 
 No relational data is moved to Qdrant, and no alternate vector database exists.
 
+### Document library
+
+`backend/app/rag/`, `backend/app/tools/chat/`
+
+- `ingest.py` reads text, Markdown, source code, and PDF, refusing anything
+  else. PDFs use the isolated research extractor with the library's own limits:
+  20 MB, 2,000 pages, 5 million characters, refused rather than truncated.
+- `chunker.py` splits at headings, then paragraphs, then sentences, with
+  overlap.
+- `service.py` (`LibraryService`) persists passages, embeds them, and marks the
+  document ready or failed with a reason. A failure removes any vectors already
+  written, and search answers only from documents that are ready. Changes to
+  one document are serialized, so concurrent reindexes cannot mix versions.
+- `limits.py` holds the size limit once. The request schema and the HTTP body
+  limit derive from it, and a contract test ties it to the renderer's copy.
+- `search_documents` and `recall_memory` are registered for chat runs only when
+  a vector store exists, and both are read-only.
+
+### Code graph
+
+`backend/app/graph/`
+
+- `runtime.py` drives the external graphify CLI for build, update, and query,
+  with credentials scrubbed from the environment so indexing stays AST-only. It
+  caches one parsed graph at a time, and parsing always runs off the event loop.
+- `view.py` projects the graph into bounded drawable views (overview, group,
+  focus), capped at 1,500 nodes and 4,000 edges. Nodes are addressed by id,
+  because real labels collide constantly.
+
 ### Research
 
-`backend/app/search/`, `backend/app/research/`
+`backend/app/search/`, `backend/app/tools/research/`
 
-- Tavily and SearXNG search profiles;
+- Tavily, SearXNG, and Perplexica search profiles, chained in front of the
+  built-in no-key DuckDuckGo fallback unless that is switched off;
+- Perplexica source scoping (web, academic, discussions): the model may narrow
+  a search, but never beyond what the profile enables, including through the
+  fallback chain;
+- a five-part analyst report outline shared by the prompt and the report
+  editor;
 - SSRF-safe fetching;
 - redirect/DNS/port/byte/time validation;
 - content extraction and hashes;
@@ -125,7 +172,8 @@ No relational data is moved to Qdrant, and no alternate vector database exists.
 `backend/app/api_v1.py`, `backend/app/ws.py`, `backend/app/protocol.py`
 
 - authenticated REST under `/api/v1`;
-- strict body limits and redacted validation errors;
+- strict body limits and redacted validation errors (8 MiB per mutation, with
+  a per-route override only for the two library upload routes);
 - user-initiated workspace entry create/rename/delete, jailed to the workspace
   root, refusing the root itself and any symlink, never overwriting an existing
   path, and audited per change;
@@ -163,7 +211,8 @@ No relational data is moved to Qdrant, and no alternate vector database exists.
   empty-state suggestions;
 - `store/theme.ts`: theme selection;
 - `components/Onboarding.tsx`: skippable three-provider setup;
-- `components/WorkflowLanding.tsx`: the launch-time Coding/Research chooser;
+- `components/WorkflowLanding.tsx`: the launch-time Chat/Coding/Research
+  chooser;
 - `components/ModeHome.tsx`: new tasks, recents, suggestions, and capability
   status for one immutable mode;
 - `components/ProviderSettings.tsx`: provider configuration/runtime controls;
@@ -175,15 +224,25 @@ No relational data is moved to Qdrant, and no alternate vector database exists.
 - `components/tabKeyboard.ts`: shared roving-tab-stop, arrow, Home, and End
   keyboard behavior for artifact, workspace, and runtime tabs;
 - `components/Conversation.tsx`: transcript and reconnect states;
-- `components/Composer.tsx`: persistent draft, attachments, slash commands;
+- `components/Composer.tsx`: persistent draft, attachments, slash commands,
+  `@` mentions, and the offer to add an oversized file to the library;
+- `components/mentions.ts`: mention parsing, replacement, and path ranking;
+- `components/LibraryPanel.tsx`: the chat document library;
+- `components/GraphPanel.tsx` + `components/graph/`: the code graph's Map
+  (canvas renderer with a Web Worker layout, its own lazy chunk), Overview, and
+  Query tabs;
+- `components/CheckpointWorkspace.tsx`: file checkpoints grouped by turn, with
+  per-file and whole-turn revert;
+- `components/ApprovalDialog.tsx`: write and command review, including the
+  turn-scoped grant for the remaining file writes;
 - `components/CommandPalette.tsx`: conversations, workspaces, and commands;
 - `components/SettingsDrawer.tsx`: mounted, focus-managed settings overlay;
 - `components/TaskCenter.tsx`: cross-screen active-run status and cancellation.
 
 ### Navigation and shell layout
 
-Every launch opens the workflow chooser. Coding and Research each have a mode
-home; a persisted workbench is opened only for an existing session or after the
+Every launch opens the workflow chooser. Chat, Coding, and Research each have a
+mode home; a persisted workbench is opened only for an existing session or after the
 first prompt lazily creates a session. Settings is represented by a query
 parameter and opens over the mounted current screen.
 
@@ -200,8 +259,9 @@ one contextual artifact panel on the right, and a resizable runtime panel below.
 └──────────────┴────────────────────────────┴──────────────┘
 ```
 
-The artifact panel carries **Plan**, **Files**, **Changes**, **Sources**,
-**Report**, and **Trace**. The bottom runtime panel carries terminal/test output
+The artifact panel carries **Plan**, **Files**, **Changes**, **Graph**,
+**Sources**, **Report**, and **Trace**, plus **Library** in chat mode. Each mode
+shows only the tabs that apply to it. The bottom runtime panel carries terminal/test output
 and Problems. Contextual panels remain collapsed until requested or relevant
 runtime output arrives.
 
@@ -213,7 +273,7 @@ settings.
 
 ### Conversation mode
 
-Coding and research mode belongs to the *conversation*. It is chosen once, in
+Chat, coding, or research mode belongs to the *conversation*. It is chosen once, in
 the empty state or when starting a new conversation, and is read-only afterwards
 — shown as a badge in the topbar and against each row in the session list.
 `session.startConversation()` is the only action that clears a transcript;
@@ -316,6 +376,11 @@ Managed-only fields are normalized away in external mode.
 15. The app shell is served under a Content Security Policy whose
     `default-src`/`connect-src` are `'self'`, so the renderer has no egress
     route to a remote host.
+16. Every mutation body is capped at 8 MiB before dispatch. Only the two library
+    upload routes have a larger cap, derived from the 20 MB document limit.
+17. Blocking disk work never runs on the event loop: graph parsing, vector-store
+    construction, and workspace path resolution happen in worker threads, so
+    one session cannot stall another's stream.
 
 ### Renderer hardening
 

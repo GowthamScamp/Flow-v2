@@ -2,16 +2,17 @@
 
 open Friday is a local-first desktop workspace for coding, research, and general AI
 assistance. It combines a FastAPI agent runtime, React workbench, Electron
-desktop shell, transactional SQLite storage, and optional Qdrant semantic
-memory.
+desktop shell, transactional SQLite storage, and optional semantic memory with
+a document library, backed by embedded Qdrant.
 
 > **A note on the name.** This project was previously called Orion, and
-> code-chat before that. Three identifiers deliberately still carry the
+> code-chat before that. Four identifiers deliberately still carry the
 > original name, because they address existing user data: the Electron
 > `userData` directory (`%APPDATA%\code-chat`), the OS credential-store service
-> name (`CODE_CHAT`), and the sessions database filename (`code_chat.db`).
-> Renaming any of them would strand a user's conversations, settings, or saved
-> API keys. Each is marked `STORAGE ANCHOR` in the source.
+> name (`CODE_CHAT`), the sessions database filename (`code_chat.db`), and the
+> `.code-chat-recovery-` prefix of the file a failed delete leaves behind.
+> Renaming any of them would strand a user's conversations, settings, saved
+> API keys, or recovery files. Each is marked `STORAGE ANCHOR` in the source.
 
 ## Supported model providers
 
@@ -47,9 +48,12 @@ and provider snapshots remain readable and can be explicitly rebound.
   count is exact where the provider reports one and marked `~` where it is
   derived from length.
 - A coding workspace is indexed into a code knowledge graph in the background
-  when the graphify CLI is available; the agent prefers it over repeated greps.
-- Qdrant is the only optional vector database; SQLite remains the relational
-  store.
+  when the graphify CLI is available; the agent prefers it over repeated greps,
+  and the Graph panel draws it as an interactive map.
+- Chat mode can search a persistent document library and recall earlier
+  conversations once semantic memory is switched on.
+- Qdrant is the only optional vector database, embedded in the app by default;
+  SQLite remains the relational store.
 - Secrets never enter SQLite, agent subprocesses, normal logs, or API responses.
 
 See [workflow.md](workflow.md) for the complete high-level and low-level runtime
@@ -158,7 +162,7 @@ dependencies changed (e.g. after `git pull`).
 
 ## Using open Friday
 
-Every launch opens the workflow chooser. Coding Assistant and Research
+Every launch opens the workflow chooser. Chat, Coding Assistant, and Research
 Assistant each open a mode home with New Task, recent conversations,
 background tasks, and the current provider/search capability. Opening a mode
 does not create a database session; open Friday creates it only when the first prompt
@@ -177,12 +181,26 @@ conversation sidebar | primary transcript | contextual artifacts
 **Modes.** A conversation is **Chat**, **Coding**, or **Research**. Its mode is
 immutable after creation, so the sidebar's mode switcher starts a new
 conversation in that workspace rather than converting the current one. Each mode
-home and sidebar lists only its own sessions. Chat is conversation-only: no
-workspace, no tools, and no artifact or runtime panels.
+home and sidebar lists only its own sessions. Chat has no workspace and never
+touches files or runs commands. Its only tools are read-only retrieval over the
+document library and past conversations, and they exist only while semantic
+memory is on.
 
-**Context and runtime.** Plan, Files, Changes, Graph, Sources, Report, and Trace
-share the contextual panel. Approved commands, tests, and Problems use the
-resizable runtime panel. Both become drawers on narrow windows.
+**Context and runtime.** Plan, Files, Changes, Graph, Sources, Report, Trace,
+and, in chat, Library share the contextual panel. Approved commands, tests, and
+Problems use the resizable runtime panel. Both become drawers on narrow windows.
+
+**Document library (chat).** Turn on semantic memory in Settings > Vector
+memory, then add text, Markdown, source code, or PDF files of up to 20 MB from
+the Library tab. Each file is split into passages and indexed once, so any
+later chat conversation can search it. The model calls `search_documents`, and
+the passages it uses appear as citation chips naming the document. A file too
+large to attach to a prompt is offered to the library instead. The first
+document downloads the ~130 MB FastEmbed model into the app's data folder, so
+it takes longer than the rest. A document whose indexing fails, or was cut off
+by closing the app, is kept with its reason and a Reindex button. Only the
+extracted text is stored, so reindexing asks for the file again. Chat can also
+`recall_memory` from this conversation, or from all of them when asked.
 
 **Search providers.** Settings > Search & research holds the search profiles:
 **Tavily** (hosted, API key), **Perplexica** (self-hosted answering engine —
@@ -196,6 +214,13 @@ toast and updates the capability chip, so the answer's provenance is never
 silently different from what you selected. Turn that off with "Fall back to
 built-in DuckDuckGo search".
 
+**Research depth.** A Perplexica profile chooses which corpora it searches (web,
+academic, discussions) and can carry standing analyst instructions. The model
+may narrow a single search to fewer of those corpora, but it is refused if it
+asks for one the profile does not enable. Reports follow a five-part analyst
+outline: Question, Key findings, Evidence with `[n]` citations, Confidence, and
+Gaps and next steps. A blank report is pre-filled with the same outline.
+
 **Code knowledge graph.** When a coding workspace is attached, open Friday indexes it
 with the external [graphify](https://github.com/Graphify-Labs/graphify) CLI
 (`pip install graphifyy`, or pin the binary in Settings > Code graph) and
@@ -203,12 +228,24 @@ refreshes the index after edits. Indexing is local AST parsing only: builds run
 with credentials stripped from the environment, so nothing reaches a model. The
 agent gains a `code_graph` tool for structural questions — where something is
 implemented, what calls it, what breaks if it changes — and prefers it over
-repeated `search_code` sweeps. The Graph panel shows node/edge counts, a
-Build/Rebuild control, and an ad-hoc query box. Each workspace stores its graph
+repeated `search_code` sweeps. The Graph panel has three tabs. **Map** draws the
+graph on a canvas, laid out in a background worker and capped at 1,500 nodes
+and 4,000 edges, with zoom, pan, and drill-in by group or node; clicking a file
+opens it in the editor. **Overview** renders graphify's own report and wiki and
+lists the most connected nodes. **Query** keeps the original text query box and
+the Build/Rebuild control. Each workspace stores its graph
 in its own `graphify-out/` directory (graphify's convention), which is worth
 adding to that repository's `.gitignore`; open Friday never edits your files to do it.
 If the CLI is absent the feature reports itself unavailable and the agent simply
 uses `search_code`.
+
+**Mentions and changes.** Typing `@` in a coding composer completes workspace
+file paths and, once a graph exists, code symbols, which expand to `file:line`.
+The Changes tab groups file checkpoints by the turn that made them and can
+revert a whole turn at once, newest change first. It stops at the first file
+that changed since, and says how far it got. During a turn, the review dialog
+can approve the rest of that turn's file writes. The grant never covers
+commands and ends with the turn.
 
 **Working with the project.** Once a project folder is open, the Files explorer
 can create, open, edit, save, rename, and delete files and folders. Deleting
@@ -353,7 +390,15 @@ open Friday detects prerequisites but never installs vLLM, WSL, drivers, or mode
 
 ## Qdrant memory
 
-Qdrant is disabled by default. Configure it in **Settings → Memory & privacy**:
+Semantic memory is off by default. Switch it on in **Settings → Vector
+memory**. It powers conversation recall in every mode and the chat document
+library.
+
+The default backend is **local**: Qdrant runs embedded in the backend process
+against `<data dir>/vectors`, with no server and no open port. Embeddings come
+from FastEmbed on the CPU. Its model downloads once, on first use, into
+`<data dir>/models/fastembed`. Set `FASTEMBED_CACHE_PATH` to share a cache with
+other tools. The **server** backend connects to a Qdrant you run yourself:
 
 ```text
 URL: http://127.0.0.1:6333
@@ -362,9 +407,16 @@ FastEmbed model: BAAI/bge-small-en-v1.5
 Timeout: 10 seconds
 ```
 
-The optional Qdrant API key is stored in the OS credential store. Collection
-names are namespaced by embedding-model identity. Recall is filtered to the
-current session, and session deletion removes associated points.
+Installations that had memory enabled before the local backend existed were
+migrated to **server**, so their setup did not change. The optional Qdrant API
+key is stored in the OS credential store. Collection names are namespaced by
+embedding-model identity.
+
+Conversation turns and library passages share one collection and are kept
+apart by a `source_type` tag. Automatic recall is filtered to the current
+session. Session deletion removes that session's points, and deleting a
+document removes its passages. Each passage is keyed by its document and
+position, so two documents holding the same text never share a point.
 
 If Qdrant is unavailable, chat continues and the workbench shows a degraded
 memory warning. No fallback vector database is used.
@@ -496,10 +548,11 @@ retain the patched Browserslist release in the frontend toolchain and
 `@xmldom/xmldom` in the desktop build tree. The Python lock similarly uses
 `pypdf` 6.17.0 and keeps 6.16.1 as the minimum supported security floor.
 
-The `js-yaml` override in `frontend/package.json` is pinned to **`4.3.1`, and
-must stay on the 4.x line.** It was briefly moved to `5.4.0` on the theory that
-the advisory had not been backported. That was wrong twice over: `4.3.1` is the
-patched 4.x release and audits clean, and `5.x` removed `types.merge`, which
+The `js-yaml` override in both `frontend/package.json` and
+`desktop/package.json` is pinned to **`4.3.2`, and must stay on the 4.x line.**
+It was briefly moved to `5.4.0` on the theory that the advisory had not been
+backported. That was wrong twice over: 4.x carries the patched release and
+audits clean, and `5.x` removed `types.merge`, which
 `@redocly/openapi-core` (via `openapi-typescript`) calls on import. The result
 was that `npm run generate:api` crashed before emitting anything, so the CI
 contract gate could not run at all. If a future advisory forces this off 4.x,
@@ -536,18 +589,22 @@ The application data directory contains:
 - `settings.db` — application/provider/workspace/search settings and opaque
   credential references;
 - `code_chat.db` — sessions, messages, runs, plans, approvals, reports, sources,
-  notes, citations, and checkpoints;
+  notes, citations, checkpoints, and library documents with their extracted
+  passages;
+- `vectors/` — the embedded Qdrant store, when the local memory backend is on;
+- `models/fastembed/` — the embedding model, downloaded on first use;
 - rotated audit JSONL files;
 - exports and bounded desktop/backend logs.
 
-Qdrant vectors remain in the configured Qdrant service. Provider and Qdrant
-secret values remain in the OS credential store.
+With the server memory backend, vectors live in that Qdrant service instead.
+Provider and Qdrant secret values remain in the OS credential store.
 
 ## Security defaults
 
 - loopback-only backend;
 - per-launch REST/WebSocket authentication;
-- strict request schemas and body limits;
+- strict request schemas and body limits (8 MiB per request, except the two
+  library upload routes, whose limit is derived from the 20 MB document cap);
 - protected WebSocket origins;
 - Electron navigation/permission denial;
 - supervised approval posture;
