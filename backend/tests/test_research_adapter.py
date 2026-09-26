@@ -40,3 +40,34 @@ async def test_research_adapter_persists_and_hydrates_grounded_notes(tmp_path) -
     await resumed.hydrate(restored)
     assert restored.source_for(source.url) is not None
     assert restored.all()[0].text == note.text
+
+
+@pytest.mark.asyncio
+async def test_research_adapter_keeps_private_run_evidence_in_memory_only(tmp_path) -> None:
+    store = SessionStore(tmp_path / "private-sessions.db")
+    session_id = await store.create_session("research", "Private evidence")
+    working = NotesStore()
+    persistence = ResearchPersistence(store, session_id)
+    persistence.begin_run(
+        "private-run",
+        "What does the private evidence show?",
+        retain_history=False,
+    )
+
+    source = working.register_source(
+        "https://example.com/private-evidence",
+        "Sensitive supporting material.",
+        title="Private evidence",
+    )
+    assert await persistence.persist_source(source, "text/plain") is None
+    note = working.add(
+        "The source contains sensitive evidence.",
+        source.url,
+        excerpt="Sensitive supporting material.",
+    )
+    assert await persistence.persist_note(note) is None
+
+    assert working.source_for(source.url) is source
+    assert working.all() == [note]
+    assert await store.research_sources(session_id) == []
+    assert await store.research_notes(session_id) == []

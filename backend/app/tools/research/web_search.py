@@ -30,6 +30,17 @@ class WebSearchTool(Tool):
         "properties": {
             "query": {"type": "string", "description": "The search query."},
             "max_results": {"type": "integer", "description": "How many results (1–10, default 5)."},
+            "sources": {
+                "type": "array",
+                "items": {"type": "string", "enum": ["web", "academic", "discussions"]},
+                "description": (
+                    "Optional. Narrow this one question to a subset of the corpora "
+                    "the user enabled -- 'academic' for peer-reviewed work, "
+                    "'discussions' for community threads. Omit to use their full "
+                    "configuration. Only some providers support this; it is "
+                    "ignored elsewhere."
+                ),
+            },
         },
         "required": ["query"],
     }
@@ -42,12 +53,16 @@ class WebSearchTool(Tool):
             return ToolResult.failure("query must not be empty.")
         max_results = _int(args.get("max_results"), 5)
 
+        scoped, scope_error = _scoped_sources(args.get("sources"), ctx.search_provider)
+        if scope_error is not None:
+            return ToolResult.failure(scope_error)
+
         answer: str | None = None
         provider_label = ctx.search_provider.name
         try:
             if isinstance(ctx.search_provider, AnswerSearchProvider):
                 response = await ctx.search_provider.search_with_answer(
-                    query, max_results=max_results
+                    query, max_results=max_results, **({"sources": scoped} if scoped else {})
                 )
                 results = response.results
                 answer = response.answer
@@ -102,6 +117,47 @@ class WebSearchTool(Tool):
             parts.append("Sources (registered for citation):")
             parts.extend(source_lines)
         return ToolResult.success("\n".join(parts))
+
+
+_KNOWN_SOURCES = ("web", "academic", "discussions")
+
+
+def _scoped_sources(
+    requested: Any, provider: Any
+) -> tuple[list[str] | None, str | None]:
+    """Validate a per-question narrowing against what the user enabled.
+
+    Returns ``(sources, error)``. Scoping *narrows*: the profile's source list
+    is the user's decision, so a request for a corpus they did not enable is
+    refused rather than quietly served -- otherwise the setting is advisory and
+    the model is the one choosing.
+    """
+
+    if requested is None:
+        return None, None
+    if not isinstance(requested, list) or not requested:
+        return None, "sources must be a non-empty list when supplied."
+    values = [str(item).strip() for item in requested]
+    unknown = [item for item in values if item not in _KNOWN_SOURCES]
+    if unknown:
+        return None, (
+            f"unknown source(s): {', '.join(unknown)}. Valid sources are "
+            f"{', '.join(_KNOWN_SOURCES)}."
+        )
+    configured = getattr(provider, "sources", None)
+    if configured is None:
+        # A provider with no corpus concept (Tavily, SearXNG, DuckDuckGo).
+        # Scoping is meaningless there, not an error.
+        return None, None
+    allowed = [item for item in values if item in configured]
+    refused = [item for item in values if item not in configured]
+    if refused:
+        return None, (
+            f"this search profile is not configured to search: {', '.join(refused)}. "
+            f"It is limited to {', '.join(configured)}; change it in "
+            "Settings > Research if that is wrong."
+        )
+    return allowed, None
 
 
 def _int(value: Any, fallback: int) -> int:

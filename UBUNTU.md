@@ -43,6 +43,9 @@ dedicated backend release environment:
 npm --prefix frontend ci
 npm --prefix desktop ci
 npm --prefix desktop run prepare:backend
+backend/.release-venv/bin/python -m ruff check --select E9,F backend/app backend/tests backend/live_tests
+backend/.release-venv/bin/python -m compileall -q backend/app backend/scripts backend/live_tests
+backend/.release-venv/bin/python -m pip check
 backend/.release-venv/bin/python -m pytest -q backend/tests
 ```
 
@@ -56,6 +59,7 @@ Then:
 cd frontend
 npm run generate:api
 npm run typecheck
+npm test
 npm test
 npm run build
 ```
@@ -82,6 +86,10 @@ bash desktop/scripts/build-ubuntu.sh
 The script deliberately rejects WSL. Release binaries must be produced on a
 native Ubuntu host or by `.github/workflows/build-ubuntu.yml`; PyInstaller output
 is platform-native and must not be copied from a Windows environment.
+
+As of the 2026-09-19 v2.1.2 verification, this native Ubuntu pipeline was not
+executed from the Windows release host. No AppImage, DEB, keyring, or Linux
+backend result is claimed until the Ubuntu workflow completes.
 
 ## Packaged smoke test
 
@@ -208,9 +216,9 @@ steps:
   - setup Python
   - setup Node
   - create the clean backend release environment from the Ubuntu lock
-  - run backend tests
+  - run Ruff, compilation, pip checks, secret scan, audit, and backend tests
   - npm ci and generate API contracts
-  - run frontend typecheck/tests/build
+  - run dependency-tree/audit checks and frontend typecheck/tests twice/build
   - run desktop Linux packaging
   - run frozen-backend boot check
   - smoke-test AppImage in a Linux runner
@@ -218,5 +226,6 @@ steps:
   - verify and publish `SHA256SUMS-linux.txt` with the artifacts
 ```
 
-Live Ollama, vLLM, GPU, and Qdrant tests should be separate opt-in jobs with
-explicit prerequisites. Offline packaging tests must still pass without them.
+Live OpenRouter, Ollama, vLLM, Tavily/search, and Qdrant tests are separate
+opt-in jobs gated by `CODECHAT_RUN_LIVE_<SERVICE>=1` and explicit
+prerequisites. Offline packaging tests must still pass without them.

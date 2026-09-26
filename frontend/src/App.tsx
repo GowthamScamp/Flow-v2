@@ -1,18 +1,34 @@
-import { useEffect, useMemo } from "react";
+import { lazy, Suspense, useEffect, useMemo } from "react";
 import { useLocation, useNavigate } from "./app/navigation";
 import { ApprovalDialog } from "./components/ApprovalDialog";
 import { ConfirmProvider } from "./components/ConfirmDialog";
-import { ModeHome } from "./components/ModeHome";
-import { Onboarding } from "./components/Onboarding";
-import { SettingsDrawer } from "./components/SettingsDrawer";
 import { TaskCenter } from "./components/TaskCenter";
 import { Toasts } from "./components/Toasts";
-import { SETTINGS_SECTION_IDS, type Section } from "./components/SettingsView";
-import { Workbench } from "./components/Workbench";
-import { WorkflowLanding } from "./components/WorkflowLanding";
+import { SETTINGS_SECTION_IDS, type Section } from "./components/settingsSections";
 import { FridayLogo } from "./components/brand/FridayLogo";
 import { useApp } from "./store/app";
 import { useTheme } from "./store/theme";
+
+const ModeHome = lazy(async () => {
+  const module = await import("./components/ModeHome");
+  return { default: module.ModeHome };
+});
+const Onboarding = lazy(async () => {
+  const module = await import("./components/Onboarding");
+  return { default: module.Onboarding };
+});
+const SettingsDrawer = lazy(async () => {
+  const module = await import("./components/SettingsDrawer");
+  return { default: module.SettingsDrawer };
+});
+const Workbench = lazy(async () => {
+  const module = await import("./components/Workbench");
+  return { default: module.Workbench };
+});
+const WorkflowLanding = lazy(async () => {
+  const module = await import("./components/WorkflowLanding");
+  return { default: module.WorkflowLanding };
+});
 
 export default function App() {
   const location = useLocation();
@@ -86,7 +102,11 @@ export default function App() {
     );
   }
   if (bootstrap.onboarding_required) {
-    return <Onboarding bootstrap={bootstrap} onComplete={refresh} />;
+    return (
+      <Suspense fallback={<RouteFallback />}>
+        <Onboarding bootstrap={bootstrap} onComplete={refresh} />
+      </Suspense>
+    );
   }
 
   const params = new URLSearchParams(location.search);
@@ -191,14 +211,18 @@ export default function App() {
 
   return (
     <ConfirmProvider>
-      {screen}
-      <SettingsDrawer
-        bootstrap={bootstrap}
-        open={settingsOpen}
-        section={section}
-        onClose={closeSettings}
-        onSectionChange={syncSettingsSection}
-      />
+      <Suspense fallback={<RouteFallback />}>{screen}</Suspense>
+      {settingsOpen && (
+        <Suspense fallback={null}>
+          <SettingsDrawer
+            bootstrap={bootstrap}
+            open
+            section={section}
+            onClose={closeSettings}
+            onSectionChange={syncSettingsSection}
+          />
+        </Suspense>
+      )}
       <TaskCenter sessions={bootstrap.sessions} />
       <ApprovalDialog />
       {/* Above the route switch, not inside the workbench: a notification
@@ -206,6 +230,16 @@ export default function App() {
           and was dropped silently. */}
       <Toasts />
     </ConfirmProvider>
+  );
+}
+
+function RouteFallback() {
+  return (
+    <AppStatus
+      busy
+      title="Loading workspace"
+      detail="Preparing the selected open Friday surface…"
+    />
   );
 }
 

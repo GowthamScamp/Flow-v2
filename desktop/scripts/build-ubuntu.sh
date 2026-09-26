@@ -18,12 +18,21 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd -- "${SCRIPT_DIR}/../.." && pwd)"
 BACKEND_DIR="${PROJECT_DIR}/backend"
 
-for command_name in python3 node npm sha256sum; do
+for command_name in python3 node npm sha256sum git find dpkg-deb; do
   if ! command -v "${command_name}" >/dev/null 2>&1; then
     echo "[ubuntu-build] missing required command: ${command_name}" >&2
     exit 1
   fi
 done
+
+echo "[ubuntu-build] verifying release metadata and source hygiene"
+node "${PROJECT_DIR}/desktop/scripts/verify-release-version.mjs"
+git -C "${PROJECT_DIR}" diff --check
+EOL_REPORT="$(git -C "${PROJECT_DIR}" ls-files --eol)"
+if grep -E '(^|[[:space:]])(i|w)/crlf([[:space:]]|$)' <<<"${EOL_REPORT}"; then
+  echo "[ubuntu-build] tracked text must use LF line endings" >&2
+  exit 1
+fi
 
 echo "[ubuntu-build] installing locked Node dependencies"
 npm --prefix "${PROJECT_DIR}/frontend" ci
@@ -36,8 +45,14 @@ RELEASE_PYTHON="${BACKEND_DIR}/.release-venv/bin/python"
 echo "[ubuntu-build] running release verification gates"
 (
   cd "${BACKEND_DIR}"
+  "${RELEASE_PYTHON}" -m ruff check --select E9,F app tests live_tests
+  "${RELEASE_PYTHON}" -m compileall -q app scripts tests live_tests
+  "${RELEASE_PYTHON}" -m pip check
   "${RELEASE_PYTHON}" -m pytest -q
 )
+"${RELEASE_PYTHON}" "${BACKEND_DIR}/scripts/check-secrets.py"
+npm --prefix "${PROJECT_DIR}/frontend" ls --all
+npm --prefix "${PROJECT_DIR}/desktop" ls --all
 
 CONTRACT_FILES=(
   "frontend/src/api/openapi.generated.json"
@@ -60,12 +75,22 @@ npm --prefix "${PROJECT_DIR}/frontend" run generate:api
   cd "${PROJECT_DIR}"
   sha256sum --check "${CONTRACT_HASHES}"
 )
-npm --prefix "${PROJECT_DIR}/frontend" test -- --run
+npm --prefix "${PROJECT_DIR}/frontend" test
+npm --prefix "${PROJECT_DIR}/frontend" test
 npm --prefix "${PROJECT_DIR}/frontend" run typecheck
+npm --prefix "${PROJECT_DIR}/frontend" run build
 npm --prefix "${PROJECT_DIR}/frontend" audit --audit-level=moderate
 npm --prefix "${PROJECT_DIR}/desktop" audit --audit-level=moderate
-node --check "${PROJECT_DIR}/desktop/electron/main.cjs"
-node --check "${PROJECT_DIR}/desktop/electron/preload.cjs"
+while IFS= read -r -d '' script; do
+  node --check "${script}"
+done < <(
+  find \
+    "${PROJECT_DIR}/desktop/electron" \
+    "${PROJECT_DIR}/desktop/scripts" \
+    "${PROJECT_DIR}/frontend/scripts" \
+    -type f \( -name '*.cjs' -o -name '*.mjs' -o -name '*.js' \) -print0
+)
+node --check "${PROJECT_DIR}/frontend/tailwind.config.js"
 
 echo "[ubuntu-build] building DEB and AppImage packages"
 npm --prefix "${PROJECT_DIR}/desktop" run dist:linux
@@ -82,6 +107,23 @@ for artifact in "${APPIMAGE}" "${DEB}" "${CHECKSUMS}"; do
   fi
 done
 
+npm --prefix "${PROJECT_DIR}/desktop" run verify:artifacts:linux
+
+DEB_VERSION="$(dpkg-deb --field "${DEB}" Version)"
+DEB_ARCHITECTURE="$(dpkg-deb --field "${DEB}" Architecture)"
+if [[ "${DEB_VERSION}" != "${VERSION}" ]]; then
+  echo "[ubuntu-build] Debian version ${DEB_VERSION} does not match ${VERSION}" >&2
+  exit 1
+fi
+if [[ "${DEB_ARCHITECTURE}" != "amd64" ]]; then
+  echo "[ubuntu-build] Debian architecture ${DEB_ARCHITECTURE} is not amd64" >&2
+  exit 1
+fi
+if [[ ! -x "${APPIMAGE}" ]]; then
+  echo "[ubuntu-build] AppImage is not executable: ${APPIMAGE}" >&2
+  exit 1
+fi
+
 (
   cd "${PROJECT_DIR}/desktop/release"
   sha256sum --check "${CHECKSUMS}"
@@ -89,20 +131,20 @@ done
 
 if command -v xvfb-run >/dev/null 2>&1; then
   echo "[ubuntu-build] running packaged desktop smoke test"
-  xvfb-run -a npm --prefix "${PROJECT_DIR}/desktop" run boot-check -- --packaged
+  xvfb-run -a node "${PROJECT_DIR}/desktop/scripts/boot-check.mjs" --packaged
   echo "[ubuntu-build] running AppImage smoke test"
-  APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a npm --prefix "${PROJECT_DIR}/desktop" run boot-check -- --target "${APPIMAGE}"
+  APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a node "${PROJECT_DIR}/desktop/scripts/boot-check.mjs" --target "${APPIMAGE}"
   echo "[ubuntu-build] installing and smoke-testing the Debian package"
   sudo apt-get install --yes "${DEB}"
-  xvfb-run -a npm --prefix "${PROJECT_DIR}/desktop" run boot-check -- --target /usr/bin/open-friday
+  xvfb-run -a node "${PROJECT_DIR}/desktop/scripts/boot-check.mjs" --target /usr/bin/open-friday
 elif [[ -n "${DISPLAY:-}" ]]; then
   echo "[ubuntu-build] running packaged desktop smoke test"
-  npm --prefix "${PROJECT_DIR}/desktop" run boot-check -- --packaged
+  node "${PROJECT_DIR}/desktop/scripts/boot-check.mjs" --packaged
   echo "[ubuntu-build] running AppImage smoke test"
-  APPIMAGE_EXTRACT_AND_RUN=1 npm --prefix "${PROJECT_DIR}/desktop" run boot-check -- --target "${APPIMAGE}"
+  APPIMAGE_EXTRACT_AND_RUN=1 node "${PROJECT_DIR}/desktop/scripts/boot-check.mjs" --target "${APPIMAGE}"
   echo "[ubuntu-build] installing and smoke-testing the Debian package"
   sudo apt-get install --yes "${DEB}"
-  npm --prefix "${PROJECT_DIR}/desktop" run boot-check -- --target /usr/bin/open-friday
+  node "${PROJECT_DIR}/desktop/scripts/boot-check.mjs" --target /usr/bin/open-friday
 else
   echo "[ubuntu-build] release rejected: xvfb-run or DISPLAY is required for artifact smoke tests" >&2
   exit 1

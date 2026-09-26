@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import closing
 
 from app.settings import (
     MemorySecretStore,
@@ -35,7 +36,7 @@ def test_v4_migration_archives_legacy_profiles_and_converts_vllm(tmp_path):
     settings = initial.get_settings().model_dump(mode="json")
     settings.pop("onboarding_completed", None)
     settings["selected_provider_id"] = "anthropic-old"
-    with sqlite3.connect(database) as connection:
+    with closing(sqlite3.connect(database)) as connection, connection:
         connection.execute(
             "UPDATE app_settings SET payload_json = ? WHERE singleton_id = 1",
             (json.dumps(settings),),
@@ -55,7 +56,7 @@ def test_v4_migration_archives_legacy_profiles_and_converts_vllm(tmp_path):
     assert migrated.get_settings().selected_provider_id is None
     assert migrated.get_settings().onboarding_completed is True
 
-    with sqlite3.connect(database) as connection:
+    with closing(sqlite3.connect(database)) as connection, connection:
         connection.row_factory = sqlite3.Row
         archived = connection.execute(
             "SELECT kind, enabled, archived, secret_ref "

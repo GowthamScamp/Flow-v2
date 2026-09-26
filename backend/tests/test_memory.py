@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import sqlite3
 import warnings
+from contextlib import closing
 
 import pytest
 
@@ -22,7 +23,7 @@ warnings.filterwarnings("ignore", category=DeprecationWarning)
 from starlette.testclient import TestClient  # noqa: E402
 
 from app.agent.events import ChatMessage, ToolCall  # noqa: E402
-from app.memory.db import SessionStore  # noqa: E402
+from app.memory.db import _SCHEMA_VERSION, SessionStore, SessionStoreError  # noqa: E402
 from app.memory.vector import DisabledVectorStore, Recollection  # noqa: E402
 
 
@@ -33,7 +34,7 @@ def store(tmp_path) -> SessionStore:
 
 def test_schema_migrates_legacy_citation_rows_without_data_loss(tmp_path):
     path = tmp_path / "legacy-citations.db"
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn, conn:
         conn.execute(
             "CREATE TABLE citations ("
             "id TEXT PRIMARY KEY, artifact_id TEXT NOT NULL, source_id TEXT NOT NULL, "
@@ -47,7 +48,7 @@ def test_schema_migrates_legacy_citation_rows_without_data_loss(tmp_path):
 
     SessionStore(path)
 
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn, conn:
         columns = {row[1] for row in conn.execute("PRAGMA table_info(citations)")}
         row = conn.execute(
             "SELECT id, citation_number, claim_text FROM citations"
@@ -98,6 +99,350 @@ async def test_backend_startup_reconciles_incomplete_runs(store):
     assert row.error_code == "backend_restarted"
     assert row.completed_at is not None
     assert await store.interrupt_incomplete_runs() == 0
+
+
+@pytest.mark.asyncio
+async def test_non_retained_run_is_replayable_only_while_active(store):
+    session_id = await store.create_session("coding", title="Private")
+    await store.create_run(
+        session_id,
+        "run-private",
+        "turn-private",
+        {"mode": "coding", "workspace": {"path": "sensitive"}},
+        retain_history=False,
+    )
+    await store.append_run_event(
+        "run-private",
+        0,
+        "message_delta",
+        {"payload": {"delta": "sensitive answer"}},
+        1.0,
+    )
+
+    active = await store.get_run("run-private")
+    assert active is not None
+    assert active.snapshot is not None
+    assert len(await store.run_events("run-private", after_sequence=-1)) == 1
+
+    await store.finish_run(
+        "run-private",
+        status="completed",
+        outcome="success",
+        usage={"total_tokens": 3},
+    )
+
+    completed = await store.get_run("run-private")
+    assert completed is not None
+    assert completed.status == "completed"
+    assert completed.usage == {"total_tokens": 3}
+    assert completed.snapshot is None
+    assert await store.run_events("run-private", after_sequence=-1) == []
+
+    # A delayed sender must not recreate private history after completion.
+    await store.append_run_event(
+        "run-private",
+        1,
+        "run_completed",
+        {"payload": {"status": "completed"}},
+        2.0,
+    )
+    assert await store.run_events("run-private", after_sequence=-1) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["failed", "cancelled"])
+async def test_non_retained_terminal_outcomes_purge_content(store, status):
+    session_id = await store.create_session("coding")
+    run_id = f"run-{status}"
+    await store.create_run(
+        session_id,
+        run_id,
+        f"turn-{status}",
+        {"private": "snapshot"},
+        retain_history=False,
+    )
+    await store.append_run_event(run_id, 0, "thinking_delta", {"secret": "text"}, 1.0)
+
+    await store.finish_run(run_id, status=status, outcome=status, error_code="stopped")
+
+    row = await store.get_run(run_id)
+    assert row is not None
+    assert row.status == status
+    assert row.snapshot is None
+    assert await store.run_events(run_id, after_sequence=-1) == []
+
+
+@pytest.mark.asyncio
+async def test_non_retained_run_purges_every_run_owned_content_table(store):
+    session_id = await store.create_session("research", title="Private research")
+    run_id = "private-content-run"
+    await store.create_run(
+        session_id,
+        run_id,
+        "private-content-turn",
+        {"prompt": "sensitive"},
+        retain_history=False,
+    )
+    await store.append_run_event(
+        run_id, 0, "message_delta", {"payload": {"delta": "sensitive"}}, 1.0
+    )
+    await store.save_plan(
+        session_id, run_id, [{"text": "private plan", "status": "done"}]
+    )
+    await store.record_approval(
+        "private-approval",
+        session_id,
+        run_id=run_id,
+        turn_id="private-content-turn",
+        tool_call_id="private-call",
+        kind="write",
+        summary="private approval detail",
+        decision="approved",
+    )
+    await store.upsert_artifact(
+        "private-artifact",
+        session_id,
+        run_id=run_id,
+        kind="report",
+        title="Private report",
+        content="private report body",
+    )
+    source = await store.upsert_research_source(
+        "private-source",
+        session_id,
+        run_id=run_id,
+        url="https://example.com/private",
+        title="Private source",
+        status="fetched",
+    )
+    await store.upsert_research_document(
+        "private-document",
+        source.id,
+        media_type="text/plain",
+        content="private fetched body",
+    )
+    note = await store.upsert_research_note(
+        "private-note",
+        session_id,
+        run_id=run_id,
+        source_id=source.id,
+        question="private question",
+        excerpt="private excerpt",
+        note="private note",
+    )
+    await store.replace_citations(
+        "private-artifact",
+        [
+            {
+                "id": "private-citation",
+                "source_id": source.id,
+                "note_id": note.id,
+                "citation_number": 1,
+                "claim_text": "private claim",
+            }
+        ],
+    )
+
+    await store.finish_run(run_id, status="completed", outcome="success")
+
+    row = await store.get_run(run_id)
+    assert row is not None
+    assert row.status == "completed"
+    assert row.snapshot is None
+    assert await store.run_events(run_id, after_sequence=-1) == []
+    assert await store.artifact("private-artifact") is None
+    assert await store.research_note("private-note") is None
+    assert await store.research_source("private-source") is None
+    assert await store.research_document("private-document") is None
+    with closing(sqlite3.connect(store._path)) as connection, connection:
+        for table in ("plans", "approvals", "artifacts", "research_notes"):
+            assert (
+                connection.execute(
+                    f"SELECT COUNT(*) FROM {table} WHERE run_id=?", (run_id,)
+                ).fetchone()[0]
+                == 0
+            )
+        assert connection.execute(
+            "SELECT COUNT(*) FROM citations WHERE id='private-citation'"
+        ).fetchone()[0] == 0
+
+
+@pytest.mark.asyncio
+async def test_startup_purges_interrupted_non_retained_run(store):
+    session_id = await store.create_session("coding")
+    await store.create_run(
+        session_id,
+        "run-interrupted-private",
+        "turn-interrupted-private",
+        {"private": "snapshot"},
+        retain_history=False,
+    )
+    await store.append_run_event(
+        "run-interrupted-private", 0, "tool_output", {"private": "output"}, 1.0
+    )
+
+    assert await store.interrupt_incomplete_runs() == 1
+
+    row = await store.get_run("run-interrupted-private")
+    assert row is not None
+    assert row.status == "failed"
+    assert row.error_code == "backend_restarted"
+    assert row.snapshot is None
+    assert await store.run_events("run-interrupted-private", after_sequence=-1) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pre_crash_status", ["cancelled", "unexpected-state"])
+async def test_startup_reconciles_every_incomplete_status(store, pre_crash_status):
+    session_id = await store.create_session("coding")
+    run_id = f"run-incomplete-{pre_crash_status}"
+    await store.create_run(
+        session_id,
+        run_id,
+        "turn-incomplete",
+        {"private": "snapshot"},
+        retain_history=False,
+    )
+    assert await store.update_run_status(run_id, pre_crash_status)
+    await store.append_run_event(run_id, 0, "run_state", {"private": "event"}, 1.0)
+
+    assert await store.interrupt_incomplete_runs() == 1
+
+    row = await store.get_run(run_id)
+    assert row is not None
+    assert row.status == "failed"
+    assert row.outcome == "interrupted"
+    assert row.error_code == "backend_restarted"
+    assert row.completed_at is not None
+    assert row.snapshot is None
+    assert await store.run_events(run_id, after_sequence=-1) == []
+
+
+@pytest.mark.asyncio
+async def test_finishing_a_missing_or_already_terminal_run_fails_closed(store):
+    session_id = await store.create_session("coding")
+    await store.create_run(session_id, "once", "turn-once")
+    await store.finish_run("once", status="completed", outcome="success")
+
+    with pytest.raises(SessionStoreError):
+        await store.finish_run("once", status="completed", outcome="success")
+    with pytest.raises(SessionStoreError):
+        await store.finish_run("missing", status="completed", outcome="success")
+
+
+@pytest.mark.asyncio
+async def test_retained_run_keeps_snapshot_and_replay_events(store):
+    session_id = await store.create_session("coding")
+    await store.create_run(session_id, "run-retained", "turn-retained", {"mode": "coding"})
+    await store.append_run_event(
+        "run-retained", 0, "message_delta", {"payload": {"delta": "answer"}}, 1.0
+    )
+    await store.finish_run("run-retained", status="completed", outcome="success")
+
+    row = await store.get_run("run-retained")
+    assert row is not None
+    assert row.snapshot == {"mode": "coding"}
+    assert len(await store.run_events("run-retained", after_sequence=-1)) == 1
+
+
+@pytest.mark.asyncio
+async def test_scrub_refuses_to_destroy_retained_history(store):
+    session_id = await store.create_session("coding")
+    await store.create_run(session_id, "retained-scrub", "turn", {"kept": True})
+    await store.append_run_event(
+        "retained-scrub", 0, "message_delta", {"payload": {"delta": "kept"}}, 1.0
+    )
+
+    with pytest.raises(SessionStoreError):
+        await store.scrub_run_content("retained-scrub")
+
+    row = await store.get_run("retained-scrub")
+    assert row is not None and row.snapshot == {"kept": True}
+    assert len(await store.run_events("retained-scrub", after_sequence=-1)) == 1
+
+
+@pytest.mark.asyncio
+async def test_startup_repairs_already_terminal_private_content(store):
+    session_id = await store.create_session("coding")
+    await store.create_run(
+        session_id,
+        "terminal-private",
+        "turn",
+        {"private": "snapshot"},
+        retain_history=False,
+    )
+    await store.append_run_event(
+        "terminal-private", 0, "message_delta", {"private": "event"}, 1.0
+    )
+    # Simulate a process that committed terminal metadata but died before the
+    # content scrub from an older build.
+    with closing(sqlite3.connect(store._path)) as connection, connection:
+        connection.execute(
+            "UPDATE runs SET status='completed', completed_at=2, outcome='success' "
+            "WHERE id='terminal-private'"
+        )
+
+    assert await store.interrupt_incomplete_runs() == 0
+    row = await store.get_run("terminal-private")
+    assert row is not None and row.completed_at == 2
+    assert row.snapshot is None
+    assert await store.run_events("terminal-private", after_sequence=-1) == []
+
+
+@pytest.mark.asyncio
+async def test_private_purge_preserves_sources_referenced_by_retained_history(store):
+    session_id = await store.create_session("research")
+    await store.create_run(
+        session_id,
+        "private-source-run",
+        "private-turn",
+        retain_history=False,
+    )
+    await store.create_run(session_id, "retained-report-run", "retained-turn")
+    source = await store.upsert_research_source(
+        "shared-source",
+        session_id,
+        run_id="private-source-run",
+        url="https://example.com/shared",
+        title="Shared source",
+        status="fetched",
+    )
+    await store.upsert_research_document(
+        "shared-document",
+        source.id,
+        media_type="text/plain",
+        content="retained evidence",
+    )
+    await store.upsert_artifact(
+        "retained-report",
+        session_id,
+        run_id="retained-report-run",
+        kind="report",
+        title="Retained report",
+        content="Claim [1]",
+    )
+    await store.replace_citations(
+        "retained-report",
+        [
+            {
+                "id": "retained-citation",
+                "source_id": source.id,
+                "citation_number": 1,
+                "claim_text": "Claim",
+            }
+        ],
+    )
+
+    await store.finish_run(
+        "private-source-run", status="completed", outcome="success"
+    )
+
+    surviving = await store.research_source(source.id)
+    assert surviving is not None
+    assert surviving.run_id is None
+    assert await store.research_document("shared-document") is not None
+    assert await store.artifact("retained-report") is not None
+    assert len(await store.citations("retained-report")) == 1
 
 
 @pytest.mark.asyncio
@@ -569,3 +914,120 @@ def test_sessions_endpoint_lists_and_deletes(isolated_db):
     assert client.delete(f"/api/v1/sessions/{session_id}").status_code == 200
     assert not any(s["id"] == session_id for s in listed())
     assert client.delete(f"/api/v1/sessions/{session_id}").status_code == 404
+
+
+# -- forward-compatibility fence ---------------------------------------------
+#
+# The store stamps `schema_meta.schema_version` on every boot but nothing ever
+# read it back, so an older build opening a newer database proceeded in silence:
+# `CREATE TABLE IF NOT EXISTS` no-ops, columns it does not know about are
+# ignored, and writes land against a schema it cannot interpret. That is a
+# data-corruption path opened by any downgrade or side-by-side install, and it
+# guards the transcripts -- the data a user would actually mourn.
+# `settings/store.py` has fenced this from the start; this store had not.
+
+
+def _stamp_version(path, version: int) -> None:
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('schema_version', ?)",
+            (str(version),),
+        )
+
+
+def test_refuses_a_database_written_by_a_newer_build(tmp_path):
+    path = tmp_path / "from-the-future.db"
+    SessionStore(path)
+    _stamp_version(path, _SCHEMA_VERSION + 1)
+
+    with pytest.raises(SessionStoreError) as excinfo:
+        SessionStore(path)
+
+    # The message has to name both numbers: "please upgrade" is useless to a
+    # user who cannot tell which side is ahead.
+    message = str(excinfo.value)
+    assert str(_SCHEMA_VERSION + 1) in message
+    assert str(_SCHEMA_VERSION) in message
+
+
+def test_still_opens_its_own_and_older_databases(tmp_path):
+    # The fence must be strictly one-directional. An older database is the
+    # ordinary upgrade path and has to keep migrating, and a database with no
+    # stamp at all is every pre-`schema_meta` install in the wild.
+    current = tmp_path / "current.db"
+    SessionStore(current)
+    SessionStore(current)  # reopening its own database is not an error
+
+    older = tmp_path / "older.db"
+    SessionStore(older)
+    _stamp_version(older, 1)
+    SessionStore(older)
+
+    unstamped = tmp_path / "unstamped.db"
+    SessionStore(unstamped)
+    with closing(sqlite3.connect(unstamped)) as conn, conn:
+        conn.execute("DELETE FROM schema_meta WHERE key = 'schema_version'")
+    SessionStore(unstamped)
+
+
+def test_v5_run_schema_migrates_with_retention_enabled(tmp_path):
+    path = tmp_path / "v5-runs.db"
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute("CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        conn.execute(
+            "INSERT INTO schema_meta (key, value) VALUES ('schema_version', '5')"
+        )
+        conn.execute(
+            "CREATE TABLE sessions (id TEXT PRIMARY KEY, mode TEXT NOT NULL, "
+            "title TEXT NOT NULL DEFAULT '', created_at REAL NOT NULL, updated_at REAL NOT NULL)"
+        )
+        conn.execute(
+            "CREATE TABLE runs (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, "
+            "turn_id TEXT NOT NULL, status TEXT NOT NULL, started_at REAL NOT NULL, "
+            "completed_at REAL, outcome TEXT, error_code TEXT, usage_json TEXT, "
+            "snapshot_json TEXT)"
+        )
+        conn.execute(
+            "INSERT INTO sessions (id, mode, title, created_at, updated_at) "
+            "VALUES ('session', 'coding', '', 1, 1)"
+        )
+        conn.execute(
+            "INSERT INTO runs (id, session_id, turn_id, status, started_at, snapshot_json) "
+            "VALUES ('existing-run', 'session', 'turn', 'completed', 1, '{\"mode\":\"coding\"}')"
+        )
+
+    migrated = SessionStore(path)
+
+    with closing(sqlite3.connect(path)) as conn, conn:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(runs)")}
+        retention = conn.execute(
+            "SELECT retain_history FROM runs WHERE id='existing-run'"
+        ).fetchone()[0]
+        version = conn.execute(
+            "SELECT value FROM schema_meta WHERE key='schema_version'"
+        ).fetchone()[0]
+    assert migrated is not None
+    assert "retain_history" in columns
+    assert retention == 1
+    assert version == str(_SCHEMA_VERSION)
+
+
+def test_invalid_sqlite_database_fails_closed(tmp_path):
+    path = tmp_path / "corrupt.db"
+    path.write_bytes(b"this is not a sqlite database")
+
+    with pytest.raises(sqlite3.DatabaseError):
+        SessionStore(path)
+
+
+def test_a_corrupt_version_stamp_does_not_wedge_the_app(tmp_path):
+    # A non-numeric stamp is not evidence of a newer schema, so it must not
+    # trip the fence and lock the user out of their own transcripts.
+    path = tmp_path / "garbled.db"
+    SessionStore(path)
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('schema_version', 'v5')"
+        )
+
+    SessionStore(path)

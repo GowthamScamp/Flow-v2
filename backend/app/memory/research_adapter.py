@@ -20,14 +20,20 @@ class ResearchPersistence:
         self._session_id = session_id
         self._run_id: str | None = None
         self._question = ""
+        self._enabled = True
         self._source_ids: dict[int, str] = {}
         self._note_ids: dict[int, str] = {}
 
-    def begin_run(self, run_id: str, question: str) -> None:
+    def begin_run(self, run_id: str, question: str, *, retain_history: bool = True) -> None:
         self._run_id = run_id
         self._question = question.strip()[:2_000]
+        self._enabled = retain_history
 
-    async def persist_source(self, source: Source, content_type: str) -> ResearchSourceRow:
+    async def persist_source(
+        self, source: Source, content_type: str
+    ) -> ResearchSourceRow | None:
+        if not self._enabled:
+            return None
         source_id = _stable_id("source", self._session_id, source.url)
         row = await self._store.upsert_research_source(
             source_id,
@@ -52,7 +58,9 @@ class ResearchPersistence:
         self._source_ids[source.id] = row.id
         return row
 
-    async def persist_note(self, note: Note) -> ResearchNoteRow:
+    async def persist_note(self, note: Note) -> ResearchNoteRow | None:
+        if not self._enabled:
+            return None
         persistent_source_id = self._source_ids.get(note.source_id or -1)
         if persistent_source_id is None:
             raise ValueError("note source was not durably registered")

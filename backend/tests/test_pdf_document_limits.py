@@ -1,0 +1,189 @@
+"""User documents get their own PDF limits; research keeps the web ones.
+
+Found by ingesting real papers rather than fixtures. Library ingestion reused
+the research fetcher's PDF limits, which are sized for hostile pages pulled off
+the open web, and two things went wrong with a real document:
+
+* "Attention Is All You Need" (2.1 MB) was refused outright -- "PDF exceeded the
+  2000000-byte input limit" -- while the Library panel and the API both promise
+  documents up to 20 MB.
+* Worse, silently: extraction stopped at 200 pages or 500,000 characters and
+  returned what it had, so a long handbook was indexed partially and a question
+  about its later chapters came back "not in the library".
+
+Research keeps every one of its limits. A document is refused, with the reason,
+when it will not fit -- never indexed in part.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import os
+
+import pytest
+
+from app.rag.ingest import (
+    DOCUMENT_PDF_LIMITS,
+    MAX_DOCUMENT_BYTES,
+    MAX_DOCUMENT_CHARS,
+    IngestError,
+    extract_text,
+)
+from app.tools.research import fetch_page
+from app.tools.research.fetch_page import WEB_PDF_LIMITS, PdfExtractionError, PdfLimits
+
+
+def _pdf(pages: int = 1, *, text: str = "Evidence line", noise_bytes: int = 0) -> bytes:
+    """A real PDF. `noise_bytes` of incompressible image data inflates the file."""
+
+    from reportlab.lib.utils import ImageReader
+    from reportlab.pdfgen import canvas
+
+    output = io.BytesIO()
+    document = canvas.Canvas(output)
+    for page in range(pages):
+        document.drawString(72, 760, f"{text} on page {page + 1}")
+        if noise_bytes and page == 0:
+            from PIL import Image
+
+            side = int((noise_bytes / 3) ** 0.5) + 1
+            image = Image.frombytes("RGB", (side, side), os.urandom(side * side * 3))
+            document.drawImage(ImageReader(image), 72, 200, width=300, height=300)
+        document.showPage()
+    document.save()
+    return output.getvalue()
+
+
+async def _isolated(body: bytes, **kwargs):
+    try:
+        return await fetch_page._pdf_to_text_isolated(body, **kwargs)
+    except PermissionError:
+        pytest.skip("managed sandbox does not permit multiprocessing pipes")
+
+
+# -- the profiles -----------------------------------------------------------
+
+
+def test_the_document_profile_matches_what_the_library_promises():
+    assert DOCUMENT_PDF_LIMITS.max_input_bytes == MAX_DOCUMENT_BYTES
+    assert DOCUMENT_PDF_LIMITS.max_chars == MAX_DOCUMENT_CHARS
+    # A partial document must never be indexed as though it were whole.
+    assert DOCUMENT_PDF_LIMITS.refuse_truncation is True
+
+
+def test_research_keeps_its_hardened_web_limits():
+    # Loosening these for documents would widen the attack surface for every
+    # PDF a model fetches off the web. They must not move.
+    assert WEB_PDF_LIMITS.max_input_bytes == 2_000_000
+    assert WEB_PDF_LIMITS.max_pages == 200
+    assert WEB_PDF_LIMITS.refuse_truncation is False
+    assert DOCUMENT_PDF_LIMITS.max_input_bytes > WEB_PDF_LIMITS.max_input_bytes
+
+
+# -- real worker ------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_pdf_over_the_web_limit_is_readable_as_a_document():
+    body = _pdf(text="Scaled dot-product attention", noise_bytes=2_600_000)
+    assert len(body) > WEB_PDF_LIMITS.max_input_bytes, len(body)
+
+    with pytest.raises(PdfExtractionError, match="input limit"):
+        await _isolated(body)
+
+    text, _title = await _isolated(body, limits=DOCUMENT_PDF_LIMITS)
+    assert "Scaled dot-product attention" in text
+
+
+@pytest.mark.asyncio
+async def test_a_document_longer_than_the_page_limit_is_refused_not_truncated():
+    limits = PdfLimits(**{**DOCUMENT_PDF_LIMITS.__dict__, "max_pages": 3})
+
+    with pytest.raises(PdfExtractionError, match="5 pages") as raised:
+        await _isolated(_pdf(pages=5), limits=limits)
+
+    assert "3" in str(raised.value)
+
+
+@pytest.mark.asyncio
+async def test_a_document_with_more_text_than_the_limit_is_refused_not_truncated():
+    limits = PdfLimits(**{**DOCUMENT_PDF_LIMITS.__dict__, "max_chars": 40})
+
+    with pytest.raises(PdfExtractionError, match="text"):
+        await _isolated(_pdf(pages=4, text="A long enough sentence of evidence"), limits=limits)
+
+
+@pytest.mark.asyncio
+async def test_the_web_profile_still_truncates_quietly_to_bounded_evidence():
+    # Research wants a bounded excerpt of a page, not a refusal.
+    limits = PdfLimits(**{**WEB_PDF_LIMITS.__dict__, "max_pages": 2})
+
+    text, _title = await _isolated(_pdf(pages=5), limits=limits)
+
+    assert "page 1" in text and "page 2" in text
+    assert "page 3" not in text
+
+
+@pytest.mark.asyncio
+async def test_a_document_that_fits_comes_back_whole():
+    text, _title = await _isolated(_pdf(pages=6), limits=DOCUMENT_PDF_LIMITS)
+
+    assert all(f"page {n}" in text for n in range(1, 7))
+
+
+# -- ingestion --------------------------------------------------------------
+
+
+def test_ingestion_asks_for_the_document_profile(monkeypatch):
+    seen: dict = {}
+
+    async def fake(body, **kwargs):
+        seen.update(kwargs)
+        return "text", None
+
+    monkeypatch.setattr("app.tools.research.fetch_page._pdf_to_text_isolated", fake)
+
+    asyncio.run(extract_text(b"%PDF-1.7", filename="paper.pdf"))
+
+    assert seen.get("limits") is DOCUMENT_PDF_LIMITS
+
+
+def test_a_text_document_over_the_character_limit_is_refused_with_a_reason():
+    # The same ceiling as a PDF, so a document's size limit does not depend on
+    # which format it happened to arrive in.
+    body = ("word " * (MAX_DOCUMENT_CHARS // 5 + 10)).encode("utf-8")
+    assert len(body) <= MAX_DOCUMENT_BYTES
+
+    with pytest.raises(IngestError, match="too long to index"):
+        asyncio.run(extract_text(body, filename="notes.txt"))
+
+
+# -- capacity ---------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_long_document_parse_does_not_starve_research_fetches(monkeypatch):
+    # A 20 MB document can hold an extraction slot for minutes. Research page
+    # fetches wait at most a few seconds for a slot, so sharing one pool would
+    # turn one upload into "extraction capacity is busy" for every web PDF.
+    release = asyncio.Event()
+
+    async def worker(body, *, timeout_s, limits, process_context=None):
+        if limits is DOCUMENT_PDF_LIMITS:
+            await release.wait()
+        return "ok", None
+
+    monkeypatch.setattr(fetch_page, "_run_pdf_worker", worker)
+
+    documents = [
+        asyncio.create_task(fetch_page._pdf_to_text_isolated(b"%PDF", limits=DOCUMENT_PDF_LIMITS))
+        for _ in range(3)
+    ]
+    await asyncio.sleep(0)
+
+    web = await asyncio.wait_for(fetch_page._pdf_to_text_isolated(b"%PDF"), timeout=2)
+
+    assert web == ("ok", None)
+    release.set()
+    await asyncio.gather(*documents)

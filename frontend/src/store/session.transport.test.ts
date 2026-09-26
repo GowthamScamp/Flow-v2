@@ -100,6 +100,7 @@ describe("session transport coordination", () => {
       mode: "coding",
       requires_rebind: false,
     }]);
+    api.createSession.mockResolvedValue({ id: "new-session" });
     useSession.getState().setTransportEnabled(false);
     useSession.setState({
       mode: "coding",
@@ -110,6 +111,7 @@ describe("session transport coordination", () => {
       approval: null,
       timeline: [],
       reconnectAttempt: 0,
+      submitting: false,
     });
   });
 
@@ -186,5 +188,63 @@ describe("session transport coordination", () => {
     expect(useSession.getState().busy).toBe(false);
     expect(useSession.getState().timeline).toEqual([]);
     await waitForSockets(2);
+  });
+
+  it("sends a new conversation's initial prompt only once across reconnects", async () => {
+    useSession.getState().startConversation("coding");
+    useSession.getState().setTransportEnabled(true);
+
+    const submitted = useSession.getState().sendPrompt("Run this once");
+    await waitForSockets(1);
+    const first = FakeWebSocket.instances[0];
+    first.open();
+    first.message(ready());
+
+    await expect(submitted).resolves.toBe(true);
+    expect(first.sent.map((value) => JSON.parse(value))).toEqual([
+      { type: "prompt", text: "Run this once" },
+    ]);
+
+    first.close();
+    useSession.getState().reconnectNow();
+    await waitForSockets(2);
+    const second = FakeWebSocket.instances[1];
+    second.open();
+    second.message(ready(2));
+
+    expect(second.sent).toEqual([]);
+    expect(
+      useSession.getState().timeline.filter((item) => item.kind === "user")
+    ).toHaveLength(1);
+  });
+
+  it("latches first-prompt submission before session creation can race", async () => {
+    let resolveCreate!: (value: { id: string }) => void;
+    api.createSession.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveCreate = resolve;
+      })
+    );
+    useSession.getState().startConversation("coding");
+    useSession.getState().setTransportEnabled(true);
+
+    const firstSubmission = useSession.getState().sendPrompt("First prompt");
+    const racingSubmission = useSession.getState().sendPrompt("Racing prompt");
+
+    expect(useSession.getState().submitting).toBe(true);
+    await expect(racingSubmission).resolves.toBe(false);
+    expect(api.createSession).toHaveBeenCalledTimes(1);
+
+    resolveCreate({ id: "new-session" });
+    await waitForSockets(1);
+    const ws = FakeWebSocket.instances[0];
+    ws.open();
+    ws.message(ready());
+
+    await expect(firstSubmission).resolves.toBe(true);
+    expect(useSession.getState().submitting).toBe(false);
+    expect(ws.sent.map((value) => JSON.parse(value))).toEqual([
+      { type: "prompt", text: "First prompt" },
+    ]);
   });
 });

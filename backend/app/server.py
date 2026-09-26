@@ -29,6 +29,30 @@ import sys
 READY_PREFIX = "OPEN_FRIDAY_READY"
 
 
+def _loopback_socket_family(host: str) -> socket.AddressFamily:
+    """Validate a loopback host and return the matching socket family."""
+
+    if host == "localhost":
+        return socket.AF_INET
+    address = ipaddress.ip_address(host)
+    if not address.is_loopback:
+        raise ValueError("host is not loopback")
+    return socket.AF_INET6 if address.version == 6 else socket.AF_INET
+
+
+def _bind_loopback_listener(host: str, port: int) -> socket.socket:
+    family = _loopback_socket_family(host)
+    listener = socket.socket(family, socket.SOCK_STREAM)
+    try:
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind((host, port))
+        listener.listen(2048)
+    except BaseException:
+        listener.close()
+        raise
+    return listener
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="open-friday-server")
     parser.add_argument(
@@ -41,10 +65,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        loopback = args.host == "localhost" or ipaddress.ip_address(args.host).is_loopback
+        _loopback_socket_family(args.host)
     except ValueError:
-        loopback = False
-    if not loopback:
         parser.error("open Friday is a single-user local application and only binds to loopback")
 
     generated_token: str | None = None
@@ -61,10 +83,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # Bind before announcing readiness. Passing the bound socket into Uvicorn
     # removes both the free-port race and the false READY message on bind failure.
-    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    listener.bind((args.host, args.port))
-    listener.listen(2048)
+    listener = _bind_loopback_listener(args.host, args.port)
     port = int(listener.getsockname()[1])
 
     # Announce before serving. uvicorn blocks, so a post-run print would never

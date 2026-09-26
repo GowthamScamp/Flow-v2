@@ -183,14 +183,26 @@ class _FakeAsyncClient:
         return type(self)._response
 
 
-@pytest.mark.asyncio
-async def test_fetch_page_extracts_html(monkeypatch):
+@pytest.fixture
+def fake_fetch_network(monkeypatch):
+    """Replace both network layers so these extraction tests remain offline."""
+
     from app.tools.research import fetch_page as fp
 
+    async def approve_public_test_url(url: str) -> str:
+        return validate_url(url)
+
+    monkeypatch.setattr(fp.httpx, "AsyncClient", _FakeAsyncClient)
+    monkeypatch.setattr(fp, "validate_public_destination", approve_public_test_url)
+    return fp
+
+
+@pytest.mark.asyncio
+async def test_fetch_page_extracts_html(fake_fetch_network):
+    fp = fake_fetch_network
     _FakeAsyncClient._response = _FakeResponse(
         "<html><title>Doc</title><body><script>x</script><p>Readable prose.</p></body></html>"
     )
-    monkeypatch.setattr(fp.httpx, "AsyncClient", _FakeAsyncClient)
 
     r = await fp.FetchPageTool().execute({"url": "https://example.com/a"}, ToolContext())
     assert r.ok
@@ -208,11 +220,9 @@ async def test_fetch_page_rejects_bad_url():
 
 
 @pytest.mark.asyncio
-async def test_fetch_page_reports_invalid_pdf(monkeypatch):
-    from app.tools.research import fetch_page as fp
-
+async def test_fetch_page_reports_invalid_pdf(fake_fetch_network):
+    fp = fake_fetch_network
     _FakeAsyncClient._response = _FakeResponse("<binary>", content_type="application/pdf")
-    monkeypatch.setattr(fp.httpx, "AsyncClient", _FakeAsyncClient)
     r = await fp.FetchPageTool().execute({"url": "https://example.com/f.pdf"}, ToolContext())
     assert not r.ok and "could not extract PDF text" in r.error
 
@@ -235,11 +245,9 @@ def test_pdf_extraction_reads_text_and_metadata():
 
 
 @pytest.mark.asyncio
-async def test_fetch_page_refuses_unsupported_binary(monkeypatch):
-    from app.tools.research import fetch_page as fp
-
+async def test_fetch_page_refuses_unsupported_binary(fake_fetch_network):
+    fp = fake_fetch_network
     _FakeAsyncClient._response = _FakeResponse("<binary>", content_type="application/zip")
-    monkeypatch.setattr(fp.httpx, "AsyncClient", _FakeAsyncClient)
     r = await fp.FetchPageTool().execute({"url": "https://example.com/archive.zip"}, ToolContext())
     assert not r.ok and "unsupported content type" in r.error
 
@@ -264,3 +272,55 @@ async def test_fetch_source_limit_counts_only_sources_fetched_in_current_run():
     assert not blocked.ok and "source limit reached" in blocked.error
     assert repeated.ok
     assert [source.url for source in notes.run_sources()] == ["https://example.com/current"]
+
+
+@pytest.mark.asyncio
+async def test_synthesize_hands_back_an_analyst_outline():
+    """A report is only useful to an analyst if it separates its parts.
+
+    Free-form prose with citations tells you what was found but not how well it
+    is supported, or what is still missing -- and those are the two things
+    someone deciding on the basis of the report actually needs.
+    """
+
+    store = NotesStore()
+    store.add("Earth orbits the Sun.", "https://astro.example/orbit")
+    ctx = ToolContext(notes=store)
+
+    r = await SynthesizeTool().execute({}, ctx)
+
+    assert r.ok
+    for heading in ("Question", "Key findings", "Evidence", "Confidence", "Gaps"):
+        assert heading in r.output, heading
+
+
+@pytest.mark.asyncio
+async def test_synthesize_still_demands_a_citation_per_claim():
+    store = NotesStore()
+    store.add("Earth orbits the Sun.", "https://astro.example/orbit")
+    ctx = ToolContext(notes=store)
+
+    r = await SynthesizeTool().execute({}, ctx)
+
+    # The outline must not displace the provenance rule it sits alongside.
+    assert "[n]" in r.output
+
+
+def test_the_research_prompt_and_the_synthesize_tool_agree_on_the_outline():
+    """Two places describe the report; a reader only ever sees one of them.
+
+    The prompt frames the work before any tool runs, and synthesize repeats the
+    structure at the moment of writing. If they drift, the model is told two
+    different shapes and picks one -- so the headings are asserted equal here
+    rather than trusted to stay in step.
+    """
+
+    from app.prompts.research import research_system_prompt
+    from app.tools.research.synthesize import ANALYST_OUTLINE
+
+    prompt = research_system_prompt()
+    headings = [line[3:] for line in ANALYST_OUTLINE if line.startswith("## ")]
+
+    assert headings, "the outline must actually declare headings"
+    missing = [heading for heading in headings if heading not in prompt]
+    assert missing == []

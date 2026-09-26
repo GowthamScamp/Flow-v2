@@ -20,6 +20,7 @@ const defaultVllmRuntime: VllmRuntimeConfig = {
   served_model_name: "",
   chat_template_path: null,
   tool_call_parser: null,
+  reasoning_parser: null,
   tensor_parallel_size: 1,
   gpu_memory_utilization: 0.9,
   wsl_distribution: null,
@@ -252,14 +253,31 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
                   </div>
                 )}
                 {runtime.mode === "managed" && (
-                  <Field
-                    label="Tool-call parser (optional)"
-                    value={runtime.tool_call_parser ?? ""}
-                    onChange={(value) =>
-                      setRuntime({ ...runtime, tool_call_parser: value || null })
-                    }
-                    mono
-                  />
+                  <>
+                    <Field
+                      label="Tool-call parser (optional)"
+                      value={runtime.tool_call_parser ?? ""}
+                      onChange={(value) =>
+                        setRuntime({ ...runtime, tool_call_parser: value || null })
+                      }
+                      mono
+                    />
+                    <Field
+                      label="Reasoning parser (optional)"
+                      value={runtime.reasoning_parser ?? ""}
+                      onChange={(value) =>
+                        setRuntime({ ...runtime, reasoning_parser: value || null })
+                      }
+                      placeholder="qwen3 or deepseek_r1"
+                      mono
+                    />
+                  </>
+                )}
+                {runtime.mode === "external" && (
+                  <p className="muted">
+                    Configure reasoning on the external vLLM server with
+                    <code>--reasoning-parser</code>.
+                  </p>
                 )}
               </>
             )}
@@ -293,7 +311,7 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
               />
             )}
             {message && <Status text={message} />}
-            <div className="button-row wrap">
+            <div className="button-row">
               <button className="quiet-action" onClick={() => setStep(1)}>Configure later</button>
               <button className="quiet-action" disabled={working || !providerId} onClick={() => void testProvider()}>Test connection</button>
               <button className="primary-action" disabled={working || !canSaveProvider} onClick={() => void saveProvider()}>Save provider</button>

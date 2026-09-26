@@ -138,6 +138,7 @@ async def test_ollama_history_uses_function_index_and_tool_name():
             tool_calls=[
                 ToolCall(id="internal-id", name="read_file", arguments='{"path":"a.py"}')
             ],
+            provider_reasoning="checking the path",
         ),
         ChatMessage(
             role="tool",
@@ -152,6 +153,7 @@ async def test_ollama_history_uses_function_index_and_tool_name():
     assistant = seen_payload["messages"][0]
     tool_result = seen_payload["messages"][1]
     assert assistant["tool_calls"][0]["function"]["index"] == 0
+    assert assistant["thinking"] == "checking the path"
     assert "id" not in assistant["tool_calls"][0]
     assert tool_result["tool_name"] == "read_file"
     assert "tool_call_id" not in tool_result
@@ -285,6 +287,36 @@ async def test_ollama_retries_transient_http_failure_before_output():
         )
     assert calls == 2
     assert [event.type for event in events] == ["retry", "text_delta", "done"]
+
+
+@pytest.mark.asyncio
+async def test_ollama_does_not_retry_after_thinking_is_visible():
+    calls = 0
+
+    class FailingBody(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b'{"message":{"role":"assistant","thinking":"started"},"done":false}\n'
+            raise httpx.ReadError("stream failed")
+
+    async def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(200, stream=FailingBody())
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        events = await _collect(
+            OllamaClient(
+                model="qwen3:8b",
+                client=http,
+                max_retries=2,
+                base_backoff=0.0,
+            ),
+            CompletionRequest(messages=[ChatMessage(role="user", content="hi")]),
+        )
+
+    assert calls == 1
+    assert [event.type for event in events] == ["reasoning_delta", "done"]
+    assert events[-1].result.stop_reason == "error"
 
 
 @pytest.mark.asyncio

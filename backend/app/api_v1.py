@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import os
 import re
 import shutil
@@ -10,6 +12,7 @@ import subprocess
 import threading
 import time
 import weakref
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
@@ -18,8 +21,13 @@ from fastapi.responses import Response, StreamingResponse
 
 from . import config as config_module
 from .api.schemas import (
+    DocumentCreate,
+    DocumentReindex,
     FileWrite,
+    GraphMapResponse,
+    GraphOverviewResponse,
     GraphQueryRequest,
+    GraphSymbolsResponse,
     OllamaPullRequest,
     ReportExport,
     SearchProfileTestResult,
@@ -30,12 +38,15 @@ from .api.schemas import (
 )
 from .auth import auth_required, require_http_auth
 from .audit import get_audit_log
+from .graph.view import DEFAULT_VIEW_NODES, MAX_FOCUS_DEPTH, MAX_VIEW_NODES
 from .memory.db import SessionRow, SessionStore
 from .memory.vector import build_vector_store, flush_vector_deletions
 from .llm.errors import ProviderError
 from .llm.registry import provider_catalog
+from .rag.ingest import IngestError
 from .services import (
     get_graphify_runtime,
+    get_library_service,
     get_operation_manager,
     get_provider_runtime,
     get_settings_service,
@@ -1193,6 +1204,84 @@ async def build_workspace_graph(workspace_id: str) -> dict[str, Any]:
     }
 
 
+@router.get("/workspaces/{workspace_id}/graph/data")
+async def workspace_graph_data(
+    workspace_id: str,
+    focus: str | None = Query(default=None, min_length=1, max_length=500),
+    group: str | None = Query(default=None, min_length=1, max_length=500),
+    depth: int = Query(default=2, ge=1, le=MAX_FOCUS_DEPTH),
+    limit: int = Query(default=DEFAULT_VIEW_NODES, ge=1, le=MAX_VIEW_NODES),
+) -> GraphMapResponse:
+    """A bounded, drawable projection of the workspace's code graph.
+
+    With neither parameter this is the whole repository collapsed into its
+    groups. ``group`` takes a group key from that overview and returns its
+    members; ``focus`` takes a node and returns its neighbourhood. They are
+    separate parameters, not one string the server has to guess the meaning of:
+    a group's label is not a node, and treating it as one is exactly how drilling
+    into a community used to fail. The caps are enforced here rather than
+    trusted to the client, and the response says when it truncated.
+    """
+
+    if focus and group:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "graph_view_ambiguous",
+                "message": "ask for a node focus or a group, not both.",
+            },
+        )
+    root = await asyncio.to_thread(_workspace_root, workspace_id)
+    runtime = get_graphify_runtime()
+    try:
+        view = await runtime.graph_view(
+            root, focus=focus, group=group, depth=depth, limit=limit
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "graph_data_unavailable", "message": str(exc)[:2_000]},
+        ) from exc
+    return GraphMapResponse.model_validate(view.as_dict())
+
+
+@router.get("/workspaces/{workspace_id}/graph/symbols")
+async def workspace_graph_symbols(
+    workspace_id: str,
+    q: str = Query(min_length=1, max_length=200),
+    limit: int = Query(default=20, ge=1, le=50),
+) -> GraphSymbolsResponse:
+    """Graph node labels matching ``q``, for the composer's ``@symbol`` mentions."""
+
+    root = await asyncio.to_thread(_workspace_root, workspace_id)
+    runtime = get_graphify_runtime()
+    try:
+        symbols = await runtime.graph_symbols(root, q, limit=limit)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "graph_data_unavailable", "message": str(exc)[:2_000]},
+        ) from exc
+    return GraphSymbolsResponse.model_validate({"symbols": symbols})
+
+
+@router.get("/workspaces/{workspace_id}/graph/overview")
+async def workspace_graph_overview(workspace_id: str) -> GraphOverviewResponse:
+    """graphify's own written report and wiki for this repository, if present.
+
+    Absent documents are ``null`` rather than an error: a graph built with
+    ``--no-viz`` or by an older graphify legitimately has neither, and that is
+    an empty tab, not a failure.
+    """
+
+    root = await asyncio.to_thread(_workspace_root, workspace_id)
+    runtime = get_graphify_runtime()
+    documents = await runtime.overview_documents(root)
+    return GraphOverviewResponse(
+        report=documents.get("report"), wiki=documents.get("wiki")
+    )
+
+
 @router.post("/workspaces/{workspace_id}/graph/query")
 async def query_workspace_graph(workspace_id: str, request: GraphQueryRequest) -> dict[str, Any]:
     """Run a read-only graph query with the same argv/caps as the agent tool."""
@@ -1215,7 +1304,9 @@ async def query_workspace_graph(workspace_id: str, request: GraphQueryRequest) -
         arguments = [request.query]
         if request.action == "affected":
             arguments += ["--depth", str(request.depth or 2)]
-    else:  # path
+    elif request.action == "god-nodes":
+        arguments = ["--top", str(request.top or 15)]
+    elif request.action == "path":
         if not request.source or not request.target:
             raise HTTPException(
                 status_code=422,
@@ -1225,6 +1316,19 @@ async def query_workspace_graph(workspace_id: str, request: GraphQueryRequest) -
                 },
             )
         arguments = [request.source, request.target]
+    else:
+        # Unreachable while the Literal and ``GRAPH_QUERY_ACTIONS`` agree, which
+        # ``test_graph_action_contract.py`` enforces. Explicit because the
+        # previous `else` silently meant "path": a newly admitted action fell
+        # into it and was rejected for missing 'source'/'target', naming a
+        # parameter that has nothing to do with it.
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "graph_query_invalid",
+                "message": f"unsupported graph action: {request.action}",
+            },
+        )
     try:
         output = await runtime.run_query(root, request.action, arguments)
     except Exception as exc:
@@ -1233,6 +1337,147 @@ async def query_workspace_graph(workspace_id: str, request: GraphQueryRequest) -
             detail={"code": "graph_query_failed", "message": str(exc)[:2_000]},
         ) from exc
     return {"output": output}
+
+
+# -- document library --------------------------------------------------------
+
+
+def _document_payload(document: Any) -> dict[str, Any]:
+    return {
+        "id": document.id,
+        "title": document.title,
+        "source": document.source,
+        "media_type": document.media_type,
+        "byte_size": document.byte_size,
+        "status": document.status,
+        "error": document.error,
+        "chunk_count": document.chunk_count,
+        "created_at": document.created_at,
+        "updated_at": document.updated_at,
+    }
+
+
+def _require_library(store: SessionStore):
+    library = get_library_service(store)
+    if library is None:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "library_unavailable",
+                "message": (
+                    "The document library needs semantic memory, which is "
+                    "switched off. Enable it in Settings > Privacy."
+                ),
+            },
+        )
+    return library
+
+
+@router.get("/documents")
+async def list_documents() -> dict[str, Any]:
+    """Every document in the library, newest first.
+
+    Reading is allowed even with semantic memory off: the panel should render
+    an empty library rather than an error the user cannot act on from there.
+    """
+
+    store = _store()
+    return {"documents": [_document_payload(item) for item in await store.documents()]}
+
+
+def _document_bytes(content_base64: str) -> bytes:
+    try:
+        return base64.b64decode(content_base64, validate=True)
+    except (ValueError, binascii.Error) as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "document_unreadable", "message": "the file content was not valid base64."},
+        ) from exc
+
+
+@router.post("/documents", status_code=201)
+async def add_document(request: DocumentCreate) -> dict[str, Any]:
+    """Read, chunk and index an uploaded file."""
+
+    library = _require_library(_store())
+    data = _document_bytes(request.content_base64)
+    filename = request.filename
+    try:
+        document = await library.add(
+            data, filename=filename, media_type=request.media_type
+        )
+    except IngestError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "document_unreadable", "message": str(exc)[:2_000]},
+        ) from exc
+    except Exception as exc:
+        # Indexing failed after the document was accepted -- most often the
+        # first-run embedding model download. The row records the reason; this
+        # repeats it so the upload does not appear to have simply vanished.
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "document_index_failed", "message": str(exc)[:2_000]},
+        ) from exc
+    return _document_payload(document)
+
+
+@router.post("/documents/{document_id}/reindex")
+async def reindex_document(document_id: str, request: DocumentReindex) -> dict[str, Any]:
+    """Replace a document's text and vectors with a fresh read of the file.
+
+    The recovery path for a document whose first index failed -- most often the
+    embedding model download -- and the only way to correct one whose file has
+    changed on disk without losing its place in the library.
+    """
+
+    library = _require_library(_store())
+    data = _document_bytes(request.content_base64)
+    try:
+        document = await library.reindex(document_id, data)
+    except KeyError as exc:
+        raise HTTPException(
+            status_code=404, detail={"code": "document_not_found"}
+        ) from exc
+    except IngestError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "document_unreadable", "message": str(exc)[:2_000]},
+        ) from exc
+    except Exception as exc:
+        # The row already records the failure; repeating it here stops the
+        # retry from looking like it simply did nothing.
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "document_index_failed", "message": str(exc)[:2_000]},
+        ) from exc
+    return _document_payload(document)
+
+
+@router.get("/documents/{document_id}/chunks")
+async def document_chunks(
+    document_id: str,
+) -> dict[str, Any]:
+    store = _store()
+    if await store.document(document_id) is None:
+        raise HTTPException(status_code=404, detail={"code": "document_not_found"})
+    chunks = await store.document_chunks(document_id)
+    return {
+        "chunks": [
+            {"id": chunk.id, "ordinal": chunk.ordinal, "text": chunk.text}
+            for chunk in chunks
+        ]
+    }
+
+
+@router.delete("/documents/{document_id}", status_code=204)
+async def delete_document(
+    document_id: str,
+) -> Response:
+    library = _require_library(_store())
+    if not await library.delete(document_id):
+        raise HTTPException(status_code=404, detail={"code": "document_not_found"})
+    return Response(status_code=204)
 
 
 @router.get("/sessions")
@@ -1409,7 +1654,6 @@ async def patch_session(session_id: str, request: SessionPatch) -> dict[str, Any
                 },
             }
         provider_id = updates.get("provider_profile_id", current.provider_profile_id)
-        workspace_id = updates.get("workspace_profile_id", current.workspace_profile_id)
         updates["requires_rebind"] = bool(
             (current.mode in {"coding", "research"} and not provider_id)
         )

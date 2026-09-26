@@ -158,4 +158,25 @@ describe("ChatSocket", () => {
     expect(events).toEqual([{ type: "text_delta", delta: "valid" }]);
     client.close();
   });
+
+  it("pairs a reconnect cursor with the run that produced it", async () => {
+    const client = new ChatSocket("coding", {
+      onEvent: () => undefined,
+      onOpen: () => undefined,
+      onClose: () => undefined,
+    }, false, "session-1");
+
+    client.connect();
+    await waitForSockets(1);
+    const first = FakeWebSocket.instances[0];
+    first.open();
+    first.message(envelope("run-7", 23, "saved"));
+
+    client.connect();
+    await waitForSockets(2);
+    const reconnectUrl = new URL(FakeWebSocket.instances[1].url);
+    expect(reconnectUrl.searchParams.get("after_run_id")).toBe("run-7");
+    expect(reconnectUrl.searchParams.get("after_sequence")).toBe("23");
+    client.close();
+  });
 });

@@ -212,3 +212,132 @@ def test_run_query_requires_graph_and_caps_output(tmp_path, monkeypatch):
 
     with pytest.raises(GraphifyError, match="unsupported graph action"):
         asyncio.run(runtime.run_query(workspace, "install", []))
+
+
+# -- drawable views ---------------------------------------------------------
+
+
+def _runtime(tmp_path) -> GraphifyRuntime:
+    return GraphifyRuntime(_service(tmp_path))
+
+
+def _build_graph_file(workspace: Path, nodes, edges) -> Path:
+    out = workspace / "graphify-out"
+    out.mkdir(parents=True, exist_ok=True)
+    graph = out / "graph.json"
+    graph.write_text(json.dumps({"nodes": nodes, "edges": edges}), encoding="utf-8")
+    return graph
+
+
+def test_read_confined_refuses_a_path_that_escapes_the_graph_directory(tmp_path):
+    """The confinement check, exercised without needing symlink privileges.
+
+    The endpoint only ever passes two fixed relative paths, so a traversal
+    cannot arrive through it -- but the check is what stops a symlink planted in
+    a user-supplied workspace from redirecting the read, and that is the case
+    this asserts on platforms where a test cannot create one.
+    """
+
+    from app.graph.runtime import _read_confined
+
+    root = tmp_path / "graphify-out"
+    root.mkdir()
+    (root / "GRAPH_REPORT.md").write_text("inside", encoding="utf-8")
+    (tmp_path / "outside.md").write_text("PRIVATE", encoding="utf-8")
+
+    assert _read_confined(root, "GRAPH_REPORT.md") == "inside"
+    assert _read_confined(root, "../outside.md") is None
+    assert _read_confined(root, "missing.md") is None
+
+
+def test_read_confined_truncates_an_oversized_document(tmp_path, monkeypatch):
+    import app.graph.runtime as runtime_module
+
+    root = tmp_path / "graphify-out"
+    root.mkdir()
+    (root / "GRAPH_REPORT.md").write_text("x" * 5_000, encoding="utf-8")
+    monkeypatch.setattr(runtime_module, "_MAX_OVERVIEW_DOC_BYTES", 1_000)
+    monkeypatch.setattr(runtime_module, "_MAX_OVERVIEW_DOC_CHARS", 100)
+
+    text = runtime_module._read_confined(root, "GRAPH_REPORT.md")
+    assert text is not None
+    assert text.startswith("x" * 100)
+    assert text.endswith("*(truncated)*")
+
+
+def test_load_index_reuses_the_parse_until_the_graph_changes(tmp_path, monkeypatch):
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    graph = _build_graph_file(workspace, [{"id": "a", "label": "a"}], [])
+    runtime = _runtime(tmp_path)
+
+    parses = 0
+    import app.graph.view as view_module
+
+    original = view_module.build_index
+
+    def counting_build_index(data):
+        nonlocal parses
+        parses += 1
+        return original(data)
+
+    monkeypatch.setattr("app.graph.runtime.build_index", counting_build_index)
+
+    runtime._load_index(workspace)
+    runtime._load_index(workspace)
+    assert parses == 1, "a repeated view of an unchanged graph must not re-parse it"
+
+    # A rebuild changes size and mtime; the stale index must not be served.
+    graph.write_text(
+        json.dumps({"nodes": [{"id": "a"}, {"id": "b"}], "edges": []}), encoding="utf-8"
+    )
+    index = runtime._load_index(workspace)
+    assert parses == 2
+    assert index.total_nodes == 2
+
+
+def test_load_index_refuses_a_graph_larger_than_the_parse_cap(tmp_path, monkeypatch):
+    import app.graph.runtime as runtime_module
+
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    _build_graph_file(workspace, [{"id": "a"}], [])
+    monkeypatch.setattr(runtime_module, "_MAX_STATUS_PARSE_BYTES", 4)
+    runtime = _runtime(tmp_path)
+
+    with pytest.raises(GraphifyError, match="larger than"):
+        runtime._load_index(workspace)
+
+
+def test_load_index_reports_unreadable_json_instead_of_crashing(tmp_path):
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    out = workspace / "graphify-out"
+    out.mkdir()
+    (out / "graph.json").write_text("{not json", encoding="utf-8")
+    runtime = _runtime(tmp_path)
+
+    with pytest.raises(GraphifyError, match="could not be read"):
+        runtime._load_index(workspace)
+
+
+def test_graph_view_and_symbols_run_off_the_event_loop(tmp_path):
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    _build_graph_file(
+        workspace,
+        [
+            {"id": "a", "label": "parse", "source_file": "app/x.py"},
+            {"id": "b", "label": "store", "source_file": "app/db/y.py"},
+        ],
+        [{"source": "a", "target": "b", "relation": "calls"}],
+    )
+    runtime = _runtime(tmp_path)
+
+    view = asyncio.run(runtime.graph_view(workspace))
+    assert view.mode == "overview"
+    assert view.total_nodes == 2
+
+    symbols = asyncio.run(runtime.graph_symbols(workspace, "par"))
+    assert [item["label"] for item in symbols] == ["parse"]
+    assert asyncio.run(runtime.graph_symbols(workspace, "   ")) == []

@@ -316,13 +316,13 @@ export function Workbench({
   const workArea = chatOnly ? (
     <div className="work-area">
       <section className="center-surface">
-        <Conversation />
+        <Conversation workspaceId={workspace?.id} />
       </section>
     </div>
   ) : compact ? (
     <div className="work-area">
       <section className="center-surface">
-        <Conversation />
+        <Conversation workspaceId={workspace?.id} />
       </section>
       {artifactOpen && (
         <>
@@ -345,9 +345,10 @@ export function Workbench({
       className="work-area"
       direction="horizontal"
     >
-      <Panel id="conversation" order={1} minSize={30}>
+      {/* Complements the 38 the artifacts panel takes when it is open. */}
+      <Panel id="conversation" order={1} defaultSize={62} minSize={30}>
         <section className="center-surface">
-          <Conversation />
+          <Conversation workspaceId={workspace?.id} />
         </section>
       </Panel>
       {artifactOpen && (
@@ -440,7 +441,8 @@ export function Workbench({
           className="workbench-stack"
           direction="vertical"
         >
-          <Panel id="work-area" order={1} minSize={35}>
+          {/* Complements the runtime panel's 28. */}
+          <Panel id="work-area" order={1} defaultSize={72} minSize={35}>
             {workArea}
           </Panel>
           {runtimeOpen && (
@@ -482,7 +484,8 @@ export function Workbench({
               <ResizeHandle />
             </>
           )}
-          <Panel id="main" order={2} minSize={50}>
+          {/* Complements the sidebar's 19. */}
+          <Panel id="main" order={2} defaultSize={81} minSize={50}>
             {main}
           </Panel>
         </PanelGroup>

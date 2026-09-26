@@ -21,7 +21,10 @@ Internal agent events are mapped to their public names by
 :func:`canonical_event_payloads`; the connection additionally emits ``ready``,
 ``prompt_ack``, ``capabilities_updated``, ``artifact_upserted``, ``approval_request``,
 ``research_source_added`` (a research source persisted mid-run, streamed so the UI
-can render sources as they land), ``run_completed``, and ``error``.
+can render sources as they land), ``document_citation_added`` (a library document
+the chat-mode retrieval tool drew a passage from; unlike a research source it is
+announced, not persisted, because the document already has its own row),
+``run_completed``, and ``error``.
 
 ``/api/v2/ws`` is the only route registered for this handler, so the negotiated
 version is a constant. The retired ``/ws/chat`` route and its unversioned event
@@ -58,7 +61,7 @@ from .agent.loop import AgentLoop
 from . import config as config_module
 from .llm.select import active_backend_name
 from .llm.factory import build_provider_client
-from .memory.db import SessionStore
+from .memory.db import ArtifactRow, RunRow, SessionStore
 from .memory.research_adapter import ResearchPersistence
 from .memory.vector import VectorStore, build_vector_store
 from .protocol import (
@@ -76,8 +79,11 @@ from .realtime import (
 )
 # Re-exported for the schema regression tests, which assert the strict client
 # contract through the module that actually serves it. Not used in this file.
-from .realtime.schemas import CLIENT_MESSAGE_ADAPTER as _CLIENT_MESSAGE_ADAPTER
+from .realtime.schemas import CLIENT_MESSAGE_ADAPTER
+
+_CLIENT_MESSAGE_ADAPTER = CLIENT_MESSAGE_ADAPTER
 from .run_registry import (
+    active_session_run_id,
     active_session_task,
     cancel_session_run,
     canonical_workspace_key,
@@ -99,7 +105,7 @@ from .search.select import (
     build_profile_search_provider,
     wrap_with_fallback,
 )
-from .services import get_graphify_runtime, get_settings_service
+from .services import get_graphify_runtime, get_library_service, get_settings_service
 from .settings import (
     ProviderProfile,
     ResearchSettings,
@@ -117,6 +123,11 @@ from .tools.research.synthesize import invalid_citations
 # frame: short enough to still read as live typing, long enough to collapse a
 # 200-token answer into ~10 sends instead of 200.
 _TEXT_FLUSH_INTERVAL_S = 0.016
+
+# A completed relay normally needs one 100 ms poll plus a final SQLite read.
+# Bound handoff above the store's five-second busy timeout so a wedged replay
+# cannot indefinitely block the receive loop or a user's next prompt.
+_RELAY_HANDOFF_TIMEOUT_S = 10.0
 
 # The events that constitute the accountable record. Everything else (state,
 # usage, plan, text) is conversation noise the audit log deliberately omits.
@@ -242,6 +253,9 @@ def _build_for_mode(
     research_web_enabled: bool | None = None,
     tools_enabled: bool = True,
     graph_available: bool = False,
+    library=None,
+    memory=None,
+    session_id: str | None = None,
 ) -> AgentLoop:
     """Build the loop for a mode.
 
@@ -292,13 +306,18 @@ def _build_for_mode(
             graph_available=graph_available,
         )
     if mode == "chat":
-        # First-class general conversation: no workspace, no research tools.
+        # First-class general conversation: no workspace, no research tools --
+        # but the user's own documents and past turns, when semantic memory is
+        # on. Passing None for either leaves its tool unregistered.
         return build_general_loop(
             llm=llm,
             initial_history=history,
             budget=budget,
             temperature=temperature,
             max_tokens=max_tokens,
+            library=library,
+            memory=memory,
+            session_id=session_id,
         )
     if mode == "research":
         if demo:
@@ -424,6 +443,7 @@ class _Connection:
         research_persistence: ResearchPersistence | None = None,
         retain_history: bool = True,
         audit_enabled: bool = True,
+        settings_service: SettingsService | None = None,
         research_notes: NotesStore | None = None,
         research_basis: str = "model_knowledge",
         research_web_available: bool = False,
@@ -449,12 +469,17 @@ class _Connection:
         )
         self._active_task: asyncio.Task[None] | None = None
         self._terminal_sent = False
+        self._terminal_in_progress = False
+        self._event_persistence_enabled = True
+        self._run_identity_reserved = False
+        self._history_refresh_run_id: str | None = None
         self._message_text: list[str] = []
         self._last_usage: dict[str, int] | None = None
         self._run_snapshot = run_snapshot or {"mode": mode}
         self._research_persistence = research_persistence
         self._retain_history = retain_history
         self._audit_enabled = audit_enabled
+        self._settings_service = settings_service
         self._research_notes = research_notes
         self._synthesis_used = False
         self._research_basis = research_basis
@@ -464,6 +489,10 @@ class _Connection:
         self._transport_attached = True
         self._search_provider = search_provider
         self._fallback_notified = False
+        # Library documents cited during this connection, mapped to the [n]
+        # the transcript shows. Per-connection, not per-turn: a document cited
+        # again in a later turn keeps the number the reader already learned.
+        self._document_citations: dict[str, int] = {}
         # The session-start capabilities payload, kept so later updates (e.g. a
         # search-provider fallback) re-emit the full shape rather than a
         # fragment that would clobber client-side capability state.
@@ -478,18 +507,58 @@ class _Connection:
         return self._active_task is not None and not self._active_task.done()
 
     @property
+    def terminal_sent(self) -> bool:
+        return self._terminal_sent
+
+    @property
     def detached(self) -> bool:
         return not self._transport_attached
 
     def attach_task(self, task: asyncio.Task[None]) -> None:
         self._active_task = task
 
+    def reserve_run_identity(self) -> str:
+        """Reserve a run ID before its task becomes visible to reconnects."""
+
+        self._identity.run_id = uuid.uuid4().hex
+        self._identity.turn_id = uuid.uuid4().hex
+        self._run_identity_reserved = True
+        return self._identity.run_id
+
+    def refresh_history_after(self, run_id: str) -> None:
+        """Mark an externally owned run whose retained history may arrive later."""
+
+        self._history_refresh_run_id = run_id
+
+    async def refresh_history_if_needed(self) -> bool:
+        """Rehydrate a retained attached run before this connection's next turn.
+
+        This method is called only after the process-wide registry says the
+        attached run is over. Private runs deliberately never cross the
+        connection boundary: their active replay is purged at completion and
+        their in-memory model context is not copied into a replacement loop.
+        """
+
+        run_id = self._history_refresh_run_id
+        if run_id is None or self._store is None or self._session_id is None:
+            return False
+        run = await self._store.get_run(run_id)
+        if run is None or run.session_id != self._session_id or not run.retain_history:
+            self._history_refresh_run_id = None
+            return False
+        restored = await self._store.messages(self._session_id)
+        self._loop.restore_history(restored)
+        self._persisted = len(self._loop.history)
+        self._history_refresh_run_id = None
+        return True
+
     async def send(self, event_type: str, payload: dict[str, Any]) -> None:
         """Send one event in the stable v2 envelope, persisting it first."""
         async with self._send_lock:
             frame = self._identity.envelope(event_type, payload)
             if (
-                self._store is not None
+                self._event_persistence_enabled
+                and self._store is not None
                 and self._identity.run_id is not None
                 and event_type not in {"prompt_ack"}
             ):
@@ -504,7 +573,8 @@ class _Connection:
                 except Exception:
                     pass
             if (
-                self._store is not None
+                self._event_persistence_enabled
+                and self._store is not None
                 and self._identity.run_id is not None
                 and event_type == "run_state"
             ):
@@ -572,10 +642,34 @@ class _Connection:
         )
         return row
 
+    async def announce_document_citation(self, document_id: str, title: str) -> None:
+        """Stream a cited library document so the transcript can show it.
+
+        Nothing is persisted here, unlike ``persist_and_announce_source``: the
+        document already has its own durable row, and the chip is a view of
+        that row rather than a second record of it. The ordinal is per-run and
+        stable per document, so the same handbook cited in three turns keeps
+        one number.
+        """
+
+        ordinal = self._document_citations.get(document_id)
+        if ordinal is None:
+            ordinal = len(self._document_citations) + 1
+            self._document_citations[document_id] = ordinal
+        await self.send(
+            "document_citation_added",
+            {
+                "document_id": document_id,
+                "title": title[:500],
+                "ordinal": ordinal,
+                "tool_call_id": self._loop.current_tool_call_id,
+            },
+        )
+
     async def record_file_change(self, change: dict[str, Any]) -> None:
         """Persist the pre-change file body as a session-owned revert point."""
 
-        if self._store is None or self._session_id is None:
+        if not self._retain_history or self._store is None or self._session_id is None:
             return
         before_content = str(change.get("before_content", ""))
         if len(before_content.encode("utf-8")) > 5 * 1024 * 1024:
@@ -683,7 +777,11 @@ class _Connection:
                     run_id=self._identity.run_id,
                     turn_id=self._identity.turn_id,
                 )
-            if self._store is not None and self._session_id is not None:
+            if (
+                self._retain_history
+                and self._store is not None
+                and self._session_id is not None
+            ):
                 try:
                     await self._store.record_approval(
                         req_id,
@@ -744,16 +842,47 @@ class _Connection:
                 self._transport_attached = False
                 return False
 
+    async def _snapshot_privacy_settings(self) -> str | None:
+        """Freeze retention/audit settings for the next run.
+
+        A WebSocket can carry many turns while Settings remains mounted. Reading
+        once at socket construction made later turns silently use stale privacy
+        choices. If the settings store itself is unavailable, fail closed for
+        content and audit retention while still allowing the local model turn.
+        """
+
+        if self._settings_service is None:
+            return None
+        try:
+            settings = await asyncio.to_thread(self._settings_service.get_settings)
+        except Exception:
+            self._retain_history = False
+            self._audit_enabled = False
+            return (
+                "Privacy settings could not be read; this run will not retain "
+                "history or write a security audit."
+            )
+        self._retain_history = settings.privacy.retain_history
+        self._audit_enabled = settings.privacy.audit_enabled
+        return None
+
     async def run_prompt(self, text: str) -> None:
         """Drive one turn, streaming every event to the socket, then persist it."""
-        audit = get_audit_log()
         async with self._turn_lock:
             self._cancel = CancelToken()
-            self._identity.run_id = uuid.uuid4().hex
-            self._identity.turn_id = uuid.uuid4().hex
+            if not self._run_identity_reserved:
+                self.reserve_run_identity()
+            self._run_identity_reserved = False
+            privacy_warning = await self._snapshot_privacy_settings()
             if self._research_persistence is not None:
-                self._research_persistence.begin_run(self._identity.run_id, text)
+                self._research_persistence.begin_run(
+                    self._identity.run_id,
+                    text,
+                    retain_history=self._retain_history,
+                )
             self._terminal_sent = False
+            self._terminal_in_progress = False
+            self._event_persistence_enabled = True
             self._message_text = []
             self._last_usage = None
             self._synthesis_used = False
@@ -764,6 +893,46 @@ class _Connection:
                 self._research_notes.begin_run()
             stopped = False
             try:
+                if self._store is not None and self._session_id is not None:
+                    try:
+                        await self._store.create_run(
+                            self._session_id,
+                            self._identity.run_id,
+                            self._identity.turn_id,
+                            self._run_snapshot,
+                            retain_history=self._retain_history,
+                        )
+                    except Exception:
+                        # Never acknowledge work that has no durable lifecycle
+                        # row. The live failure is intentionally generic so a
+                        # SQLite path or query cannot leak into the renderer.
+                        self._event_persistence_enabled = False
+                        self._terminal_sent = True
+                        await self.send(
+                            "error",
+                            {
+                                "code": "run_persistence_unavailable",
+                                "message": "The run could not be recorded in local storage.",
+                                "fatal": False,
+                            },
+                        )
+                        await self.send(
+                            "run_completed",
+                            {
+                                "status": "failed",
+                                "outcome": "persistence_error",
+                                "stopped": False,
+                                "error_code": "run_persistence_unavailable",
+                                "error": "The run could not be recorded in local storage.",
+                            },
+                        )
+                        return
+                audit = get_audit_log() if self._audit_enabled else None
+                # Persist the active user turn before any recall/provider work
+                # can emit a recoverable error.  The live renderer already has
+                # its optimistic copy and deduplicates this first run event.
+                # Private completion purges it atomically.
+                await self.send("prompt_started", {"text": text})
                 if self._vectors is not None:
                     try:
                         recalled = await self._vectors.recall(
@@ -779,6 +948,15 @@ class _Connection:
                     "prompt_ack",
                     {"accepted": True, "text_length": len(text)},
                 )
+                if privacy_warning is not None:
+                    await self.send(
+                        "error",
+                        {
+                            "code": "privacy_settings_unavailable",
+                            "message": privacy_warning,
+                            "fatal": False,
+                        },
+                    )
                 if self._mode == "research":
                     await self.send(
                         "research_basis_changed",
@@ -787,18 +965,6 @@ class _Connection:
                             "web_search_available": self._research_web_available,
                         },
                     )
-                if self._store is not None and self._session_id is not None:
-                    try:
-                        await self._store.create_run(
-                            self._session_id,
-                            self._identity.run_id,
-                            self._identity.turn_id,
-                            self._run_snapshot,
-                        )
-                    except Exception:
-                        # A run can still proceed if persistence is temporarily
-                        # unavailable; transcript saving reports its own error.
-                        pass
                 await self.send(
                     "run_snapshot",
                     {
@@ -813,7 +979,7 @@ class _Connection:
                         "message": "Preparing context and plan",
                     },
                 )
-                if self._audit_enabled:
+                if audit is not None:
                     await audit.turn(
                         self._session_id,
                         "start",
@@ -823,6 +989,7 @@ class _Connection:
                         turn_id=self._identity.turn_id,
                     )
                 pending_text: list[str] = []
+                pending_reasoning: list[str] = []
                 last_flush = time.monotonic()
 
                 async def flush_text() -> None:
@@ -836,6 +1003,23 @@ class _Connection:
                         )
                         pending_text.clear()
 
+                async def flush_reasoning() -> None:
+                    """Emit buffered reasoning as one public thinking frame."""
+                    if pending_reasoning:
+                        await self.send(
+                            "thinking_delta",
+                            {"delta": "".join(pending_reasoning)},
+                        )
+                        pending_reasoning.clear()
+
+                async def flush_deltas() -> None:
+                    # Only one buffer is normally populated because switching
+                    # stream kinds flushes the previous kind first. Keeping the
+                    # explicit order also protects the reasoning-before-answer
+                    # contract at the transition boundary.
+                    await flush_reasoning()
+                    await flush_text()
+
                 async for event in self._loop.run_turn(text, cancel=self._cancel):
                     # Coalesce token deltas. A 200-token answer otherwise sends 200
                     # separate JSON frames — 200 socket writes on this side and 200
@@ -843,6 +1027,7 @@ class _Connection:
                     # ~16 ms window (about one animation frame) keeps the output
                     # visibly streaming while cutting frames by an order of magnitude.
                     if event.type == "text_delta":
+                        await flush_reasoning()
                         pending_text.append(event.delta)
                         now = time.monotonic()
                         if (now - last_flush) >= _TEXT_FLUSH_INTERVAL_S:
@@ -850,8 +1035,17 @@ class _Connection:
                             last_flush = now
                         continue
 
+                    if event.type == "reasoning_delta":
+                        await flush_text()
+                        pending_reasoning.append(event.delta)
+                        now = time.monotonic()
+                        if (now - last_flush) >= _TEXT_FLUSH_INTERVAL_S:
+                            await flush_reasoning()
+                            last_flush = now
+                        continue
+
                     # Any other event is a boundary: flush first so ordering holds.
-                    await flush_text()
+                    await flush_deltas()
                     last_flush = time.monotonic()
                     if event.type == "turn_end":
                         stopped = event.stopped
@@ -866,6 +1060,7 @@ class _Connection:
                         }
                     elif (
                         event.type == "plan"
+                        and self._retain_history
                         and self._store is not None
                         and self._session_id is not None
                     ):
@@ -955,10 +1150,10 @@ class _Connection:
                     # Only a few event types are auditable; checking here avoids
                     # allocating and awaiting a coroutine that does nothing for
                     # every state/usage/plan event in the stream.
-                    if self._audit_enabled and event.type in _AUDITED_EVENTS:
+                    if audit is not None and event.type in _AUDITED_EVENTS:
                         await self._audit_event(audit, event)
 
-                await flush_text()
+                await flush_deltas()
                 # Persist on the *normal* path, not in `finally`. If the task is
                 # being cancelled (client vanished mid-turn), every `await` — including
                 # the thread hop SQLite needs — raises CancelledError immediately, so a
@@ -988,9 +1183,29 @@ class _Connection:
         error_message: str | None = None,
     ) -> None:
         """Persist and emit the one terminal event for the current run."""
-        if self._terminal_sent:
+        if self._terminal_sent or self._terminal_in_progress:
             return
-        self._terminal_sent = True
+        self._terminal_in_progress = True
+        try:
+            await self._complete_run_inner(
+                status=status,
+                outcome=outcome,
+                stopped=stopped,
+                error_code=error_code,
+                error_message=error_message,
+            )
+        finally:
+            self._terminal_in_progress = False
+
+    async def _complete_run_inner(
+        self,
+        *,
+        status: str,
+        outcome: str,
+        stopped: bool,
+        error_code: str | None = None,
+        error_message: str | None = None,
+    ) -> None:
         report_artifact = None
         report_error: str | None = None
         report_error_code: str | None = None
@@ -1033,7 +1248,11 @@ class _Connection:
                 artifact_id = uuid.uuid4().hex
                 citation_rows: list[dict[str, Any]] = []
                 citation_sources: list[dict[str, Any]] = []
-                if self._research_persistence is not None and self._research_notes is not None:
+                if (
+                    self._retain_history
+                    and self._research_persistence is not None
+                    and self._research_notes is not None
+                ):
                     run_sources = self._research_notes.run_unique_sources()
                     run_notes = self._research_notes.run_notes()
                     try:
@@ -1089,19 +1308,35 @@ class _Connection:
                             "source_count": source_count,
                             "citation_numbers": cited,
                         }
-                        if self._research_persistence is not None:
+                        if self._retain_history and self._research_persistence is not None:
                             metadata["citation_sources"] = citation_sources
-                        report_artifact = await self._store.upsert_artifact(
-                            artifact_id,
-                            self._session_id,
-                            run_id=self._identity.run_id,
-                            kind="report",
-                            title=_report_title(report_text),
-                            content=report_text,
-                            metadata=metadata,
-                        )
-                        if citation_rows:
-                            await self._store.replace_citations(artifact_id, citation_rows)
+                        if self._retain_history:
+                            report_artifact = await self._store.upsert_artifact(
+                                artifact_id,
+                                self._session_id,
+                                run_id=self._identity.run_id,
+                                kind="report",
+                                title=_report_title(report_text),
+                                content=report_text,
+                                metadata=metadata,
+                            )
+                            if citation_rows:
+                                await self._store.replace_citations(artifact_id, citation_rows)
+                        else:
+                            # Private reports remain available to the attached
+                            # renderer for this turn but never touch SQLite.
+                            now = time.time()
+                            report_artifact = ArtifactRow(
+                                id=artifact_id,
+                                session_id=self._session_id,
+                                run_id=self._identity.run_id,
+                                kind="report",
+                                title=_report_title(report_text),
+                                content=report_text,
+                                metadata={**metadata, "ephemeral": True},
+                                created_at=now,
+                                updated_at=now,
+                            )
                 except Exception:
                     if report_artifact is not None:
                         try:
@@ -1119,6 +1354,49 @@ class _Connection:
                 outcome = report_error_code or "report_failed"
                 error_code = report_error_code or "report_failed"
                 error_message = report_error
+        # Commit the lifecycle boundary before telling the renderer that the
+        # run is over. For private runs this same transaction removes every
+        # content-bearing row. A failed commit must never be presented as a
+        # successful task, even when the model itself completed normally.
+        if self._store is not None and self._identity.run_id is not None:
+            try:
+                await self._store.finish_run(
+                    self._identity.run_id,
+                    status=status,
+                    outcome=outcome,
+                    error_code=error_code,
+                    usage=self._last_usage,
+                )
+                if not self._retain_history:
+                    # Completion atomically removed replay content.  Keep the
+                    # remaining terminal UI frames live-only so they cannot
+                    # recreate private history after the commit.
+                    self._event_persistence_enabled = False
+            except Exception:
+                status = "failed"
+                outcome = "persistence_error"
+                stopped = False
+                error_code = "run_finalization_failed"
+                error_message = (
+                    "The run finished, but its durable status could not be saved."
+                )
+                report_error = None
+                report_error_code = None
+                if not self._retain_history:
+                    # A failed terminal metadata write must not turn a private
+                    # run into retained content.  Scrub independently; startup
+                    # reconciliation can fill in the interrupted metadata if
+                    # the database becomes writable again later.
+                    self._event_persistence_enabled = False
+                    try:
+                        await self._store.scrub_run_content(self._identity.run_id)
+                    except Exception:
+                        outcome = "privacy_cleanup_error"
+                        error_code = "privacy_cleanup_failed"
+                        error_message = (
+                            "Private run data could not be fully removed from local "
+                            "storage. Close and restart open Friday before continuing."
+                        )
         await self.send(
             "notification",
             {
@@ -1133,17 +1411,6 @@ class _Connection:
                 "message": error_message or outcome,
             },
         )
-        if self._store is not None and self._identity.run_id is not None:
-            try:
-                await self._store.finish_run(
-                    self._identity.run_id,
-                    status=status,
-                    outcome=outcome,
-                    error_code=error_code,
-                    usage=self._last_usage,
-                )
-            except Exception:
-                pass
         text = "".join(self._message_text)
         if text:
             await self.send("message_completed", {"content": text})
@@ -1167,6 +1434,18 @@ class _Connection:
                     "fatal": False,
                 },
             )
+        elif error_code in {
+            "run_finalization_failed",
+            "privacy_cleanup_failed",
+        } and error_message is not None:
+            await self.send(
+                "error",
+                {
+                    "code": error_code,
+                    "message": error_message,
+                    "fatal": error_code == "privacy_cleanup_failed",
+                },
+            )
         await self.send(
             "run_completed",
             {
@@ -1177,6 +1456,7 @@ class _Connection:
                 "error": error_message,
             },
         )
+        self._terminal_sent = True
 
     async def fail_run(self, message: str, code: str = "run_failed") -> None:
         self._loop.seal_failed_turn()
@@ -1581,6 +1861,17 @@ async def chat_socket(ws: WebSocket) -> None:
             research_notes = NotesStore()
             research_persistence = ResearchPersistence(store, session_id)
             await research_persistence.hydrate(research_notes)
+        # The document library is a chat-mode surface. Building it for every
+        # mode would construct a vector store on a coding session that will
+        # never query one.
+        chat_library = None
+        if mode == "chat" and store is not None:
+            try:
+                chat_library = get_library_service(store)
+            except Exception:
+                # Retrieval is an enhancement; a session must still start
+                # without it, answering from the model's own knowledge.
+                chat_library = None
         graph_available = False
         graph_runtime = None
         code_graph_state = "unavailable"
@@ -1648,8 +1939,44 @@ async def chat_socket(ws: WebSocket) -> None:
                 or selected_profile.capabilities.tool_calling is not False
             ),
             graph_available=graph_available,
+            # Chat mode only: the library and past-turn recall the model can
+            # call on purpose, rather than the fixed injection below.
+            library=chat_library,
+            memory=vectors if mode == "chat" else None,
+            session_id=session_id,
         )
+        # Session/provider setup can take long enough for a detached run to
+        # finish and persist after the first history read above. If no run is
+        # active at the last point before `ready`, reconcile now so its complete
+        # prompt/answer comes from history and is not duplicated by event replay.
+        # When a run is active, keep the earlier prefix and replay its live tail.
+        attached_task = active_session_task(session_id)
+        attached_run_id = active_session_run_id(session_id)
+        if attached_task is None:
+            restored = await store.messages(session_id)
+            loop.restore_history(restored)
+            # A run may have started while SQLite was being read. In that case
+            # the refreshed history is the correct prefix and its live tail is
+            # replayed below.
+            attached_task = active_session_task(session_id)
+            attached_run_id = active_session_run_id(session_id)
     except Exception as exc:  # bad workspace, etc. — tell the client, don't 500 silently
+        # The provider client is built well before the loop that owns it, and
+        # everything between can raise. Nothing else will ever close it on this
+        # path: no `_Connection` was constructed, so `close()` -- which reaches
+        # it through `self._loop._llm` -- is never called. Left here it leaks a
+        # pooled `httpx.AsyncClient` per failed start, and the triggers are the
+        # ordinary misconfigurations a user hits repeatedly while getting their
+        # workspace and Docker settings right.
+        if provider_client is not None:
+            closer = getattr(provider_client, "aclose", None)
+            if closer is not None:
+                try:
+                    await closer()
+                except Exception:  # noqa: BLE001
+                    # A failure to clean up must never replace the error the
+                    # user actually needs to read.
+                    pass
         await ws.send_json(
             RunIdentity(
                 session_id=session_id,
@@ -1693,6 +2020,7 @@ async def chat_socket(ws: WebSocket) -> None:
         research_persistence=research_persistence,
         retain_history=(app_settings.privacy.retain_history if app_settings else True),
         audit_enabled=(app_settings.privacy.audit_enabled if app_settings else True),
+        settings_service=settings_service,
         research_notes=research_notes,
         research_basis=research_basis,
         research_web_available=selected_search_provider is not None,
@@ -1717,11 +2045,16 @@ async def chat_socket(ws: WebSocket) -> None:
         # Wrap the raw persistence sink so each landed source is also streamed
         # to the client as a research_source_added frame.
         loop.set_persist_source_callback(conn.persist_and_announce_source)
+    if chat_library is not None:
+        # Chat mode only: the library tool announces which of the user's own
+        # documents an answer rests on, the same way research announces a URL.
+        loop.set_cite_document_callback(conn.announce_document_citation)
     # One resolution for both the ready frame and the capabilities payload —
     # they used to compute this separately and disagreed in demo research.
     reported_search_name = (
         "corpus" if (demo and mode == "research") else search_name
     )
+    ready_history_count = len(restored)
     await conn.send_ready(
         {
             "mode": mode,
@@ -1769,12 +2102,28 @@ async def chat_socket(ws: WebSocket) -> None:
             after_sequence = -1
         after_sequence = max(-1, min(after_sequence, 10_000_000))
         recent_runs = await store.runs(session_id, 1)
-        active = active_session_task(session_id)
+        current_session = await store.get_session(session_id)
+        history_advanced = bool(
+            current_session is not None
+            and current_session.message_count > ready_history_count
+        )
+        active = attached_task
+        active_run_id = attached_run_id
+        if active is None:
+            # Include a run that began after the pre-ready snapshot.
+            active = active_session_task(session_id)
+            active_run_id = active_session_run_id(session_id)
         # A brand-new renderer has no cursor. If the backend still owns a run,
         # replay that run from its beginning so state and pending approvals can
         # be reconstructed after a full renderer reload.
-        if recent_runs and (after_sequence >= 0 or active is not None):
-            run_id = recent_runs[0].id
+        if (recent_runs or active_run_id is not None) and (
+            after_sequence >= 0 or active is not None or history_advanced
+        ):
+            run_id = active_run_id or recent_runs[0].id
+            if active_run_id is not None or history_advanced:
+                conn.refresh_history_after(run_id)
+            requested_run_id = ws.query_params.get("after_run_id")
+            replay_cursor = after_sequence if requested_run_id == run_id else -1
             # A completed run has no live relay to deliver pages after the first
             # 1,000 events, so drain its durable backlog here. For an active run,
             # replay only one page synchronously and hand off immediately to the
@@ -1784,14 +2133,26 @@ async def chat_socket(ws: WebSocket) -> None:
                 conn,
                 store,
                 run_id,
-                after_sequence=after_sequence,
+                after_sequence=replay_cursor,
                 drain_all=active is None,
             )
+            completed: RunRow | None = None
             if active is not None and not conn.detached:
                 relay_task = asyncio.create_task(
                     _relay_active_run(conn, store, session_id, run_id, cursor),
                     name=f"open-friday-run-relay-{session_id}",
                 )
+            else:
+                completed = await store.get_run(run_id)
+                terminal_recorded = await store.has_run_event(run_id, "run_completed")
+                if completed is None or terminal_recorded:
+                    completed = None
+            if active is None and completed is not None and completed.completed_at is not None:
+                # Private completion purges run_events by contract, and any run
+                # can crash after its metadata commit but before the live frame.
+                # A sanitized summary from the run row lets a reconnect clear
+                # its busy state without restoring any discarded content.
+                await _forward_terminal_summary(conn, completed, cursor)
 
     try:
         while True:
@@ -1829,6 +2190,12 @@ async def chat_socket(ws: WebSocket) -> None:
                 # Run the turn concurrently so approval replies (which arrive on
                 # this same receive loop) aren't blocked behind the turn.
                 active = active_session_task(session_id)
+                if active is not None and conn.terminal_sent:
+                    # `run_completed` promises that a new prompt is safe. Give
+                    # the just-finished task one scheduling turn to return and
+                    # release its registry entry rather than replying busy.
+                    await asyncio.gather(active, return_exceptions=True)
+                    active = active_session_task(session_id)
                 if (
                     conn.busy
                     or active is not None
@@ -1836,6 +2203,60 @@ async def chat_socket(ws: WebSocket) -> None:
                 ):
                     await conn.send_busy()
                     continue
+                if relay_task is not None:
+                    try:
+                        await asyncio.wait_for(
+                            asyncio.shield(relay_task),
+                            timeout=_RELAY_HANDOFF_TIMEOUT_S,
+                        )
+                    except TimeoutError:
+                        await conn.send(
+                            "error",
+                            {
+                                "code": "session_sync_pending",
+                                "message": (
+                                    "The previous run is still synchronizing. "
+                                    "Try the prompt again in a moment."
+                                ),
+                                "retryable": True,
+                            },
+                        )
+                        continue
+                    except Exception:
+                        await conn.send(
+                            "error",
+                            {
+                                "code": "session_sync_failed",
+                                "message": (
+                                    "The previous run could not be restored safely. "
+                                    "Reconnect before sending another prompt."
+                                ),
+                                "retryable": True,
+                            },
+                        )
+                        continue
+                    relay_task = None
+                # The registry can change while the final relay is awaited.
+                # Recheck before replacing model history or reserving an ID.
+                if active_session_task(session_id) is not None:
+                    await conn.send_busy()
+                    continue
+                try:
+                    await conn.refresh_history_if_needed()
+                except Exception:
+                    await conn.send(
+                        "error",
+                        {
+                            "code": "session_sync_failed",
+                            "message": (
+                                "The previous run could not be restored safely. "
+                                "Reconnect before sending another prompt."
+                            ),
+                            "retryable": True,
+                        },
+                    )
+                    continue
+                run_id = conn.reserve_run_identity()
                 task = asyncio.create_task(_guarded_run(conn, text))
                 if session_id:
                     try:
@@ -1845,6 +2266,7 @@ async def chat_socket(ws: WebSocket) -> None:
                             workspace_root=workspace,
                             cancel=conn.stop,
                             approval=conn.resolve_approval,
+                            run_id=run_id,
                         )
                     except RuntimeError:
                         task.cancel()
@@ -2053,6 +2475,37 @@ async def _replay_persisted_run(
     return cursor
 
 
+async def _forward_terminal_summary(
+    conn: _Connection,
+    run: RunRow,
+    after_sequence: int,
+) -> bool:
+    """Send a metadata-only terminal frame reconstructed from a run row."""
+
+    if conn.detached or run.completed_at is None:
+        return False
+    identity = RunIdentity(
+        session_id=run.session_id,
+        run_id=run.id,
+        turn_id=run.turn_id,
+        sequence=max(-1, after_sequence),
+        protocol_version=PROTOCOL_VERSION_V2,
+    )
+    return await conn.forward_persisted(
+        identity.envelope(
+            "run_completed",
+            {
+                "status": run.status,
+                "outcome": run.outcome or run.status,
+                "stopped": run.status == "cancelled",
+                "error_code": run.error_code,
+                # Error text is intentionally not part of private run metadata.
+                "error": None,
+            },
+        )
+    )
+
+
 async def _relay_active_run(
     conn: _Connection,
     store: SessionStore,
@@ -2072,15 +2525,26 @@ async def _relay_active_run(
             if not await conn.forward_persisted(event.payload):
                 return
             cursor = max(cursor, event.sequence)
-        if active_session_task(session_id) is None:
+        # Stop relaying when *this* run leaves the registry. A user can start a
+        # later run on the same session before this polling task observes the
+        # old task's completion; checking only for "any active task" would then
+        # keep the stale relay alive and allow old frames to interleave with the
+        # new run.
+        if active_session_run_id(session_id) != run_id:
             # Drain every final page: a command may persist several thousand
             # output events between this relay's polls and task completion.
-            await _replay_persisted_run(
+            cursor = await _replay_persisted_run(
                 conn,
                 store,
                 run_id,
                 after_sequence=cursor,
                 drain_all=True,
             )
+            completed = await store.get_run(run_id)
+            if (
+                completed is not None
+                and not await store.has_run_event(run_id, "run_completed")
+            ):
+                await _forward_terminal_summary(conn, completed, cursor)
             return
         await asyncio.sleep(0.1)

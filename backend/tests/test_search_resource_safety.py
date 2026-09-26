@@ -202,11 +202,13 @@ def test_pdf_worker_removes_launch_provider_search_and_proxy_secrets(monkeypatch
                 "PATH": "safe-runtime-path",
             }
         )
-        monkeypatch.setattr(fetch_page, "_apply_posix_pdf_limits", lambda _seconds: None)
+        monkeypatch.setattr(
+            fetch_page, "_apply_posix_pdf_limits", lambda _seconds, *_limits: None
+        )
         monkeypatch.setattr(
             fetch_page,
             "_pdf_to_text",
-            lambda _body: (
+            lambda _body, **_limits: (
                 json.dumps({name: os.getenv(name) for name in inspected}),
                 None,
             ),
@@ -288,7 +290,7 @@ async def test_pdf_timeout_forcibly_terminates_worker(monkeypatch):
 
     context = _HungContext()
     monkeypatch.setattr(fetch_page, "_PDF_POLL_INTERVAL_S", 0.001)
-    monkeypatch.setattr(fetch_page, "_assign_windows_job", lambda _pid: None)
+    monkeypatch.setattr(fetch_page, "_assign_windows_job", lambda _pid, *_limits: None)
 
     with pytest.raises(fetch_page.PdfExtractionError, match="exceeded"):
         await fetch_page._run_pdf_worker(

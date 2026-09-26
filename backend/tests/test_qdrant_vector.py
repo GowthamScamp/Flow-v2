@@ -15,6 +15,17 @@ from app.memory.vector import (
 from app.memory.db import SessionStore
 
 
+_OPEN_STORES: list[QdrantVectorStore] = []
+
+
+@pytest.fixture(autouse=True)
+def _close_memory_stores():
+    yield
+    for store in reversed(_OPEN_STORES):
+        store.close()
+    _OPEN_STORES.clear()
+
+
 class _FakeEmbedder:
     def embed(self, texts):
         for text in texts:
@@ -38,6 +49,9 @@ def _memory_store(model: str = "BAAI/bge-small-en-v1.5") -> QdrantVectorStore:
     store._dimension = None
     store._ready = False
     store._collection_lock = threading.Lock()
+    store._close_lock = threading.Lock()
+    store._closed = False
+    _OPEN_STORES.append(store)
     return store
 
 
@@ -123,3 +137,47 @@ async def test_session_deletion_retries_qdrant_cleanup_from_durable_outbox(
     assert healthy["completed"] == 1
     assert healthy["pending"] == 0
     assert vectors.calls == [session_id, session_id]
+
+
+@pytest.mark.asyncio
+async def test_recall_can_be_restricted_to_one_kind_of_memory():
+    """Conversation turns and library documents share one collection.
+
+    Without a filter, asking the library a question also retrieves whatever was
+    said in some unrelated chat, and a document search cites a conversation as
+    though it were a source.
+    """
+
+    store = _memory_store()
+    await store.remember(
+        "Python is a language.",
+        {"session_id": "s1", "source_type": "conversation_turn"},
+    )
+    await store.remember(
+        "Python typing guide, chapter 1.",
+        {"document_id": "d1", "source_type": "document"},
+    )
+
+    documents = await store.recall("python", limit=5, source_type="document")
+    turns = await store.recall("python", limit=5, source_type="conversation_turn")
+
+    assert [item.metadata.get("document_id") for item in documents] == ["d1"]
+    assert all(item.metadata.get("source_type") == "conversation_turn" for item in turns)
+
+
+@pytest.mark.asyncio
+async def test_recall_without_a_filter_still_returns_everything():
+    store = _memory_store()
+    await store.remember("a turn", {"session_id": "s1", "source_type": "conversation_turn"})
+    await store.remember("a document", {"document_id": "d1", "source_type": "document"})
+
+    assert len(await store.recall("a", limit=5)) == 2
+
+
+def test_close_is_idempotent():
+    store = _memory_store()
+
+    store.close()
+    store.close()
+
+    assert store._closed is True

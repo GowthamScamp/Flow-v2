@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import closing
 
 import pytest
 
@@ -49,7 +50,7 @@ async def test_session_prune_is_strict_and_cascades_dependents(tmp_path):
     )
 
     cutoff = 1_000.0
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection, connection:
         connection.execute("UPDATE sessions SET updated_at=? WHERE id=?", (cutoff - 10, old))
         connection.execute("UPDATE sessions SET updated_at=? WHERE id=?", (cutoff, boundary))
         connection.execute("UPDATE sessions SET updated_at=? WHERE id=?", (cutoff + 10, fresh))
@@ -64,7 +65,7 @@ async def test_session_prune_is_strict_and_cascades_dependents(tmp_path):
     assert await store.research_note("old-note") is None
     assert await store.get_session(boundary) is not None
     assert await store.get_session(fresh) is not None
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection, connection:
         assert connection.execute("SELECT COUNT(*) FROM plans WHERE session_id=?", (old,)).fetchone()[0] == 0
         assert connection.execute("SELECT COUNT(*) FROM approvals WHERE session_id=?", (old,)).fetchone()[0] == 0
 

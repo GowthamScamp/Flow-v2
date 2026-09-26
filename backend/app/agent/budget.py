@@ -11,6 +11,7 @@ adapters report real usage, which the loop prefers when available.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 
 from .events import ChatMessage
@@ -30,6 +31,16 @@ def estimate_history_tokens(messages: list[ChatMessage]) -> int:
     total = 0
     for m in messages:
         total += estimate_tokens(m.content)
+        if m.provider_reasoning_details:
+            total += estimate_tokens(
+                json.dumps(
+                    m.provider_reasoning_details,
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                )
+            )
+        else:
+            total += estimate_tokens(m.provider_reasoning)
         for tc in m.tool_calls:
             total += estimate_tokens(tc.arguments) + estimate_tokens(tc.name)
     return total

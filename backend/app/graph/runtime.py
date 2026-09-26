@@ -36,15 +36,36 @@ from ..sandbox.process import (
     subprocess_group_options,
     terminate_process_tree,
 )
+from .view import (
+    DEFAULT_VIEW_NODES,
+    GraphIndex,
+    GraphView,
+    GraphViewError,
+    build_index,
+    symbols_from_index,
+    view_from_index,
+)
 
 #: The only flags this module ever passes through. Everything else reaching
 #: ``run_query`` is caller text and must stay positional — see the check there.
-_FIXED_FLAGS = frozenset({"--budget", "--depth"})
+_FIXED_FLAGS = frozenset({"--budget", "--depth", "--top"})
+
+#: The read-only graphify subcommands a caller may reach, and the single source
+#: of truth for that decision. Three places used to spell this list out
+#: independently -- the check in ``run_query``, the ``code_graph`` tool's
+#: ``action`` enum, and the REST ``Literal`` in ``api/schemas.py`` -- which is
+#: how the list drifted from what it was believed to permit the last time it was
+#: touched. The other two now derive from or are asserted against this one, and
+#: ``test_graph_action_contract.py`` fails if any of them disagrees.
+GRAPH_QUERY_ACTIONS = frozenset({"query", "path", "explain", "affected", "god-nodes"})
 
 _QUERY_TIMEOUT_S = 60.0
 _MAX_QUERY_OUTPUT_CHARS = 24_000
 _MAX_STATUS_PARSE_BYTES = 50 * 1024 * 1024
 _PROGRESS_TAIL_CHARS = 1_000
+#: graphify's own prose about the repository, rendered read-only in the app.
+_MAX_OVERVIEW_DOC_BYTES = 512 * 1024
+_MAX_OVERVIEW_DOC_CHARS = 400_000
 
 
 class GraphifyError(RuntimeError):
@@ -69,6 +90,31 @@ def _graph_json(workspace_dir: str | Path) -> Path:
     return Path(workspace_dir) / "graphify-out" / "graph.json"
 
 
+def _read_confined(root: Path, relative: str) -> str | None:
+    """Read one bounded text file, refusing anything that escapes ``root``.
+
+    The workspace is user-supplied, so ``graphify-out/`` is not a directory this
+    process owns: a symlink dropped there would otherwise turn a documentation
+    read into a read of any file the backend can reach.
+    """
+
+    candidate = root / relative
+    try:
+        if candidate.is_symlink() or not candidate.is_file():
+            return None
+        resolved = candidate.resolve(strict=True)
+        if not resolved.is_relative_to(root):
+            return None
+        if resolved.stat().st_size > _MAX_OVERVIEW_DOC_BYTES:
+            text = resolved.read_text(encoding="utf-8", errors="replace")[
+                :_MAX_OVERVIEW_DOC_CHARS
+            ]
+            return text + "\n\n*(truncated)*"
+        return resolved.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+
+
 class GraphifyRuntime:
     def __init__(self, settings: SettingsService) -> None:
         self._settings = settings
@@ -80,6 +126,12 @@ class GraphifyRuntime:
         self._last_error: dict[str, str] = {}
         # (path, mtime_ns, size) -> (node_count, edge_count) parse cache.
         self._count_cache: dict[str, tuple[int, int, int, int]] = {}
+        # One indexed workspace at a time: (path, mtime_ns, size, index).
+        # Deliberately not a per-workspace dict -- the index of a large repo is
+        # the biggest object this process holds, and a user looks at one
+        # workspace's map at a time. Keeping every workspace ever opened would
+        # trade a re-parse nobody notices for memory that never comes back.
+        self._index_cache: tuple[str, int, int, GraphIndex] | None = None
 
     # -- configuration -----------------------------------------------------
 
@@ -144,6 +196,108 @@ class GraphifyRuntime:
         if node_count is not None and edge_count is not None:
             self._count_cache[str(graph)] = (mtime_ns, size, node_count, edge_count)
         return node_count, edge_count
+
+    # -- drawable views ----------------------------------------------------
+
+    def _load_index(self, workspace_dir: str | Path) -> GraphIndex:
+        """Parse and index this workspace's graph, reusing the last parse.
+
+        Synchronous and potentially slow on a large graph: every caller reaches
+        it through ``asyncio.to_thread`` so the event loop keeps serving the
+        rest of the app while a 50 MB document is parsed.
+        """
+
+        graph = _graph_json(workspace_dir)
+        try:
+            stat = graph.stat()
+        except OSError as exc:
+            raise GraphifyError(
+                "no code graph is built for this workspace yet; build it from "
+                "the Graph panel, or it will build automatically in the "
+                "background once a coding session starts."
+            ) from exc
+        if stat.st_size > _MAX_STATUS_PARSE_BYTES:
+            raise GraphifyError(
+                f"this workspace's graph is {stat.st_size // (1024 * 1024)} MB, "
+                f"larger than the {_MAX_STATUS_PARSE_BYTES // (1024 * 1024)} MB "
+                "this build will parse. Use the query box, which streams through "
+                "graphify instead of loading the whole graph."
+            )
+        cached = self._index_cache
+        key = str(graph)
+        if (
+            cached is not None
+            and cached[0] == key
+            and cached[1] == stat.st_mtime_ns
+            and cached[2] == stat.st_size
+        ):
+            return cached[3]
+        try:
+            data = json.loads(graph.read_text(encoding="utf-8", errors="replace"))
+        except (OSError, ValueError) as exc:
+            raise GraphifyError(f"the code graph could not be read: {exc}") from exc
+        try:
+            index = build_index(data)
+        except GraphViewError as exc:
+            raise GraphifyError(str(exc)) from exc
+        self._index_cache = (key, stat.st_mtime_ns, stat.st_size, index)
+        return index
+
+    async def graph_view(
+        self,
+        workspace_dir: str | Path,
+        *,
+        focus: str | None = None,
+        group: str | None = None,
+        depth: int = 2,
+        limit: int = DEFAULT_VIEW_NODES,
+    ) -> GraphView:
+        """A bounded, drawable projection of the workspace graph."""
+
+        index = await asyncio.to_thread(self._load_index, workspace_dir)
+        try:
+            return view_from_index(
+                index, focus=focus, group=group, depth=depth, limit=limit
+            )
+        except GraphViewError as exc:
+            raise GraphifyError(str(exc)) from exc
+
+    async def graph_symbols(
+        self, workspace_dir: str | Path, query: str, *, limit: int = 20
+    ) -> list[dict[str, object]]:
+        """Node labels matching ``query``, for ``@symbol`` completion."""
+
+        if not query.strip():
+            return []
+        index = await asyncio.to_thread(self._load_index, workspace_dir)
+        return symbols_from_index(index, query, limit=limit)
+
+    async def overview_documents(
+        self, workspace_dir: str | Path
+    ) -> dict[str, str | None]:
+        """graphify's own prose about the repository, if the build wrote any.
+
+        ``GRAPH_REPORT.md`` and ``wiki/index.md`` are produced alongside
+        graph.json and were never surfaced anywhere. Both are read strictly from
+        inside ``graphify-out/`` and capped, because the workspace they live in
+        is user-supplied and a symlink placed there must not become a read of an
+        arbitrary file.
+        """
+
+        return await asyncio.to_thread(self._read_overview_documents, workspace_dir)
+
+    def _read_overview_documents(
+        self, workspace_dir: str | Path
+    ) -> dict[str, str | None]:
+        out = Path(workspace_dir) / "graphify-out"
+        try:
+            root = out.resolve(strict=True)
+        except OSError:
+            return {"report": None, "wiki": None}
+        documents: dict[str, str | None] = {}
+        for key, relative in (("report", "GRAPH_REPORT.md"), ("wiki", "wiki/index.md")):
+            documents[key] = _read_confined(root, relative)
+        return documents
 
     # -- build / update ----------------------------------------------------
 
@@ -326,13 +480,7 @@ class GraphifyRuntime:
                 "automatically in the background, or can be started from the "
                 "Graph panel."
             )
-        # Kept in step with the two callers that can actually reach here: the
-        # `code_graph` tool's validation and the REST `Literal` in
-        # api/schemas.py. This set also carried "god-nodes", which neither
-        # caller could produce -- an unreachable entry in a security-relevant
-        # allowlist, which is how such a list starts drifting away from what it
-        # is believed to permit.
-        if action not in {"query", "path", "explain", "affected"}:
+        if action not in GRAPH_QUERY_ACTIONS:
             raise GraphifyError(f"unsupported graph action: {action}")
 
         # Free-text arguments here originate from the model (via the code_graph

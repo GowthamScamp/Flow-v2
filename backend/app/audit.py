@@ -91,7 +91,6 @@ class AuditLog:
         ensure_private_file(self._path)
         self._lock = asyncio.Lock()
         self.dropped = 0
-        self._fh = None
         self._max_bytes = max(1_024, max_bytes)
         self._backups = max(1, backups)
 
@@ -100,16 +99,19 @@ class AuditLog:
         return self._path
 
     def _write_sync(self, record: dict[str, Any]) -> None:
-        if self._fh is None:
-            self._fh = self._path.open("a", encoding="utf-8")
-            ensure_private_file(self._path)
-        if self._fh.tell() >= self._max_bytes:
-            self.close()
+        try:
+            size = self._path.stat().st_size
+        except FileNotFoundError:
+            size = 0
+        if size >= self._max_bytes:
             self._rotate_sync()
-            self._fh = self._path.open("a", encoding="utf-8")
+        # Keep ownership local to one write. A cached append handle leaked when
+        # callers created a short-lived AuditLog, and it also held the file open
+        # across retention/rotation boundaries on Windows.
+        with self._path.open("a", encoding="utf-8") as handle:
             ensure_private_file(self._path)
-        self._fh.write(json.dumps(record, ensure_ascii=False) + "\n")
-        self._fh.flush()
+            handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+            handle.flush()
 
     def _rotate_sync(self) -> None:
         oldest = self._path.with_name(f"{self._path.name}.{self._backups}")
@@ -123,11 +125,9 @@ class AuditLog:
             self._path.replace(self._path.with_name(f"{self._path.name}.1"))
 
     def close(self) -> None:
-        if self._fh is not None:
-            try:
-                self._fh.close()
-            finally:
-                self._fh = None
+        # Kept for API compatibility with process-level reset/shutdown paths.
+        # Writes own and close their handles synchronously.
+        return None
 
     async def record(self, event: str, session_id: str | None = None, **fields: Any) -> None:
         safe_fields = redact_sensitive(fields)

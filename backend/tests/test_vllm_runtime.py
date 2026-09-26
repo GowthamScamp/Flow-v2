@@ -77,6 +77,8 @@ def test_vllm_runtime_schema_rejects_command_like_identifiers():
     with pytest.raises(ValidationError):
         VllmRuntimeConfig(mode="managed", tool_call_parser="parser;touch")
     with pytest.raises(ValidationError):
+        VllmRuntimeConfig(mode="managed", reasoning_parser="parser;touch")
+    with pytest.raises(ValidationError):
         VllmRuntimeConfig(mode="managed", wsl_distribution="--exec")
 
 
@@ -86,12 +88,14 @@ def test_external_vllm_discards_managed_only_fields(tmp_path):
         model_path=tmp_path,
         chat_template_path=tmp_path / "template.jinja",
         tool_call_parser="hermes",
+        reasoning_parser="qwen3",
         tensor_parallel_size=4,
         wsl_distribution="Ubuntu",
     )
     assert runtime.model_path is None
     assert runtime.chat_template_path is None
     assert runtime.tool_call_parser is None
+    assert runtime.reasoning_parser is None
     assert runtime.tensor_parallel_size == 1
     assert runtime.wsl_distribution is None
 
@@ -99,7 +103,12 @@ def test_external_vllm_discards_managed_only_fields(tmp_path):
 @pytest.mark.asyncio
 async def test_native_linux_command_uses_separate_argv_for_model_path(tmp_path, monkeypatch):
     model = _model_folder(tmp_path)
-    service = _service(tmp_path, model, tool_call_parser="hermes")
+    service = _service(
+        tmp_path,
+        model,
+        tool_call_parser="hermes",
+        reasoning_parser="qwen3",
+    )
     supervisor = VllmRuntimeSupervisor(service)
     profile = service.get_provider_profile("vllm")
     monkeypatch.setattr(runtime_module, "_is_windows", lambda: False)
@@ -113,6 +122,7 @@ async def test_native_linux_command_uses_separate_argv_for_model_path(tmp_path, 
     assert args[args.index("--host") + 1] == "127.0.0.1"
     assert args[args.index("--port") + 1] == "45123"
     assert args[args.index("--tool-call-parser") + 1] == "hermes"
+    assert args[args.index("--reasoning-parser") + 1] == "qwen3"
     assert str(model) in args
 
 

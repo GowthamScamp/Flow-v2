@@ -82,7 +82,15 @@ export function ModeHome({
     (item) => item.id === bootstrap.settings.selected_provider_id
   );
 
-  const allSelected = sessions.length > 0 && selected.size === sessions.length;
+  // Everything the user can act on is the selection intersected with what the
+  // filter currently shows. `selected` deliberately keeps ids the filter hides
+  // -- clearing the query brings them back -- but counting or deleting them
+  // would promise one thing and do another.
+  const visibleSelected = useMemo(
+    () => sessions.filter((item) => selected.has(item.id)),
+    [sessions, selected]
+  );
+  const allSelected = sessions.length > 0 && visibleSelected.length === sessions.length;
 
   function toggleSelected(id: string) {
     setSelected((current) => {
@@ -93,14 +101,47 @@ export function ModeHome({
     });
   }
 
+  /** Deselect the filtered rows, leaving selections outside the filter alone. */
+  function clearVisible() {
+    setSelected((current) => {
+      const next = new Set(current);
+      for (const item of sessions) next.delete(item.id);
+      return next;
+    });
+  }
+
+  /** Select or clear the filtered rows, leaving selections outside it alone. */
+  function toggleAllVisible() {
+    setSelected((current) => {
+      const next = new Set(current);
+      for (const item of sessions) {
+        if (allSelected) next.delete(item.id);
+        else next.add(item.id);
+      }
+      return next;
+    });
+  }
+
   async function deleteSelected() {
-    const chosen = sessions.filter((item) => selected.has(item.id));
+    const chosen = visibleSelected;
     if (!chosen.length) return;
     setDeleting(true);
     try {
       const removed = await removeMany(chosen);
-      // Keep anything that failed selected, so a retry does not need reselecting.
-      if (removed) setSelected(removed === chosen.length ? new Set() : selected);
+      if (!removed) return;
+      // On a clean run, drop what went. On a partial failure keep the batch
+      // selected so a retry needs no reselecting -- `removeMany` has already
+      // refreshed, so the rows that did go are gone from `sessions` and the
+      // count derived from it corrects itself. Always a new Set: handing React
+      // the same reference back is a no-op, which is why the old code's
+      // partial-failure branch never re-rendered at all.
+      setSelected((current) => {
+        const next = new Set(current);
+        if (removed === chosen.length) {
+          for (const item of chosen) next.delete(item.id);
+        }
+        return next;
+      });
     } finally {
       setDeleting(false);
     }
@@ -241,19 +282,17 @@ export function ModeHome({
                     // Some but not all: neither checked nor unchecked describes
                     // it, and clicking must extend the selection rather than
                     // silently drop what is already picked.
-                    if (node) node.indeterminate = selected.size > 0 && !allSelected;
+                    if (node) {
+                      node.indeterminate = visibleSelected.length > 0 && !allSelected;
+                    }
                   }}
-                  onChange={() =>
-                    setSelected(
-                      allSelected ? new Set() : new Set(sessions.map((item) => item.id))
-                    )
-                  }
+                  onChange={toggleAllVisible}
                   aria-label="Select all conversations"
                 />
                 Select all
               </label>
             )}
-            <label>
+            <label className="mode-search">
               <Search aria-hidden size={14} />
               <input
                 value={query}
@@ -265,12 +304,12 @@ export function ModeHome({
           </header>
           {sessions.length ? (
             <>
-              {selected.size > 0 && (
+              {visibleSelected.length > 0 && (
                 <div className="bulk-bar" role="status">
                   <strong>
-                    {selected.size} selected
+                    {visibleSelected.length} selected
                   </strong>
-                  <button className="quiet-action" onClick={() => setSelected(new Set())}>
+                  <button className="quiet-action" onClick={clearVisible}>
                     Clear
                   </button>
                   <button

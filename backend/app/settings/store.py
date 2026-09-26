@@ -5,13 +5,15 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from ..file_security import ensure_private_directory, ensure_private_file
 from ..operations.models import OperationRecord, OperationStatus
 from .models import AppSettings, ProviderProfile, SearchProfile, WorkspaceProfile, utc_now
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 10
 
 #: Columns added in v7 for the Perplexica model overrides. `optimization_mode`
 #: is non-nullable in the model, so existing rows need a value rather than NULL.
@@ -21,6 +23,14 @@ _SEARCH_PROFILE_V7_COLUMNS: tuple[tuple[str, str], ...] = (
     ("embedding_provider", "embedding_provider TEXT"),
     ("embedding_model", "embedding_model TEXT"),
     ("optimization_mode", "optimization_mode TEXT NOT NULL DEFAULT 'balanced'"),
+)
+
+#: v9: Perplexica can scope a search to academic or community corpora and take
+#: framing for its answering model. Both were unreachable while the adapter
+#: hardcoded ``["web"]`` and sent no instructions.
+_SEARCH_PROFILE_V9_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("sources", "sources TEXT"),
+    ("system_instructions", "system_instructions TEXT"),
 )
 
 
@@ -57,13 +67,18 @@ class SettingsStore:
             row = conn.execute("PRAGMA user_version").fetchone()
         return int(row[0])
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
         conn = sqlite3.connect(self.path, timeout=5.0)
-        ensure_private_file(self.path)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("PRAGMA busy_timeout = 5000")
-        return conn
+        try:
+            ensure_private_file(self.path)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys = ON")
+            conn.execute("PRAGMA busy_timeout = 5000")
+            with conn:
+                yield conn
+        finally:
+            conn.close()
 
     def _migrate(self) -> None:
         with self._lock, self._connect() as conn:
@@ -153,6 +168,8 @@ class SettingsStore:
                         embedding_provider TEXT,
                         embedding_model TEXT,
                         optimization_mode TEXT NOT NULL DEFAULT 'balanced',
+                        sources TEXT,
+                        system_instructions TEXT,
                         enabled INTEGER NOT NULL,
                         last_health TEXT NOT NULL,
                         last_error TEXT,
@@ -372,6 +389,56 @@ class SettingsStore:
                     (8, utc_now().isoformat()),
                 )
                 conn.execute("PRAGMA user_version = 8")
+                current = 8
+            if current < 9:
+                columns = {
+                    row["name"]
+                    for row in conn.execute("PRAGMA table_info(search_profiles)").fetchall()
+                }
+                for column, ddl in _SEARCH_PROFILE_V9_COLUMNS:
+                    if column not in columns:
+                        conn.execute(f"ALTER TABLE search_profiles ADD COLUMN {ddl}")
+                # Left NULL rather than backfilled with '["web"]': the row
+                # reader maps a missing value to the model default, so one
+                # representation of "unset" is enough and existing profiles keep
+                # behaving exactly as they did.
+                conn.execute(
+                    "INSERT OR REPLACE INTO settings_migrations(version, applied_at) VALUES (?, ?)",
+                    (9, utc_now().isoformat()),
+                )
+                conn.execute("PRAGMA user_version = 9")
+                current = 9
+            if current < 10:
+                # Semantic memory gained an embedded backend and defaults to it,
+                # so a new install works with no Qdrant server. Applying that
+                # default to an install that already *has* one would point it at
+                # an empty local store and look exactly like amnesia, so an
+                # enabled install is pinned to "server" -- which is what it was.
+                #
+                # A disabled install has nothing stored to strand and takes the
+                # new default, which is what makes enabling it afterwards work
+                # with no setup.
+                row = conn.execute(
+                    "SELECT payload_json FROM app_settings WHERE singleton_id = 1"
+                ).fetchone()
+                if row is not None:
+                    try:
+                        payload = json.loads(row["payload_json"])
+                    except (TypeError, ValueError):
+                        payload = None
+                    if isinstance(payload, dict):
+                        memory = payload.get("memory")
+                        if isinstance(memory, dict) and "backend" not in memory:
+                            memory["backend"] = "server" if memory.get("enabled") else "local"
+                            conn.execute(
+                                "UPDATE app_settings SET payload_json = ? WHERE singleton_id = 1",
+                                (json.dumps(payload),),
+                            )
+                conn.execute(
+                    "INSERT OR REPLACE INTO settings_migrations(version, applied_at) VALUES (?, ?)",
+                    (10, utc_now().isoformat()),
+                )
+                conn.execute("PRAGMA user_version = 10")
 
     # -- global application settings -------------------------------------
 
@@ -629,6 +696,8 @@ class SettingsStore:
             saved.embedding_provider,
             saved.embedding_model,
             saved.optimization_mode,
+            json.dumps(saved.sources),
+            saved.system_instructions,
             int(saved.enabled),
             saved.last_health.value,
             saved.last_error,
@@ -644,9 +713,10 @@ class SettingsStore:
                         id, name, kind, base_url, secret_ref, max_results,
                         timeout_seconds, chat_provider, chat_model,
                         embedding_provider, embedding_model, optimization_mode,
+                        sources, system_instructions,
                         enabled, last_health, last_error,
                         last_checked_at, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(id) DO UPDATE SET
                         name=excluded.name,
                         kind=excluded.kind,
@@ -659,6 +729,8 @@ class SettingsStore:
                         embedding_provider=excluded.embedding_provider,
                         embedding_model=excluded.embedding_model,
                         optimization_mode=excluded.optimization_mode,
+                        sources=excluded.sources,
+                        system_instructions=excluded.system_instructions,
                         enabled=excluded.enabled,
                         last_health=excluded.last_health,
                         last_error=excluded.last_error,
@@ -802,6 +874,17 @@ class SettingsStore:
             # key so the model default applies rather than failing validation.
             if data.get("optimization_mode") is None:
                 data.pop("optimization_mode", None)
+            # `sources` is stored as a JSON list. A NULL is a row written before
+            # v9, and an unparseable value is a row some other tool wrote; both
+            # mean "unset", which the model default answers with ["web"].
+            raw_sources = data.pop("sources", None)
+            if raw_sources is not None:
+                try:
+                    parsed = json.loads(raw_sources)
+                except (TypeError, ValueError):
+                    parsed = None
+                if isinstance(parsed, list) and parsed:
+                    data["sources"] = parsed
             return SearchProfile.model_validate(data)
         except Exception as exc:
             raise SettingsStoreError(f"stored search profile '{row['id']}' is invalid") from exc

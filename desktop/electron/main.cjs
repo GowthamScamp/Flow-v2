@@ -51,6 +51,9 @@ const READY_PREFIX = "OPEN_FRIDAY_READY";
 const STARTUP_TIMEOUT_MS = 60_000;
 const BACKEND_GRACEFUL_SHUTDOWN_MS = 15_000;
 const BACKEND_FORCE_KILL_MS = 5_000;
+const DESKTOP_LOG_MAX_BYTES = 5 * 1024 * 1024;
+const DESKTOP_LOG_BACKUPS = 3;
+const DESKTOP_LOG_ENTRY_MAX_CHARS = 64 * 1024;
 
 /** @type {import("node:child_process").ChildProcess | null} */
 let backend = null;
@@ -117,9 +120,28 @@ function applyDesktopPreferences(value) {
 }
 
 function log(...parts) {
-  const line = `[${new Date().toISOString()}] ${parts.join(" ")}\n`;
+  const message = parts.join(" ");
+  const boundedMessage = message.length > DESKTOP_LOG_ENTRY_MAX_CHARS
+    ? `${message.slice(0, DESKTOP_LOG_ENTRY_MAX_CHARS)}… [truncated]`
+    : message;
+  const line = `[${new Date().toISOString()}] ${boundedMessage}\n`;
   try {
-    fs.appendFileSync(logFile, line);
+    const currentSize = fs.statSync(logFile, { throwIfNoEntry: false })?.size || 0;
+    if (currentSize + Buffer.byteLength(line, "utf8") > DESKTOP_LOG_MAX_BYTES) {
+      // Do not preserve an unbounded log created by an older build. Normal
+      // rotations archive at most DESKTOP_LOG_MAX_BYTES per generation.
+      if (currentSize > DESKTOP_LOG_MAX_BYTES) {
+        fs.rmSync(logFile, { force: true });
+      } else {
+        fs.rmSync(`${logFile}.${DESKTOP_LOG_BACKUPS}`, { force: true });
+        for (let index = DESKTOP_LOG_BACKUPS - 1; index >= 1; index -= 1) {
+          const source = `${logFile}.${index}`;
+          if (fs.existsSync(source)) fs.renameSync(source, `${logFile}.${index + 1}`);
+        }
+        if (fs.existsSync(logFile)) fs.renameSync(logFile, `${logFile}.1`);
+      }
+    }
+    fs.appendFileSync(logFile, line, { encoding: "utf8", mode: 0o600 });
   } catch {
     /* logging must never break startup */
   }
@@ -378,6 +400,10 @@ function startBackend() {
   backend = spawn(target.command, [...target.args, "--port", "0"], {
     cwd: target.cwd,
     env,
+    // A dedicated POSIX process group lets the emergency shutdown path kill
+    // ordinary descendants in one signal. Separately-sessioned children (for
+    // example managed vLLM) are also found through the process tree below.
+    detached: process.platform !== "win32",
     windowsHide: true,
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -461,16 +487,83 @@ function waitForChildExit(child, timeoutMs) {
   });
 }
 
+/**
+ * Snapshot every POSIX descendant while the backend still owns the tree.
+ *
+ * Some backend-managed tools deliberately start their own process session, so
+ * killing only the backend's process group can leave them running. PPID
+ * traversal crosses session boundaries and the group kill below catches any
+ * same-group child created after this snapshot.
+ */
+function posixDescendantPids(rootPid) {
+  if (!Number.isInteger(rootPid) || rootPid <= 1) return [];
+  let listing;
+  try {
+    listing = spawnSync("ps", ["-eo", "pid=,ppid="], {
+      encoding: "utf8",
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: BACKEND_FORCE_KILL_MS,
+      maxBuffer: 4 * 1024 * 1024,
+    });
+  } catch {
+    return [];
+  }
+  if (listing.error || listing.status !== 0 || typeof listing.stdout !== "string") return [];
+
+  const children = new Map();
+  for (const line of listing.stdout.split(/\r?\n/)) {
+    const match = /^\s*(\d+)\s+(\d+)\s*$/.exec(line);
+    if (!match) continue;
+    const pid = Number(match[1]);
+    const parentPid = Number(match[2]);
+    if (!Number.isSafeInteger(pid) || pid <= 1 || !Number.isSafeInteger(parentPid)) continue;
+    const siblings = children.get(parentPid) || [];
+    siblings.push(pid);
+    children.set(parentPid, siblings);
+  }
+
+  const ordered = [];
+  const visited = new Set([rootPid]);
+  const visit = (parentPid) => {
+    for (const pid of children.get(parentPid) || []) {
+      if (visited.has(pid)) continue;
+      visited.add(pid);
+      visit(pid);
+      ordered.push(pid);
+    }
+  };
+  visit(rootPid);
+  return ordered;
+}
+
+function forceTerminatePosixBackendTree(rootPid) {
+  if (!Number.isInteger(rootPid) || rootPid <= 1) return;
+  for (const pid of posixDescendantPids(rootPid)) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      /* exited between the process snapshot and the signal */
+    }
+  }
+  try {
+    // startBackend creates a dedicated group whose id is the backend pid.
+    process.kill(-rootPid, "SIGKILL");
+  } catch {
+    try {
+      process.kill(rootPid, "SIGKILL");
+    } catch {
+      /* already gone */
+    }
+  }
+}
+
 function forceTerminateBackendTree(child) {
   if (child.exitCode !== null || child.signalCode !== null || !child.pid) {
     return Promise.resolve();
   }
   if (process.platform !== "win32") {
-    try {
-      child.kill("SIGKILL");
-    } catch {
-      /* already gone */
-    }
+    forceTerminatePosixBackendTree(child.pid);
     return Promise.resolve();
   }
   return new Promise((resolve) => {
@@ -905,8 +998,8 @@ process.on("exit", () => {
         ["/pid", String(backend.pid), "/t", "/f"],
         { windowsHide: true, stdio: "ignore", timeout: BACKEND_FORCE_KILL_MS }
       );
-    } else {
-      backend.kill("SIGKILL");
+    } else if (backend.pid) {
+      forceTerminatePosixBackendTree(backend.pid);
     }
   } catch {
     /* the process is already exiting; this is the last-resort cleanup path */

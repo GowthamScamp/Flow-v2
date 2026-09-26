@@ -8,6 +8,34 @@ from typing import Any
 from ..base import Tool, ToolContext, ToolResult
 
 
+#: The shape of a report someone can act on.
+#:
+#: Prose with citations says what was found. It does not say how well each
+#: finding is supported, or what is still unknown -- and those are exactly the
+#: two things a reader deciding on the basis of the report needs. Splitting
+#: findings from evidence also makes an unsupported claim visible: it is the one
+#: with no row in the table.
+ANALYST_OUTLINE: tuple[str, ...] = (
+    "## Question",
+    "Restate precisely what was asked, including any scope you had to assume.",
+    "",
+    "## Key findings",
+    "The answer, as a short list. One finding per line, each carrying its [n].",
+    "",
+    "## Evidence",
+    "A table with columns: Claim | Source | What the source actually says.",
+    "Quote or closely paraphrase the source; do not restate your own finding.",
+    "",
+    "## Confidence",
+    "High, Medium or Low, and the reason -- how many independent sources agree,",
+    "how directly they address the question, and how recent they are.",
+    "",
+    "## Gaps and next steps",
+    "What this research did not settle, and what would settle it. Say so",
+    "explicitly rather than leaving a reader to infer completeness.",
+)
+
+
 def invalid_citations(markdown: str, source_count: int) -> list[int]:
     cited = {int(value) for value in re.findall(r"\[(\d+)\]", markdown)}
     return sorted(number for number in cited if number < 1 or number > source_count)
@@ -71,8 +99,13 @@ class SynthesizeTool(Tool):
         lines.extend(
             [
                 "",
-                f"Now write the report: {len(notes)} notes across {len(sources)} sources. "
-                "Cite each claim with its [n], and do not introduce uncited factual claims.",
+                f"Now write the report from these {len(notes)} notes across "
+                f"{len(sources)} sources, under these headings:",
+                "",
+                *ANALYST_OUTLINE,
+                "",
+                "Cite each claim with its [n], and do not introduce uncited factual "
+                "claims.",
             ]
         )
         return ToolResult.success("\n".join(lines))

@@ -1,0 +1,46 @@
+/**
+ * Dependency-free settings route metadata shared by the eager shell and the
+ * lazy settings surface. Keep UI/component imports out of this module so merely
+ * validating a settings URL cannot pull the complete drawer into the entry.
+ */
+export type Section =
+  | "providers"
+  | "workspaces"
+  | "permissions"
+  | "research"
+  | "code-graph"
+  | "memory"
+  | "agent"
+  | "appearance"
+  | "shortcuts"
+  | "privacy"
+  | "desktop"
+  | "diagnostics"
+  | "audit"
+  | "limits";
+
+export const SETTINGS_SECTIONS: readonly {
+  id: Exclude<Section, "limits">;
+  label: string;
+  description: string;
+}[] = [
+  { id: "providers", label: "Providers & models", description: "OpenRouter, Ollama, and vLLM" },
+  { id: "workspaces", label: "Workspaces", description: "Projects and recent folders" },
+  { id: "permissions", label: "Permissions & sandbox", description: "Approval and execution posture" },
+  { id: "research", label: "Search & research", description: "Sources, fetch, and search backends" },
+  { id: "code-graph", label: "Code graph", description: "graphify indexing for coding workspaces" },
+  { id: "memory", label: "Vector memory", description: "Qdrant, FastEmbed, and health" },
+  { id: "agent", label: "Agent", description: "Context, output, turns, and retries" },
+  { id: "appearance", label: "Appearance", description: "Theme, scale, and reduced motion" },
+  { id: "shortcuts", label: "Keyboard shortcuts", description: "Workbench and navigation keys" },
+  { id: "privacy", label: "Privacy & retention", description: "History and audit retention" },
+  { id: "desktop", label: "Desktop", description: "Startup and window behavior" },
+  { id: "diagnostics", label: "Diagnostics", description: "Backend health, version, and logs" },
+  { id: "audit", label: "Audit log", description: "Durable record of approvals and tools" },
+];
+
+/** Every section a URL may name, including the Agent panel's `limits` alias. */
+export const SETTINGS_SECTION_IDS: ReadonlySet<Section> = new Set<Section>([
+  ...SETTINGS_SECTIONS.map((item) => item.id),
+  "limits",
+]);

@@ -41,12 +41,11 @@ class ReasoningSplitter:
     def __init__(self) -> None:
         self._state: Literal["pending", "reasoning", "content"] = "pending"
         self._buffer = ""
+        self._seen_reasoning = False
 
     @property
     def saw_reasoning(self) -> bool:
         return self._state != "pending" and self._seen_reasoning
-
-    _seen_reasoning = False
 
     def feed(self, chunk: str) -> list[Segment]:
         if not chunk:

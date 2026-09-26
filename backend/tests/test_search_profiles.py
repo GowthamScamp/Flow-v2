@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 
 import pytest
 from pydantic import ValidationError
@@ -30,17 +31,17 @@ def test_schema_v1_database_migrates_search_profiles_without_losing_data(tmp_pat
     )
 
     # Recreate the state of a database produced before search profiles existed.
-    with sqlite3.connect(db_path) as connection:
+    with closing(sqlite3.connect(db_path)) as connection, connection:
         connection.execute("DROP TABLE search_profiles")
         connection.execute("DELETE FROM settings_migrations WHERE version = 2")
         connection.execute("PRAGMA user_version = 1")
 
     migrated = SettingsStore(db_path)
-    assert SCHEMA_VERSION == 8
-    assert migrated.schema_version == 8
+    assert SCHEMA_VERSION == 10
+    assert migrated.schema_version == SCHEMA_VERSION
     assert migrated.get_provider("local").name == "Local"
     assert migrated.list_search_profiles() == []
-    with sqlite3.connect(db_path) as connection:
+    with closing(sqlite3.connect(db_path)) as connection, connection:
         migration = connection.execute(
             "SELECT version FROM settings_migrations WHERE version = 2"
         ).fetchone()
@@ -274,7 +275,7 @@ def test_v6_database_gains_the_override_columns_without_losing_profiles(tmp_path
 
     # Rewind to a v6 database: the columns did not exist, so drop them and put
     # the version marker back.
-    with sqlite3.connect(db_path) as connection:
+    with closing(sqlite3.connect(db_path)) as connection, connection:
         for column in (
             "chat_provider", "chat_model", "embedding_provider",
             "embedding_model", "optimization_mode",
@@ -285,7 +286,7 @@ def test_v6_database_gains_the_override_columns_without_losing_profiles(tmp_path
 
     migrated = SettingsStore(db_path)
 
-    assert migrated.schema_version == 8
+    assert migrated.schema_version == SCHEMA_VERSION
     profile = migrated.get_search_profile("px")
     assert profile.name == "Perplexica"
     # The override is gone — it was never stored in v6 — but the row survives
@@ -303,3 +304,135 @@ def test_a_v7_database_is_refused_by_a_v6_binary(tmp_path, monkeypatch):
         SettingsStore(db_path)
 
     assert "newer than supported" in str(excinfo.value)
+
+
+# -- source scoping and analyst framing persist -----------------------------
+
+
+def test_search_profile_defaults_to_the_open_web():
+    profile = SearchProfile(
+        name="Local Perplexica",
+        kind=SearchProfileKind.PERPLEXICA,
+        base_url="http://127.0.0.1:3000",
+    )
+
+    assert profile.sources == ["web"]
+    assert profile.system_instructions is None
+
+
+def test_search_profile_accepts_academic_and_discussion_scoping():
+    profile = SearchProfile(
+        name="Scholar",
+        kind=SearchProfileKind.PERPLEXICA,
+        base_url="http://127.0.0.1:3000",
+        sources=["academic", "discussions"],
+        system_instructions="  Separate verified evidence from inference.  ",
+    )
+
+    assert profile.sources == ["academic", "discussions"]
+    # Stored trimmed: leading whitespace would be sent verbatim to Perplexica.
+    assert profile.system_instructions == "Separate verified evidence from inference."
+
+
+def test_search_profile_refuses_an_unknown_source():
+    with pytest.raises(ValidationError):
+        SearchProfile(
+            name="Bad",
+            kind=SearchProfileKind.PERPLEXICA,
+            base_url="http://127.0.0.1:3000",
+            sources=["telepathy"],
+        )
+
+
+def test_search_profile_refuses_an_empty_source_list():
+    # An empty list is not "the default"; Perplexica rejects it outright.
+    with pytest.raises(ValidationError):
+        SearchProfile(
+            name="Empty",
+            kind=SearchProfileKind.PERPLEXICA,
+            base_url="http://127.0.0.1:3000",
+            sources=[],
+        )
+
+
+def test_search_profile_deduplicates_sources():
+    profile = SearchProfile(
+        name="Dupes",
+        kind=SearchProfileKind.PERPLEXICA,
+        base_url="http://127.0.0.1:3000",
+        sources=["web", "web", "academic"],
+    )
+
+    assert profile.sources == ["web", "academic"]
+
+
+def test_a_v8_database_gains_source_scoping_without_losing_profiles(tmp_path):
+    """An existing install must keep behaving exactly as it did.
+
+    The new columns are left NULL rather than backfilled, and the row reader
+    maps that to the model default -- so a profile written before v9 still
+    searches the open web and sends no framing, which is what it did before.
+    """
+
+    db_path = tmp_path / "settings.db"
+    store = SettingsStore(db_path)
+    store.save_search_profile(
+        SearchProfile(
+            id="px",
+            name="Perplexica",
+            kind=SearchProfileKind.PERPLEXICA,
+            base_url="http://127.0.0.1:3000",
+        )
+    )
+
+    with closing(sqlite3.connect(db_path)) as connection, connection:
+        for column in ("sources", "system_instructions"):
+            connection.execute(f"ALTER TABLE search_profiles DROP COLUMN {column}")
+        connection.execute("DELETE FROM settings_migrations WHERE version = 9")
+        connection.execute("PRAGMA user_version = 8")
+
+    migrated = SettingsStore(db_path)
+
+    assert migrated.schema_version == SCHEMA_VERSION
+    profile = migrated.get_search_profile("px")
+    assert profile.name == "Perplexica"
+    assert profile.sources == ["web"]
+    assert profile.system_instructions is None
+
+
+def test_an_unreadable_sources_column_falls_back_to_the_default(tmp_path):
+    # Another tool, or a partially written row, must not make the profile
+    # unloadable -- an unparseable value means "unset", not "broken".
+    db_path = tmp_path / "settings.db"
+    store = SettingsStore(db_path)
+    store.save_search_profile(
+        SearchProfile(
+            id="px",
+            name="Perplexica",
+            kind=SearchProfileKind.PERPLEXICA,
+            base_url="http://127.0.0.1:3000",
+            sources=["academic"],
+        )
+    )
+    with closing(sqlite3.connect(db_path)) as connection, connection:
+        connection.execute("UPDATE search_profiles SET sources = 'not json' WHERE id = 'px'")
+
+    assert SettingsStore(db_path).get_search_profile("px").sources == ["web"]
+
+
+def test_source_scoping_survives_a_reload(tmp_path):
+    db_path = tmp_path / "settings.db"
+    SettingsStore(db_path).save_search_profile(
+        SearchProfile(
+            id="px",
+            name="Perplexica",
+            kind=SearchProfileKind.PERPLEXICA,
+            base_url="http://127.0.0.1:3000",
+            sources=["academic", "discussions"],
+            system_instructions="Weigh evidence quality explicitly.",
+        )
+    )
+
+    profile = SettingsStore(db_path).get_search_profile("px")
+    assert profile.sources == ["academic", "discussions"]
+    assert profile.system_instructions == "Weigh evidence quality explicitly."

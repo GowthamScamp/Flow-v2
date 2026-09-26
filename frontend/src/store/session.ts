@@ -118,6 +118,21 @@ export interface CapabilitySnapshot {
   permissions: Record<string, unknown>;
 }
 
+/**
+ * A library document a chat answer drew on (document_citation_added).
+ *
+ * Kept separate from `LiveSource` rather than folded into it: a source is a URL
+ * that can be opened, and a document is a row in the user's own library. One
+ * type covering both would need a fake URL for every document.
+ */
+export interface DocumentCitation {
+  documentId: string;
+  /** The in-run [n] the transcript shows; stable per document. */
+  ordinal: number;
+  title: string;
+  toolCallId: string | null;
+}
+
 /** A research source streamed mid-run (research_source_added). */
 export interface LiveSource {
   /** Durable row id when persisted; null in degraded persistence states. */
@@ -144,10 +159,22 @@ export interface SessionState {
   connected: boolean;
   agentState: AgentState;
   busy: boolean; // a turn is in flight
+  /** A first prompt is creating/attaching its session and has not been sent yet. */
+  submitting: boolean;
   adapters: Adapters | null;
   timeline: TimelineItem[];
   usage: { context: number; budget: number } | null;
   approval: PendingApproval | null;
+  /**
+   * Approve the rest of this turn's file writes without a dialog each time.
+   *
+   * Scoped to the run on purpose, and cleared the moment the turn ends: a
+   * standing "always allow" is a different and much larger decision than "I
+   * have read this plan, apply the rest of it", and only the second is being
+   * offered here. Writes only -- a destructive command arrives with no proposed
+   * content and is always reviewed.
+   */
+  autoApproveWrites: boolean;
   /** The agent's live checklist; empty until it publishes one. */
   plan: PlanStep[];
   artifacts: ArtifactRecord[];
@@ -167,6 +194,7 @@ export interface SessionState {
   notifications: NotificationEvent[];
   /** Sources streamed during the current conversation, deduped by URL. */
   liveSources: LiveSource[];
+  liveDocuments: DocumentCitation[];
 
   connect: (mode?: Mode, sessionId?: string | null) => void;
   dismissNotification: (index: number) => void;
@@ -193,6 +221,8 @@ export interface SessionState {
   sendPrompt: (text: string) => Promise<boolean>;
   /** Approve (optionally with hand-edited content) or reject the pending review. */
   answerApproval: (approved: boolean, editedContent?: string) => void;
+  /** Approve this write and every later write in the same turn. */
+  approveRemainingWrites: () => void;
   /** Ask the backend to cancel the turn in flight. */
   stop: () => void;
   updateArtifact: (artifactId: string, content: string) => boolean;
@@ -371,6 +401,10 @@ export const useSession = create<SessionState>((set, get) => {
     set({ connected: false, reconnectAttempt: 0 });
     let resolvedSession = sessionId;
     let mode = requestedMode;
+    // A first prompt belongs to this connection attempt only. Once send() has
+    // been attempted it must never be replayed by ChatSocket's later `ready`
+    // events, otherwise a transient disconnect can start the same turn twice.
+    let pendingInitialPrompt = initialPrompt;
     try {
       if (resolvedSession) {
         const rows = await backend.sessions();
@@ -434,15 +468,17 @@ export const useSession = create<SessionState>((set, get) => {
           handleEvent(event);
           if (event.type === "ready") {
             set({ connected: true, reconnectAttempt: 0 });
-            if (initialPrompt) {
-              const sent = nextSocket.send({ type: "prompt", text: initialPrompt });
+            if (pendingInitialPrompt !== undefined) {
+              const prompt = pendingInitialPrompt;
+              pendingInitialPrompt = undefined;
+              const sent = nextSocket.send({ type: "prompt", text: prompt });
               if (sent) {
                 set((state) => ({
                   busy: true,
                   stopping: false,
                   timeline: [
                     ...state.timeline,
-                    { kind: "user", id: nextId(), text: initialPrompt },
+                    { kind: "user", id: nextId(), text: prompt },
                   ],
                 }));
               }
@@ -457,6 +493,10 @@ export const useSession = create<SessionState>((set, get) => {
         // approval state until replay supplies a terminal event.
         onClose: (attempt) => {
           if (generation !== connectionGeneration) return;
+          // Returning false tells Composer to preserve the draft. Do not let an
+          // automatic reconnect send that preserved prompt behind the user's
+          // back after the original attempt has already failed.
+          pendingInitialPrompt = undefined;
           set({
             connected: false,
             reconnectAttempt: attempt,
@@ -482,10 +522,12 @@ export const useSession = create<SessionState>((set, get) => {
     connected: false,
     agentState: "idle",
     busy: false,
+    submitting: false,
     adapters: null,
     timeline: [],
     usage: null,
     approval: null,
+    autoApproveWrites: false,
     plan: [],
     artifacts: [],
     stopping: false,
@@ -499,6 +541,7 @@ export const useSession = create<SessionState>((set, get) => {
     capabilities: null,
     notifications: [],
     liveSources: [],
+    liveDocuments: [],
 
     dismissNotification: (index) => {
       set((state) => ({
@@ -531,6 +574,7 @@ export const useSession = create<SessionState>((set, get) => {
           transportEnabled: false,
           connected: false,
           busy: false,
+          submitting: false,
           stopping: false,
           approval: null,
         });
@@ -611,7 +655,7 @@ export const useSession = create<SessionState>((set, get) => {
 
     sendPrompt: async (text) => {
       const trimmed = text.trim();
-      if (!trimmed || get().busy) return false;
+      if (!trimmed || get().busy || get().submitting) return false;
       if (get().connected) {
         const ok = socket?.send({ type: "prompt", text: trimmed });
         if (!ok) return false;
@@ -623,7 +667,24 @@ export const useSession = create<SessionState>((set, get) => {
         return true;
       }
       if (!transportEnabled) return false;
-      return openSocket(get().mode, get().demo, get().sessionId, trimmed);
+      // Latch synchronously before the first REST await. Without this, two fast
+      // Enter/click submissions can both create a fresh backend session, leaving
+      // the losing request as an orphan even though only one socket survives.
+      set({ submitting: true });
+      const opening = openSocket(get().mode, get().demo, get().sessionId, trimmed);
+      const submissionGeneration = connectionGeneration;
+      try {
+        return await opening;
+      } finally {
+        // A route/session switch may already have started a newer submission.
+        // An obsolete request must not release that newer request's latch.
+        if (submissionGeneration === connectionGeneration) set({ submitting: false });
+      }
+    },
+
+    approveRemainingWrites: () => {
+      set({ autoApproveWrites: true });
+      get().answerApproval(true);
     },
 
     answerApproval: (approved, editedContent) => {
@@ -662,9 +723,12 @@ const FRESH = {
   timeline: [] as TimelineItem[],
   usage: null,
   approval: null,
+  // Opening another conversation must not inherit a grant made in this one.
+  autoApproveWrites: false,
   plan: [] as PlanStep[],
   artifacts: [] as ArtifactRecord[],
   stopping: false,
+  submitting: false,
   agentState: "idle" as AgentState,
   researchBasis: "model_knowledge" as ResearchBasis,
   researchWebAvailable: false,
@@ -673,6 +737,7 @@ const FRESH = {
   capabilities: null as CapabilitySnapshot | null,
   notifications: [] as NotificationEvent[],
   liveSources: [] as LiveSource[],
+  liveDocuments: [] as DocumentCitation[],
 };
 
 // Pure reducer: (state, event) -> next state. Kept separate so it's easy to
@@ -706,6 +771,18 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
     case "state":
       return { agentState: ev.state };
 
+    case "prompt_started": {
+      const last = s.timeline[s.timeline.length - 1];
+      const alreadyVisible = last?.kind === "user" && last.text === ev.text;
+      return {
+        busy: true,
+        stopping: false,
+        timeline: alreadyVisible
+          ? s.timeline
+          : [...s.timeline, { kind: "user", id: nextId(), text: ev.text }],
+      };
+    }
+
     case "run_snapshot":
       return progressUpdate(ev.state, ev.state.replace(/_/g, " "));
 
@@ -728,6 +805,26 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
 
     case "notification":
       return { notifications: [...s.notifications, ev].slice(-20) };
+
+    case "document_citation_added": {
+      const incoming: DocumentCitation = {
+        documentId: ev.documentId,
+        ordinal: ev.ordinal,
+        title: ev.title,
+        toolCallId: ev.toolCallId,
+      };
+      // Keyed by document *and* call: the same handbook cited in two turns is
+      // one document with one ordinal, but it belongs under both tool cards.
+      const existing = s.liveDocuments.findIndex(
+        (item) => item.documentId === ev.documentId && item.toolCallId === ev.toolCallId
+      );
+      if (existing >= 0) {
+        const next = [...s.liveDocuments];
+        next[existing] = incoming;
+        return { liveDocuments: next };
+      }
+      return { liveDocuments: [...s.liveDocuments, incoming] };
+    }
 
     case "research_source_added": {
       const incoming: LiveSource = {
@@ -915,6 +1012,16 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
       };
 
     case "turn_end": {
+      // Reconnect recovery may synthesize the same metadata-only terminal from
+      // the durable run row when its live frame was lost. Once this client has
+      // already ended the turn, treating that summary as a no-op prevents a
+      // duplicate "Turn stopped" row while keeping recovery idempotent.
+      const hasStreamingContent = s.timeline.some(
+        (item) =>
+          (item.kind === "assistant" || item.kind === "thinking") && item.streaming
+      );
+      if (!s.busy && !s.stopping && !hasStreamingContent)
+        return { approval: null, autoApproveWrites: false };
       const timeline = finalizeStreaming(s);
       if (ev.stopped) {
         timeline.push({ kind: "error", id: nextId(), message: "Turn stopped." });
@@ -926,6 +1033,9 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
         agentState: ev.stopped ? "stopped" : "idle",
         // A stop can land while a review is open; clear it so nothing dangles.
         approval: null,
+        // "Approve the rest of this turn" ends with the turn. Carrying it over
+        // would silently turn one considered decision into a standing grant.
+        autoApproveWrites: false,
         timeline,
       };
     }

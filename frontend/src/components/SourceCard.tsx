@@ -1,4 +1,4 @@
-import type { LiveSource } from "../store/session";
+import type { DocumentCitation, LiveSource } from "../store/session";
 
 /**
  * Perplexica-style source affordances for the transcript and source panels.
@@ -86,13 +86,53 @@ export function SourceChip({ source }: { source: LiveSource }) {
   );
 }
 
-/** Row of chips under a completed search/fetch tool card. */
-export function SourceChipRow({ sources }: { sources: LiveSource[] }) {
-  if (sources.length === 0) return null;
+/**
+ * Chip for a document out of the user's own library.
+ *
+ * Shares the chip idiom with a web source but not its machinery: there is no
+ * hostname to initial, no host hue to derive, and nothing to navigate to. The
+ * avatar takes the title's initial instead, and the whole chip is inert —
+ * inventing an href for a local document is precisely the thing that would
+ * make a citation lie about where the answer came from.
+ */
+export function DocumentChip({ citation }: { citation: DocumentCitation }) {
+  const letter = (citation.title.trim()[0] ?? "?").toUpperCase();
+  const hue = hostHue(citation.title);
+  return (
+    <span className="source-chip source-chip-document" title={citation.title}>
+      <span className="source-chip-ordinal">[{citation.ordinal}]</span>
+      <span
+        className="source-favicon"
+        aria-hidden
+        style={{
+          background: `hsl(${hue} 55% 45% / 0.18)`,
+          color: `hsl(${hue} 60% 42%)`,
+        }}
+      >
+        {letter}
+      </span>
+      <span className="source-chip-host">{citation.title}</span>
+    </span>
+  );
+}
+
+/** Row of chips under a completed search/fetch/retrieval tool card. */
+export function SourceChipRow({
+  sources,
+  documents = [],
+}: {
+  sources: LiveSource[];
+  /** Library documents the same call drew passages from. */
+  documents?: DocumentCitation[];
+}) {
+  if (sources.length === 0 && documents.length === 0) return null;
   return (
     <div className="source-chip-row" aria-label="Sources found">
       {sources.map((source) => (
         <SourceChip key={`${source.ordinal}:${source.url}`} source={source} />
+      ))}
+      {documents.map((citation) => (
+        <DocumentChip key={`doc:${citation.documentId}`} citation={citation} />
       ))}
     </div>
   );

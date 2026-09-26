@@ -21,10 +21,14 @@ function wsUrl(
   mode: Mode,
   demo: boolean,
   sessionId: string,
+  afterRunId: string | null,
   afterSequence: number
 ): string {
   const query = new URLSearchParams({ mode, session_id: sessionId });
-  if (afterSequence >= 0) query.set("after_sequence", String(afterSequence));
+  if (afterRunId && afterSequence >= 0) {
+    query.set("after_run_id", afterRunId);
+    query.set("after_sequence", String(afterSequence));
+  }
   if (demo) query.set("demo", "1");
   const configured = import.meta.env.VITE_WS_URL as string | undefined;
   if (configured) return `${configured.replace(/\/$/, "")}/api/v2/ws?${query}`;
@@ -95,7 +99,13 @@ export class ChatSocket {
     let ws: WebSocket;
     try {
       ws = new WebSocket(
-        wsUrl(this.mode, this.demo, this.sessionId, this.lastSequence),
+        wsUrl(
+          this.mode,
+          this.demo,
+          this.sessionId,
+          this.lastRunId,
+          this.lastSequence
+        ),
         protocols
       );
     } catch {

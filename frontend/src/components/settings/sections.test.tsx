@@ -1,8 +1,10 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
-import type { AppSettings } from "../../api/types";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AppSettings, Bootstrap } from "../../api/types";
 import { CodeGraphSection } from "./CodeGraphSection";
+import { DesktopSection } from "./DesktopSection";
 import { LimitSection } from "./LimitSection";
+import { PrivacySection } from "./PrivacySection";
 import { NumberRow, SelectRow, ToggleRow } from "./rows";
 
 /**
@@ -100,6 +102,48 @@ describe("LimitSection", () => {
   });
 });
 
+describe("DesktopSection", () => {
+  const desktopDraft = settings({
+    desktop: {
+      launch_on_startup: false,
+      restore_window: true,
+      open_logs_on_error: false,
+    },
+  });
+  const bootstrap = {
+    security: {
+      credential_store: "os_keyring",
+      credential_store_durable: true,
+      authenticated_transport: true,
+    },
+  } as unknown as Bootstrap;
+
+  afterEach(() => {
+    delete window.openFridayDesktop;
+  });
+
+  it("does not offer the unsupported launch-at-startup setting on Linux", () => {
+    Object.defineProperty(window, "openFridayDesktop", {
+      configurable: true,
+      value: { platform: "linux" },
+    });
+    render(<DesktopSection bootstrap={bootstrap} draft={desktopDraft} setDraft={vi.fn()} />);
+
+    expect(screen.queryByLabelText("Launch on startup")).not.toBeInTheDocument();
+    expect(screen.getByText(/launch on startup is unavailable on Linux/i)).toBeInTheDocument();
+  });
+
+  it("keeps launch-at-startup available on supported desktop platforms", () => {
+    Object.defineProperty(window, "openFridayDesktop", {
+      configurable: true,
+      value: { platform: "win32" },
+    });
+    render(<DesktopSection bootstrap={bootstrap} draft={desktopDraft} setDraft={vi.fn()} />);
+
+    expect(screen.getByLabelText("Launch on startup")).toBeInTheDocument();
+  });
+});
+
 describe("settings rows", () => {
   it("ignores a non-numeric entry rather than writing NaN", () => {
     const onChange = vi.fn();
@@ -135,5 +179,84 @@ describe("settings rows", () => {
     fireEvent.click(screen.getByLabelText("Enabled"));
 
     expect(onChange).toHaveBeenCalledWith(true);
+  });
+});
+
+/**
+ * Semantic memory got an embedded backend that needs no Qdrant server, and the
+ * settings screen kept asking for a server URL and an API key regardless --
+ * fields that are inert for the default store, presented as though the feature
+ * depended on filling them in.
+ */
+describe("PrivacySection", () => {
+  function withMemory(backend: "local" | "server"): AppSettings {
+    return settings({
+      privacy: {
+        retain_history: true,
+        history_retention_days: 90,
+        audit_enabled: true,
+        audit_retention_days: 90,
+        vector_memory_enabled: true,
+      },
+      memory: {
+        enabled: true,
+        backend,
+        url: "http://127.0.0.1:6333",
+        collection_prefix: "friday",
+        embedding_model: "BAAI/bge-small-en-v1.5",
+        timeout_seconds: 30,
+        api_key_configured: false,
+      },
+    } as unknown as Partial<AppSettings>);
+  }
+
+  it("offers a choice between the embedded store and a server", () => {
+    render(<PrivacySection draft={withMemory("local")} setDraft={vi.fn()} />);
+
+    expect((screen.getByLabelText("Vector storage") as HTMLSelectElement).value).toBe("local");
+  });
+
+  it("records the chosen backend in the draft", () => {
+    const setDraft = vi.fn();
+    render(<PrivacySection draft={withMemory("local")} setDraft={setDraft} />);
+
+    fireEvent.change(screen.getByLabelText("Vector storage"), { target: { value: "server" } });
+
+    expect(setDraft).toHaveBeenCalledWith(
+      expect.objectContaining({ memory: expect.objectContaining({ backend: "server" }) })
+    );
+  });
+
+  it("does not ask for a server URL the embedded store never contacts", () => {
+    render(<PrivacySection draft={withMemory("local")} setDraft={vi.fn()} />);
+
+    expect(screen.queryByLabelText("Qdrant URL")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Qdrant API key/)).not.toBeInTheDocument();
+  });
+
+  it("asks for the connection details a server does need", () => {
+    render(<PrivacySection draft={withMemory("server")} setDraft={vi.fn()} />);
+
+    expect(screen.getByLabelText("Qdrant URL")).toBeInTheDocument();
+    expect(screen.getByLabelText(/Qdrant API key/)).toBeInTheDocument();
+  });
+
+  it("keeps the settings both backends share", () => {
+    // The embedding model and collection prefix are not server settings: the
+    // embedded store uses both, and hiding them with the URL would strand the
+    // only control over what gets downloaded and indexed.
+    render(<PrivacySection draft={withMemory("local")} setDraft={vi.fn()} />);
+
+    expect(screen.getByLabelText("FastEmbed model")).toBeInTheDocument();
+    expect(screen.getByLabelText("Collection prefix")).toBeInTheDocument();
+  });
+
+  it("still offers to test the embedded store", () => {
+    // Local does not mean nothing can go wrong: the first test downloads the
+    // embedding model, which is the slowest and most failure-prone step there
+    // is, and finding that out at index time is worse than finding it here.
+    render(<PrivacySection draft={withMemory("local")} setDraft={vi.fn()} />);
+
+    expect(screen.getByRole("button", { name: /Test/ })).toBeEnabled();
   });
 });

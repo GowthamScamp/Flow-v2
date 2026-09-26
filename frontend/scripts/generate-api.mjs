@@ -53,13 +53,13 @@ writeFileSync(schemaPath, `${exported.stdout.trim()}\n`, "utf8");
 const generator = path.join(
   frontendDir,
   "node_modules",
-  ".bin",
-  windows ? "openapi-typescript.cmd" : "openapi-typescript"
+  "openapi-typescript",
+  "bin",
+  "cli.js"
 );
-const generated = spawnSync(generator, [schemaPath, "--output", temporaryOutput], {
+const generated = spawnSync(process.execPath, [generator, schemaPath, "--output", temporaryOutput], {
   cwd: frontendDir,
   encoding: "utf8",
-  shell: windows,
 });
 
 if (generated.status !== 0) {

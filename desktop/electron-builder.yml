@@ -34,10 +34,12 @@ win:
       arch: [x64]
     - target: portable
       arch: [x64]
-  # Unsigned local build; signing would need a real certificate.
+  # Local builds may be unsigned. Tag CI supplies a certificate and rejects
+  # every release executable unless Authenticode validates successfully.
   signAndEditExecutable: true
 
 nsis:
+  artifactName: ${productName} Setup ${version}.${ext}
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
@@ -85,4 +87,18 @@ appImage:
 
 # The frozen backend is already compressed; asar packs only the small JS shell.
 asar: true
+
+# Lock down Electron features that are useful during development but expand the
+# production attack surface. The app never uses Node's inspector, NODE_OPTIONS,
+# ELECTRON_RUN_AS_NODE, or privileged file:// pages, and all application code is
+# loaded from app.asar.
+electronFuses:
+  runAsNode: false
+  enableCookieEncryption: true
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  grantFileProtocolExtraPrivileges: false
+
 compression: normal

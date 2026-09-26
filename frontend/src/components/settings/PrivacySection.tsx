@@ -1,11 +1,16 @@
 import { useState } from "react";
 import { backend } from "../../api/client";
-import { NumberRow, TextRow, ToggleRow, type DraftProps } from "./rows";
+import { NumberRow, SelectRow, TextRow, ToggleRow, type DraftProps } from "./rows";
 
-/** History and audit retention, plus the Qdrant semantic-memory connection. */
+/** History and audit retention, plus the semantic-memory store. */
 export function PrivacySection({ draft, setDraft }: DraftProps) {
   const [apiKey, setApiKey] = useState("");
   const [memoryStatus, setMemoryStatus] = useState("");
+  // The embedded store runs Qdrant against a directory under the app's own data
+  // folder. There is no server to reach, so a URL and an API key are not merely
+  // optional there — they are never read, and asking for them implies the
+  // feature is waiting on them.
+  const local = draft.memory.backend === "local";
 
   const patchPrivacy = (next: Partial<typeof draft.privacy>) =>
     setDraft({ ...draft, privacy: { ...draft.privacy, ...next } });
@@ -24,13 +29,17 @@ export function PrivacySection({ draft, setDraft }: DraftProps) {
   }
 
   async function testConnection() {
-    setMemoryStatus("Testing Qdrant and FastEmbed…");
+    setMemoryStatus(
+      local
+        ? "Opening the embedded store and loading FastEmbed…"
+        : "Testing Qdrant and FastEmbed…"
+    );
     try {
       const result = await backend.testMemory();
       setMemoryStatus(
         result.healthy
-          ? `Connected to ${result.url ?? "Qdrant"}.`
-          : result.error ?? "Qdrant is unavailable."
+          ? `Ready at ${result.url ?? (local ? "the embedded store" : "Qdrant")}.`
+          : result.error ?? "Semantic memory is unavailable."
       );
     } catch (error) {
       setMemoryStatus(error instanceof Error ? error.message : String(error));
@@ -67,10 +76,10 @@ export function PrivacySection({ draft, setDraft }: DraftProps) {
       <div className="settings-subsection">
         <div className="settings-subsection-heading">
           <div>
-            <strong>Qdrant semantic memory</strong>
+            <strong>Semantic memory</strong>
             <p>
-              Qdrant is the only vector database. Conversation storage remains in
-              SQLite.
+              Qdrant is the only vector database, and it powers both recall and
+              the chat document library. Conversation storage remains in SQLite.
             </p>
           </div>
           <ToggleRow
@@ -79,12 +88,25 @@ export function PrivacySection({ draft, setDraft }: DraftProps) {
             onChange={(enabled) => patchMemory({ enabled })}
           />
         </div>
-        <TextRow
-          label="Qdrant URL"
-          value={draft.memory.url}
-          onChange={(url) => patchMemory({ url })}
-          mono
+        <SelectRow
+          label="Vector storage"
+          value={draft.memory.backend}
+          options={["local", "server"]}
+          onChange={(backend) => patchMemory({ backend: backend as "local" | "server" })}
         />
+        <p className="settings-hint">
+          {local
+            ? "Embedded: vectors live under the app's data directory and no server runs. Indexing the first document downloads the FastEmbed model (~130 MB)."
+            : "Server: vectors live in the Qdrant instance below. Embedding still runs locally through FastEmbed."}
+        </p>
+        {!local && (
+          <TextRow
+            label="Qdrant URL"
+            value={draft.memory.url}
+            onChange={(url) => patchMemory({ url })}
+            mono
+          />
+        )}
         <TextRow
           label="Collection prefix"
           value={draft.memory.collection_prefix}
@@ -104,26 +126,32 @@ export function PrivacySection({ draft, setDraft }: DraftProps) {
           max={120}
           onChange={(timeout_seconds) => patchMemory({ timeout_seconds })}
         />
-        <label className="setting-row">
-          <span>
-            Qdrant API key {draft.memory.api_key_configured ? "· stored" : "· optional"}
-          </span>
-          <input
-            type="password"
-            autoComplete="new-password"
-            value={apiKey}
-            onChange={(event) => setApiKey(event.target.value)}
-          />
-        </label>
+        {!local && (
+          <label className="setting-row">
+            <span>
+              Qdrant API key {draft.memory.api_key_configured ? "· stored" : "· optional"}
+            </span>
+            <input
+              type="password"
+              autoComplete="new-password"
+              value={apiKey}
+              onChange={(event) => setApiKey(event.target.value)}
+            />
+          </label>
+        )}
         <div className="card-actions">
-          <button disabled={!apiKey.trim()} onClick={() => void saveKey(false)}>
-            Store key
-          </button>
-          {draft.memory.api_key_configured && (
-            <button onClick={() => void saveKey(true)}>Remove key</button>
+          {!local && (
+            <>
+              <button disabled={!apiKey.trim()} onClick={() => void saveKey(false)}>
+                Store key
+              </button>
+              {draft.memory.api_key_configured && (
+                <button onClick={() => void saveKey(true)}>Remove key</button>
+              )}
+            </>
           )}
           <button disabled={!draft.memory.enabled} onClick={() => void testConnection()}>
-            Test Qdrant
+            {local ? "Test embedded store" : "Test Qdrant"}
           </button>
         </div>
         {memoryStatus && (

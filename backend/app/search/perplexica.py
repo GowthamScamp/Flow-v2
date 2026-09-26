@@ -33,6 +33,11 @@ _MAX_SNIPPET_CHARS = 20_000
 _MAX_ANSWER_CHARS = 12_000
 
 _OPTIMIZATION_MODES = {"speed", "balanced", "quality"}
+#: What Perplexica's ``/api/search`` accepts in ``sources``. Restricting a
+#: question to peer-reviewed work or to community discussion is the difference
+#: between a web search and research, and the adapter used to hardcode ``web``.
+_SOURCES = ("web", "academic", "discussions")
+_MAX_SYSTEM_INSTRUCTION_CHARS = 4_000
 
 
 class PerplexicaSearchProvider:
@@ -49,6 +54,8 @@ class PerplexicaSearchProvider:
         embedding_provider: str | None = None,
         embedding_model: str | None = None,
         optimization_mode: str = "balanced",
+        sources: list[str] | tuple[str, ...] | None = None,
+        system_instructions: str | None = None,
     ) -> None:
         parsed = urlsplit(base_url.strip())
         if parsed.scheme not in {"http", "https"} or not parsed.hostname:
@@ -70,6 +77,20 @@ class PerplexicaSearchProvider:
             raise ValueError("Perplexica max_results must be between 1 and 100")
         if optimization_mode not in _OPTIMIZATION_MODES:
             raise ValueError("Perplexica optimization_mode must be speed, balanced, or quality")
+        selected = tuple(sources) if sources is not None else ("web",)
+        if not selected:
+            raise ValueError("Perplexica sources must name at least one source")
+        unknown = [item for item in selected if item not in _SOURCES]
+        if unknown:
+            # Perplexica answers an unknown source with a bare 400, so the user
+            # would otherwise see a failure that names nothing they can fix.
+            raise ValueError(
+                f"Perplexica sources must be drawn from {', '.join(_SOURCES)}; "
+                f"got {', '.join(unknown)}"
+            )
+        self._sources = list(dict.fromkeys(selected))
+        instructions = (system_instructions or "").strip()
+        self._system_instructions = instructions[:_MAX_SYSTEM_INSTRUCTION_CHARS] or None
         self._endpoint = urlunsplit(
             (parsed.scheme, parsed.netloc, f"{path}/api/search", "", "")
         )
@@ -87,20 +108,43 @@ class PerplexicaSearchProvider:
             else None
         )
 
+    @property
+    def sources(self) -> list[str]:
+        """The corpora this profile is configured to search."""
+
+        return list(self._sources)
+
     async def search(self, query: str, *, max_results: int = 5) -> list[SearchResult]:
         return (await self.search_with_answer(query, max_results=max_results)).results
 
     async def search_with_answer(
-        self, query: str, *, max_results: int = 5
+        self,
+        query: str,
+        *,
+        max_results: int = 5,
+        sources: list[str] | None = None,
     ) -> SearchResponse:
         limit = max(1, min(int(max_results), self._max_results))
+        # A caller may narrow to a subset of the configured corpora for one
+        # question; it may not widen past what the user enabled. The caller is
+        # expected to have refused a widening already -- this is the backstop.
+        selected = (
+            [item for item in sources if item in self._sources] or self._sources
+            if sources is not None
+            else self._sources
+        )
         payload: dict[str, object] = {
             "query": query,
-            "sources": ["web"],
+            "sources": list(selected),
             "optimizationMode": self._optimization_mode,
             "stream": False,
             "history": [],
         }
+        # Omitted rather than sent empty: an empty string would override the
+        # framing the Perplexica instance is configured with, which is not the
+        # same as declining to add any.
+        if self._system_instructions is not None:
+            payload["systemInstructions"] = self._system_instructions
         # Omitting the model blocks lets the Perplexica server fall back to its
         # own configured defaults; no key material is ever sent from here.
         if self._chat_model is not None:

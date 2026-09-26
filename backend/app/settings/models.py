@@ -83,6 +83,9 @@ class VllmRuntimeConfig(StrictModel):
     tool_call_parser: str | None = Field(
         default=None, max_length=100, pattern=r"^[A-Za-z0-9_.-]+$"
     )
+    reasoning_parser: str | None = Field(
+        default=None, max_length=100, pattern=r"^[A-Za-z0-9_.-]+$"
+    )
     tensor_parallel_size: int = Field(default=1, ge=1, le=64)
     gpu_memory_utilization: float = Field(default=0.9, gt=0.0, le=1.0)
     wsl_distribution: str | None = Field(
@@ -111,6 +114,7 @@ class VllmRuntimeConfig(StrictModel):
             object.__setattr__(self, "model_path", None)
             object.__setattr__(self, "chat_template_path", None)
             object.__setattr__(self, "tool_call_parser", None)
+            object.__setattr__(self, "reasoning_parser", None)
             object.__setattr__(self, "tensor_parallel_size", 1)
             object.__setattr__(self, "gpu_memory_utilization", 0.9)
             object.__setattr__(self, "wsl_distribution", None)
@@ -539,6 +543,15 @@ class SearchProfile(StrictModel):
     embedding_provider: str | None = Field(default=None, max_length=200)
     embedding_model: str | None = Field(default=None, max_length=200)
     optimization_mode: Literal["speed", "balanced", "quality"] = "balanced"
+    # Which corpora Perplexica searches. A Literal rather than a patterned str so
+    # the OpenAPI schema carries the constraint through to the generated client,
+    # the same reasoning as ResearchSettings.search_backend.
+    sources: list[Literal["web", "academic", "discussions"]] = Field(
+        default_factory=lambda: ["web"], max_length=3
+    )
+    # Framing passed to Perplexica's own answering model. No key material; this
+    # only shapes how it writes, which is what turns a search into an analysis.
+    system_instructions: str | None = Field(default=None, max_length=4_000)
     enabled: bool = True
     last_health: SearchProfileHealth = SearchProfileHealth.UNKNOWN
     last_error: str | None = Field(default=None, max_length=2_000)
@@ -559,6 +572,25 @@ class SearchProfile(StrictModel):
         if value is not None and not _SECRET_REF.fullmatch(value):
             raise ValueError("secret_ref must be an opaque keyring, memory, or env reference")
         return value
+
+    @field_validator("sources")
+    @classmethod
+    def validate_sources(cls, value: list[str]) -> list[str]:
+        # Order-preserving de-duplication: Perplexica would accept a repeated
+        # source, but the UI would then show a checkbox list that disagrees with
+        # what was saved.
+        deduplicated = list(dict.fromkeys(value))
+        if not deduplicated:
+            raise ValueError("sources must name at least one corpus to search")
+        return deduplicated
+
+    @field_validator("system_instructions")
+    @classmethod
+    def normalize_system_instructions(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
 
     @field_validator("chat_provider", "chat_model", "embedding_provider", "embedding_model")
     @classmethod
@@ -599,6 +631,10 @@ class SearchProfileCreate(StrictModel):
     embedding_provider: str | None = Field(default=None, max_length=200)
     embedding_model: str | None = Field(default=None, max_length=200)
     optimization_mode: Literal["speed", "balanced", "quality"] = "balanced"
+    sources: list[Literal["web", "academic", "discussions"]] = Field(
+        default_factory=lambda: ["web"], max_length=3
+    )
+    system_instructions: str | None = Field(default=None, max_length=4_000)
     enabled: bool = True
 
 
@@ -614,6 +650,10 @@ class SearchProfileUpdate(StrictModel):
     embedding_provider: str | None = Field(default=None, max_length=200)
     embedding_model: str | None = Field(default=None, max_length=200)
     optimization_mode: Literal["speed", "balanced", "quality"] | None = None
+    sources: list[Literal["web", "academic", "discussions"]] | None = Field(
+        default=None, max_length=3
+    )
+    system_instructions: str | None = Field(default=None, max_length=4_000)
     enabled: bool | None = None
 
     @model_validator(mode="after")
@@ -635,6 +675,10 @@ class SearchProfilePublic(StrictModel):
     embedding_provider: str | None = None
     embedding_model: str | None = None
     optimization_mode: Literal["speed", "balanced", "quality"] = "balanced"
+    sources: list[Literal["web", "academic", "discussions"]] = Field(
+        default_factory=lambda: ["web"], max_length=3
+    )
+    system_instructions: str | None = Field(default=None, max_length=4_000)
     enabled: bool
     last_health: SearchProfileHealth
     last_error: str | None
@@ -885,6 +929,16 @@ class PrivacySettings(StrictModel):
 
 class VectorMemorySettings(StrictModel):
     enabled: bool = False
+    #: Where the vectors live.
+    #:
+    #: "local" embeds Qdrant in this process against a directory under the app's
+    #: own data folder, which is the only option that honours "local-first":
+    #: `qdrant-client[fastembed]` already ships and FastEmbed runs its model on
+    #: the CPU here, so semantic memory needs nothing installed and no port open.
+    #: "server" is the original behaviour and remains available for anyone who
+    #: already runs Qdrant. New installs default to local; existing enabled
+    #: installs are migrated to "server", because that is what they were.
+    backend: Literal["local", "server"] = "local"
     url: str = Field(default=QDRANT_DEFAULT_URL, max_length=2_048)
     collection_prefix: str = Field(
         default="open_friday_memory", min_length=1, max_length=100, pattern=r"^[A-Za-z0-9_-]+$"

@@ -17,10 +17,30 @@ unrelated heavyweight ML stacks remain excluded.
 
 block_cipher = None
 
-from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+from PyInstaller.utils.hooks import (
+    collect_data_files,
+    collect_dynamic_libs,
+    collect_submodules,
+)
 
 reportlab_data = collect_data_files("reportlab")
 fastembed_data = collect_data_files("fastembed")
+
+# ONNX Runtime is where embedding actually happens, and PyInstaller ships no
+# hook for it. Its Python package is a thin wrapper over
+# `capi/onnxruntime_pybind11_state.pyd`, which in turn loads `onnxruntime.dll`
+# and `onnxruntime_providers_shared.dll` from that same directory at import
+# time. Static analysis sees the wrapper and none of the native files, so
+# without these the frozen binary imports cleanly and then dies the first time
+# a document is indexed -- the one path that only runs on a user's machine.
+onnxruntime_data = collect_data_files("onnxruntime")
+onnxruntime_binaries = collect_dynamic_libs("onnxruntime")
+# `tokenizers` is a compiled Rust extension, same reasoning.
+tokenizers_binaries = collect_dynamic_libs("tokenizers")
+# FastEmbed selects a model implementation from a registry, so its submodules
+# are reachable by name rather than by a visible import.
+fastembed_hiddenimports = collect_submodules("fastembed")
+
 linux_keyring_hiddenimports = []
 for optional_package in ("keyring.backends", "secretstorage", "jeepney"):
     linux_keyring_hiddenimports.extend(collect_submodules(optional_package))
@@ -30,8 +50,8 @@ a = Analysis(
     # matters (a direct entry runs as __main__ and breaks package imports).
     ["run_server.py"],
     pathex=["."],
-    binaries=[],
-    datas=reportlab_data + fastembed_data,
+    binaries=onnxruntime_binaries + tokenizers_binaries,
+    datas=reportlab_data + fastembed_data + onnxruntime_data,
     hiddenimports=[
         # Reached only through our own entry point.
         "app.main",
@@ -60,7 +80,20 @@ a = Analysis(
         "encodings.idna",
         # Runtime-selected credential and document backends.
         "pypdf",
-    ] + linux_keyring_hiddenimports,
+        # Semantic memory. `qdrant_client` and the ONNX stack are imported
+        # inside functions so the app starts without them, which also keeps
+        # them out of PyInstaller's reach unless named here.
+        "qdrant_client",
+        # The embedded store: `QdrantClient(path=...)` resolves to this, and it
+        # is the default backend, so a miss here breaks the common case.
+        "qdrant_client.local",
+        "qdrant_client.local.qdrant_local",
+        "onnxruntime",
+        "onnxruntime.capi",
+        "onnxruntime.capi._pybind_state",
+        "onnxruntime.capi.onnxruntime_validation",
+        "tokenizers",
+    ] + fastembed_hiddenimports + linux_keyring_hiddenimports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

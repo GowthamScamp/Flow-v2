@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { AlertTriangle, PencilLine, ShieldCheck, X } from "lucide-react";
+import { AlertTriangle, FastForward, PencilLine, ShieldCheck, X } from "lucide-react";
 import { useSession } from "../store/session";
 import { DiffView } from "./DiffView";
 
@@ -12,10 +12,18 @@ import { DiffView } from "./DiffView";
  * agent gets a "not approved" observation and can try something else), or **Edit**
  * the content by hand and approve *that* instead. Destructive commands arrive
  * without proposed content and offer only approve/reject.
+ *
+ * A fourth choice appears only on file writes: approve this one and the rest of
+ * the same turn. A turn that touches five files otherwise means five dialogs
+ * over one decision the user already made when they read the plan. It expires
+ * with the turn, is cleared when another conversation is opened, and never
+ * covers a command.
  */
 export function ApprovalDialog() {
   const approval = useSession((s) => s.approval);
   const answer = useSession((s) => s.answerApproval);
+  const autoApproveWrites = useSession((s) => s.autoApproveWrites);
+  const approveRemaining = useSession((s) => s.approveRemainingWrites);
 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
@@ -26,9 +34,18 @@ export function ApprovalDialog() {
     setDraft(approval?.proposedContent ?? "");
   }, [approval?.id, approval?.proposedContent]);
 
-  if (!approval) return null;
+  const isWrite = approval !== null && approval.proposedContent !== null;
 
-  const isWrite = approval.proposedContent !== null;
+  // Once the turn's remaining writes are approved, later write requests are
+  // answered without ever being shown. A command still opens the dialog: it
+  // arrives with no proposed content, so `isWrite` is false and this skips it.
+  useEffect(() => {
+    if (approval && isWrite && autoApproveWrites) answer(true);
+  }, [approval, isWrite, autoApproveWrites, answer]);
+
+  if (!approval) return null;
+  if (isWrite && autoApproveWrites) return null;
+
   const looksLikeDiff = approval.detail.startsWith("---") || approval.detail.includes("@@");
   const kind = approval.kind.toLowerCase();
   const risk = kind.includes("network")
@@ -100,6 +117,16 @@ export function ApprovalDialog() {
             <X aria-hidden size={14} />
             Reject
           </button>
+          {isWrite && !editing && (
+            <button
+              className="approval-secondary"
+              onClick={approveRemaining}
+              title="Apply this edit and the rest of this turn's edits without asking again"
+            >
+              <FastForward aria-hidden size={13} />
+              Approve this turn
+            </button>
+          )}
           <button
             className="approval-approve"
             onClick={() => answer(true, editing ? draft : undefined)}

@@ -27,7 +27,7 @@ const STARTERS: Record<"chat" | "coding" | "research", string[]> = {
 };
 
 /** Interleaved message/tool timeline with reconnect-safe composition. */
-export function Conversation() {
+export function Conversation({ workspaceId }: { workspaceId?: string }) {
   const timeline = useSession((state) => state.timeline);
   const connected = useSession((state) => state.connected);
   const reconnectAttempt = useSession((state) => state.reconnectAttempt);
@@ -50,7 +50,9 @@ export function Conversation() {
       const item = timeline[index];
       if (item?.kind === "tool") return 112;
       if (item?.kind === "assistant") return 150;
-      // Collapsed by default, so a single header row.
+      // A header row. A live card is expanded and much taller, but that is one
+      // row at the tail that `measureElement` corrects on its first frame,
+      // whereas every thinking card already in the transcript is collapsed.
       if (item?.kind === "thinking") return 44;
       return 76;
     },
@@ -194,7 +196,7 @@ export function Conversation() {
           Jump to latest
         </button>
       )}
-      <Composer />
+      <Composer workspaceId={workspaceId} />
     </div>
   );
 }
@@ -253,15 +255,24 @@ function researchBasisLabel(
   return "Model knowledge";
 }
 
-/** Tool card plus the research sources it registered (streamed mid-run). */
+/**
+ * Tool card plus the evidence it registered (streamed mid-run): research
+ * sources for a web search, library documents for a chat retrieval.
+ */
 function ToolCardWithSources({ card }: { card: Extract<TimelineItem, { kind: "tool" }> }) {
   const sources = useSession((s) =>
     s.liveSources.some((source) => source.toolCallId === card.toolCallId)
       ? s.liveSources
       : EMPTY_SOURCES
   );
+  const documents = useSession((s) =>
+    s.liveDocuments.some((item) => item.toolCallId === card.toolCallId)
+      ? s.liveDocuments
+      : EMPTY_SOURCES
+  );
   const own = sources.filter((source) => source.toolCallId === card.toolCallId);
-  return <ToolCallCard card={card} sources={own} />;
+  const ownDocuments = documents.filter((item) => item.toolCallId === card.toolCallId);
+  return <ToolCallCard card={card} sources={own} documents={ownDocuments} />;
 }
 
 const EMPTY_SOURCES: never[] = [];

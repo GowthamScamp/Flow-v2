@@ -14,6 +14,8 @@ jobs:
   windows-x64:
     runs-on: windows-2025
     timeout-minutes: 60
+    outputs:
+      version: ${{ steps.release.outputs.version }}
 
     steps:
       - name: Check out source
@@ -27,6 +29,26 @@ jobs:
           cache-dependency-path: |
             frontend/package-lock.json
             desktop/package-lock.json
+
+      - name: Verify release metadata and tag
+        id: release
+        shell: pwsh
+        run: node desktop/scripts/verify-release-version.mjs --github-output
+
+      - name: Validate repository text hygiene
+        shell: pwsh
+        run: |
+          git diff --check
+          if ($LASTEXITCODE -ne 0) { throw "Git whitespace validation failed" }
+          $eolReport = @(git ls-files --eol)
+          if ($LASTEXITCODE -ne 0) { throw "Could not inspect tracked line endings" }
+          $badEol = @($eolReport | Where-Object {
+            $_ -match '(^|\s)i/crlf(\s|$)' -or $_ -match '(^|\s)w/crlf(\s|$)'
+          })
+          if ($badEol.Count -gt 0) {
+            $badEol | ForEach-Object { Write-Error $_ }
+            throw "Tracked text must use LF line endings"
+          }
 
       # The backend declares `requires-python = ">=3.11"`, so the two release
       # pipelines are free to differ — but they must differ *on purpose*. This
@@ -44,6 +66,19 @@ jobs:
             backend/requirements-dev.lock
             backend/pyproject.toml
 
+      - name: Pin the release interpreter selected by setup-python
+        shell: pwsh
+        run: |
+          $releasePython = (Get-Command python -ErrorAction Stop).Source
+          if (-not [System.IO.Path]::IsPathFullyQualified($releasePython)) {
+            throw "setup-python did not provide an absolute Python executable"
+          }
+          $releaseVersion = & $releasePython -c "import platform; print(platform.python_version())"
+          if (-not $releaseVersion.StartsWith('3.14.')) {
+            throw "Expected Python 3.14.x from setup-python; found $releaseVersion"
+          }
+          "OPEN_FRIDAY_BUILD_PYTHON=$releasePython" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
       - name: Install locked Node dependencies
         run: |
           npm --prefix frontend ci
@@ -51,6 +86,18 @@ jobs:
 
       - name: Prepare the isolated backend release environment
         run: npm --prefix desktop run prepare:backend
+
+      - name: Validate backend source and environment
+        run: |
+          backend\.release-venv\Scripts\python.exe -m ruff check --select E9,F backend/app backend/tests backend/live_tests
+          backend\.release-venv\Scripts\python.exe -m compileall -q backend/app backend/scripts backend/tests backend/live_tests
+          backend\.release-venv\Scripts\python.exe -m pip check
+          backend\.release-venv\Scripts\python.exe backend/scripts/check-secrets.py
+
+      - name: Validate locked Node dependency trees
+        run: |
+          npm --prefix frontend ls --all
+          npm --prefix desktop ls --all
 
       - name: Run backend tests
         run: backend\.release-venv\Scripts\python.exe -m pytest backend\tests -q -p no:cacheprovider
@@ -60,10 +107,14 @@ jobs:
         run: |
           npm --prefix frontend run generate:api
           git diff --exit-code -- frontend/src/api/openapi.generated.json frontend/src/api/generated.ts
+          if ($LASTEXITCODE -ne 0) { throw "Generated API contracts are stale" }
+          git diff --check
+          if ($LASTEXITCODE -ne 0) { throw "Generated files contain whitespace errors" }
 
       - name: Run frontend verification
         run: |
           npm --prefix frontend run typecheck
+          npm --prefix frontend test
           npm --prefix frontend test
           npm --prefix frontend run build
 
@@ -78,15 +129,20 @@ jobs:
       # installed environment: the lock is what ships, and this keeps pip-audit
       # and its dependency tree out of the venv PyInstaller freezes from.
       - name: Audit locked Python dependencies
+        working-directory: backend
         run: |
           python -m pip install pip-audit==2.10.1
-          python -m pip_audit -r backend/requirements.lock -r backend/requirements-dev.lock
+          python -m pip_audit --skip-editable -r requirements-dev.lock
 
-      - name: Validate Electron scripts
+      - name: Validate Node scripts
+        shell: pwsh
         run: |
-          node --check desktop/electron/main.cjs
-          node --check desktop/electron/preload.cjs
-          node --check desktop/scripts/boot-check.mjs
+          Get-ChildItem desktop/electron, desktop/scripts, frontend/scripts -File -Include *.cjs,*.mjs,*.js -Recurse | ForEach-Object {
+            node --check $_.FullName
+            if ($LASTEXITCODE -ne 0) { throw "Node syntax validation failed: $($_.FullName)" }
+          }
+          node --check frontend/tailwind.config.js
+          if ($LASTEXITCODE -ne 0) { throw "Node syntax validation failed: frontend/tailwind.config.js" }
 
       - name: Build Windows installer and portable executable
         env:
@@ -95,13 +151,32 @@ jobs:
         run: npm --prefix desktop run dist:win
 
       - name: Verify release checksums
+        run: npm --prefix desktop run verify:artifacts:win
+
+      - name: Verify packaged Windows version metadata
         shell: pwsh
         run: |
-          $release = Resolve-Path desktop/release
-          foreach ($line in Get-Content "$release/SHA256SUMS-win32.txt") {
-            if ($line -notmatch '^([0-9a-f]{64})  (.+)$') { throw "Malformed checksum line: $line" }
-            $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $release $Matches[2])).Hash.ToLowerInvariant()
-            if ($actual -ne $Matches[1]) { throw "Checksum mismatch: $($Matches[2])" }
+          $expectedVersion = '${{ steps.release.outputs.version }}'
+          $allowedVersions = @($expectedVersion, "$expectedVersion.0")
+          $targets = @(
+            '${{ steps.release.outputs.windows_setup }}',
+            '${{ steps.release.outputs.windows_portable }}',
+            '${{ steps.release.outputs.windows_unpacked_app }}'
+          )
+          foreach ($target in $targets) {
+            if (-not (Test-Path -LiteralPath $target -PathType Leaf)) {
+              throw "Versioned target is missing: $target"
+            }
+            $versionInfo = (Get-Item -LiteralPath $target).VersionInfo
+            if ($versionInfo.FileVersion.Trim() -notin $allowedVersions) {
+              throw "Unexpected file version for ${target}: $($versionInfo.FileVersion)"
+            }
+            if ($versionInfo.ProductVersion.Trim() -notin $allowedVersions) {
+              throw "Unexpected product version for ${target}: $($versionInfo.ProductVersion)"
+            }
+            if ($versionInfo.ProductName -ne '${{ steps.release.outputs.product_name }}') {
+              throw "Unexpected product name for ${target}: $($versionInfo.ProductName)"
+            }
           }
 
       # Use the dedicated script, never `npm run boot-check -- --packaged`. The
@@ -119,20 +194,57 @@ jobs:
         shell: pwsh
         run: |
           if (-not $env:CSC_LINK) { throw "WINDOWS_CSC_LINK is required for tag releases" }
-          $targets = Get-ChildItem desktop/release -File -Filter *.exe
+          if (-not $env:WINDOWS_SIGNING_SUBJECT) { throw "WINDOWS_SIGNING_SUBJECT is required for tag releases" }
+          $expectedPublisher = $env:WINDOWS_SIGNING_SUBJECT.Trim()
+          if (-not $expectedPublisher) { throw "WINDOWS_SIGNING_SUBJECT cannot be blank" }
+          $targets = @(
+            '${{ steps.release.outputs.windows_setup }}',
+            '${{ steps.release.outputs.windows_portable }}',
+            '${{ steps.release.outputs.windows_unpacked_app }}',
+            '${{ steps.release.outputs.windows_unpacked_backend }}'
+          )
           foreach ($target in $targets) {
-            $signature = Get-AuthenticodeSignature -LiteralPath $target.FullName
-            if ($signature.Status -ne 'Valid') { throw "Invalid signature for $($target.Name): $($signature.Status)" }
+            if (-not (Test-Path -LiteralPath $target -PathType Leaf)) { throw "Signed target is missing: $target" }
+            $signature = Get-AuthenticodeSignature -LiteralPath $target
+            if ($signature.Status -ne 'Valid') { throw "Invalid signature for ${target}: $($signature.Status)" }
+            if (-not $signature.SignerCertificate) { throw "Missing signer certificate for $target" }
+            if ($signature.SignerCertificate.Subject.IndexOf(
+              $expectedPublisher,
+              [System.StringComparison]::OrdinalIgnoreCase
+            ) -lt 0) {
+              throw "Unexpected publisher for ${target}: $($signature.SignerCertificate.Subject)"
+            }
           }
         env:
           CSC_LINK: ${{ secrets.WINDOWS_CSC_LINK }}
+          WINDOWS_SIGNING_SUBJECT: ${{ secrets.WINDOWS_SIGNING_SUBJECT }}
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: open-friday-windows-x64
+          name: open-friday-${{ steps.release.outputs.version }}-windows-x64
           if-no-files-found: error
           path: |
-            desktop/release/open Friday Setup *.exe
-            desktop/release/open Friday-*-portable.exe
-            desktop/release/SHA256SUMS-win32.txt
+            ${{ steps.release.outputs.windows_setup }}
+            ${{ steps.release.outputs.windows_portable }}
+            ${{ steps.release.outputs.windows_checksums }}
+
+  attest-windows:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: windows-x64
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download the exact verified Windows artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: open-friday-${{ needs.windows-x64.outputs.version }}-windows-x64
+          path: release-artifacts
+
+      - name: Attest Windows release provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: release-artifacts/**

@@ -133,7 +133,9 @@ No relational data is moved to Qdrant, and no alternate vector database exists.
 - one active run per session;
 - deterministic event ordering;
 - exactly one terminal run event;
-- disconnect/cancellation persistence.
+- disconnect/cancellation persistence;
+- schema-v6 per-run retention, with active reconnect replay and atomic
+  terminal-state content purging when history retention is disabled.
 
 ### Audit
 
@@ -152,8 +154,9 @@ No relational data is moved to Qdrant, and no alternate vector database exists.
 - `api/`: authenticated client and generated OpenAPI contracts;
 - `app/navigation.tsx`: the minimal router — a browser provider and an in-memory
   one for tests — with navigation restricted to the application origin;
-- `App.tsx`: resolves the workflow, mode-home, workbench, audit, and legacy
-  `/settings/:section` redirects from the current path;
+- `App.tsx`: lazy-loads workflow, mode-home, workbench, onboarding, and
+  settings surfaces while resolving audit and legacy `/settings/:section`
+  redirects from the current path;
 - `store/app.ts`: bootstrap plus sidebar, artifact, and runtime-panel state;
 - `store/session.ts`: conversation transport and timeline;
 - `store/composer.ts`: the prompt draft, shared by the composer and the
@@ -169,6 +172,8 @@ No relational data is moved to Qdrant, and no alternate vector database exists.
 - `components/TopBar.tsx`: run context and the workspace picker;
 - `components/ArtifactPanel.tsx`: every artifact surface, in one panel;
 - `components/RuntimePanel.tsx`: streamed command/test output and problems;
+- `components/tabKeyboard.ts`: shared roving-tab-stop, arrow, Home, and End
+  keyboard behavior for artifact, workspace, and runtime tabs;
 - `components/Conversation.tsx`: transcript and reconnect states;
 - `components/Composer.tsx`: persistent draft, attachments, slash commands;
 - `components/CommandPalette.tsx`: conversations, workspaces, and commands;
@@ -261,7 +266,7 @@ Composer
   → policy + optional approval
   → tool output back to provider
   → terminal response
-  → SQLite persistence
+  → SQLite outcome persistence and privacy purge when required
   → Qdrant turn upsert (optional)
   → run_completed
 ```
@@ -344,3 +349,9 @@ packages the backend and frontend.
 Windows artifacts are built on Windows. AppImage and `.deb` artifacts are built
 on Ubuntu/Linux CI. External inference runtimes and model files are never
 bundled.
+
+The production frontend is route-split and manifest-checked: the entry chunk
+must remain below 500 KiB and any isolated lazy chunk below 700 KiB. The
+2026-09-19 v2.1.2 Windows verification produced a 126.7 KiB entry and a
+622.6 KiB lazy C++ grammar; 758 backend tests (4 Windows symlink-capability
+skips) and 439 frontend tests passed.

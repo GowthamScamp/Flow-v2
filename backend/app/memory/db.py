@@ -25,6 +25,8 @@ import json
 import sqlite3
 import time
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -32,7 +34,12 @@ from typing import Any
 from ..agent.events import ChatMessage, ToolCall
 from ..file_security import ensure_private_directory, ensure_private_file
 
-_SCHEMA_VERSION = 5
+_SCHEMA_VERSION = 7
+
+
+class SessionStoreError(RuntimeError):
+    """The transcript database cannot be used as it stands."""
+
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -80,7 +87,8 @@ CREATE TABLE IF NOT EXISTS runs (
     outcome         TEXT,
     error_code      TEXT,
     usage_json      TEXT,
-    snapshot_json   TEXT
+    snapshot_json   TEXT,
+    retain_history  INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX IF NOT EXISTS idx_runs_session_started
     ON runs(session_id, started_at DESC);
@@ -111,6 +119,7 @@ CREATE TABLE IF NOT EXISTS plans (
     steps_json      TEXT NOT NULL,
     updated_at      REAL NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_plans_run ON plans(run_id);
 
 CREATE TABLE IF NOT EXISTS artifacts (
     id              TEXT PRIMARY KEY,
@@ -124,6 +133,7 @@ CREATE TABLE IF NOT EXISTS artifacts (
     updated_at      REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_artifacts_session ON artifacts(session_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_artifacts_run ON artifacts(run_id);
 
 CREATE TABLE IF NOT EXISTS approvals (
     id              TEXT PRIMARY KEY,
@@ -138,6 +148,7 @@ CREATE TABLE IF NOT EXISTS approvals (
     created_at      REAL NOT NULL,
     decided_at      REAL
 );
+CREATE INDEX IF NOT EXISTS idx_approvals_run ON approvals(run_id);
 
 CREATE TABLE IF NOT EXISTS research_sources (
     id              TEXT PRIMARY KEY,
@@ -153,6 +164,7 @@ CREATE TABLE IF NOT EXISTS research_sources (
     UNIQUE(session_id, url)
 );
 CREATE INDEX IF NOT EXISTS idx_sources_session ON research_sources(session_id, retrieved_at DESC);
+CREATE INDEX IF NOT EXISTS idx_sources_run ON research_sources(run_id);
 
 CREATE TABLE IF NOT EXISTS research_documents (
     id              TEXT PRIMARY KEY,
@@ -162,6 +174,7 @@ CREATE TABLE IF NOT EXISTS research_documents (
     content_hash    TEXT NOT NULL,
     created_at      REAL NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_documents_source ON research_documents(source_id);
 
 CREATE TABLE IF NOT EXISTS research_notes (
     id              TEXT PRIMARY KEY,
@@ -175,6 +188,35 @@ CREATE TABLE IF NOT EXISTS research_notes (
     updated_at      REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_notes_session ON research_notes(session_id, question);
+CREATE INDEX IF NOT EXISTS idx_notes_run ON research_notes(run_id);
+CREATE INDEX IF NOT EXISTS idx_notes_source ON research_notes(source_id);
+
+-- The chat document library. Not tied to a session: a document is added once
+-- and stays available to every later conversation, which is the whole point of
+-- a library as opposed to the per-turn attachments it replaces.
+CREATE TABLE IF NOT EXISTS documents (
+    id              TEXT PRIMARY KEY,
+    title           TEXT NOT NULL,
+    source          TEXT NOT NULL,
+    media_type      TEXT NOT NULL DEFAULT 'text/plain',
+    byte_size       INTEGER NOT NULL DEFAULT 0,
+    status          TEXT NOT NULL DEFAULT 'pending',
+    error           TEXT,
+    chunk_count     INTEGER NOT NULL DEFAULT 0,
+    created_at      REAL NOT NULL,
+    updated_at      REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_documents_created ON documents(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS document_chunks (
+    id              TEXT PRIMARY KEY,
+    document_id     TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    ordinal         INTEGER NOT NULL,
+    text            TEXT NOT NULL,
+    UNIQUE(document_id, ordinal)
+);
+CREATE INDEX IF NOT EXISTS idx_document_chunks_document
+    ON document_chunks(document_id, ordinal);
 
 CREATE TABLE IF NOT EXISTS citations (
     id              TEXT PRIMARY KEY,
@@ -185,6 +227,8 @@ CREATE TABLE IF NOT EXISTS citations (
     locator         TEXT,
     claim_text      TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_citations_source ON citations(source_id);
+CREATE INDEX IF NOT EXISTS idx_citations_note ON citations(note_id);
 """
 
 
@@ -217,6 +261,7 @@ class RunRow:
     error_code: str | None = None
     usage: dict | None = None
     snapshot: dict | None = None
+    retain_history: bool = True
 
 
 @dataclass
@@ -278,6 +323,43 @@ class ResearchNoteRow:
     updated_at: float
 
 
+def _document_row(row: sqlite3.Row) -> "DocumentRow":
+    return DocumentRow(
+        id=row["id"],
+        title=row["title"],
+        source=row["source"],
+        media_type=row["media_type"],
+        byte_size=int(row["byte_size"]),
+        status=row["status"],
+        error=row["error"],
+        chunk_count=int(row["chunk_count"]),
+        created_at=float(row["created_at"]),
+        updated_at=float(row["updated_at"]),
+    )
+
+
+@dataclass
+class DocumentRow:
+    id: str
+    title: str
+    source: str
+    media_type: str
+    byte_size: int
+    status: str
+    error: str | None
+    chunk_count: int
+    created_at: float
+    updated_at: float
+
+
+@dataclass
+class DocumentChunkRow:
+    id: str
+    document_id: str
+    ordinal: int
+    text: str
+
+
 @dataclass
 class CitationRow:
     id: str
@@ -300,23 +382,34 @@ class SessionStore:
 
     # -- connection helpers ---------------------------------------------------
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
         # check_same_thread=False: each call runs on an arbitrary worker thread,
         # and we open/close a fresh connection per operation, so there's no
         # cross-thread sharing of a single connection object.
         conn = sqlite3.connect(self._path, timeout=5.0, check_same_thread=False)
-        ensure_private_file(self._path)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("PRAGMA busy_timeout = 5000")
-        return conn
+        try:
+            ensure_private_file(self._path)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys = ON")
+            conn.execute("PRAGMA busy_timeout = 5000")
+            # sqlite3.Connection's context manager owns the transaction, but it
+            # deliberately does not close the handle. Wrap it here so every
+            # short-lived operation both commits/rolls back and releases the
+            # database resource deterministically.
+            with conn:
+                yield conn
+        finally:
+            conn.close()
 
     def _init_schema(self) -> None:
         with self._connect() as conn:
             # WAL allows transcript reads while a streamed turn is being saved.
             conn.execute("PRAGMA journal_mode = WAL")
+            self._reject_newer_schema(conn)
             conn.executescript(_SCHEMA)
             self._migrate_legacy_sessions(conn)
+            self._migrate_run_retention(conn)
             self._migrate_research_citations(conn)
             self._repair_message_sequences(conn)
             conn.execute(
@@ -326,6 +419,44 @@ class SessionStore:
             conn.execute(
                 "INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('schema_version', ?)",
                 (str(_SCHEMA_VERSION),),
+            )
+
+    @staticmethod
+    def _reject_newer_schema(conn: sqlite3.Connection) -> None:
+        """Refuse a database a newer build wrote, before touching a single row.
+
+        The stamp below has always been written and never read, so an older
+        build opening a newer database carried on in silence: ``CREATE TABLE IF
+        NOT EXISTS`` no-ops, unknown columns are ignored, and writes land
+        against a schema this code cannot interpret. This store holds the
+        transcripts, so that silence costs a user their history. The settings
+        store has fenced its own schema from the start; this mirrors it.
+
+        Strictly one-directional. An older stamp is the ordinary upgrade path
+        and a missing one is every pre-``schema_meta`` install, so both fall
+        through to the migrations below. A stamp that is not an integer is not
+        evidence of anything and must not lock anyone out of their own data.
+        """
+
+        try:
+            row = conn.execute(
+                "SELECT value FROM schema_meta WHERE key = 'schema_version'"
+            ).fetchone()
+        except sqlite3.DatabaseError:
+            # No `schema_meta` yet: a fresh file, or an install predating it.
+            return
+        if row is None:
+            return
+        try:
+            found = int(row[0])
+        except (TypeError, ValueError):
+            return
+        if found > _SCHEMA_VERSION:
+            raise SessionStoreError(
+                f"This conversation database was written by a newer version of "
+                f"open Friday (schema {found}); this build supports schema "
+                f"{_SCHEMA_VERSION}. Update open Friday to open it. Nothing has "
+                f"been modified."
             )
 
     @staticmethod
@@ -362,6 +493,16 @@ class SessionStore:
             "CREATE INDEX IF NOT EXISTS idx_citations_artifact "
             "ON citations(artifact_id, citation_number, id)"
         )
+
+    @staticmethod
+    def _migrate_run_retention(conn: sqlite3.Connection) -> None:
+        """Preserve existing replay behavior while adding per-run privacy state."""
+
+        existing = {row["name"] for row in conn.execute("PRAGMA table_info(runs)")}
+        if "retain_history" not in existing:
+            conn.execute(
+                "ALTER TABLE runs ADD COLUMN retain_history INTEGER NOT NULL DEFAULT 1"
+            )
 
     @staticmethod
     def _repair_message_sequences(conn: sqlite3.Connection) -> None:
@@ -638,13 +779,14 @@ class SessionStore:
         run_id: str,
         turn_id: str,
         snapshot: dict | None,
+        retain_history: bool,
     ) -> None:
         now = time.time()
         with self._connect() as conn:
             conn.execute(
                 "INSERT INTO runs "
-                "(id, session_id, turn_id, status, started_at, snapshot_json) "
-                "VALUES (?,?,?,?,?,?)",
+                "(id, session_id, turn_id, status, started_at, snapshot_json, retain_history) "
+                "VALUES (?,?,?,?,?,?,?)",
                 (
                     run_id,
                     session_id,
@@ -652,6 +794,7 @@ class SessionStore:
                     "planning",
                     now,
                     json.dumps(snapshot) if snapshot is not None else None,
+                    int(retain_history),
                 ),
             )
             # Starting/resuming a run is session activity even when transcript
@@ -668,9 +811,9 @@ class SessionStore:
         usage: dict | None,
     ) -> None:
         with self._connect() as conn:
-            conn.execute(
+            cursor = conn.execute(
                 "UPDATE runs SET status=?, completed_at=?, outcome=?, error_code=?, usage_json=? "
-                "WHERE id=?",
+                "WHERE id=? AND completed_at IS NULL",
                 (
                     status,
                     time.time(),
@@ -680,6 +823,73 @@ class SessionStore:
                     run_id,
                 ),
             )
+            if cursor.rowcount != 1:
+                raise SessionStoreError(
+                    f"run '{run_id}' does not exist or has already reached a terminal state"
+                )
+            # Non-retained content exists only while a run is active so a
+            # detached renderer can reconnect. Completion turns the durable
+            # record into metadata-only state in the same transaction.
+            retained = conn.execute(
+                "SELECT retain_history FROM runs WHERE id=?", (run_id,)
+            ).fetchone()
+            if retained is not None and not bool(retained["retain_history"]):
+                self._purge_run_content(conn, run_id)
+
+    @staticmethod
+    def _purge_run_content(conn: sqlite3.Connection, run_id: str) -> None:
+        """Remove every run-owned content row while preserving run metadata.
+
+        Research sources are session-level and may be reused by a retained run.
+        Delete only sources attributed to this run that no surviving note or
+        citation references; their extracted documents then cascade with them.
+        New private runs do not persist research provenance at all, but this
+        guarded cleanup also repairs rows written by an interrupted older build.
+        """
+
+        conn.execute("DELETE FROM run_events WHERE run_id=?", (run_id,))
+        conn.execute("DELETE FROM plans WHERE run_id=?", (run_id,))
+        conn.execute("DELETE FROM approvals WHERE run_id=?", (run_id,))
+        # Deleting artifacts first cascades their citations, which may make a
+        # source eligible for the guarded cleanup below.
+        conn.execute("DELETE FROM artifacts WHERE run_id=?", (run_id,))
+        conn.execute("DELETE FROM research_notes WHERE run_id=?", (run_id,))
+        conn.execute(
+            "DELETE FROM research_sources WHERE run_id=? "
+            "AND NOT EXISTS (SELECT 1 FROM research_notes "
+            "WHERE source_id=research_sources.id) "
+            "AND NOT EXISTS (SELECT 1 FROM citations "
+            "WHERE source_id=research_sources.id)",
+            (run_id,),
+        )
+        # A source that survives only because retained history references it is
+        # now owned by that retained history, not by the purged private run.
+        conn.execute(
+            "UPDATE research_sources SET run_id=NULL WHERE run_id=?",
+            (run_id,),
+        )
+        conn.execute("UPDATE runs SET snapshot_json=NULL WHERE id=?", (run_id,))
+
+    def _scrub_run_content_sync(self, run_id: str) -> None:
+        """Best-effort privacy fallback when lifecycle finalization cannot commit.
+
+        This deliberately leaves the run incomplete so startup reconciliation can
+        record an interrupted outcome later.  Its only responsibility is making
+        sure a private run does not keep content merely because the terminal
+        metadata update failed.
+        """
+
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT retain_history FROM runs WHERE id=?", (run_id,)
+            ).fetchone()
+            if row is None:
+                raise SessionStoreError(f"run '{run_id}' does not exist")
+            if bool(row["retain_history"]):
+                raise SessionStoreError(
+                    f"refusing to scrub retained run '{run_id}'"
+                )
+            self._purge_run_content(conn, run_id)
 
     def _interrupt_incomplete_runs_sync(self) -> int:
         """Reconcile runs that lost their owning process after a crash/restart."""
@@ -689,10 +899,25 @@ class SessionStore:
             cursor = conn.execute(
                 "UPDATE runs SET status='failed', completed_at=?, "
                 "outcome='interrupted', error_code='backend_restarted' "
-                "WHERE completed_at IS NULL AND status IN "
-                "('queued','planning','executing','verifying','awaiting_approval')",
+                "WHERE completed_at IS NULL",
                 (now,),
             )
+            # Also repairs a process that stopped after marking a private run
+            # terminal but before its content purge completed.
+            private_runs = conn.execute(
+                "SELECT id FROM runs AS r "
+                "WHERE retain_history=0 AND completed_at IS NOT NULL AND ("
+                "snapshot_json IS NOT NULL "
+                "OR EXISTS (SELECT 1 FROM run_events WHERE run_id=r.id) "
+                "OR EXISTS (SELECT 1 FROM plans WHERE run_id=r.id) "
+                "OR EXISTS (SELECT 1 FROM approvals WHERE run_id=r.id) "
+                "OR EXISTS (SELECT 1 FROM artifacts WHERE run_id=r.id) "
+                "OR EXISTS (SELECT 1 FROM research_notes WHERE run_id=r.id) "
+                "OR EXISTS (SELECT 1 FROM research_sources WHERE run_id=r.id)"
+                ")"
+            ).fetchall()
+            for row in private_runs:
+                self._purge_run_content(conn, str(row["id"]))
         return cursor.rowcount
 
     def _update_run_status_sync(self, run_id: str, status: str) -> bool:
@@ -723,6 +948,7 @@ class SessionStore:
             error_code=r["error_code"],
             usage=parsed(r["usage_json"]),
             snapshot=parsed(r["snapshot_json"]),
+            retain_history=bool(r["retain_history"]),
         )
 
     def _runs_sync(self, session_id: str, limit: int) -> list[RunRow]:
@@ -759,6 +985,15 @@ class SessionStore:
         created_at: float,
     ) -> None:
         with self._connect() as conn:
+            run = conn.execute(
+                "SELECT completed_at, retain_history FROM runs WHERE id=?", (run_id,)
+            ).fetchone()
+            if (
+                run is not None
+                and not bool(run["retain_history"])
+                and run["completed_at"] is not None
+            ):
+                return
             conn.execute(
                 "INSERT OR REPLACE INTO run_events "
                 "(run_id, sequence, event_type, payload_json, created_at) "
@@ -791,6 +1026,16 @@ class SessionStore:
                 )
             )
         return events
+
+    def _has_run_event_sync(self, run_id: str, event_type: str) -> bool:
+        with self._connect() as conn:
+            return (
+                conn.execute(
+                    "SELECT 1 FROM run_events WHERE run_id=? AND event_type=? LIMIT 1",
+                    (run_id, event_type),
+                ).fetchone()
+                is not None
+            )
 
     def _save_plan_sync(
         self, session_id: str, run_id: str | None, steps: list[dict[str, Any]]
@@ -1316,8 +1561,17 @@ class SessionStore:
         run_id: str,
         turn_id: str,
         snapshot: dict | None = None,
+        *,
+        retain_history: bool = True,
     ) -> None:
-        await asyncio.to_thread(self._create_run_sync, session_id, run_id, turn_id, snapshot)
+        await asyncio.to_thread(
+            self._create_run_sync,
+            session_id,
+            run_id,
+            turn_id,
+            snapshot,
+            retain_history,
+        )
 
     async def finish_run(
         self,
@@ -1336,6 +1590,9 @@ class SessionStore:
             error_code,
             usage,
         )
+
+    async def scrub_run_content(self, run_id: str) -> None:
+        await asyncio.to_thread(self._scrub_run_content_sync, run_id)
 
     async def interrupt_incomplete_runs(self) -> int:
         return await asyncio.to_thread(self._interrupt_incomplete_runs_sync)
@@ -1377,6 +1634,9 @@ class SessionStore:
         return await asyncio.to_thread(
             self._run_events_sync, run_id, after_sequence, limit
         )
+
+    async def has_run_event(self, run_id: str, event_type: str) -> bool:
+        return await asyncio.to_thread(self._has_run_event_sync, run_id, event_type)
 
     async def save_plan(
         self, session_id: str, run_id: str | None, steps: list[dict[str, Any]]
@@ -1491,6 +1751,132 @@ class SessionStore:
             content,
             content_hash,
         )
+
+    # -- document library --------------------------------------------------
+
+    async def add_document(
+        self,
+        *,
+        title: str,
+        source: str,
+        media_type: str = "text/plain",
+        byte_size: int = 0,
+    ) -> DocumentRow:
+        return await asyncio.to_thread(
+            self._add_document_sync, title, source, media_type, byte_size
+        )
+
+    async def document(self, document_id: str) -> DocumentRow | None:
+        return await asyncio.to_thread(self._document_sync, document_id)
+
+    async def documents(self, limit: int = 200) -> list[DocumentRow]:
+        return await asyncio.to_thread(self._documents_sync, limit)
+
+    async def replace_document_chunks(
+        self, document_id: str, chunks: list[str]
+    ) -> int:
+        """Swap in a new chunk set atomically.
+
+        Replace, never append: a re-index of an edited document must not leave
+        the previous text retrievable, or a question can be answered from a
+        version of the document that no longer exists.
+        """
+
+        return await asyncio.to_thread(self._replace_document_chunks_sync, document_id, chunks)
+
+    async def document_chunks(self, document_id: str) -> list[DocumentChunkRow]:
+        return await asyncio.to_thread(self._document_chunks_sync, document_id)
+
+    async def set_document_status(
+        self, document_id: str, status: str, *, error: str | None = None
+    ) -> None:
+        await asyncio.to_thread(self._set_document_status_sync, document_id, status, error)
+
+    async def delete_document(self, document_id: str) -> bool:
+        return await asyncio.to_thread(self._delete_document_sync, document_id)
+
+    def _add_document_sync(
+        self, title: str, source: str, media_type: str, byte_size: int
+    ) -> DocumentRow:
+        now = time.time()
+        document_id = uuid.uuid4().hex
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO documents(
+                    id, title, source, media_type, byte_size,
+                    status, error, chunk_count, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, 'pending', NULL, 0, ?, ?)
+                """,
+                (document_id, title, source, media_type, int(byte_size), now, now),
+            )
+        row = self._document_sync(document_id)
+        assert row is not None
+        return row
+
+    def _document_sync(self, document_id: str) -> DocumentRow | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM documents WHERE id = ?", (document_id,)
+            ).fetchone()
+        return _document_row(row) if row is not None else None
+
+    def _documents_sync(self, limit: int) -> list[DocumentRow]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM documents ORDER BY created_at DESC, rowid DESC LIMIT ?",
+                (max(1, int(limit)),),
+            ).fetchall()
+        return [_document_row(row) for row in rows]
+
+    def _replace_document_chunks_sync(self, document_id: str, chunks: list[str]) -> int:
+        now = time.time()
+        with self._connect() as conn:
+            conn.execute("DELETE FROM document_chunks WHERE document_id = ?", (document_id,))
+            conn.executemany(
+                "INSERT INTO document_chunks(id, document_id, ordinal, text) VALUES (?, ?, ?, ?)",
+                [
+                    (uuid.uuid4().hex, document_id, ordinal, text)
+                    for ordinal, text in enumerate(chunks)
+                ],
+            )
+            conn.execute(
+                "UPDATE documents SET chunk_count = ?, updated_at = ? WHERE id = ?",
+                (len(chunks), now, document_id),
+            )
+        return len(chunks)
+
+    def _document_chunks_sync(self, document_id: str) -> list[DocumentChunkRow]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM document_chunks WHERE document_id = ? ORDER BY ordinal",
+                (document_id,),
+            ).fetchall()
+        return [
+            DocumentChunkRow(
+                id=row["id"],
+                document_id=row["document_id"],
+                ordinal=int(row["ordinal"]),
+                text=row["text"],
+            )
+            for row in rows
+        ]
+
+    def _set_document_status_sync(
+        self, document_id: str, status: str, error: str | None
+    ) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE documents SET status = ?, error = ?, updated_at = ? WHERE id = ?",
+                # The reason is cleared with the state: a document that indexed
+                # successfully must not keep displaying why it failed last time.
+                (status, error, time.time(), document_id),
+            )
+
+    def _delete_document_sync(self, document_id: str) -> bool:
+        with self._connect() as conn:
+            cursor = conn.execute("DELETE FROM documents WHERE id = ?", (document_id,))
+            return cursor.rowcount > 0
 
     async def research_document(self, document_id: str) -> ResearchDocumentRow | None:
         return await asyncio.to_thread(self._research_document_sync, document_id)

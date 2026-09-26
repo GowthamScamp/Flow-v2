@@ -41,11 +41,10 @@ class StreamTextDelta:
 class StreamReasoningDelta:
     """Partial chain-of-thought from a reasoning model.
 
-    Kept separate from StreamTextDelta all the way to the UI for one reason
-    that matters beyond presentation: reasoning must never be appended to the
-    assistant message, or it would be replayed back to the model as context on
-    the next turn -- which providers explicitly say not to do, and which would
-    burn the context window on text the user never asked to keep.
+    Kept separate from StreamTextDelta all the way to the UI so reasoning never
+    becomes visible assistant content. Adapters may retain provider-native
+    metadata transiently for a tool-call continuation, but AgentLoop discards
+    it when the user turn ends.
     """
 
     delta: str

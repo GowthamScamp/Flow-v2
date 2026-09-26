@@ -14,6 +14,8 @@ jobs:
   ubuntu-x64:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    outputs:
+      version: ${{ steps.release.outputs.version }}
 
     steps:
       - name: Check out source
@@ -36,6 +38,19 @@ jobs:
             frontend/package-lock.json
             desktop/package-lock.json
 
+      - name: Verify release metadata and tag
+        id: release
+        run: node desktop/scripts/verify-release-version.mjs --github-output
+
+      - name: Validate repository text hygiene
+        run: |
+          git diff --check
+          eol_report="$(git ls-files --eol)"
+          if grep -E '(^|[[:space:]])(i|w)/crlf([[:space:]]|$)' <<<"${eol_report}"; then
+            echo "Tracked text must use LF line endings" >&2
+            exit 1
+          fi
+
       # Ubuntu 24.04's system Python, so the frozen backend is built against the
       # interpreter the target distribution actually ships. The Windows pipeline
       # pins 3.14 to match its development environment; both satisfy the
@@ -52,12 +67,27 @@ jobs:
             backend/requirements-ubuntu.txt
             backend/pyproject.toml
 
+      - name: Pin the release interpreter selected by setup-python
+        run: |
+          release_python="$(command -v python3)"
+          if [[ "${release_python}" != /* ]]; then
+            echo "setup-python did not provide an absolute Python executable" >&2
+            exit 1
+          fi
+          release_version="$("${release_python}" -c 'import platform; print(platform.python_version())')"
+          if [[ "${release_version}" != 3.12.* ]]; then
+            echo "Expected Python 3.12.x from setup-python; found ${release_version}" >&2
+            exit 1
+          fi
+          echo "OPEN_FRIDAY_BUILD_PYTHON=${release_python}" >>"${GITHUB_ENV}"
+
       # Mirrors the Windows pipeline's Python audit, plus the Linux-only
       # keyring layer that only this pipeline installs.
       - name: Audit locked Python dependencies
+        working-directory: backend
         run: |
           python -m pip install pip-audit==2.10.1
-          python -m pip_audit -r backend/requirements.lock -r backend/requirements-dev.lock -r backend/requirements-ubuntu.txt
+          python -m pip_audit --skip-editable -r requirements-ubuntu.txt
 
       - name: Build and smoke-test Ubuntu packages
         env:
@@ -65,12 +95,35 @@ jobs:
           OPEN_FRIDAY_LINUX_MAINTAINER: ${{ format('open Friday Maintainers <{0}@users.noreply.github.com>', github.repository_owner) }}
         run: bash desktop/scripts/build-ubuntu.sh
 
+      - name: Verify exact Ubuntu artifacts and checksums
+        run: npm --prefix desktop run verify:artifacts:linux
+
       - name: Upload DEB and AppImage
         uses: actions/upload-artifact@v4
         with:
-          name: open-friday-ubuntu-x64
+          name: open-friday-${{ steps.release.outputs.version }}-ubuntu-x64
           if-no-files-found: error
           path: |
-            desktop/release/*.deb
-            desktop/release/*.AppImage
-            desktop/release/SHA256SUMS-linux.txt
+            ${{ steps.release.outputs.linux_deb }}
+            ${{ steps.release.outputs.linux_appimage }}
+            ${{ steps.release.outputs.linux_checksums }}
+
+  attest-ubuntu:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: ubuntu-x64
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download the exact verified Ubuntu artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: open-friday-${{ needs.ubuntu-x64.outputs.version }}-ubuntu-x64
+          path: release-artifacts
+
+      - name: Attest Ubuntu release provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: release-artifacts/**

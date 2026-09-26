@@ -46,6 +46,9 @@ class ToolRegistry:
     def set_persist_source_callback(self, callback) -> None:
         self._ctx.persist_source = callback
 
+    def set_cite_document_callback(self, callback) -> None:
+        self._ctx.cite_document = callback
+
     @property
     def current_tool_call_id(self) -> str | None:
         """The model tool invocation currently executing, if any."""
@@ -160,6 +163,11 @@ _TOOL_CAPABILITIES = {
     "run_tests": "code_execution",
     "web_search": "external_apis",
     "fetch_page": "external_apis",
+    # Chat-mode retrieval. Both read only what the user themselves put into the
+    # app -- their own documents and their own past turns -- and neither touches
+    # the workspace or the network, so they sit with the other reads.
+    "search_documents": "filesystem_read",
+    "recall_memory": "filesystem_read",
 }
 
 _GATED_TOOLS = {"write_file", "edit_file", "run_command", "run_tests"}

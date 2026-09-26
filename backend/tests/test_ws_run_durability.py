@@ -1,0 +1,404 @@
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+
+from app.agent.events import ChatMessage, TurnEndEvent
+from app.agent.factory import build_loop
+from app.memory.db import SessionStore
+from app.ws import _Connection
+
+
+class _RecordingSocket:
+    def __init__(self) -> None:
+        self.events: list[dict] = []
+
+    async def send_json(self, value: dict) -> None:
+        self.events.append(value)
+
+
+class _CompletingLoop:
+    def __init__(self) -> None:
+        self.history: list = []
+        self.context_summary = None
+        self.run_calls = 0
+
+    def set_recollections(self, _items) -> None:
+        pass
+
+    async def run_turn(self, _text: str, *, cancel=None):
+        self.run_calls += 1
+        yield TurnEndEvent(stopped=False)
+
+    def seal_failed_turn(self) -> None:
+        pass
+
+
+class _FailingRecallVectors:
+    @property
+    def name(self) -> str:
+        return "qdrant-degraded"
+
+    async def recall(self, *_args, **_kwargs):
+        raise OSError("vector service unavailable")
+
+    async def remember(self, *_args, **_kwargs) -> None:
+        raise AssertionError("an empty test turn must not be indexed")
+
+
+class _BlockingHistoryLoop(_CompletingLoop):
+    def __init__(self, history: list[ChatMessage]) -> None:
+        super().__init__()
+        self.history = list(history)
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def run_turn(self, text: str, *, cancel=None):
+        self.run_calls += 1
+        self.history.append(ChatMessage(role="user", content=text))
+        self.started.set()
+        await self.release.wait()
+        self.history.append(ChatMessage(role="assistant", content="detached answer"))
+        yield TurnEndEvent(stopped=False)
+
+
+@pytest.mark.asyncio
+async def test_prompt_is_persisted_before_a_degraded_recall_error(tmp_path) -> None:
+    socket = _RecordingSocket()
+    loop = _CompletingLoop()
+    store = SessionStore(tmp_path / "degraded-recall.db")
+    session_id = await store.create_session("skeleton")
+    connection = _Connection(
+        socket,
+        loop,  # type: ignore[arg-type]
+        store=store,
+        session_id=session_id,
+        vectors=_FailingRecallVectors(),  # type: ignore[arg-type]
+        audit_enabled=False,
+    )
+
+    await connection.run_prompt("restore this prompt first")
+
+    run = (await store.runs(session_id, 1))[0]
+    events = await store.run_events(run.id, after_sequence=-1)
+    assert events[0].event_type == "prompt_started"
+    assert events[0].payload["payload"] == {"text": "restore this prompt first"}
+    assert events[1].event_type == "error"
+    assert events[1].payload["payload"]["code"] == "memory_degraded"
+    assert [event.event_type for event in events].count("prompt_started") == 1
+
+
+@pytest.mark.asyncio
+async def test_reconnected_loop_rehydrates_retained_run_before_follow_up(tmp_path) -> None:
+    store = SessionStore(tmp_path / "retained-reconnect.db")
+    session_id = await store.create_session("skeleton", title="existing")
+    prior = [
+        ChatMessage(role="user", content="earlier prompt"),
+        ChatMessage(role="assistant", content="earlier answer"),
+    ]
+    await store.append_many(session_id, prior)
+
+    owner_socket = _RecordingSocket()
+    owner_loop = _BlockingHistoryLoop(prior)
+    owner = _Connection(
+        owner_socket,
+        owner_loop,  # type: ignore[arg-type]
+        store=store,
+        session_id=session_id,
+        persisted=len(owner_loop.history),
+        audit_enabled=False,
+    )
+    owner_task = asyncio.create_task(owner.run_prompt("detached prompt"))
+    await owner_loop.started.wait()
+    run_id = next(
+        event["run_id"]
+        for event in owner_socket.events
+        if event["type"] == "prompt_started"
+    )
+
+    # This is the replacement socket's model loop: it was built while the
+    # original owner was still running, so it only has the old durable prefix.
+    replacement_loop = build_loop(initial_history=await store.messages(session_id))
+    replacement = _Connection(
+        _RecordingSocket(),  # type: ignore[arg-type]
+        replacement_loop,
+        store=store,
+        session_id=session_id,
+        persisted=len(replacement_loop.history),
+        audit_enabled=False,
+    )
+    replacement.refresh_history_after(run_id)
+
+    owner_loop.release.set()
+    await owner_task
+
+    assert await replacement.refresh_history_if_needed() is True
+    assert [
+        (message.role, message.content)
+        for message in replacement_loop.history
+        if message.role != "system"
+    ] == [
+        ("user", "earlier prompt"),
+        ("assistant", "earlier answer"),
+        ("user", "detached prompt"),
+        ("assistant", "detached answer"),
+    ]
+
+    # The refreshed watermark must keep a follow-up save from duplicating any
+    # history that the detached owner already committed.
+    replacement_loop.history.append(ChatMessage(role="user", content="follow up"))
+    await replacement._persist_tail()
+    stored = await store.messages(session_id)
+    assert [message.content for message in stored] == [
+        "earlier prompt",
+        "earlier answer",
+        "detached prompt",
+        "detached answer",
+        "follow up",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_reconnected_loop_does_not_import_private_run_history(tmp_path) -> None:
+    store = SessionStore(tmp_path / "private-reconnect.db")
+    session_id = await store.create_session("skeleton", title="existing")
+    prior = [ChatMessage(role="user", content="durable prefix")]
+    await store.append_many(session_id, prior)
+
+    owner_loop = _BlockingHistoryLoop(prior)
+    owner = _Connection(
+        _RecordingSocket(),  # type: ignore[arg-type]
+        owner_loop,  # type: ignore[arg-type]
+        store=store,
+        session_id=session_id,
+        persisted=len(owner_loop.history),
+        retain_history=False,
+        audit_enabled=False,
+    )
+    owner_task = asyncio.create_task(owner.run_prompt("private prompt"))
+    await owner_loop.started.wait()
+    private_run = (await store.runs(session_id, 1))[0]
+
+    replacement_loop = build_loop(initial_history=await store.messages(session_id))
+    replacement = _Connection(
+        _RecordingSocket(),  # type: ignore[arg-type]
+        replacement_loop,
+        store=store,
+        session_id=session_id,
+        persisted=len(replacement_loop.history),
+        audit_enabled=False,
+    )
+    replacement.refresh_history_after(private_run.id)
+    owner_loop.release.set()
+    await owner_task
+
+    assert await replacement.refresh_history_if_needed() is False
+    assert [
+        message.content
+        for message in replacement_loop.history
+        if message.role != "system"
+    ] == ["durable prefix"]
+    assert [message.content for message in await store.messages(session_id)] == [
+        "durable prefix"
+    ]
+
+
+@pytest.mark.asyncio
+async def test_run_is_durable_before_prompt_is_acknowledged(tmp_path) -> None:
+    socket = _RecordingSocket()
+    loop = _CompletingLoop()
+
+    class _FailingCreateStore:
+        async def create_run(self, *_args, **_kwargs):
+            raise OSError("disk unavailable")
+
+    connection = _Connection(
+        socket,
+        loop,  # type: ignore[arg-type]
+        store=_FailingCreateStore(),  # type: ignore[arg-type]
+        session_id="session-1",
+        audit_enabled=False,
+    )
+
+    await connection.run_prompt("must not execute")
+
+    assert loop.run_calls == 0
+    assert "prompt_ack" not in [event["type"] for event in socket.events]
+    assert socket.events[-2]["payload"]["code"] == "run_persistence_unavailable"
+    assert socket.events[-1]["type"] == "run_completed"
+    assert socket.events[-1]["payload"]["status"] == "failed"
+
+
+@pytest.mark.asyncio
+async def test_finalization_failure_is_not_reported_as_success(tmp_path, monkeypatch) -> None:
+    socket = _RecordingSocket()
+    loop = _CompletingLoop()
+    store = SessionStore(tmp_path / "finish-failure.db")
+    session_id = await store.create_session("skeleton")
+
+    async def fail_finish(*_args, **_kwargs):
+        raise OSError("database became read-only")
+
+    monkeypatch.setattr(store, "finish_run", fail_finish)
+    connection = _Connection(
+        socket,
+        loop,  # type: ignore[arg-type]
+        store=store,
+        session_id=session_id,
+        audit_enabled=False,
+    )
+
+    await connection.run_prompt("finish honestly")
+
+    terminal = [event for event in socket.events if event["type"] == "run_completed"]
+    assert len(terminal) == 1
+    assert terminal[0]["payload"]["status"] == "failed"
+    assert terminal[0]["payload"]["error_code"] == "run_finalization_failed"
+    assert not any(
+        event["type"] == "notification"
+        and event["payload"]["title"].endswith("completed")
+        for event in socket.events
+    )
+    stored = await store.get_run(terminal[0]["run_id"])
+    assert stored is not None
+    assert stored.completed_at is None
+
+
+@pytest.mark.asyncio
+async def test_private_finalization_failure_still_scrubs_content(tmp_path, monkeypatch) -> None:
+    socket = _RecordingSocket()
+    loop = _CompletingLoop()
+    store = SessionStore(tmp_path / "private-finish-failure.db")
+    session_id = await store.create_session("skeleton")
+
+    async def fail_finish(*_args, **_kwargs):
+        raise OSError("database became read-only")
+
+    monkeypatch.setattr(store, "finish_run", fail_finish)
+    connection = _Connection(
+        socket,
+        loop,  # type: ignore[arg-type]
+        store=store,
+        session_id=session_id,
+        retain_history=False,
+        audit_enabled=False,
+    )
+
+    await connection.run_prompt("do not retain me")
+
+    terminal = [event for event in socket.events if event["type"] == "run_completed"][-1]
+    run_id = terminal["run_id"]
+    stored = await store.get_run(run_id)
+    assert stored is not None
+    assert stored.completed_at is None
+    assert stored.snapshot is None
+    assert await store.run_events(run_id, after_sequence=-1) == []
+
+
+@pytest.mark.asyncio
+async def test_private_cleanup_failure_is_reported_as_fatal(tmp_path, monkeypatch) -> None:
+    socket = _RecordingSocket()
+    loop = _CompletingLoop()
+    store = SessionStore(tmp_path / "private-cleanup-failure.db")
+    session_id = await store.create_session("skeleton")
+
+    async def fail_operation(*_args, **_kwargs):
+        raise OSError("storage unavailable")
+
+    monkeypatch.setattr(store, "finish_run", fail_operation)
+    monkeypatch.setattr(store, "scrub_run_content", fail_operation)
+    connection = _Connection(
+        socket,
+        loop,  # type: ignore[arg-type]
+        store=store,
+        session_id=session_id,
+        retain_history=False,
+        audit_enabled=False,
+    )
+
+    await connection.run_prompt("sensitive content")
+
+    terminal = [event for event in socket.events if event["type"] == "run_completed"][-1]
+    assert terminal["payload"]["status"] == "failed"
+    assert terminal["payload"]["error_code"] == "privacy_cleanup_failed"
+    privacy_errors = [
+        event
+        for event in socket.events
+        if event["type"] == "error"
+        and event["payload"].get("code") == "privacy_cleanup_failed"
+    ]
+    assert len(privacy_errors) == 1
+    assert privacy_errors[0]["payload"]["fatal"] is True
+
+
+@pytest.mark.asyncio
+async def test_each_run_snapshots_current_privacy_settings(tmp_path) -> None:
+    socket = _RecordingSocket()
+    loop = _CompletingLoop()
+    store = SessionStore(tmp_path / "per-run-privacy.db")
+    session_id = await store.create_session("skeleton")
+
+    class _ChangingSettings:
+        def __init__(self) -> None:
+            self.values = iter([(True, False), (False, False)])
+
+        def get_settings(self):
+            retain, audit = next(self.values)
+            return SimpleNamespace(
+                privacy=SimpleNamespace(
+                    retain_history=retain,
+                    audit_enabled=audit,
+                )
+            )
+
+    connection = _Connection(
+        socket,
+        loop,  # type: ignore[arg-type]
+        store=store,
+        session_id=session_id,
+        settings_service=_ChangingSettings(),  # type: ignore[arg-type]
+    )
+
+    await connection.run_prompt("retained turn")
+    await connection.run_prompt("private turn")
+
+    runs = await store.runs(session_id, 10)
+    assert [run.retain_history for run in runs] == [False, True]
+    assert all(run.completed_at is not None for run in runs)
+
+
+@pytest.mark.asyncio
+async def test_unreadable_privacy_settings_fail_closed(tmp_path) -> None:
+    socket = _RecordingSocket()
+    loop = _CompletingLoop()
+    store = SessionStore(tmp_path / "privacy-read-failure.db")
+    session_id = await store.create_session("skeleton")
+
+    class _BrokenSettings:
+        def get_settings(self):
+            raise OSError("settings database unavailable")
+
+    connection = _Connection(
+        socket,
+        loop,  # type: ignore[arg-type]
+        store=store,
+        session_id=session_id,
+        retain_history=True,
+        audit_enabled=True,
+        settings_service=_BrokenSettings(),  # type: ignore[arg-type]
+    )
+
+    await connection.run_prompt("private by default")
+
+    run = (await store.runs(session_id, 1))[0]
+    assert run.retain_history is False
+    assert run.snapshot is None
+    warning = [
+        event
+        for event in socket.events
+        if event["type"] == "error"
+        and event["payload"].get("code") == "privacy_settings_unavailable"
+    ]
+    assert len(warning) == 1

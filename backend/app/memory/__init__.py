@@ -1,6 +1,12 @@
 """Memory: short-term (SQLite sessions/messages) and long-term (vector store)."""
 
-from .db import SessionRow, SessionStore
+from .db import (
+    DocumentChunkRow,
+    DocumentRow,
+    SessionRow,
+    SessionStore,
+    SessionStoreError,
+)
 from .vector import (
     DisabledVectorStore,
     QdrantVectorStore,
@@ -14,8 +20,11 @@ from .vector import (
 )
 
 __all__ = [
+    "DocumentChunkRow",
+    "DocumentRow",
     "SessionRow",
     "SessionStore",
+    "SessionStoreError",
     "DisabledVectorStore",
     "QdrantVectorStore",
     "Recollection",

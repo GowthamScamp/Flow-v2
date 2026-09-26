@@ -113,6 +113,39 @@ describe("ResearchWorkspace", () => {
     );
   });
 
+  it("keeps an ephemeral private report read-only and avoids durable APIs", async () => {
+    const privateReport = report(
+      "private-report",
+      "session-1",
+      "# Private findings\n\nTransient claim [1]."
+    );
+    privateReport.metadata = {
+      grounded: true,
+      citations_validated: true,
+      ephemeral: true,
+    };
+    useSession.setState({ artifacts: [privateReport] });
+    vi.mocked(backend.reportCitations).mockClear();
+    vi.mocked(backend.sources).mockClear();
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+
+    render(<ResearchWorkspace view="report" sessionId="session-1" />);
+
+    expect(await screen.findByText("Private · not retained")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "HTML" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Download MD" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(privateReport.content));
+    expect(backend.reportCitations).not.toHaveBeenCalled();
+    expect(backend.sources).not.toHaveBeenCalled();
+  });
+
   it("ignores a stale source-library response after the session changes", async () => {
     const oldSources = deferred<ResearchSource[]>();
     vi.mocked(backend.sources).mockImplementation((sessionId) =>
@@ -227,3 +260,111 @@ function deferred<T>() {
   });
   return { promise, resolve };
 }
+
+/**
+ * A report that exists but has no body left the analyst with an empty box and
+ * no indication of what a grounded report is supposed to contain — while the
+ * `synthesize` tool was separately instructing the model to produce a specific
+ * five-section structure. The two have to agree, so the editor seeds the same
+ * scaffold rather than leaving a human to invent a different one.
+ */
+describe("ResearchWorkspace analyst scaffold", () => {
+  function withReport(content: string): ArtifactRecord {
+    return {
+      id: "report-1",
+      session_id: "session-1",
+      run_id: "run-1",
+      kind: "report",
+      title: "Untitled report",
+      content,
+      metadata: {},
+      created_at: 1,
+      updated_at: 1,
+    };
+  }
+
+  beforeEach(() => {
+    vi.spyOn(backend, "reportCitations").mockResolvedValue([]);
+    vi.spyOn(backend, "sources").mockResolvedValue([]);
+    vi.spyOn(backend, "notes").mockResolvedValue([]);
+    vi.spyOn(backend, "sourceDocuments").mockResolvedValue([]);
+  });
+
+  function show() {
+    return render(<ResearchWorkspace view="report" sessionId="session-1" />);
+  }
+
+  it("seeds an empty report with the analyst outline", async () => {
+    useSession.setState({ artifacts: [withReport("")] });
+    show();
+
+    fireEvent.click(await screen.findByRole("button", { name: /Edit/ }));
+
+    const editor = screen.getByRole("textbox", {
+      name: /Edit research report Markdown/,
+    }) as HTMLTextAreaElement;
+    expect(editor.value).toContain("## Key findings");
+    expect(editor.value).toContain("## Gaps and next steps");
+  });
+
+  it("never overwrites a report that already has content", async () => {
+    // The one failure that would actually destroy work.
+    useSession.setState({ artifacts: [withReport("# Findings\n\nA real claim [1].")] });
+    show();
+
+    fireEvent.click(await screen.findByRole("button", { name: /Edit/ }));
+
+    const editor = screen.getByRole("textbox", {
+      name: /Edit research report Markdown/,
+    }) as HTMLTextAreaElement;
+    expect(editor.value).toBe("# Findings\n\nA real claim [1].");
+    expect(editor.value).not.toContain("## Key findings");
+  });
+
+  it("treats a whitespace-only report as empty", async () => {
+    useSession.setState({ artifacts: [withReport("   \n\n  ")] });
+    show();
+
+    fireEvent.click(await screen.findByRole("button", { name: /Edit/ }));
+
+    expect(
+      (screen.getByRole("textbox", {
+        name: /Edit research report Markdown/,
+      }) as HTMLTextAreaElement).value
+    ).toContain("## Question");
+  });
+
+  it("does not mark a seeded report as unsaved work", async () => {
+    // Seeding is a suggestion, not an edit. Marking it dirty would prompt
+    // "discard unsaved changes?" on a report the user never touched.
+    useSession.setState({ artifacts: [withReport("")] });
+    show();
+
+    fireEvent.click(await screen.findByRole("button", { name: /Edit/ }));
+
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  });
+
+  it("keeps the analyst's own draft when the artifact is re-read", async () => {
+    // The artifact's `updated_at` re-runs the load effect — a live run saving
+    // the report while someone is typing into it. The cached draft wins, and
+    // re-seeding the scaffold over it would throw the typing away.
+    useSession.setState({ artifacts: [withReport("")] });
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: /Edit/ }));
+    fireEvent.change(
+      screen.getByRole("textbox", { name: /Edit research report Markdown/ }),
+      { target: { value: "my own draft" } }
+    );
+
+    act(() => {
+      useSession.setState({ artifacts: [{ ...withReport(""), updated_at: 2 }] });
+    });
+
+    expect(
+      (screen.getByRole("textbox", {
+        name: /Edit research report Markdown/,
+      }) as HTMLTextAreaElement).value
+    ).toBe("my own draft");
+  });
+});

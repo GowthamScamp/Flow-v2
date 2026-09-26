@@ -148,3 +148,38 @@ def test_search_profile_connection_test_records_success_and_failure(
     restored = client.get("/api/v1/search-profiles/local").json()
     assert restored["last_health"] == "unhealthy"
     assert restored["last_error"] == "SearXNG daemon is offline"
+
+
+def test_search_profile_connection_test_has_timestamp_fallback(search_api, monkeypatch):
+    import app.api_v1 as api_module
+
+    client = search_api
+    assert client.post(
+        "/api/v1/search-profiles",
+        json={
+            "id": "fallback-time",
+            "name": "Fallback timestamp",
+            "kind": "searxng",
+            "base_url": "http://127.0.0.1:8080",
+        },
+    ).status_code == 201
+
+    class Healthy:
+        async def search(self, query, *, max_results=5):
+            return []
+
+    service = api_module.get_settings_service()
+    original_record = service.record_search_health
+
+    def record_without_timestamp(profile_id, *, healthy, error=None):
+        public = original_record(profile_id, healthy=healthy, error=error)
+        return public.model_copy(update={"last_checked_at": None})
+
+    monkeypatch.setattr(api_module, "build_profile_search_provider", lambda *args, **kwargs: Healthy())
+    monkeypatch.setattr(service, "record_search_health", record_without_timestamp)
+
+    response = client.post("/api/v1/search-profiles/fallback-time/test")
+
+    assert response.status_code == 200
+    assert response.json()["checked_at"] is not None
+    assert response.json()["profile"]["last_checked_at"] is None

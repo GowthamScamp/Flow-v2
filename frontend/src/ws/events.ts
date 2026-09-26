@@ -67,6 +67,10 @@ export interface ReasoningDeltaEvent {
   type: "reasoning_delta";
   delta: string;
 }
+export interface PromptStartedEvent {
+  type: "prompt_started";
+  text: string;
+}
 export interface ToolCallEvent {
   type: "tool_call";
   tool_call_id: string;
@@ -192,6 +196,23 @@ export interface ResearchSourceAddedEvent {
   toolCallId: string | null;
 }
 
+/**
+ * A library document the chat retrieval tool drew a passage from.
+ *
+ * Deliberately not a `ResearchSourceAddedEvent`: that one carries a URL and a
+ * persisted source row, and a document has neither — it already has its own
+ * durable row, and giving it a fabricated URL would put it in the research
+ * Sources tab where it does not belong.
+ */
+export interface DocumentCitationAddedEvent {
+  type: "document_citation_added";
+  documentId: string;
+  title: string;
+  /** The in-run [n] the transcript shows; stable per document. */
+  ordinal: number;
+  toolCallId: string | null;
+}
+
 export interface NotificationEvent {
   type: "notification";
   level: "info" | "warning" | "error";
@@ -204,6 +225,7 @@ export type ServerEvent =
   | StateEvent
   | TextDeltaEvent
   | ReasoningDeltaEvent
+  | PromptStartedEvent
   | ToolCallEvent
   | ToolResultEvent
   | ToolOutputDeltaEvent
@@ -219,6 +241,7 @@ export type ServerEvent =
   | TaskProgressEvent
   | CapabilitiesUpdatedEvent
   | ResearchSourceAddedEvent
+  | DocumentCitationAddedEvent
   | NotificationEvent;
 
 // Client -> server messages.
@@ -348,6 +371,13 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
     case "message_delta": {
       const payload = decodePayload(z.object({ delta: z.string() }).passthrough(), rawPayload);
       return payload ? { type: "text_delta", delta: payload.delta } : null;
+    }
+    case "prompt_started": {
+      const payload = decodePayload(
+        z.object({ text: z.string().min(1) }).passthrough(),
+        rawPayload
+      );
+      return payload ? { type: "prompt_started", text: payload.text } : null;
     }
     case "thinking_delta": {
       const payload = decodePayload(z.object({ delta: z.string() }).passthrough(), rawPayload);
@@ -556,6 +586,23 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
             ordinal: payload.ordinal,
             title: payload.title,
             url: payload.url,
+            toolCallId: payload.tool_call_id,
+          }
+        : null;
+    }
+    case "document_citation_added": {
+      const payload = decodePayload(z.object({
+        document_id: z.string().min(1),
+        title: z.string(),
+        ordinal: z.number().int().positive(),
+        tool_call_id: z.string().nullable(),
+      }).passthrough(), rawPayload);
+      return payload
+        ? {
+            type: "document_citation_added",
+            documentId: payload.document_id,
+            title: payload.title,
+            ordinal: payload.ordinal,
             toolCallId: payload.tool_call_id,
           }
         : null;

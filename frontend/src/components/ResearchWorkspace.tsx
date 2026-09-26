@@ -15,6 +15,7 @@ import type {
   ResearchSource,
 } from "../api/types";
 import { useSession } from "../store/session";
+import { ANALYST_OUTLINE, isBlankReport } from "./analystOutline";
 import { useConfirm } from "./ConfirmDialog";
 import { MarkdownMessage } from "./MarkdownMessage";
 
@@ -60,6 +61,7 @@ function ReportEditor({
   } | null>(null);
   const [status, setStatus] = useState("");
   const current = artifacts.find((item) => item.id === selected) ?? artifacts[0];
+  const ephemeral = current?.metadata.ephemeral === true;
   const draftKey = current && sessionId ? `${sessionId}\u0000${current.id}` : null;
   const evidenceKey = current && sessionId
     ? `${sessionId}\u0000${current.id}\u0000${current.updated_at}`
@@ -79,15 +81,29 @@ function ReportEditor({
     }
     const cached = draftCache.current.get(draftKey);
     setSelected(current.id);
-    setDraft(cached ?? current.content);
+    // A report with no body gets the analyst scaffold rather than an empty
+    // box: it is the same five-section structure `synthesize` asks the model
+    // for, so a hand-written report and a generated one agree. Only ever
+    // applied to a genuinely blank report with no cached draft -- seeding over
+    // either would destroy work.
+    const seeded =
+      cached === undefined && isBlankReport(current.content)
+        ? ANALYST_OUTLINE
+        : (cached ?? current.content);
+    setDraft(seeded);
+    // Not dirty: a suggestion is not an edit, and marking it so would prompt
+    // "discard unsaved changes?" on a report nobody has touched.
     setDirty(cached !== undefined);
+    if (ephemeral) setMode("preview");
     if (cached !== undefined) {
       setStatus("Restored the unsaved draft for this conversation.");
+    } else if (ephemeral) {
+      setStatus("Private report: copy or download it before leaving this conversation.");
     }
-  }, [current?.id, current?.updated_at, draftKey, sessionId]);
+  }, [current?.id, current?.updated_at, draftKey, ephemeral, sessionId]);
 
   useEffect(() => {
-    if (!sessionId || !current || !evidenceKey) {
+    if (!sessionId || !current || !evidenceKey || ephemeral) {
       setEvidence(null);
       return;
     }
@@ -110,7 +126,7 @@ function ReportEditor({
     return () => {
       active = false;
     };
-  }, [current?.id, current?.updated_at, evidenceKey, sessionId]);
+  }, [current?.id, current?.updated_at, evidenceKey, ephemeral, sessionId]);
 
   if (!sessionId || !current) {
     return (
@@ -125,6 +141,10 @@ function ReportEditor({
   const citationGroups = groupCitations(citations);
 
   function save() {
+    if (ephemeral) {
+      setStatus("Private reports are read-only because they are not stored locally.");
+      return;
+    }
     if (!updateArtifact(current.id, draft)) {
       setStatus("Reconnect before saving this artifact.");
       return;
@@ -158,6 +178,12 @@ function ReportEditor({
   }
 
   async function openCitation(number: number) {
+    if (ephemeral) {
+      setStatus(
+        `Citation [${number}] is visible in this private report, but its source record was not retained.`
+      );
+      return;
+    }
     let citation = citations.find((item) => item.citation_number === number);
     if (!citation) {
       try {
@@ -197,6 +223,25 @@ function ReportEditor({
     }
   }
 
+  async function copyPrivateReport() {
+    try {
+      await navigator.clipboard.writeText(draft);
+      setStatus("Private report copied to the clipboard.");
+    } catch {
+      setStatus("Clipboard access was unavailable. Select and copy the report text instead.");
+    }
+  }
+
+  function downloadPrivateReport() {
+    const url = URL.createObjectURL(new Blob([draft], { type: "text/markdown;charset=utf-8" }));
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "private-research-report.md";
+    anchor.click();
+    URL.revokeObjectURL(url);
+    setStatus("Private Markdown report downloaded.");
+  }
+
   return (
     <div className="report-workspace">
       <header className="research-toolbar">
@@ -217,26 +262,39 @@ function ReportEditor({
           {artifacts.map((item) => <option value={item.id} key={item.id}>{item.title}</option>)}
         </select>
         <span>
-          {dirty
+          {ephemeral
+            ? "Private · not retained"
+            : dirty
             ? "Unsaved changes"
             : current.metadata.citations_validated
               ? `${citations.length} verified citation link${citations.length === 1 ? "" : "s"}`
               : "Citation status unavailable"}
         </span>
-        <div className="report-mode" role="group" aria-label="Report view">
-          <button className={mode === "edit" ? "active" : ""} onClick={() => setMode("edit")}>
-            <PencilLine aria-hidden size={11} /> Edit
-          </button>
-          <button className={mode === "preview" ? "active" : ""} onClick={() => setMode("preview")}>
-            <FileSearch aria-hidden size={11} /> Preview
-          </button>
-        </div>
-        <button disabled={!dirty} onClick={save}>Save</button>
-        {(["markdown", "html", "pdf"] as const).map((format) => (
-          <button key={format} onClick={() => void exportReport(format)}>
-            {format === "markdown" ? "MD" : format.toUpperCase()}
-          </button>
-        ))}
+        {ephemeral ? (
+          <>
+            <button onClick={() => void copyPrivateReport()}>
+              <Clipboard aria-hidden size={11} /> Copy
+            </button>
+            <button onClick={downloadPrivateReport}>Download MD</button>
+          </>
+        ) : (
+          <>
+            <div className="report-mode" role="group" aria-label="Report view">
+              <button className={mode === "edit" ? "active" : ""} onClick={() => setMode("edit")}>
+                <PencilLine aria-hidden size={11} /> Edit
+              </button>
+              <button className={mode === "preview" ? "active" : ""} onClick={() => setMode("preview")}>
+                <FileSearch aria-hidden size={11} /> Preview
+              </button>
+            </div>
+            <button disabled={!dirty} onClick={save}>Save</button>
+            {(["markdown", "html", "pdf"] as const).map((format) => (
+              <button key={format} onClick={() => void exportReport(format)}>
+                {format === "markdown" ? "MD" : format.toUpperCase()}
+              </button>
+            ))}
+          </>
+        )}
       </header>
 
       {mode === "edit" ? (
@@ -263,7 +321,9 @@ function ReportEditor({
               <strong>Provenance</strong>
               <span>{citationGroups.length}</span>
             </header>
-            {citationGroups.length ? citationGroups.map((group) => {
+            {ephemeral ? (
+              <p>Private mode does not retain structured source records.</p>
+            ) : citationGroups.length ? citationGroups.map((group) => {
               const source = sourceById.get(group.sourceId);
               return (
                 <button key={group.number} onClick={() => onOpenSource?.(group.sourceId)}>
@@ -395,11 +455,13 @@ function SourceLibrary({
   return (
     <div className="source-workspace">
       <aside className="source-list">
-        <header><strong>Sources</strong><span>{sources.length}</span></header>
-        <label className="source-filter">
-          <FileSearch aria-hidden size={12} />
-          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Filter sources" aria-label="Filter research sources" />
-        </label>
+        <div className="source-list-dock">
+          <header><strong>Sources</strong><span>{sources.length}</span></header>
+          <label className="source-filter">
+            <FileSearch aria-hidden size={12} />
+            <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Filter sources" aria-label="Filter research sources" />
+          </label>
+        </div>
         <div className={`evidence-indicator ${groundedSourceCount < 2 ? "warning" : "ok"}`}>
           {groundedSourceCount < 2
             ? "Insufficient multi-source evidence"

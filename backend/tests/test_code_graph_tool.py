@@ -132,3 +132,41 @@ async def _run_query_checks(runtime, action, arguments):
 class _AlwaysFile:
     def is_file(self) -> bool:
         return True
+
+
+def test_god_nodes_action_sends_only_a_bounded_count():
+    """The orientation query: no caller text reaches graphify's argv at all."""
+
+    runtime = _FakeRuntime()
+    result = _run(CodeGraphTool(runtime), {"action": "god-nodes"})
+    assert result.ok
+    assert runtime.calls == [("C:/ws", "god-nodes", ["--top", "15"])]
+
+
+def test_god_nodes_clamps_top_and_refuses_non_integers():
+    runtime = _FakeRuntime()
+    for supplied, expected in (
+        (30, "30"),
+        (0, "15"),        # below the floor falls back to the default
+        (500, "15"),      # above the ceiling too, rather than clamping to 50
+        ("20", "15"),     # a string is not a count
+        (True, "15"),     # bool is an int subclass; "--top True" is not a count
+        (None, "15"),
+    ):
+        runtime.calls.clear()
+        _run(CodeGraphTool(runtime), {"action": "god-nodes", "top": supplied})
+        assert runtime.calls == [("C:/ws", "god-nodes", ["--top", expected])], supplied
+
+
+def test_the_prompt_names_every_action_the_tool_offers(tmp_path):
+    """A prompt that advertises a stale subset wastes the capability.
+
+    The model only reaches for what the prompt tells it exists. When an action
+    is added to the tool's enum and not to the prompt section, it is registered,
+    permitted, and never called -- which is exactly how `god-nodes` sat unused.
+    """
+
+    prompt = coding_system_prompt(tmp_path, graph_available=True)
+    actions = CodeGraphTool.parameters["properties"]["action"]["enum"]
+    missing = [action for action in actions if action not in prompt]
+    assert missing == []

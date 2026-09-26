@@ -120,3 +120,85 @@ def test_search_error_is_failure_observation():
     result = asyncio.run(WebSearchTool().execute({"query": "q"}, ctx))
     assert not result.ok
     assert "search failed" in result.error
+
+
+# -- per-question source scoping --------------------------------------------
+
+
+class _ScopedProvider(_PlainProvider):
+    """Records the sources each call asked for."""
+
+    name = "perplexica"
+
+    def __init__(self, configured=("web", "academic")) -> None:
+        self.configured = list(configured)
+        self.asked: list[list[str] | None] = []
+
+    @property
+    def sources(self) -> list[str]:
+        return list(self.configured)
+
+    async def search_with_answer(self, query: str, *, max_results: int = 5, sources=None):
+        self.asked.append(list(sources) if sources is not None else None)
+        return SearchResponse(
+            results=await self.search(query, max_results=max_results),
+            answer="answer",
+            provider_name=self.name,
+        )
+
+
+def test_no_sources_argument_leaves_the_profile_in_charge():
+    provider = _ScopedProvider()
+    ctx = ToolContext(search_provider=provider, notes=NotesStore())
+    asyncio.run(WebSearchTool().execute({"query": "q"}, ctx))
+
+    assert provider.asked == [None]
+
+
+def test_a_sub_question_can_narrow_to_one_corpus():
+    provider = _ScopedProvider()
+    ctx = ToolContext(search_provider=provider, notes=NotesStore())
+    asyncio.run(WebSearchTool().execute({"query": "q", "sources": ["academic"]}, ctx))
+
+    assert provider.asked == [["academic"]]
+
+
+def test_the_model_cannot_widen_beyond_what_the_user_configured():
+    """Scoping narrows; it never overrides the user's own decision.
+
+    The profile's source list is a deliberate setting. A model asking for a
+    corpus the user did not enable must be refused rather than quietly served,
+    or the setting is advisory only.
+    """
+
+    provider = _ScopedProvider(configured=("web",))
+    ctx = ToolContext(search_provider=provider, notes=NotesStore())
+    result = asyncio.run(
+        WebSearchTool().execute({"query": "q", "sources": ["academic"]}, ctx)
+    )
+
+    assert not result.ok
+    assert "academic" in result.error
+    assert provider.asked == []
+
+
+def test_an_unknown_source_is_refused_without_a_request():
+    provider = _ScopedProvider()
+    ctx = ToolContext(search_provider=provider, notes=NotesStore())
+    result = asyncio.run(
+        WebSearchTool().execute({"query": "q", "sources": ["telepathy"]}, ctx)
+    )
+
+    assert not result.ok
+    assert provider.asked == []
+
+
+def test_scoping_is_ignored_by_a_provider_that_cannot_do_it():
+    # Tavily, SearXNG and DuckDuckGo have no corpus concept. Asking them to
+    # scope must not fail the search; it simply has no effect.
+    ctx = ToolContext(search_provider=_PlainProvider(), notes=NotesStore())
+    result = asyncio.run(
+        WebSearchTool().execute({"query": "q", "sources": ["academic"]}, ctx)
+    )
+
+    assert result.ok

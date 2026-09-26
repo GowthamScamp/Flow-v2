@@ -22,19 +22,24 @@ class CodeGraphTool(Tool):
     name = "code_graph"
     description = (
         "Query the pre-built code knowledge graph of this workspace. Prefer this "
-        "over repeated search_code for structural questions: action='query' answers "
-        "'where/how is X implemented, what calls Y' (BFS over the graph); "
-        "action='path' finds the relationship chain between two named nodes; "
-        "action='explain' describes one node and its neighbors; action='affected' "
-        "lists what breaks if a node changes. Fall back to search_code when the "
-        "graph lacks an answer."
+        "over repeated search_code for structural questions: action='god-nodes' "
+        "lists the most connected nodes, which is the fastest way to orient in an "
+        "unfamiliar repository; action='query' answers 'where/how is X "
+        "implemented, what calls Y' (BFS over the graph); action='path' finds the "
+        "relationship chain between two named nodes; action='explain' describes "
+        "one node and its neighbors; action='affected' lists what breaks if a node "
+        "changes. Fall back to search_code when the graph lacks an answer."
     )
+    # Spelled out rather than generated from ``GRAPH_QUERY_ACTIONS`` so the JSON
+    # schema the model reads stays legible in one place -- but
+    # ``test_graph_action_contract.py`` asserts this enum equals that set, so the
+    # two cannot drift.
     parameters = {
         "type": "object",
         "properties": {
             "action": {
                 "type": "string",
-                "enum": ["query", "path", "explain", "affected"],
+                "enum": ["query", "path", "explain", "affected", "god-nodes"],
                 "description": "Which graph operation to run.",
             },
             "query": {
@@ -46,6 +51,10 @@ class CodeGraphTool(Tool):
             "depth": {
                 "type": "integer",
                 "description": "affected action: reverse traversal depth (1-5, default 2).",
+            },
+            "top": {
+                "type": "integer",
+                "description": "god-nodes action: how many hubs to list (1-50, default 15).",
             },
         },
         "required": ["action"],
@@ -91,9 +100,15 @@ class CodeGraphTool(Tool):
             if not source or not target:
                 return ToolResult.failure("action 'path' requires both 'source' and 'target'.")
             arguments = [source, target]
+        elif action == "god-nodes":
+            # No caller text at all: the only argument is a bounded count, so
+            # nothing here can reach graphify's positional slots.
+            top = args.get("top")
+            top_value = top if isinstance(top, int) and not isinstance(top, bool) and 1 <= top <= 50 else 15
+            arguments = ["--top", str(top_value)]
         else:
             return ToolResult.failure(
-                "action must be one of: query, path, explain, affected."
+                "action must be one of: query, path, explain, affected, god-nodes."
             )
 
         runtime = self._resolve_runtime()

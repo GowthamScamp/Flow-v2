@@ -20,6 +20,7 @@ class ActiveRun:
     workspace_key: str | None
     cancel: Callable[[], None] | None = None
     approval: Callable[[str, bool, str | None], None] | None = None
+    run_id: str | None = None
 
 
 _SESSION_RUNS: dict[str, ActiveRun] = {}
@@ -41,6 +42,20 @@ def active_session_task(session_id: str | None) -> asyncio.Task[None] | None:
         _SESSION_RUNS.pop(session_id, None)
         return None
     return task
+
+
+def active_session_run_id(session_id: str | None) -> str | None:
+    """Return the durable identity reserved for a live session run."""
+
+    if not session_id:
+        return None
+    entry = _SESSION_RUNS.get(session_id)
+    if entry is None:
+        return None
+    if entry.task.done():
+        _SESSION_RUNS.pop(session_id, None)
+        return None
+    return entry.run_id
 
 
 def session_run_active(session_id: str | None) -> bool:
@@ -74,6 +89,7 @@ def register_session_run(
     workspace_root: str | os.PathLike[str] | None = None,
     cancel: Callable[[], None] | None = None,
     approval: Callable[[str, bool, str | None], None] | None = None,
+    run_id: str | None = None,
 ) -> None:
     if session_run_active(session_id):
         raise RuntimeError("session already has an active run")
@@ -82,7 +98,7 @@ def register_session_run(
     )
     if workspace_key is not None and workspace_key in _MUTATING_WORKSPACES:
         raise RuntimeError("workspace has an active file mutation")
-    _SESSION_RUNS[session_id] = ActiveRun(task, workspace_key, cancel, approval)
+    _SESSION_RUNS[session_id] = ActiveRun(task, workspace_key, cancel, approval, run_id)
 
     def release(done: asyncio.Task[None], sid: str = session_id) -> None:
         entry = _SESSION_RUNS.get(sid)
@@ -155,6 +171,7 @@ def end_workspace_mutation(key: str) -> None:
 
 
 __all__ = [
+    "active_session_run_id",
     "active_session_task",
     "begin_workspace_mutation",
     "cancel_session_run",

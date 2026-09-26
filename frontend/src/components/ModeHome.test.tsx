@@ -211,6 +211,63 @@ describe("ModeHome", () => {
     await waitFor(() => expect(backend.deleteSession).toHaveBeenCalledWith("s1"));
     expect(refresh).toHaveBeenCalled();
   });
+
+  /**
+   * Selection and the search box are independent state, and every consumer read
+   * `selected` while the list showed `sessions`. Selecting two conversations and
+   * then filtering them away left the bulk bar advertising "2 selected" over a
+   * list containing neither of them, above a Delete button that would remove
+   * something else entirely.
+   */
+  it("does not count conversations the filter has hidden", () => {
+    renderHome();
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Refactor the parser" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Older conversation 0" }));
+    expect(screen.getByText("2 selected")).toBeInTheDocument();
+
+    // Matches 1 and 10-14, so both selected rows leave the list.
+    fireEvent.change(screen.getByLabelText("Search recent conversations"), {
+      target: { value: "Older conversation 1" },
+    });
+
+    expect(screen.queryByText(/\d+ selected/)).not.toBeInTheDocument();
+
+    // The selection is hidden, not discarded: clearing the filter restores it.
+    fireEvent.change(screen.getByLabelText("Search recent conversations"), {
+      target: { value: "" },
+    });
+    expect(screen.getByText("2 selected")).toBeInTheDocument();
+  });
+
+  it("clears a partial selection instead of extending it", () => {
+    // Clear sits beside the count, so it must always mean "none of these" --
+    // routing it through the select-all toggle made it select all 16 whenever
+    // the selection was partial.
+    renderHome();
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Refactor the parser" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+
+    expect(screen.queryByText(/\d+ selected/)).not.toBeInTheDocument();
+  });
+
+  it("selects the filtered list without dropping the rest of the selection", () => {
+    renderHome();
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Refactor the parser" }));
+    fireEvent.change(screen.getByLabelText("Search recent conversations"), {
+      target: { value: "Older conversation 1" },
+    });
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select all conversations" }));
+    expect(screen.getByText("6 selected")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Search recent conversations"), {
+      target: { value: "" },
+    });
+    expect(screen.getByText("7 selected")).toBeInTheDocument();
+  });
 });
 
 function HomeTestRoute() {

@@ -289,6 +289,10 @@ class VllmRuntimeSupervisor:
                     profile.runtime.tool_call_parser,
                 ]
             )
+        if profile.runtime.reasoning_parser:
+            common.extend(
+                ["--reasoning-parser", profile.runtime.reasoning_parser]
+            )
         if not _is_windows():
             executable = shutil.which("vllm")
             if not executable:

@@ -16,7 +16,7 @@
  */
 
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,6 +34,8 @@ if (targetIndex >= 0 && (!explicitTarget || explicitTarget.startsWith("--"))) {
 }
 
 const TIMEOUT_MS = 90_000;
+const GRACEFUL_SHUTDOWN_MS = 5_000;
+const FORCE_KILL_WAIT_MS = 1_000;
 
 function resolveTarget() {
   if (explicitTarget) {
@@ -48,7 +50,7 @@ function resolveTarget() {
     const executable = path.join(
       projectDir,
       "release",
-      `open Friday-${process.env.npm_package_version ?? "2.1.0"}-portable.exe`
+      `open Friday-${process.env.npm_package_version ?? "2.1.2"}-portable.exe`
     );
     if (!existsSync(executable)) {
       console.error(`[boot-check] portable app not found: ${executable}\nRun "npm run dist:win" first.`);
@@ -79,26 +81,152 @@ env.OPEN_FRIDAY_SMOKE_USER_DATA = smokeUserData;
 
 const targetLabel = explicitTarget ? "release artifact" : portable ? "portable" : packaged ? "packaged" : "dev";
 console.log(`[boot-check] launching ${targetLabel} app…`);
-const child = spawn(command, args, { cwd: projectDir, env, stdio: ["ignore", "pipe", "pipe"] });
+const child = spawn(command, args, {
+  cwd: projectDir,
+  env,
+  // Put the smoke target in its own POSIX process group. This makes the
+  // emergency cleanup safe: signalling -pid cannot hit the CI shell running
+  // this verifier. The backend deliberately starts a second process group, so
+  // descendants are tracked separately below as well.
+  detached: process.platform !== "win32",
+  stdio: ["ignore", "pipe", "pipe"],
+});
 
 const seen = { spawned: false, origin: false, healthy: false, transport: false, renderer: false };
 let output = "";
 let portableLogOffset = 0;
 let portableLogPoll = null;
+let finishing = false;
+let resultTimeout = null;
+const trackedPosixDescendants = new Set();
 
-function finish(ok, reason) {
-  if (portableLogPoll) clearInterval(portableLogPoll);
+function posixDescendantPids(rootPid) {
+  if (process.platform === "win32" || !Number.isInteger(rootPid) || rootPid <= 1) return [];
+  let listing;
   try {
-    if (process.platform === "win32" && child.pid) {
+    listing = spawnSync("ps", ["-eo", "pid=,ppid="], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: FORCE_KILL_WAIT_MS,
+      maxBuffer: 4 * 1024 * 1024,
+    });
+  } catch {
+    return [];
+  }
+  if (listing.error || listing.status !== 0 || typeof listing.stdout !== "string") return [];
+
+  const children = new Map();
+  for (const line of listing.stdout.split(/\r?\n/)) {
+    const match = /^\s*(\d+)\s+(\d+)\s*$/.exec(line);
+    if (!match) continue;
+    const pid = Number(match[1]);
+    const parentPid = Number(match[2]);
+    if (!Number.isSafeInteger(pid) || pid <= 1 || !Number.isSafeInteger(parentPid)) continue;
+    const siblings = children.get(parentPid) || [];
+    siblings.push(pid);
+    children.set(parentPid, siblings);
+  }
+
+  // Leaves first, so a child cannot be reparented before we record it.
+  const descendants = [];
+  const visited = new Set([rootPid]);
+  const visit = (parentPid) => {
+    for (const pid of children.get(parentPid) || []) {
+      if (visited.has(pid)) continue;
+      visited.add(pid);
+      visit(pid);
+      descendants.push(pid);
+    }
+  };
+  visit(rootPid);
+  return descendants;
+}
+
+function trackPosixDescendants() {
+  if (!child.pid) return;
+  for (const pid of posixDescendantPids(child.pid)) trackedPosixDescendants.add(pid);
+}
+
+const posixProcessPoll =
+  process.platform === "win32" ? null : setInterval(trackPosixDescendants, 250);
+
+function waitForChildExit(timeoutMs) {
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(done, timeoutMs);
+    function done() {
+      clearTimeout(timer);
+      child.off("exit", done);
+      resolve();
+    }
+    child.once("exit", done);
+  });
+}
+
+async function stopSmokeTarget() {
+  if (process.platform === "win32") {
+    if (child.pid) {
       spawnSync("taskkill", ["/pid", String(child.pid), "/t", "/f"], {
         windowsHide: true,
         stdio: "ignore",
+        timeout: GRACEFUL_SHUTDOWN_MS,
       });
-    } else {
-      child.kill();
+      await waitForChildExit(GRACEFUL_SHUTDOWN_MS);
+      // taskkill can return before Chromium releases its profile handles. Give
+      // Windows a short, bounded grace period so repeated smoke runs do not
+      // accumulate otherwise-unreferenced temporary profiles.
+      await new Promise((resolve) => setTimeout(resolve, 500));
     }
+    return;
+  }
+
+  trackPosixDescendants();
+  try {
+    child.kill("SIGTERM");
   } catch {
     /* already gone */
+  }
+  await waitForChildExit(GRACEFUL_SHUTDOWN_MS);
+  trackPosixDescendants();
+  if (posixProcessPoll) clearInterval(posixProcessPoll);
+
+  // The Electron process group contains its Chromium helpers. The Python
+  // backend owns another group, but remains in trackedPosixDescendants even if
+  // Electron exits and the OS reparents it during shutdown.
+  if (child.pid) {
+    try {
+      process.kill(-child.pid, "SIGKILL");
+    } catch {
+      /* the application process group is already gone */
+    }
+  }
+  for (const pid of trackedPosixDescendants) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      /* exited after the process snapshot */
+    }
+  }
+  await new Promise((resolve) => setTimeout(resolve, FORCE_KILL_WAIT_MS));
+}
+
+async function finish(ok, reason) {
+  if (finishing) return;
+  finishing = true;
+  if (portableLogPoll) clearInterval(portableLogPoll);
+  if (resultTimeout) clearTimeout(resultTimeout);
+  try {
+    await stopSmokeTarget();
+  } catch {
+    /* already gone */
+  }
+  if (posixProcessPoll) clearInterval(posixProcessPoll);
+  try {
+    rmSync(smokeUserData, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  } catch (error) {
+    // Cleanup should not hide the actual smoke result, but make a leak visible
+    // instead of silently accumulating a new profile on every CI run.
+    console.warn(`[boot-check] could not remove temporary profile: ${error.message}`);
   }
   if (ok) {
     // Name the target in the verdict. `npm run boot-check -- --packaged` loses
@@ -159,4 +287,7 @@ if (portable) {
   }, 250);
 }
 
-setTimeout(() => finish(false, `timed out after ${TIMEOUT_MS / 1000}s`), TIMEOUT_MS);
+resultTimeout = setTimeout(
+  () => void finish(false, `timed out after ${TIMEOUT_MS / 1000}s`),
+  TIMEOUT_MS
+);

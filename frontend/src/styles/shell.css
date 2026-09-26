@@ -180,6 +180,7 @@
   font-family: var(--friday-font-code);
   font-size: var(--text-xs);
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .list-icon {
@@ -205,12 +206,23 @@
   min-height: 0;
 }
 
+/* Sticky so a long history cannot scroll the field it is being filtered with
+   out of the sidebar. The dock owns the offset and an opaque gutter; the field
+   keeps its own fill, which would otherwise leave a transparent strip for rows
+   to show through as they pass underneath. */
+.session-search-dock {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-bottom: var(--friday-space-2);
+  background: var(--surface);
+}
+
 .session-search {
   height: var(--row-md);
   display: flex;
   align-items: center;
   gap: var(--friday-space-2);
-  margin-bottom: var(--friday-space-2);
   border: 1px solid var(--line);
   border-radius: var(--friday-radius-xs);
   padding: 0 var(--friday-space-2);
@@ -753,8 +765,14 @@
   flex: 0 0 var(--row-md);
   display: flex;
   align-items: stretch;
-  overflow-x: auto;
+  overflow: hidden;
   border-bottom: 1px solid var(--line);
+}
+
+.artifact-tab-list {
+  display: flex;
+  min-width: 0;
+  overflow-x: auto;
 }
 
 .artifact-tabs button {
@@ -1257,6 +1275,7 @@
   overflow: hidden;
   font-size: var(--text-base);
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .trace-row small {

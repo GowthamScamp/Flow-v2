@@ -107,39 +107,62 @@ async def iter_bounded_utf8_lines(
         except UnicodeDecodeError as exc:
             raise ProviderProtocolError(invalid_utf8_message) from exc
 
-    async for chunk in response.aiter_bytes(chunk_size=chunk_size):
-        total += len(chunk)
-        if total_limit is not None and total > total_limit:
-            raise ProviderProtocolError(
-                total_too_large_message or "provider stream exceeded its cumulative limit"
-            )
+    # Do not pass a fixed ``chunk_size`` to ``aiter_bytes`` here. HTTPX's byte
+    # chunker waits until that many decoded bytes have accumulated, which turns
+    # a stream of tiny token events into one delayed 64 KB delivery. Reading raw
+    # transport chunks is safe because provider requests explicitly require
+    # identity encoding; a server that ignores that header is rejected as
+    # invalid UTF-8 instead of being expanded by a content decoder.
+    async def transport_chunks() -> AsyncIterator[bytes]:
+        # Mock/in-memory responses may already be materialized by HTTPX before
+        # the adapter enters the stream context. Real network responses are not.
+        if getattr(response, "is_stream_consumed", False):
+            content = getattr(response, "content", b"")
+            if content:
+                yield bytes(content)
+            return
+        async for raw_chunk in response.aiter_raw():
+            yield raw_chunk
 
-        start = 0
-        if skip_leading_lf:
-            if chunk.startswith(b"\n"):
-                start = 1
-            skip_leading_lf = False
+    async for transport_chunk in transport_chunks():
+        # A custom transport can still hand us one unusually large allocation.
+        # Slice it for line processing and accounting without delaying normal
+        # network-sized chunks.
+        for offset in range(0, len(transport_chunk), chunk_size):
+            chunk = transport_chunk[offset : offset + chunk_size]
+            total += len(chunk)
+            if total_limit is not None and total > total_limit:
+                raise ProviderProtocolError(
+                    total_too_large_message
+                    or "provider stream exceeded its cumulative limit"
+                )
 
-        while start < len(chunk):
-            cr = chunk.find(b"\r", start)
-            lf = chunk.find(b"\n", start)
-            separators = [position for position in (cr, lf) if position >= 0]
-            if not separators:
-                append(chunk[start:])
-                break
+            start = 0
+            if skip_leading_lf:
+                if chunk.startswith(b"\n"):
+                    start = 1
+                skip_leading_lf = False
 
-            end = min(separators)
-            append(chunk[start:end])
-            value = decode()
-            line.clear()
-            separator = chunk[end]
-            start = end + 1
-            if separator == 13:  # CR, optionally followed by LF.
-                if start < len(chunk) and chunk[start] == 10:
-                    start += 1
-                elif start == len(chunk):
-                    skip_leading_lf = True
-            yield value
+            while start < len(chunk):
+                cr = chunk.find(b"\r", start)
+                lf = chunk.find(b"\n", start)
+                separators = [position for position in (cr, lf) if position >= 0]
+                if not separators:
+                    append(chunk[start:])
+                    break
+
+                end = min(separators)
+                append(chunk[start:end])
+                value = decode()
+                line.clear()
+                separator = chunk[end]
+                start = end + 1
+                if separator == 13:  # CR, optionally followed by LF.
+                    if start < len(chunk) and chunk[start] == 10:
+                        start += 1
+                    elif start == len(chunk):
+                        skip_leading_lf = True
+                yield value
 
     if line:
         yield decode()

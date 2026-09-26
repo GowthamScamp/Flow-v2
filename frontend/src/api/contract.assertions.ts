@@ -31,6 +31,10 @@
 import type { components } from "./generated";
 import type {
   AppSettings,
+  GraphMap,
+  GraphOverview,
+  GraphQueryInput,
+  GraphSymbol,
   PermissionCapability,
   ProviderProfileCreateInput,
   ProviderProfileUpdateInput,
@@ -175,4 +179,19 @@ export type _PermissionDecisions = Assert<
   ] extends [never]
     ? true
     : false
+>;
+
+
+// ---------------------------------------------------------------------------
+// The code map. Bound here because the renderer consumes this structurally --
+// it positions, sizes and colours nodes from these fields, so a backend rename
+// would not fail loudly, it would silently draw nothing.
+// ---------------------------------------------------------------------------
+export type _GraphQueryInput = Assert<
+  ConformsAsRequest<Schemas["GraphQueryRequest"], GraphQueryInput>
+>;
+export type _GraphMap = Assert<ConformsAsResponse<Schemas["GraphMapResponse"], GraphMap>>;
+export type _GraphSymbol = Assert<ConformsAsResponse<Schemas["GraphSymbol"], GraphSymbol>>;
+export type _GraphOverview = Assert<
+  ConformsAsResponse<Schemas["GraphOverviewResponse"], GraphOverview>
 >;

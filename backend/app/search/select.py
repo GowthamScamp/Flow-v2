@@ -100,6 +100,8 @@ def build_profile_search_provider(
             embedding_provider=profile.embedding_provider,
             embedding_model=profile.embedding_model,
             optimization_mode=profile.optimization_mode,
+            sources=profile.sources,
+            system_instructions=profile.system_instructions,
         )
     if profile.kind is SearchProfileKind.DUCKDUCKGO:
         from .duckduckgo import DuckDuckGoSearchProvider

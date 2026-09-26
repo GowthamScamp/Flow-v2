@@ -51,6 +51,16 @@ def to_openai_messages(messages: list[ChatMessage], *, ollama: bool = False) -> 
                     wire_call["id"] = call.id
                 calls.append(wire_call)
             item["tool_calls"] = calls
+            if ollama and message.provider_reasoning:
+                item["thinking"] = message.provider_reasoning
+            elif not ollama and message.provider_reasoning_details:
+                # OpenRouter requires the structured details to be returned
+                # unchanged for tool-call continuation, including signatures.
+                item["reasoning_details"] = message.provider_reasoning_details
+            elif not ollama and message.provider_reasoning:
+                # Current vLLM and OpenRouter-compatible endpoints accept the
+                # normalized `reasoning` spelling on assistant messages.
+                item["reasoning"] = message.provider_reasoning
         elif message.role == "tool":
             if message.tool_call_id and not ollama:
                 item["tool_call_id"] = message.tool_call_id

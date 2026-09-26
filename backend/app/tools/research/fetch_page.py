@@ -37,6 +37,47 @@ _PDF_MEMORY_LIMIT_BYTES = 512 * 1024 * 1024
 _PDF_RESULT_MAX_BYTES = 2 * 1024 * 1024
 _PDF_POLL_INTERVAL_S = 0.05
 _PDF_SLOTS = asyncio.Semaphore(_PDF_MAX_WORKERS)
+#: Documents get their own, single slot. A large user document can hold an
+#: extraction for minutes, and research fetches only wait a few seconds for a
+#: slot -- sharing one pool would make every web PDF "busy" during an upload.
+_DOCUMENT_PDF_SLOTS = asyncio.Semaphore(1)
+
+
+@dataclass(frozen=True)
+class PdfLimits:
+    """Everything that bounds one PDF extraction, as one explicit profile.
+
+    Two callers need genuinely different answers. A page a model fetched off
+    the web is hostile by default and only ever needs a bounded excerpt, so it
+    gets tight limits and quiet truncation. A document a user adds to their
+    library is a thing they intend to ask about in full, so it gets room -- and
+    when it still does not fit it is refused with the reason, because a
+    partially indexed document looks complete and silently answers "not found"
+    about everything past the cut.
+    """
+
+    max_input_bytes: int
+    max_pages: int
+    max_chars: int
+    timeout_s: float
+    memory_bytes: int
+    result_bytes: int
+    queue_timeout_s: float
+    #: True: raise when a page or character limit would cut the text short.
+    #: False: return the bounded prefix.
+    refuse_truncation: bool
+
+
+WEB_PDF_LIMITS = PdfLimits(
+    max_input_bytes=_MAX_BYTES,
+    max_pages=200,
+    max_chars=_MAX_RETURN_CHARS * 5,
+    timeout_s=_PDF_TIMEOUT_S,
+    memory_bytes=_PDF_MEMORY_LIMIT_BYTES,
+    result_bytes=_PDF_RESULT_MAX_BYTES,
+    queue_timeout_s=_PDF_QUEUE_TIMEOUT_S,
+    refuse_truncation=False,
+)
 _PDF_WORKER_ENVIRONMENT = frozenset(
     {
         # Interpreter/OS discovery and dynamic-library lookup.
@@ -389,7 +430,17 @@ def _is_unsupported_binary(content_type: str) -> bool:
     return "zip" in content_type
 
 
-def _pdf_to_text(body: bytes) -> tuple[str, str | None]:
+class PdfTruncated(ValueError):
+    """A document would not fit its limits whole; the message says which."""
+
+
+def _pdf_to_text(
+    body: bytes,
+    *,
+    max_pages: int = WEB_PDF_LIMITS.max_pages,
+    max_chars: int = WEB_PDF_LIMITS.max_chars,
+    refuse_truncation: bool = False,
+) -> tuple[str, str | None]:
     from pypdf import PdfReader
 
     reader = PdfReader(io.BytesIO(body), strict=False)
@@ -399,11 +450,23 @@ def _pdf_to_text(body: bytes) -> tuple[str, str | None]:
                 raise ValueError("encrypted PDFs are not supported")
         except Exception as exc:
             raise ValueError("encrypted PDFs are not supported") from exc
+    page_count = len(reader.pages)
+    if refuse_truncation and page_count > max_pages:
+        raise PdfTruncated(
+            f"this PDF has {page_count} pages and the library indexes at most "
+            f"{max_pages}; split it into parts and add each one"
+        )
     parts: list[str] = []
-    remaining = _MAX_RETURN_CHARS * 5
-    for page in reader.pages[:200]:
+    remaining = max_chars
+    for page in reader.pages[:max_pages]:
         value = (page.extract_text() or "").strip()
         if value:
+            if refuse_truncation and len(value) > remaining:
+                raise PdfTruncated(
+                    f"this PDF has more text than the library indexes in one "
+                    f"document ({max_chars:,} characters); split it into parts "
+                    "and add each one"
+                )
             parts.append(value[:remaining])
             remaining -= len(parts[-1])
         if remaining <= 0:
@@ -416,7 +479,8 @@ def _pdf_to_text(body: bytes) -> tuple[str, str | None]:
 async def _pdf_to_text_isolated(
     body: bytes,
     *,
-    timeout_s: float = _PDF_TIMEOUT_S,
+    timeout_s: float | None = None,
+    limits: PdfLimits = WEB_PDF_LIMITS,
     process_context: Any | None = None,
 ) -> tuple[str, str | None]:
     """Extract an untrusted PDF in a bounded, killable subprocess.
@@ -424,37 +488,55 @@ async def _pdf_to_text_isolated(
     Linux workers receive hard address-space, CPU, and output limits. On
     Windows a Job Object adds a best-effort process-memory limit; the independent
     wall-clock deadline and forced process termination apply on every platform.
-    ``process_context`` exists for deterministic process-lifecycle tests only.
+    ``limits`` chooses the profile: the web defaults, or the document profile
+    library ingestion passes. ``process_context`` exists for deterministic
+    process-lifecycle tests only.
     """
 
-    if len(body) > _MAX_BYTES:
-        raise PdfExtractionError(f"PDF exceeded the {_MAX_BYTES}-byte input limit")
-    timeout = max(0.05, min(float(timeout_s), 60.0))
+    if len(body) > limits.max_input_bytes:
+        raise PdfExtractionError(
+            f"PDF exceeded the {limits.max_input_bytes}-byte input limit"
+        )
+    requested = limits.timeout_s if timeout_s is None else float(timeout_s)
+    # Never longer than the profile allows, and the web ceiling stays 60 s.
+    timeout = max(0.05, min(requested, max(limits.timeout_s, 60.0)))
+    slots = _DOCUMENT_PDF_SLOTS if limits.refuse_truncation else _PDF_SLOTS
     try:
-        await asyncio.wait_for(_PDF_SLOTS.acquire(), timeout=_PDF_QUEUE_TIMEOUT_S)
+        await asyncio.wait_for(slots.acquire(), timeout=limits.queue_timeout_s)
     except TimeoutError as exc:
         raise PdfExtractionError("PDF extraction capacity is busy; try again shortly") from exc
     try:
         return await _run_pdf_worker(
             body,
             timeout_s=timeout,
+            limits=limits,
             process_context=process_context,
         )
     finally:
-        _PDF_SLOTS.release()
+        slots.release()
 
 
 async def _run_pdf_worker(
     body: bytes,
     *,
     timeout_s: float,
+    limits: PdfLimits = WEB_PDF_LIMITS,
     process_context: Any | None = None,
 ) -> tuple[str, str | None]:
     context = process_context or multiprocessing.get_context("spawn")
     result_reader, result_writer = context.Pipe(duplex=False)
     process = context.Process(
         target=_pdf_worker_main,
-        args=(body, result_writer, int(math.ceil(timeout_s))),
+        args=(
+            body,
+            result_writer,
+            int(math.ceil(timeout_s)),
+            limits.max_pages,
+            limits.max_chars,
+            limits.refuse_truncation,
+            limits.memory_bytes,
+            limits.result_bytes,
+        ),
         daemon=True,
         name="open-friday-pdf-extractor",
     )
@@ -467,13 +549,13 @@ async def _run_pdf_worker(
         # Only the child writes. Closing this duplicate in the parent lets EOF be
         # observed deterministically when a worker crashes before sending.
         result_writer.close()
-        windows_job = _assign_windows_job(process.pid)
+        windows_job = _assign_windows_job(process.pid, limits.memory_bytes)
         deadline = asyncio.get_running_loop().time() + timeout_s
         while process.is_alive():
             if raw_result is None and result_reader.poll():
                 try:
                     raw_result = await asyncio.to_thread(
-                        result_reader.recv_bytes, _PDF_RESULT_MAX_BYTES
+                        result_reader.recv_bytes, limits.result_bytes
                     )
                 except (EOFError, OSError) as exc:
                     raise PdfExtractionError("PDF extractor returned an invalid result") from exc
@@ -487,7 +569,7 @@ async def _run_pdf_worker(
         if raw_result is None and result_reader.poll():
             try:
                 raw_result = await asyncio.to_thread(
-                    result_reader.recv_bytes, _PDF_RESULT_MAX_BYTES
+                    result_reader.recv_bytes, limits.result_bytes
                 )
             except (EOFError, OSError) as exc:
                 raise PdfExtractionError("PDF extractor returned an invalid result") from exc
@@ -513,7 +595,7 @@ async def _run_pdf_worker(
         title = payload.get("title")
         if not isinstance(text, str) or (title is not None and not isinstance(title, str)):
             raise PdfExtractionError("PDF extractor returned invalid text fields")
-        if len(text) > _MAX_RETURN_CHARS * 5 or (title is not None and len(title) > 500):
+        if len(text) > limits.max_chars or (title is not None and len(title) > 500):
             raise PdfExtractionError("PDF extractor exceeded its text limits")
         return text, title
     finally:
@@ -536,25 +618,48 @@ async def _run_pdf_worker(
             pass
 
 
-def _pdf_worker_main(body: bytes, result_writer: Any, cpu_seconds: int) -> None:
-    """Child-process entry point. It writes one bounded JSON result and exits."""
+def _pdf_worker_main(
+    body: bytes,
+    result_writer: Any,
+    cpu_seconds: int,
+    max_pages: int = WEB_PDF_LIMITS.max_pages,
+    max_chars: int = WEB_PDF_LIMITS.max_chars,
+    refuse_truncation: bool = False,
+    memory_bytes: int = _PDF_MEMORY_LIMIT_BYTES,
+    result_bytes: int = _PDF_RESULT_MAX_BYTES,
+) -> None:
+    """Child-process entry point. It writes one bounded JSON result and exits.
+
+    The limits arrive as plain arguments rather than a ``PdfLimits``: this runs
+    in a spawned interpreter, and primitives are what pickle across that
+    boundary without dragging the dataclass's module import along.
+    """
 
     # A spawned process inherits the backend environment by default. Remove the
     # launch bearer token, env-backed provider/search credentials, proxy URLs,
     # and unrelated application state before importing a parser for untrusted
     # bytes. This worker needs no network or application configuration.
     _scrub_pdf_worker_environment()
-    _apply_posix_pdf_limits(cpu_seconds)
+    _apply_posix_pdf_limits(cpu_seconds, memory_bytes, result_bytes)
     try:
-        text, title = _pdf_to_text(body)
+        text, title = _pdf_to_text(
+            body,
+            max_pages=max_pages,
+            max_chars=max_chars,
+            refuse_truncation=refuse_truncation,
+        )
         payload: dict[str, Any] = {"ok": True, "text": text, "title": title}
+    except PdfTruncated as exc:
+        # Already a sentence written for the user; a class-name prefix would
+        # only get in the way of it.
+        payload = {"ok": False, "error": str(exc)[:400]}
     except BaseException as exc:
         payload = {
             "ok": False,
             "error": f"{type(exc).__name__}: {str(exc)[:400]}",
         }
     encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    if len(encoded) > _PDF_RESULT_MAX_BYTES:
+    if len(encoded) > result_bytes:
         encoded = json.dumps(
             {"ok": False, "error": "PDF extractor result exceeded its output limit"}
         ).encode("utf-8")
@@ -574,7 +679,11 @@ def _scrub_pdf_worker_environment() -> None:
     os.environ.update(retained)
 
 
-def _apply_posix_pdf_limits(cpu_seconds: int) -> None:
+def _apply_posix_pdf_limits(
+    cpu_seconds: int,
+    memory_bytes: int = _PDF_MEMORY_LIMIT_BYTES,
+    result_bytes: int = _PDF_RESULT_MAX_BYTES,
+) -> None:
     if os.name == "nt":
         return
     try:
@@ -583,11 +692,14 @@ def _apply_posix_pdf_limits(cpu_seconds: int) -> None:
         # The parent-side timeout and forced termination remain mandatory even on
         # platforms without POSIX resource controls.
         return
-    cpu = max(1, min(int(cpu_seconds), 60))
+    # The parent already bounded `cpu_seconds` by the profile's wall-clock
+    # timeout; the old fixed 60 s ceiling would kill a document worker that the
+    # parent is still legitimately waiting on.
+    cpu = max(1, int(cpu_seconds))
     limits = (
-        (resource.RLIMIT_CPU, (cpu, min(cpu + 1, 61))),
-        (resource.RLIMIT_AS, (_PDF_MEMORY_LIMIT_BYTES, _PDF_MEMORY_LIMIT_BYTES)),
-        (resource.RLIMIT_FSIZE, (_PDF_RESULT_MAX_BYTES, _PDF_RESULT_MAX_BYTES)),
+        (resource.RLIMIT_CPU, (cpu, cpu + 1)),
+        (resource.RLIMIT_AS, (memory_bytes, memory_bytes)),
+        (resource.RLIMIT_FSIZE, (result_bytes, result_bytes)),
     )
     for kind, value in limits:
         try:
@@ -597,7 +709,9 @@ def _apply_posix_pdf_limits(cpu_seconds: int) -> None:
             continue
 
 
-def _assign_windows_job(pid: int | None) -> Any | None:
+def _assign_windows_job(
+    pid: int | None, memory_bytes: int = _PDF_MEMORY_LIMIT_BYTES
+) -> Any | None:
     """Best-effort Windows process-memory cap; return a live Job handle."""
 
     if os.name != "nt" or not pid:
@@ -617,7 +731,7 @@ def _assign_windows_job(pid: int | None) -> Any | None:
             win32job.JOB_OBJECT_LIMIT_PROCESS_MEMORY
             | win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
         )
-        info["ProcessMemoryLimit"] = _PDF_MEMORY_LIMIT_BYTES
+        info["ProcessMemoryLimit"] = memory_bytes
         win32job.SetInformationJobObject(
             job,
             win32job.JobObjectExtendedLimitInformation,

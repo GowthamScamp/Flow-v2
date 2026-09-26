@@ -1,5 +1,7 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { Undo2 } from "lucide-react";
 import { backend } from "../api/client";
+import type { ArtifactRecord } from "../api/types";
 import { useSession } from "../store/session";
 import { useConfirm } from "./ConfirmDialog";
 import { DiffView } from "./DiffView";
@@ -8,7 +10,32 @@ import { DiffView } from "./DiffView";
  * Reviewed file changes for the session. Every approved agent write leaves a
  * hash-checked checkpoint, so a change can be inspected and reverted here
  * without trusting the model to undo its own edit.
+ *
+ * Checkpoints are grouped by the turn that produced them. A single turn
+ * routinely edits four or five files, and undoing it one file at a time is both
+ * tedious and easy to leave half-done — a workspace left between two states is
+ * worse than either.
  */
+
+/** Checkpoints of one turn, newest first. */
+interface Turn {
+  runId: string | null;
+  items: ArtifactRecord[];
+}
+
+function groupByTurn(checkpoints: ArtifactRecord[]): Turn[] {
+  const turns: Turn[] = [];
+  for (const item of checkpoints) {
+    const last = turns[turns.length - 1];
+    // Checkpoints arrive in order, so a run change starts a new group. Grouping
+    // into a map keyed by run id would instead merge two separate visits to the
+    // same run, which is not what "this turn" means to the reader.
+    if (last && last.runId === item.run_id) last.items.push(item);
+    else turns.push({ runId: item.run_id, items: [item] });
+  }
+  return turns;
+}
+
 export function CheckpointWorkspace({ sessionId }: { sessionId: string | null }) {
   const checkpoints = useSession((state) => state.artifacts).filter(
     (item) => item.kind === "file_checkpoint"
@@ -18,6 +45,20 @@ export function CheckpointWorkspace({ sessionId }: { sessionId: string | null })
   const [reverting, setReverting] = useState(false);
   const confirm = useConfirm();
   const current = checkpoints.find((item) => item.id === selected) ?? checkpoints[0] ?? null;
+  const turns = useMemo(() => groupByTurn(checkpoints), [checkpoints]);
+
+  /** Apply one revert and fold the result back into the session's artifacts. */
+  async function revertOne(checkpoint: ArtifactRecord) {
+    if (!sessionId) throw new Error("This session is no longer active.");
+    const result = await backend.revertCheckpoint(sessionId, checkpoint.id);
+    useSession.setState((state) => ({
+      artifacts: state.artifacts.map((item) =>
+        item.id === checkpoint.id ? { ...item, metadata: result.metadata } : item
+      ),
+    }));
+    window.dispatchEvent(new CustomEvent("friday:file-reverted", { detail: result }));
+    return result;
+  }
 
   async function revert() {
     if (!sessionId || !current || current.metadata.reverted === true || reverting) return;
@@ -36,16 +77,52 @@ export function CheckpointWorkspace({ sessionId }: { sessionId: string | null })
     setStatus("Reverting checkpoint…");
     setReverting(true);
     try {
-      const result = await backend.revertCheckpoint(sessionId, current.id);
-      useSession.setState((state) => ({
-        artifacts: state.artifacts.map((item) =>
-          item.id === current.id ? { ...item, metadata: result.metadata } : item
-        ),
-      }));
-      window.dispatchEvent(new CustomEvent("friday:file-reverted", { detail: result }));
+      const result = await revertOne(current);
       setStatus(result.deleted ? `Removed ${result.path}.` : `Restored ${result.path}.`);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
+    } finally {
+      setReverting(false);
+    }
+  }
+
+  async function revertTurn(turn: Turn) {
+    if (!sessionId || reverting) return;
+    const pending = turn.items.filter((item) => item.metadata.reverted !== true);
+    if (pending.length === 0) return;
+    if (
+      !(await confirm({
+        title: `Revert all ${pending.length} file${pending.length === 1 ? "" : "s"} from this turn?`,
+        body: "Each file is restored to what it was before the turn began. A file changed since then will stop the revert with a conflict rather than being overwritten.",
+        confirmLabel: "Revert turn",
+        tone: "danger",
+      }))
+    ) {
+      return;
+    }
+    setStatus("Reverting this turn…");
+    setReverting(true);
+    // Newest first. When a turn edited the same file twice, each checkpoint's
+    // preimage is the state the *previous* one left, so restoring the oldest
+    // first would fail the integrity check on the newer one -- the backend
+    // answers that with a `checkpoint_conflict` rather than overwriting.
+    const ordered = [...pending].sort((a, b) => b.created_at - a.created_at);
+    let done = 0;
+    try {
+      for (const checkpoint of ordered) {
+        await revertOne(checkpoint);
+        done += 1;
+      }
+      setStatus(`Reverted ${done} file${done === 1 ? "" : "s"} from this turn.`);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      // Say exactly how far it got. "Failed" alone would leave the user unsure
+      // whether the workspace is original, fully reverted, or somewhere between.
+      setStatus(
+        done === 0
+          ? `Nothing was reverted: ${reason}`
+          : `Reverted ${done} of ${ordered.length} files, then stopped: ${reason}`
+      );
     } finally {
       setReverting(false);
     }
@@ -68,19 +145,43 @@ export function CheckpointWorkspace({ sessionId }: { sessionId: string | null })
         <header>
           Session changes <span>{checkpoints.length}</span>
         </header>
-        {checkpoints.map((item) => (
-          <button
-            key={item.id}
-            className={item.id === current.id ? "active" : ""}
-            onClick={() => {
-              setSelected(item.id);
-              setStatus("");
-            }}
-          >
-            <strong>{String(item.metadata.path ?? item.title)}</strong>
-            <small>{item.metadata.reverted ? "reverted" : "checkpoint ready"}</small>
-          </button>
-        ))}
+        {turns.map((turn, index) => {
+          const pending = turn.items.filter((item) => item.metadata.reverted !== true);
+          return (
+            <div key={turn.runId ?? `unattributed-${index}`} className="checkpoint-turn">
+              <div className="checkpoint-turn-header">
+                <span>
+                  Turn {turns.length - index} · {turn.items.length} file
+                  {turn.items.length === 1 ? "" : "s"}
+                </span>
+                {pending.length > 1 && (
+                  <button
+                    type="button"
+                    className="checkpoint-turn-revert"
+                    disabled={!sessionId || reverting}
+                    onClick={() => void revertTurn(turn)}
+                  >
+                    <Undo2 aria-hidden size={12} />
+                    Revert turn
+                  </button>
+                )}
+              </div>
+              {turn.items.map((item) => (
+                <button
+                  key={item.id}
+                  className={item.id === current.id ? "active" : ""}
+                  onClick={() => {
+                    setSelected(item.id);
+                    setStatus("");
+                  }}
+                >
+                  <strong>{String(item.metadata.path ?? item.title)}</strong>
+                  <small>{item.metadata.reverted ? "reverted" : "checkpoint ready"}</small>
+                </button>
+              ))}
+            </div>
+          );
+        })}
       </aside>
       <section className="checkpoint-detail">
         <header>

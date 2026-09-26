@@ -87,6 +87,10 @@ describe("normalizeServerEvent", () => {
 
   it("maps exactly one terminal frame and ignores acknowledgement-only frames", () => {
     expect(normalizeServerEvent(envelope("prompt_ack", { accepted: true }))).toBeNull();
+    expect(normalizeServerEvent(envelope("prompt_started", { text: "Resume me" }))).toEqual({
+      type: "prompt_started",
+      text: "Resume me",
+    });
     expect(normalizeServerEvent(envelope("run_completed", {
       status: "cancelled",
       stopped: true,
@@ -216,6 +220,36 @@ describe("normalizeServerEvent", () => {
       ordinal: 0,
       title: null,
       url: "https://example.com/c",
+      tool_call_id: null,
+    }, "2.0"))).toBeNull();
+  });
+
+  it("decodes a cited library document and rejects a malformed one", () => {
+    expect(normalizeServerEvent(envelope("document_citation_added", {
+      document_id: "doc-1",
+      title: "Employee Handbook.pdf",
+      ordinal: 1,
+      tool_call_id: "call-3",
+    }, "2.0"))).toEqual({
+      type: "document_citation_added",
+      documentId: "doc-1",
+      title: "Employee Handbook.pdf",
+      ordinal: 1,
+      toolCallId: "call-3",
+    });
+
+    // A document with no id identifies nothing and cannot be opened.
+    expect(normalizeServerEvent(envelope("document_citation_added", {
+      document_id: "",
+      title: "Untitled",
+      ordinal: 1,
+      tool_call_id: null,
+    }, "2.0"))).toBeNull();
+
+    expect(normalizeServerEvent(envelope("document_citation_added", {
+      document_id: "doc-1",
+      title: "Employee Handbook.pdf",
+      ordinal: 0,
       tool_call_id: null,
     }, "2.0"))).toBeNull();
   });

@@ -8,6 +8,7 @@ export type ArtifactTab =
   | "files"
   | "changes"
   | "graph"
+  | "library"
   | "sources"
   | "report"
   | "output";
@@ -17,6 +18,7 @@ export const ARTIFACT_TABS: readonly ArtifactTab[] = [
   "files",
   "changes",
   "graph",
+  "library",
   "sources",
   "report",
   "output",

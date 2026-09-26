@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useSession } from "../store/session";
+import { reduce, useSession } from "../store/session";
 import { ApprovalDialog } from "./ApprovalDialog";
 
 describe("ApprovalDialog", () => {
@@ -35,5 +35,107 @@ describe("ApprovalDialog", () => {
     render(<ApprovalDialog />);
     fireEvent.click(screen.getByRole("button", { name: "Reject" }));
     expect(answerApproval).toHaveBeenCalledWith(false);
+  });
+});
+/**
+ * "Approve this turn" trades a dialog per file for one decision per turn. The
+ * only thing that makes that trade acceptable is how narrowly it is scoped, so
+ * these tests are mostly about where it stops applying.
+ */
+describe("ApprovalDialog: approving the rest of a turn", () => {
+  const answerApproval = vi.fn();
+  const approveRemainingWrites = vi.fn();
+
+  function writeRequest(id = "approval-1") {
+    return {
+      id,
+      kind: "write_file",
+      summary: "Update src/main.ts",
+      detail: "--- a/src/main.ts\n+++ b/src/main.ts",
+      proposedContent: "new\n",
+    };
+  }
+
+  function commandRequest() {
+    return {
+      id: "approval-cmd",
+      kind: "run_command",
+      summary: "git push origin main",
+      detail: "git push origin main",
+      proposedContent: null,
+    };
+  }
+
+  beforeEach(() => {
+    answerApproval.mockReset();
+    approveRemainingWrites.mockReset();
+    useSession.setState({
+      approval: writeRequest(),
+      answerApproval,
+      approveRemainingWrites,
+      autoApproveWrites: false,
+    });
+  });
+
+  it("offers the choice on a file write", () => {
+    render(<ApprovalDialog />);
+
+    expect(screen.getByRole("button", { name: /Approve this turn/ })).toBeInTheDocument();
+  });
+
+  it("never offers it for a command, which is not an edit", () => {
+    // A destructive command arrives with no proposed content. Batching those
+    // behind one click is a materially different grant and is not on offer.
+    useSession.setState({ approval: commandRequest() });
+    render(<ApprovalDialog />);
+
+    expect(screen.queryByRole("button", { name: /Approve this turn/ })).not.toBeInTheDocument();
+  });
+
+  it("hides it while the content is being hand-edited", () => {
+    render(<ApprovalDialog />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit…" }));
+
+    expect(screen.queryByRole("button", { name: /Approve this turn/ })).not.toBeInTheDocument();
+  });
+
+  it("answers later writes of the same turn without showing a dialog", () => {
+    useSession.setState({ autoApproveWrites: true });
+    render(<ApprovalDialog />);
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(answerApproval).toHaveBeenCalledWith(true);
+  });
+
+  it("still stops for a command even once the turn's writes are approved", () => {
+    // The important one. A turn whose writes were waved through must still open
+    // the dialog for `git push`.
+    useSession.setState({ autoApproveWrites: true, approval: commandRequest() });
+    render(<ApprovalDialog />);
+
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(answerApproval).not.toHaveBeenCalled();
+  });
+});
+
+describe("the run-scoped write grant expires", () => {
+  it("is cleared when the turn ends", () => {
+    // The safety property: a decision about one turn must not become a standing
+    // grant over the next one.
+    const active = { ...useSession.getState(), autoApproveWrites: true, busy: true };
+
+    expect(reduce(active, { type: "turn_end", stopped: false }).autoApproveWrites).toBe(false);
+  });
+
+  it("is cleared even on the idempotent replay of a turn that already ended", () => {
+    const settled = {
+      ...useSession.getState(),
+      autoApproveWrites: true,
+      busy: false,
+      stopping: false,
+      timeline: [],
+    };
+
+    expect(reduce(settled, { type: "turn_end", stopped: false }).autoApproveWrites).toBe(false);
   });
 });

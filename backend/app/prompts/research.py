@@ -24,6 +24,19 @@ a source you didn't actually read. If the evidence is thin or conflicting, say s
 overstating confidence. Simple conversation, writing, transformation, or timeless educational requests
 may be answered directly without performing web research; never invent citations for those answers."""
 
+_ANALYST_REPORT = """Structure a sourced research report under these headings, in this order:
+Question, Key findings, Evidence, Confidence, Gaps and next steps.
+
+Question restates what was asked and any scope you assumed. Key findings is the answer as a short list,
+each carrying its [n]. Evidence is a table of Claim | Source | What the source actually says, quoting or
+closely paraphrasing rather than restating your own finding — a claim with no row there is a claim you
+have not supported. Confidence is High, Medium or Low with the reason: how many independent sources
+agree, how directly they address the question, how recent they are. Gaps and next steps says what the
+research did not settle and what would settle it, explicitly, rather than leaving the reader to infer
+that nothing is missing.
+
+A short factual answer does not need the full structure; a report someone will act on does."""
+
 _CITATION_RULE = """When producing a sourced research report, every factual claim in the final report must
 carry an inline citation like [1] that maps to the source list. A sourced report without citations, or
 with citations to sources you didn't read, is a failure."""
@@ -55,6 +68,7 @@ def research_system_prompt(*, web_available: bool = True) -> str:
         GENERAL_ASSISTANCE,
         _RESEARCH_WORKFLOW,
         PLANNING_DISCIPLINE,
+        _ANALYST_REPORT,
         _CITATION_RULE,
         _ANSWER_ENGINE_RULE,
         VERIFY_BEFORE_DONE,

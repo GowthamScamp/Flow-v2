@@ -87,6 +87,22 @@ class AgentLoop:
     def history(self) -> list[ChatMessage]:
         return self._history
 
+    def restore_history(self, messages: list[ChatMessage]) -> None:
+        """Replace durable conversation history while the loop is idle.
+
+        A renderer can reconnect while another connection still owns a run. The
+        replacement loop is constructed from the last committed messages, so it
+        must rehydrate once that retained run finishes before accepting a
+        follow-up. Keep the mode-specific system prompt owned by this loop and
+        replace only user/assistant/tool history from SQLite.
+        """
+
+        system_messages = [message for message in self._history if message.role == "system"]
+        self._history[:] = [
+            *system_messages[:1],
+            *(message for message in messages if message.role != "system"),
+        ]
+
     @property
     def context_summary(self) -> str | None:
         return self._context_summary
@@ -106,6 +122,10 @@ class AgentLoop:
     def set_persist_source_callback(self, callback) -> None:
         """Install (or wrap) the research source persistence sink."""
         self._tools.set_persist_source_callback(callback)
+
+    def set_cite_document_callback(self, callback) -> None:
+        """Install the sink that streams cited library documents to the UI."""
+        self._tools.set_cite_document_callback(callback)
 
     @property
     def current_tool_call_id(self) -> str | None:
@@ -188,6 +208,25 @@ class AgentLoop:
         return compacted
 
     async def run_turn(
+        self, user_message: str, *, cancel: CancelToken | None = None
+    ) -> AsyncIterator[AgentEvent]:
+        """Run one user turn and discard provider-private continuation data.
+
+        Reasoning metadata must survive model/tool/model round trips inside a
+        turn, but it is neither durable chat history nor context for a later
+        user turn. The wrapper also clears it when an async generator is closed
+        early because the user stopped the run or the WebSocket disconnected.
+        """
+
+        try:
+            async for event in self._run_turn(user_message, cancel=cancel):
+                yield event
+        finally:
+            for message in self._history:
+                message.provider_reasoning = None
+                message.provider_reasoning_details.clear()
+
+    async def _run_turn(
         self, user_message: str, *, cancel: CancelToken | None = None
     ) -> AsyncIterator[AgentEvent]:
         self._history.append(ChatMessage(role="user", content=user_message))

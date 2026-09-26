@@ -103,15 +103,17 @@ export function SessionList({
 
   return (
     <div className="session-list">
-      <label className="session-search">
-        <Search aria-hidden size={13} />
-        <input
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder="Search conversations"
-          aria-label="Search conversations"
-        />
-      </label>
+      <div className="session-search-dock">
+        <label className="session-search">
+          <Search aria-hidden size={13} />
+          <input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search conversations"
+            aria-label="Search conversations"
+          />
+        </label>
+      </div>
 
       <div className="session-groups">
         {groups.map(([group, sessions]) => (

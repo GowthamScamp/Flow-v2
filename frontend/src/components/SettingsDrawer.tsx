@@ -1,7 +1,8 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import type { Bootstrap } from "../api/types";
-import { SettingsView, type Section } from "./SettingsView";
+import { SettingsView } from "./SettingsView";
+import type { Section } from "./settingsSections";
 
 /**
  * Settings, as a right-side drawer over whatever screen is mounted.

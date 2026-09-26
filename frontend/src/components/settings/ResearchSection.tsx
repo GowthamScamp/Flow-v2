@@ -1,6 +1,11 @@
 import { useState } from "react";
 import { backend } from "../../api/client";
-import type { Bootstrap, SearchProfile, SearchProfileKind } from "../../api/types";
+import type {
+  Bootstrap,
+  SearchProfile,
+  SearchProfileKind,
+  SearchSource,
+} from "../../api/types";
 import { NumberRow, SelectRow, TextRow, ToggleRow, type DraftProps } from "./rows";
 
 /** Search profiles, the zero-config fallback, and the provenance boundary. */
@@ -24,6 +29,8 @@ export function ResearchSection({
   const [timeoutSeconds, setTimeoutSeconds] = useState(20);
   const [chatProvider, setChatProvider] = useState("");
   const [chatModel, setChatModel] = useState("");
+  const [sources, setSources] = useState<SearchSource[]>(["web"]);
+  const [systemInstructions, setSystemInstructions] = useState("");
   const [status, setStatus] = useState<Record<string, string>>({});
   const keyRequired = kind === "tavily";
 
@@ -50,6 +57,12 @@ export function ResearchSection({
         ...(keyRequired && apiKey.trim() ? { api_key: apiKey.trim() } : {}),
         ...(kind === "perplexica" && chatProvider.trim() && chatModel.trim()
           ? { chat_provider: chatProvider.trim(), chat_model: chatModel.trim() }
+          : {}),
+        // Only sent for the provider that has a corpus concept: the others
+        // would be storing a setting that can never take effect.
+        ...(kind === "perplexica" ? { sources } : {}),
+        ...(kind === "perplexica" && systemInstructions.trim()
+          ? { system_instructions: systemInstructions.trim() }
           : {}),
       });
       setApiKey("");
@@ -234,6 +247,45 @@ export function ResearchSection({
                 onChange={setChatModel}
                 mono
               />
+              <fieldset className="source-scope">
+                <legend>Search these sources</legend>
+                <p className="settings-hint">
+                  Restrict what Perplexica draws on. Academic reaches
+                  peer-reviewed work; discussions reaches community threads.
+                  At least one is required.
+                </p>
+                {(["web", "academic", "discussions"] as SearchSource[]).map((source) => {
+                  const checked = sources.includes(source);
+                  return (
+                    <label key={source}>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setSources((current) => {
+                            const next = checked
+                              ? current.filter((item) => item !== source)
+                              : [...current, source];
+                            // Clearing the last one is not "search everything";
+                            // Perplexica rejects an empty list outright.
+                            return next.length ? next : current;
+                          })
+                        }
+                      />
+                      {source}
+                    </label>
+                  );
+                })}
+              </fieldset>
+              <label className="settings-field">
+                <span>Answering instructions (optional)</span>
+                <textarea
+                  rows={3}
+                  value={systemInstructions}
+                  placeholder="e.g. Answer as an analyst. Separate verified evidence from inference, and say what is unresolved."
+                  onChange={(event) => setSystemInstructions(event.target.value)}
+                />
+              </label>
             </>
           )}
           <NumberRow

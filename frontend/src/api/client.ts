@@ -9,14 +9,20 @@ import type {
   ProviderCatalogPreset,
   ProviderTestResult,
   ProviderRuntimeStatus,
+  LibraryChunk,
+  LibraryDocument,
   MemoryHealth,
   SessionSummary,
   WorkspaceProfile,
   PermissionMap,
   ArtifactRecord,
+  DocumentCreateInput,
   GraphBuildResponse,
+  GraphMap,
+  GraphOverview,
   GraphQueryInput,
   GraphStatus,
+  GraphSymbol,
   ResearchDocument,
   ResearchNote,
   ResearchSource,
@@ -81,6 +87,7 @@ export async function api<T>(
   if (token) headers.set("authorization", `Bearer ${token}`);
   const bounded = boundedSignal(init.signal, timeoutMs);
   let response: Response;
+  let body: unknown = null;
   try {
     response = await fetch(`/api/v1${path}`, {
       ...init,
@@ -88,6 +95,16 @@ export async function api<T>(
       signal: bounded.signal,
       cache: "no-store",
     });
+    try {
+      body = await response.json();
+    } catch (error) {
+      // An invalid/non-JSON response still falls back to the HTTP status below,
+      // but an abort must escape so the outer handler can distinguish timeout
+      // from caller cancellation. The timeout covers the complete body read,
+      // not merely receipt of response headers.
+      if (bounded.signal.aborted) throw error;
+      body = null;
+    }
   } catch (error) {
     if (bounded.signal.aborted && !init.signal?.aborted) {
       throw new Error(`Request timed out after ${Math.ceil(timeoutMs / 1000)} seconds`);
@@ -96,10 +113,14 @@ export async function api<T>(
   } finally {
     bounded.cleanup();
   }
-  const body = await response.json().catch(() => null);
   if (!response.ok) {
-    const detail = body?.detail;
-    const message = detail?.message ?? detail ?? body?.message ?? `Request failed (${response.status})`;
+    const record = body && typeof body === "object" ? body as Record<string, unknown> : null;
+    const detail = record?.detail;
+    const detailMessage =
+      detail && typeof detail === "object"
+        ? (detail as Record<string, unknown>).message
+        : undefined;
+    const message = detailMessage ?? detail ?? record?.message ?? `Request failed (${response.status})`;
     throw new Error(typeof message === "string" ? message : JSON.stringify(message));
   }
   return body as T;
@@ -263,6 +284,52 @@ export const backend = {
       method: "POST",
       body: JSON.stringify(value),
     }, 90_000),
+  // The map. `focus` omitted means the whole repository collapsed into groups;
+  // supplying one asks for that node's neighbourhood instead. The caps live on
+  // the server -- these parameters only ever narrow what it would send anyway.
+  graphMap: (
+    id: string,
+    options: { focus?: string; group?: string; depth?: number; limit?: number } = {}
+  ) => {
+    const query = new URLSearchParams();
+    if (options.focus) query.set("focus", options.focus);
+    if (options.group) query.set("group", options.group);
+    if (options.depth !== undefined) query.set("depth", String(options.depth));
+    if (options.limit !== undefined) query.set("limit", String(options.limit));
+    const suffix = query.toString();
+    return api<GraphMap>(
+      `/workspaces/${encodeURIComponent(id)}/graph/data${suffix ? `?${suffix}` : ""}`,
+      {},
+      60_000
+    );
+  },
+  graphSymbols: async (id: string, query: string, limit = 20) =>
+    (
+      await api<{ symbols: GraphSymbol[] }>(
+        `/workspaces/${encodeURIComponent(id)}/graph/symbols?q=${encodeURIComponent(query)}&limit=${limit}`
+      )
+    ).symbols,
+  graphOverview: (id: string) =>
+    api<GraphOverview>(`/workspaces/${encodeURIComponent(id)}/graph/overview`),
+  documents: async () =>
+    (await api<{ documents: LibraryDocument[] }>("/documents")).documents,
+  addDocument: (value: DocumentCreateInput) =>
+    // Indexing runs inside the request: the first document also downloads the
+    // embedding model, which can take minutes on a slow connection, so this
+    // gets a far longer deadline than an ordinary call.
+    api<LibraryDocument>("/documents", { method: "POST", body: JSON.stringify(value) }, 600_000),
+  reindexDocument: (id: string, value: { content_base64: string; media_type?: string }) =>
+    // Same deadline as the upload: a retry after a failed model download has
+    // the same download still ahead of it.
+    api<LibraryDocument>(
+      `/documents/${encodeURIComponent(id)}/reindex`,
+      { method: "POST", body: JSON.stringify(value) },
+      600_000
+    ),
+  documentChunks: async (id: string) =>
+    (await api<{ chunks: LibraryChunk[] }>(`/documents/${encodeURIComponent(id)}/chunks`)).chunks,
+  deleteDocument: (id: string) =>
+    api<void>(`/documents/${encodeURIComponent(id)}`, { method: "DELETE" }),
   instructions: (id: string) => api<{ instructions: { path: string; content: string }[] }>(`/workspaces/${encodeURIComponent(id)}/instructions`),
   createSession: (value: Record<string, unknown>) =>
     api<SessionSummary>("/sessions", { method: "POST", body: JSON.stringify(value) }),
@@ -326,6 +393,7 @@ export const backend = {
     const token = await authToken();
     const bounded = boundedSignal(null, 120_000);
     let response: Response;
+    let payload!: Blob;
     try {
       response = await fetch(`/api/v1/reports/${encodeURIComponent(artifactId)}/export`, {
         method: "POST",
@@ -338,16 +406,17 @@ export const backend = {
         cache: "no-store",
         signal: bounded.signal,
       });
+      if (!response.ok) throw new Error(`Report export failed (${response.status})`);
+      payload = await response.blob();
     } catch (error) {
       if (bounded.signal.aborted) throw new Error("Report export timed out");
       throw error;
     } finally {
       bounded.cleanup();
     }
-    if (!response.ok) throw new Error(`Report export failed (${response.status})`);
     const disposition = response.headers.get("content-disposition") ?? "";
     const filename = /filename="([^"]+)"/.exec(disposition)?.[1] ?? `research-report.${format === "markdown" ? "md" : format}`;
-    const url = URL.createObjectURL(await response.blob());
+    const url = URL.createObjectURL(payload);
     const anchor = document.createElement("a");
     anchor.href = url;
     anchor.download = filename;

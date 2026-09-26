@@ -13,6 +13,7 @@ import hashlib
 import threading
 import uuid
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Protocol
 from typing import TYPE_CHECKING
 
@@ -39,10 +40,17 @@ class VectorStoreUnavailable(RuntimeError):
 class VectorStore(Protocol):
     async def remember(self, text: str, metadata: dict[str, Any]) -> None: ...
     async def recall(
-        self, query: str, limit: int = 3, *, session_id: str | None = None
+        self,
+        query: str,
+        limit: int = 3,
+        *,
+        session_id: str | None = None,
+        source_type: str | None = None,
     ) -> list[Recollection]: ...
     async def delete_session(self, session_id: str) -> None: ...
+    async def forget_document(self, document_id: str) -> None: ...
     async def health(self) -> dict[str, Any]: ...
+    def close(self) -> None: ...
     @property
     def name(self) -> str: ...
 
@@ -58,15 +66,26 @@ class DisabledVectorStore:
         return None
 
     async def recall(
-        self, query: str, limit: int = 3, *, session_id: str | None = None
+        self,
+        query: str,
+        limit: int = 3,
+        *,
+        session_id: str | None = None,
+        source_type: str | None = None,
     ) -> list[Recollection]:
         return []
 
     async def delete_session(self, session_id: str) -> None:
         return None
 
+    async def forget_document(self, document_id: str) -> None:
+        return None
+
     async def health(self) -> dict[str, Any]:
         return {"enabled": False, "adapter": "disabled", "healthy": True}
+
+    def close(self) -> None:
+        return None
 
 
 class UnavailableQdrantVectorStore:
@@ -81,11 +100,19 @@ class UnavailableQdrantVectorStore:
         raise VectorStoreUnavailable(self.error)
 
     async def recall(
-        self, query: str, limit: int = 3, *, session_id: str | None = None
+        self,
+        query: str,
+        limit: int = 3,
+        *,
+        session_id: str | None = None,
+        source_type: str | None = None,
     ) -> list[Recollection]:
         raise VectorStoreUnavailable(self.error)
 
     async def delete_session(self, session_id: str) -> None:
+        raise VectorStoreUnavailable(self.error)
+
+    async def forget_document(self, document_id: str) -> None:
         raise VectorStoreUnavailable(self.error)
 
     async def health(self) -> dict[str, Any]:
@@ -95,6 +122,9 @@ class UnavailableQdrantVectorStore:
             "healthy": False,
             "error": self.error,
         }
+
+    def close(self) -> None:
+        return None
 
 
 class QdrantVectorStore:
@@ -108,30 +138,41 @@ class QdrantVectorStore:
         collection_prefix: str,
         embedding_model: str,
         timeout_seconds: float,
+        local_path: "Path | None" = None,
     ) -> None:
         from qdrant_client import QdrantClient
 
-        self._url = url
+        self._local = local_path is not None
+        self._url = str(local_path) if local_path is not None else url
         self._model_name = embedding_model
         self._collection = (
             f"{collection_prefix}_{hashlib.sha256(embedding_model.encode()).hexdigest()[:10]}"
         )
-        self._client = QdrantClient(
-            url=url,
-            api_key=api_key,
-            timeout=timeout_seconds,
-            prefer_grpc=False,
-        )
+        if local_path is not None:
+            # Embedded Qdrant: one process holds the directory, which is exactly
+            # right for a desktop app with a single backend. No port is opened
+            # and `timeout_seconds` is meaningless without a network hop.
+            local_path.mkdir(parents=True, exist_ok=True)
+            self._client = QdrantClient(path=str(local_path))
+        else:
+            self._client = QdrantClient(
+                url=url,
+                api_key=api_key,
+                timeout=timeout_seconds,
+                prefer_grpc=False,
+            )
         # Loading FastEmbed can download/initialize a model. Keep it lazy so a
         # deletion-only cleanup never performs embedding work.
         self._embedder = None
         self._dimension: int | None = None
         self._ready = False
         self._collection_lock = threading.Lock()
+        self._close_lock = threading.Lock()
+        self._closed = False
 
     @property
     def name(self) -> str:
-        return "qdrant"
+        return "qdrant-local" if self._local else "qdrant"
 
     def _embed(self, text: str) -> list[float]:
         if self._embedder is None:
@@ -201,24 +242,25 @@ class QdrantVectorStore:
         )
 
     def _recall_sync(
-        self, query: str, limit: int, session_id: str | None
+        self,
+        query: str,
+        limit: int,
+        session_id: str | None,
+        source_type: str | None = None,
     ) -> list[Recollection]:
         from qdrant_client.models import FieldCondition, Filter, MatchValue
 
         vector = self._embed(query)
         self._ensure_collection(len(vector))
-        query_filter = (
-            Filter(
-                must=[
-                    FieldCondition(
-                        key="session_id",
-                        match=MatchValue(value=session_id),
-                    )
-                ]
-            )
-            if session_id
-            else None
-        )
+        # Conversation turns and library documents share one collection, so an
+        # unfiltered recall mixes them: a document search would cite something
+        # a user once said as if it were a source.
+        conditions = [
+            FieldCondition(key=key, match=MatchValue(value=value))
+            for key, value in (("session_id", session_id), ("source_type", source_type))
+            if value
+        ]
+        query_filter = Filter(must=conditions) if conditions else None
         # query_points is the current Qdrant client API; the compatibility
         # branch supports older supported qdrant-client versions.
         if hasattr(self._client, "query_points"):
@@ -280,21 +322,57 @@ class QdrantVectorStore:
             await asyncio.to_thread(self._remember_sync, text, metadata)
 
     async def recall(
-        self, query: str, limit: int = 3, *, session_id: str | None = None
+        self,
+        query: str,
+        limit: int = 3,
+        *,
+        session_id: str | None = None,
+        source_type: str | None = None,
     ) -> list[Recollection]:
         if not query.strip():
             return []
-        return await asyncio.to_thread(self._recall_sync, query, limit, session_id)
+        return await asyncio.to_thread(
+            self._recall_sync, query, limit, session_id, source_type
+        )
 
     async def delete_session(self, session_id: str) -> None:
         await asyncio.to_thread(self._delete_session_sync, session_id)
+
+    async def forget_document(self, document_id: str) -> None:
+        """Drop every vector belonging to one library document.
+
+        Re-indexing an edited document depends on this: without it the previous
+        text stays retrievable and a question can be answered from a version of
+        the document that no longer exists.
+        """
+
+        await asyncio.to_thread(self._forget_document_sync, document_id)
+
+    def _forget_document_sync(self, document_id: str) -> None:
+        from qdrant_client.models import FieldCondition, Filter, FilterSelector, MatchValue
+
+        if not self._client.collection_exists(self._collection):
+            return
+        self._client.delete(
+            collection_name=self._collection,
+            points_selector=FilterSelector(
+                filter=Filter(
+                    must=[
+                        FieldCondition(
+                            key="document_id", match=MatchValue(value=document_id)
+                        )
+                    ]
+                )
+            ),
+            wait=True,
+        )
 
     async def health(self) -> dict[str, Any]:
         try:
             collections = await asyncio.to_thread(self._client.get_collections)
             return {
                 "enabled": True,
-                "adapter": "qdrant",
+                "adapter": self.name,
                 "healthy": True,
                 "url": self._url,
                 "collection": self._collection,
@@ -304,11 +382,39 @@ class QdrantVectorStore:
         except Exception as exc:
             return {
                 "enabled": True,
-                "adapter": "qdrant",
+                "adapter": self.name,
                 "healthy": False,
                 "url": self._url,
                 "error": str(exc)[:2_000],
             }
+
+    def close(self) -> None:
+        """Release local files and HTTP transports exactly once."""
+
+        close_lock = getattr(self, "_close_lock", None)
+        if close_lock is None:
+            close_lock = threading.Lock()
+            self._close_lock = close_lock
+        with close_lock:
+            if getattr(self, "_closed", False):
+                return
+            self._closed = True
+            close = getattr(self._client, "close", None)
+            if callable(close):
+                close()
+
+
+def local_vector_path() -> Path:
+    r"""Where embedded Qdrant keeps its files.
+
+    Under the configured data directory, never beside it: `%APPDATA%\code-chat`
+    is a storage anchor and everything the app persists belongs inside it, so a
+    backup or a reset covers the vectors too.
+    """
+
+    from ..config import config
+
+    return Path(config.data_dir) / "vectors"
 
 
 def build_vector_store(*, enabled: bool | None = None) -> VectorStore:
@@ -320,10 +426,18 @@ def build_vector_store(*, enabled: bool | None = None) -> VectorStore:
         settings = service.get_settings().memory
         use_memory = settings.enabled if enabled is None else enabled
         if not use_memory:
+            if enabled is None:
+                reset_vector_store_cache()
             return DisabledVectorStore()
-        api_key = service.resolve_memory_secret()
+        local = settings.backend == "local"
+        api_key = None if local else service.resolve_memory_secret()
+        path = local_vector_path() if local else None
+        # `backend` and the resolved path are part of the key: without them,
+        # switching from a server to the embedded store kept handing back the
+        # server client, and the setting appeared to do nothing until restart.
         cache_key = (
-            settings.url,
+            settings.backend,
+            str(path) if path is not None else settings.url,
             settings.collection_prefix,
             settings.embedding_model,
             settings.timeout_seconds,
@@ -332,16 +446,23 @@ def build_vector_store(*, enabled: bool | None = None) -> VectorStore:
         with _STORE_CACHE_LOCK:
             if _STORE_CACHE_KEY == cache_key and _STORE_CACHE is not None:
                 return _STORE_CACHE
+            previous = _STORE_CACHE
+            _STORE_CACHE_KEY = None
+            _STORE_CACHE = None
+            # Embedded Qdrant exclusively owns its directory. Close the old
+            # client before opening a replacement for the same local path.
+            _close_vector_store(previous)
             store = QdrantVectorStore(
                 url=settings.url,
                 api_key=api_key,
                 collection_prefix=settings.collection_prefix,
                 embedding_model=settings.embedding_model,
                 timeout_seconds=settings.timeout_seconds,
+                local_path=path,
             )
             _STORE_CACHE_KEY = cache_key
             _STORE_CACHE = store
-            return store
+        return store
     except Exception as exc:
         if enabled is False:
             return DisabledVectorStore()
@@ -364,8 +485,22 @@ def active_vector_name(*, enabled: bool | None = None) -> str:
 def reset_vector_store_cache() -> None:
     global _STORE_CACHE_KEY, _STORE_CACHE
     with _STORE_CACHE_LOCK:
+        previous = _STORE_CACHE
         _STORE_CACHE_KEY = None
         _STORE_CACHE = None
+    _close_vector_store(previous)
+
+
+def _close_vector_store(store: VectorStore | None) -> None:
+    if store is None:
+        return
+    try:
+        store.close()
+    except Exception:
+        # Cache invalidation and application shutdown must remain best-effort:
+        # an already-broken remote transport cannot be allowed to prevent the
+        # replacement store or the backend itself from shutting down.
+        pass
 
 
 async def flush_vector_deletions(
@@ -413,6 +548,7 @@ __all__ = [
     "VectorStoreUnavailable",
     "active_vector_name",
     "build_vector_store",
+    "local_vector_path",
     "flush_vector_deletions",
     "reset_vector_store_cache",
 ]

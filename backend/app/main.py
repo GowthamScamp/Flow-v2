@@ -60,7 +60,7 @@ async def _lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="open Friday",
-    version="2.1.0",
+    version="2.1.2",
     description="Local-first AI coding and research workspace.",
     lifespan=_lifespan,
 )

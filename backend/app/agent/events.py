@@ -44,6 +44,12 @@ class ChatMessage:
     tool_call_id: str | None = None
     # Set only on role == "tool": the tool's name, for display/debugging.
     name: str | None = None
+    # Provider-native reasoning is transient tool-loop state. Adapters attach it
+    # to an assistant response so the next request can faithfully continue a
+    # tool call, but AgentLoop clears it when the user turn ends and the memory
+    # store deliberately has no columns for either field.
+    provider_reasoning: str | None = None
+    provider_reasoning_details: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass

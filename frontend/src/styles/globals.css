@@ -233,8 +233,17 @@ kbd {
   margin-top: var(--friday-space-5);
 }
 
+/* Pushes the row's secondary action to the left, away from the primary ones. */
 .button-row .quiet-action {
   margin-right: auto;
+}
+
+/* Written for one quiet action per row. The onboarding provider and workspace
+   steps have two, and a second `margin-right: auto` splits the free space
+   between them -- stranding "Test connection" in the middle of the row instead
+   of grouping it with the actions on the right. Only the first one separates. */
+.button-row .quiet-action ~ .quiet-action {
+  margin-right: 0;
 }
 
 .fatal-error {

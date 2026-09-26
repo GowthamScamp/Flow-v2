@@ -13,13 +13,15 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import closing
 
+from app.settings.store import SCHEMA_VERSION
 from app.settings import ProviderKind, ProviderProfile, SettingsStore
 from app.settings.models import ProviderCapabilities
 
 
 def _capabilities(db_path, provider_id: str) -> dict:
-    with sqlite3.connect(db_path) as connection:
+    with closing(sqlite3.connect(db_path)) as connection, connection:
         connection.row_factory = sqlite3.Row
         row = connection.execute(
             "SELECT capabilities_json FROM provider_profiles WHERE id = ?", (provider_id,)
@@ -28,7 +30,7 @@ def _capabilities(db_path, provider_id: str) -> dict:
 
 
 def _rewind_to_v7(db_path, provider_id: str, capabilities: dict) -> None:
-    with sqlite3.connect(db_path) as connection:
+    with closing(sqlite3.connect(db_path)) as connection, connection:
         connection.execute(
             "UPDATE provider_profiles SET capabilities_json = ? WHERE id = ?",
             (json.dumps(capabilities), provider_id),
@@ -47,7 +49,9 @@ def test_v8_clears_a_collapsed_unknown_capability(tmp_path):
 
     migrated = SettingsStore(db_path)
 
-    assert migrated.schema_version == 8
+    # Against the constant, not a literal: this test is about the v8 capability
+    # repair having run, not about which version happens to be newest.
+    assert migrated.schema_version == SCHEMA_VERSION
     assert _capabilities(db_path, "local")["tool_calling"] is None
     # And the repaired profile loads with tools no longer refused.
     assert migrated.get_provider("local").capabilities.tool_calling is None

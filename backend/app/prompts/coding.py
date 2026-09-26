@@ -34,8 +34,12 @@ _MAX_GUIDANCE_FILE_CHARS = 64_000
 _MAX_GUIDANCE_TOTAL_CHARS = 128_000
 
 _CODE_GRAPH = """A pre-built code knowledge graph of this workspace is available through the code_graph
-tool. For structural questions — where is X implemented, what calls Y, how do two components relate,
-what breaks if Z changes — prefer one code_graph call (action=query, path, explain, or affected) over
+tool. Orient with it before you explore: on an unfamiliar codebase, or when the user asks what a
+project is or how it is structured, start with action=god-nodes to see the architectural hubs — the
+most connected nodes are the parts everything else depends on, and they tell you where to read first.
+
+For structural questions — where is X implemented, what calls Y, how do two components relate, what
+breaks if Z changes — prefer one code_graph call (action=query, path, explain, or affected) over
 repeated search_code sweeps: it returns a scoped, cross-file answer instead of raw matches. Fall back
 to search_code when the graph lacks an answer or you need exact line-level text."""
 

@@ -96,6 +96,7 @@ const bootstrap: Bootstrap = {
     },
     memory: {
       enabled: false,
+      backend: "local" as const,
       url: "http://127.0.0.1:6333",
       collection_prefix: "open_friday_memory",
       embedding_model: "BAAI/bge-small-en-v1.5",

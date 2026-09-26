@@ -175,7 +175,9 @@ def main() -> None:
     frames += [(size, full) for size in (48, 64, 128, 256)]
     write_ico(build / "icon.ico", frames)
 
-    (build / "icon.svg").write_text(SVG, encoding="utf-8")
+    # Path.write_text() otherwise uses the platform newline on Windows and
+    # silently reintroduces CRLF into this tracked text asset after every build.
+    (build / "icon.svg").write_text(SVG, encoding="utf-8", newline="\n")
     print(f"wrote {build / 'icon.png'}, {build / 'icon.ico'}, {build / 'icon.svg'}")
 
 

@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import warnings
 
+import pytest
+
 # Silence the TestClient httpx-deprecation notice; unrelated to what we test.
 warnings.filterwarnings("ignore", category=DeprecationWarning)
 
@@ -131,6 +133,75 @@ def test_ws_history_persists_across_prompts():
     # distinct run from the first.
     assert second[-1]["type"] == "run_completed"
     assert first[-1]["run_id"] != second[-1]["run_id"]
+
+
+@pytest.mark.asyncio
+async def test_reasoning_deltas_are_batched_ordered_and_replayable(
+    tmp_path, monkeypatch
+):
+    """Reasoning uses the same durable, ordered path as answer deltas."""
+
+    from app.agent.events import (
+        ChatMessage,
+        ReasoningDeltaEvent,
+        TextDeltaEvent,
+        TurnEndEvent,
+    )
+    from app.memory.db import SessionStore
+    from app.ws import _Connection
+
+    class RecordingSocket:
+        def __init__(self):
+            self.events = []
+
+        async def send_json(self, value):
+            self.events.append(value)
+
+    class ReasoningLoop:
+        def __init__(self):
+            self.history = [ChatMessage(role="system", content="system")]
+
+        async def run_turn(self, _text, *, cancel=None):
+            yield ReasoningDeltaEvent(delta="first ")
+            yield ReasoningDeltaEvent(delta="second")
+            yield TextDeltaEvent(delta="answer")
+            yield TurnEndEvent(stopped=True)
+
+    # Force both reasoning tokens into one frame independently of host load.
+    monkeypatch.setattr("app.ws._TEXT_FLUSH_INTERVAL_S", 60.0)
+    socket = RecordingSocket()
+    store = SessionStore(tmp_path / "reasoning-ws.db")
+    session_id = await store.create_session("skeleton")
+    connection = _Connection(
+        socket,
+        ReasoningLoop(),
+        store=store,
+        session_id=session_id,
+        audit_enabled=False,
+    )
+
+    await connection.run_prompt("question")
+
+    streamed = [
+        event
+        for event in socket.events
+        if event["type"] in {"thinking_delta", "message_delta"}
+    ]
+    assert [event["type"] for event in streamed] == [
+        "thinking_delta",
+        "message_delta",
+    ]
+    assert streamed[0]["payload"]["delta"] == "first second"
+
+    terminal = next(event for event in socket.events if event["type"] == "run_completed")
+    assert terminal["payload"]["stopped"] is True
+    assert terminal["payload"]["status"] == "cancelled"
+    assert socket.events.index(streamed[0]) < socket.events.index(terminal)
+
+    stored = await store.run_events(streamed[0]["run_id"], after_sequence=-1)
+    replayed = [row for row in stored if row.event_type == "thinking_delta"]
+    assert len(replayed) == 1
+    assert replayed[0].payload == streamed[0]
 
 
 def test_ws_session_mode_wins_over_the_query_string():

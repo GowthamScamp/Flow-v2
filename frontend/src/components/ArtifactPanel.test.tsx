@@ -1,6 +1,7 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ArtifactPanel } from "./ArtifactPanel";
+import { ConfirmProvider } from "./ConfirmDialog";
 import { useApp } from "../store/app";
 import { useSession } from "../store/session";
 
@@ -92,5 +93,38 @@ describe("ArtifactPanel", () => {
     useApp.setState({ artifactTab: "files" });
     render(<ArtifactPanel workspace={undefined} mode="coding" />);
     expect(useApp.getState().artifactTab).toBe("plan");
+  });
+
+  it("supports roving focus and automatic keyboard activation", () => {
+    render(
+      <ConfirmProvider>
+        <ArtifactPanel workspace={workspace} mode="coding" onClose={vi.fn()} />
+      </ConfirmProvider>
+    );
+    const tabs = screen.getAllByRole("tab");
+    const close = screen.getByRole("button", { name: "Close artifact panel" });
+
+    expect(tabs[0]).toHaveAttribute("tabindex", "0");
+    expect(tabs[1]).toHaveAttribute("tabindex", "-1");
+    expect(screen.getByRole("tablist", { name: "Artifact views" })).not.toContainElement(close);
+    expect(tabs[0]).toHaveAttribute("aria-controls", "artifact-panel-plan");
+    expect(document.getElementById("artifact-panel-plan")).toHaveAttribute(
+      "aria-labelledby",
+      tabs[0].id
+    );
+    tabs[0].focus();
+    fireEvent.keyDown(tabs[0], { key: "ArrowRight" });
+
+    expect(tabs[1]).toHaveFocus();
+    expect(tabs[1]).toHaveAttribute("aria-selected", "true");
+    expect(tabs[0]).toHaveAttribute("tabindex", "-1");
+    expect(document.getElementById("artifact-panel-files")).toHaveAttribute(
+      "aria-labelledby",
+      tabs[1].id
+    );
+
+    fireEvent.keyDown(tabs[1], { key: "End" });
+    expect(tabs[tabs.length - 1]).toHaveFocus();
+    expect(tabs[tabs.length - 1]).toHaveAttribute("aria-selected", "true");
   });
 });

@@ -20,7 +20,7 @@ warnings.filterwarnings("ignore", category=DeprecationWarning)
 
 from starlette.testclient import TestClient  # noqa: E402
 
-from app.agent.events import ChatMessage, ToolCall, Usage  # noqa: E402
+from app.agent.events import ChatMessage, Usage  # noqa: E402
 from app.agent.factory import build_loop  # noqa: E402
 from app.audit import AuditLog, reset_audit_log  # noqa: E402
 from app.llm.base import (  # noqa: E402

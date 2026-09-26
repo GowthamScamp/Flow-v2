@@ -16,7 +16,6 @@ from app.agent.budget import Budget
 from app.agent.events import ChatMessage
 from app.agent.factory import build_loop
 from app.agent.loop import AgentLoop
-from app.llm.base import ChatMessage as LLMChatMessage  # same class, re-exported
 from app.llm.mock_client import MockLLMClient, MockTurn
 from app.tools.base import ToolContext
 from app.tools.echo import EchoTool

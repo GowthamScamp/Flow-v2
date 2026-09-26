@@ -18,9 +18,14 @@ from typing import Any, Awaitable, Callable, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from ..agent.plan import PlanStore
+    from ..memory.vector import VectorStore
+    from ..rag.service import LibraryService
     from ..sandbox.base import Sandbox
     from ..search.base import SearchProvider
     from .research.notes import Note, NotesStore, Source
+
+    #: The session's own past conversations, for the `recall_memory` tool.
+    MemoryRecall = VectorStore
 
 
 @dataclass
@@ -95,6 +100,12 @@ ToolOutputCallback = Callable[[str, str, str, str], Awaitable[None]]
 PersistSourceCallback = Callable[["Source", str], Awaitable[Any]]
 PersistNoteCallback = Callable[["Note"], Awaitable[Any]]
 FileChangeCallback = Callable[[dict[str, Any]], Awaitable[None]]
+# Announce that a library document was cited: (document_id, title).
+# Deliberately not routed through ``PersistSourceCallback``: a research source
+# is a URL that gets persisted into the session's source table, and a library
+# document is neither -- it already has a durable row of its own, and pushing
+# one through that path would invent a URL and pollute the Sources tab.
+CiteDocumentCallback = Callable[[str, str], Awaitable[None]]
 
 # An offline page fetcher: given a URL, return (body_text, content_type). Lets
 # fetch_page read from a canned corpus instead of the network in tests/demos.
@@ -152,6 +163,15 @@ class ToolContext:
     # Per-run research limits from persisted application settings.
     max_sources: int | None = None
     fetch_timeout_seconds: float | None = None
+    # Chat mode: the document library and the session's own past conversations.
+    # None when semantic memory is switched off, which is what keeps the tools
+    # unregistered rather than registered-and-always-empty.
+    library: "LibraryService | None" = None
+    recall_memory: "MemoryRecall | None" = None
+    session_id: str | None = None
+    # Announce a cited library document so the transcript can show which of the
+    # user's own files an answer rests on. Absent in headless runs.
+    cite_document: CiteDocumentCallback | None = None
 
 
 class Tool(abc.ABC):

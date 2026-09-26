@@ -1,7 +1,17 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Paperclip, Send, Square } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { FileCode, Library, Paperclip, Send, Square } from "lucide-react";
+import { toBase64 } from "../api/base64";
+import { backend } from "../api/client";
 import { useSession } from "../store/session";
 import { useComposer } from "../store/composer";
+import {
+  applyMention,
+  flattenTree,
+  mentionAt,
+  rankPaths,
+  type MentionCandidate,
+  type MentionToken,
+} from "./mentions";
 
 interface Attachment {
   name: string;
@@ -69,17 +79,26 @@ function useAutoGrow(
   }, [ref, value]);
 }
 
+/** How many completions the menu offers at once. */
+const MAX_MENTION_CANDIDATES = 8;
+
 /** The prompt input at the bottom of the conversation. Enter sends; Shift+Enter newlines. */
-export function Composer() {
+export function Composer({ workspaceId }: { workspaceId?: string }) {
   const text = useComposer((state) => state.draft);
   const setText = useComposer((state) => state.setDraft);
   const clearDraft = useComposer((state) => state.clearDraft);
   const setDraftContext = useComposer((state) => state.setContext);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [attachmentStatus, setAttachmentStatus] = useState("");
+  // Files the prompt could not carry whole -- binary, or larger than the inline
+  // caps. They used to be dropped with a note, or attached as a fragment with
+  // nothing said about the rest; the library can hold all of it.
+  const [libraryCandidates, setLibraryCandidates] = useState<File[]>([]);
+  const [libraryBusy, setLibraryBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const busy = useSession((s) => s.busy);
+  const submitting = useSession((s) => s.submitting);
   const stopping = useSession((s) => s.stopping);
   const connected = useSession((s) => s.connected);
   const sessionId = useSession((s) => s.sessionId);
@@ -89,6 +108,94 @@ export function Composer() {
   const stop = useSession((s) => s.stop);
   const showCommands = text.trimStart().startsWith("/") && !text.includes(" ");
   useAutoGrow(inputRef, text);
+
+  // -- @ mentions --------------------------------------------------------
+  const [mention, setMention] = useState<MentionToken | null>(null);
+  const [candidates, setCandidates] = useState<MentionCandidate[]>([]);
+  const [activeCandidate, setActiveCandidate] = useState(0);
+  // The file list is fetched once per workspace and filtered locally: the tree
+  // is already capped at 2,000 entries server-side, and a request per keystroke
+  // would be both slower and noisier than filtering an array.
+  const pathsRef = useRef<{ workspaceId: string; paths: string[] } | null>(null);
+
+  const refreshMention = useCallback(() => {
+    const element = inputRef.current;
+    if (!element) return;
+    setMention(mentionAt(element.value, element.selectionStart ?? element.value.length));
+  }, []);
+
+  useEffect(() => {
+    if (!mention || !workspaceId) {
+      setCandidates([]);
+      return;
+    }
+    let cancelled = false;
+    setActiveCandidate(0);
+
+    void (async () => {
+      if (pathsRef.current?.workspaceId !== workspaceId) {
+        try {
+          const tree = await backend.workspaceTree(workspaceId);
+          pathsRef.current = { workspaceId, paths: flattenTree(tree.entries) };
+        } catch {
+          // A workspace that cannot be listed still allows symbol mentions.
+          pathsRef.current = { workspaceId, paths: [] };
+        }
+      }
+      if (cancelled) return;
+      const files: MentionCandidate[] = rankPaths(
+        pathsRef.current?.paths ?? [],
+        mention.query,
+        MAX_MENTION_CANDIDATES
+      ).map((path) => ({ value: path, label: path, kind: "file" }));
+
+      // Symbols cost a graph query, so they are only worth asking for once
+      // enough has been typed to narrow them.
+      let symbols: MentionCandidate[] = [];
+      if (mention.query.trim().length >= 2) {
+        try {
+          const found = await backend.graphSymbols(workspaceId, mention.query, 5);
+          symbols = found
+            .filter((symbol) => symbol.file)
+            .map((symbol) => ({
+              value: symbol.line ? `${symbol.file}:${symbol.line}` : symbol.file!,
+              label: symbol.label,
+              detail: symbol.file ?? undefined,
+              kind: "symbol" as const,
+            }));
+        } catch {
+          // No graph built, or graphify missing. Files alone are still useful.
+          symbols = [];
+        }
+      }
+      if (cancelled) return;
+      // Files first: a path is what the user is usually reaching for, and a
+      // symbol expands to a path anyway.
+      setCandidates([...files, ...symbols].slice(0, MAX_MENTION_CANDIDATES));
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [mention?.query, workspaceId, mention]);
+
+  const mentionOpen = mention !== null && candidates.length > 0;
+
+  function chooseCandidate(candidate: MentionCandidate) {
+    if (!mention) return;
+    const result = applyMention(text, mention, candidate.value);
+    setText(result.text);
+    setMention(null);
+    setCandidates([]);
+    // Restore the caret after React has written the new value, or the browser
+    // parks it at the end and the rest of the prompt becomes unreachable.
+    requestAnimationFrame(() => {
+      const element = inputRef.current;
+      if (!element) return;
+      element.focus();
+      element.setSelectionRange(result.caret, result.caret);
+    });
+  }
   const draftContext = useMemo(
     () => (sessionId ? `session:${sessionId}` : `draft:${mode}`),
     [mode, sessionId]
@@ -98,10 +205,11 @@ export function Composer() {
     setDraftContext(draftContext);
     setAttachments([]);
     setAttachmentStatus("");
+    setLibraryCandidates([]);
   }, [draftContext, setDraftContext]);
 
   async function submit() {
-    if ((!text.trim() && !attachments.length) || busy) return;
+    if ((!text.trim() && !attachments.length) || busy || submitting) return;
     const expanded = text.trim()
       ? expandSlashCommand(text.trim())
       : "Review the attached files and help with their contents.";
@@ -121,10 +229,12 @@ export function Composer() {
   }
 
   async function attach(files: FileList | null) {
-    const selected = Array.from(files ?? []).slice(0, MAX_ATTACHMENTS);
+    const offered = Array.from(files ?? []);
+    const selected = offered.slice(0, MAX_ATTACHMENTS);
     if (!selected.length) return;
     let remaining = MAX_ATTACHMENT_TOTAL_CHARS;
     const next: Attachment[] = [];
+    const overflow: File[] = [];
     for (const file of selected) {
       if (remaining <= 0) break;
       try {
@@ -132,26 +242,70 @@ export function Composer() {
         // memory. Workspace files should be referenced with @file instead.
         const raw = await file.slice(0, MAX_ATTACHMENT_BYTES).text();
         if (raw.includes("\0")) {
-          setAttachmentStatus(`${file.name} looks binary and was not attached.`);
+          // Not prompt text. The bytes are still a document, so the file is
+          // offered to the library rather than simply reported as rejected.
+          overflow.push(file);
           continue;
         }
         const limit = Math.min(MAX_ATTACHMENT_CHARS, remaining);
         const content = raw.slice(0, limit);
-        next.push({
-          name: safeAttachmentName(file.name),
-          content,
-          truncated: file.size > MAX_ATTACHMENT_BYTES || raw.length > limit,
-        });
+        const truncated = file.size > MAX_ATTACHMENT_BYTES || raw.length > limit;
+        if (truncated) overflow.push(file);
+        next.push({ name: safeAttachmentName(file.name), content, truncated });
         remaining -= content.length;
       } catch {
         setAttachmentStatus(`Could not read ${file.name}.`);
       }
     }
     setAttachments(next);
-    if (selected.length > MAX_ATTACHMENTS || next.some((item) => item.truncated)) {
-      setAttachmentStatus("Attachments were bounded to keep the prompt within the 64 KiB limit.");
+    setLibraryCandidates(overflow);
+
+    const notes: string[] = [];
+    // `selected` is already capped, so its own length could never exceed the
+    // cap -- the old test against it meant this was never said out loud.
+    if (offered.length > MAX_ATTACHMENTS) {
+      notes.push(`Only the first ${MAX_ATTACHMENTS} of ${offered.length} files were attached.`);
+    }
+    if (overflow.length) {
+      notes.push(
+        `${overflow.map((file) => file.name).join(", ")} ` +
+          `${overflow.length === 1 ? "does" : "do"} not fit in a prompt whole. ` +
+          "Add to the library to keep all of it searchable."
+      );
     } else if (next.length) {
-      setAttachmentStatus(`${next.length} local text attachment${next.length === 1 ? "" : "s"} ready.`);
+      notes.push(`${next.length} local text attachment${next.length === 1 ? "" : "s"} ready.`);
+    }
+    // Nothing to say means an earlier read failure keeps the floor.
+    if (notes.length) setAttachmentStatus(notes.join(" "));
+  }
+
+  /** Put the files the prompt could not carry into the chat document library. */
+  async function addCandidatesToLibrary() {
+    if (libraryBusy || !libraryCandidates.length) return;
+    setLibraryBusy(true);
+    const added: string[] = [];
+    try {
+      for (const file of libraryCandidates) {
+        await backend.addDocument({
+          filename: file.name,
+          content_base64: toBase64(new Uint8Array(await file.arrayBuffer())),
+          ...(file.type ? { media_type: file.type } : {}),
+        });
+        added.push(file.name);
+      }
+      setLibraryCandidates([]);
+      setAttachmentStatus(
+        `${added.join(", ")} added to the library. ` +
+          `Ask about ${added.length === 1 ? "it" : "them"} in any chat conversation.`
+      );
+    } catch (cause) {
+      // The offer stays: nothing was stored, so withdrawing it would lose the
+      // file on an error the user can retry.
+      setAttachmentStatus(
+        `Could not add to the library: ${cause instanceof Error ? cause.message : String(cause)}`
+      );
+    } finally {
+      setLibraryBusy(false);
     }
   }
 
@@ -172,7 +326,33 @@ export function Composer() {
         </div>
       )}
 
-      {(attachments.length > 0 || attachmentStatus) && (
+      {mentionOpen && (
+        <div className="mention-menu" role="listbox" aria-label="Insert a file or symbol">
+          {candidates.map((candidate, index) => (
+            <button
+              key={`${candidate.kind}:${candidate.value}`}
+              role="option"
+              aria-selected={index === activeCandidate}
+              className={index === activeCandidate ? "active" : undefined}
+              // The textarea must keep focus: a blur would close the menu
+              // before the click ever lands on it.
+              onMouseDown={(event) => event.preventDefault()}
+              onMouseEnter={() => setActiveCandidate(index)}
+              onClick={() => chooseCandidate(candidate)}
+            >
+              {candidate.kind === "symbol" ? (
+                <FileCode aria-hidden size={13} />
+              ) : (
+                <Paperclip aria-hidden size={13} />
+              )}
+              <code>{candidate.label}</code>
+              {candidate.detail && <span>{candidate.detail}</span>}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {(attachments.length > 0 || attachmentStatus || libraryCandidates.length > 0) && (
         <div className="attachment-strip" aria-live="polite">
           {attachments.map((item, index) => (
             <span key={`${item.name}:${index}`}>
@@ -189,6 +369,16 @@ export function Composer() {
             </span>
           ))}
           {attachmentStatus && <small>{attachmentStatus}</small>}
+          {libraryCandidates.length > 0 && (
+            <button
+              className="attachment-library"
+              disabled={libraryBusy}
+              onClick={() => void addCandidatesToLibrary()}
+            >
+              <Library aria-hidden size={13} />
+              {libraryBusy ? "Adding…" : "Add to library"}
+            </button>
+          )}
         </div>
       )}
 
@@ -207,9 +397,48 @@ export function Composer() {
           ref={inputRef}
           className="composer-input"
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            setText(e.target.value);
+            setMention(mentionAt(e.target.value, e.target.selectionStart ?? e.target.value.length));
+          }}
+          onClick={refreshMention}
+          onKeyUp={(e) => {
+            // Arrow keys and Home/End move the caret without changing the text,
+            // so the mention under it has to be recomputed on selection moves
+            // too -- but not while the menu is steering those same keys.
+            if (mentionOpen && ["ArrowDown", "ArrowUp"].includes(e.key)) return;
+            refreshMention();
+          }}
+          onBlur={() => setMention(null)}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
+            if (mentionOpen) {
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                setActiveCandidate((index) => (index + 1) % candidates.length);
+                return;
+              }
+              if (e.key === "ArrowUp") {
+                e.preventDefault();
+                setActiveCandidate(
+                  (index) => (index - 1 + candidates.length) % candidates.length
+                );
+                return;
+              }
+              // Enter completes the mention rather than sending. Sending a
+              // half-typed path because the menu happened to be open is the
+              // one failure this has to avoid.
+              if (e.key === "Enter" || e.key === "Tab") {
+                e.preventDefault();
+                chooseCandidate(candidates[activeCandidate]);
+                return;
+              }
+              if (e.key === "Escape") {
+                e.preventDefault();
+                setMention(null);
+                return;
+              }
+            }
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
               void submit();
@@ -220,7 +449,9 @@ export function Composer() {
             connected || (transportEnabled && !sessionId)
               ? mode === "research"
                 ? "Ask a research question, or use /commands…"
-                : "Ask, @file, or use /commands…"
+                : workspaceId
+                  ? "Ask, @file, or use /commands…"
+                  : "Ask, or use /commands…"
               : transportEnabled
                 ? "Reconnecting…"
                 : "Connect a model in Settings to start"
@@ -259,11 +490,12 @@ export function Composer() {
               disabled={
                 (!transportEnabled && !connected) ||
                 busy ||
+                submitting ||
                 (!text.trim() && !attachments.length)
               }
             >
               <Send aria-hidden size={14} />
-              Send
+              {submitting ? "Sending…" : "Send"}
             </button>
           )}
         </div>

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 
 import httpx
@@ -116,6 +117,14 @@ async def test_openai_compatible_translates_history_and_streams_text():
         ChatMessage(
             role="assistant",
             tool_calls=[ToolCall(id="c1", name="echo", arguments='{"text":"x"}')],
+            provider_reasoning="plain fallback",
+            provider_reasoning_details=[
+                {
+                    "type": "reasoning.text",
+                    "text": "tool reasoning",
+                    "signature": "signed",
+                }
+            ],
         ),
         ChatMessage(role="tool", content="x", tool_call_id="c1", name="echo"),
     ]
@@ -127,6 +136,8 @@ async def test_openai_compatible_translates_history_and_streams_text():
 
     assert [event.delta for event in events if event.type == "text_delta"] == ["Hi", "!"]
     assert seen_payload["messages"][0]["tool_calls"][0]["function"]["arguments"] == '{"text":"x"}'
+    assert seen_payload["messages"][0]["reasoning_details"] == history[0].provider_reasoning_details
+    assert "reasoning" not in seen_payload["messages"][0]
     assert seen_payload["messages"][1]["tool_call_id"] == "c1"
 
 
@@ -248,3 +259,94 @@ async def test_openai_compatible_retries_transient_http_failure():
         )
     assert calls == 2
     assert [event.type for event in events] == ["retry", "text_delta", "done"]
+
+
+@pytest.mark.asyncio
+async def test_openai_compatible_does_not_retry_after_reasoning_is_visible():
+    calls = 0
+
+    class FailingBody(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b'data: {"choices":[{"delta":{"reasoning":"started"}}]}\n\n'
+            raise httpx.ReadError("stream failed")
+
+    async def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(200, stream=FailingBody())
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        events = await _collect(
+            OpenAICompatibleClient(
+                api_key="key",
+                model="m",
+                client=http,
+                max_retries=2,
+                base_backoff=0.0,
+            ),
+            CompletionRequest(messages=[ChatMessage(role="user", content="hi")]),
+        )
+
+    assert calls == 1
+    assert [event.type for event in events] == ["reasoning_delta", "done"]
+    assert events[-1].result.stop_reason == "error"
+
+
+@pytest.mark.asyncio
+async def test_openai_compatible_active_stream_is_not_a_wall_clock_timeout():
+    async def handler(_request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(0.03)
+        return httpx.Response(
+            200,
+            content=(
+                'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n'
+                "data: [DONE]\n\n"
+            ),
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        events = await _collect(
+            OpenAICompatibleClient(
+                api_key="key",
+                model="m",
+                client=http,
+                timeout=0.01,
+                max_retries=0,
+            ),
+            CompletionRequest(messages=[ChatMessage(role="user", content="hi")]),
+        )
+
+    assert [event.delta for event in events if event.type == "text_delta"] == ["ok"]
+    assert events[-1].result.stop_reason == "end_turn"
+
+
+@pytest.mark.asyncio
+async def test_openai_compatible_bounds_reasoning_held_until_stream_finish():
+    async def handler(_request: httpx.Request) -> httpx.Response:
+        body = (
+            "data: "
+            + json.dumps(
+                {
+                    "choices": [
+                        {
+                            "delta": {"content": "<think>" + ("x" * 16_385)},
+                            "finish_reason": "stop",
+                        }
+                    ]
+                }
+            )
+            + "\n\ndata: [DONE]\n\n"
+        )
+        return httpx.Response(200, content=body)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        events = await _collect(
+            OpenAICompatibleClient(api_key="key", model="m", client=http),
+            CompletionRequest(
+                messages=[ChatMessage(role="user", content="hi")],
+                max_tokens=1,
+            ),
+        )
+
+    assert events[-1].result.stop_reason == "error"
+    assert "completion limit" in (events[-1].result.error or "")

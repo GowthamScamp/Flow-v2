@@ -8,6 +8,7 @@ import {
   LoaderCircle,
   ListChecks,
   Microscope,
+  Library,
   Network,
   TerminalSquare,
   X,
@@ -19,8 +20,10 @@ import { useSession } from "../store/session";
 import { CheckpointWorkspace } from "./CheckpointWorkspace";
 import { CodeWorkspace } from "./CodeWorkspace";
 import { GraphPanel } from "./GraphPanel";
+import { LibraryPanel } from "./LibraryPanel";
 import { PlanChecklist } from "./PlanChecklist";
 import { ResearchWorkspace } from "./ResearchWorkspace";
+import { handleTabKeyDown } from "./tabKeyboard";
 
 type WorkspaceProfile = Bootstrap["workspaces"][number];
 
@@ -29,6 +32,7 @@ const TAB_META: Record<ArtifactTab, { label: string; icon: LucideIcon }> = {
   files: { label: "Files", icon: Files },
   changes: { label: "Changes", icon: FileCode2 },
   graph: { label: "Graph", icon: Network },
+  library: { label: "Library", icon: Library },
   sources: { label: "Sources", icon: FlaskConical },
   report: { label: "Report", icon: Microscope },
   output: { label: "Trace", icon: TerminalSquare },
@@ -76,6 +80,8 @@ export function ArtifactPanel({
     if (workspace) list.push("files");
     if (checkpoints.length) list.push("changes");
     if (workspace && mode === "coding") list.push("graph");
+    // Chat's own retrieval surface: what the assistant can search when asked.
+    if (mode === "chat") list.push("library");
     if (research && sessionId) list.push("sources", "report");
     if (tools.length || errors.length) list.push("output");
     return list;
@@ -90,27 +96,33 @@ export function ArtifactPanel({
 
   return (
     <aside className="artifact-panel" aria-label="Artifacts">
-      <div className="artifact-tabs" role="tablist">
-        {available.map((item) => {
-          const Icon = TAB_META[item].icon;
-          const count =
-            item === "output" ? errors.length : item === "changes" ? checkpoints.length : 0;
-          return (
-            <button
-              key={item}
-              role="tab"
-              aria-selected={active === item}
-              className={active === item ? "active" : ""}
-              onClick={() => setTab(item)}
-            >
-              <Icon aria-hidden size={13} strokeWidth={1.8} />
-              {TAB_META[item].label}
-              {count > 0 && (
-                <span className={`panel-count ${item === "output" ? "alert" : ""}`}>{count}</span>
-              )}
-            </button>
-          );
-        })}
+      <div className="artifact-tabs">
+        <div className="artifact-tab-list" role="tablist" aria-label="Artifact views">
+          {available.map((item) => {
+            const Icon = TAB_META[item].icon;
+            const count =
+              item === "output" ? errors.length : item === "changes" ? checkpoints.length : 0;
+            return (
+              <button
+                key={item}
+                role="tab"
+                id={`artifact-tab-${item}`}
+                aria-controls={`artifact-panel-${item}`}
+                aria-selected={active === item}
+                tabIndex={active === item ? 0 : -1}
+                className={active === item ? "active" : ""}
+                onClick={() => setTab(item)}
+                onKeyDown={handleTabKeyDown}
+              >
+                <Icon aria-hidden size={13} strokeWidth={1.8} />
+                {TAB_META[item].label}
+                {count > 0 && (
+                  <span className={`panel-count ${item === "output" ? "alert" : ""}`}>{count}</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
         {onClose && (
           <button className="artifact-close" onClick={onClose} aria-label="Close artifact panel">
             <X aria-hidden size={14} />
@@ -119,27 +131,74 @@ export function ArtifactPanel({
       </div>
 
       {active === "plan" && (
-        <div className="artifact-body padded">
+        <div
+          className="artifact-body padded"
+          role="tabpanel"
+          id="artifact-panel-plan"
+          aria-labelledby="artifact-tab-plan"
+        >
           <PlanTab />
         </div>
       )}
       {active === "files" && (
-        <div className="artifact-body">
+        <div
+          className="artifact-body"
+          role="tabpanel"
+          id="artifact-panel-files"
+          aria-labelledby="artifact-tab-files"
+        >
           <CodeWorkspace workspace={workspace} />
         </div>
       )}
       {active === "changes" && (
-        <div className="artifact-body">
+        <div
+          className="artifact-body"
+          role="tabpanel"
+          id="artifact-panel-changes"
+          aria-labelledby="artifact-tab-changes"
+        >
           <CheckpointWorkspace sessionId={sessionId} />
         </div>
       )}
       {active === "graph" && workspace && (
-        <div className="artifact-body padded">
-          <GraphPanel workspaceId={workspace.id} />
+        <div
+          className="artifact-body padded"
+          role="tabpanel"
+          id="artifact-panel-graph"
+          aria-labelledby="artifact-tab-graph"
+        >
+          <GraphPanel
+            workspaceId={workspace.id}
+            onOpenFile={(path, line) => {
+              // The map knows which file a node lives in; the editor is a
+              // different tab, so opening one means switching to it and telling
+              // it what to open. The event is how CodeWorkspace already learns
+              // about external file changes.
+              setTab("files");
+              window.dispatchEvent(
+                new CustomEvent("friday:open-file", { detail: { path, line } })
+              );
+            }}
+          />
+        </div>
+      )}
+      {active === "library" && (
+        <div
+          className="artifact-body padded"
+          role="tabpanel"
+          id="artifact-panel-library"
+          aria-labelledby="artifact-tab-library"
+        >
+          <LibraryPanel />
         </div>
       )}
       {(active === "sources" || active === "report") && (
-        <div className="artifact-body">
+        <div
+          className="artifact-body"
+          role="tabpanel"
+          id={`artifact-panel-${active}`}
+          aria-labelledby={`artifact-tab-${active}`}
+        >
           <ResearchWorkspace
             view={active}
             sessionId={sessionId}
@@ -152,7 +211,12 @@ export function ArtifactPanel({
         </div>
       )}
       {active === "output" && (
-        <div className="artifact-body padded">
+        <div
+          className="artifact-body padded"
+          role="tabpanel"
+          id="artifact-panel-output"
+          aria-labelledby="artifact-tab-output"
+        >
           <OutputTab />
         </div>
       )}

@@ -248,13 +248,12 @@ class OllamaClient:
 
         attempt = 0
         while True:
-            emitted_content = False
+            emitted_visible_delta = False
             try:
-                async with asyncio.timeout(self._total_timeout):
-                    async for event in self._stream_once(request):
-                        if isinstance(event, StreamTextDelta):
-                            emitted_content = True
-                        yield event
+                async for event in self._stream_once(request):
+                    if isinstance(event, (StreamTextDelta, StreamReasoningDelta)):
+                        emitted_visible_delta = True
+                    yield event
                 return
             except Exception as exc:
                 retryable = isinstance(
@@ -262,7 +261,7 @@ class OllamaClient:
                 ) or bool(
                     getattr(exc, "retryable", False)
                 )
-                if retryable and not emitted_content and attempt < self._max_retries:
+                if retryable and not emitted_visible_delta and attempt < self._max_retries:
                     attempt += 1
                     delay = self._base_backoff * (2 ** (attempt - 1))
                     yield StreamRetry(
@@ -299,6 +298,7 @@ class OllamaClient:
             payload["think"] = True
 
         content_parts: list[str] = []
+        reasoning_parts: list[str] = []
         content_chars = 0
         reasoning_chars = 0
         splitter = ReasoningSplitter()
@@ -362,6 +362,7 @@ class OllamaClient:
                             raise ProviderProtocolError(
                                 "Ollama reasoning exceeded the configured completion limit"
                             )
+                        reasoning_parts.append(thought)
                         yield StreamReasoningDelta(delta=thought)
                     text = message.get("content")
                     if text:
@@ -374,6 +375,7 @@ class OllamaClient:
                                     raise ProviderProtocolError(
                                         "Ollama reasoning exceeded the configured completion limit"
                                     )
+                                reasoning_parts.append(delta)
                                 yield StreamReasoningDelta(delta=delta)
                                 continue
                             content_chars += len(delta)
@@ -389,8 +391,19 @@ class OllamaClient:
                 if chunk.get("done") is True:
                     for kind, delta in splitter.finish():
                         if kind == "reasoning":
+                            reasoning_chars += len(delta)
+                            if reasoning_chars > content_limit:
+                                raise ProviderProtocolError(
+                                    "Ollama reasoning exceeded the configured completion limit"
+                                )
+                            reasoning_parts.append(delta)
                             yield StreamReasoningDelta(delta=delta)
                         else:
+                            content_chars += len(delta)
+                            if content_chars > content_limit:
+                                raise ProviderProtocolError(
+                                    "Ollama output exceeded the configured completion limit"
+                                )
                             content_parts.append(delta)
                             yield StreamTextDelta(delta=delta)
                     saw_done = True
@@ -409,7 +422,12 @@ class OllamaClient:
         text = "".join(content_parts) or None
         yield StreamDone(
             result=CompletionResult(
-                message=ChatMessage(role="assistant", content=text, tool_calls=calls),
+                message=ChatMessage(
+                    role="assistant",
+                    content=text,
+                    tool_calls=calls,
+                    provider_reasoning="".join(reasoning_parts) or None,
+                ),
                 stop_reason="tool_calls" if calls else "end_turn",
                 usage=usage,
             )

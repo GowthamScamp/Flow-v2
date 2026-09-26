@@ -1,0 +1,183 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { backend } from "../api/client";
+import type { ArtifactRecord } from "../api/types";
+import { useSession } from "../store/session";
+import { CheckpointWorkspace } from "./CheckpointWorkspace";
+import { ConfirmProvider } from "./ConfirmDialog";
+
+vi.mock("../api/client", () => ({
+  backend: { revertCheckpoint: vi.fn() },
+}));
+
+function checkpoint(
+  id: string,
+  path: string,
+  runId: string | null,
+  createdAt: number,
+  reverted = false
+): ArtifactRecord {
+  return {
+    id,
+    session_id: "s1",
+    run_id: runId,
+    kind: "file_checkpoint",
+    title: path,
+    content: "before",
+    metadata: { path, diff: `--- a/${path}\n+++ b/${path}`, reverted, before_exists: true },
+    created_at: createdAt,
+    updated_at: createdAt,
+  };
+}
+
+function show(artifacts: ArtifactRecord[]) {
+  useSession.setState({ artifacts });
+  return render(
+    <ConfirmProvider>
+      <CheckpointWorkspace sessionId="s1" />
+    </ConfirmProvider>
+  );
+}
+
+/** Click through the confirmation the destructive actions open. */
+async function confirmDialog(label: RegExp) {
+  fireEvent.click(await screen.findByRole("button", { name: label }));
+}
+
+describe("CheckpointWorkspace", () => {
+  beforeEach(() => {
+    vi.mocked(backend.revertCheckpoint)
+      .mockReset()
+      .mockImplementation(async (_session: string, id: string) => ({
+        path: `file-${id}`,
+        deleted: false,
+        metadata: { path: `file-${id}`, reverted: true },
+      }) as never);
+    useSession.setState({ artifacts: [] });
+  });
+
+  it("says so when nothing has been changed", () => {
+    show([]);
+
+    expect(screen.getByText("No changed files")).toBeInTheDocument();
+  });
+
+  it("groups checkpoints by the turn that produced them", () => {
+    show([
+      checkpoint("a", "one.ts", "run-1", 1),
+      checkpoint("b", "two.ts", "run-1", 2),
+      checkpoint("c", "three.ts", "run-2", 3),
+    ]);
+
+    expect(screen.getByText(/Turn 2 · 2 files/)).toBeInTheDocument();
+    expect(screen.getByText(/Turn 1 · 1 file$/)).toBeInTheDocument();
+  });
+
+  it("offers a turn revert only where there is more than one file left to undo", () => {
+    show([
+      checkpoint("a", "one.ts", "run-1", 1),
+      checkpoint("b", "two.ts", "run-1", 2),
+      checkpoint("c", "three.ts", "run-2", 3),
+    ]);
+
+    // One turn has two pending files; the other has a single file, which the
+    // per-file button beside the diff already covers.
+    expect(screen.getAllByRole("button", { name: /Revert turn/ })).toHaveLength(1);
+  });
+
+  it("reverts a whole turn newest first, which is the only order that succeeds", async () => {
+    // A turn that edits the same file twice leaves two checkpoints whose
+    // preimages chain. Restoring the oldest first fails the newer one's
+    // integrity check, and the backend answers with `checkpoint_conflict`
+    // rather than overwriting — so the order here is load-bearing, not cosmetic.
+    show([
+      checkpoint("first", "app.ts", "run-1", 100),
+      checkpoint("second", "app.ts", "run-1", 200),
+    ]);
+
+    fireEvent.click(screen.getByRole("button", { name: /Revert turn/ }));
+    await confirmDialog(/Revert turn/);
+
+    await waitFor(() => expect(backend.revertCheckpoint).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(backend.revertCheckpoint).mock.calls.map((call) => call[1])).toEqual([
+      "second",
+      "first",
+    ]);
+  });
+
+  it("skips files already reverted rather than conflicting on them", async () => {
+    show([
+      checkpoint("a", "one.ts", "run-1", 1, true),
+      checkpoint("b", "two.ts", "run-1", 2),
+      checkpoint("c", "three.ts", "run-1", 3),
+    ]);
+
+    fireEvent.click(screen.getByRole("button", { name: /Revert turn/ }));
+    await confirmDialog(/Revert turn/);
+
+    await waitFor(() => expect(backend.revertCheckpoint).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(backend.revertCheckpoint).mock.calls.map((call) => call[1])).toEqual([
+      "c",
+      "b",
+    ]);
+  });
+
+  it("reports how far a partly applied turn revert got", async () => {
+    // "Failed" alone would leave the user unable to tell whether the workspace
+    // is original, fully reverted, or halfway between the two.
+    vi.mocked(backend.revertCheckpoint)
+      .mockResolvedValueOnce({
+        path: "three.ts",
+        deleted: false,
+        metadata: { reverted: true },
+      } as never)
+      .mockRejectedValueOnce(new Error("checkpoint_conflict: two.ts changed since"));
+
+    show([
+      checkpoint("b", "two.ts", "run-1", 2),
+      checkpoint("c", "three.ts", "run-1", 3),
+    ]);
+
+    fireEvent.click(screen.getByRole("button", { name: /Revert turn/ }));
+    await confirmDialog(/Revert turn/);
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      /Reverted 1 of 2 files, then stopped/
+    );
+  });
+
+  it("says plainly when a turn revert changed nothing at all", async () => {
+    vi.mocked(backend.revertCheckpoint).mockRejectedValue(new Error("session is gone"));
+
+    show([
+      checkpoint("b", "two.ts", "run-1", 2),
+      checkpoint("c", "three.ts", "run-1", 3),
+    ]);
+
+    fireEvent.click(screen.getByRole("button", { name: /Revert turn/ }));
+    await confirmDialog(/Revert turn/);
+
+    expect(await screen.findByRole("status")).toHaveTextContent(/Nothing was reverted/);
+  });
+
+  it("does nothing when the confirmation is declined", async () => {
+    show([
+      checkpoint("b", "two.ts", "run-1", 2),
+      checkpoint("c", "three.ts", "run-1", 3),
+    ]);
+
+    fireEvent.click(screen.getByRole("button", { name: /Revert turn/ }));
+    await confirmDialog(/Cancel/);
+
+    await waitFor(() => expect(backend.revertCheckpoint).not.toHaveBeenCalled());
+  });
+
+  it("still reverts a single file on its own", async () => {
+    show([checkpoint("only", "one.ts", "run-1", 1)]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Revert file" }));
+    await confirmDialog(/Restore file/);
+
+    await waitFor(() => expect(backend.revertCheckpoint).toHaveBeenCalledWith("s1", "only"));
+  });
+});

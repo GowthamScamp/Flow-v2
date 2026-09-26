@@ -814,6 +814,58 @@
   font-size: var(--text-base);
 }
 
+/* The @ mention menu shares the slash menu's placement and chrome -- they are
+   the same affordance in the same spot, and only one can be open at a time. */
+.mention-menu {
+  position: absolute;
+  z-index: 15;
+  bottom: calc(100% - 2px);
+  left: 50%;
+  width: min(var(--chat-measure), calc(100% - 30px));
+  transform: translateX(-50%);
+  max-height: 244px;
+  overflow-y: auto;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--friday-radius-sm);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-menu);
+}
+
+.mention-menu button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--friday-space-2);
+  border: 0;
+  padding: var(--friday-space-2) var(--friday-space-3);
+  background: transparent;
+  text-align: left;
+  color: var(--text-soft);
+}
+
+/* Hover and keyboard selection are the same state: the arrow keys move a
+   highlight the mouse can also move, so only one of them may ever be lit. */
+.mention-menu button.active {
+  background: var(--accent-soft);
+}
+
+.mention-menu code {
+  color: var(--accent);
+  font-size: var(--text-base);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mention-menu span {
+  margin-left: auto;
+  color: var(--text-faint);
+  font-size: var(--text-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .attachment-strip {
   width: min(var(--chat-measure), 100%);
   margin: 0 auto var(--friday-space-2);
@@ -859,6 +911,29 @@
 .attachment-strip small {
   color: var(--text-faint);
   font-size: var(--text-xs);
+}
+
+/* The offer to put a file the prompt cannot carry into the library.
+   Qualified by the strip on purpose. `.attachment-strip button` above strips
+   the chrome off the per-attachment remove control, and at (0,1,1) it outranks
+   a bare `.attachment-library` at (0,1,0) — so an unqualified rule here loses
+   every declaration it shares with that one, and the only control on the strip
+   that does something would paint as the status text beside it. */
+.attachment-strip .attachment-library {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--friday-space-1);
+  border: 1px solid var(--line);
+  border-radius: var(--friday-radius-xs);
+  padding: 3px 8px;
+  background: var(--surface-raised);
+  color: var(--text);
+  font-size: var(--text-xs);
+}
+
+.attachment-strip .attachment-library:disabled {
+  color: var(--text-faint);
+  cursor: progress;
 }
 
 /* Tool call cards in the transcript. */
@@ -1103,6 +1178,14 @@
 .source-chip-inert {
   color: var(--text-faint);
   cursor: default;
+}
+
+/* A document out of the user's own library. There is nowhere to navigate to,
+   and the reader should be able to tell at a glance that this came from their
+   own files rather than the web — the two carry very different authority. */
+.source-chip-document {
+  cursor: default;
+  border-style: dashed;
 }
 
 .source-chip-ordinal {

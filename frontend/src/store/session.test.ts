@@ -136,3 +136,99 @@ describe("streamed research sources", () => {
     expect(notifications[notifications.length - 1].title).toBe("n24");
   });
 });
+
+describe("terminal event recovery", () => {
+  it("restores an active user prompt without duplicating the live copy", () => {
+    const state = { ...useSession.getState(), timeline: [], busy: false };
+    const restored = { ...state, ...reduce(state, { type: "prompt_started", text: "Continue" }) };
+    expect(restored.busy).toBe(true);
+    expect(restored.timeline).toMatchObject([{ kind: "user", text: "Continue" }]);
+
+    const duplicate = {
+      ...restored,
+      ...reduce(restored, { type: "prompt_started", text: "Continue" }),
+    };
+    expect(duplicate.timeline).toEqual(restored.timeline);
+  });
+
+  it("treats a replayed terminal event as idempotent", () => {
+    const state = useSession.getState();
+    const active = {
+      ...state,
+      busy: true,
+      stopping: true,
+      timeline: [] as typeof state.timeline,
+    };
+    const completed = { ...active, ...reduce(active, { type: "turn_end", stopped: true }) };
+
+    expect(completed.timeline).toHaveLength(1);
+    expect(completed.timeline[0]).toMatchObject({ kind: "error", message: "Turn stopped." });
+
+    const replayed = { ...completed, ...reduce(completed, { type: "turn_end", stopped: true }) };
+    expect(replayed.timeline).toEqual(completed.timeline);
+  });
+});
+
+describe("cited library documents", () => {
+  function cited(documentId: string, ordinal: number, toolCallId: string | null = "call-1") {
+    return {
+      type: "document_citation_added" as const,
+      documentId,
+      ordinal,
+      title: `${documentId}.pdf`,
+      toolCallId,
+    };
+  }
+
+  it("appends each cited document in arrival order", () => {
+    const state = useSession.getState();
+    const first = reduce({ ...state, liveDocuments: [] }, cited("handbook", 1));
+    const second = reduce(
+      { ...state, liveDocuments: first.liveDocuments! },
+      cited("contract", 2)
+    );
+
+    expect(second.liveDocuments!.map((item) => item.documentId)).toEqual([
+      "handbook",
+      "contract",
+    ]);
+  });
+
+  it("keeps one entry when the same call cites a document twice", () => {
+    const state = useSession.getState();
+    const first = reduce({ ...state, liveDocuments: [] }, cited("handbook", 1));
+    const second = reduce(
+      { ...state, liveDocuments: first.liveDocuments! },
+      cited("handbook", 1)
+    );
+
+    expect(second.liveDocuments).toHaveLength(1);
+  });
+
+  it("keeps a separate entry per call, so both cards show the chip", () => {
+    // The ordinal is stable per document across turns, but the chip belongs
+    // under every call that used it — deduplicating on the document alone
+    // would leave the second answer with no visible evidence.
+    const state = useSession.getState();
+    const first = reduce({ ...state, liveDocuments: [] }, cited("handbook", 1, "call-1"));
+    const second = reduce(
+      { ...state, liveDocuments: first.liveDocuments! },
+      cited("handbook", 1, "call-2")
+    );
+
+    expect(second.liveDocuments).toHaveLength(2);
+    expect(second.liveDocuments!.map((item) => item.toolCallId)).toEqual([
+      "call-1",
+      "call-2",
+    ]);
+  });
+
+  it("does not put a document into the research sources list", () => {
+    // They render in the same row but are different kinds of evidence, and the
+    // research Sources tab reads liveSources.
+    const state = useSession.getState();
+    const next = reduce({ ...state, liveSources: [], liveDocuments: [] }, cited("handbook", 1));
+
+    expect(next.liveSources).toBeUndefined();
+  });
+});

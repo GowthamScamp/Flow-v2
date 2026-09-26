@@ -173,13 +173,15 @@ class OpenAICompatibleClient:
 
         attempt = 0
         while True:
-            emitted_content = False
+            emitted_visible_delta = False
             try:
-                async with asyncio.timeout(self._total_timeout):
-                    async for event in self._stream_once(request):
-                        if isinstance(event, StreamTextDelta):
-                            emitted_content = True
-                        yield event
+                # httpx enforces connect/read inactivity deadlines. A wall-clock
+                # deadline around the whole iterator would kill a healthy local
+                # model that keeps streaming for longer than 90 seconds.
+                async for event in self._stream_once(request):
+                    if isinstance(event, (StreamTextDelta, StreamReasoningDelta)):
+                        emitted_visible_delta = True
+                    yield event
                 return
             except Exception as exc:
                 retryable = isinstance(
@@ -187,7 +189,7 @@ class OpenAICompatibleClient:
                 ) or bool(
                     getattr(exc, "retryable", False)
                 )
-                if retryable and not emitted_content and attempt < self._max_retries:
+                if retryable and not emitted_visible_delta and attempt < self._max_retries:
                     attempt += 1
                     exponential_delay = self._base_backoff * (2 ** (attempt - 1))
                     retry_after = getattr(exc, "retry_after_s", None)
@@ -217,8 +219,11 @@ class OpenAICompatibleClient:
         self._customize_payload(payload, request)
 
         content_parts: list[str] = []
+        reasoning_parts: list[str] = []
+        reasoning_details: list[dict[str, Any]] = []
         content_chars = 0
         reasoning_chars = 0
+        reasoning_detail_chars = 0
         splitter = ReasoningSplitter()
         content_limit = _content_limit(
             request.max_tokens or self._default_max_tokens
@@ -285,9 +290,36 @@ class OpenAICompatibleClient:
                         # Reasoning models expose chain of thought out of band.
                         # `reasoning_content` is the DeepSeek/vLLM spelling and
                         # `reasoning` is OpenRouter's; both were being dropped.
-                        raw_reasoning = delta.get("reasoning_content") or delta.get(
-                            "reasoning"
-                        )
+                        raw_reasoning = delta.get("reasoning_content") or delta.get("reasoning")
+                        raw_details = delta.get("reasoning_details")
+                        detail_text = ""
+                        if isinstance(raw_details, list):
+                            for detail in raw_details:
+                                if not isinstance(detail, dict):
+                                    continue
+                                detail_size = len(
+                                    json.dumps(
+                                        detail,
+                                        ensure_ascii=False,
+                                        separators=(",", ":"),
+                                    )
+                                )
+                                reasoning_detail_chars += detail_size
+                                if reasoning_detail_chars > content_limit:
+                                    raise ProviderProtocolError(
+                                        "provider reasoning details exceeded the configured completion limit"
+                                    )
+                                # Retain signed/encrypted entries for the next
+                                # tool round, but only render human-readable
+                                # text or summary entries in the chat.
+                                reasoning_details.append(dict(detail))
+                                if detail.get("type") in {
+                                    "reasoning.text",
+                                    "reasoning.summary",
+                                }:
+                                    value = detail.get("text") or detail.get("summary")
+                                    if value:
+                                        detail_text += str(value)
                         if raw_reasoning:
                             thought = str(raw_reasoning)
                             reasoning_chars += len(thought)
@@ -295,7 +327,16 @@ class OpenAICompatibleClient:
                                 raise ProviderProtocolError(
                                     "provider reasoning exceeded the configured completion limit"
                                 )
+                            reasoning_parts.append(thought)
                             yield StreamReasoningDelta(delta=thought)
+                        elif detail_text:
+                            reasoning_chars += len(detail_text)
+                            if reasoning_chars > content_limit:
+                                raise ProviderProtocolError(
+                                    "provider reasoning exceeded the configured completion limit"
+                                )
+                            reasoning_parts.append(detail_text)
+                            yield StreamReasoningDelta(delta=detail_text)
                         text = delta.get("content")
                         if text:
                             # A raw endpoint has nowhere to put reasoning but the
@@ -309,6 +350,7 @@ class OpenAICompatibleClient:
                                         raise ProviderProtocolError(
                                             "provider reasoning exceeded the configured completion limit"
                                         )
+                                    reasoning_parts.append(part)
                                     yield StreamReasoningDelta(delta=part)
                                     continue
                                 content_chars += len(part)
@@ -326,8 +368,19 @@ class OpenAICompatibleClient:
 
         for kind, part in splitter.finish():
             if kind == "reasoning":
+                reasoning_chars += len(part)
+                if reasoning_chars > content_limit:
+                    raise ProviderProtocolError(
+                        "provider reasoning exceeded the configured completion limit"
+                    )
+                reasoning_parts.append(part)
                 yield StreamReasoningDelta(delta=part)
             else:
+                content_chars += len(part)
+                if content_chars > content_limit:
+                    raise ProviderProtocolError(
+                        "provider output exceeded the configured completion limit"
+                    )
                 content_parts.append(part)
                 yield StreamTextDelta(delta=part)
 
@@ -340,7 +393,11 @@ class OpenAICompatibleClient:
         yield StreamDone(
             result=CompletionResult(
                 message=ChatMessage(
-                    role="assistant", content="".join(content_parts) or None, tool_calls=calls
+                    role="assistant",
+                    content="".join(content_parts) or None,
+                    tool_calls=calls,
+                    provider_reasoning="".join(reasoning_parts) or None,
+                    provider_reasoning_details=reasoning_details,
                 ),
                 stop_reason="tool_calls" if calls else "end_turn",
                 usage=usage,
@@ -587,6 +644,13 @@ def _model_capabilities(raw: dict[str, Any]) -> ProviderCapabilities:
             None
             if supported is None
             else bool({"response_format", "structured_outputs"} & supported)
+        ),
+        reasoning=(
+            None
+            if supported is None
+            else bool(
+                {"reasoning", "reasoning_effort", "include_reasoning"} & supported
+            )
         ),
         raw=raw_names,
     )

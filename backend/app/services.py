@@ -4,12 +4,18 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from typing import TYPE_CHECKING
+
 from . import config as config_module
 from .graph.runtime import GraphifyRuntime
 from .llm.provider_service import ProviderRuntimeService
 from .llm.vllm_runtime import VllmRuntimeSupervisor
 from .operations.manager import OperationManager
 from .settings import SettingsService, SettingsStore, build_secret_store
+
+if TYPE_CHECKING:
+    from .memory.db import SessionStore
+    from .rag.service import LibraryService
 
 _settings_service: SettingsService | None = None
 _settings_path: Path | None = None
@@ -60,6 +66,23 @@ def get_graphify_runtime() -> GraphifyRuntime:
     return _graphify_runtime
 
 
+def get_library_service(store: "SessionStore") -> "LibraryService | None":
+    """The document library, or None when semantic memory is switched off.
+
+    Returning None rather than a disabled stub is what keeps the chat tools
+    unregistered: the model never sees a `search_documents` that can only ever
+    answer "nothing found" because the feature is off.
+    """
+
+    from .memory.vector import DisabledVectorStore, build_vector_store
+    from .rag.service import LibraryService
+
+    vectors = build_vector_store()
+    if isinstance(vectors, DisabledVectorStore):
+        return None
+    return LibraryService(store, vectors)
+
+
 async def shutdown_services() -> None:
     """Stop process-owned work before application shutdown.
 
@@ -74,6 +97,9 @@ async def shutdown_services() -> None:
         await _provider_runtime.aclose()
     if _graphify_runtime is not None:
         await _graphify_runtime.aclose()
+    from .memory.vector import reset_vector_store_cache
+
+    reset_vector_store_cache()
 
 
 def reset_services() -> None:

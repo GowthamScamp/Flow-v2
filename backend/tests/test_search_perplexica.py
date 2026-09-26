@@ -148,3 +148,62 @@ def test_invalid_json_rejected(monkeypatch):
     _patch_client(monkeypatch, _transport_capturing([], bad))
     with pytest.raises(SearchError, match="invalid JSON"):
         asyncio.run(_provider().search("q"))
+
+
+# -- source scoping and analyst framing -------------------------------------
+
+
+def test_sources_default_to_the_web_when_unconfigured(monkeypatch):
+    payloads: list[dict] = []
+    _patch_client(monkeypatch, _transport_capturing(payloads))
+    asyncio.run(_provider().search("q"))
+
+    assert payloads[0]["sources"] == ["web"]
+
+
+def test_configured_sources_are_sent(monkeypatch):
+    """Perplexica can search beyond the open web, and research needs that.
+
+    The adapter hardcoded ``["web"]``, so an analyst had no way to restrict a
+    question to peer-reviewed work or to community discussion -- the single
+    most useful knob the API offers was unreachable.
+    """
+
+    payloads: list[dict] = []
+    _patch_client(monkeypatch, _transport_capturing(payloads))
+    asyncio.run(_provider(sources=["academic", "discussions"]).search("q"))
+
+    assert payloads[0]["sources"] == ["academic", "discussions"]
+
+
+def test_unknown_sources_are_refused_rather_than_sent(monkeypatch):
+    # Perplexica answers an unknown source with a 400 that names nothing
+    # actionable. Refusing here gives the user an error they can act on.
+    with pytest.raises(ValueError, match="sources"):
+        _provider(sources=["web", "telepathy"])
+    with pytest.raises(ValueError, match="sources"):
+        _provider(sources=[])
+
+
+def test_system_instructions_are_sent_when_set(monkeypatch):
+    payloads: list[dict] = []
+    _patch_client(monkeypatch, _transport_capturing(payloads))
+    asyncio.run(
+        _provider(system_instructions="Answer as an analyst; separate fact from inference.").search("q")
+    )
+
+    assert payloads[0]["systemInstructions"] == (
+        "Answer as an analyst; separate fact from inference."
+    )
+
+
+def test_system_instructions_omitted_when_unset(monkeypatch):
+    # Sending an empty string is not the same as sending nothing: it would
+    # override whatever framing the Perplexica instance is configured with.
+    payloads: list[dict] = []
+    _patch_client(monkeypatch, _transport_capturing(payloads))
+    asyncio.run(_provider().search("q"))
+
+    assert "systemInstructions" not in payloads[0]
+    asyncio.run(_provider(system_instructions="   ").search("q"))
+    assert "systemInstructions" not in payloads[1]

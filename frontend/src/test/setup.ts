@@ -30,6 +30,13 @@ if (!window.matchMedia) {
     }) as MediaQueryList;
 }
 
+// jsdom ships no canvas implementation: `getContext` exists but throws a
+// "not implemented" through the virtual console on every call, which buries the
+// real test output in stack traces. Returning null is what a context-less
+// environment should report, and it is the branch the code map is written to
+// survive — so this both quiets the noise and exercises the guard.
+HTMLCanvasElement.prototype.getContext = () => null;
+
 afterEach(() => {
   cleanup();
   localStorage.clear();

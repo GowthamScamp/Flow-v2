@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.run_registry import (
+    active_session_run_id,
     begin_workspace_mutation,
     cancel_session_run,
     end_workspace_mutation,
@@ -108,8 +109,10 @@ async def test_reconnected_controls_reach_the_registered_run():
         approval=lambda approval_id, approved, edited: approvals.append(
             (approval_id, approved, edited)
         ),
+        run_id="reserved-run",
     )
 
+    assert active_session_run_id("reattach-session") == "reserved-run"
     assert resolve_session_approval("reattach-session", "approval-1", True, "edited")
     assert approvals == [("approval-1", True, "edited")]
     assert cancel_session_run("reattach-session")

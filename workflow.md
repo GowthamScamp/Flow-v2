@@ -298,7 +298,11 @@ error, run_completed
 
 Every tool event includes `tool_call_id`. Run events are persisted by sequence.
 Reconnect requests events after the last received sequence. Exactly one
-terminal `run_completed` is stored and emitted for each accepted run.
+terminal `run_completed` is stored and emitted for each accepted retained run.
+For `retain_history=false`, active-run events remain available only for
+detach/reconnect recovery. At any terminal outcome, the backend atomically
+removes those events and the run snapshot before notifying the client, retaining
+only status, timestamps, outcome/error code, and aggregate usage.
 
 ## 8. Backend-owned run lifecycle
 
@@ -332,7 +336,8 @@ Prompt execution:
 12. verify code changes or assess research evidence;
 13. persist response, plan, artifacts, usage, audit, and outcome;
 14. write semantic memory when enabled;
-15. emit exactly one terminal event.
+15. atomically purge completed run content when history retention is disabled;
+16. emit exactly one terminal event to the connected client.
 
 Cancellation interrupts provider streaming, tool batches, command process
 trees, managed containers/runtimes, and pending approvals.
@@ -531,6 +536,11 @@ Migrations:
 - convert identifiable historical vLLM profiles;
 - clear unusable active selections;
 - add permission overrides and replay tables with safe defaults;
+- migrate the session database from schema v5 to v6 with retained history as
+  the compatibility default;
+- purge terminal non-retained run events/snapshots, including interrupted runs
+  reconciled during startup;
+- reject databases stamped with a newer session schema before modifying them;
 - never silently rebind legacy sessions.
 
 Context compaction preserves system instructions, plan, recent complete turns,
@@ -590,9 +600,11 @@ logs. Already committed history remains readable.
 
 ```text
 backend tests
--> generate OpenAPI TypeScript contracts
--> frontend typecheck and tests
+-> Ruff, Python compilation, dependency, audit, and secret gates
+-> deterministic OpenAPI TypeScript contract generation
+-> frontend typecheck and two test passes
 -> frontend production build
+-> manifest bundle-size gate
 -> PyInstaller backend build
 -> packaged backend boot check
 -> electron-builder NSIS installer and portable executable
@@ -600,6 +612,14 @@ backend tests
 ```
 
 Outputs are written under `desktop/release/`.
+
+The 2026-09-19 v2.1.2 Windows run passed 758 backend tests with 4 explicit
+Windows symlink-capability skips and 439 frontend tests across 53 files, stable
+over two frontend runs. It produced
+`open Friday Setup 2.1.2.exe` and `open Friday-2.1.2-portable.exe`; both
+passed backend/auth/renderer smoke checks and checksum verification. They are
+unsigned development artifacts and are not a production release. Frontend and
+desktop npm audits both reported zero vulnerabilities.
 
 ### 18.2 Ubuntu
 

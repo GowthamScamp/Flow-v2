@@ -4,6 +4,7 @@ import { ToggleRow, type DraftProps } from "./rows";
 
 export function DesktopSection({ bootstrap, draft, setDraft }: DraftProps & { bootstrap: Bootstrap }) {
   const bridge = window.openFridayDesktop;
+  const launchAtStartupSupported = bridge?.platform === "win32" || bridge?.platform === "darwin";
   const [diagnostics, setDiagnostics] = useState<FridayDesktopDiagnostics | null>(null);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
@@ -66,11 +67,17 @@ export function DesktopSection({ bootstrap, draft, setDraft }: DraftProps & { bo
         </p>
       </div>
 
-      <ToggleRow
-        label="Launch on startup"
-        checked={draft.desktop.launch_on_startup}
-        onChange={(launch_on_startup) => patch({ launch_on_startup })}
-      />
+      {launchAtStartupSupported ? (
+        <ToggleRow
+          label="Launch on startup"
+          checked={draft.desktop.launch_on_startup}
+          onChange={(launch_on_startup) => patch({ launch_on_startup })}
+        />
+      ) : (
+        <p className="inline-status">
+          Launch on startup is unavailable on Linux and in browser development mode.
+        </p>
+      )}
       <ToggleRow
         label="Restore window and panels"
         checked={draft.desktop.restore_window}

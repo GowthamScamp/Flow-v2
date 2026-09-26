@@ -1,7 +1,20 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Hammer, Loader2, Network, RefreshCw } from "lucide-react";
 import { backend } from "../api/client";
 import type { GraphQueryInput, GraphStatus } from "../api/types";
+import { handleTabKeyDown } from "./tabKeyboard";
+
+// Lazily loaded so the layout engine and canvas renderer land in their own
+// chunk: they are only needed by a coding session that opens the map, and the
+// entry bundle is held to 500 KiB by `scripts/check-bundle-size.mjs`.
+const GraphView = lazy(() =>
+  import("./graph/GraphView").then((module) => ({ default: module.GraphView }))
+);
+const CodebaseOverview = lazy(() =>
+  import("./graph/CodebaseOverview").then((module) => ({ default: module.CodebaseOverview }))
+);
+
+type GraphTab = "map" | "overview" | "query";
 
 const BUILD_POLL_MS = 2_500;
 
@@ -13,12 +26,25 @@ function formatBytes(size: number | null): string {
 }
 
 /**
- * Code knowledge-graph panel for a coding workspace: build status/stats,
- * Build/Rebuild, and an on-demand query box mirroring the agent's code_graph
- * tool. graph.html is intentionally NOT embedded (CSP: default-src 'self',
- * workspace files are not served) — output is textual.
+ * Code knowledge-graph panel for a coding workspace.
+ *
+ * Three views over one graph: **Map** draws it, **Overview** shows what
+ * graphify wrote about the repository, and **Query** is the original textual
+ * interface, unchanged, mirroring the agent's `code_graph` tool.
+ *
+ * graphify's own `graph.html` is still intentionally NOT embedded — the CSP is
+ * `default-src 'self'` and workspace files are not served. The Map instead
+ * fetches the graph as JSON from this app's own API and draws it with this
+ * app's own code, which needs no CSP exception at all.
  */
-export function GraphPanel({ workspaceId }: { workspaceId: string }) {
+export function GraphPanel({
+  workspaceId,
+  onOpenFile,
+}: {
+  workspaceId: string;
+  onOpenFile?: (path: string, line: number | null) => void;
+}) {
+  const [tab, setTab] = useState<GraphTab>("map");
   const [status, setStatus] = useState<GraphStatus | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [building, setBuilding] = useState(false);
@@ -82,11 +108,17 @@ export function GraphPanel({ workspaceId }: { workspaceId: string }) {
   };
 
   const runQuery = async () => {
+    // god-nodes takes no caller text at all -- it is "show me the hubs", and
+    // demanding a query for it would make the one orientation action the panel
+    // offers impossible to run.
     const value: GraphQueryInput =
-      action === "path"
-        ? { action, source: source.trim(), target: target.trim() }
-        : { action, query: query.trim() };
-    if (action === "path" ? !value.source || !value.target : !value.query) return;
+      action === "god-nodes"
+        ? { action, top: 20 }
+        : action === "path"
+          ? { action, source: source.trim(), target: target.trim() }
+          : { action, query: query.trim() };
+    if (action === "path" && (!value.source || !value.target)) return;
+    if (action !== "path" && action !== "god-nodes" && !value.query) return;
     setQuerying(true);
     setQueryError(null);
     try {
@@ -192,7 +224,73 @@ export function GraphPanel({ workspaceId }: { workspaceId: string }) {
       )}
 
       {status && status.built && (
-        <div className="graph-query">
+        <>
+          <div className="artifact-tab-list" role="tablist" aria-label="Graph views">
+            {(["map", "overview", "query"] as GraphTab[]).map((item) => (
+              <button
+                key={item}
+                type="button"
+                role="tab"
+                id={`graph-tab-${item}`}
+                aria-selected={tab === item}
+                aria-controls={`graph-panel-${item}`}
+                tabIndex={tab === item ? 0 : -1}
+                className={tab === item ? "active" : undefined}
+                onClick={() => setTab(item)}
+                onKeyDown={handleTabKeyDown}
+              >
+                {item === "map" ? "Map" : item === "overview" ? "Overview" : "Query"}
+              </button>
+            ))}
+          </div>
+
+          {tab === "map" && (
+            <div role="tabpanel" id="graph-panel-map" aria-labelledby="graph-tab-map">
+              <Suspense
+                fallback={
+                  <div className="graph-map-loading">
+                    <Loader2 className="spin" size={16} aria-hidden /> Loading the map…
+                  </div>
+                }
+              >
+                <GraphView
+                  workspaceId={workspaceId}
+                  onOpenFile={onOpenFile}
+                  onExplain={(nodeId) => {
+                    // Hand the node straight to the textual view rather than
+                    // rendering a second explanation surface inside the map.
+                    // The id, not the label: a shared label makes graphify
+                    // refuse as ambiguous, and its answer names the node anyway.
+                    setTab("query");
+                    setAction("explain");
+                    setQuery(nodeId);
+                  }}
+                />
+              </Suspense>
+            </div>
+          )}
+
+          {tab === "overview" && (
+            <div role="tabpanel" id="graph-panel-overview" aria-labelledby="graph-tab-overview">
+              <Suspense
+                fallback={
+                  <div className="graph-map-loading">
+                    <Loader2 className="spin" size={16} aria-hidden /> Loading the overview…
+                  </div>
+                }
+              >
+                <CodebaseOverview workspaceId={workspaceId} />
+              </Suspense>
+            </div>
+          )}
+
+        <div
+          className="graph-query"
+          role="tabpanel"
+          id="graph-panel-query"
+          aria-labelledby="graph-tab-query"
+          hidden={tab !== "query"}
+        >
           <div className="graph-query-controls">
             <select
               value={action}
@@ -203,8 +301,9 @@ export function GraphPanel({ workspaceId }: { workspaceId: string }) {
               <option value="explain">explain</option>
               <option value="affected">affected</option>
               <option value="path">path</option>
+              <option value="god-nodes">god-nodes</option>
             </select>
-            {action === "path" ? (
+            {action === "god-nodes" ? null : action === "path" ? (
               <>
                 <input
                   value={source}
@@ -239,6 +338,7 @@ export function GraphPanel({ workspaceId }: { workspaceId: string }) {
           {queryError && <p className="graph-panel-error">{queryError}</p>}
           {output !== null && <pre className="graph-output">{output}</pre>}
         </div>
+        </>
       )}
     </div>
   );

@@ -12,16 +12,19 @@ from __future__ import annotations
 
 import os
 
+from typing import TYPE_CHECKING
+
 from ..llm.base import LLMClient
 from ..llm.select import build_llm_client
 from ..prompts.coding import coding_system_prompt
 from ..prompts.research import research_system_prompt
-from ..prompts.sections import GENERAL_ASSISTANCE
+from ..prompts.sections import GENERAL_ASSISTANCE, compose
 from ..sandbox.base import Sandbox
 from ..sandbox.select import build_sandbox
 from ..search.base import SearchProvider
 from ..search.select import build_search_provider
 from ..tools.base import ApprovalCallback, ApprovalMode, PageFetcher, ToolContext, _deny_all
+from ..tools.chat.all import chat_tools
 from ..tools.code.all import coding_tools
 from ..tools.echo import EchoTool
 from ..tools.plan import PlanTool
@@ -32,6 +35,10 @@ from .budget import Budget
 from .events import ChatMessage
 from .loop import AgentLoop
 from .plan import PlanStore
+
+if TYPE_CHECKING:
+    from ..memory.vector import VectorStore
+    from ..rag.service import LibraryService
 
 _SKELETON_PROMPT = (
     "You are a minimal agent used to exercise the loop. When asked to do "
@@ -73,18 +80,66 @@ def build_general_loop(
     temperature: float | None = None,
     max_tokens: int | None = None,
     initial_history: list[ChatMessage] | None = None,
+    library: "LibraryService | None" = None,
+    memory: "VectorStore | None" = None,
+    session_id: str | None = None,
 ) -> AgentLoop:
-    """General conversation without workspace or research tools."""
+    """General conversation, with retrieval when there is anything to retrieve.
 
+    ``library`` and ``memory`` are registered as tools only when supplied. A
+    tool the model can see but that can never succeed is worse than no tool at
+    all: it spends a turn calling it and gets an error back, and it does that
+    every time the question looks like it might be answerable from a document.
+    """
+
+    ctx = ToolContext(library=library, recall_memory=memory, session_id=session_id)
+    registry = ToolRegistry(ctx)
+    for tool in chat_tools():
+        if tool.name == "search_documents" and library is None:
+            continue
+        if tool.name == "recall_memory" and memory is None:
+            continue
+        registry.register(tool)
+    sections = [GENERAL_ASSISTANCE]
+    if library is not None or memory is not None:
+        sections.append(_retrieval_prompt(library is not None, memory is not None))
     return AgentLoop(
         llm=llm or build_llm_client(),
-        tools=ToolRegistry(ToolContext()),
-        system_prompt=GENERAL_ASSISTANCE,
+        tools=registry,
+        system_prompt=compose(*sections),
         budget=budget,
         temperature=temperature,
         max_tokens=max_tokens,
         initial_history=initial_history,
     )
+
+
+def _retrieval_prompt(has_library: bool, has_memory: bool) -> str:
+    """Tell the model what it can retrieve, and only what it actually can."""
+
+    parts: list[str] = []
+    if has_library:
+        parts.append(
+            "The user has a document library. When a question might be answered by "
+            "something they have added -- a handbook, a specification, notes, a PDF "
+            "-- call search_documents before answering from general knowledge, and "
+            "cite the document you used by its title. If the library has nothing "
+            "on the topic, say so and answer from your own knowledge, labelled as "
+            "such."
+        )
+    if has_memory:
+        parts.append(
+            "Earlier conversations are searchable with recall_memory. Use it when "
+            "the user refers back to something not visible in the current history. "
+            "It searches this conversation by default; scope='all' reaches every "
+            "conversation."
+        )
+    parts.append(
+        "Never present a retrieved passage as your own recollection, and never "
+        "claim to have checked the library or past conversations without actually "
+        "calling the tool."
+    )
+    return "\n\n".join(parts)
 
 
 def build_coding_loop(

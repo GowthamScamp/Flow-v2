@@ -22,13 +22,19 @@ const packageMetadata = JSON.parse(
 const productName = packageMetadata.productName;
 const version = packageMetadata.version;
 
-if (!['win32', 'linux'].includes(target)) {
+if (!["win32", "linux"].includes(target)) {
   console.error("usage: node scripts/write-checksums.mjs <win32|linux>");
   process.exit(2);
 }
 
-if (typeof productName !== "string" || !productName.trim() || typeof version !== "string" || !version.trim()) {
-  console.error("[checksums] desktop package metadata is missing productName or version");
+if (
+  typeof productName !== "string" ||
+  productName !== productName.trim() ||
+  !/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}$/.test(productName) ||
+  typeof version !== "string" ||
+  !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)
+) {
+  console.error("[checksums] desktop package metadata is not safe release metadata");
   process.exit(1);
 }
 
@@ -42,7 +48,9 @@ const artifacts =
 
 const missing = artifacts.filter((artifact) => {
   const candidate = path.join(releaseDir, artifact);
-  return !existsSync(candidate) || !lstatSync(candidate).isFile();
+  if (!existsSync(candidate)) return true;
+  const metadata = lstatSync(candidate);
+  return !metadata.isFile() || metadata.isSymbolicLink() || metadata.size === 0;
 });
 if (missing.length) {
   console.error(`[checksums] expected ${target} artifacts missing: ${missing.join(", ")}`);

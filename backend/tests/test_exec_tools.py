@@ -6,8 +6,6 @@ Docker containers.
 
 from __future__ import annotations
 
-import os
-
 import pytest
 
 from app.sandbox.local_sandbox import LocalSandbox

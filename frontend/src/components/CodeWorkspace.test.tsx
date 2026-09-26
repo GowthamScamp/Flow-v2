@@ -262,4 +262,26 @@ describe("CodeWorkspace", () => {
       expect(screen.queryByRole("button", { name: "Open old.ts" })).not.toBeInTheDocument()
     );
   });
+
+  it("supports arrow, Home, and End navigation across explorer tabs", () => {
+    render(<CodeWorkspace workspace={workspace} />);
+    const tabs = screen.getAllByRole("tab");
+
+    expect(tabs).toHaveLength(3);
+    expect(tabs[0]).toHaveAttribute("tabindex", "0");
+    expect(tabs[0]).toHaveAttribute("aria-controls", "explorer-panel-files");
+    expect(screen.getByRole("tabpanel")).toHaveAttribute("aria-labelledby", tabs[0].id);
+    fireEvent.keyDown(tabs[0], { key: "ArrowLeft" });
+    expect(tabs[2]).toHaveFocus();
+    expect(tabs[2]).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tabpanel")).toHaveAttribute("aria-labelledby", tabs[2].id);
+
+    fireEvent.keyDown(tabs[2], { key: "Home" });
+    expect(tabs[0]).toHaveFocus();
+    expect(tabs[0]).toHaveAttribute("aria-selected", "true");
+
+    fireEvent.keyDown(tabs[0], { key: "End" });
+    expect(tabs[2]).toHaveFocus();
+    expect(tabs[2]).toHaveAttribute("aria-selected", "true");
+  });
 });

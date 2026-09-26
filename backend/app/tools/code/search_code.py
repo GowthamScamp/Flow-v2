@@ -121,9 +121,16 @@ def _ripgrep(pattern: str, root: Path, glob: Any) -> ToolResult | None:
             proc.wait(timeout=5)
         finally:
             timer.cancel()
+            close_stdout = getattr(proc.stdout, "close", None)
+            if callable(close_stdout):
+                close_stdout()
     except Exception:
         if "proc" in locals() and proc.poll() is None:
             proc.kill()
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                pass
         return None  # fall through to the Python search
     if timed_out.is_set():
         return ToolResult.failure("code search timed out after 20 seconds")

@@ -7,6 +7,10 @@ import react from "@vitejs/plugin-react";
 export default defineConfig({
   plugins: [react()],
   build: {
+    manifest: true,
+    // Large syntax grammars are intentionally lazy. The post-build gate keeps
+    // the entry and ordinary chunks below 500 KiB; only C++ may reach 700 KiB.
+    chunkSizeWarningLimit: 700,
     rollupOptions: {
       output: {
         // The icon set is shared by onboarding, settings, and the workbench.

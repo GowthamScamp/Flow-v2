@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 
 import pytest
 from pydantic import ValidationError
@@ -45,7 +46,7 @@ def test_settings_store_migrates_and_persists_profiles(tmp_path):
     assert loaded.base_url == "http://127.0.0.1:11434"
     assert loaded.model == "qwen3:8b"
 
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn, conn:
         journal_mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
     assert journal_mode.lower() == "wal"
 

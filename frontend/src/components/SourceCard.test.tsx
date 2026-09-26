@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { SourceCard, SourceChipRow, hostHue, hostnameOf } from "./SourceCard";
+import { DocumentChip, SourceCard, SourceChipRow, hostHue, hostnameOf } from "./SourceCard";
 import type { LiveSource } from "../store/session";
 
 const source: LiveSource = {
@@ -71,5 +71,67 @@ describe("SourceChip link safety", () => {
 
     expect(screen.queryByRole("link")).toBeNull();
     expect(document.querySelector(".source-chip-inert")).not.toBeNull();
+  });
+});
+
+/**
+ * Library documents cite the user's own files. They share the chip idiom with
+ * a web source but must never share its link behaviour: there is nothing to
+ * navigate to, and a chip that looked navigable would imply the answer came
+ * from somewhere public.
+ */
+describe("DocumentChip", () => {
+  const citation = {
+    documentId: "doc-1",
+    ordinal: 2,
+    title: "Employee Handbook.pdf",
+    toolCallId: "call-3",
+  };
+
+  it("names the document and its ordinal", () => {
+    render(<DocumentChip citation={citation} />);
+
+    expect(screen.getByText("Employee Handbook.pdf")).toBeInTheDocument();
+    expect(screen.getByText("[2]")).toBeInTheDocument();
+  });
+
+  it("is not a link, because there is nowhere to go", () => {
+    const { container } = render(<DocumentChip citation={citation} />);
+
+    expect(container.querySelector("a")).toBeNull();
+  });
+
+  it("renders documents alongside web sources in one row", () => {
+    render(
+      <SourceChipRow
+        sources={[
+          {
+            sourceId: "row-1",
+            ordinal: 1,
+            title: "A page",
+            url: "https://example.com/a",
+            toolCallId: "call-3",
+          },
+        ]}
+        documents={[citation]}
+      />
+    );
+
+    expect(screen.getByText("example.com")).toBeInTheDocument();
+    expect(screen.getByText("Employee Handbook.pdf")).toBeInTheDocument();
+  });
+
+  it("renders nothing when a call produced neither", () => {
+    const { container } = render(<SourceChipRow sources={[]} documents={[]} />);
+
+    expect(container.querySelector(".source-chip-row")).toBeNull();
+  });
+
+  it("still renders a row for documents alone", () => {
+    // Chat retrieval produces documents and no web sources at all, so a row
+    // gated on `sources.length` would hide every library citation.
+    const { container } = render(<SourceChipRow sources={[]} documents={[citation]} />);
+
+    expect(container.querySelector(".source-chip-row")).not.toBeNull();
   });
 });

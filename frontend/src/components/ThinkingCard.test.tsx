@@ -32,6 +32,29 @@ describe("ThinkingCard", () => {
     expect(screen.getByText("weighing the options")).toBeInTheDocument();
   });
 
+  it("opens while reasoning streams and collapses when the answer begins", () => {
+    const { rerender } = render(
+      <ThinkingCard card={card({ streaming: true, endedAt: null })} />
+    );
+
+    expect(screen.getByRole("button")).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("weighing the options")).toBeInTheDocument();
+
+    rerender(<ThinkingCard card={card({ streaming: false })} />);
+    expect(screen.getByRole("button")).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("weighing the options")).not.toBeInTheDocument();
+  });
+
+  it("respects a manual collapse while reasoning is still streaming", () => {
+    const live = card({ streaming: true, endedAt: null });
+    const { rerender } = render(<ThinkingCard card={live} />);
+
+    fireEvent.click(screen.getByRole("button"));
+    rerender(<ThinkingCard card={{ ...live, text: `${live.text} now` }} />);
+
+    expect(screen.getByRole("button")).toHaveAttribute("aria-expanded", "false");
+  });
+
   it("marks a derived count as approximate", () => {
     // 20 characters at 4 chars/token. Presenting this as exact would be a lie
     // about a number the user may well act on.

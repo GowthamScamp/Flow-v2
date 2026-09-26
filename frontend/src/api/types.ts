@@ -1,5 +1,8 @@
 export type ProviderKind = "ollama" | "openrouter" | "vllm";
 export type SearchProfileKind = "tavily" | "searxng" | "perplexica" | "duckduckgo";
+
+/** Which corpora Perplexica searches. Other providers have no corpus concept. */
+export type SearchSource = "web" | "academic" | "discussions";
 export type SearchOptimizationMode = "speed" | "balanced" | "quality";
 export type SearchProfileHealth = "unknown" | "healthy" | "unhealthy";
 export type PermissionMode = "supervised" | "strict" | "full";
@@ -63,6 +66,7 @@ export interface VllmRuntimeConfig {
   served_model_name: string;
   chat_template_path: string | null;
   tool_call_parser: string | null;
+  reasoning_parser: string | null;
   tensor_parallel_size: number;
   gpu_memory_utilization: number;
   wsl_distribution: string | null;
@@ -118,6 +122,8 @@ export interface SearchProfile {
   embedding_provider: string | null;
   embedding_model: string | null;
   optimization_mode: SearchOptimizationMode;
+  sources: SearchSource[];
+  system_instructions: string | null;
   enabled: boolean;
   last_health: SearchProfileHealth;
   last_error: string | null;
@@ -141,6 +147,8 @@ export interface SearchProfileCreateInput {
   embedding_provider?: string;
   embedding_model?: string;
   optimization_mode?: SearchOptimizationMode;
+  sources?: SearchSource[];
+  system_instructions?: string;
   enabled?: boolean;
 }
 
@@ -156,7 +164,36 @@ export interface SearchProfileUpdateInput {
   embedding_provider?: string;
   embedding_model?: string;
   optimization_mode?: SearchOptimizationMode;
+  sources?: SearchSource[];
+  system_instructions?: string;
   enabled?: boolean;
+}
+
+/** One file in the chat document library. */
+export interface LibraryDocument {
+  id: string;
+  title: string;
+  source: string;
+  media_type: string;
+  byte_size: number;
+  /** pending → indexing → ready, or failed with a reason. */
+  status: "pending" | "indexing" | "ready" | "failed";
+  error: string | null;
+  chunk_count: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface LibraryChunk {
+  id: string;
+  ordinal: number;
+  text: string;
+}
+
+export interface DocumentCreateInput {
+  filename: string;
+  content_base64: string;
+  media_type?: string;
 }
 
 export interface SearchProfileTestResult {
@@ -207,6 +244,8 @@ export interface AppSettings {
   };
   memory: {
     enabled: boolean;
+    /** "local" embeds Qdrant under the app's data directory; no server needed. */
+    backend: "local" | "server";
     url: string;
     collection_prefix: string;
     embedding_model: string;
@@ -292,7 +331,13 @@ export interface Bootstrap {
 
 export interface MemoryHealth {
   enabled: boolean;
-  adapter: "disabled" | "qdrant";
+  /**
+   * Which store answered. Mirrors the `name` property of each vector store in
+   * `backend/app/memory/vector.py`, and is pinned there by
+   * `test_memory_health_adapter_names.py` — the embedded backend reports
+   * `qdrant-local`, which this union used to omit entirely.
+   */
+  adapter: "disabled" | "qdrant" | "qdrant-local" | "qdrant-degraded";
   healthy: boolean;
   error?: string;
   url?: string;
@@ -444,11 +489,59 @@ export interface GraphStatus {
 }
 
 export interface GraphQueryInput {
-  action: "query" | "path" | "explain" | "affected";
+  action: "query" | "path" | "explain" | "affected" | "god-nodes";
   query?: string;
   source?: string;
   target?: string;
   depth?: number;
+  top?: number;
+}
+
+/** One drawable node: a group super-node in overview, a real symbol in focus. */
+export interface GraphMapNode {
+  id: string;
+  label: string;
+  kind: string;
+  file: string | null;
+  line: number | null;
+  group: string | null;
+  degree: number;
+  /** How many real nodes a group stands for; 1 for a real node. */
+  size: number;
+}
+
+export interface GraphMapEdge {
+  source: string;
+  target: string;
+  relation: string;
+  weight: number;
+}
+
+export interface GraphMap {
+  /** overview: groups · group: one group's members · focus: a node's neighbourhood. */
+  mode: "overview" | "group" | "focus";
+  nodes: GraphMapNode[];
+  edges: GraphMapEdge[];
+  total_nodes: number;
+  total_edges: number;
+  /** The backend cut the result short; the map is showing part of the graph. */
+  truncated: boolean;
+  focus: string | null;
+  grouped_by: "community" | "directory" | null;
+}
+
+export interface GraphSymbol {
+  id: string;
+  label: string;
+  kind: string;
+  file: string | null;
+  line: number | null;
+  degree: number;
+}
+
+export interface GraphOverview {
+  report: string | null;
+  wiki: string | null;
 }
 
 export interface GraphBuildResponse {

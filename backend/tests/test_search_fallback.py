@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import itertools
-
 import pytest
 
 from app.search.base import SearchError, SearchResponse, SearchResult
@@ -58,7 +56,6 @@ def test_falls_through_and_reports_switch():
 
 
 def test_cooldown_skips_failed_provider_then_retries(monkeypatch):
-    clock = itertools.count(start=0, step=10)
     now = {"t": 0.0}
 
     def fake_monotonic() -> float:

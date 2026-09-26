@@ -58,8 +58,10 @@ class AnswerSearchProvider(Protocol):
         ...
 
     async def search_with_answer(
-        self, query: str, *, max_results: int = 5
+        self, query: str, *, max_results: int = 5, sources: list[str] | None = None
     ) -> SearchResponse:
+        """``sources`` narrows this one question to a subset of the configured
+        corpora. Providers with no corpus concept ignore it."""
         ...
 
 

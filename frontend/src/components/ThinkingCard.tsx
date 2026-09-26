@@ -1,5 +1,5 @@
 import { Brain, ChevronDown, ChevronRight } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ThinkingCard as ThinkingCardItem } from "../store/session";
 
 /**
@@ -21,8 +21,19 @@ function formatElapsed(ms: number): string {
 }
 
 export function ThinkingCard({ card }: { card: ThinkingCardItem }) {
-  // Collapsed by default: reasoning is context for the answer, not the answer.
-  const [open, setOpen] = useState(false);
+  // Live reasoning is the progress indicator, so expose it immediately. A card
+  // loaded from completed history remains collapsed until the user opens it.
+  const [open, setOpen] = useState(card.streaming);
+  const wasStreaming = useRef(card.streaming);
+
+  useEffect(() => {
+    if (card.streaming !== wasStreaming.current) {
+      // A new live phase opens automatically; the first answer token seals and
+      // collapses it. Manual toggles remain respected between transitions.
+      setOpen(card.streaming);
+      wasStreaming.current = card.streaming;
+    }
+  }, [card.streaming]);
 
   // Re-rendered on a timer only while thinking is live, so a finished card
   // costs nothing. endedAt is set by the reducer the moment the first answer

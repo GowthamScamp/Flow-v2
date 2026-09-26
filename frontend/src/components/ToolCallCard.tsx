@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, TerminalSquare } from "lucide-react";
-import type { LiveSource, ToolCard } from "../store/session";
+import type { DocumentCitation, LiveSource, ToolCard } from "../store/session";
 import { SourceChipRow } from "./SourceCard";
 
 /**
@@ -37,10 +37,13 @@ function formatElapsed(ms: number): string {
 export function ToolCallCard({
   card,
   sources = [],
+  documents = [],
 }: {
   card: ToolCard;
   /** Research sources this call registered, rendered as chips beneath it. */
   sources?: LiveSource[];
+  /** Library documents this call drew passages from. */
+  documents?: DocumentCitation[];
 }) {
   const [open, setOpen] = useState(card.status === "error");
   const argKeys = Object.keys(card.args);
@@ -105,7 +108,7 @@ export function ToolCallCard({
           )}
         </div>
       )}
-      <SourceChipRow sources={sources} />
+      <SourceChipRow sources={sources} documents={documents} />
     </div>
   );
 }

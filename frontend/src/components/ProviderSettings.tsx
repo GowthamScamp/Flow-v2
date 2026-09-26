@@ -24,6 +24,7 @@ const defaultRuntime: VllmRuntimeConfig = {
   served_model_name: "",
   chat_template_path: null,
   tool_call_parser: null,
+  reasoning_parser: null,
   tensor_parallel_size: 1,
   gpu_memory_utilization: 0.9,
   wsl_distribution: null,
@@ -39,8 +40,21 @@ const defaultRuntime: VllmRuntimeConfig = {
  */
 const TEST_FAILURE_HINTS: Record<string, string> = {
   ollama_unavailable: "Start the Ollama daemon, then test again.",
+  ollama_error: "Ollama answered with an error. Its own message is above.",
   model_missing: "Pull the model first - use Pull below, or `ollama pull <model>`.",
-  provider_auth_failed: "The provider rejected this API key. Check it in Edit.",
+  provider_authentication_failed: "The provider rejected this API key. Check it in Edit.",
+  provider_payment_required:
+    "This account is out of credit. Add credit with the provider, or pick a free model.",
+  provider_rate_limited:
+    "The provider is rate-limiting this key. Wait and retry, or choose a less busy model - free tiers throttle hardest.",
+  provider_endpoint_or_model_missing:
+    "Nothing is served at that path. Check the base URL, and that the model name matches exactly.",
+  provider_http_error: "The provider returned an error. Its own message is above.",
+  provider_disabled: "This profile is switched off. Enable it in Edit, then test again.",
+  provider_kind_invalid:
+    "This profile's provider type is not one this build supports. Recreate it with a listed type.",
+  provider_kind_unsupported:
+    "This profile's provider type is not one this build supports. Recreate it with a listed type.",
   provider_inference_probe_failed:
     "The endpoint answered but could not generate. The model may be too large to load.",
   provider_inference_probe_unsupported:
@@ -634,6 +648,20 @@ export function ProviderSettingsPanel({
                 />
               </label>
               <label className="setting-row">
+                <span>Reasoning parser (optional)</span>
+                <input
+                  className="mono"
+                  value={runtime.reasoning_parser ?? ""}
+                  onChange={(event) =>
+                    setRuntime({
+                      ...runtime,
+                      reasoning_parser: event.target.value || null,
+                    })
+                  }
+                  placeholder="qwen3 or deepseek_r1"
+                />
+              </label>
+              <label className="setting-row">
                 <span>Tensor parallel size</span>
                 <input
                   type="number"
@@ -679,6 +707,13 @@ export function ProviderSettingsPanel({
                 </label>
               )}
             </>
+          )}
+
+          {kind === "vllm" && runtime.mode === "external" && (
+            <p className="field-help">
+              Reasoning separation is configured on the external vLLM server with
+              <code>--reasoning-parser</code>.
+            </p>
           )}
 
           {(kind === "openrouter" ||

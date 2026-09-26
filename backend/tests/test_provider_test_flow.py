@@ -132,8 +132,11 @@ async def test_openrouter_without_a_model_still_verifies_the_key(tmp_path, monke
             return [ModelInfo(id="vendor/model", name="Model")]
 
         async def verify_credentials(self):
+            # The code the adapters really attach to a 401/403 (`_status_code`).
+            # This mock used to invent `provider_auth_failed`, which nothing
+            # raises -- so it passed while the UI's hint for it was dead text.
             raise ProviderConnectionError(
-                "OpenRouter rejected the API key.", code="provider_auth_failed"
+                "OpenRouter rejected the API key.", code="provider_authentication_failed"
             )
 
         async def aclose(self):
@@ -147,7 +150,7 @@ async def test_openrouter_without_a_model_still_verifies_the_key(tmp_path, monke
     result = await ProviderRuntimeService(service).test_provider(created.id)
 
     assert result.ok is False
-    assert result.code == "provider_auth_failed"
+    assert result.code == "provider_authentication_failed"
     assert "rejected the API key" in result.message
 
 

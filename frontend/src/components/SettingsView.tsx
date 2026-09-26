@@ -14,51 +14,7 @@ import { PermissionSection } from "./settings/PermissionSection";
 import { PrivacySection } from "./settings/PrivacySection";
 import { ResearchSection } from "./settings/ResearchSection";
 import { WorkspaceSection } from "./settings/WorkspaceSection";
-
-export type Section =
-  | "providers"
-  | "workspaces"
-  | "permissions"
-  | "research"
-  | "code-graph"
-  | "memory"
-  | "agent"
-  | "appearance"
-  | "shortcuts"
-  | "privacy"
-  | "desktop"
-  | "diagnostics"
-  | "audit"
-  | "limits";
-
-const sections: { id: Section; label: string; description: string }[] = [
-  { id: "providers", label: "Providers & models", description: "OpenRouter, Ollama, and vLLM" },
-  { id: "workspaces", label: "Workspaces", description: "Projects and recent folders" },
-  { id: "permissions", label: "Permissions & sandbox", description: "Approval and execution posture" },
-  { id: "research", label: "Search & research", description: "Sources, fetch, and search backends" },
-  { id: "code-graph", label: "Code graph", description: "graphify indexing for coding workspaces" },
-  { id: "memory", label: "Vector memory", description: "Qdrant, FastEmbed, and health" },
-  { id: "agent", label: "Agent", description: "Context, output, turns, and retries" },
-  { id: "appearance", label: "Appearance", description: "Theme, scale, and reduced motion" },
-  { id: "shortcuts", label: "Keyboard shortcuts", description: "Workbench and navigation keys" },
-  { id: "privacy", label: "Privacy & retention", description: "History and audit retention" },
-  { id: "desktop", label: "Desktop", description: "Startup and window behavior" },
-  { id: "diagnostics", label: "Diagnostics", description: "Backend health, version, and logs" },
-  { id: "audit", label: "Audit log", description: "Durable record of approvals and tools" },
-];
-
-/**
- * Every section a URL may name.
- *
- * Derived from the nav rather than hand-listed, plus "limits", which has a
- * panel and is deep-linkable but shares the Agent nav entry. App.tsx used to
- * keep a second hand-written copy of this and had already drifted out of step
- * with it.
- */
-export const SETTINGS_SECTION_IDS: ReadonlySet<Section> = new Set<Section>([
-  ...sections.map((item) => item.id),
-  "limits",
-]);
+import { SETTINGS_SECTIONS, type Section } from "./settingsSections";
 
 export function SettingsView({
   bootstrap,
@@ -136,7 +92,7 @@ export function SettingsView({
     }
   }
 
-  const current = sections.find((item) => item.id === section);
+  const current = SETTINGS_SECTIONS.find((item) => item.id === section);
   /** Sections that own their own save affordance, so the footer stays hidden. */
   const selfSaving: Section[] = ["providers", "workspaces", "permissions", "audit"];
 
@@ -147,7 +103,7 @@ export function SettingsView({
           <p className="eyebrow">Configuration</p>
           <h1>Settings</h1>
         </div>
-        {sections.map((item) => (
+        {SETTINGS_SECTIONS.map((item) => (
           <button
             aria-current={section === item.id ? "page" : undefined}
             key={item.id}

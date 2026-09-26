@@ -21,6 +21,7 @@ import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import { backend, type WorkspaceTreeNode } from "../api/client";
 import type { WorkspaceProfile } from "../api/types";
 import { useConfirm } from "./ConfirmDialog";
+import { handleTabKeyDown } from "./tabKeyboard";
 
 const CodeEditor = lazy(async () => {
   const module = await import("./CodeEditor");
@@ -136,6 +137,19 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
     window.addEventListener("friday:file-reverted", handleRevert);
     return () => window.removeEventListener("friday:file-reverted", handleRevert);
   }, [refreshWorkspace, workspace?.id]);
+
+  // Opening a file from somewhere else in the app -- today the code map, which
+  // knows the file a graph node lives in but has no way to reach this editor.
+  useEffect(() => {
+    if (!workspace) return;
+    const handleOpen = (event: Event) => {
+      const detail = (event as CustomEvent<{ path?: string }>).detail;
+      if (detail?.path) void open(detail.path);
+    };
+    window.addEventListener("friday:open-file", handleOpen);
+    return () => window.removeEventListener("friday:open-file", handleOpen);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workspace?.id, files]);
 
   const current = files.find((file) => file.path === active) ?? null;
   const dirty = current ? current.content !== current.savedContent : false;
@@ -389,11 +403,15 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
               <button
                 key={id}
                 role="tab"
+                id={`explorer-tab-${id}`}
+                aria-controls={`explorer-panel-${id}`}
                 aria-selected={explorerView === id}
+                tabIndex={explorerView === id ? 0 : -1}
                 className={explorerView === id ? "active" : ""}
                 title={label}
                 aria-label={label}
                 onClick={() => setExplorerView(id)}
+                onKeyDown={handleTabKeyDown}
               >
                 <Icon aria-hidden size={14} />
                 {id === "git" && git?.status.length ? <span>{git.status.length}</span> : null}
@@ -402,7 +420,12 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
           </div>
 
           {explorerView === "files" && (
-            <div className="explorer-scroll">
+            <div
+              className="explorer-scroll"
+              role="tabpanel"
+              id="explorer-panel-files"
+              aria-labelledby="explorer-tab-files"
+            >
               <div className="file-tree">
                 {creating?.parent === "" && (
                   <form
@@ -460,7 +483,12 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
           )}
 
           {explorerView === "search" && (
-            <div className="explorer-scroll">
+            <div
+              className="explorer-scroll"
+              role="tabpanel"
+              id="explorer-panel-search"
+              aria-labelledby="explorer-tab-search"
+            >
               <div className="explorer-search">
                 <input
                   value={query}
@@ -487,7 +515,12 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
           )}
 
           {explorerView === "git" && (
-            <div className="explorer-scroll">
+            <div
+              className="explorer-scroll"
+              role="tabpanel"
+              id="explorer-panel-git"
+              aria-labelledby="explorer-tab-git"
+            >
               <div className="git-summary">
                 <GitBranch aria-hidden size={13} />
                 <strong>{git?.branch ?? "No branch"}</strong>

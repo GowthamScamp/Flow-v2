@@ -66,7 +66,7 @@ class SettingsService:
         # for old sessions during this release.
         settings.memory.api_key_configured = False
         settings.privacy.vector_memory_enabled = settings.memory.enabled
-        saved = self.store.save_settings(settings)
+        self.store.save_settings(settings)
         return self.get_settings()
 
     def update_memory_secret(self, request: MemorySecretUpdate) -> AppSettings:

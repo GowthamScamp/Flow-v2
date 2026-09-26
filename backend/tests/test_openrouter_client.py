@@ -116,7 +116,11 @@ async def test_openrouter_model_discovery_maps_tool_and_context_capabilities():
                         "id": "vendor/tool-model",
                         "name": "Tool Model",
                         "context_length": 131072,
-                        "supported_parameters": ["tools", "response_format"],
+                        "supported_parameters": [
+                            "tools",
+                            "response_format",
+                            "reasoning",
+                        ],
                         "architecture": {"input_modalities": ["text", "image"]},
                     }
                 ]
@@ -133,6 +137,7 @@ async def test_openrouter_model_discovery_maps_tool_and_context_capabilities():
     assert models[0].capabilities.tool_calling is True
     assert models[0].capabilities.vision is True
     assert models[0].capabilities.json_mode is True
+    assert models[0].capabilities.reasoning is True
 
 
 @pytest.mark.asyncio

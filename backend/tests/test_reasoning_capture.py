@@ -6,8 +6,9 @@ all three were dropped on the floor: OpenRouter's "reasoning", DeepSeek/vLLM's
 a raw endpoint has no other way to send.
 
 The invariant every test here shares: reasoning never lands in
-CompletionResult.message.content, because that message is replayed to the model
-as history on the next turn.
+CompletionResult.message.content. Provider-native metadata can accompany an
+assistant tool call for the active run, but it is cleared before durable or
+later-turn history is used.
 """
 
 from __future__ import annotations
@@ -17,8 +18,18 @@ import json
 import httpx
 import pytest
 
-from app.agent.events import ChatMessage
-from app.llm.base import CompletionRequest
+from app.agent.events import ChatMessage, ToolCall
+from app.agent.loop import AgentLoop
+from app.llm.base import (
+    CompletionRequest,
+    CompletionResult,
+    StreamDone,
+    StreamReasoningDelta,
+    StreamTextDelta,
+)
+from app.tools.base import ToolContext
+from app.tools.echo import EchoTool
+from app.tools.registry import ToolRegistry
 from app.llm.ollama_client import OllamaClient
 from app.llm.openai_compatible_client import OpenAICompatibleClient
 from app.settings.models import ProviderKind
@@ -89,9 +100,52 @@ async def test_openai_compatible_surfaces_the_dedicated_reasoning_field(field: s
 
     assert _texts(events, "reasoning_delta") == "weighing options"
     assert _texts(events, "text_delta") == "The answer."
-    # The load-bearing assertion: reasoning is not part of the message that is
-    # replayed to the model on the next turn.
+    # The load-bearing assertion: reasoning is not visible assistant content.
     assert _result(events).message.content == "The answer."
+
+
+@pytest.mark.asyncio
+async def test_openrouter_structured_reasoning_is_deduplicated_and_retained():
+    details = [
+        {
+            "type": "reasoning.text",
+            "text": "structured duplicate",
+            "signature": "signed-value",
+        },
+        {"type": "reasoning.summary", "summary": "concise summary"},
+        {"type": "reasoning.encrypted", "data": "private-ciphertext"},
+    ]
+
+    async def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            content=_sse(
+                [
+                    _delta(reasoning="plain reasoning", reasoning_details=details),
+                    _delta(
+                        reasoning_details=[
+                            {"type": "reasoning.summary", "summary": "visible fallback"}
+                        ]
+                    ),
+                    _delta(content="Answer"),
+                    _stop(),
+                ]
+            ),
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        events = await _collect(_openai(http), REQUEST)
+
+    # A plain field and structured text in the same delta describe the same
+    # tokens; only the plain representation is displayed for that chunk.
+    assert _texts(events, "reasoning_delta") == "plain reasoningvisible fallback"
+    assert "private-ciphertext" not in _texts(events, "reasoning_delta")
+    message = _result(events).message
+    assert message.provider_reasoning == "plain reasoningvisible fallback"
+    assert message.provider_reasoning_details == [
+        *details,
+        {"type": "reasoning.summary", "summary": "visible fallback"},
+    ]
 
 
 @pytest.mark.asyncio
@@ -235,3 +289,97 @@ async def test_ollama_asks_for_thinking_only_from_a_capable_model():
     # Ollama rejects the flag outright on a model without the capability, so an
     # unknown or absent capability must not send it speculatively.
     assert "think" not in seen[1]
+
+
+@pytest.mark.asyncio
+async def test_agent_discards_provider_reasoning_when_the_user_turn_ends():
+    class ReasoningClient:
+        async def stream(self, _request):
+            yield StreamReasoningDelta(delta="temporary thought")
+            yield StreamDone(
+                result=CompletionResult(
+                    message=ChatMessage(
+                        role="assistant",
+                        content="answer",
+                        provider_reasoning="temporary thought",
+                        provider_reasoning_details=[
+                            {"type": "reasoning.text", "text": "temporary thought"}
+                        ],
+                    ),
+                    stop_reason="end_turn",
+                )
+            )
+
+    loop = AgentLoop(
+        ReasoningClient(),
+        ToolRegistry(ToolContext()),
+        "system",
+    )
+    _ = [event async for event in loop.run_turn("question")]
+
+    assert all(message.provider_reasoning is None for message in loop.history)
+    assert all(not message.provider_reasoning_details for message in loop.history)
+
+
+@pytest.mark.asyncio
+async def test_agent_preserves_provider_reasoning_during_a_tool_round_trip():
+    class TwoRoundClient:
+        calls = 0
+
+        async def stream(self, request):
+            self.calls += 1
+            if self.calls == 1:
+                yield StreamReasoningDelta(delta="need the echo tool")
+                yield StreamDone(
+                    result=CompletionResult(
+                        message=ChatMessage(
+                            role="assistant",
+                            tool_calls=[
+                                ToolCall(
+                                    id="echo-1",
+                                    name="echo",
+                                    arguments='{"text":"hello"}',
+                                )
+                            ],
+                            provider_reasoning="need the echo tool",
+                            provider_reasoning_details=[
+                                {
+                                    "type": "reasoning.text",
+                                    "text": "need the echo tool",
+                                }
+                            ],
+                        ),
+                        stop_reason="tool_calls",
+                    )
+                )
+                return
+
+            assistant = next(
+                message
+                for message in request.messages
+                if message.role == "assistant" and message.tool_calls
+            )
+            assert assistant.provider_reasoning == "need the echo tool"
+            assert assistant.provider_reasoning_details[0]["type"] == "reasoning.text"
+            assert any(message.role == "tool" for message in request.messages)
+            yield StreamTextDelta(delta="done")
+            yield StreamDone(
+                result=CompletionResult(
+                    message=ChatMessage(role="assistant", content="done"),
+                    stop_reason="end_turn",
+                )
+            )
+
+    client = TwoRoundClient()
+    registry = ToolRegistry(ToolContext())
+    registry.register(EchoTool())
+    loop = AgentLoop(client, registry, "system")
+
+    events = [event async for event in loop.run_turn("echo hello")]
+
+    assert client.calls == 2
+    assert "done" == "".join(
+        event.delta for event in events if event.type == "text_delta"
+    )
+    assert all(message.provider_reasoning is None for message in loop.history)
+    assert all(not message.provider_reasoning_details for message in loop.history)

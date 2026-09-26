@@ -599,6 +599,78 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_id}/graph/data": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Workspace Graph Data
+         * @description A bounded, drawable projection of the workspace's code graph.
+         *
+         *     With neither parameter this is the whole repository collapsed into its
+         *     groups. ``group`` takes a group key from that overview and returns its
+         *     members; ``focus`` takes a node and returns its neighbourhood. They are
+         *     separate parameters, not one string the server has to guess the meaning of:
+         *     a group's label is not a node, and treating it as one is exactly how drilling
+         *     into a community used to fail. The caps are enforced here rather than
+         *     trusted to the client, and the response says when it truncated.
+         */
+        get: operations["workspace_graph_data_api_v1_workspaces__workspace_id__graph_data_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/graph/symbols": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Workspace Graph Symbols
+         * @description Graph node labels matching ``q``, for the composer's ``@symbol`` mentions.
+         */
+        get: operations["workspace_graph_symbols_api_v1_workspaces__workspace_id__graph_symbols_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/graph/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Workspace Graph Overview
+         * @description graphify's own written report and wiki for this repository, if present.
+         *
+         *     Absent documents are ``null`` rather than an error: a graph built with
+         *     ``--no-viz`` or by an older graphify legitimately has neither, and that is
+         *     an empty tab, not a failure.
+         */
+        get: operations["workspace_graph_overview_api_v1_workspaces__workspace_id__graph_overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspace_id}/graph/query": {
         parameters: {
             query?: never;
@@ -614,6 +686,91 @@ export interface paths {
          */
         post: operations["query_workspace_graph_api_v1_workspaces__workspace_id__graph_query_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/documents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Documents
+         * @description Every document in the library, newest first.
+         *
+         *     Reading is allowed even with semantic memory off: the panel should render
+         *     an empty library rather than an error the user cannot act on from there.
+         */
+        get: operations["list_documents_api_v1_documents_get"];
+        put?: never;
+        /**
+         * Add Document
+         * @description Read, chunk and index an uploaded file.
+         */
+        post: operations["add_document_api_v1_documents_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/documents/{document_id}/reindex": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reindex Document
+         * @description Replace a document's text and vectors with a fresh read of the file.
+         *
+         *     The recovery path for a document whose first index failed -- most often the
+         *     embedding model download -- and the only way to correct one whose file has
+         *     changed on disk without losing its place in the library.
+         */
+        post: operations["reindex_document_api_v1_documents__document_id__reindex_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/documents/{document_id}/chunks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Document Chunks */
+        get: operations["document_chunks_api_v1_documents__document_id__chunks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/documents/{document_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Document */
+        delete: operations["delete_document_api_v1_documents__document_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1092,6 +1249,38 @@ export interface components {
             open_logs_on_error: boolean;
         };
         /**
+         * DocumentCreate
+         * @description A file to add to the chat document library.
+         *
+         *     Content arrives base64-encoded in a JSON body rather than as multipart form
+         *     data: multipart would require `python-multipart`, and adding a runtime
+         *     dependency -- with its lockfile entry, audit surface and PyInstaller
+         *     hiddenimports -- to accept a file upload is a poor trade when base64 in the
+         *     schema the rest of this API already uses does the same job.
+         */
+        DocumentCreate: {
+            /** Filename */
+            filename: string;
+            /** Content Base64 */
+            content_base64: string;
+            /** Media Type */
+            media_type?: string | null;
+        };
+        /**
+         * DocumentReindex
+         * @description Fresh content for a document already in the library.
+         *
+         *     The uploaded bytes are deliberately not retained -- only the extracted text
+         *     and its chunks are -- so re-indexing has to be given the file again. That
+         *     keeps the library from doubling as a second copy of the user's disk.
+         */
+        DocumentReindex: {
+            /** Content Base64 */
+            content_base64: string;
+            /** Media Type */
+            media_type?: string | null;
+        };
+        /**
          * ExecutionProfile
          * @enum {string}
          */
@@ -1105,13 +1294,95 @@ export interface components {
             /** Expected Sha256 */
             expected_sha256: string;
         };
+        /** GraphMapEdge */
+        GraphMapEdge: {
+            /** Source */
+            source: string;
+            /** Target */
+            target: string;
+            /** Relation */
+            relation: string;
+            /**
+             * Weight
+             * @default 1
+             */
+            weight: number;
+        };
+        /**
+         * GraphMapNode
+         * @description One drawable node: a group super-node, or a real symbol when focused.
+         */
+        GraphMapNode: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Kind */
+            kind: string;
+            /** File */
+            file?: string | null;
+            /** Line */
+            line?: number | null;
+            /** Group */
+            group?: string | null;
+            /**
+             * Degree
+             * @default 0
+             */
+            degree: number;
+            /**
+             * Size
+             * @default 1
+             */
+            size: number;
+        };
+        /**
+         * GraphMapResponse
+         * @description A bounded projection of the code graph.
+         *
+         *     Declared as a real model rather than a free-form dict because the renderer
+         *     consumes this structurally: an untyped response is erased to `unknown` in
+         *     the generated client, which is exactly the drift the contract assertions
+         *     exist to catch everywhere else.
+         */
+        GraphMapResponse: {
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "overview" | "group" | "focus";
+            /** Nodes */
+            nodes: components["schemas"]["GraphMapNode"][];
+            /** Edges */
+            edges: components["schemas"]["GraphMapEdge"][];
+            /** Total Nodes */
+            total_nodes: number;
+            /** Total Edges */
+            total_edges: number;
+            /** Truncated */
+            truncated: boolean;
+            /** Focus */
+            focus?: string | null;
+            /** Grouped By */
+            grouped_by?: ("community" | "directory") | null;
+        };
+        /**
+         * GraphOverviewResponse
+         * @description graphify's own prose, or nulls when the build wrote none.
+         */
+        GraphOverviewResponse: {
+            /** Report */
+            report?: string | null;
+            /** Wiki */
+            wiki?: string | null;
+        };
         /** GraphQueryRequest */
         GraphQueryRequest: {
             /**
              * Action
              * @enum {string}
              */
-            action: "query" | "path" | "explain" | "affected";
+            action: "query" | "path" | "explain" | "affected" | "god-nodes";
             /** Query */
             query?: string | null;
             /** Source */
@@ -1120,6 +1391,31 @@ export interface components {
             target?: string | null;
             /** Depth */
             depth?: number | null;
+            /** Top */
+            top?: number | null;
+        };
+        /** GraphSymbol */
+        GraphSymbol: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Kind */
+            kind: string;
+            /** File */
+            file?: string | null;
+            /** Line */
+            line?: number | null;
+            /**
+             * Degree
+             * @default 0
+             */
+            degree: number;
+        };
+        /** GraphSymbolsResponse */
+        GraphSymbolsResponse: {
+            /** Symbols */
+            symbols: components["schemas"]["GraphSymbol"][];
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -1389,6 +1685,10 @@ export interface components {
              * @enum {string}
              */
             optimization_mode: "speed" | "balanced" | "quality";
+            /** Sources */
+            sources?: ("web" | "academic" | "discussions")[];
+            /** System Instructions */
+            system_instructions?: string | null;
             /**
              * Enabled
              * @default true
@@ -1432,6 +1732,10 @@ export interface components {
              * @enum {string}
              */
             optimization_mode: "speed" | "balanced" | "quality";
+            /** Sources */
+            sources?: ("web" | "academic" | "discussions")[];
+            /** System Instructions */
+            system_instructions?: string | null;
             /** Enabled */
             enabled: boolean;
             last_health: components["schemas"]["SearchProfileHealth"];
@@ -1501,6 +1805,10 @@ export interface components {
             embedding_model?: string | null;
             /** Optimization Mode */
             optimization_mode?: ("speed" | "balanced" | "quality") | null;
+            /** Sources */
+            sources?: ("web" | "academic" | "discussions")[] | null;
+            /** System Instructions */
+            system_instructions?: string | null;
             /** Enabled */
             enabled?: boolean | null;
         };
@@ -1554,6 +1862,12 @@ export interface components {
              */
             enabled: boolean;
             /**
+             * Backend
+             * @default local
+             * @enum {string}
+             */
+            backend: "local" | "server";
+            /**
              * Url
              * @default http://127.0.0.1:6333
              */
@@ -1599,6 +1913,8 @@ export interface components {
             chat_template_path?: string | null;
             /** Tool Call Parser */
             tool_call_parser?: string | null;
+            /** Reasoning Parser */
+            reasoning_parser?: string | null;
             /**
              * Tensor Parallel Size
              * @default 1
@@ -3380,6 +3696,113 @@ export interface operations {
             };
         };
     };
+    workspace_graph_data_api_v1_workspaces__workspace_id__graph_data_get: {
+        parameters: {
+            query?: {
+                focus?: string | null;
+                group?: string | null;
+                depth?: number;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphMapResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    workspace_graph_symbols_api_v1_workspaces__workspace_id__graph_symbols_get: {
+        parameters: {
+            query: {
+                q: string;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphSymbolsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    workspace_graph_overview_api_v1_workspaces__workspace_id__graph_overview_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphOverviewResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     query_workspace_graph_api_v1_workspaces__workspace_id__graph_query_post: {
         parameters: {
             query?: never;
@@ -3407,6 +3830,181 @@ export interface operations {
                         [key: string]: unknown;
                     };
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_documents_api_v1_documents_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_document_api_v1_documents_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DocumentCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reindex_document_api_v1_documents__document_id__reindex_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DocumentReindex"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    document_chunks_api_v1_documents__document_id__chunks_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_document_api_v1_documents__document_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

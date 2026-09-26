@@ -1,6 +1,7 @@
 import { CircleX, LoaderCircle, TerminalSquare, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useSession, type ToolCard } from "../store/session";
+import { handleTabKeyDown } from "./tabKeyboard";
 
 export function RuntimePanel({ onClose }: { onClose: () => void }) {
   const timeline = useSession((state) => state.timeline);
@@ -25,9 +26,13 @@ export function RuntimePanel({ onClose }: { onClose: () => void }) {
         <div role="tablist" aria-label="Runtime views">
           <button
             role="tab"
+            id="runtime-tab-terminal"
+            aria-controls="runtime-panel-body"
             aria-selected={tab === "terminal"}
+            tabIndex={tab === "terminal" ? 0 : -1}
             className={tab === "terminal" ? "active" : ""}
             onClick={() => setTab("terminal")}
+            onKeyDown={handleTabKeyDown}
           >
             <TerminalSquare aria-hidden size={13} />
             Terminal
@@ -35,9 +40,13 @@ export function RuntimePanel({ onClose }: { onClose: () => void }) {
           </button>
           <button
             role="tab"
+            id="runtime-tab-problems"
+            aria-controls="runtime-panel-body"
             aria-selected={tab === "problems"}
+            tabIndex={tab === "problems" ? 0 : -1}
             className={tab === "problems" ? "active" : ""}
             onClick={() => setTab("problems")}
+            onKeyDown={handleTabKeyDown}
           >
             <CircleX aria-hidden size={13} />
             Problems
@@ -48,7 +57,12 @@ export function RuntimePanel({ onClose }: { onClose: () => void }) {
           <X aria-hidden size={14} />
         </button>
       </header>
-      <div className="runtime-panel-body">
+      <div
+        className="runtime-panel-body"
+        role="tabpanel"
+        id="runtime-panel-body"
+        aria-labelledby={`runtime-tab-${tab}`}
+      >
         {tab === "terminal" &&
           (commandTools.length ? (
             commandTools.map((item) => (
