@@ -1063,7 +1063,7 @@ export interface paths {
         };
         /**
          * Health
-         * @description Liveness plus legacy/headless adapter diagnostics.
+         * @description Liveness, version, and legacy/headless adapter diagnostics.
          */
         get: operations["health_health_get"];
         put?: never;
