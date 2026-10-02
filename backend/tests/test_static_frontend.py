@@ -156,4 +156,5 @@ def test_health_reports_adapters_regardless_of_frontend():
     """The API is fully usable with no frontend built (the CLI/server-only case)."""
     body = TestClient(app).get("/health").json()
     assert body["status"] == "ok"
+    assert body["version"] == app.version
     assert set(body["adapters"]) == {"llm", "search", "memory"}

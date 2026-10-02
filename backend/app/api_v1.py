@@ -61,6 +61,7 @@ from .run_registry import (
 )
 from .sandbox.jail import JailError, resolve_in_jail
 from .sandbox.process import scrubbed_environment
+from .sandbox.select import workspace_sandbox
 from .search.base import SearchError
 from .search.select import build_profile_search_provider
 from .tools.code.diff import (
@@ -1375,7 +1376,7 @@ async def _require_library(store: SessionStore):
                 "code": "library_unavailable",
                 "message": (
                     "The document library needs semantic memory, which is "
-                    "switched off. Enable it in Settings > Privacy."
+                    "switched off. Enable it in Settings > Vector memory."
                 ),
             },
         )
@@ -1552,8 +1553,23 @@ def _session_snapshots(request: SessionCreate | SessionPatch) -> dict[str, Any]:
 async def create_session(request: SessionCreate) -> dict[str, Any]:
     try:
         snapshots = await asyncio.to_thread(_session_snapshots, request)
-        if request.mode in {"coding", "research"} and not snapshots["provider_profile_id"]:
+        # Chat included: the socket refuses every one of these modes without a
+        # provider snapshot, so a providerless chat was created only to fail on
+        # its first prompt and linger as an empty "(untitled)" conversation.
+        if request.mode in {"coding", "research", "chat"} and not snapshots["provider_profile_id"]:
             raise SettingsValidationError("select a provider before starting an agent session")
+        if request.mode == "coding":
+            # The same check the session socket makes, made before anything is
+            # stored: a coding session that cannot start (Docker not running,
+            # an untrusted workspace set to run on the host) used to be created
+            # anyway and left behind empty.
+            workspace = snapshots["workspace_snapshot"] or {}
+            try:
+                await asyncio.to_thread(
+                    workspace_sandbox, workspace.get("path"), workspace
+                )
+            except ValueError as exc:
+                raise SettingsValidationError(str(exc)) from exc
         session_id = await _store().create_session(request.mode, request.title, **snapshots)
         row = await _store().get_session(session_id)
         assert row is not None

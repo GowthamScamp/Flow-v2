@@ -45,7 +45,7 @@ class SearchDocumentsTool(Tool):
         if ctx.library is None:
             return ToolResult.failure(
                 "no document library is available for this run. Semantic memory "
-                "is switched off in Settings > Privacy."
+                "is switched off in Settings > Vector memory."
             )
         query = str(args.get("query") or "").strip()
         if not query:

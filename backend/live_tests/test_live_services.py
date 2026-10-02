@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 import sys
+import tempfile
 import uuid
 from pathlib import Path
 
@@ -134,4 +135,66 @@ async def test_live_qdrant_round_trip_and_cleanup():
         )
         assert recalled and recalled[0].text == text
     finally:
-        await asyncio.wait_for(store.delete_session(session_id), timeout=35)
+        try:
+            await asyncio.wait_for(store.delete_session(session_id), timeout=35)
+        finally:
+            store.close()
+
+
+@pytest.mark.asyncio
+async def test_live_fastembed_local_qdrant_round_trip_and_cleanup():
+    """Prove the built-in, no-service semantic-memory path end to end.
+
+    This deliberately uses an empty model cache. The first write therefore
+    exercises the real FastEmbed download and ONNX inference path that normal
+    offline tests replace with a stub.
+    """
+
+    enabled("FASTEMBED")
+    previous_cache = os.environ.get("FASTEMBED_CACHE_PATH")
+    with tempfile.TemporaryDirectory(prefix="open-friday-fastembed-live-") as scratch:
+        root = Path(scratch)
+        cache_path = root / "fastembed-cache"
+        os.environ["FASTEMBED_CACHE_PATH"] = str(cache_path)
+        session_id = f"live-fastembed-{uuid.uuid4()}"
+        text = f"open Friday local FastEmbed qualification {uuid.uuid4()}"
+        store: QdrantVectorStore | None = None
+        try:
+            store = QdrantVectorStore(
+                url="http://127.0.0.1:6333",
+                api_key=None,
+                collection_prefix="open_friday_fastembed_live_test",
+                embedding_model=os.getenv(
+                    "QDRANT_EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5"
+                ),
+                timeout_seconds=30,
+                local_path=root / "vectors",
+            )
+            await asyncio.wait_for(
+                store.remember(
+                    text,
+                    {
+                        "session_id": session_id,
+                        "memory_id": session_id,
+                        "source_type": "conversation",
+                    },
+                ),
+                timeout=600,
+            )
+            recalled = await asyncio.wait_for(
+                store.recall(text, limit=1, session_id=session_id), timeout=120
+            )
+            assert recalled and recalled[0].text == text
+            assert any(cache_path.rglob("*")), "FastEmbed did not populate its model cache"
+
+            await asyncio.wait_for(store.delete_session(session_id), timeout=60)
+            assert not await asyncio.wait_for(
+                store.recall(text, limit=1, session_id=session_id), timeout=120
+            )
+        finally:
+            if store is not None:
+                store.close()
+            if previous_cache is None:
+                os.environ.pop("FASTEMBED_CACHE_PATH", None)
+            else:
+                os.environ["FASTEMBED_CACHE_PATH"] = previous_cache

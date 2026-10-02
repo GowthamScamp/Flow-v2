@@ -216,6 +216,7 @@ def build_research_loop(
     fetch_timeout_seconds: float | None = None,
     web_enabled: bool | None = None,
     permission_policy: dict[str, str] | None = None,
+    approve: ApprovalCallback = _deny_all,
 ) -> AgentLoop:
     """Build the research-mode loop: web_search / fetch_page / save_note /
     synthesize, the research system prompt, a search provider (Tavily if a key is
@@ -224,6 +225,11 @@ def build_research_loop(
     ``llm``/``search_provider``/``notes`` can be injected for tests; otherwise
     they're auto-selected/created. ``page_fetcher`` lets fetch_page read from an
     offline corpus instead of the network (used by the research demo/e2e).
+
+    ``approve`` answers the ``external_apis: ask`` that every permission preset
+    applies to web_search and fetch_page. Without it the context fell back to
+    deny-all, so with default settings every search and page read was refused
+    without the user ever being asked.
     """
     # Use explicit None checks, not ``x or default``: an *empty* NotesStore is
     # falsy (it defines __len__), so ``notes or NotesStore()`` would silently
@@ -244,6 +250,7 @@ def build_research_loop(
         max_sources=max_sources,
         fetch_timeout_seconds=fetch_timeout_seconds,
         permission_policy=permission_policy,
+        approve=approve,
     )
     registry = ToolRegistry(ctx)
     if web_enabled is not False:

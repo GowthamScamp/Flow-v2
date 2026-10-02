@@ -1,0 +1,92 @@
+"""A conversation is named when its first prompt is accepted.
+
+The title used to be written only once the first turn had finished, so a new
+conversation sat in the sidebar as "(untitled)" for the whole of its first run.
+"""
+
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from app.agent.events import ChatMessage, TurnEndEvent
+from app.memory.db import SessionStore
+from app.ws import _Connection, _title_from_prompt
+
+
+class _Socket:
+    def __init__(self) -> None:
+        self.events: list[dict] = []
+
+    async def send_json(self, value: dict) -> None:
+        self.events.append(value)
+
+
+class _HoldingLoop:
+    """A turn that stays open until released, like a long model run."""
+
+    def __init__(self) -> None:
+        self.history: list[ChatMessage] = []
+        self.context_summary = None
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+
+    def set_recollections(self, _items) -> None:
+        pass
+
+    async def run_turn(self, text: str, *, cancel=None):
+        self.history.append(ChatMessage(role="user", content=text))
+        self.started.set()
+        await self.release.wait()
+        yield TurnEndEvent(stopped=False)
+
+    def seal_failed_turn(self) -> None:
+        pass
+
+
+async def _run_until_started(store: SessionStore, session_id: str, *, retain: bool):
+    loop = _HoldingLoop()
+    connection = _Connection(
+        _Socket(),
+        loop,  # type: ignore[arg-type]
+        store=store,
+        session_id=session_id,
+        retain_history=retain,
+        audit_enabled=False,
+    )
+    task = asyncio.create_task(connection.run_prompt("Fix the overdraft bug\n\nmore detail"))
+    await loop.started.wait()
+    return loop, task
+
+
+@pytest.mark.asyncio
+async def test_a_new_conversation_is_titled_while_its_first_run_is_still_going(tmp_path):
+    store = SessionStore(tmp_path / "title.db")
+    session_id = await store.create_session("coding")
+
+    loop, task = await _run_until_started(store, session_id, retain=True)
+    try:
+        session = await store.get_session(session_id)
+        assert session is not None and session.title == "Fix the overdraft bug"
+    finally:
+        loop.release.set()
+        await task
+
+
+@pytest.mark.asyncio
+async def test_a_private_run_leaves_the_conversation_untitled(tmp_path):
+    store = SessionStore(tmp_path / "private-title.db")
+    session_id = await store.create_session("coding")
+
+    loop, task = await _run_until_started(store, session_id, retain=False)
+    loop.release.set()
+    await task
+
+    session = await store.get_session(session_id)
+    assert session is not None and session.title == ""
+
+
+def test_the_title_is_the_first_line_of_the_prompt():
+    assert _title_from_prompt("\n  Explain this\n[BEGIN USER ATTACHMENT: a.txt]") == "Explain this"
+    assert len(_title_from_prompt("x" * 200)) == 80

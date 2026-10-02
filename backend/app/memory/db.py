@@ -920,6 +920,33 @@ class SessionStore:
                 self._purge_run_content(conn, str(row["id"]))
         return cursor.rowcount
 
+    def _prune_empty_sessions_sync(self, older_than_seconds: float) -> int:
+        """Delete conversations that were created but never used.
+
+        A first prompt creates its session before it is sent, so a send that
+        fails in between leaves an "(untitled)" conversation with nothing in it,
+        and nothing ever removed one. Only a session with no title, no message,
+        no run (a private run still leaves one), and no other row of any kind
+        qualifies, and only once it is old enough that no send can still be on
+        its way to it.
+        """
+
+        cutoff = time.time() - max(0.0, older_than_seconds)
+        with self._connect() as conn:
+            cursor = conn.execute(
+                "DELETE FROM sessions AS s "
+                "WHERE s.title='' AND s.created_at < ? "
+                "AND NOT EXISTS (SELECT 1 FROM messages WHERE session_id=s.id) "
+                "AND NOT EXISTS (SELECT 1 FROM runs WHERE session_id=s.id) "
+                "AND NOT EXISTS (SELECT 1 FROM plans WHERE session_id=s.id) "
+                "AND NOT EXISTS (SELECT 1 FROM approvals WHERE session_id=s.id) "
+                "AND NOT EXISTS (SELECT 1 FROM artifacts WHERE session_id=s.id) "
+                "AND NOT EXISTS (SELECT 1 FROM research_sources WHERE session_id=s.id) "
+                "AND NOT EXISTS (SELECT 1 FROM research_notes WHERE session_id=s.id)",
+                (cutoff,),
+            )
+        return cursor.rowcount
+
     def _update_run_status_sync(self, run_id: str, status: str) -> bool:
         with self._connect() as conn:
             cursor = conn.execute(
@@ -1596,6 +1623,9 @@ class SessionStore:
 
     async def interrupt_incomplete_runs(self) -> int:
         return await asyncio.to_thread(self._interrupt_incomplete_runs_sync)
+
+    async def prune_empty_sessions(self, *, older_than_seconds: float = 3_600) -> int:
+        return await asyncio.to_thread(self._prune_empty_sessions_sync, older_than_seconds)
 
     async def runs(self, session_id: str, limit: int = 100) -> list[RunRow]:
         return await asyncio.to_thread(self._runs_sync, session_id, limit)

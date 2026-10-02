@@ -54,6 +54,9 @@ async def _lifespan(_app: FastAPI):
     # Library indexing is owned by this process too; a document it was halfway
     # through when the last one exited will never finish on its own.
     await store.interrupt_incomplete_documents()
+    # A first prompt that failed to send left an empty "(untitled)" session;
+    # clear any old enough that no send can still be under way.
+    await store.prune_empty_sessions()
     try:
         yield
     finally:
@@ -65,7 +68,7 @@ async def _lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="open Friday",
-    version="2.1.2",
+    version="2.1.3",
     description="Local-first AI coding and research workspace.",
     lifespan=_lifespan,
 )
@@ -103,9 +106,12 @@ app.include_router(desktop_control_router)
 
 @app.get("/health")
 async def health() -> dict[str, object]:
-    """Liveness plus legacy/headless adapter diagnostics."""
+    """Liveness, version, and legacy/headless adapter diagnostics."""
     return {
         "status": "ok",
+        # Settings > Diagnostics shows which backend build is answering; the
+        # renderer is served by it, but can be stale after an update.
+        "version": app.version,
         "adapters": {
             "llm": active_backend_name(),
             "search": active_search_name(),

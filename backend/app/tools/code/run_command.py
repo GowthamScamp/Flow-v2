@@ -17,6 +17,7 @@ from .policy import (
     command_capabilities,
     command_requests_network,
     evaluate_command,
+    review_detail,
 )
 
 DEFAULT_TIMEOUT_S = 60
@@ -55,7 +56,7 @@ class RunCommandTool(Tool):
             ctx,
             needs_approval=policy.verdict == Verdict.NEEDS_APPROVAL,
             summary=command,
-            detail=policy.reason,
+            detail=review_detail(policy),
             kind="destructive_command" if policy.verdict == Verdict.NEEDS_APPROVAL else "command",
         )
         if gate is not None:

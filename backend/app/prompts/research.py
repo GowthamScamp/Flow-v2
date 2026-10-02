@@ -15,7 +15,8 @@ are backed by fetched sources. Follow this workflow:
 1. DECOMPOSE — break the question into a few specific sub-questions.
 2. SEARCH — run one focused web_search per sub-question.
 3. READ — fetch_page the most relevant results and read them in full; don't rely on snippets alone.
-4. NOTE — save_note each useful fact with its exact source URL. Only note what the source actually says.
+4. NOTE — save_note each useful fact with its exact source URL and an excerpt copied verbatim from that
+   page. Only note what the source actually says.
 5. SYNTHESIZE — once you have enough notes, call synthesize, then write the final report from what it
    returns: clear prose with inline [n] citations for every claim, ending with the numbered source list.
 

@@ -4,6 +4,29 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass, field
+from urllib.parse import urlsplit, urlunsplit
+
+
+def _alias_key(value: str) -> str:
+    """The comparable form of a source reference.
+
+    fetch_page validates a URL into its normalized spelling, so a page fetched
+    as ``https://example.com`` is registered as ``https://example.com/`` -- and
+    a model that then noted it under the URL it had actually requested was told
+    the source "was not fetched in this research run". Scheme and host case, an
+    empty path, and a fragment do not change which document is meant.
+    """
+
+    value = value.strip()
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        return value
+    if parts.scheme.lower() not in {"http", "https"} or not parts.netloc:
+        return value
+    return urlunsplit(
+        (parts.scheme.lower(), parts.netloc.lower(), parts.path or "/", parts.query, "")
+    )
 
 
 @dataclass(frozen=True)
@@ -70,13 +93,13 @@ class NotesStore:
             source = Source(existing.id, key, title, content, digest)
             self._sources[source.id - 1] = source
         for alias in [key, *(aliases or [])]:
-            self._source_aliases[alias.strip()] = source.id
+            self._source_aliases[_alias_key(alias)] = source.id
         if self._run_started:
             self._run_source_ids.add(source.id)
         return source
 
     def source_for(self, value: str) -> Source | None:
-        source_id = self._source_aliases.get(value.strip())
+        source_id = self._source_aliases.get(_alias_key(value))
         if source_id is None:
             return None
         return self._sources[source_id - 1]
@@ -86,7 +109,9 @@ class NotesStore:
         note = Note(
             id=len(self._notes) + 1,
             text=text.strip(),
-            source=source.strip(),
+            # The registered spelling, so one page noted under two equivalent
+            # URLs stays one source with one citation number.
+            source=registered.url if registered else source.strip(),
             excerpt=excerpt.strip() if excerpt else None,
             source_id=registered.id if registered else None,
         )

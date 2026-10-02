@@ -160,6 +160,14 @@ class QdrantVectorStore:
         timeout_seconds: float,
         local_path: "Path | None" = None,
     ) -> None:
+        if os.name == "nt":
+            # Hugging Face's cache has a supported copy-based fallback when
+            # Windows Developer Mode/symlink privileges are unavailable. Its
+            # default warning is promoted to an exception by our warning-clean
+            # release tests, though, aborting an otherwise valid first model
+            # download. Select the documented quiet fallback before importing
+            # qdrant-client/FastEmbed (which snapshots this variable at import).
+            os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
         from qdrant_client import QdrantClient
 
         self._local = local_path is not None
@@ -172,6 +180,19 @@ class QdrantVectorStore:
             # Embedded Qdrant: one process holds the directory, which is exactly
             # right for a desktop app with a single backend. No port is opened
             # and `timeout_seconds` is meaningless without a network hop.
+            #
+            # qdrant-client still probes SQLite's compile options with
+            # ``with sqlite3.connect(':memory:')``. A sqlite connection context
+            # commits/rolls back but does not close, so Python 3.14 reports a
+            # ResourceWarning at shutdown. Python 3.11+ exposes the same answer
+            # through sqlite3.threadsafety; seed Qdrant's cached decision and
+            # avoid that leaking compatibility probe.
+            import sqlite3
+
+            from qdrant_client.local.persistence import CollectionPersistence
+
+            if CollectionPersistence.CHECK_SAME_THREAD is None:
+                CollectionPersistence.CHECK_SAME_THREAD = sqlite3.threadsafety != 3
             local_path.mkdir(parents=True, exist_ok=True)
             self._client = QdrantClient(path=str(local_path))
         else:

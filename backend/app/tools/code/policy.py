@@ -133,6 +133,21 @@ def evaluate_command(command: str) -> PolicyResult:
     return PolicyResult(Verdict.ALLOW, "ordinary command")
 
 
+def review_detail(result: PolicyResult) -> str:
+    """What the approval dialog says about a command, in plain words.
+
+    The dialog used to show the policy's internal label -- "ordinary command"
+    -- as its only explanation of what was being asked.
+    """
+
+    if result.verdict is Verdict.NEEDS_APPROVAL:
+        return (
+            f"The command policy flags this as {result.reason}. "
+            "Check what it will change before allowing it."
+        )
+    return "Runs in the workspace folder. The command policy did not flag it as destructive."
+
+
 def command_requests_network(command: str) -> bool:
     """Return whether a command's ordinary purpose involves network egress.
 

@@ -93,14 +93,7 @@ from .run_registry import (
     resolve_session_approval,
     workspace_mutation_active,
 )
-from .sandbox.select import active_sandbox_name
-from .sandbox.local_sandbox import LocalSandbox
-from .sandbox.docker_sandbox import (
-    DockerSandbox,
-    docker_available,
-    docker_image_available,
-    project_runtime_image,
-)
+from .sandbox.select import active_sandbox_name, workspace_sandbox
 from .search.base import SearchError, SearchProvider
 from .search.select import (
     active_search_name,
@@ -368,6 +361,7 @@ def _build_for_mode(
                 fetch_timeout_seconds=fetch_timeout_seconds,
                 web_enabled=True,
                 permission_policy=permission_policy,
+                approve=approve,
                 persist_source=(
                     research_persistence.persist_source if research_persistence else None
                 ),
@@ -387,6 +381,7 @@ def _build_for_mode(
             fetch_timeout_seconds=fetch_timeout_seconds,
             web_enabled=research_web_enabled,
             permission_policy=permission_policy,
+            approve=approve,
             persist_source=(research_persistence.persist_source if research_persistence else None),
             persist_note=(research_persistence.persist_note if research_persistence else None),
         )
@@ -420,6 +415,17 @@ def _message_to_wire(m: ChatMessage) -> dict[str, Any]:
             {"id": tc.id, "name": tc.name, "arguments": tc.arguments} for tc in m.tool_calls
         ],
     }
+
+
+def _title_from_prompt(text: str) -> str:
+    """A conversation title from its first prompt: the first line, trimmed.
+
+    Only the first line, because a prompt carrying an attachment continues
+    with the attachment's contents, which make a poor title.
+    """
+
+    first = next((line.strip() for line in text.splitlines() if line.strip()), "")
+    return first[:80]
 
 
 def _report_title(markdown: str) -> str:
@@ -962,6 +968,7 @@ class _Connection:
                 # its optimistic copy and deduplicates this first run event.
                 # Private completion purges it atomically.
                 await self.send("prompt_started", {"text": text})
+                await self._title_untitled_session(text)
                 if self._vectors is not None:
                     try:
                         recalled = await self._vectors.recall(
@@ -1426,20 +1433,18 @@ class _Connection:
                             "Private run data could not be fully removed from local "
                             "storage. Close and restart open Friday before continuing."
                         )
-        await self.send(
-            "notification",
-            {
-                "level": "error" if status == "failed" else "info",
-                "title": (
-                    "open Friday task failed"
-                    if status == "failed"
-                    else "open Friday task cancelled"
-                    if status == "cancelled"
-                    else "open Friday task completed"
-                ),
-                "message": error_message or outcome,
-            },
-        )
+        if status == "failed":
+            # Only a failure earns a toast. A completed or stopped run is
+            # already on screen in the conversation it belongs to, and the
+            # toast for it read "success" while covering the composer.
+            await self.send(
+                "notification",
+                {
+                    "level": "error",
+                    "title": "open Friday task failed",
+                    "message": error_message or "The run did not finish.",
+                },
+            )
         text = "".join(self._message_text)
         if text:
             await self.send("message_completed", {"content": text})
@@ -1597,12 +1602,16 @@ class _Connection:
                     self._session_id, context_summary=self._loop.context_summary
                 )
 
-            # First user message doubles as the session title.
+            # First user message doubles as the session title. Normally already
+            # set when the prompt was accepted; this covers a run that started
+            # before that write could land.
             session = await self._store.get_session(self._session_id)
             if session is not None and not session.title:
                 first_user = next((m for m in history if m.role == "user"), None)
                 if first_user and first_user.content:
-                    await self._store.set_title(self._session_id, first_user.content[:80])
+                    await self._store.set_title(
+                        self._session_id, _title_from_prompt(first_user.content)
+                    )
 
         except Exception as exc:
             await self._send_soft_error(f"could not save session: {exc}")
@@ -1615,6 +1624,26 @@ class _Connection:
                 await self._index_turn(tail)
             except Exception as exc:
                 await self._report_memory_degraded("write", exc)
+
+    async def _title_untitled_session(self, text: str) -> None:
+        """Name a new conversation as soon as its first prompt is accepted.
+
+        The title used to be written only when the first turn finished, so a
+        conversation sat in the sidebar as "(untitled)" for the whole of its
+        first run -- minutes, for a coding task. Private runs keep no title,
+        as they keep no messages.
+        """
+
+        if not self._retain_history or self._store is None or self._session_id is None:
+            return
+        try:
+            session = await self._store.get_session(self._session_id)
+            title = _title_from_prompt(text)
+            if session is not None and not session.title and title:
+                await self._store.set_title(self._session_id, title)
+        except Exception:
+            # Cosmetic; the end-of-turn write retries it.
+            pass
 
     async def _index_turn(self, tail: list) -> None:
         """Summarize the turn as one memory: what was asked, what was answered."""
@@ -1739,30 +1768,27 @@ async def chat_socket(ws: WebSocket) -> None:
                 )
                 await ws.close(code=4404)
                 return
-            if existing is None:
-                session_id = None  # unknown id — fall through to a new session
-            else:
-                session_row = existing
-                restored = await store.messages(session_id)
-                workspace_snapshot = existing.workspace_snapshot or {}
-                persisted_workspace = workspace_snapshot.get("path")
-                if isinstance(persisted_workspace, str) and persisted_workspace:
-                    workspace = persisted_workspace
-                permission_snapshot = existing.permission_snapshot or {}
-                persisted_permission = permission_snapshot.get("mode")
-                raw_capabilities = permission_snapshot.get("capabilities")
-                if isinstance(raw_capabilities, dict):
-                    resolved_permission_policy = {
-                        str(key): str(value)
-                        for key, value in raw_capabilities.items()
-                        if isinstance(key, str) and isinstance(value, str)
-                    }
-                approval = {
-                    "supervised": ApprovalMode.AUTO.value,
-                    "strict": ApprovalMode.READ_ONLY.value,
-                    "full": ApprovalMode.FULL.value,
-                }.get(str(persisted_permission), approval)
-                mode = existing.mode  # the session's mode wins over the query param
+            session_row = existing
+            restored = await store.messages(session_id)
+            workspace_snapshot = existing.workspace_snapshot or {}
+            persisted_workspace = workspace_snapshot.get("path")
+            if isinstance(persisted_workspace, str) and persisted_workspace:
+                workspace = persisted_workspace
+            permission_snapshot = existing.permission_snapshot or {}
+            persisted_permission = permission_snapshot.get("mode")
+            raw_capabilities = permission_snapshot.get("capabilities")
+            if isinstance(raw_capabilities, dict):
+                resolved_permission_policy = {
+                    str(key): str(value)
+                    for key, value in raw_capabilities.items()
+                    if isinstance(key, str) and isinstance(value, str)
+                }
+            approval = {
+                "supervised": ApprovalMode.AUTO.value,
+                "strict": ApprovalMode.READ_ONLY.value,
+                "full": ApprovalMode.FULL.value,
+            }.get(str(persisted_permission), approval)
+            mode = existing.mode  # the session's mode wins over the query param
         if not session_id:
             identity = RunIdentity(
                 session_id=None,
@@ -1779,19 +1805,26 @@ async def chat_socket(ws: WebSocket) -> None:
             )
             await ws.close(code=4400)
             return
-        if not session_id:
-            session_id = await store.create_session(mode)
-    except Exception as exc:
+    except Exception:
         # Storage is a prerequisite, not a convenience: every run is persisted as
         # it streams, so a broken store is reported and the socket is closed rather
-        # than silently downgrading to a conversation that would vanish.
+        # than silently downgrading to a conversation that would vanish. The
+        # exception can carry a database path and SQL; it goes to the log, and
+        # the renderer gets a message it can act on.
+        _log.exception("session storage could not be opened")
         await ws.send_json(
             RunIdentity(
                 session_id=session_id,
                 protocol_version=protocol_version,
             ).envelope(
                 "error",
-                {"code": "memory_unavailable", "message": f"memory unavailable: {exc}"},
+                {
+                    "code": "memory_unavailable",
+                    "message": (
+                        "Local conversation storage could not be opened. "
+                        "Restart open Friday; Settings > Diagnostics has the logs."
+                    ),
+                },
             )
         )
         await ws.close(code=1011)
@@ -1847,28 +1880,12 @@ async def chat_socket(ws: WebSocket) -> None:
                 provider_name = f"{selected_profile.kind.value}:{selected_profile.model}"
             elif mode in {"coding", "research", "chat"}:
                 raise ValueError("this session has no provider snapshot; rebind it in settings")
-            if mode == "coding":
-                workspace_profile = session_row.workspace_snapshot or {}
-                execution_profile = str(workspace_profile.get("execution_profile", "no_exec"))
-                trusted = bool(workspace_profile.get("trusted", False))
-                if workspace and execution_profile == "trusted_host":
-                    if not trusted:
-                        raise ValueError("trusted host execution requires a trusted workspace")
-                    selected_sandbox = LocalSandbox(workspace, allow_host_execution=True)
-                    sandbox_name = "trusted-host"
-                elif workspace and execution_profile == "docker":
-                    if not docker_available():
-                        raise ValueError("Docker is selected but its daemon is not available")
-                    image = project_runtime_image(workspace)
-                    if not docker_image_available(image):
-                        raise ValueError(
-                            f"Docker image '{image}' is not installed. Pull and review it before use."
-                        )
-                    selected_sandbox = DockerSandbox(workspace, image=image)
-                    sandbox_name = f"docker:{image}"
-                elif workspace:
-                    selected_sandbox = LocalSandbox(workspace, allow_host_execution=False)
-                    sandbox_name = "no-exec"
+            if mode == "coding" and workspace:
+                # Probes Docker with subprocesses; keep them off the event loop.
+                selected_sandbox, resolved_name = await asyncio.to_thread(
+                    workspace_sandbox, workspace, session_row.workspace_snapshot
+                )
+                sandbox_name = resolved_name or sandbox_name
             if mode == "research" and not demo:
                 settings_service = settings_service or get_settings_service()
                 (

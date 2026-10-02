@@ -176,12 +176,14 @@ def research_mona_lisa_scenario() -> list[MockTurn]:
                     "save_note",
                     text="The Mona Lisa was painted by Leonardo da Vinci (c. 1503–1519).",
                     source=_PAINTER_URL,
+                    excerpt="Art historians date the work to between 1503 and 1519.",
                 ),
                 _call(
                     "r4",
                     "save_note",
                     text="The sitter is generally identified as Lisa Gherardini.",
                     source=_PAINTER_URL,
+                    excerpt="The sitter is generally identified as Lisa Gherardini",
                 ),
             ]
         ),
@@ -195,12 +197,14 @@ def research_mona_lisa_scenario() -> list[MockTurn]:
                     "save_note",
                     text="The Mona Lisa is on permanent display at the Louvre Museum in Paris, France.",
                     source=_LOCATION_URL,
+                    excerpt="The Mona Lisa is on permanent display at the Louvre Museum in Paris",
                 ),
                 _call(
                     "r8",
                     "save_note",
                     text="It is one of the most visited artworks in the world.",
                     source=_LOCATION_URL,
+                    excerpt="It is among the most visited artworks in the world",
                 ),
             ]
         ),

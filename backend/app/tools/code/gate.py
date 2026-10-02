@@ -130,10 +130,14 @@ async def gate_network(ctx: ToolContext, *, command: str) -> ToolResult | None:
     decision = await ctx.approve(
         ApprovalRequest(
             kind="network",
-            summary=f"allow network access for: {command}",
+            summary=f"Allow network access for: {command}",
+            # Says why this is a second question about the same command: the
+            # dialog used to follow the command's own approval with no reason
+            # given, which read as the app asking twice by mistake.
             detail=(
-                "This command may send workspace data to, or download code from, "
-                "external systems. Permission applies only to this command."
+                "Commands here are not network-isolated, so reaching the network is "
+                "a separate decision. With it, this command could send workspace "
+                "data out or download code. This applies to this command only."
             ),
             tool_call_id=ctx.current_tool_call_id,
         )

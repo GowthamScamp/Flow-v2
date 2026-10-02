@@ -97,11 +97,12 @@ class ToolRegistry:
         # shared gates, where diffs and command details are available. Reads and
         # integrations without a later gate are confirmed here.
         if decision == "ask" and name not in _GATED_TOOLS:
+            summary, detail = _approval_text(name, capability, parsed.value)
             approval = await self._ctx.approve(
                 ApprovalRequest(
                     kind=capability or "tool",
-                    summary=f"Allow {name} for this action",
-                    detail=f"This tool requires the '{capability}' capability.",
+                    summary=summary,
+                    detail=detail,
                     tool_call_id=tool_call_id,
                 )
             )
@@ -121,6 +122,34 @@ class ToolRegistry:
         finally:
             self._ctx.current_tool_call_id = previous_call_id
             self._ctx.current_tool_name = previous_name
+
+
+def _approval_text(
+    name: str, capability: str | None, args: dict[str, Any]
+) -> tuple[str, str]:
+    """What an ungated approval asks, in terms of what will actually happen.
+
+    "Allow web_search for this action" asked the user to approve a request they
+    could not see. A network call is the one ask where the exact query or URL is
+    the thing being decided on.
+    """
+
+    if name == "web_search":
+        query = str(args.get("query", "")).strip()[:500]
+        return (
+            f"Search the web for “{query}”" if query else "Search the web",
+            "The query is sent to the configured search service.",
+        )
+    if name == "fetch_page":
+        url = str(args.get("url", "")).strip()[:2_000]
+        return (
+            f"Read {url}" if url else "Read a web page",
+            "open Friday fetches this page from its site.",
+        )
+    return (
+        f"Allow {name} for this action",
+        f"This tool requires the '{capability}' capability.",
+    )
 
 
 class _Parsed:

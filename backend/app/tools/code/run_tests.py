@@ -17,6 +17,7 @@ from .policy import (
     command_capabilities,
     command_requests_network,
     evaluate_command,
+    review_detail,
 )
 
 DEFAULT_TIMEOUT_S = 300
@@ -73,8 +74,15 @@ class RunTestsTool(Tool):
                 ctx,
                 needs_approval=policy.verdict == Verdict.NEEDS_APPROVAL,
                 summary=command,
-                detail=policy.reason,
-                kind="destructive_command",
+                detail=review_detail(policy),
+                # Only a command the policy flags is destructive. This said so
+                # for every test run, so the review dialog introduced
+                # `python -m pytest` as a destructive command.
+                kind=(
+                    "destructive_command"
+                    if policy.verdict == Verdict.NEEDS_APPROVAL
+                    else "command"
+                ),
                 capability="code_execution",
             )
         else:

@@ -9,18 +9,26 @@ from ..base import Tool, ToolContext, ToolResult
 
 class SaveNoteTool(Tool):
     name = "save_note"
+    # The excerpt is required, and says so. It used to be advertised as optional
+    # while every note in the app -- which always persists research -- was
+    # refused without one, so a model following the schema spent its rounds on
+    # rejected notes.
     description = (
-        "Save a concise fact from a fetched source URL. Optionally include the exact "
-        "supporting excerpt; it is verified against the fetched document."
+        "Save a concise fact from a fetched source URL, with the exact supporting "
+        "excerpt copied from that page; the excerpt is verified against the fetched "
+        "document."
     )
     parameters = {
         "type": "object",
         "properties": {
             "text": {"type": "string", "description": "One factual point, in your own words."},
             "source": {"type": "string", "description": "The exact fetched source URL."},
-            "excerpt": {"type": "string", "description": "Optional exact supporting source text."},
+            "excerpt": {
+                "type": "string",
+                "description": "The sentence(s) supporting the fact, copied verbatim from the fetched page.",
+            },
         },
-        "required": ["text", "source"],
+        "required": ["text", "source", "excerpt"],
     }
 
     async def execute(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
@@ -54,7 +62,8 @@ class SaveNoteTool(Tool):
                 )
         if ctx.persist_note is not None and not excerpt:
             return ToolResult.failure(
-                "a verbatim supporting excerpt is required for persistent research notes."
+                "a verbatim supporting excerpt is required for persistent research notes. "
+                "Call save_note again with `excerpt` copied exactly from the fetched page."
             )
 
         note = ctx.notes.add(text, source, excerpt=excerpt)

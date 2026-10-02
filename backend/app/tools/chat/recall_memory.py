@@ -46,7 +46,7 @@ class RecallMemoryTool(Tool):
         if ctx.recall_memory is None:
             return ToolResult.failure(
                 "no conversation memory is available for this run. Semantic "
-                "memory is switched off in Settings > Privacy."
+                "memory is switched off in Settings > Vector memory."
             )
         query = str(args.get("query") or "").strip()
         if not query:

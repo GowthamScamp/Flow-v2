@@ -96,3 +96,49 @@ async def test_run_tests_reports_pass_and_fail(tmp_path):
     assert ok.ok and "code 0" in ok.output
     bad = await RunTestsTool().execute({"command": "exit 1"}, ctx)
     assert not bad.ok and "code 1" in bad.error
+
+
+@pytest.mark.asyncio
+async def test_a_test_run_is_reviewed_as_a_command_with_its_reasons_in_words(tmp_path):
+    # Every recognised test run was presented as a "destructive command", with
+    # the policy's internal label -- "ordinary command" -- as its explanation,
+    # and the separate network question never said why it was being asked.
+    seen: list[ApprovalRequest] = []
+
+    async def _record(req: ApprovalRequest) -> ApprovalDecision:
+        seen.append(req)
+        return ApprovalDecision.reject()
+
+    ctx = ToolContext(
+        workspace_dir=str(tmp_path),
+        sandbox=LocalSandbox(tmp_path, allow_host_execution=True),
+        approval_mode=ApprovalMode.AUTO,
+        approve=_record,
+        permission_policy={"code_execution": "ask", "external_apis": "ask"},
+    )
+    await RunTestsTool().execute({"command": "pytest"}, ctx)
+
+    assert [req.kind for req in seen] == ["command"]
+    assert "ordinary command" not in seen[0].detail
+    assert "did not flag it" in seen[0].detail
+
+
+@pytest.mark.asyncio
+async def test_the_network_question_says_why_it_is_separate(tmp_path):
+    seen: list[ApprovalRequest] = []
+
+    async def _approve(req: ApprovalRequest) -> ApprovalDecision:
+        seen.append(req)
+        return ApprovalDecision.approve()
+
+    ctx = ToolContext(
+        workspace_dir=str(tmp_path),
+        sandbox=LocalSandbox(tmp_path, allow_host_execution=True),
+        approval_mode=ApprovalMode.AUTO,
+        approve=_approve,
+        permission_policy={"shell_commands": "ask", "external_apis": "ask"},
+    )
+    await RunCommandTool().execute({"command": "echo hi"}, ctx)
+
+    assert [req.kind for req in seen] == ["command", "network"]
+    assert "not network-isolated" in seen[1].detail
