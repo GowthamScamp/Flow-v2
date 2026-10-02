@@ -647,15 +647,19 @@ backend tests
 -> packaged backend boot check
 -> electron-builder NSIS installer and portable executable
 -> Windows launch/authentication/smoke check
+-> opt-in clean-cache FastEmbed/embedded-Qdrant frozen-backend smoke
 ```
 
 Outputs are written under `desktop/release/`.
 
-The 2026-09-19 v2.1.2 Windows run passed 758 backend tests with 4 explicit
-Windows symlink-capability skips and 439 frontend tests across 53 files, stable
-over two frontend runs. It produced
-`open Friday Setup 2.1.2.exe` and `open Friday-2.1.2-portable.exe`; both
-passed backend/auth/renderer smoke checks and checksum verification. They are
+The 2026-09-26 v2.1.3 Windows run used Node.js 22.16.0 and Python 3.14.6. It
+passed 785 backend tests with 4 explicit Windows symlink-capability skips in
+both clean Python environments and 441 frontend tests across 53 files, stable
+over two frontend runs. It produced `open Friday Setup 2.1.3.exe` and
+`open Friday-2.1.3-portable.exe`; both passed backend/auth/renderer smoke checks,
+seven hardened Electron-fuse checks, exact 97-file frontend parity, and checksum
+verification. The mandatory clean-cache FastEmbed/embedded-Qdrant gate passed
+directly and through the frozen document API. All four Windows binaries are
 unsigned development artifacts and are not a production release. Frontend and
 desktop npm audits both reported zero vulnerabilities.
 

@@ -1,7 +1,7 @@
 {
   "name": "open-friday",
   "productName": "open Friday",
-  "version": "2.1.2",
+  "version": "2.1.3",
   "author": "Gowtham",
   "description": "open Friday local-first AI coding and research workspace.",
   "private": true,
@@ -21,6 +21,7 @@
     "boot-check": "node scripts/boot-check.mjs",
     "smoke:packaged": "node scripts/boot-check.mjs --packaged",
     "smoke:portable": "node scripts/boot-check.mjs --portable",
+    "smoke:local-rag:packaged": "node scripts/local-rag-check.mjs --packaged",
     "verify:release-version": "node scripts/verify-release-version.mjs",
     "verify:fuses:win": "node scripts/verify-electron-fuses.mjs \"release/win-unpacked/open Friday.exe\"",
     "verify:fuses:linux": "node scripts/verify-electron-fuses.mjs release/linux-unpacked/open-friday",

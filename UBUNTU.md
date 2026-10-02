@@ -5,8 +5,8 @@ Python backend must not be cross-compiled from Windows.
 
 ## Supported release artifacts
 
-- AppImage
-- Debian package (`.deb`)
+- `open Friday-2.1.3-ubuntu-x64.AppImage`
+- `open Friday-2.1.3-ubuntu-x64.deb`
 - bundled Linux PyInstaller backend
 
 ## Build prerequisites
@@ -25,7 +25,11 @@ sudo apt-get install -y \
   python3-venv
 ```
 
-Install Node.js 22.12 or later using the organization-approved method.
+Release qualification pins Node.js 22.16.0. Use that version (or the exact
+version configured by the release workflow), not merely any newer local Node.
+The release workflow also pins Python 3.14.x to match the Windows frozen
+backend; the native Ubuntu run must confirm that every locked dependency has a
+compatible Linux wheel.
 
 Optional runtime prerequisites are not installed by open Friday:
 
@@ -43,8 +47,8 @@ dedicated backend release environment:
 npm --prefix frontend ci
 npm --prefix desktop ci
 npm --prefix desktop run prepare:backend
-backend/.release-venv/bin/python -m ruff check --select E9,F backend/app backend/tests backend/live_tests
-backend/.release-venv/bin/python -m compileall -q backend/app backend/scripts backend/live_tests
+backend/.release-venv/bin/python -m ruff check --select E9,F,B,ASYNC,RUF006 backend/app backend/tests backend/live_tests
+backend/.release-venv/bin/python -m compileall -q backend/app backend/scripts backend/tests backend/live_tests
 backend/.release-venv/bin/python -m pip check
 backend/.release-venv/bin/python -m pytest -q backend/tests
 ```
@@ -87,7 +91,7 @@ The script deliberately rejects WSL. Release binaries must be produced on a
 native Ubuntu host or by `.github/workflows/build-ubuntu.yml`; PyInstaller output
 is platform-native and must not be copied from a Windows environment.
 
-As of the 2026-09-19 v2.1.2 verification, this native Ubuntu pipeline was not
+As of the 2026-09-26 v2.1.3 verification, this native Ubuntu pipeline was not
 executed from the Windows release host. No AppImage, DEB, keyring, or Linux
 backend result is claimed until the Ubuntu workflow completes.
 
@@ -108,6 +112,8 @@ The release gate must confirm:
 11. provider keys use the Linux credential/keyring backend;
 12. the backend stops with the desktop process.
 13. `SHA256SUMS-linux.txt` verifies both distributable artifacts.
+14. `CODECHAT_RUN_LIVE_FASTEMBED=1 npm run smoke:local-rag:packaged` passes
+    from an isolated empty model cache.
 
 ## Managed vLLM on Ubuntu
 
@@ -226,6 +232,8 @@ steps:
   - verify and publish `SHA256SUMS-linux.txt` with the artifacts
 ```
 
-Live OpenRouter, Ollama, vLLM, Tavily/search, and Qdrant tests are separate
-opt-in jobs gated by `CODECHAT_RUN_LIVE_<SERVICE>=1` and explicit
-prerequisites. Offline packaging tests must still pass without them.
+Live OpenRouter, Ollama, vLLM, Tavily/search, and remote-Qdrant tests are
+separate opt-in jobs gated by `CODECHAT_RUN_LIVE_<SERVICE>=1` and explicit
+prerequisites. Offline packaging tests must still pass without those external
+services. FastEmbed/embedded Qdrant is a built-in feature, so its explicit
+`CODECHAT_RUN_LIVE_FASTEMBED=1` qualification is mandatory before release.

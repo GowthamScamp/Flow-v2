@@ -417,6 +417,10 @@ bundled.
 
 The production frontend is route-split and manifest-checked: the entry chunk
 must remain below 500 KiB and any isolated lazy chunk below 700 KiB. The
-2026-09-19 v2.1.2 Windows verification produced a 126.7 KiB entry and a
-622.6 KiB lazy C++ grammar; 758 backend tests (4 Windows symlink-capability
-skips) and 439 frontend tests passed.
+2026-09-26 v2.1.3 Windows verification produced a 126.7 KiB entry and a
+622.6 KiB lazy C++ grammar; 785 backend tests (4 Windows symlink-capability
+skips) passed in both clean Python 3.14.6 environments, and 441 frontend tests
+across 53 files passed twice under Node.js 22.16.0. The clean-cache FastEmbed
+and embedded-Qdrant round trip passed both directly and through the frozen
+backend document API. The local Windows binaries remain unsigned development
+artifacts pending signing, native Ubuntu qualification, and manual Electron QA.

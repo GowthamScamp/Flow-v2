@@ -41,13 +41,13 @@ failing test, watch it fail for the right reason, then fix.
 - Four storage anchors never renamed: `%APPDATA%\code-chat`,
   `CREDENTIAL_SERVICE_NAME = "CODE_CHAT"`, `code_chat.db`,
   `.code-chat-recovery-` prefix.
-- No git operations at any point — local-only, per explicit repeated
-  instruction.
-- No daemons started, no live provider calls — mocked transports throughout,
-  except the one deliberate exception below.
-- The one exception: FastEmbed's one-time ~130 MB model download, which only
-  ever happens when a user indexes their first document — never triggered
-  during this work.
+- No mutating git operation, push, tag, deployment, or publication — local-only,
+  per explicit repeated instruction.
+- No live external-provider calls — OpenRouter, Ollama, vLLM, Tavily, and remote
+  Qdrant remain explicitly `not executed`.
+- The required exception is FastEmbed's one-time model download. It was
+  deliberately executed in isolated temporary caches for both the direct and
+  frozen-backend local-RAG qualifications, then cleaned up.
 - `js-yaml` override kept on the 4.x line (now 4.3.2) in both
   `frontend/package.json` and `desktop/package.json`, or `generate:api` breaks.
 - No new CSS breakpoints beyond the sanctioned 820px / 1100px.
@@ -176,48 +176,55 @@ failing test, watch it fail for the right reason, then fix.
 
 ## 8. Verification performed
 
-Every item above was built guard-first: a failing test was written and
-confirmed to fail for the right reason before the corresponding code landed.
-On top of that, full-suite gates were run repeatedly:
+Final qualification was run on 2026-09-26 with Node.js 22.16.0 and Python
+3.14.6:
 
-- Backend test suite: **746 passed / 4 skipped**, in both the development
-  virtualenv and the release virtualenv used to freeze the shipped binary.
-- Frontend test suite: **439 passed**, run twice in a row (a known Shiki
-  warm-up flake means a single run isn't trusted), TypeScript compiles clean.
-- Dependency audits: `npm audit` clean for both `frontend/` and `desktop/`;
-  `pip_audit` reports no known vulnerabilities against the locked
-  requirements.
-- Mutation testing: 165 deliberately-broken variants of the new code were run
-  against the new tests — **165/165 caught**, i.e. every test actually fails
-  when the code it's meant to protect is broken, not just when something
-  unrelated changes.
-- The generated API client was regenerated after every schema change and the
-  build stayed clean.
-- **The Windows installers were rebuilt** from the final code (both NSIS
-  installer and portable `.exe`), and:
-  - the **packaged** build's smoke test passed: backend healthy, authenticated
-    transport healthy, renderer ready;
-  - the **portable** build's smoke test passed with the same three checks;
-  - SHA256 checksums were recorded for both artifacts.
-- The graph fixes specifically were re-verified against a **real** 1,879-node
-  graph built from this project's own backend source (not a hand-written
-  fixture), confirming all 101 real groups open correctly and node lookups by
-  id resolve to the correct node even where labels collide.
+- Backend test suite: **785 passed / 4 documented Windows symlink-capability
+  skips**, warning-clean in both freshly created development and release
+  environments.
+- Frontend test suite: **441 passed across 53 files**, twice consecutively;
+  TypeScript and the production build passed. The entry bundle is 126.7 KiB
+  and the isolated lazy C++ grammar is 622.6 KiB, within their limits.
+- Dependency and source gates: both npm audits and both Python lock audits
+  report no known vulnerabilities; dependency trees, both `pip check`s,
+  expanded Ruff `E9,F,B,ASYNC,RUF006`, Python compilation, the 408-file secret
+  scan, 20 Node syntax checks, two workflow YAML files, whitespace, and LF
+  policy pass.
+- OpenAPI JSON and generated TypeScript were regenerated twice and were
+  byte-identical on the second generation.
+- The mandatory clean-cache FastEmbed/embedded-Qdrant test passed a real model
+  download, ONNX inference, semantic write/recall/delete, client close, and
+  temporary-cache cleanup. The frozen-backend smoke independently passed
+  authenticated document indexing, retrieval, deletion, and cleanup.
+- Fresh 2.1.3 Windows installer and portable artifacts were built with the
+  pinned toolchains. Exact frontend parity is 97/97 files; version checks,
+  checksums, all seven hardened Electron fuses, packaged boot, portable boot,
+  authenticated backend health, renderer readiness, and descendant shutdown
+  pass.
+- The earlier mutation campaign remains recorded at **165/165 caught**. It was
+  not rerun because this qualification changed release metadata, lifecycle
+  compatibility, and release gates rather than the previously mutated feature
+  logic.
+- The Qdrant degraded adapter is already consistently named
+  `qdrant-degraded` in the implementation and regression tests; it is not an
+  open defect.
 
-## 9. What is genuinely not done, by design or by your choice
+## 9. Remaining publication gates
 
-These are the only two open items, and neither blocks anything above:
+The source and local Windows development artifacts are qualified, but 2.1.3 is
+not yet publishable:
 
-1. **The ONNX/FastEmbed model has not been proven to actually download and
-   embed a real vector.** Everything up to that point is proven — the native
-   library files are packaged correctly, and the embedded Qdrant store opens
-   correctly inside the frozen binary. Proving the last step requires
-   triggering the real ~130 MB one-time model download, which the plan
-   explicitly avoided doing automatically. This will only happen if you ask
-   for it, or naturally the first time a real user adds a document to their
-   library.
-2. **`UnavailableQdrantVectorStore.health()` reports a slightly inconsistent
-   adapter name** (`"qdrant"` instead of its own `"qdrant-degraded"`). This
-   predates this work, nothing currently reads that field, and an existing
-   test currently pins the old value on purpose. Left as-is rather than
-   changed incidentally; flag if you want it corrected.
+1. **Authenticode signing is unavailable.** The installer, portable executable,
+   unpacked Electron executable, and frozen backend all report `NotSigned`.
+2. **Native Ubuntu qualification is not executed.** AppImage/DEB creation,
+   checksums, package installation, keyring behavior, native backend/application
+   smoke, and provenance attestations must pass on the exact reviewed commit.
+3. **Manual Electron QA is not executed.** The onboarding, all-mode, library,
+   graph, research, privacy, reconnect, permissions, keyboard/focus, theme,
+   reduced-motion, error-state, and 900/1100 px matrix remains a release gate.
+4. **Optional external services are not executed.** OpenRouter, Ollama, vLLM,
+   Tavily, and remote Qdrant need their explicit live gates and infrastructure;
+   this is reported honestly and does not replace their mocked contract tests.
+
+No commit, push, tag, deployment, credential creation, or public release was
+performed.

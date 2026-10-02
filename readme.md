@@ -186,9 +186,11 @@ touches files or runs commands. Its only tools are read-only retrieval over the
 document library and past conversations, and they exist only while semantic
 memory is on.
 
-**Context and runtime.** Plan, Files, Changes, Graph, Sources, Report, Trace,
-and, in chat, Library share the contextual panel. Approved commands, tests, and
-Problems use the resizable runtime panel. Both become drawers on narrow windows.
+**Context and runtime.** One contextual panel shows what applies to the
+conversation: Plan, Files, Changes, Graph, and Trace in coding; Plan, Sources,
+Report, and Trace in research; Library (and Trace, once retrieval runs) in chat.
+Approved commands, tests, and Problems use the resizable runtime panel, which
+chat does not have. Both become drawers on narrow windows.
 
 **Document library (chat).** Turn on semantic memory in Settings > Vector
 memory, then add text, Markdown, source code, or PDF files of up to 20 MB from
@@ -213,6 +215,13 @@ and keeps working when the primary is down or rate-limited. A fallback raises a
 toast and updates the capability chip, so the answer's provenance is never
 silently different from what you selected. Turn that off with "Fall back to
 built-in DuckDuckGo search".
+
+**Web access.** Every permission preset asks before external network access, and
+research's searches and page reads are exactly that. The review dialog names
+the query or URL, and "Allow web access this turn" covers the rest of the turn's
+searches and reads in one decision; like the write grant, it ends with the turn
+and never covers a command or a file write. A note must quote the fetched page
+verbatim, which is checked against the page before the note is kept.
 
 **Research depth.** A Perplexica profile chooses which corpora it searches (web,
 academic, discussions) and can carry standing analyst instructions. The model
@@ -256,7 +265,8 @@ agent tools and do not change what the agent may do without approval.
 **Settings and tasks.** Settings opens as a right-side drawer over the screen
 you were on, which stays mounted — so streaming, transcript scroll, and composer
 text survive opening and closing it. Task Center shows runs that remain active
-while navigating between screens.
+while navigating between screens; inside a conversation it is in the top bar,
+elsewhere in the bottom corner.
 
 **Getting around.** The command palette (`Ctrl K` by default) searches
 conversations, workspaces, artifact surfaces, runtime output, and Settings.
@@ -451,6 +461,8 @@ npm ci
 npm run dist:win
 npm run smoke:packaged
 npm run smoke:portable
+$env:CODECHAT_RUN_LIVE_FASTEMBED = "1"
+npm run smoke:local-rag:packaged
 Get-Content .\release\SHA256SUMS-win32.txt
 ```
 
@@ -506,24 +518,27 @@ See [UBUNTU.md](UBUNTU.md). Do not cross-compile the Python backend from Windows
 The native pipeline launches the unpacked app, AppImage, and installed Debian
 package and writes `SHA256SUMS-linux.txt`.
 
-### Status of the last full run (2026-09-19, Windows 11 x64, v2.1.2)
+### Status of the last full run (2026-09-26, Windows 11 x64, v2.1.3)
 
 | Gate | Result |
 |---|---|
-| Backend `pytest -q` (checkout `.venv`) | 758 passed, 4 platform-capability skips; warning-clean |
-| Backend `pytest -q` (clean `.release-venv`) | 758 passed, 4 platform-capability skips; warning-clean |
-| Frontend Vitest | 439 passed (53 files), stable across two consecutive runs |
+| Release toolchains | Node.js 22.16.0 and Python 3.14.6 |
+| Backend `pytest -q` (clean checkout `.venv`) | 785 passed, 4 platform-capability skips; warning-clean |
+| Backend `pytest -q` (clean `.release-venv`) | 785 passed, 4 platform-capability skips; warning-clean |
+| Frontend Vitest | 441 passed (53 files), stable across two consecutive runs |
 | Frontend `tsc -b --noEmit` | clean — includes the API contract assertions |
 | Frontend `vite build` | succeeded; 126.7 KiB entry, 622.6 KiB isolated lazy C++ grammar |
 | API contract (`generate:api`) | regenerated and hash-identical on a second generation |
 | `npm audit` (frontend, desktop) | 0 vulnerabilities each |
 | `pip-audit --skip-editable` (Windows and Ubuntu locks) | no known vulnerabilities |
 | `pip check` (both environments) | no broken requirements |
-| Ruff `E9,F`, Python compilation, secret scan | clean |
-| Electron/frontend `node --check` | clean across 19 JavaScript build/runtime scripts |
-| `dist:win` (NSIS + portable) | built `open Friday Setup 2.1.2.exe` and `open Friday-2.1.2-portable.exe` |
+| Ruff `E9,F,B,ASYNC,RUF006`, Python compilation, secret scan | clean; 408 source files scanned |
+| Electron/frontend `node --check` | clean across 20 JavaScript build/runtime scripts |
+| `dist:win` (NSIS + portable) | built `open Friday Setup 2.1.3.exe` and `open Friday-2.1.3-portable.exe` |
 | `smoke:packaged` | PASS (packaged) — frozen backend, authenticated transport, renderer |
 | `smoke:portable` | PASS (portable) — same gates from the extracted portable |
+| Direct FastEmbed + embedded-Qdrant live gate | PASS — clean-cache model download, inference, semantic recall, delete, and cleanup |
+| `smoke:local-rag:packaged` | PASS — clean-cache frozen-backend document index, authenticated retrieval, delete, and cleanup |
 | Artifact/source parity | frontend 97/97 files byte-identical; versions, fuses, and both recorded checksums verified |
 
 The Vitest row records two runs on purpose. A single run is not evidence here:
@@ -535,15 +550,19 @@ The four backend skips are explicit Windows symlink-capability checks covering
 API, graph, workspace guidance, and workspace entry handling. Their fail-closed
 branches remain covered without relying on that host capability. Live
 integrations are not counted as backend skips because they live under
-`backend/live_tests`, outside the normal offline suite; all five reported
-`not executed` on this run because no `CODECHAT_RUN_LIVE_<SERVICE>` gate was
-enabled.
+`backend/live_tests`, outside the normal offline suite. The mandatory
+`CODECHAT_RUN_LIVE_FASTEMBED=1` gate passed. The five external-service gates —
+OpenRouter, Ollama, vLLM, Tavily, and remote Qdrant — reported `not executed`
+because their explicit gates and prerequisites were unavailable.
 
 Checksums for the current artifacts are in
 `desktop/release/SHA256SUMS-win32.txt`; treat that file as authoritative rather
-than any hash quoted in prose.
+than any hash quoted in prose. For this exact 2026-09-26 build they are:
 
-`npm audit` reached zero by upgrading rather than suppressing. The 2.1.2 locks
+- installer: `7c38da412ae8506a3af0deb9b26736e5d56e09ecb2cf55bb9e4901696f52acac`;
+- portable: `a7a856472a713412c32d23b6f8cdd31ee5d0f5cf694633f455c9ce9c2433f25c`.
+
+`npm audit` reached zero by upgrading rather than suppressing. The 2.1.3 locks
 retain the patched Browserslist release in the frontend toolchain and
 `@xmldom/xmldom` in the desktop build tree. The Python lock similarly uses
 `pypdf` 6.17.0 and keeps 6.16.1 as the minimum supported security floor.
@@ -558,7 +577,8 @@ was that `npm run generate:api` crashed before emitting anything, so the CI
 contract gate could not run at all. If a future advisory forces this off 4.x,
 `openapi-typescript` has to move with it.
 
-Both executables report `Status: NotSigned` under `Get-AuthenticodeSignature`.
+The installer, portable executable, unpacked Electron executable, and frozen
+backend all report `Status: NotSigned` under `Get-AuthenticodeSignature`.
 Note that `electron-builder` logs `signing with signtool.exe` even when no
 certificate is configured — that line records intent, not a signature, so verify
 with `Get-AuthenticodeSignature` rather than trusting the build log.
@@ -573,9 +593,10 @@ These are reported as unavailable, never as passing:
 - **Ubuntu `.deb` / AppImage.** PyInstaller cannot cross-compile the backend, so
   these must be built and smoke-tested on Ubuntu or Linux CI.
 - **Live provider/service integration.** The explicit OpenRouter, Ollama, vLLM,
-  Tavily, and Qdrant gates were not enabled. The five bounded tests therefore
+  Tavily, and remote-Qdrant gates were not enabled. The five bounded tests therefore
   reported `not executed`; mocked contract coverage is not presented as a live
-  pass.
+  pass. The built-in FastEmbed/embedded-Qdrant path is not in this list: both
+  its direct live test and frozen-backend smoke passed.
 - **Manual Electron QA.** The packaged renderer passed both automated launch
   smokes, but the Windows Computer Use helper remained unavailable after its
   required retry/reset sequence (`native pipe ... os error 2`). The onboarding,

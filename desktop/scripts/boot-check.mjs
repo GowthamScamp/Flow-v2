@@ -50,7 +50,7 @@ function resolveTarget() {
     const executable = path.join(
       projectDir,
       "release",
-      `open Friday-${process.env.npm_package_version ?? "2.1.2"}-portable.exe`
+      `open Friday-${process.env.npm_package_version ?? "2.1.3"}-portable.exe`
     );
     if (!existsSync(executable)) {
       console.error(`[boot-check] portable app not found: ${executable}\nRun "npm run dist:win" first.`);
