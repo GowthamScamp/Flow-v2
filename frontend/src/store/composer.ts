@@ -30,7 +30,15 @@ interface ComposerState {
   draft: string;
   setContext: (context: string) => void;
   setDraft: (draft: string) => void;
-  clearDraft: () => void;
+  /**
+   * Clear a draft — the current one, or the one a prompt was typed into.
+   *
+   * A first prompt creates its session while it is being sent, which moves the
+   * composer from the `draft:<mode>` context to `session:<id>`. Clearing only
+   * the current context then left the sent prompt stored under the draft key,
+   * and it reappeared in the next new conversation.
+   */
+  clearDraft: (context?: string) => void;
 }
 
 /**
@@ -52,8 +60,9 @@ export const useComposer = create<ComposerState>((set, get) => ({
     set({ draft });
     persistDraft(get().context, draft);
   },
-  clearDraft: () => {
-    set({ draft: "" });
-    persistDraft(get().context, "");
+  clearDraft: (context) => {
+    const target = context ?? get().context;
+    persistDraft(target, "");
+    if (target === get().context) set({ draft: "" });
   },
 }));

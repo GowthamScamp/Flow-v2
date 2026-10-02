@@ -133,6 +133,37 @@ describe("DesktopSection", () => {
     expect(screen.getByText(/launch on startup is unavailable on Linux/i)).toBeInTheDocument();
   });
 
+  it("shows the backend and its actions under Diagnostics, not window preferences", async () => {
+    // Both nav entries rendered the whole section, so Diagnostics opened on
+    // window toggles and never showed the backend it was named for.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ status: "ok", version: "9.9.9" })))
+    );
+    render(
+      <DesktopSection
+        bootstrap={bootstrap}
+        draft={desktopDraft}
+        setDraft={vi.fn()}
+        view="diagnostics"
+      />
+    );
+
+    expect(await screen.findByText("Running · version 9.9.9")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open logs" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Restore window and panels")).not.toBeInTheDocument();
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps the desktop entry to window behaviour", () => {
+    render(
+      <DesktopSection bootstrap={bootstrap} draft={desktopDraft} setDraft={vi.fn()} view="desktop" />
+    );
+
+    expect(screen.getByLabelText("Restore window and panels")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open logs" })).not.toBeInTheDocument();
+  });
+
   it("keeps launch-at-startup available on supported desktop platforms", () => {
     Object.defineProperty(window, "openFridayDesktop", {
       configurable: true,
@@ -249,6 +280,22 @@ describe("PrivacySection", () => {
 
     expect(screen.getByLabelText("FastEmbed model")).toBeInTheDocument();
     expect(screen.getByLabelText("Collection prefix")).toBeInTheDocument();
+  });
+
+  it("opens Vector memory on the memory switch, not on retention rows", () => {
+    // "Privacy & retention" and "Vector memory" rendered the same page, so the
+    // memory entry -- where the library's "turn it on" link lands -- opened on
+    // four unrelated retention rows.
+    const { unmount } = render(
+      <PrivacySection draft={withMemory("local")} setDraft={vi.fn()} view="memory" />
+    );
+    expect(screen.getByLabelText("Enabled")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Retain conversation history")).not.toBeInTheDocument();
+    unmount();
+
+    render(<PrivacySection draft={withMemory("local")} setDraft={vi.fn()} view="privacy" />);
+    expect(screen.getByLabelText("Retain conversation history")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Vector storage")).not.toBeInTheDocument();
   });
 
   it("still offers to test the embedded store", () => {

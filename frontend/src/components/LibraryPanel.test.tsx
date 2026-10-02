@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { backend } from "../api/client";
 import type { LibraryDocument } from "../api/types";
+import { useApp } from "../store/app";
 import { ConfirmProvider } from "./ConfirmDialog";
 import { LibraryPanel } from "./LibraryPanel";
 
@@ -52,6 +53,26 @@ describe("LibraryPanel", () => {
     vi.mocked(backend.documents).mockReset().mockResolvedValue([]);
     vi.mocked(backend.addDocument).mockReset().mockResolvedValue(document());
     vi.mocked(backend.deleteDocument).mockReset().mockResolvedValue(undefined as never);
+  });
+
+  it("says semantic memory is off before a file is picked, with the way to turn it on", async () => {
+    // Off is the fresh-install default; every add then failed with a 409 only
+    // after the user had already chosen a file.
+    useApp.setState({
+      bootstrap: { settings: { memory: { enabled: false } } } as never,
+    });
+    const onOpenSettings = vi.fn();
+    render(
+      <ConfirmProvider>
+        <LibraryPanel onOpenSettings={onOpenSettings} />
+      </ConfirmProvider>
+    );
+
+    expect(await screen.findByText(/needs semantic memory/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /add a document/i })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: /turn on semantic memory/i }));
+    expect(onOpenSettings).toHaveBeenCalledWith("memory");
+    useApp.setState({ bootstrap: null });
   });
 
   it("explains what the library is for when it is empty", async () => {

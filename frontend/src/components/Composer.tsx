@@ -106,7 +106,9 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
   const mode = useSession((s) => s.mode);
   const sendPrompt = useSession((s) => s.sendPrompt);
   const stop = useSession((s) => s.stop);
-  const showCommands = text.trimStart().startsWith("/") && !text.includes(" ");
+  const commands = SLASH_COMMANDS[mode] ?? [];
+  const showCommands =
+    commands.length > 0 && text.trimStart().startsWith("/") && !text.includes(" ");
   useAutoGrow(inputRef, text);
 
   // -- @ mentions --------------------------------------------------------
@@ -156,7 +158,15 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
         try {
           const found = await backend.graphSymbols(workspaceId, mention.query, 5);
           symbols = found
-            .filter((symbol) => symbol.file)
+            // A file's own graph node is labelled with its file name, so it
+            // arrived as a second, indistinguishable "hello.py" beneath the
+            // file entry. Only symbols inside a file add anything here.
+            .filter(
+              (symbol) =>
+                symbol.file &&
+                symbol.label !== symbol.file &&
+                !symbol.file.endsWith(`/${symbol.label}`)
+            )
             .map((symbol) => ({
               value: symbol.line ? `${symbol.file}:${symbol.line}` : symbol.file!,
               label: symbol.label,
@@ -201,8 +211,14 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
     [mode, sessionId]
   );
 
+  // A first prompt creates its session mid-send, which changes the draft
+  // context under it. That is the same conversation continuing, not a switch,
+  // so the attachments being sent must not be discarded by the reset below.
+  const sendingRef = useRef(false);
+
   useEffect(() => {
     setDraftContext(draftContext);
+    if (sendingRef.current) return;
     setAttachments([]);
     setAttachmentStatus("");
     setLibraryCandidates([]);
@@ -210,8 +226,10 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
 
   async function submit() {
     if ((!text.trim() && !attachments.length) || busy || submitting) return;
+    const typedIn = useComposer.getState().context;
+    const typed = text;
     const expanded = text.trim()
-      ? expandSlashCommand(text.trim())
+      ? expandSlashCommand(text.trim(), commands)
       : "Review the attached files and help with their contents.";
     const attachmentBlock = attachments.length
       ? `\n\n${attachments.map((item) => (
@@ -219,11 +237,28 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
           `${item.content}\n[END USER ATTACHMENT: ${item.name}]`
         )).join("\n\n")}`
       : "";
-    if (!(await sendPrompt(expanded + attachmentBlock))) {
-      setAttachmentStatus("The connection changed before the prompt was sent. Your draft is preserved.");
+    sendingRef.current = true;
+    let sent = false;
+    try {
+      sent = await sendPrompt(expanded + attachmentBlock);
+    } finally {
+      sendingRef.current = false;
+    }
+    if (!sent) {
+      // If the send created a session before failing, the composer now shows
+      // that session's (empty) draft. Carry the prompt over so "preserved" is
+      // true of what is on screen.
+      if (useComposer.getState().context !== typedIn) {
+        clearDraft(typedIn);
+        setText(typed);
+      }
+      // Said without guessing at the cause: a dropped connection and a session
+      // that could not start both land here, and the reason, when there is
+      // one, is already in the transcript.
+      setAttachmentStatus("The prompt was not sent. Your draft is preserved.");
       return;
     }
-    clearDraft();
+    clearDraft(typedIn);
     setAttachments([]);
     setAttachmentStatus("");
   }
@@ -313,11 +348,7 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
     <div className="composer">
       {showCommands && (
         <div className="slash-menu" role="listbox" aria-label="Slash commands">
-          {[
-            ["/plan", "Create or update the run plan"],
-            ["/research", "Request sourced research"],
-            ["/test", "Run configured repository checks"],
-          ].map(([command, detail]) => (
+          {commands.map(([command, detail]) => (
             <button key={command} onClick={() => setText(`${command} `)}>
               <code>{command}</code>
               <span>{detail}</span>
@@ -449,9 +480,11 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
             connected || (transportEnabled && !sessionId)
               ? mode === "research"
                 ? "Ask a research question, or use /commands…"
-                : workspaceId
-                  ? "Ask, @file, or use /commands…"
-                  : "Ask, or use /commands…"
+                : mode === "chat"
+                  ? "Ask anything…"
+                  : workspaceId
+                    ? "Ask, @file, or use /commands…"
+                    : "Ask, or use /commands…"
               : transportEnabled
                 ? "Reconnecting…"
                 : "Connect a model in Settings to start"
@@ -515,8 +548,30 @@ function safeAttachmentName(name: string): string {
   return name.replace(/[\r\n\[\]]/g, "_").slice(0, 180) || "attachment.txt";
 }
 
-function expandSlashCommand(value: string): string {
+/**
+ * The shortcuts each mode can actually honour. One list for every mode offered
+ * `/test` in a chat with no workspace and `/research` in a coding session with
+ * no web tools, and expanded them into instructions the model could not carry
+ * out.
+ */
+const SLASH_COMMANDS: Record<string, readonly (readonly [string, string])[]> = {
+  coding: [
+    ["/plan", "Create or update the run plan"],
+    ["/test", "Run configured repository checks"],
+  ],
+  research: [
+    ["/research", "Request sourced research"],
+    ["/plan", "Create or update the research plan"],
+  ],
+  chat: [],
+};
+
+function expandSlashCommand(
+  value: string,
+  available: readonly (readonly [string, string])[]
+): string {
   const [command, ...rest] = value.split(/\s+/);
+  if (!available.some(([name]) => name === command)) return value;
   const request = rest.join(" ").trim();
   if (command === "/plan") return `Create and maintain a concrete execution plan${request ? ` for: ${request}` : " for this task"}.`;
   if (command === "/research") return `Research this question using fetched, cited sources: ${request || "Ask me for the research question."}`;

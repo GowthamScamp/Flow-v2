@@ -89,6 +89,15 @@ export type TimelineItem =
   | ErrorItem
   | RetryItem;
 
+/**
+ * An error worth surfacing as a problem. A stop the user asked for is recorded
+ * in the transcript too, but counting it opened the runtime panel and raised
+ * an alert badge on Trace every time someone pressed Stop.
+ */
+export function isProblem(item: TimelineItem): item is ErrorItem {
+  return item.kind === "error" && item.code !== "stopped";
+}
+
 export interface PendingApproval {
   id: string;
   kind: string;
@@ -175,6 +184,14 @@ export interface SessionState {
    * content and is always reviewed.
    */
   autoApproveWrites: boolean;
+  /**
+   * Allow the rest of this turn's web searches and page reads.
+   *
+   * Research asks before network access, and one research turn makes a dozen
+   * such requests; one decision covers them. Scoped to the turn exactly like
+   * `autoApproveWrites`, and it never covers a command or a file write.
+   */
+  autoApproveWeb: boolean;
   /** The agent's live checklist; empty until it publishes one. */
   plan: PlanStep[];
   artifacts: ArtifactRecord[];
@@ -186,6 +203,12 @@ export interface SessionState {
   sessionId: string | null;
   /** Reconnect attempt in flight; 0 when connected or cleanly closed. */
   reconnectAttempt: number;
+  /**
+   * The socket stopped for good: the server refused to start this session
+   * (a configuration problem) and retrying cannot help until it is fixed.
+   * Distinguishes that from still connecting, which the banner conflated.
+   */
+  connectionHalted: boolean;
   researchBasis: ResearchBasis;
   researchWebAvailable: boolean;
   researchWarning: string | null;
@@ -223,6 +246,8 @@ export interface SessionState {
   answerApproval: (approved: boolean, editedContent?: string) => void;
   /** Approve this write and every later write in the same turn. */
   approveRemainingWrites: () => void;
+  /** Allow this web request and every later one in the same turn. */
+  approveRemainingWeb: () => void;
   /** Ask the backend to cancel the turn in flight. */
   stop: () => void;
   updateArtifact: (artifactId: string, content: string) => boolean;
@@ -231,6 +256,15 @@ export interface SessionState {
 let socket: ChatSocket | null = null;
 let connectionGeneration = 0;
 let transportEnabled = false;
+/**
+ * Settles the connection attempt still waiting for `ready`, if any.
+ *
+ * Retiring a connection silences its callbacks by generation, which also
+ * silenced the only paths that resolved its open promise. A first prompt
+ * awaiting that promise then waited forever: the composer never learned the
+ * send had failed, so it neither cleared nor restored the draft.
+ */
+let abandonPendingOpen: (() => void) | null = null;
 let idSeq = 0;
 const nextId = () => `i${++idSeq}`;
 
@@ -365,9 +399,16 @@ export const useSession = create<SessionState>((set, get) => {
 
   function retireConnection(): void {
     connectionGeneration += 1;
+    settleAbandonedOpen();
     socket?.close();
     socket = null;
     resetTextDeltas();
+  }
+
+  function settleAbandonedOpen(): void {
+    const abandon = abandonPendingOpen;
+    abandonPendingOpen = null;
+    abandon?.();
   }
 
   function handleEvent(ev: ServerEvent): void {
@@ -396,9 +437,10 @@ export const useSession = create<SessionState>((set, get) => {
     initialPrompt?: string
   ): Promise<boolean> {
     const generation = ++connectionGeneration;
+    settleAbandonedOpen();
     socket?.close();
     socket = null;
-    set({ connected: false, reconnectAttempt: 0 });
+    set({ connected: false, reconnectAttempt: 0, connectionHalted: false });
     let resolvedSession = sessionId;
     let mode = requestedMode;
     // A first prompt belongs to this connection attempt only. Once send() has
@@ -458,8 +500,14 @@ export const useSession = create<SessionState>((set, get) => {
     const finishOpen = (value: boolean) => {
       if (settled) return;
       settled = true;
+      if (abandonPendingOpen === abandon) abandonPendingOpen = null;
       settle?.(value);
     };
+    const abandon = () => {
+      pendingInitialPrompt = undefined;
+      finishOpen(false);
+    };
+    abandonPendingOpen = abandon;
     const nextSocket = new ChatSocket(
       mode,
       {
@@ -467,7 +515,7 @@ export const useSession = create<SessionState>((set, get) => {
           if (generation !== connectionGeneration) return;
           handleEvent(event);
           if (event.type === "ready") {
-            set({ connected: true, reconnectAttempt: 0 });
+            set({ connected: true, reconnectAttempt: 0, connectionHalted: false });
             if (pendingInitialPrompt !== undefined) {
               const prompt = pendingInitialPrompt;
               pendingInitialPrompt = undefined;
@@ -500,6 +548,8 @@ export const useSession = create<SessionState>((set, get) => {
           set({
             connected: false,
             reconnectAttempt: attempt,
+            // No retry scheduled means the close was final.
+            connectionHalted: attempt === 0,
           });
           finishOpen(false);
         },
@@ -528,12 +578,14 @@ export const useSession = create<SessionState>((set, get) => {
     usage: null,
     approval: null,
     autoApproveWrites: false,
+    autoApproveWeb: false,
     plan: [],
     artifacts: [],
     stopping: false,
     demo: false,
     sessionId: null,
     reconnectAttempt: 0,
+    connectionHalted: false,
     researchBasis: "model_knowledge",
     researchWebAvailable: false,
     researchWarning: null,
@@ -687,6 +739,11 @@ export const useSession = create<SessionState>((set, get) => {
       get().answerApproval(true);
     },
 
+    approveRemainingWeb: () => {
+      set({ autoApproveWeb: true });
+      get().answerApproval(true);
+    },
+
     answerApproval: (approved, editedContent) => {
       const pending = get().approval;
       if (!pending) return;
@@ -711,7 +768,7 @@ export const useSession = create<SessionState>((set, get) => {
       Boolean(socket?.send({ type: "artifact_update", artifact_id: artifactId, content })),
 
     reconnectNow: () => {
-      set({ reconnectAttempt: 0 });
+      set({ reconnectAttempt: 0, connectionHalted: false });
       socket?.reconnectNow();
     },
   };
@@ -725,10 +782,12 @@ const FRESH = {
   approval: null,
   // Opening another conversation must not inherit a grant made in this one.
   autoApproveWrites: false,
+  autoApproveWeb: false,
   plan: [] as PlanStep[],
   artifacts: [] as ArtifactRecord[],
   stopping: false,
   submitting: false,
+  connectionHalted: false,
   agentState: "idle" as AgentState,
   researchBasis: "model_knowledge" as ResearchBasis,
   researchWebAvailable: false,
@@ -882,7 +941,10 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
     case "tool_call":
       return {
         timeline: [
-          ...s.timeline,
+          // The text before a tool call is finished the moment the call
+          // arrives. Left "streaming" until turn_end, it kept a blinking caret
+          // and no Copy action for the whole of a long multi-tool run.
+          ...finalizeStreaming(s),
           {
             kind: "tool",
             id: nextId(),
@@ -1021,10 +1083,12 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
           (item.kind === "assistant" || item.kind === "thinking") && item.streaming
       );
       if (!s.busy && !s.stopping && !hasStreamingContent)
-        return { approval: null, autoApproveWrites: false };
+        return { approval: null, autoApproveWrites: false, autoApproveWeb: false };
       const timeline = finalizeStreaming(s);
       if (ev.stopped) {
-        timeline.push({ kind: "error", id: nextId(), message: "Turn stopped." });
+        // Coded so the transcript can show it as the user's own action rather
+        // than in the red of a failure.
+        timeline.push({ kind: "error", id: nextId(), message: "Turn stopped.", code: "stopped" });
       }
       return {
         busy: false,
@@ -1036,6 +1100,7 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
         // "Approve the rest of this turn" ends with the turn. Carrying it over
         // would silently turn one considered decision into a standing grant.
         autoApproveWrites: false,
+        autoApproveWeb: false,
         timeline,
       };
     }

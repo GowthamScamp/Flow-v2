@@ -31,6 +31,7 @@ export function Conversation({ workspaceId }: { workspaceId?: string }) {
   const timeline = useSession((state) => state.timeline);
   const connected = useSession((state) => state.connected);
   const reconnectAttempt = useSession((state) => state.reconnectAttempt);
+  const connectionHalted = useSession((state) => state.connectionHalted);
   const reconnectNow = useSession((state) => state.reconnectNow);
   const sessionId = useSession((state) => state.sessionId);
   const transportEnabled = useSession((state) => state.transportEnabled);
@@ -127,9 +128,11 @@ export function Conversation({ workspaceId }: { workspaceId?: string }) {
         <div className="connection-banner" role="status">
           <WifiOff aria-hidden size={15} />
           <span>
-            {reconnectAttempt
-              ? `Connection lost · retry ${reconnectAttempt} is scheduled. Your draft remains local.`
-              : "Connecting to the local agent…"}
+            {connectionHalted
+              ? "This conversation could not start. Fix the problem shown below, then retry."
+              : reconnectAttempt
+                ? `Connection lost · retry ${reconnectAttempt} is scheduled. Your draft remains local.`
+                : "Connecting to the local agent…"}
           </span>
           <button onClick={reconnectNow}>
             <RefreshCw aria-hidden size={12} />
@@ -191,10 +194,16 @@ export function Conversation({ workspaceId }: { workspaceId?: string }) {
         </div>
       </div>
       {!following && timeline.length > 0 && (
-        <button className="jump-latest" onClick={jumpToLatest}>
-          <ArrowDown aria-hidden size={14} />
-          Jump to latest
-        </button>
+        // Anchored to the composer's top edge rather than offset from the
+        // bottom of the view: the composer's height varies (hint row,
+        // attachments, a grown prompt), and a fixed offset parked the button
+        // on top of Send.
+        <div className="jump-latest-anchor">
+          <button className="jump-latest" onClick={jumpToLatest}>
+            <ArrowDown aria-hidden size={14} />
+            Jump to latest
+          </button>
+        </div>
       )}
       <Composer workspaceId={workspaceId} />
     </div>
@@ -319,6 +328,8 @@ const ConversationItem = memo(function ConversationItem({
         <code>{item.reason}</code>
       </div>
     );
+  } else if (item.code === "stopped") {
+    content = <div className="conversation-notice">{item.message}</div>;
   } else {
     content = <div className="conversation-error">{item.message}</div>;
   }

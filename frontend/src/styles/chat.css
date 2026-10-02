@@ -160,6 +160,15 @@
   white-space: nowrap;
 }
 
+/* A stop the user asked for: recorded in the transcript, but not a failure. */
+.conversation-notice {
+  border: 1px dashed var(--line);
+  border-radius: var(--friday-radius-sm);
+  padding: var(--friday-space-2) 11px;
+  color: var(--text-faint);
+  font-size: var(--text-sm);
+}
+
 .conversation-error {
   border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--line));
   border-radius: var(--friday-radius-sm);
@@ -391,11 +400,16 @@
   font-size: var(--text-xs);
 }
 
+.jump-latest-anchor {
+  position: relative;
+  z-index: 12;
+  height: 0;
+}
+
 .jump-latest {
   position: absolute;
-  z-index: 12;
   right: 20px;
-  bottom: 76px;
+  bottom: var(--friday-space-3);
   display: inline-flex;
   align-items: center;
   gap: var(--friday-space-1);
@@ -443,10 +457,35 @@
   padding-left: 1.45rem;
 }
 
+/* Tailwind's preflight sets `list-style: none` on every list, so without these
+   an ordered list lost its numbers and a bulleted one its bullets: a numbered
+   set of steps read as unrelated indented lines. */
+.markdown-message ul {
+  list-style: disc;
+}
+
+.markdown-message ul ul {
+  list-style: circle;
+}
+
+.markdown-message ol {
+  list-style: decimal;
+}
+
+/* A GFM task list already carries a checkbox per item. */
+.markdown-message ul.contains-task-list {
+  list-style: none;
+  padding-left: var(--friday-space-1);
+}
+
 .markdown-message li {
   margin: 4px 0;
   color: var(--text-soft);
   line-height: var(--leading-normal);
+}
+
+.markdown-message li::marker {
+  color: var(--text-faint);
 }
 
 /* GFM tables are enabled, and a table wide enough to need it must scroll in its
@@ -484,6 +523,16 @@
 .markdown-message input[type="checkbox"] {
   margin-right: 6px;
   accent-color: var(--accent);
+}
+
+/* A report opens with `# Title`, and Tailwind's preflight leaves an unstyled h1
+   at body size -- the title of every research report read as a plain line. */
+.markdown-message h1 {
+  margin: var(--friday-space-2) 0 var(--friday-space-3);
+  font-size: var(--text-2xl);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: var(--leading-tight);
 }
 
 .markdown-message h2,

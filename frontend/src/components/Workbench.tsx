@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "../app/navigation";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import type { Bootstrap, SessionSummary } from "../api/types";
@@ -6,7 +6,7 @@ import { backend } from "../api/client";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { formatShortcut, matchesShortcut, modalIsOpen } from "../lib/shortcuts";
 import { useApp } from "../store/app";
-import { useSession } from "../store/session";
+import { isProblem, useSession } from "../store/session";
 import { ArtifactPanel } from "./ArtifactPanel";
 import { CapabilityChips } from "./CapabilityChips";
 import { CommandPalette } from "./CommandPalette";
@@ -14,6 +14,7 @@ import { useConfirm } from "./ConfirmDialog";
 import { Conversation } from "./Conversation";
 import { RuntimePanel } from "./RuntimePanel";
 import { SessionSidebar } from "./SessionSidebar";
+import { TaskCenter } from "./TaskCenter";
 import { TopBar } from "./TopBar";
 
 type WorkbenchMode = "coding" | "research" | "chat";
@@ -57,7 +58,7 @@ export function Workbench({
     (state) =>
       state.timeline.filter(
         (item) =>
-          item.kind === "error" ||
+          isProblem(item) ||
           (item.kind === "tool" &&
             (item.name === "run_command" || item.name === "run_tests"))
       ).length
@@ -70,12 +71,20 @@ export function Workbench({
   const toggleSidebar = useApp((state) => state.toggleSidebar);
   const toggleArtifact = useApp((state) => state.toggleArtifact);
   const toggleRuntime = useApp((state) => state.toggleRuntime);
-  const setSidebarOpen = useApp((state) => state.setSidebarOpen);
   const setArtifactOpen = useApp((state) => state.setArtifactOpen);
   const setRuntimeOpen = useApp((state) => state.setRuntimeOpen);
   const setArtifactTab = useApp((state) => state.setArtifactTab);
 
   const compact = useMediaQuery("(max-width: 1100px)");
+  // Below the compact width the sidebar is a drawer over the conversation. It
+  // used the persisted desktop `sidebarOpen`, so every conversation opened
+  // hidden behind it, and closing it wrote "sidebar closed" into the wide
+  // layout's saved preference. The drawer has its own state, closed by default.
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const toggleSidebarForLayout = useCallback(() => {
+    if (compact) setDrawerOpen((open) => !open);
+    else toggleSidebar();
+  }, [compact, toggleSidebar]);
   const [palette, setPalette] = useState(false);
   const [branch, setBranch] = useState<string | null>(null);
   const [binding, setBinding] = useState<SessionSummary | null>(
@@ -84,6 +93,15 @@ export function Workbench({
       : null
   );
   const previousRuntimeSignal = useRef(runtimeSignal);
+  /**
+   * The session a draft route just created with its first prompt.
+   *
+   * That prompt is still in flight on the socket that created the session.
+   * Rewriting `/mode/new` to `/mode/<id>` changes `requestedSessionId`, and
+   * treating that as a request to open the session replaced the socket before
+   * it could send — every new conversation silently lost its first prompt.
+   */
+  const adoptedSessionRef = useRef<string | null>(null);
 
   const shortcuts = bootstrap.settings.keyboard_shortcuts;
   const hasLoadedBinding = Boolean(sessionId && binding?.id === sessionId);
@@ -132,11 +150,17 @@ export function Workbench({
   }, [requestedSessionId]);
 
   useEffect(() => {
+    const adopted = adoptedSessionRef.current;
+    adoptedSessionRef.current = null;
+    // The route is only catching up with the conversation this workbench is
+    // already attached to; the store's connection is the right one.
+    if (requestedSessionId !== null && requestedSessionId === adopted) return;
     connect(requestedMode, requestedSessionId);
   }, [connect, requestedMode, requestedSessionId]);
 
   useEffect(() => {
     if (!draft || !sessionId) return;
+    adoptedSessionRef.current = sessionId;
     navigate(`/${requestedMode}/${sessionId}`, { replace: true });
   }, [draft, navigate, requestedMode, sessionId]);
 
@@ -165,11 +189,13 @@ export function Workbench({
   }, [workspace?.id]);
 
   useEffect(() => {
-    if (runtimeSignal > previousRuntimeSignal.current) {
+    // Chat has no runtime panel; opening it there would only leave it open,
+    // unasked for, in the next coding conversation.
+    if (requestedMode !== "chat" && runtimeSignal > previousRuntimeSignal.current) {
       setRuntimeOpen(true);
     }
     previousRuntimeSignal.current = runtimeSignal;
-  }, [runtimeSignal, setRuntimeOpen]);
+  }, [requestedMode, runtimeSignal, setRuntimeOpen]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -184,7 +210,7 @@ export function Workbench({
       }
       if (matchesShortcut(event, shortcuts, "toggle_sidebar")) {
         event.preventDefault();
-        toggleSidebar();
+        toggleSidebarForLayout();
       } else if (matchesShortcut(event, shortcuts, "toggle_bottom")) {
         event.preventDefault();
         toggleRuntime();
@@ -206,7 +232,7 @@ export function Workbench({
     startConversation,
     toggleArtifact,
     toggleRuntime,
-    toggleSidebar,
+    toggleSidebarForLayout,
   ]);
 
   async function selectWorkspace(id: string): Promise<void> {
@@ -272,7 +298,7 @@ export function Workbench({
       return;
     }
     navigate(route);
-    if (compact) setSidebarOpen(false);
+    if (compact) setDrawerOpen(false);
   }
 
   function newConversation(): void {
@@ -310,19 +336,17 @@ export function Workbench({
     />
   );
 
-  // Chat is conversation-only: no artifact or runtime surfaces, wide measure.
+  // Chat has no workspace and runs no commands, so it gets no runtime panel. It
+  // does keep the artifact panel: that is where its document library lives,
+  // and hiding the panel left the library unreachable. Only coding reads the
+  // workspace, so only coding offers @file mentions of it.
   const chatOnly = requestedMode === "chat";
+  const conversationWorkspaceId = requestedMode === "coding" ? workspace?.id : undefined;
 
-  const workArea = chatOnly ? (
+  const workArea = compact ? (
     <div className="work-area">
       <section className="center-surface">
-        <Conversation workspaceId={workspace?.id} />
-      </section>
-    </div>
-  ) : compact ? (
-    <div className="work-area">
-      <section className="center-surface">
-        <Conversation workspaceId={workspace?.id} />
+        <Conversation workspaceId={conversationWorkspaceId} />
       </section>
       {artifactOpen && (
         <>
@@ -335,6 +359,7 @@ export function Workbench({
             workspace={workspace}
             mode={mode}
             onClose={() => setArtifactOpen(false)}
+            onOpenSettings={onOpenSettings}
           />
         </>
       )}
@@ -348,14 +373,14 @@ export function Workbench({
       {/* Complements the 38 the artifacts panel takes when it is open. */}
       <Panel id="conversation" order={1} defaultSize={62} minSize={30}>
         <section className="center-surface">
-          <Conversation workspaceId={workspace?.id} />
+          <Conversation workspaceId={conversationWorkspaceId} />
         </section>
       </Panel>
       {artifactOpen && (
         <>
           <ResizeHandle />
           <Panel id="artifacts" order={2} defaultSize={38} minSize={22} maxSize={70}>
-            <ArtifactPanel workspace={workspace} mode={mode} />
+            <ArtifactPanel workspace={workspace} mode={mode} onOpenSettings={onOpenSettings} />
           </Panel>
         </>
       )}
@@ -382,11 +407,12 @@ export function Workbench({
         usage={usage}
         paletteShortcut={formatShortcut(shortcuts, "command_palette")}
         onOpenPalette={() => setPalette(true)}
-        onToggleSidebar={toggleSidebar}
+        onToggleSidebar={toggleSidebarForLayout}
         showSidebarToggle={compact || !sidebarOpen}
         artifactOpen={artifactOpen}
         onToggleArtifact={toggleArtifact}
         onBack={onBack}
+        taskCenter={<TaskCenter sessions={bootstrap.sessions} variant="toolbar" />}
       />
 
       {!providerReady && (
@@ -462,12 +488,12 @@ export function Workbench({
     <div className="app-shell">
       {compact ? (
         <>
-          {sidebarOpen && (
+          {drawerOpen && (
             <>
               <button
                 className="drawer-backdrop sidebar-backdrop"
                 aria-label="Close sidebar"
-                onClick={() => setSidebarOpen(false)}
+                onClick={() => setDrawerOpen(false)}
               />
               {sidebar}
             </>
@@ -504,7 +530,7 @@ export function Workbench({
           startConversation(next);
           goto(`/${next}/new`);
         }}
-        onToggleSidebar={toggleSidebar}
+        onToggleSidebar={toggleSidebarForLayout}
         onToggleArtifact={toggleArtifact}
         onToggleRuntime={toggleRuntime}
       />

@@ -218,6 +218,25 @@ describe("session transport coordination", () => {
     ).toHaveLength(1);
   });
 
+  it("resolves a first prompt as unsent when its connection is retired before ready", async () => {
+    // Retiring a connection mutes its callbacks by generation, and those were
+    // the only paths that settled the open promise. The composer awaiting it
+    // then hung forever instead of learning that the prompt never went out.
+    useSession.getState().startConversation("coding");
+    useSession.getState().setTransportEnabled(true);
+
+    const submitted = useSession.getState().sendPrompt("Never delivered");
+    await waitForSockets(1);
+    const first = FakeWebSocket.instances[0];
+    first.open();
+
+    useSession.getState().startConversation("coding");
+
+    await expect(submitted).resolves.toBe(false);
+    expect(first.sent).toEqual([]);
+    expect(useSession.getState().submitting).toBe(false);
+  });
+
   it("latches first-prompt submission before session creation can race", async () => {
     let resolveCreate!: (value: { id: string }) => void;
     api.createSession.mockImplementationOnce(

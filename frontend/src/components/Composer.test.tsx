@@ -173,6 +173,21 @@ describe("Composer", () => {
     );
   });
 
+  it("offers no coding shortcuts in a chat and sends a slash verbatim", () => {
+    // One command list for every mode offered `/test` in a chat that has no
+    // workspace, and expanded it into instructions the model could not follow.
+    useSession.setState({ mode: "chat" });
+    render(<Composer />);
+    const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: "/test" } });
+    expect(screen.queryByRole("listbox", { name: "Slash commands" })).not.toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: "/test my idea" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(sendPrompt).toHaveBeenCalledWith("/test my idea");
+    useSession.setState({ mode: "coding" });
+  });
+
   it("preserves the draft when the socket rejects the send", async () => {
     sendPrompt.mockReturnValue(false);
     render(<Composer />);
@@ -344,6 +359,21 @@ describe("Composer @ mentions", () => {
         "@app/agent/factory.py:48 "
       )
     );
+  });
+
+  it("does not repeat a file as its own graph node", async () => {
+    // graphify labels a file's module node with the file name, so the file
+    // appeared twice in the menu, indistinguishably.
+    vi.mocked(backend.graphSymbols).mockResolvedValue([
+      { id: "m", label: "client.ts", kind: "code", file: "src/api/client.ts", line: 1, degree: 3 },
+    ]);
+    render(<Composer workspaceId="ws-1" />);
+    type(screen.getByRole("textbox"), "@client");
+
+    await screen.findByRole("option", { name: /client\.ts/ });
+    await waitFor(() => expect(backend.graphSymbols).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.getAllByRole("option")).toHaveLength(1);
   });
 
   it("does not ask the graph for a one-character query", async () => {

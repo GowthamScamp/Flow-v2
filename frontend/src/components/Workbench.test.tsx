@@ -19,9 +19,9 @@
  * has its own test file; rendering them for real would make this a slow smoke test
  * of the whole shell rather than a sharp regression pin on the handler.
  */
-import { fireEvent, render as renderBare, screen } from "@testing-library/react";
+import { act, fireEvent, render as renderBare, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { MemoryNavigationProvider } from "../app/navigation";
+import { MemoryNavigationProvider, useLocation } from "../app/navigation";
 import { backend } from "../api/client";
 import type { AppSettings, Bootstrap } from "../api/types";
 import { useApp } from "../store/app";
@@ -256,6 +256,75 @@ describe("Workbench keyboard shortcuts", () => {
     fireEvent.keyDown(input, { key: "b", ctrlKey: true });
 
     expect(useApp.getState().sidebarOpen).toBe(true);
+  });
+});
+
+/**
+ * A draft route's first prompt creates the session while it is being sent, and
+ * the workbench then rewrites `/coding/new` to `/coding/<id>`. That rewrite
+ * changes `requestedSessionId`; reconnecting on it replaced the socket that was
+ * still carrying the prompt, so every new conversation lost its first message.
+ */
+describe("Workbench draft adoption", () => {
+  const connect = vi.fn();
+
+  beforeEach(() => {
+    connect.mockReset();
+    useApp.setState({ sidebarOpen: true, artifactOpen: false, runtimeOpen: false });
+    useSession.setState({
+      connect,
+      setTransportEnabled: vi.fn(),
+      startConversation,
+      timeline: [],
+      sessionId: null,
+      connected: false,
+    });
+    vi.spyOn(backend, "git").mockResolvedValue({ branch: "main" } as never);
+    vi.spyOn(backend, "session").mockResolvedValue({ id: "created" } as never);
+  });
+
+  function DraftRoute() {
+    // The same element App.tsx renders for both routes, so the workbench stays
+    // mounted across the rewrite exactly as it does in the app.
+    const location = useLocation();
+    const match = /^\/coding\/([^/]+)$/.exec(location.pathname);
+    const id = match?.[1] ?? "new";
+    return (
+      <Workbench
+        bootstrap={bootstrap}
+        mode="coding"
+        requestedSessionId={id === "new" ? null : id}
+        draft={id === "new"}
+        onOpenSettings={onOpenSettings}
+        settingsSection={null}
+        onBack={() => {}}
+      />
+    );
+  }
+
+  it("keeps the connection that created the session when the route catches up", async () => {
+    renderBare(
+      <MemoryNavigationProvider initialPath="/coding/new">
+        <ConfirmProvider>
+          <DraftRoute />
+        </ConfirmProvider>
+      </MemoryNavigationProvider>
+    );
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(connect).toHaveBeenLastCalledWith("coding", null);
+
+    // The first prompt's openSocket assigns the new session id.
+    act(() => useSession.setState({ sessionId: "created" }));
+
+    await waitFor(() =>
+      expect(backend.session).toHaveBeenCalledWith("created")
+    );
+    expect(connect).toHaveBeenCalledTimes(1);
+  });
+
+  it("still connects when an existing conversation is opened", () => {
+    renderWorkbench({ path: "/coding/existing", requestedSessionId: "existing" });
+    expect(connect).toHaveBeenCalledWith("coding", "existing");
   });
 });
 

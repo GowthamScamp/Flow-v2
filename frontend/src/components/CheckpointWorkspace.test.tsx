@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { backend } from "../api/client";
 import type { ArtifactRecord } from "../api/types";
@@ -194,7 +194,10 @@ describe("CheckpointWorkspace", () => {
     show([checkpoint("only", "one.ts", "run-1", 1)]);
 
     fireEvent.click(screen.getByRole("button", { name: "Revert file" }));
-    await confirmDialog(/Restore file/);
+    // The confirmation uses the same verb as the button that opened it.
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent("Revert one.ts to how it was before this change?");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Revert file" }));
 
     await waitFor(() => expect(backend.revertCheckpoint).toHaveBeenCalledWith("s1", "only"));
   });

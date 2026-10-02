@@ -2,8 +2,20 @@ import { useState } from "react";
 import { backend } from "../../api/client";
 import { NumberRow, SelectRow, TextRow, ToggleRow, type DraftProps } from "./rows";
 
-/** History and audit retention, plus the semantic-memory store. */
-export function PrivacySection({ draft, setDraft }: DraftProps) {
+/**
+ * History and audit retention, plus the semantic-memory store.
+ *
+ * "Privacy & retention" and "Vector memory" both rendered all of this, so the
+ * memory page opened on four retention rows and the switch it was named for
+ * sat below them. `view` picks the part each entry is about; omitted, both.
+ */
+export function PrivacySection({
+  draft,
+  setDraft,
+  view,
+}: DraftProps & { view?: "privacy" | "memory" }) {
+  const showPrivacy = view !== "memory";
+  const showMemory = view !== "privacy";
   const [apiKey, setApiKey] = useState("");
   const [memoryStatus, setMemoryStatus] = useState("");
   // The embedded store runs Qdrant against a directory under the app's own data
@@ -48,31 +60,36 @@ export function PrivacySection({ draft, setDraft }: DraftProps) {
 
   return (
     <div className="settings-stack">
-      <ToggleRow
-        label="Retain conversation history"
-        checked={draft.privacy.retain_history}
-        onChange={(retain_history) => patchPrivacy({ retain_history })}
-      />
-      <NumberRow
-        label="History retention (days)"
-        value={draft.privacy.history_retention_days}
-        min={1}
-        max={3650}
-        onChange={(history_retention_days) => patchPrivacy({ history_retention_days })}
-      />
-      <ToggleRow
-        label="Write security audit"
-        checked={draft.privacy.audit_enabled}
-        onChange={(audit_enabled) => patchPrivacy({ audit_enabled })}
-      />
-      <NumberRow
-        label="Audit retention (days)"
-        value={draft.privacy.audit_retention_days}
-        min={1}
-        max={3650}
-        onChange={(audit_retention_days) => patchPrivacy({ audit_retention_days })}
-      />
+      {showPrivacy && (
+        <>
+          <ToggleRow
+            label="Retain conversation history"
+            checked={draft.privacy.retain_history}
+            onChange={(retain_history) => patchPrivacy({ retain_history })}
+          />
+          <NumberRow
+            label="History retention (days)"
+            value={draft.privacy.history_retention_days}
+            min={1}
+            max={3650}
+            onChange={(history_retention_days) => patchPrivacy({ history_retention_days })}
+          />
+          <ToggleRow
+            label="Write security audit"
+            checked={draft.privacy.audit_enabled}
+            onChange={(audit_enabled) => patchPrivacy({ audit_enabled })}
+          />
+          <NumberRow
+            label="Audit retention (days)"
+            value={draft.privacy.audit_retention_days}
+            min={1}
+            max={3650}
+            onChange={(audit_retention_days) => patchPrivacy({ audit_retention_days })}
+          />
+        </>
+      )}
 
+      {showMemory && (
       <div className="settings-subsection">
         <div className="settings-subsection-heading">
           <div>
@@ -160,6 +177,7 @@ export function PrivacySection({ draft, setDraft }: DraftProps) {
           </p>
         )}
       </div>
+      )}
     </div>
   );
 }

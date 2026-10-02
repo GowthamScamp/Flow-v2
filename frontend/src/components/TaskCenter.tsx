@@ -22,7 +22,20 @@ const ACTIVE = new Set([
 const ACTIVE_POLL_MS = 2_000;
 const IDLE_POLL_MS = 15_000;
 
-export function TaskCenter({ sessions }: { sessions: SessionSummary[] }) {
+/**
+ * `floating` is the corner button used on the hub screens. Inside a
+ * conversation that corner belongs to the composer -- the floating button sat
+ * on top of Send in any window narrower than about 1,100px -- so the workbench
+ * mounts the `toolbar` variant in its top bar instead. Only one is mounted at a
+ * time, so there is still exactly one poller.
+ */
+export function TaskCenter({
+  sessions,
+  variant = "floating",
+}: {
+  sessions: SessionSummary[];
+  variant?: "floating" | "toolbar";
+}) {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [runs, setRuns] = useState<RunRecord[]>([]);
@@ -158,16 +171,27 @@ export function TaskCenter({ sessions }: { sessions: SessionSummary[] }) {
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
-        <button className="task-center-trigger" aria-label="Open Task Center">
-          <ListTodo aria-hidden size={15} />
-          <span>Tasks</span>
-          {activeCount > 0 && <b>{activeCount}</b>}
-        </button>
+        {variant === "toolbar" ? (
+          <button
+            className="icon-button task-center-toolbar"
+            aria-label="Open Task Center"
+            title="Task Center"
+          >
+            <ListTodo aria-hidden size={16} />
+            {activeCount > 0 && <b>{activeCount}</b>}
+          </button>
+        ) : (
+          <button className="task-center-trigger" aria-label="Open Task Center">
+            <ListTodo aria-hidden size={15} />
+            <span>Tasks</span>
+            {activeCount > 0 && <b>{activeCount}</b>}
+          </button>
+        )}
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content
           className="task-center"
-          side="top"
+          side={variant === "toolbar" ? "bottom" : "top"}
           align="end"
           sideOffset={8}
         >

@@ -20,6 +20,7 @@ import {
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import { backend, type WorkspaceTreeNode } from "../api/client";
 import type { WorkspaceProfile } from "../api/types";
+import { useNarrowerThan } from "../hooks/useNarrowerThan";
 import { useConfirm } from "./ConfirmDialog";
 import { handleTabKeyDown } from "./tabKeyboard";
 
@@ -61,6 +62,12 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const confirm = useConfirm();
+  // Side by side, the explorer got a quarter of a panel that is ~27rem wide by
+  // default, and every file name truncated to its first letter. The stylesheet
+  // already stacks this view below 34rem, but the panel group sets its
+  // direction inline, which no container query can override.
+  const frameRef = useRef<HTMLDivElement>(null);
+  const stacked = useNarrowerThan(frameRef, 34);
   const contextGeneration = useRef(0);
   const refreshGeneration = useRef(0);
   const searchGeneration = useRef(0);
@@ -371,12 +378,22 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
   }
 
   return (
+    <div className="code-workspace-frame" ref={frameRef}>
     <PanelGroup
-      autoSaveId="friday:code-workspace-layout"
+      // Remounted per direction, with its own saved layout: a stored
+      // side-by-side split is meaningless as a top/bottom one.
+      key={stacked ? "stacked" : "split"}
+      autoSaveId={stacked ? "friday:code-workspace-layout:stacked" : "friday:code-workspace-layout"}
       className="code-workspace"
-      direction="horizontal"
+      direction={stacked ? "vertical" : "horizontal"}
     >
-      <Panel id="code-explorer" order={1} defaultSize={24} minSize={17} maxSize={38}>
+      <Panel
+        id="code-explorer"
+        order={1}
+        defaultSize={stacked ? 40 : 24}
+        minSize={stacked ? 20 : 17}
+        maxSize={stacked ? 70 : 38}
+      >
         <aside className="file-explorer">
           <header className="explorer-header">
             <strong>{workspace.name}</strong>
@@ -544,8 +561,10 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
           )}
         </aside>
       </Panel>
-      <PanelResizeHandle className="workbench-resize-handle" />
-      <Panel id="code-editor" order={2} defaultSize={76} minSize={45}>
+      <PanelResizeHandle
+        className={`workbench-resize-handle ${stacked ? "horizontal" : ""}`}
+      />
+      <Panel id="code-editor" order={2} defaultSize={stacked ? 60 : 76} minSize={stacked ? 30 : 45}>
         <section className="editor-area">
           <div className="editor-tabs">
             {files.map((file) => (
@@ -609,6 +628,7 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
         </section>
       </Panel>
     </PanelGroup>
+    </div>
   );
 }
 

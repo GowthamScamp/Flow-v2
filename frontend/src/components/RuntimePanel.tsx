@@ -1,6 +1,6 @@
 import { CircleX, LoaderCircle, TerminalSquare, X } from "lucide-react";
 import { useMemo, useState } from "react";
-import { useSession, type ToolCard } from "../store/session";
+import { isProblem, useSession, type ToolCard } from "../store/session";
 import { handleTabKeyDown } from "./tabKeyboard";
 
 export function RuntimePanel({ onClose }: { onClose: () => void }) {
@@ -16,7 +16,7 @@ export function RuntimePanel({ onClose }: { onClose: () => void }) {
     [timeline]
   );
   const errors = useMemo(
-    () => timeline.filter((item) => item.kind === "error"),
+    () => timeline.filter(isProblem),
     [timeline]
   );
 

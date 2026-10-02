@@ -223,7 +223,11 @@ export default function App() {
           />
         </Suspense>
       )}
-      <TaskCenter sessions={bootstrap.sessions} />
+      {/* A conversation mounts its own, in its top bar: this corner is where
+          the composer's Send button sits. */}
+      {!(codingMatch || researchMatch || chatMatch) && (
+        <TaskCenter sessions={bootstrap.sessions} />
+      )}
       <ApprovalDialog />
       {/* Above the route switch, not inside the workbench: a notification
           raised from the hub, Onboarding, or Settings had no surface before

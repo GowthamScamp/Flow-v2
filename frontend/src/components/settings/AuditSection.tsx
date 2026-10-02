@@ -1,11 +1,19 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Search } from "lucide-react";
 import { backend } from "../../api/client";
+import { useApp } from "../../store/app";
+
+type AuditEntry = Record<string, unknown>;
 
 export function AuditSection() {
-  const [entries, setEntries] = useState<Record<string, unknown>[] | null>(null);
+  const [entries, setEntries] = useState<AuditEntry[] | null>(null);
   const [query, setQuery] = useState("");
   const [error, setError] = useState("");
+  const sessions = useApp((state) => state.bootstrap?.sessions);
+  const titles = useMemo(
+    () => new Map((sessions ?? []).map((session) => [session.id, session.title])),
+    [sessions]
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -45,16 +53,32 @@ export function AuditSection() {
         <p className="empty-sidebar">Loading audit…</p>
       ) : filtered.length ? (
         <div>
-          {filtered.map((item, index) => (
-            <div className="audit-entry" key={String(item.ts ?? index)}>
-              <strong>{String(item.event ?? "event")}</strong>
-              <small>
-                {Number(item.ts)
-                  ? new Date(Number(item.ts) * 1000).toLocaleString()
-                  : "unknown time"}
-              </small>
-            </div>
-          ))}
+          {filtered.map((item, index) => {
+            const session =
+              typeof item.session_id === "string" ? titles.get(item.session_id) : undefined;
+            const outcome = auditOutcome(item);
+            return (
+              // `ts` alone collides: a tool call and its result are often
+              // written within the same clock tick.
+              <details className="audit-entry" key={`${String(item.ts)}:${index}`}>
+                <summary>
+                  <span className="audit-line">
+                    <strong>{describeAuditEntry(item)}</strong>
+                    {outcome && (
+                      <em className={`audit-outcome ${outcome.tone}`}>{outcome.label}</em>
+                    )}
+                  </span>
+                  <small>
+                    {Number(item.ts)
+                      ? new Date(Number(item.ts) * 1000).toLocaleString()
+                      : "unknown time"}
+                    {session ? ` · ${session}` : ""}
+                  </small>
+                </summary>
+                <pre>{JSON.stringify(item, null, 2)}</pre>
+              </details>
+            );
+          })}
         </div>
       ) : (
         <p className="empty-sidebar">
@@ -63,4 +87,61 @@ export function AuditSection() {
       )}
     </div>
   );
+}
+
+/**
+ * One readable line per record.
+ *
+ * The log listed only the event name and a timestamp -- a column of
+ * "tool_call" rows that could not answer the only question an audit log is
+ * for: what did the agent actually do? Every record already carries the tool,
+ * its arguments, the approval summary, or the error; this surfaces them.
+ */
+export function describeAuditEntry(item: AuditEntry): string {
+  const event = String(item.event ?? "event");
+  const tool = typeof item.tool === "string" ? item.tool : null;
+  switch (event) {
+    case "tool_call": {
+      const target = auditTarget(item.args);
+      return `${tool ?? "Tool"}${target ? ` · ${target}` : ""}`;
+    }
+    case "tool_result":
+      return `${tool ?? "Tool"} result`;
+    case "approval":
+      return String(item.summary ?? item.kind ?? "Approval");
+    case "turn_start":
+      return `Turn started${typeof item.mode === "string" ? ` · ${item.mode}` : ""}`;
+    case "turn_end":
+      return item.stopped === true ? "Turn stopped" : "Turn finished";
+    case "retry":
+      return `Provider retry${item.attempt ? ` ${String(item.attempt)}` : ""}`;
+    case "error":
+      return `Error · ${String(item.message ?? "")}`.slice(0, 200);
+    case "memory_degraded":
+      return `Semantic memory unavailable${item.phase ? ` (${String(item.phase)})` : ""}`;
+    default:
+      return event.replace(/_/g, " ");
+  }
+}
+
+function auditOutcome(item: AuditEntry): { label: string; tone: string } | null {
+  if (item.event === "tool_result") {
+    return item.ok === false ? { label: "failed", tone: "bad" } : { label: "ok", tone: "good" };
+  }
+  if (item.event === "approval") {
+    if (item.approved === false) return { label: "rejected", tone: "bad" };
+    return { label: item.edited === true ? "approved, edited" : "approved", tone: "good" };
+  }
+  return null;
+}
+
+/** The argument that says what a call touched: a path, URL, query, or command. */
+function auditTarget(args: unknown): string | null {
+  if (!args || typeof args !== "object") return null;
+  const record = args as Record<string, unknown>;
+  for (const key of ["file_path", "path", "url", "query", "command", "action"]) {
+    const value = record[key];
+    if (typeof value === "string" && value.trim()) return value.trim().slice(0, 160);
+  }
+  return null;
 }

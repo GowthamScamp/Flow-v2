@@ -13,6 +13,7 @@ vi.mock("../api/client", () => ({
     git: vi.fn(async () => ({ available: false, branch: null, status: [], error: null })),
     instructions: vi.fn(async () => ({ instructions: [] })),
     sources: vi.fn(async () => []),
+    documents: vi.fn(async () => []),
   },
 }));
 
@@ -87,6 +88,25 @@ describe("ArtifactPanel", () => {
     });
     render(<ArtifactPanel workspace={undefined} mode="coding" />);
     expect(tabNames()).toContain("Trace");
+  });
+
+  it("gives a chat conversation its library, not coding surfaces", () => {
+    // Chat used to render no artifact panel at all, so the library tab it was
+    // given here could never be reached.
+    render(
+      <ConfirmProvider>
+        <ArtifactPanel workspace={workspace} mode="chat" />
+      </ConfirmProvider>
+    );
+    expect(tabNames()).toEqual(["Library"]);
+  });
+
+  it("does not count a stop the user asked for as a problem", () => {
+    useSession.setState({
+      timeline: [{ kind: "error", id: "e1", message: "Turn stopped.", code: "stopped" }] as never,
+    });
+    render(<ArtifactPanel workspace={undefined} mode="coding" />);
+    expect(tabNames()).toEqual(["Plan"]);
   });
 
   it("falls back to an available tab when the selected one loses its context", () => {

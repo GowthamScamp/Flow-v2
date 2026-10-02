@@ -33,6 +33,8 @@ interface Props {
   artifactOpen: boolean;
   onToggleArtifact: () => void;
   onBack: () => void;
+  /** The Task Center's toolbar trigger, when the workbench mounts it here. */
+  taskCenter?: React.ReactNode;
 }
 
 /**
@@ -50,8 +52,17 @@ export function TopBar(props: Props) {
     props.mode === "research"
       ? { label: "research", hint: "This conversation searches, reads, and cites sources." }
       : props.mode === "chat"
-        ? { label: "chat", hint: "This conversation has no workspace or tools." }
+        ? {
+            label: "chat",
+            hint: "A conversation: no workspace, commands, or file edits. It can search your document library.",
+          }
         : { label: "code", hint: "This conversation explores, edits, runs, and verifies code." };
+  // Only a coding conversation uses the workspace, so only it gets the folder
+  // picker. A chat also has no side-effecting tools, so its approval posture
+  // described a setting that did nothing; research keeps it, since it governs
+  // research's web access.
+  const chat = props.mode === "chat";
+  const usesWorkspace = props.mode !== "chat" && props.mode !== "research";
 
   return (
     <header className="topbar">
@@ -68,6 +79,7 @@ export function TopBar(props: Props) {
         </Tip>
       )}
 
+      {usesWorkspace && (
       <Popover.Root>
         <Popover.Trigger asChild>
           <button className="topbar-workspace" aria-label="Switch workspace">
@@ -108,6 +120,7 @@ export function TopBar(props: Props) {
           </Popover.Content>
         </Popover.Portal>
       </Popover.Root>
+      )}
 
       {/* Read-only: mode is fixed when the conversation is created. */}
       <span className={`mode-badge ${badge.label}`} title={badge.hint}>
@@ -131,8 +144,21 @@ export function TopBar(props: Props) {
             {contextPercent}%
           </span>
         )}
-        <span className={`posture posture-${props.permission}`}>{props.permission}</span>
-        <Tip label={props.artifactOpen ? "Hide artifact panel" : "Show artifact panel"}>
+        {!chat && (
+          <span className={`posture posture-${props.permission}`}>{props.permission}</span>
+        )}
+        {props.taskCenter}
+        <Tip
+          label={
+            chat
+              ? props.artifactOpen
+                ? "Hide document library"
+                : "Show document library"
+              : props.artifactOpen
+                ? "Hide artifact panel"
+                : "Show artifact panel"
+          }
+        >
           <button
             className={`icon-button ${props.artifactOpen ? "active" : ""}`}
             onClick={props.onToggleArtifact}

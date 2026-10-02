@@ -3,6 +3,7 @@ import { FileText, Loader2, Plus, RefreshCw, RotateCw, Trash2 } from "lucide-rea
 import { toBase64 } from "../api/base64";
 import { backend } from "../api/client";
 import type { LibraryDocument } from "../api/types";
+import { useApp } from "../store/app";
 import { useConfirm } from "./ConfirmDialog";
 
 /**
@@ -27,7 +28,15 @@ function formatBytes(size: number): string {
   return `${(size / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function LibraryPanel() {
+export function LibraryPanel({
+  onOpenSettings,
+}: {
+  onOpenSettings?: (section: string) => void;
+} = {}) {
+  // Semantic memory is off on a fresh install, and every add then failed with
+  // a 409 telling the user to go and switch it on -- after they had already
+  // picked a file. Say so before they try, with the way there.
+  const memoryEnabled = useApp((state) => state.bootstrap?.settings.memory.enabled ?? true);
   const [documents, setDocuments] = useState<LibraryDocument[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState("");
@@ -138,6 +147,20 @@ export function LibraryPanel() {
 
       {error && <p className="library-error">{error}</p>}
 
+      {!memoryEnabled && (
+        <div className="library-disabled" role="status">
+          <p>
+            The library needs semantic memory, which is switched off. Once it is
+            on, documents you add are searchable from any chat.
+          </p>
+          {onOpenSettings && (
+            <button type="button" onClick={() => onOpenSettings("memory")}>
+              Turn on semantic memory
+            </button>
+          )}
+        </div>
+      )}
+
       <div className="library-actions">
         <input
           ref={fileRef}
@@ -148,7 +171,11 @@ export function LibraryPanel() {
             event.target.value = "";
           }}
         />
-        <button type="button" disabled={busy} onClick={() => fileRef.current?.click()}>
+        <button
+          type="button"
+          disabled={busy || !memoryEnabled}
+          onClick={() => fileRef.current?.click()}
+        >
           {busy ? (
             <>
               <Loader2 className="spin" size={13} aria-hidden /> Indexing…

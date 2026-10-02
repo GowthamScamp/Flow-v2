@@ -6,6 +6,13 @@
   box-sizing: border-box;
 }
 
+/* The `hidden` attribute is only a user-agent `display: none`, so any class
+   that sets `display` silently overrides it. The graph panel's Query form did
+   exactly that and stayed on screen under the Map and Overview tabs. */
+[hidden] {
+  display: none !important;
+}
+
 code,
 kbd,
 pre,

@@ -1,8 +1,22 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Bootstrap } from "../../api/types";
 import { ToggleRow, type DraftProps } from "./rows";
 
-export function DesktopSection({ bootstrap, draft, setDraft }: DraftProps & { bootstrap: Bootstrap }) {
+/**
+ * Desktop behaviour and diagnostics.
+ *
+ * Both nav entries rendered this whole component, so "Diagnostics" opened on
+ * window preferences and never showed the backend health or version it
+ * promised. `view` picks the half each entry is about; omitted, both render.
+ */
+export function DesktopSection({
+  bootstrap,
+  draft,
+  setDraft,
+  view,
+}: DraftProps & { bootstrap: Bootstrap; view?: "desktop" | "diagnostics" }) {
+  const showDesktop = view !== "diagnostics";
+  const showDiagnostics = view !== "desktop";
   const bridge = window.openFridayDesktop;
   const launchAtStartupSupported = bridge?.platform === "win32" || bridge?.platform === "darwin";
   const [diagnostics, setDiagnostics] = useState<FridayDesktopDiagnostics | null>(null);
@@ -56,64 +70,123 @@ export function DesktopSection({ bootstrap, draft, setDraft }: DraftProps & { bo
 
   return (
     <div className="settings-stack">
-      <div className="safety-callout">
-        <strong>Credential storage</strong>
-        <p>
-          {security.credential_store.replaceAll("_", " ")} ·{" "}
-          {security.credential_store_durable ? "durable" : "process only"}
-          {security.authenticated_transport
-            ? " · authenticated local transport"
-            : " · development transport"}
-        </p>
-      </div>
-
-      {launchAtStartupSupported ? (
-        <ToggleRow
-          label="Launch on startup"
-          checked={draft.desktop.launch_on_startup}
-          onChange={(launch_on_startup) => patch({ launch_on_startup })}
-        />
-      ) : (
-        <p className="inline-status">
-          Launch on startup is unavailable on Linux and in browser development mode.
-        </p>
-      )}
-      <ToggleRow
-        label="Restore window and panels"
-        checked={draft.desktop.restore_window}
-        onChange={(restore_window) => patch({ restore_window })}
-      />
-      <ToggleRow
-        label="Open logs when startup fails"
-        checked={draft.desktop.open_logs_on_error}
-        onChange={(open_logs_on_error) => patch({ open_logs_on_error })}
-      />
-
-      <div className="diagnostic-actions">
-        <button disabled={!bridge || busy} onClick={() => void restartBackend()}>
-          Restart backend
-        </button>
-        <button disabled={!bridge || busy} onClick={() => void openLogs()}>
-          Open logs
-        </button>
-        <button disabled={!bridge || busy} onClick={() => void collectDiagnostics()}>
-          Collect diagnostics
-        </button>
-      </div>
-
-      {status && (
-        <p className="inline-status" role="status">
-          {status}
-        </p>
+      {showDiagnostics && (
+        <>
+          <BackendHealth />
+          <div className="safety-callout">
+            <strong>Credential storage</strong>
+            <p>
+              {security.credential_store.replaceAll("_", " ")} ·{" "}
+              {security.credential_store_durable ? "durable" : "process only"}
+              {security.authenticated_transport
+                ? " · authenticated local transport"
+                : " · development transport"}
+            </p>
+          </div>
+        </>
       )}
 
-      {diagnostics && <DiagnosticsReport report={diagnostics} />}
+      {showDesktop && (
+        <>
+          {launchAtStartupSupported ? (
+            <ToggleRow
+              label="Launch on startup"
+              checked={draft.desktop.launch_on_startup}
+              onChange={(launch_on_startup) => patch({ launch_on_startup })}
+            />
+          ) : (
+            <p className="inline-status">
+              Launch on startup is unavailable on Linux and in browser development mode.
+            </p>
+          )}
+          <ToggleRow
+            label="Restore window and panels"
+            checked={draft.desktop.restore_window}
+            onChange={(restore_window) => patch({ restore_window })}
+          />
+          <ToggleRow
+            label="Open logs when startup fails"
+            checked={draft.desktop.open_logs_on_error}
+            onChange={(open_logs_on_error) => patch({ open_logs_on_error })}
+          />
+        </>
+      )}
+
+      {showDiagnostics && (
+        <>
+          <div className="diagnostic-actions">
+            <button disabled={!bridge || busy} onClick={() => void restartBackend()}>
+              Restart backend
+            </button>
+            <button disabled={!bridge || busy} onClick={() => void openLogs()}>
+              Open logs
+            </button>
+            <button disabled={!bridge || busy} onClick={() => void collectDiagnostics()}>
+              Collect diagnostics
+            </button>
+          </div>
+
+          {status && (
+            <p className="inline-status" role="status">
+              {status}
+            </p>
+          )}
+
+          {diagnostics && <DiagnosticsReport report={diagnostics} />}
+        </>
+      )}
 
       {!bridge && (
         <p className="inline-status">
           Desktop controls are unavailable in browser development mode.
         </p>
       )}
+    </div>
+  );
+}
+
+interface HealthReport {
+  status?: string;
+  version?: string;
+  adapters?: Record<string, string>;
+  sandbox?: string;
+}
+
+/** What the backend says about itself, read when the section opens. */
+function BackendHealth() {
+  const [health, setHealth] = useState<HealthReport | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetch("/health", { cache: "no-store", headers: { accept: "application/json" } })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(String(response.status));
+        return (await response.json()) as HealthReport;
+      })
+      .then((value) => {
+        if (!cancelled) setHealth(value);
+      })
+      .catch(() => {
+        if (!cancelled) setFailed(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  return (
+    <div className="safety-callout">
+      <strong>Local backend</strong>
+      <p role="status">
+        {failed
+          ? "The backend did not answer its health check."
+          : health === null
+            ? "Checking…"
+            : `${health.status === "ok" ? "Running" : "Degraded"}${
+                health.version ? ` · version ${health.version}` : ""
+              }`}
+      </p>
     </div>
   );
 }

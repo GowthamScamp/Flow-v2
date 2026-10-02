@@ -225,7 +225,7 @@ export function GraphPanel({
 
       {status && status.built && (
         <>
-          <div className="artifact-tab-list" role="tablist" aria-label="Graph views">
+          <div className="graph-view-tabs" role="tablist" aria-label="Graph views">
             {(["map", "overview", "query"] as GraphTab[]).map((item) => (
               <button
                 key={item}

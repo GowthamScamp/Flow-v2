@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import type { Bootstrap } from "../api/types";
 import { useApp, type ArtifactTab } from "../store/app";
-import { useSession } from "../store/session";
+import { isProblem, useSession } from "../store/session";
 import { CheckpointWorkspace } from "./CheckpointWorkspace";
 import { CodeWorkspace } from "./CodeWorkspace";
 import { GraphPanel } from "./GraphPanel";
@@ -58,10 +58,12 @@ export function ArtifactPanel({
   workspace,
   mode,
   onClose,
+  onOpenSettings,
 }: {
   workspace: WorkspaceProfile | undefined;
   mode: string;
   onClose?: () => void;
+  onOpenSettings?: (section: string) => void;
 }) {
   const tab = useApp((state) => state.artifactTab);
   const setTab = useApp((state) => state.setArtifactTab);
@@ -71,17 +73,24 @@ export function ArtifactPanel({
   const [sourceId, setSourceId] = useState<string | null>(null);
 
   const tools = useMemo(() => timeline.filter((item) => item.kind === "tool"), [timeline]);
-  const errors = useMemo(() => timeline.filter((item) => item.kind === "error"), [timeline]);
+  const errors = useMemo(() => timeline.filter(isProblem), [timeline]);
   const checkpoints = artifacts.filter((item) => item.kind === "file_checkpoint");
   const research = mode === "research";
 
   const available = useMemo<ArtifactTab[]>(() => {
+    // Chat has no plan tool, workspace, or checkpoints. Its surface is the
+    // document library the assistant can search, plus the trace of any
+    // retrieval it ran.
+    if (mode === "chat") {
+      return tools.length || errors.length ? ["library", "output"] : ["library"];
+    }
     const list: ArtifactTab[] = ["plan"];
-    if (workspace) list.push("files");
+    // Research never reads or writes the workspace, so its file tree there
+    // was a coding surface with nothing to do with the conversation.
+    const coding = mode === "coding";
+    if (workspace && coding) list.push("files");
     if (checkpoints.length) list.push("changes");
-    if (workspace && mode === "coding") list.push("graph");
-    // Chat's own retrieval surface: what the assistant can search when asked.
-    if (mode === "chat") list.push("library");
+    if (workspace && coding) list.push("graph");
     if (research && sessionId) list.push("sources", "report");
     if (tools.length || errors.length) list.push("output");
     return list;
@@ -189,7 +198,7 @@ export function ArtifactPanel({
           id="artifact-panel-library"
           aria-labelledby="artifact-tab-library"
         >
-          <LibraryPanel />
+          <LibraryPanel onOpenSettings={onOpenSettings} />
         </div>
       )}
       {(active === "sources" || active === "report") && (
@@ -306,7 +315,7 @@ function AdapterRow({ name, value, live }: { name: string; value: string; live: 
 function OutputTab() {
   const timeline = useSession((state) => state.timeline);
   const tools = timeline.filter((item) => item.kind === "tool");
-  const errors = timeline.filter((item) => item.kind === "error");
+  const errors = timeline.filter(isProblem);
 
   if (!tools.length && !errors.length) {
     return (

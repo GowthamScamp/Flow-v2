@@ -148,6 +148,8 @@ async function reachSafetyStep() {
 
 describe("Onboarding", () => {
   beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.spyOn(backend, "createProvider").mockResolvedValue(provider);
     vi.spyOn(backend, "updateProvider").mockResolvedValue(provider);
     vi.spyOn(backend, "testProvider").mockResolvedValue(healthy);
     vi.spyOn(backend, "bootstrap").mockResolvedValue(bootstrap);
@@ -189,6 +191,49 @@ describe("Onboarding", () => {
     expect(backend.testProvider).not.toHaveBeenCalled();
   });
 
+  it("saves a typed provider before moving on instead of discarding it", async () => {
+    // The first step offered "Continue" beside "Save provider", and Continue --
+    // the prominent button -- advanced without saving, so a freshly pasted API
+    // key was silently lost and setup finished with no model.
+    const created = { ...provider, id: "provider-new" };
+    vi.spyOn(backend, "createProvider").mockResolvedValue(created);
+    const emptyBootstrap = {
+      ...bootstrap,
+      providers: [],
+      settings: { ...bootstrap.settings, selected_provider_id: null },
+    };
+    render(<Onboarding bootstrap={emptyBootstrap} onComplete={vi.fn()} />);
+
+    expect(screen.getByRole("button", { name: /save and continue/i })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/openrouter api key/i), {
+      target: { value: "sk-or-typed" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /save and continue/i }));
+
+    expect(await screen.findByRole("heading", { name: /open a project folder/i })).toBeInTheDocument();
+    expect(backend.createProvider).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "openrouter", api_key: "sk-or-typed" })
+    );
+  });
+
+  it("stays on the provider step when saving fails", async () => {
+    vi.spyOn(backend, "createProvider").mockRejectedValue(new Error("Key rejected"));
+    const emptyBootstrap = {
+      ...bootstrap,
+      providers: [],
+      settings: { ...bootstrap.settings, selected_provider_id: null },
+    };
+    render(<Onboarding bootstrap={emptyBootstrap} onComplete={vi.fn()} />);
+
+    fireEvent.change(screen.getByLabelText(/openrouter api key/i), {
+      target: { value: "sk-or-bad" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /save and continue/i }));
+
+    expect(await screen.findByText("Key rejected")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /connect a model/i })).toBeInTheDocument();
+  });
+
   it("can skip both provider and workspace configuration", async () => {
     const onComplete = vi.fn().mockResolvedValue(undefined);
     const emptyBootstrap = {
@@ -220,5 +265,6 @@ describe("Onboarding", () => {
       })
     );
     expect(backend.testProvider).not.toHaveBeenCalled();
+    expect(backend.createProvider).not.toHaveBeenCalled();
   });
 });

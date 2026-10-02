@@ -75,7 +75,18 @@ export function ThemePalettePicker({ draft, setDraft }: DraftProps) {
   );
 }
 
-export function AppearanceSection({ draft, setDraft }: DraftProps) {
+/**
+ * Theme and scale, plus keyboard shortcuts. "Keyboard shortcuts" opened the
+ * whole appearance page with the shortcuts at the bottom; `view` picks the part
+ * each nav entry is about, and omitted renders both.
+ */
+export function AppearanceSection({
+  draft,
+  setDraft,
+  view,
+}: DraftProps & { view?: "appearance" | "shortcuts" }) {
+  const showAppearance = view !== "shortcuts";
+  const showShortcuts = view !== "appearance";
   function setShortcut(action: ShortcutAction, value: string) {
     setDraft({
       ...draft,
@@ -90,28 +101,33 @@ export function AppearanceSection({ draft, setDraft }: DraftProps) {
     setDraft({ ...draft, appearance: { ...draft.appearance, ...next } });
 
   return <div className="settings-stack">
-    <SelectRow
-      label="Theme"
-      value={draft.appearance.theme}
-      options={["system", "light", "dark"]}
-      onChange={(theme) =>
-        patch({ theme: theme as AppSettings["appearance"]["theme"] })
-      }
-    />
-    <ThemePalettePicker draft={draft} setDraft={setDraft} />
-    <NumberRow
-      label="Interface scale"
-      value={draft.appearance.font_scale}
-      min={0.75}
-      max={2}
-      step={0.05}
-      onChange={(font_scale) => patch({ font_scale })}
-    />
-    <ToggleRow
-      label="Reduce motion"
-      checked={draft.appearance.reduced_motion}
-      onChange={(reduced_motion) => patch({ reduced_motion })}
-    />
+    {showAppearance && (
+      <>
+        <SelectRow
+          label="Theme"
+          value={draft.appearance.theme}
+          options={["system", "light", "dark"]}
+          onChange={(theme) =>
+            patch({ theme: theme as AppSettings["appearance"]["theme"] })
+          }
+        />
+        <ThemePalettePicker draft={draft} setDraft={setDraft} />
+        <NumberRow
+          label="Interface scale"
+          value={draft.appearance.font_scale}
+          min={0.75}
+          max={2}
+          step={0.05}
+          onChange={(font_scale) => patch({ font_scale })}
+        />
+        <ToggleRow
+          label="Reduce motion"
+          checked={draft.appearance.reduced_motion}
+          onChange={(reduced_motion) => patch({ reduced_motion })}
+        />
+      </>
+    )}
+    {showShortcuts && (
     <div className="settings-subsection">
       <div className="settings-subsection-heading">
         <div><strong>Keyboard shortcuts</strong><p>Use Mod for Ctrl on Windows/Linux and Command on macOS.</p></div>
@@ -128,5 +144,6 @@ export function AppearanceSection({ draft, setDraft }: DraftProps) {
       ))}
       <p className="field-help">Message send remains Enter; use Shift+Enter for a new line.</p>
     </div>
+    )}
   </div>;
 }

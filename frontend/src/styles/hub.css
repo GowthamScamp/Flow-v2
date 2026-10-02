@@ -4,6 +4,9 @@
 .mode-home {
   min-height: 100%;
   overflow-y: auto;
+  /* Room to scroll the last row clear of the fixed Task Center button, which
+     otherwise sat on top of the bottom card's "Open" link. */
+  padding-bottom: 4.5rem;
   background:
     radial-gradient(circle at 50% -20%, color-mix(in srgb, var(--accent) 9%, transparent), transparent 38rem),
     var(--ground);
@@ -747,6 +750,24 @@
   background: var(--accent);
   color: var(--accent-ink);
   font-size: var(--text-xs);
+}
+
+/* The workbench's Task Center lives in its top bar, not the corner. */
+.task-center-toolbar {
+  position: relative;
+}
+
+.task-center-toolbar b {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  min-width: 15px;
+  border-radius: 99px;
+  padding: 0 4px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: var(--text-xs);
+  line-height: 15px;
 }
 
 .task-center {

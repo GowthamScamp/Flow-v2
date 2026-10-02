@@ -93,16 +93,17 @@ export function SettingsView({
   }
 
   const current = SETTINGS_SECTIONS.find((item) => item.id === section);
-  /** Sections that own their own save affordance, so the footer stays hidden. */
-  const selfSaving: Section[] = ["providers", "workspaces", "permissions", "audit"];
+  /**
+   * Sections that own their own save affordance, or have nothing to save, so
+   * the footer stays hidden.
+   */
+  const selfSaving: Section[] = ["providers", "workspaces", "permissions", "audit", "diagnostics"];
 
   return (
     <div className="settings-layout">
+      {/* No heading of its own: the drawer that hosts this already titles it
+          "Settings", and a second "Settings" just below read as a glitch. */}
       <nav className="settings-nav" aria-label="Settings sections">
-        <div className="settings-heading">
-          <p className="eyebrow">Configuration</p>
-          <h1>Settings</h1>
-        </div>
         {SETTINGS_SECTIONS.map((item) => (
           <button
             aria-current={section === item.id ? "page" : undefined}
@@ -155,6 +156,7 @@ export function SettingsView({
             refresh={refresh}
             draft={draft}
             setDraft={setDraft}
+            onSelectProfile={(research) => saveSettings({ ...draft, research })}
             onDeactivate={async (profileId) => {
               // Only clear the selection if the deleted profile was the one
               // selected; otherwise a delete elsewhere would silently switch
@@ -184,13 +186,18 @@ export function SettingsView({
           <LimitSection draft={draft} setDraft={setDraft} />
         )}
         {(section === "privacy" || section === "memory") && (
-          <PrivacySection draft={draft} setDraft={setDraft} />
+          <PrivacySection draft={draft} setDraft={setDraft} view={section} />
         )}
         {(section === "appearance" || section === "shortcuts") && (
-          <AppearanceSection draft={draft} setDraft={setDraft} />
+          <AppearanceSection draft={draft} setDraft={setDraft} view={section} />
         )}
         {(section === "desktop" || section === "diagnostics") && (
-          <DesktopSection bootstrap={bootstrap} draft={draft} setDraft={setDraft} />
+          <DesktopSection
+            bootstrap={bootstrap}
+            draft={draft}
+            setDraft={setDraft}
+            view={section}
+          />
         )}
         {section === "audit" && <AuditSection />}
 

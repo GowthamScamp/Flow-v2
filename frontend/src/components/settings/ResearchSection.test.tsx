@@ -147,3 +147,42 @@ describe("ResearchSection source scoping", () => {
     expect(payload).not.toHaveProperty("sources");
   });
 });
+
+describe("ResearchSection selection", () => {
+  it("saves the chosen search service straight away", () => {
+    // The choice lived only in the draft, behind a Save button below the fold,
+    // so picking a service and closing the drawer silently kept the old one.
+    const onSelectProfile = vi.fn(async () => undefined);
+    render(
+      <ResearchSection
+        bootstrap={{
+          search_profiles: [
+            {
+              id: "sx",
+              name: "Local SearXNG",
+              kind: "searxng",
+              base_url: "http://127.0.0.1:8080",
+              enabled: true,
+              api_key_configured: false,
+              max_results: 10,
+              timeout_seconds: 20,
+              last_health: "healthy",
+              last_error: null,
+            },
+          ],
+        } as unknown as Bootstrap}
+        refresh={vi.fn()}
+        draft={settings()}
+        setDraft={vi.fn()}
+        onDeactivate={vi.fn()}
+        onSelectProfile={onSelectProfile}
+      />
+    );
+
+    fireEvent.click(screen.getAllByRole("radio")[1]);
+
+    expect(onSelectProfile).toHaveBeenCalledWith(
+      expect.objectContaining({ selected_search_profile_id: "sx", search_backend: "searxng" })
+    );
+  });
+});

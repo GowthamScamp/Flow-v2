@@ -87,16 +87,6 @@
   background: var(--surface);
 }
 
-.settings-heading {
-  padding: var(--friday-space-2) 11px 17px;
-}
-
-.settings-heading h1 {
-  margin: 0;
-  font-size: var(--text-2xl);
-  letter-spacing: -0.03em;
-}
-
 .settings-nav > button {
   width: 100%;
   border: 0;
@@ -260,10 +250,6 @@
     border-right: 0;
     border-bottom: 1px solid var(--line);
     padding: var(--friday-space-2);
-  }
-
-  .settings-heading {
-    display: none;
   }
 
   .settings-nav > button {
@@ -602,20 +588,65 @@
   padding: var(--friday-space-2) var(--friday-space-3);
 }
 
-.audit-entry strong,
-.audit-entry small {
-  display: block;
+.audit-entry summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.audit-entry summary::-webkit-details-marker {
+  display: none;
+}
+
+.audit-line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--friday-space-2);
+  min-width: 0;
 }
 
 .audit-entry strong {
+  min-width: 0;
+  overflow: hidden;
   font-family: var(--friday-font-code);
   font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.audit-outcome {
+  flex: 0 0 auto;
+  font-size: var(--text-xs);
+  font-style: normal;
+  color: var(--text-faint);
+}
+
+.audit-outcome.good {
+  color: var(--success);
+}
+
+.audit-outcome.bad {
+  color: var(--danger);
 }
 
 .audit-entry small {
+  display: block;
   margin-top: 3px;
   color: var(--text-faint);
   font-size: var(--text-xs);
+}
+
+.audit-entry pre {
+  max-height: 18rem;
+  margin: var(--friday-space-2) 0 0;
+  overflow: auto;
+  padding: var(--friday-space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--friday-radius-xs);
+  background: var(--surface-subtle);
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* The narrow-window rules for this surface live in the single 820px block

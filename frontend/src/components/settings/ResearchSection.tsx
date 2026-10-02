@@ -15,10 +15,18 @@ export function ResearchSection({
   draft,
   setDraft,
   onDeactivate,
+  onSelectProfile,
 }: DraftProps & {
   bootstrap: Bootstrap;
   refresh: () => Promise<void>;
   onDeactivate: (profileId: string) => Promise<void>;
+  /**
+   * Persist a chosen profile at once. The choice used to live only in the
+   * draft, behind a Save button below the fold, so picking a service and
+   * closing the drawer quietly kept the old one -- unlike choosing a model,
+   * which applies immediately.
+   */
+  onSelectProfile?: (research: DraftProps["draft"]["research"]) => Promise<void>;
 }) {
   const [adding, setAdding] = useState(false);
   const [kind, setKind] = useState<SearchProfileKind>("tavily");
@@ -34,16 +42,22 @@ export function ResearchSection({
   const [status, setStatus] = useState<Record<string, string>>({});
   const keyRequired = kind === "tavily";
 
+  /** Point the draft at a profile (or none) without saving it. */
+  function applySelection(profile: SearchProfile | null) {
+    const research: DraftProps["draft"]["research"] = {
+      ...draft.research,
+      selected_search_profile_id: profile?.id ?? null,
+      search_backend: profile?.kind ?? "disabled",
+      searxng_base_url: profile?.kind === "searxng" ? profile.base_url : null,
+    };
+    setDraft({ ...draft, research });
+    return research;
+  }
+
+  /** The user's choice of service: applied and saved straight away. */
   function selectProfile(profile: SearchProfile | null) {
-    setDraft({
-      ...draft,
-      research: {
-        ...draft.research,
-        selected_search_profile_id: profile?.id ?? null,
-        search_backend: profile?.kind ?? "disabled",
-        searxng_base_url: profile?.kind === "searxng" ? profile.base_url : null,
-      },
-    });
+    const research = applySelection(profile);
+    void onSelectProfile?.(research);
   }
 
   async function add() {
@@ -90,7 +104,7 @@ export function ResearchSection({
   async function remove(profile: SearchProfile) {
     try {
       await backend.deleteSearchProfile(profile.id);
-      if (draft.research.selected_search_profile_id === profile.id) selectProfile(null);
+      if (draft.research.selected_search_profile_id === profile.id) applySelection(null);
       await onDeactivate(profile.id);
     } catch (error) {
       setStatus((value) => ({ ...value, [profile.id]: error instanceof Error ? error.message : String(error) }));
@@ -100,7 +114,7 @@ export function ResearchSection({
   async function toggle(profile: SearchProfile) {
     try {
       const updated = await backend.updateSearchProfile(profile.id, { enabled: !profile.enabled });
-      if (!updated.enabled && draft.research.selected_search_profile_id === profile.id) selectProfile(null);
+      if (!updated.enabled && draft.research.selected_search_profile_id === profile.id) applySelection(null);
       if (!updated.enabled) await onDeactivate(profile.id);
       else await refresh();
     } catch (error) {

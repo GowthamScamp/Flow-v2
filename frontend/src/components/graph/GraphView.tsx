@@ -203,6 +203,22 @@ export function GraphView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settling, map]);
 
+  // Wheel zoom needs a native listener. React registers `onWheel` as passive,
+  // so it cannot cancel the default, and the same gesture zoomed the map *and*
+  // scrolled the panel under it. `zoomBy` reads only refs and a functional
+  // state update, so the instance captured here never goes stale.
+  useEffect(() => {
+    const frame = frameRef.current;
+    if (!frame) return;
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      zoomBy(event.deltaY < 0 ? 1.1 : 0.9);
+    };
+    frame.addEventListener("wheel", onWheel, { passive: false });
+    return () => frame.removeEventListener("wheel", onWheel);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [map]);
+
   // -- drawing ------------------------------------------------------------
 
   useEffect(() => {
@@ -381,9 +397,11 @@ export function GraphView({
         )}
         <span className="graph-map-scope">
           {map.mode === "overview"
-            ? `${map.total_nodes} nodes in ${map.nodes.length} ${
+            ? `${plural(map.total_nodes, "node")} in ${plural(
+                map.nodes.length,
+                map.grouped_by === "community" ? "community" : "folder",
                 map.grouped_by === "community" ? "communities" : "folders"
-              }`
+              )}`
             : map.mode === "group"
               ? `In ${map.focus}`
               : `Around ${map.focus}`}
@@ -443,7 +461,6 @@ export function GraphView({
           const node = nodeAt(event.clientX, event.clientY);
           if (node) drillInto(node);
         }}
-        onWheel={(event) => zoomBy(event.deltaY < 0 ? 1.1 : 0.9)}
       >
         <canvas ref={canvasRef} className="graph-map-canvas" aria-hidden />
       </div>
@@ -469,7 +486,7 @@ export function GraphView({
               >
                 <span className="graph-map-node-label">{node.label}</span>
                 <span className="graph-map-node-meta">
-                  {node.kind === "group" ? `${node.size} nodes` : `${node.degree} links`}
+                  {node.kind === "group" ? plural(node.size, "node") : plural(node.degree, "link")}
                 </span>
               </button>
             </li>
@@ -510,4 +527,9 @@ export function GraphView({
       )}
     </div>
   );
+}
+
+/** `1 node`, `3 nodes` — a count with its noun in the right number. */
+function plural(count: number, singular: string, pluralForm = `${singular}s`): string {
+  return `${count} ${count === 1 ? singular : pluralForm}`;
 }

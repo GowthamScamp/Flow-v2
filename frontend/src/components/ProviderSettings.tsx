@@ -711,7 +711,7 @@ export function ProviderSettingsPanel({
 
           {kind === "vllm" && runtime.mode === "external" && (
             <p className="field-help">
-              Reasoning separation is configured on the external vLLM server with
+              Reasoning separation is configured on the external vLLM server with{" "}
               <code>--reasoning-parser</code>.
             </p>
           )}

@@ -29,6 +29,11 @@
 }
 
 /* Code workspace: explorer + editor. */
+.code-workspace-frame {
+  height: 100%;
+  min-height: 0;
+}
+
 .code-workspace {
   display: flex;
   min-height: 0;
@@ -388,6 +393,12 @@
   white-space: nowrap;
 }
 
+/* A workspace-instruction row has only its path -- no status column -- and
+   without this it was squeezed into the 26px status track ("RE…"). */
+.explorer-section > button > span:only-child {
+  grid-column: 1 / -1;
+}
+
 .explorer-section > p {
   padding: 0 var(--friday-space-2);
   color: var(--text-faint);
@@ -663,8 +674,13 @@
   text-transform: uppercase;
 }
 
-.checkpoint-list > button {
+/* Rows live inside their turn group. These selectors used to be
+   `.checkpoint-list > button`, which stopped matching when rows were grouped
+   by turn, so each file fell back to a centred default button that ran its
+   name into its status ("hello.pycheckpoint ready"). */
+.checkpoint-turn > button {
   width: 100%;
+  min-width: 0;
   display: grid;
   gap: 3px;
   border: 0;
@@ -675,11 +691,11 @@
   text-align: left;
 }
 
-.checkpoint-list > button:hover {
+.checkpoint-turn > button:hover {
   background: var(--surface-subtle);
 }
 
-.checkpoint-list > button.active {
+.checkpoint-turn > button.active {
   background: var(--accent-soft);
   box-shadow: inset 2px 0 var(--accent);
 }
@@ -773,6 +789,8 @@
 }
 
 .checkpoint-detail > header button {
+  flex: 0 0 auto;
+  white-space: nowrap;
   border: 1px solid var(--line);
   border-radius: 5px;
   padding: var(--friday-space-1) var(--friday-space-2);
@@ -948,9 +966,13 @@
   flex-direction: column;
 }
 
+/* Wraps rather than squeezing. At the panel's default width the one-line row
+   crushed the citation status into a one-letter column and pushed the HTML and
+   PDF exports off the edge. */
 .research-toolbar {
   min-height: var(--row-md);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--friday-space-2);
   border-bottom: 1px solid var(--line);
@@ -959,7 +981,8 @@
 }
 
 .research-toolbar select {
-  min-width: 9rem;
+  flex: 1 1 9rem;
+  min-width: 0;
   max-width: 18rem;
   border: 1px solid var(--line);
   border-radius: 5px;
@@ -971,12 +994,14 @@
 
 .research-toolbar > span {
   min-width: 0;
-  flex: 1;
+  flex: 1 1 8rem;
   color: var(--text-faint);
   font-size: var(--text-xs);
 }
 
 .research-toolbar button {
+  flex: 0 0 auto;
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: var(--friday-space-1);
@@ -1550,17 +1575,9 @@
     border-bottom: 1px solid var(--line);
   }
 
-  .code-workspace {
-    flex-direction: column;
-  }
-
-  .file-explorer {
-    width: 100%;
-    max-width: none;
-    max-height: 40%;
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
-  }
+  /* The code workspace stacks itself (CodeWorkspace switches its panel group
+     to vertical below this same width); a rule here cannot, because the panel
+     group sets its direction inline. */
 
   .checkpoint-workspace {
     flex-direction: column;
@@ -1761,6 +1778,39 @@
 .graph-actions-hint {
   color: var(--text-faint);
   font-size: var(--text-xs);
+}
+
+/* Map / Overview / Query. A segmented control of its own: it borrowed the
+   artifact panel's tab-list class, whose button styles are scoped to the
+   panel's header, so it rendered as unstyled text ("MapOverviewQuery"). */
+.graph-view-tabs {
+  justify-self: start;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: var(--friday-radius-md);
+  background: var(--surface-subtle);
+}
+
+.graph-view-tabs button {
+  padding: 4px var(--friday-space-3);
+  border: 0;
+  border-radius: var(--friday-radius-sm);
+  background: transparent;
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+}
+
+.graph-view-tabs button:hover {
+  color: var(--text);
+}
+
+.graph-view-tabs button.active {
+  background: var(--surface-raised);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: var(--shadow-1);
 }
 
 .graph-query {
@@ -2048,6 +2098,25 @@
   }
 }
 
+/* The same stacking by the panel's own width. At its default size in an
+   ordinary window the panel is this narrow, and a 232px node column beside the
+   canvas left the map a sliver with its labels clipped at the edge. Declared
+   after the base rules so it outranks them. */
+@container artifact (max-width: 34rem) {
+  .graph-map {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "toolbar"
+      "frame"
+      "side"
+      "detail";
+  }
+
+  .graph-map-nodes {
+    max-height: 200px;
+  }
+}
+
 /* --- Chat document library -------------------------------------------- */
 .library-panel {
   display: grid;
@@ -2118,6 +2187,33 @@
 .library-error {
   margin: 0;
   color: var(--danger);
+  font-size: var(--text-sm);
+}
+
+.library-disabled {
+  display: grid;
+  gap: var(--friday-space-2);
+  justify-items: start;
+  padding: var(--friday-space-3);
+  border: 1px solid color-mix(in srgb, var(--warning) 40%, var(--line));
+  border-radius: var(--friday-radius-sm);
+  background: color-mix(in srgb, var(--warning) 6%, var(--surface));
+}
+
+.library-disabled p {
+  margin: 0;
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+  line-height: var(--leading-snug);
+}
+
+.library-disabled button {
+  height: var(--row-sm);
+  padding: 0 var(--friday-space-3);
+  border: 1px solid var(--accent);
+  border-radius: var(--friday-radius-sm);
+  background: var(--accent-soft);
+  color: var(--text);
   font-size: var(--text-sm);
 }
 

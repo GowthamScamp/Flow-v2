@@ -86,7 +86,7 @@ export function CodebaseOverview({ workspaceId }: { workspaceId: string }) {
 
   return (
     <div className="codebase-overview">
-      <div className="artifact-tab-list" role="tablist" aria-label="Codebase overview views">
+      <div className="graph-view-tabs" role="tablist" aria-label="Codebase overview views">
         {available.map((item) => (
           <button
             key={item}

@@ -64,11 +64,14 @@ export function SessionList({
     }
   }
 
+  // Also on every busy edge: a run starting names a new conversation and a run
+  // finishing changes its message count, and waiting for the next poll left
+  // the row reading "(untitled) · 0 msg" beside a finished answer.
   useEffect(() => {
     void refresh();
     const timer = window.setInterval(() => void refresh(), 3_000);
     return () => window.clearInterval(timer);
-  }, [sessionId]);
+  }, [sessionId, busy]);
 
   const groups = useMemo(() => {
     const normalized = query.trim().toLowerCase();

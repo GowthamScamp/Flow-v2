@@ -21,6 +21,29 @@ function seedConversation() {
   });
 }
 
+describe("tool boundaries", () => {
+  it("finishes the text before a tool call instead of leaving it streaming", () => {
+    // Left streaming until turn_end, the lead-in sentence kept a blinking caret
+    // and no Copy action for the whole of a multi-tool run.
+    const state = {
+      ...useSession.getState(),
+      timeline: [
+        { kind: "assistant" as const, id: "a1", text: "Let me read it.", streaming: true },
+      ],
+    };
+
+    const next = reduce(state, {
+      type: "tool_call",
+      tool_call_id: "c1",
+      name: "read_file",
+      args: { file_path: "a.py" },
+    });
+
+    expect(next.timeline?.[0]).toMatchObject({ kind: "assistant", streaming: false });
+    expect(next.timeline?.[1]).toMatchObject({ kind: "tool", status: "running" });
+  });
+});
+
 describe("conversation mode", () => {
   beforeEach(() => {
     localStorage.clear();

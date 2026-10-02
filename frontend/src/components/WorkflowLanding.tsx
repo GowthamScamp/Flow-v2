@@ -136,8 +136,9 @@ export function WorkflowLanding({
         <p className="eyebrow">Choose a workspace</p>
         <h1>What would you like to work on?</h1>
         <p>
-          Start with a focused coding or research workspace. Your conversations,
-          projects, reports, and active tasks remain available in both.
+          Chat, code, or research — each with its own focused workspace. Your
+          conversations, projects, reports, and active tasks stay available in
+          all three.
         </p>
       </section>
 

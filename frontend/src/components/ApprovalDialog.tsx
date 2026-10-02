@@ -17,13 +17,16 @@ import { DiffView } from "./DiffView";
  * the same turn. A turn that touches five files otherwise means five dialogs
  * over one decision the user already made when they read the plan. It expires
  * with the turn, is cleared when another conversation is opened, and never
- * covers a command.
+ * covers a command. Research's web searches and page reads get the same
+ * turn-scoped choice, covering web requests only.
  */
 export function ApprovalDialog() {
   const approval = useSession((s) => s.approval);
   const answer = useSession((s) => s.answerApproval);
   const autoApproveWrites = useSession((s) => s.autoApproveWrites);
   const approveRemaining = useSession((s) => s.approveRemainingWrites);
+  const autoApproveWeb = useSession((s) => s.autoApproveWeb);
+  const approveRemainingWeb = useSession((s) => s.approveRemainingWeb);
 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
@@ -35,20 +38,29 @@ export function ApprovalDialog() {
   }, [approval?.id, approval?.proposedContent]);
 
   const isWrite = approval !== null && approval.proposedContent !== null;
+  // A web search or page read: research's own network access.
+  const isWeb =
+    approval !== null && !isWrite && approval.kind.toLowerCase() === "external_apis";
 
   // Once the turn's remaining writes are approved, later write requests are
   // answered without ever being shown. A command still opens the dialog: it
   // arrives with no proposed content, so `isWrite` is false and this skips it.
+  // Web access works the same way, and only for web requests.
   useEffect(() => {
-    if (approval && isWrite && autoApproveWrites) answer(true);
-  }, [approval, isWrite, autoApproveWrites, answer]);
+    if (approval && ((isWrite && autoApproveWrites) || (isWeb && autoApproveWeb))) {
+      answer(true);
+    }
+  }, [approval, isWrite, isWeb, autoApproveWrites, autoApproveWeb, answer]);
 
   if (!approval) return null;
   if (isWrite && autoApproveWrites) return null;
+  if (isWeb && autoApproveWeb) return null;
 
   const looksLikeDiff = approval.detail.startsWith("---") || approval.detail.includes("@@");
   const kind = approval.kind.toLowerCase();
-  const risk = kind.includes("network")
+  const risk = isWeb
+    ? "This sends a request outside your machine: the query to your search service, or a request to the site being read."
+    : kind.includes("network")
     ? "This action can send data outside your machine."
     : kind.includes("command") || kind.includes("shell") || kind.includes("process")
       ? "This command can change files or system state. Review the exact command before allowing it."
@@ -70,7 +82,7 @@ export function ApprovalDialog() {
         <header>
           <p className="approval-kind">
             <AlertTriangle aria-hidden size={15} />
-            Review needed · {approval.kind}
+            Review needed · {isWeb ? "web access" : approval.kind.replace(/_/g, " ")}
           </p>
           <Dialog.Title className="approval-summary" id="approval-summary">
             {approval.summary}
@@ -125,6 +137,16 @@ export function ApprovalDialog() {
             >
               <FastForward aria-hidden size={13} />
               Approve this turn
+            </button>
+          )}
+          {isWeb && (
+            <button
+              className="approval-secondary"
+              onClick={approveRemainingWeb}
+              title="Allow this and the rest of this turn's web searches and page reads"
+            >
+              <FastForward aria-hidden size={13} />
+              Allow web access this turn
             </button>
           )}
           <button

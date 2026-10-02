@@ -53,6 +53,25 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
   const [message, setMessage] = useState("");
   const [working, setWorking] = useState(false);
   const workspacePathId = useId();
+  // What the saved provider looks like, so the form can tell whether it holds
+  // anything unsaved. The first step used to offer "Continue" beside "Save
+  // provider", and Continue -- the prominent button -- quietly discarded a
+  // freshly typed API key and model.
+  const [savedForm, setSavedForm] = useState<string | null>(() =>
+    initial
+      ? formSignature(
+          initial.kind,
+          initial.name,
+          initial.base_url,
+          initial.model,
+          initial.runtime ?? defaultVllmRuntime,
+          ""
+        )
+      : null
+  );
+  const unsaved =
+    providerId === null ||
+    formSignature(kind, name, baseUrl, model, runtime, apiKey) !== savedForm;
 
   function chooseProvider(next: ProviderKind) {
     const preset = providerPresets[next];
@@ -63,11 +82,24 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
     setBaseUrl(existing?.base_url ?? preset.url);
     setModel(existing?.model ?? preset.model);
     setRuntime(existing?.runtime ?? defaultVllmRuntime);
+    setSavedForm(
+      existing
+        ? formSignature(
+            next,
+            existing.name,
+            existing.base_url,
+            existing.model,
+            existing.runtime ?? defaultVllmRuntime,
+            ""
+          )
+        : null
+    );
     setApiKey("");
     setMessage("");
   }
 
-  async function saveProvider() {
+  /** Save the form; resolves to the saved provider's id, or null on failure. */
+  async function saveProvider(): Promise<string | null> {
     setWorking(true);
     setMessage("Saving provider…");
     try {
@@ -83,7 +115,27 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
         : await backend.createProvider({ ...value, kind });
       setProviderId(saved.id);
       setApiKey("");
-      setMessage("Provider saved. Connection testing is optional.");
+      setSavedForm(formSignature(kind, name, baseUrl, model, runtime, ""));
+      setMessage("Provider saved.");
+      return saved.id;
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : String(error));
+      return null;
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  async function testProvider() {
+    // Testing what is on screen means saving it first; testing the previous
+    // save while showing different values would report on the wrong thing.
+    const id = unsaved ? await saveProvider() : providerId;
+    if (!id) return;
+    setWorking(true);
+    setMessage("Testing connection…");
+    try {
+      const result = await backend.testProvider(id);
+      setMessage(result.message);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
     } finally {
@@ -91,21 +143,10 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
     }
   }
 
-  async function testProvider() {
-    if (!providerId) {
-      setMessage("Save this provider before testing it.");
-      return;
-    }
-    setWorking(true);
-    setMessage("Testing connection…");
-    try {
-      const result = await backend.testProvider(providerId);
-      setMessage(result.message);
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : String(error));
-    } finally {
-      setWorking(false);
-    }
+  async function saveAndContinue() {
+    if (unsaved && !(await saveProvider())) return;
+    setMessage("");
+    setStep(1);
   }
 
   async function browseModel() {
@@ -275,7 +316,7 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
                 )}
                 {runtime.mode === "external" && (
                   <p className="muted">
-                    Configure reasoning on the external vLLM server with
+                    Configure reasoning on the external vLLM server with{" "}
                     <code>--reasoning-parser</code>.
                   </p>
                 )}
@@ -312,10 +353,29 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
             )}
             {message && <Status text={message} />}
             <div className="button-row">
-              <button className="quiet-action" onClick={() => setStep(1)}>Configure later</button>
-              <button className="quiet-action" disabled={working || !providerId} onClick={() => void testProvider()}>Test connection</button>
-              <button className="primary-action" disabled={working || !canSaveProvider} onClick={() => void saveProvider()}>Save provider</button>
-              <button className="primary-action" disabled={working} onClick={() => setStep(1)}>Continue</button>
+              <button
+                className="quiet-action"
+                onClick={() => {
+                  setMessage("");
+                  setStep(1);
+                }}
+              >
+                Configure later
+              </button>
+              <button
+                className="quiet-action"
+                disabled={working || (unsaved ? !canSaveProvider : !providerId)}
+                onClick={() => void testProvider()}
+              >
+                Test connection
+              </button>
+              <button
+                className="primary-action"
+                disabled={working || (unsaved && !canSaveProvider)}
+                onClick={() => void saveAndContinue()}
+              >
+                {unsaved ? "Save and continue" : "Continue"}
+              </button>
             </div>
           </div>
         )}
@@ -430,10 +490,30 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
 
 /** The three postures offered on the last onboarding step. */
 const PERMISSION_CHOICES: [PermissionMode, string, string][] = [
-  ["supervised", "Supervised", "Recommended for everyday work."],
+  ["supervised", "Supervised", "Reads run freely; writes, commands, and network access ask first."],
   ["strict", "Strict", "Review every write and command."],
   ["full", "Full", "Fewer prompts in explicitly trusted workspaces."],
 ];
+
+/** A comparable snapshot of the provider form, for detecting unsaved edits. */
+function formSignature(
+  kind: ProviderKind,
+  name: string,
+  baseUrl: string,
+  model: string,
+  runtime: VllmRuntimeConfig,
+  apiKey: string
+): string {
+  return JSON.stringify([
+    kind,
+    name,
+    // OpenRouter's URL is fixed on save, so an edited field there is not a change.
+    kind === "openrouter" ? "" : baseUrl,
+    model,
+    kind === "vllm" ? runtime : null,
+    apiKey.trim(),
+  ]);
+}
 
 function Field({
   label,

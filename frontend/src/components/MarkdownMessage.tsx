@@ -3,7 +3,6 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeSanitize from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
 import { highlightCode, type HighlightedLine } from "../lib/syntaxHighlight";
-import { useTheme } from "../store/theme";
 
 /** Standards-compliant, sanitized Markdown for model and report output. */
 export function MarkdownMessage({
@@ -97,7 +96,6 @@ function CodeBlock({
   language: string;
 }) {
   const [copied, setCopied] = useState(false);
-  const theme = useTheme((state) => state.theme);
   // The highlighted text is kept beside the tokens. Highlighting is async, so
   // by the time it lands `value` may already have grown; rendering those tokens
   // would silently drop the characters that arrived in between.
@@ -109,11 +107,10 @@ function CodeBlock({
   useEffect(() => {
     let active = true;
     // Deliberately *not* cleared first — see the prefix logic below.
-    const dark =
-      theme === "dark" ||
-      (theme === "system" &&
-        window.matchMedia("(prefers-color-scheme: dark)").matches);
-    void highlightCode(value, language, dark)
+    // Always the dark palette: `.code-block` paints a fixed dark ground in both
+    // themes, and light-theme tokens drawn on it (dark blue, dark grey) left
+    // parameters and strings almost invisible in the light theme.
+    void highlightCode(value, language, true)
       .then((lines) => {
         // `null` means the language has no grammar — render it as plain text.
         if (active) setHighlight(lines ? { text: value, lines } : null);
@@ -124,7 +121,7 @@ function CodeBlock({
     return () => {
       active = false;
     };
-  }, [language, theme, value]);
+  }, [language, value]);
 
   // Highlighting is async and a streaming block grows under it, so the settled
   // tokens always describe an older, shorter `value`. Streaming only ever

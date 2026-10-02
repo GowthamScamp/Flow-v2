@@ -247,6 +247,10 @@
 
 .session-groups {
   display: grid;
+  /* An implicit `auto` column grows to its widest unwrapped title, so one long
+     title pushed its row past the sidebar: the ellipsis never engaged and the
+     rename/delete buttons were clipped off the edge. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--friday-space-2);
 }
 
@@ -758,6 +762,8 @@
   overflow: hidden;
   border-left: 1px solid var(--line);
   background: var(--surface);
+  container-type: inline-size;
+  container-name: artifact-panel;
 }
 
 .artifact-tabs {
@@ -804,6 +810,20 @@
   flex: 0 0 auto;
   padding: 0 var(--friday-space-2);
   color: var(--text-faint);
+}
+
+/* A coding session shows five tabs, which need more room than the panel has at
+   its default width in an ordinary window; the last one was cut off mid-word
+   behind a scroll area with no visible affordance. The labels carry the
+   meaning, so the decorative icons give way first. */
+@container artifact-panel (max-width: 32rem) {
+  .artifact-tabs button {
+    padding: 0 var(--friday-space-2);
+  }
+
+  .artifact-tab-list button > svg {
+    display: none;
+  }
 }
 
 .panel-count {
@@ -1027,16 +1047,20 @@
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
+/* A diff has its own viewer; everything that reaches this box is an
+   explanation of what is being asked. It did not wrap, so the network
+   explanation was cut off mid-word at the dialog's edge. */
 .approval-preview {
   margin: 0;
-  overflow-x: auto;
   border-radius: var(--friday-radius-sm);
   padding: var(--friday-space-3);
   background: var(--surface-subtle);
   color: var(--text-soft);
-  font-family: var(--friday-font-code);
-  font-size: var(--text-code);
-  line-height: var(--leading-code);
+  font-family: inherit;
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .approval-dialog > footer {
@@ -1348,6 +1372,9 @@
   font-size: var(--text-code);
   line-height: var(--leading-code);
   white-space: pre-wrap;
+  /* `pre-wrap` only breaks at spaces; a digest or long path in tool output
+     otherwise ran off the panel's edge. */
+  overflow-wrap: anywhere;
 }
 
 .tool-state {
@@ -1908,9 +1935,11 @@
 .toast-stack {
   position: fixed;
   right: var(--friday-space-4);
-  /* Clear of .task-center-trigger, which is fixed at the same corner with a
-     lower z-index -- the first toast used to cover the Tasks button outright. */
-  bottom: calc(var(--friday-space-4) + 3rem);
+  /* Top-right, below the top bar. The bottom-right corner is where the
+     composer's Send/Stop button sits, and an error toast never auto-expires,
+     so a toast there hid the one control needed to continue the conversation.
+     This also keeps clear of .task-center-trigger at the bottom corner. */
+  top: calc(var(--friday-space-4) + 2.75rem);
   z-index: 60;
   display: grid;
   gap: var(--friday-space-2);

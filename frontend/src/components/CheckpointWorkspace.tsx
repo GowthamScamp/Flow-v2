@@ -69,11 +69,15 @@ export function CheckpointWorkspace({ sessionId }: { sessionId: string | null })
     if (!sessionId || !current || current.metadata.reverted === true || reverting) return;
     const path = String(current.metadata.path ?? current.title);
     const removesFile = current.metadata.before_exists === false;
+    // One verb throughout. The button said "Revert file" and its confirmation
+    // "Restore file", which read as two different actions.
     if (
       !(await confirm({
-        title: `${removesFile ? "Remove" : "Restore"} ${path} from this checkpoint?`,
+        title: removesFile
+          ? `Revert ${path}? This change created it, so reverting removes it.`
+          : `Revert ${path} to how it was before this change?`,
         body: "Later changes to this file will cause a safe conflict instead of being overwritten.",
-        confirmLabel: removesFile ? "Remove file" : "Restore file",
+        confirmLabel: removesFile ? "Revert and remove" : "Revert file",
         tone: "danger",
       }))
     ) {
@@ -83,7 +87,7 @@ export function CheckpointWorkspace({ sessionId }: { sessionId: string | null })
     setReverting(true);
     try {
       const result = await revertOne(current);
-      setStatus(result.deleted ? `Removed ${result.path}.` : `Restored ${result.path}.`);
+      setStatus(result.deleted ? `Reverted: removed ${result.path}.` : `Reverted ${result.path}.`);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
     } finally {
