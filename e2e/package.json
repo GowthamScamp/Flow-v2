@@ -1,0 +1,14 @@
+{
+  "name": "open-friday-e2e",
+  "version": "0.0.0",
+  "private": true,
+  "description": "End-to-end tests and the screenshot audit for open Friday, driven by Playwright against a scripted model.",
+  "scripts": {
+    "test": "playwright test",
+    "audit:screens": "playwright test specs/audit-screens.spec.ts"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "@types/node": "26.1.2"
+  }
+}

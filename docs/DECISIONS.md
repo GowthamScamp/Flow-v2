@@ -1,0 +1,98 @@
+# Decisions
+
+Short ADR-style records of significant choices made during the production overhaul. Each has a status:
+**Accepted**, **Proposed** (needs your approval or a spike), or **Superseded** (with a pointer).
+
+## ADR-001 — Desktop only; the browser path is for development and tests
+
+- **Status:** Proposed (Phase 0, awaiting approval of PLAN.md)
+- **Context:** The spec asks whether the product should be desktop (Tauri/Electron), web, or both, and wants
+  Docker Compose if web. open Friday is already a hardened Electron app with a loopback-only backend and a
+  per-launch token. The coding tools execute commands on the user's machine.
+- **Decision:** Ship desktop (Electron) only. Keep the backend's ability to serve the built renderer on
+  loopback, because the Playwright suite and development use it. No Docker Compose deployment.
+- **Consequences:** No multi-user auth, TLS or hosted secret storage to build. A web deployment later would
+  need its own threat model for code execution.
+
+## ADR-002 — Keep CodeMirror 6; no Monaco
+
+- **Status:** Accepted (chosen 2026-10-02)
+- **Context:** The spec names Monaco for the editor. The app already ships CodeMirror 6 (lazy-loaded, tested,
+  inside the 700 KiB lazy-chunk budget). Monaco adds a ~3 MB chunk, its own workers and CSP changes.
+- **Decision:** Keep CodeMirror 6. Use `@codemirror/merge` for unified and side-by-side diffs with per-chunk
+  accept/reject; add language packs for Rust, Go, Java, C/C++, YAML, SQL and others.
+- **Consequences:** No TypeScript IntelliSense in the editor. The bundle budget and CSP stay as they are.
+
+## ADR-003 — Code graph engine: graphify's per-file parsers + our own incremental index
+
+- **Status:** Proposed (confirmed by the Phase 6.0 spike before Phase 6 builds on it)
+- **Context:** Phase 0 measurements (AUDIT.md section 7): graphify 0.9.31 parses every required language and
+  fully indexes ~180–190k LOC in about 55 s, but `graphify update` takes 50–70 s after a one-line change and
+  98 s with nothing changed; its library `extract()` spends ~2 minutes in whole-repo cross-file resolution even
+  when every file is cached. The spec wants under 1 s per changed file. Its nodes lack kind, line ranges,
+  signatures, docstrings and LOC. The packaged app does not ship it.
+- **Decision:** Pin and bundle `graphifyy==0.9.31`. Use its library extraction for the initial build, in a
+  background worker, with cache and output under `<DATA_DIR>/graphs/<workspace>/`. For changes, re-parse only
+  the changed files with graphify's per-file extractors, update our SQLite-backed index, and re-resolve the
+  affected cross-file edges by name; reconcile with a debounced background full resolution. Enrich nodes with
+  a tree-sitter outline pass (kind, end line, signature, docstring, LOC, language), git churn, directories,
+  packages and test edges.
+- **Consequences:** We depend on graphify's per-file extractor functions (pinned; adapter tested against
+  recorded outputs). If the spike misses the target, the incremental path moves to our own tree-sitter queries
+  (option b) and this ADR is superseded.
+
+## ADR-004 — Graph renderer: Sigma.js + graphology (WebGL)
+
+- **Status:** Proposed
+- **Context:** The current map is a hand-written Canvas 2D renderer with an O(n²) force layout; it redraws and
+  re-renders React on every pointer move. The spec wants smooth interaction with thousands of nodes, worker
+  layouts, semantic zoom and graph algorithms.
+- **Decision:** Replace it with Sigma 3 on graphology, ForceAtlas2 in a web worker, ELK for hierarchical
+  layout in a worker, and graphology's community, metrics and shortest-path packages. Keep it in its own lazy
+  chunk.
+- **Consequences:** A rewrite of `components/graph/GraphView.tsx` and its layout worker, justified because the
+  current design cannot reach the size target. The REST graph projections are reworked alongside.
+
+## ADR-005 — Scope of the "should have" items
+
+- **Status:** Accepted (chosen 2026-10-02)
+- **Decision:** Build chat web search + fetch, the canvas panel and projects after the chat must-haves. Defer
+  MCP client support for Code mode until after Phase 9.
+
+## ADR-006 — How behaviour is verified live
+
+- **Status:** Accepted (chosen 2026-10-02)
+- **Decision:** Live checks use local Ollama and OpenRouter (your key, entered in Settings and stored in
+  Windows Credential Manager). The native Anthropic adapter and the Tavily/Exa/Brave adapters are verified with
+  recorded fixtures and reported as not run live. The "search provider configured" research scenario runs
+  against a local SearXNG container (real results, no key). OpenRouter spend is kept small and reported.
+
+## ADR-007 — Anthropic model defaults
+
+- **Status:** Proposed
+- **Context:** Checked against platform.claude.com on 2026-10-02: `claude-opus-5-5` (adaptive thinking always on,
+  default effort `medium`), `claude-sonnet-5-5` (adaptive), `claude-haiku-4-5-20251001` (extended thinking with
+  `budget_tokens`, no effort; retirement may start 2026-10-15). Effort is `output_config.effort`
+  (`low`…`max`). The Models API returns limits and capabilities.
+- **Decision:** Orchestration defaults to Opus 5.5, chat and research workers to Sonnet 5.5; titles and
+  summaries use the cheapest model the live Models API still lists (Haiku 4.5 today, else Sonnet 5.5 at `low`
+  effort). Every role is configurable per mode; capability flags come from the Models API, not a hard-coded
+  table.
+
+## ADR-008 — Version control during the overhaul
+
+- **Status:** Accepted
+- **Decision:** Work on `overhaul/production`. The pre-existing uncommitted work was committed first as three
+  baseline commits (backend, frontend, desktop + docs). The CI workflows deleted in the working tree were
+  restored, because the spec requires CI and the deletion was unexplained. `PROMPT.md` stays untracked; its
+  content lives in `docs/OVERHAUL_SPEC.md`. Local conventional commits only: no push, tag or force operation.
+
+## ADR-009 — End-to-end harness
+
+- **Status:** Accepted
+- **Decision:** A top-level `e2e/` package with its own pinned `@playwright/test`, so the renderer's build and
+  unit-test configuration are untouched. Playwright starts a scripted OpenAI-compatible model, a stand-in
+  search service and the real backend (serving the built renderer) on loopback ports 8930–8932, with a fresh
+  data directory and workspace copy per run. Defects found by the audit are reproduced as characterization
+  tests (`specs/audit-repros.spec.ts`) that assert the current behaviour; each is rewritten to assert the
+  correct behaviour before its fix.

@@ -1,0 +1,255 @@
+/**
+ * Screenshot and console audit (overhaul spec, Phase 0 step 4).
+ *
+ * Visits every screen at 360, 768, 1280 and 1920 px in light and dark, saving
+ * a screenshot of each to qa-artifacts/<AUDIT_LABEL>/<width>-<scheme>/ and every
+ * console error/warning, page error and failed request to report.json beside
+ * them. A screen that cannot be reached is recorded with its error rather than
+ * aborting the pass: this is an audit, and the failure is itself a finding.
+ *
+ * Each size runs as its own test and writes its own report, so one failed size
+ * does not cost the others. The seeded conversations are kept in the run
+ * directory, because Playwright starts a fresh worker after a failed test.
+ */
+import { test, type Page } from "@playwright/test";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import {
+  openApp,
+  seedConfiguration,
+  sendPrompt,
+  waitForRunToFinish,
+  type AppPage,
+  type Problem,
+  type Scheme,
+} from "../support/app";
+
+const LABEL = process.env.AUDIT_LABEL ?? "before";
+const OUT = path.resolve(__dirname, "..", "..", "qa-artifacts", LABEL);
+const SIZES = [
+  { width: 360, height: 740 },
+  { width: 768, height: 1024 },
+  { width: 1280, height: 800 },
+  { width: 1920, height: 1080 },
+] as const;
+const SCHEMES: readonly Scheme[] = ["light", "dark"];
+const SETTINGS = [
+  "providers",
+  "workspaces",
+  "permissions",
+  "research",
+  "code-graph",
+  "memory",
+  "agent",
+  "appearance",
+  "shortcuts",
+  "privacy",
+  "desktop",
+  "diagnostics",
+  "audit",
+] as const;
+
+interface ScreenRecord {
+  combo: string;
+  screen: string;
+  url: string;
+  problems: Problem[];
+  error?: string;
+}
+
+interface Sessions {
+  chat: string;
+  coding: string;
+  research: string;
+}
+
+function runDir(): string {
+  const dir = process.env.E2E_RUN_DIR;
+  if (!dir) throw new Error("E2E_RUN_DIR is set by playwright.config.ts; run through Playwright.");
+  return dir;
+}
+
+const sessionsFile = () => path.join(runDir(), "audit-sessions.json");
+
+function seededSessions(): Sessions {
+  if (!existsSync(sessionsFile())) throw new Error("the seed test has not created the conversations");
+  return JSON.parse(readFileSync(sessionsFile(), "utf8")) as Sessions;
+}
+
+class Recorder {
+  readonly records: ScreenRecord[] = [];
+
+  constructor(
+    private readonly app: AppPage,
+    private readonly combo: string
+  ) {}
+
+  async shot(screen: string, act: () => Promise<void>): Promise<void> {
+    const before = this.app.problems.length;
+    let error: string | undefined;
+    try {
+      await act();
+      await this.app.page.waitForTimeout(700);
+    } catch (caught) {
+      error = caught instanceof Error ? caught.message.split("\n")[0] : String(caught);
+    }
+    const dir = path.join(OUT, this.combo);
+    mkdirSync(dir, { recursive: true });
+    await this.app.page.screenshot({ path: path.join(dir, `${screen}.png`) }).catch(() => undefined);
+    this.records.push({
+      combo: this.combo,
+      screen,
+      url: this.app.page.url(),
+      problems: this.app.problems.slice(before),
+      error,
+    });
+  }
+
+  save(name = "report.json"): void {
+    const dir = path.join(OUT, this.combo);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, name), JSON.stringify(this.records, null, 2));
+  }
+}
+
+async function settle(page: Page, route: string): Promise<void> {
+  await page.goto(route);
+  await page.locator("#root *").first().waitFor();
+}
+
+async function openTab(page: Page, name: string): Promise<void> {
+  const tab = page.getByRole("tab", { name: new RegExp(`^${name}`) });
+  if (!(await tab.isVisible().catch(() => false))) {
+    await page.getByRole("button", { name: "Toggle artifact panel" }).click();
+  }
+  await tab.click();
+}
+
+test.describe("screenshot and console audit", () => {
+  for (const size of SIZES) {
+    for (const scheme of SCHEMES) {
+      test(`onboarding at ${size.width}px ${scheme}`, async ({ browser }) => {
+        const combo = `${size.width}-${scheme}`;
+        const app = await openApp(browser, size, scheme);
+        const recorder = new Recorder(app, combo);
+        await recorder.shot("00-onboarding", async () => {
+          await settle(app.page, "/");
+          await app.page.getByText(/Connect a model/i).first().waitFor();
+        });
+        recorder.save("report-onboarding.json");
+        await app.context.close();
+      });
+    }
+  }
+
+  test("seed a provider, a workspace, search and one conversation per mode", async ({ browser, request }) => {
+    test.setTimeout(300_000);
+    if (existsSync(sessionsFile())) return;
+    await seedConfiguration(request, path.join(runDir(), "workspace"));
+    const app = await openApp(browser, { width: 1280, height: 800 }, "dark");
+    const page = app.page;
+
+    await settle(page, "/chat/new");
+    await sendPrompt(page, "Give me a structured overview, and think it through first.");
+    await waitForRunToFinish(page);
+    const chat = page.url();
+
+    await settle(page, "/coding/new");
+    await sendPrompt(page, "Explore this project, then edit the greeting to include the name.");
+    const approval = page.getByRole("dialog");
+    await approval.waitFor({ timeout: 30_000 });
+    await approval.getByRole("button", { name: "Approve", exact: true }).click();
+    await waitForRunToFinish(page);
+    const coding = page.url();
+
+    await settle(page, "/research/new");
+    await sendPrompt(page, "What is example.com used for?");
+    const web = page.getByRole("dialog");
+    await web.waitFor({ timeout: 30_000 });
+    await web.getByRole("button", { name: "Allow web access this turn" }).click();
+    await waitForRunToFinish(page, 120_000);
+    const research = page.url();
+
+    writeFileSync(sessionsFile(), JSON.stringify({ chat, coding, research } satisfies Sessions, null, 2));
+    await app.context.close();
+  });
+
+  for (const size of SIZES) {
+    for (const scheme of SCHEMES) {
+      test(`screens at ${size.width}px ${scheme}`, async ({ browser }) => {
+        test.setTimeout(480_000);
+        const sessions = seededSessions();
+        const combo = `${size.width}-${scheme}`;
+        const app = await openApp(browser, size, scheme);
+        const page = app.page;
+        const recorder = new Recorder(app, combo);
+        const shot = (screen: string, act: () => Promise<void>) => recorder.shot(screen, act);
+
+        try {
+          await shot("01-landing", () => settle(page, "/"));
+          await shot("02-chat-home", () => settle(page, "/chat"));
+          await shot("03-coding-home", () => settle(page, "/coding"));
+          await shot("04-research-home", () => settle(page, "/research"));
+
+          await shot("05-chat-conversation", async () => {
+            await settle(page, sessions.chat);
+            await page.locator(".markdown-message").first().waitFor();
+          });
+          await shot("06-chat-library", () => openTab(page, "Library"));
+
+          await shot("07-coding-conversation", () => settle(page, sessions.coding));
+          for (const [index, tab] of ["Plan", "Files", "Changes", "Graph", "Trace"].entries()) {
+            await shot(`${String(8 + index).padStart(2, "0")}-coding-${tab.toLowerCase()}`, () => openTab(page, tab));
+          }
+
+          await shot("13-research-conversation", () => settle(page, sessions.research));
+          await shot("14-research-sources", () => openTab(page, "Sources"));
+          await shot("15-research-report", () => openTab(page, "Report"));
+
+          for (const [index, section] of SETTINGS.entries()) {
+            await shot(`${20 + index}-settings-${section}`, async () => {
+              await settle(page, `/?settings=${section}`);
+              await page.locator(".settings-nav").waitFor();
+            });
+          }
+
+          await shot("40-command-palette", async () => {
+            await settle(page, sessions.chat);
+            await page.locator("textarea.composer-input").waitFor();
+            await page.keyboard.press("Control+K");
+            await page.locator("[cmdk-root]").waitFor();
+          });
+
+          await shot("41-streaming", async () => {
+            await settle(page, "/chat/new");
+            await sendPrompt(page, "Write a slow, long answer please.");
+            await page.locator(".composer-stop").waitFor();
+            await page.waitForTimeout(2_000);
+          });
+          // At narrow widths an open side panel can cover the Stop button; that is
+          // recorded by the screenshot, and the run still ends on its own.
+          await page.locator(".composer-stop").click({ timeout: 5_000 }).catch(() => undefined);
+          await waitForRunToFinish(page, 60_000).catch(() => undefined);
+          await shot("42-stopped", () => page.waitForTimeout(300));
+
+          await shot("43-approval", async () => {
+            await settle(page, "/coding/new");
+            await sendPrompt(page, "Please write a short note.");
+            await page.getByRole("dialog").waitFor({ timeout: 30_000 });
+          });
+          await page.getByRole("button", { name: "Reject", exact: true }).click({ timeout: 5_000 }).catch(() => undefined);
+          await waitForRunToFinish(page, 60_000).catch(() => undefined);
+
+          await shot("44-error", async () => {
+            await settle(page, "/chat/new");
+            await sendPrompt(page, "Please fail now.");
+            await waitForRunToFinish(page);
+          });
+        } finally {
+          recorder.save();
+          await app.context.close();
+        }
+      });
+    }
+  }
+});

@@ -1,0 +1,156 @@
+import type { APIRequestContext, Browser, BrowserContext, Page } from "@playwright/test";
+import { LLM_BASE_URL, SEARCH_BASE_URL, TOKEN } from "./ports";
+
+export type Scheme = "light" | "dark";
+
+export interface Problem {
+  kind: "console.error" | "console.warning" | "pageerror" | "requestfailed" | "http";
+  text: string;
+}
+
+export interface AppPage {
+  context: BrowserContext;
+  page: Page;
+  problems: Problem[];
+}
+
+/**
+ * A browser page wired the way the desktop shell wires the renderer: the
+ * preload bridge hands over the launch token, so the app authenticates exactly
+ * as it does inside Electron.
+ */
+export async function openApp(
+  browser: Browser,
+  viewport: { width: number; height: number },
+  colorScheme: Scheme
+): Promise<AppPage> {
+  const context = await browser.newContext({ viewport, colorScheme });
+  await context.addInitScript((token: string) => {
+    const bridge = {
+      getAuthToken: () => Promise.resolve(token),
+      rendererReady: () => undefined,
+      reportGround: () => undefined,
+    };
+    Object.defineProperty(window, "openFridayDesktop", { value: bridge, configurable: true });
+  }, TOKEN);
+  const page = await context.newPage();
+  return { context, page, problems: watchProblems(page) };
+}
+
+/** Everything the devtools console would show, plus failed and error responses. */
+export function watchProblems(page: Page): Problem[] {
+  const problems: Problem[] = [];
+  page.on("console", (message) => {
+    const type = message.type();
+    if (type === "error" || type === "warning") {
+      problems.push({ kind: `console.${type}`, text: message.text() });
+    }
+  });
+  page.on("pageerror", (error) => problems.push({ kind: "pageerror", text: error.message }));
+  page.on("requestfailed", (request) => {
+    const reason = request.failure()?.errorText ?? "";
+    // Navigations and polls cancelled by the page itself are not failures.
+    if (!reason.includes("ERR_ABORTED")) {
+      problems.push({ kind: "requestfailed", text: `${request.method()} ${request.url()} ${reason}` });
+    }
+  });
+  page.on("response", (response) => {
+    if (response.status() >= 400) {
+      problems.push({
+        kind: "http",
+        text: `${response.status()} ${response.request().method()} ${response.url()}`,
+      });
+    }
+  });
+  return problems;
+}
+
+type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+
+/** Authenticated call to the REST API, failing loudly on any non-2xx answer. */
+export async function api<T>(
+  request: APIRequestContext,
+  method: Method,
+  route: string,
+  body?: unknown
+): Promise<T> {
+  const response = await request.fetch(`/api/v1${route}`, {
+    method,
+    headers: { authorization: `Bearer ${TOKEN}` },
+    data: body,
+  });
+  if (!response.ok()) {
+    throw new Error(`${method} ${route} answered ${response.status()}: ${await response.text()}`);
+  }
+  return (response.status() === 204 ? undefined : await response.json()) as T;
+}
+
+interface ResearchSettings {
+  selected_search_profile_id: string | null;
+  fallback_enabled: boolean;
+  [key: string]: unknown;
+}
+
+interface AppSettings {
+  research: ResearchSettings;
+  [key: string]: unknown;
+}
+
+/**
+ * Configure the scripted model, the demo workspace and a local search profile,
+ * and mark onboarding complete. The built-in DuckDuckGo fallback is switched off
+ * so research runs only ever reach the stand-in search server.
+ */
+export async function seedConfiguration(request: APIRequestContext, workspacePath: string): Promise<void> {
+  await api(request, "POST", "/providers", {
+    id: "scripted",
+    name: "Scripted model",
+    kind: "vllm",
+    base_url: LLM_BASE_URL,
+    model: "fake-model",
+    runtime: { mode: "external", served_model_name: "fake-model" },
+  });
+  await api(request, "POST", "/providers/scripted/test");
+  await api(request, "POST", "/workspaces", {
+    id: "demo",
+    name: "demo",
+    path: workspacePath,
+    permission_mode: "supervised",
+  });
+  await api(request, "POST", "/search-profiles", {
+    id: "local-searxng",
+    name: "Local SearXNG",
+    kind: "searxng",
+    base_url: SEARCH_BASE_URL,
+  });
+  const settings = await api<AppSettings>(request, "GET", "/settings");
+  await api(request, "PUT", "/settings", {
+    ...settings,
+    selected_provider_id: "scripted",
+    selected_workspace_id: "demo",
+    onboarding_completed: true,
+    research: { ...settings.research, selected_search_profile_id: "local-searxng", fallback_enabled: false },
+  });
+}
+
+/** Seed once per run: later spec files reuse what an earlier one configured. */
+export async function ensureSeeded(request: APIRequestContext, workspacePath: string): Promise<void> {
+  const providers = await api<{ id: string }[] | { providers: { id: string }[] }>(request, "GET", "/providers");
+  const list = Array.isArray(providers) ? providers : providers.providers;
+  if (!list.some((provider) => provider.id === "scripted")) {
+    await seedConfiguration(request, workspacePath);
+  }
+}
+
+/** Send one prompt from the composer and wait until the run has finished. */
+export async function sendPrompt(page: Page, text: string): Promise<void> {
+  const box = page.locator("textarea.composer-input");
+  await box.waitFor();
+  await box.fill(text);
+  await box.press("Enter");
+}
+
+export async function waitForRunToFinish(page: Page, timeout = 90_000): Promise<void> {
+  await page.locator(".composer-stop").waitFor({ state: "visible", timeout: 15_000 }).catch(() => undefined);
+  await page.waitForFunction(() => !document.querySelector(".composer-stop"), null, { timeout });
+}

@@ -1,0 +1,82 @@
+import { defineConfig } from "@playwright/test";
+import { cpSync, existsSync, mkdirSync } from "node:fs";
+import path from "node:path";
+import { BACKEND_PORT, LLM_PORT, SEARCH_PORT, TOKEN } from "./support/ports";
+
+const root = path.resolve(__dirname, "..");
+const python =
+  process.platform === "win32"
+    ? path.join(root, "backend", ".venv", "Scripts", "python.exe")
+    : path.join(root, "backend", ".venv", "bin", "python");
+
+if (!existsSync(path.join(root, "frontend", "dist", "index.html"))) {
+  throw new Error("The e2e suite serves the built app. Run `npm --prefix frontend run build` first.");
+}
+if (!existsSync(python)) {
+  throw new Error(`Backend virtualenv not found at ${python}. Follow README step 3 first.`);
+}
+
+// Every run gets its own data and workspace directories, so no test depends on
+// what an earlier run left behind. The config is also loaded by each worker;
+// the environment variable set here by the main process is inherited, so
+// workers and servers all agree on the same run directory.
+if (!process.env.E2E_RUN_DIR) {
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const runDir = path.join(__dirname, ".runs", stamp);
+  mkdirSync(path.join(runDir, "data"), { recursive: true });
+  cpSync(path.join(__dirname, "fixtures", "workspace"), path.join(runDir, "workspace"), {
+    recursive: true,
+  });
+  process.env.E2E_RUN_DIR = runDir;
+}
+const runDir = process.env.E2E_RUN_DIR;
+
+export default defineConfig({
+  testDir: "./specs",
+  outputDir: "./test-results",
+  timeout: 120_000,
+  expect: { timeout: 15_000 },
+  fullyParallel: false,
+  workers: 1,
+  reporter: [["list"]],
+  use: {
+    baseURL: `http://127.0.0.1:${BACKEND_PORT}`,
+    trace: "retain-on-failure",
+    // Without these, a click on an element something else covers retries until
+    // the test times out instead of failing with the reason.
+    actionTimeout: 15_000,
+    navigationTimeout: 30_000,
+  },
+  webServer: [
+    {
+      command: `"${python}" fakes/fake_llm.py ${LLM_PORT}`,
+      url: `http://127.0.0.1:${LLM_PORT}/v1/models`,
+      reuseExistingServer: false,
+      stdout: "ignore",
+      stderr: "pipe",
+    },
+    {
+      command: `"${python}" fakes/fake_search.py ${SEARCH_PORT}`,
+      url: `http://127.0.0.1:${SEARCH_PORT}/calls`,
+      reuseExistingServer: false,
+      stdout: "ignore",
+      stderr: "pipe",
+    },
+    {
+      command: `"${python}" -m app.server --port ${BACKEND_PORT}`,
+      cwd: path.join(root, "backend"),
+      url: `http://127.0.0.1:${BACKEND_PORT}/health`,
+      reuseExistingServer: false,
+      timeout: 120_000,
+      stdout: "ignore",
+      stderr: "pipe",
+      env: {
+        DATA_DIR: path.join(runDir, "data"),
+        WORKSPACE_DIR: path.join(runDir, "workspace"),
+        OPEN_FRIDAY_AUTH_TOKEN: TOKEN,
+        PYTHONIOENCODING: "utf-8",
+      },
+    },
+  ],
+  projects: [{ name: "chromium", use: { browserName: "chromium" } }],
+});

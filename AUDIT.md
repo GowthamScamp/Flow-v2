@@ -1,0 +1,470 @@
+# AUDIT — open Friday (CODE_CHAT), Phase 0
+
+Audit of the code on branch `overhaul/production` against [docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md),
+carried out 2026-10-02 on Windows 11 (x64), Python 3.14.6, Node.js 24.18.1. The app calls itself
+**open Friday 2.1.3**; the repository folder is CODE_CHAT and the GitHub repo is Orion-Studio.
+
+Severity scale (from the spec): **P0** crash, data loss or security · **P1** broken feature · **P2** degraded
+UX · **P3** polish. Every issue has an ID; `Status` is updated as phases land.
+
+**Summary.**
+- **The app works.** Every existing test passes (796 backend, 463 frontend), the packaged builds boot, and 272
+  screen captures across four widths and two themes produced no console errors.
+- **47 defects are logged.**
+  - **3 P0:** known vulnerabilities in shipped dependencies, namely Electron, pypdf and urllib3.
+  - **8 P1:** the README install path, failed runs saved as successes, lost partial answers, research
+    citations without evidence, the missing bundled code graph, Markdown and shortcut defects.
+  - **22 P2 and 14 P3:** mostly narrow-width layout, persistence and error-message quality.
+  - **1 is already fixed** (stale API contracts).
+- **Against the spec,** 5 of the 80 requirements are fully met, 59 are partial and 16 are missing (section 6).
+  The largest missing pieces are the Anthropic provider, chat branching and attachments, the real terminal and
+  per-hunk review, the WebGL code graph, and the orchestrated research pipeline.
+
+Contents: [1 Architecture map](#1-architecture-map) · [2 How to run](#2-how-to-run) ·
+[3 Check results](#3-check-results) · [4 Screenshot and console pass](#4-screenshot-and-console-pass) ·
+[5 Bugs](#5-bugs) · [6 Spec gaps](#6-spec-gaps) · [7 Graphify evaluation](#7-graphify-evaluation)
+
+## 1. Architecture map
+
+### Stack (confirmed from code and lockfiles)
+
+| Layer | What it is | Where |
+| --- | --- | --- |
+| Desktop shell | Electron 43.2.0, sandboxed renderer, context isolation, 7 hardened fuses, single instance | `desktop/electron/main.cjs`, `preload.cjs` |
+| Renderer | React 18.3, Vite 8, TypeScript 5.9 (strict), Zustand 4.5, Tailwind 3 (layout only), Radix dialog/popover/tooltip, cmdk, react-resizable-panels, react-markdown + remark-gfm + rehype-sanitize, Shiki, CodeMirror 6, @tanstack/react-virtual | `frontend/src` |
+| Backend | FastAPI on uvicorn, Python 3.14, httpx; REST `/api/v1`, WebSocket protocol v2 `/api/v2/ws`, `/health` | `backend/app` |
+| Relational storage | SQLite (WAL): `code_chat.db` (sessions, messages, runs, approvals, artifacts, checkpoints, research, library) and `settings.db` (providers, workspaces, search profiles, settings) | `backend/app/memory/db.py`, `backend/app/settings/` |
+| Vector memory | Embedded Qdrant + local FastEmbed (optional), conversation recall and document library | `backend/app/memory/vector.py`, `backend/app/rag/` |
+| Code graph | External `graphify` CLI (graphifyy 0.9.31) run as a subprocess; graph.json parsed and projected for the UI | `backend/app/graph/` |
+| Model providers | OpenRouter (SSE), Ollama (NDJSON), vLLM (OpenAI-compatible, external or managed) | `backend/app/llm/` |
+| Search | Tavily, SearXNG, Perplexica, DuckDuckGo HTML fallback; SSRF-guarded page fetch, PDF via isolated pypdf | `backend/app/search/`, `backend/app/tools/research/` |
+| Secrets | Windows Credential Manager (service `CODE_CHAT`); keyring elsewhere; profiles hold opaque references | `backend/app/settings/secrets.py` |
+| Packaging | PyInstaller onedir backend + electron-builder (NSIS installer, portable exe; AppImage/deb on Linux) | `desktop/scripts/`, `desktop/electron-builder.yml`, `backend/open-friday-server.spec` |
+
+### Entry points
+
+- **Desktop:** `desktop/electron/main.cjs` spawns the backend (`python -m app.server` from `backend/.venv` in a
+  checkout, the frozen `open-friday-server.exe` when packaged), waits for its `OPEN_FRIDAY_READY {"port": n}`
+  line, verifies authenticated REST and WebSocket transport, then loads `http://127.0.0.1:<port>/`.
+- **Backend:** `backend/app/server.py` (loopback-only bind, prints the ready line) → `backend/app/main.py`
+  (FastAPI app: `/health`, `/api/v1` router in `api_v1.py`, `/api/v2/ws` in `ws.py`, SPA catch-all serving
+  `frontend/dist` or `FRONTEND_DIR` with a hashed CSP).
+- **Renderer:** `frontend/src/main.tsx` → `App.tsx` (router in `app/navigation.tsx`; lazy routes for landing,
+  mode homes, workbench, onboarding, settings drawer).
+
+### Folder structure (top level)
+
+```text
+backend/    FastAPI app (app/), tests (tests/, live_tests/), scripts/, lockfiles, PyInstaller spec
+frontend/   React app (src/components, src/store, src/styles, src/api), scripts/ (bundle check, API codegen)
+desktop/    Electron main/preload, build scripts, electron-builder config, release/ (built artifacts, ignored)
+e2e/        Playwright end-to-end harness and screenshot audit (added in Phase 0)
+docs/       overhaul spec, history, decisions
+.github/    Windows and Ubuntu build workflows
+```
+
+### Data flow per mode
+
+All three modes share one path: Composer → `store/session.ts` → WebSocket `prompt` → `ws.py` run (one active
+run per session, run and turn IDs, events persisted to `run_events` and replayed on reconnect) → agent loop
+(`agent/loop.py`) → provider stream → tool calls through `tools/registry.py` (schema validation, capability
+policy, approval gates) → terminal event → SQLite persistence → optional Qdrant upsert.
+
+- **Chat:** general system prompt; tools only when vector memory exists (`search_documents`, `recall_memory`);
+  attachments are pasted into the prompt as text (≤4 files, 12k characters each).
+- **Code:** a workspace (folder registered in settings) is frozen into the session at creation with its
+  permission and execution profile (`no_exec`, `trusted_host`, `docker`). Tools: `list_dir`, `read_file`,
+  `write_file`, `edit_file`, `search_code`, `run_command`, `run_tests`, `plan`, `code_graph`. Writes are
+  atomic and hash-checked; each write records a per-file checkpoint; side effects can require approval.
+- **Research:** one tool-calling loop with `web_search`, `fetch_page`, `save_note`, `synthesize`, `plan`;
+  sources, notes and citations persisted; report artifact exported as Markdown, HTML or PDF.
+
+### How the model is called
+
+`llm/registry.py` builds one of three adapters from the session's provider snapshot. Every adapter yields the
+provider-neutral events in `llm/base.py` (`StreamTextDelta`, `StreamReasoningDelta`, `StreamRetry`,
+`StreamDone`). Responses are bounded while they arrive (`http_limits.py`); content-coding is refused.
+
+### State and data on disk
+
+| Data | Location |
+| --- | --- |
+| User data root (desktop) | `%APPDATA%\code-chat` (storage anchor) |
+| Databases, vectors, models, audit log | `<userData>\data\` → `code_chat.db`, `settings.db`, `vectors\`, `models\fastembed\`, `audit.log` |
+| Desktop log (includes backend stderr) | `<userData>\desktop.log`, 5 MB × 3 rotation |
+| API keys | Windows Credential Manager, service `CODE_CHAT` |
+| Code graph | **inside the user's workspace** at `graphify-out/` (see B-019) |
+| Renderer preferences (theme, layout, drafts) | `localStorage` |
+
+### Desktop vs web
+
+Desktop-only product. The backend can serve the built renderer to a browser on loopback (used by tests and
+development) but authentication relies on the Electron preload bridge handing over a per-launch token.
+
+### Build and run
+
+- Development: README steps (venv + `pip install -r requirements-dev.lock`, `npm ci` in frontend and desktop,
+  `npm start` in desktop).
+- Release: `npm run dist:win` in desktop: verify version → isolated `.release-venv` → frontend build with bundle
+  budget (entry < 500 KiB, lazy chunk < 700 KiB) → PyInstaller backend → electron-builder → fuse check →
+  checksums. `npm run smoke:packaged` / `smoke:portable` boot the artifacts.
+
+## 2. How to run
+
+Exact steps, followed from the README only, in a fresh clone of `overhaul/production` at a path containing
+spaces (`…\scratchpad\clean run\open friday`):
+
+| Step | Command | Result |
+| --- | --- | --- |
+| 2. Clone | `git clone https://github.com/GowthamScamp/open Friday-Studio.git` | **Fails — the URL is wrong (B-001).** Cloned the local branch instead. |
+| 3. Backend | `python -m venv .venv` then `.\.venv\Scripts\python.exe -m pip install -r requirements-dev.lock` | OK: 17 s + 205 s |
+| 4. Frontend | `npm ci` | OK: 47 s |
+| 5. Desktop | `npm ci` | OK: 7 s (Electron 43 downloads its binary on first use, 7 s) |
+| 6. Run | `cd desktop; npm start` | **Window shows `{"detail":"Not Found"}` (B-002):** nothing builds `frontend/dist`. |
+
+Working sequence today: the README steps plus `npm --prefix frontend run build` before `npm start`.
+
+## 3. Check results
+
+Every check the CI workflows run, executed locally on 2026-10-02:
+
+| Check | Result |
+| --- | --- |
+| Release metadata (`verify-release-version`) | Pass — 2.1.3, all metadata agrees |
+| `git diff --check`, LF-only tracked text | Pass — 0 CRLF files |
+| Ruff 0.16.2 (`E9,F,B,ASYNC,RUF006`) on app, tests, live tests | Pass |
+| `compileall`, `pip check` | Pass |
+| Secret scan (`backend/scripts/check-secrets.py`) | Pass — 417 files |
+| `npm ls --all` (frontend, desktop) | Pass |
+| `node --check` on every Electron/script file | Pass |
+| Backend tests `pytest -W error` | **796 passed, 4 skipped** (Windows symlink privilege) in 87.6 s |
+| Frontend `tsc` | Pass (10 s) |
+| Frontend vitest | **463 passed** in 54 files (58 s) |
+| Frontend build + bundle budget | Pass — entry 127.9 KiB, largest lazy chunk (C++ grammar) 622.6 KiB |
+| Generated API contracts fresh | **Failed** — `/health` description changed without regeneration (B-004, fixed in `355dc51`) |
+| `npm audit` frontend | **Failed** — 1 high (build tooling, B-008) |
+| `npm audit` desktop | **Failed** — 4 high, including the shipped Electron 43.2.0 (B-005) |
+| `pip-audit` on `requirements-dev.lock` | **Failed** — pypdf 6.17.0 ×7, urllib3 2.7.0 ×3 (B-006, B-007) |
+| Packaged and portable smoke tests (artifacts built 2026-09-27) | Pass — 9 s and 19 s |
+| Type checker for Python | **None configured** (gap G-1.2) |
+| Linter/formatter for TS, pre-commit hook | **None configured** (gap G-1.3) |
+| End-to-end browser tests | **None existed**; Phase 0 adds `e2e/` (gap G-1.4) |
+| CI | Workflows restored in `overhaul/production`; not run (requires a push) |
+
+## 4. Screenshot and console pass
+
+**How it was run.** `e2e/specs/audit-screens.spec.ts` (Playwright 1.63, Chromium 153) against the built
+renderer served by the real backend, with the scripted model and stand-in search (see `e2e/README.md`). It
+visits 34 screens at each of 360×740, 768×1024, 1280×800 and 1920×1080 in light and dark:
+
+- the onboarding screen (before setup), the landing chooser, the three mode homes;
+- a chat conversation with a rendered answer and its Library panel;
+- a code conversation and each of its Plan, Files, Changes, Graph and Trace panels;
+- a research conversation with its Sources and Report panels;
+- all 13 settings sections, the command palette;
+- a streaming reply, the stopped reply, an approval request and a provider error.
+
+Screenshots: `qa-artifacts/before/<width>-<scheme>/` (not committed; regenerate with `npm run audit:screens`).
+Console errors and warnings, page errors, failed requests and HTTP ≥ 400 responses were recorded per screen.
+
+### Results
+
+| Measure | Result |
+| --- | --- |
+| Captures | **272** (34 screens × 8 size/theme combinations); all 17 tests passed in 9.1 min |
+| Screens that could not be reached | **0** |
+| Console errors / warnings, page errors, failed requests, HTTP ≥ 400 | **0** across all 272 captures |
+| Visual and behavioural defects | 15 logged from this pass: B-031 – B-047 (section 5) |
+
+What the zero means: the production build was audited, as the user runs it. React's development-only
+warnings (missing keys, effect misuse) are compiled out of that build, so a development-mode console pass is
+part of the Phase 3 sweep (task 3.7) rather than claimed here.
+
+Main themes from the screenshots:
+
+- **Narrow widths (below the 820 px breakpoint).** The context panel covers the conversation and the composer,
+  including Stop (B-033, B-034). The top bar, mode homes, approval footer and settings nav overflow or clip
+  (B-035 – B-039).
+- **Rendering.** Language-less fences collapse (B-011), thinking disappears on reopen (B-041), and errors show raw
+  provider text with one card per retry (B-045).
+- **Research.** The basis label is wrong after reopening (B-044), a citation can pass with no stored evidence
+  (B-031), headings are dropped by extraction (B-032), and "verified citation links" means structurally valid,
+  not checked (B-026).
+- **Graph.** Clusters are named "Community N" (B-043), and the map is cramped at every width.
+
+Getting the pass to run reliably needed three harness fixes, recorded here so the method can be repeated:
+
+1. Each spec runs on its own.
+2. Every action has a time limit.
+3. The run holds a keep-awake request: one earlier attempt lost 25 minutes to Windows suspending mid-run,
+   which Chromium reported as `ERR_NETWORK_IO_SUSPENDED`.
+
+### Electron pass
+
+`e2e/specs/electron-shell.spec.ts` launched the real desktop shell from the checkout with an isolated
+user-data folder: the backend started and handed the renderer its token through the preload bridge; onboarding
+against the scripted model, a provider connection test, a chat turn and **Collect diagnostics** all worked; and
+the backend process was gone 3 s after the app quit. **Passed, with 0 console problems.** Screenshots in
+`qa-artifacts/before/electron/`.
+
+### Reproductions
+
+`e2e/specs/audit-repros.spec.ts` runs each defect it names against the live app and asserts the behaviour seen
+today. **All 5 passed**, confirming:
+
+| Bug | Observed |
+| --- | --- |
+| B-009 | The failed run is stored as `status: completed`, `outcome: success`, `error_code: null`. |
+| B-010 | After Stop, the stored assistant message is `"Turn stopped by the user."`; the streamed text is gone. |
+| B-011 | One `.code-block` for two fences; the language-less fence is inline `code`. |
+| B-012 | Ctrl+N with the composer focused leaves the URL unchanged. |
+| B-019 | `graphify-out/graph.json` exists inside the workspace after a coding conversation starts. |
+
+## 5. Bugs
+
+`Verified` says how each was confirmed: **run** (reproduced in the running app, mostly by
+`e2e/specs/audit-repros.spec.ts`), **tool** (a check or audit command) or **code** (read in the source, with
+the place named).
+
+| ID | Sev | Area | Defect | Repro / evidence | Verified | Status | Task |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| B-001 | P1 | Docs | README clone command points at `GowthamScamp/open Friday-Studio.git` (a space, wrong name); the repo is `Orion-Studio`. | README §2 | run | Open | 1.1 |
+| B-002 | P1 | Install | Following the README exactly, `npm start` opens a window showing `{"detail":"Not Found"}`: the dev shell serves `frontend/dist`, which no step builds, while the README claims `npm start` builds the frontend. | Fresh clone → steps 3–5 → `cd desktop; npm start`. `desktop/electron/main.cjs` `frontendDir()` | run | Open | 1.1 |
+| B-003 | P1 | Packaging | The packaged app has no code graph unless the user separately installs graphify on PATH: it is not in the backend lock, the PyInstaller spec or the bundled resources. | `backend/app/graph/runtime.py` `resolve_binary()` uses `shutil.which("graphify")` | code | Open | 6.1, 8.4 |
+| B-004 | P2 | CI | Generated API contracts were stale (the `/health` description), failing the CI contract gate. | `npm --prefix frontend run generate:api` + `git diff` | tool | **Fixed** `355dc51` | — |
+| B-005 | P0 | Security | Shipped Electron 43.2.0 has four high advisories (GHSA-gr2m-v5gq-v685, GHSA-j84w-jfhq-vhvj, GHSA-9qh4-3jw8-366w, GHSA-qmv3-fv6v-rmhq); fixed in 43.5.0. | `npm --prefix desktop audit` | tool | Open | 1.0 |
+| B-006 | P0 | Security | pypdf 6.17.0 has seven advisories (PYSEC-2026-4153 … 4160; fixed in 6.19.0) and parses untrusted PDFs from the web and the library. | `pip-audit -r backend/requirements-dev.lock` | tool | Open | 1.0 |
+| B-007 | P0 | Security | urllib3 2.7.0 has three advisories (PYSEC-2026-4175/4176/4177; fixed in 2.8.0); reachable through model downloads. | same | tool | Open | 1.0 |
+| B-008 | P2 | Security | Build-tool advisories: brace-expansion/minimatch via @redocly/openapi-core (frontend); brace-expansion, fast-uri, undici (desktop build chain). Not shipped. | `npm audit` | tool | Open | 1.0 |
+| B-009 | P1 | Runs | A provider failure is saved as a **completed** run and the specific provider error is flattened to the generic `run_error`. | Repro B-009: chat prompt "Please fail now." (scripted model answers HTTP 500), then `GET /api/v1/sessions/{id}/runs` | run | Open | 2.6 |
+| B-010 | P1 | Streaming | Stopping a reply (or a mid-stream failure) throws away the text already streamed: the stored transcript and the model's next context get "Turn stopped by the user." instead. | Repro B-010: slow answer, stop after `word5`, read `GET /api/v1/sessions/{id}` history | run | Open | 2.6 |
+| B-011 | P1 | Rendering | A fenced code block without a language tag renders as a one-line inline code chip: line breaks collapse and there is no Copy button. | Repro B-011. `frontend/src/components/MarkdownMessage.tsx` `pre`/`code` overrides | run | Open | 4.2 |
+| B-012 | P1 | Shortcuts | Ctrl+N does nothing while the composer has focus, which is most of the time. | Repro B-012. Workbench key handler returns early on `isEditableTarget` | run | Open | 3.3 |
+| B-013 | P3 | Docs | The README is tracked as `readme.md` while every reference says `README.md`; a fresh clone shows the lowercase name. | `git ls-files` | tool | Open | 1.1 |
+| B-014 | P3 | Docs | README text is stale: "onboarding, then the Coding/Research workflow chooser" (there are three modes); says `npm start` builds the frontend. | README "Install and run locally" | code | Open | 1.1 |
+| B-015 | P3 | Security | Responses other than the app shell carry no CSP, so the dev window logs Electron's "Insecure Content-Security-Policy" warning on a 404. | Clean-clone run (B-002) console | run | Open | 1.8 |
+| B-016 | P2 | Settings | Closing Settings discards unsaved edits without a word — deliberately ("close without saving"), which conflicts with the spec's "changes save immediately". | Settings → Agent → change a limit → Esc → reopen: value reverted. `SettingsDrawer.tsx` (unmount on close, documented), `SettingsView.tsx` "Save changes" footer | code | Open | 3.2 |
+| B-017 | P2 | Trace | Tool-call duration is timed in the browser from when the card mounts, so it is wrong after the virtualized list remounts it and missing for history; the approval decision is not shown. | `ToolCallCard.tsx` `useRef(Date.now())` | code | Open | 5.9 |
+| B-018 | P2 | Context | The context meter shows 0 when a provider omits usage, because adapters always return an empty `Usage()` instead of falling back to the estimate. | `backend/app/agent/loop.py` `_run_turn` | code | Open | 2.8 |
+| B-019 | P2 | Graph | Opening a coding conversation writes `graphify-out/` into the user's repository, in every permission mode, and never adds it to `.gitignore`. | Repro B-019 | run | Open | 6.1 |
+| B-020 | P2 | API | An unhandled exception in a REST handler returns a plain-text 500 with no JSON error envelope. | `backend/app/main.py` registers only the validation-error handler | code | Open | 1.8 |
+| B-021 | P2 | Reliability | 18 `except Exception: pass` blocks swallow errors silently (e.g. `ws.py` lines 609, 629, 838, 1381, 1525, 1681, 1700, 2489; `api_v1.py` 196, 556). | grep | code | Open | 1.8 |
+| B-022 | P2 | Privacy | Backend stderr is copied into `desktop.log` without redaction, and raw exception text reaches the UI (`fail_run(f"turn failed: {exc}")`). | `desktop/electron/main.cjs` `log()`, `backend/app/ws.py` | code | Open | 1.7 |
+| B-023 | P2 | Usage | A run's stored usage is only the last model call's (not summed over tool rounds; reasoning tokens dropped), and the renderer discards the usage event. | `ws.py` `_last_usage`, `memory/db.py` `_finish_run_sync`, `store/session.ts` | code | Open | 2.9 |
+| B-024 | P2 | Performance | While streaming, the whole message's Markdown is re-parsed and its code re-highlighted every animation frame; long answers get progressively slower. | `Conversation.tsx`, `MarkdownMessage.tsx` | code | Open | 2.6 |
+| B-025 | P2 | Research | HTML and PDF report exports drop Markdown tables, so the required Evidence table becomes raw pipes. | `backend/app/reports.py` | code | Open | 7.9 |
+| B-026 | P2 | Research | Reports are stamped `citations_validated: true` without any check that an excerpt supports its claim, and every citation links to the first note of its source. | `ws.py` `_complete_run_inner` | code | Open | 7.2 |
+| B-027 | P3 | Theme | The compact theme toggle (sidebar, landing) flips light↔dark only; there is no way back to System from it. | `ThemeToggle` | code | Open | 3.7 |
+| B-028 | P3 | Efficiency | React Query's provider is mounted but nothing uses it; `/runs` is polled by both the session list (every 3 s) and the Task Center. | `app/AppProviders.tsx`, `SessionList.tsx`, `TaskCenter.tsx` | code | Open | 3.7 |
+| B-029 | P3 | Legal | The project has no LICENSE (and no `license` field in any package.json), which matters before distributing builds that bundle third-party code. | repo root | code | Open — your decision | 8.4 |
+| B-030 | P3 | Logs | The Python servers print `ConnectionResetError: [WinError 10054]` tracebacks whenever a client disconnects (Windows Proactor event loop); in the desktop app these land in `desktop.log`. | e2e server output | run | Open | 1.9 |
+
+Found while running the screenshot pass (section 4):
+
+| ID | Sev | Area | Defect | Repro / evidence | Verified | Status | Task |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| B-031 | P1 | Research | A research run completes as **success** with a cited report even though no evidence was stored: `save_note` was rejected, `synthesize` then failed with "no notes", and the model's report citing `[1]` was accepted. | Any run whose `save_note` calls are all rejected — observed in the audit's first seed run, where the excerpt quoted a heading the extractor drops (B-032); events from `GET /api/v1/runs/{id}/events` | run | Open | 7.2 |
+| B-032 | P2 | Research | The HTML extractor drops headings: example.com's `<h1>Example Domain</h1>` is missing from the stored text, so an excerpt quoting a heading can never be cited. | `GET …/sources/{id}/documents` for example.com | run | Open | 7.5 |
+| B-033 | P2 | Layout | Below the 820 px breakpoint (360 and 768 px) the context panel covers the whole conversation and composer: Code and Research conversations open with it, and once opened it stays open across conversations — a run's error then shows only as a badge on the Trace tab. | `qa-artifacts/before/360-light/07-coding-conversation.png`, `13-research-conversation.png`, `44-error.png`, `768-light/07-coding-conversation.png` | run | Open | 3.7 |
+| B-034 | P2 | Layout | Below the 820 px breakpoint an open side panel covers the composer, including Stop: a running reply cannot be stopped without first closing the panel. | `360-light/41-streaming.png`, `768-light/42-stopped.png` (Task Center still shows the run); the audit's Stop click timed out | run | Open | 3.7 |
+| B-035 | P2 | Layout | At 360 px the top bar overflows the viewport: the palette hint is cut off at the right edge and the model chip truncates. | `360-light/05-chat-conversation.png`, `07-coding-conversation.png` | run | Open | 3.7 |
+| B-036 | P3 | Layout | At 360 px the floating Task Center button overlaps the Coding card's "Open" link on the landing screen. | `360-light/01-landing.png` | run | Open | 3.7 |
+| B-037 | P2 | Settings | Below the 820 px breakpoint the settings section nav is a horizontal row cut off mid-word (2 of 13 sections visible at 360 px, 4½ at 768 px); the active section can be off-screen and nothing signals that the row scrolls. | `360-light/32-settings-audit.png`, `768-light/20-settings-providers.png` | run | Open | 3.2 |
+
+| B-038 | P3 | Layout | At 360 px the approval dialog's footer overflows: the Reject button (which holds initial focus) is clipped at the dialog's left edge and "Approve this turn" wraps. | `360-light/43-approval.png` | run | Open | 3.7 |
+
+| B-039 | P2 | Layout | At 360 px the mode homes overflow horizontally: the Recent conversations header (select-all, search) and the suggestion rows run past the right edge. | `360-light/02-chat-home.png` | run | Open | 3.7 |
+| B-040 | P3 | Copy | The mode chooser is called "Workspaces" (the mode home's back link) and "Choose a workspace" (landing), while everywhere else a workspace is a code folder. | `360-light/01-landing.png`, `02-chat-home.png` | run | Open | 3.1 |
+
+| B-041 | P2 | Chat | Reasoning is shown live but never stored: reopening a conversation loses the thinking display, because `messages` has no place for it. | Seeded chat ("think it through") reopened: no thinking card (`768-light/05-chat-conversation.png`); `memory/db.py` messages schema | run + code | Open | 4.3 |
+
+| B-042 | P3 | Copy | The conversation list says "1 messages". | `768-light/02-chat-home.png` | run | Open | 3.7 |
+
+| B-043 | P3 | Graph | Code-only graph builds name every cluster "Community N", so the map's top level says nothing about the code; the two clusters of the demo graph are drawn in opposite corners. | `1280-light/11-coding-graph.png` | run | Open | 6.2, 6.4 |
+
+| B-044 | P2 | Research | Reopening a web-verified research conversation labels it "Model knowledge — Web verification is available for this run": the basis shown is the session's current capability, not what the run actually used. | `1280-light/13-research-conversation.png` (the run searched, fetched and saved a verified excerpt); `store/session.ts` defaults `researchBasis` to `model_knowledge` and only live events change it | run + code | Open | 7.7 |
+
+| B-045 | P2 | Errors | A provider failure shows the provider's raw text ("simulated upstream failure") with no explanation or next step, and each automatic retry adds its own card to the transcript ("Provider retry 1/3 … 3/3"). | `1280-light/44-error.png` | run | Open | 1.8, 2.5 |
+
+| B-046 | P3 | Settings | A search profile's health stays "Unknown" after successful use (only an explicit Test updates it), and the "No search service" explanation is cut off with an ellipsis even at 1920 px. | `1920-light/23-settings-research.png` | run | Open | 3.7, 7.4 |
+
+| B-047 | P3 | Shortcuts | The command palette shows the Ctrl+N hint beside "New code conversation" in every mode, but Ctrl+N starts a conversation in the *current* mode. | `1920-dark/40-command-palette.png` (opened from a chat); `CommandPalette.tsx` line 103 vs `Workbench.tsx` line 217 | run + code | Open | 3.3 |
+
+## 6. Spec gaps
+
+Status against each spec requirement: **Present** (meets it), **Partial** (exists but falls short), **Missing**.
+`Task` is the PLAN.md task that closes the gap. Evidence paths are relative to the repo root.
+
+### 6.0 Requirements carried over from earlier work
+
+| ID | Requirement | Status | Evidence and gap | Task |
+| --- | --- | --- | --- | --- |
+| G-0.1 | Code mode needs a workspace folder; always visible; file tools confined | Partial | Native picker (`desktop/electron/preload.cjs` `selectWorkspace`), name and branch in `TopBar.tsx`, jail in `backend/app/sandbox/jail.py`. No recent-workspaces list; junction, case-folding and long-path cases untested. | 5.1, 5.2 |
+| G-0.2 | Every agent tool individually allow / ask / deny | Partial | 14 capabilities × allow/ask/deny (`settings/models.py` `PermissionCapability`); tools map onto capabilities, so two tools sharing one cannot differ. | 2.7 |
+| G-0.3 | Research works with no search key, labelled limited | Partial | DuckDuckGo HTML fallback plus a "research basis" banner (`ws.py` `_optional_search_runtime`, `frontend/src/lib/researchCapability.ts`). No key-free scholarly sources; label is not "Limited sources"; uncited model-knowledge claims not marked. | 7.4, 7.7 |
+| G-0.4 | Research is a real tool-calling loop | Present | `agent/factory.py` `build_research_loop`. Becomes an orchestrated pipeline in 7.2. | 7.2 |
+| G-0.5 | Back to home / mode selector from any mode | Partial | Back goes to the mode home; the Chat/Code/Research switcher lives only in the workbench sidebar and disappears when it is collapsed. | 3.1 |
+| G-0.6 | Settings close with X and Esc, back to where you were | Partial | `SettingsDrawer.tsx` closes correctly, but unsaved edits are discarded silently (B-016). | 3.2 |
+
+### 6.1 Foundations (spec Phase 1)
+
+| ID | Requirement | Status | Evidence and gap | Task |
+| --- | --- | --- | --- | --- |
+| G-1.1 | Clean install with documented Windows commands | Partial | Works only with an undocumented frontend build; clone URL broken (B-001, B-002). | 1.1 |
+| G-1.2 | Strict typing (TS strict; mypy or pyright) | Partial | `frontend/tsconfig.json` is strict but skips `vite.config.ts`/`vitest.config.ts`; no Python type checker; 4 `# type: ignore` in `backend/app`. | 1.2 |
+| G-1.3 | Linter + formatter + pre-commit hook | Missing | Ruff runs only from CI with a narrow rule set and no `[tool.ruff]` config; no ESLint/Prettier; no pre-commit config. | 1.3 |
+| G-1.4 | Unit/integration/e2e harness; mock LLM with recorded fixtures | Partial | pytest (796) and vitest (463) exist; `llm/mock_client.py` plays hand-written scenarios, no recorded provider streams; Playwright e2e added in Phase 0 (`e2e/`). | 1.4 |
+| G-1.5 | CI on Windows and Linux: install, lint, typecheck, test, build | Partial | `.github/workflows/build-windows.yml` and `build-ubuntu.yml` build and test; no e2e, no TS lint, no type check for Python. | 1.5 |
+| G-1.6 | One typed config, `.env.example`, startup validation | Partial | `backend/app/config.py` plus env reads in `auth.py`, `main.py`, `ws.py`, `sandbox/select.py`, `search/select.py`, `memory/vector.py`; `.env.example` lists unused names and misses used ones; invalid values are silently defaulted; `llm/select.py` returns the mock client when `LLM_PROVIDER` is unset. | 1.6 |
+| G-1.7 | Secrets in the OS store, never in logs; redaction everywhere | Partial | Credential Manager store and audit redaction exist; backend stderr reaches `desktop.log` unredacted (B-022); raw exception text reaches the UI (`ws.py` `fail_run(f"turn failed: {exc}")`). | 1.7 |
+| G-1.8 | Global error boundary, global handlers, typed errors, actionable messages | Partial | One root `frontend/src/app/ErrorBoundary.tsx`; no `unhandledrejection` handler; no FastAPI catch-all (B-020); ~65 ad-hoc error codes; 18 swallowed exceptions (B-021). | 1.8 |
+| G-1.9 | Structured rotating log in app data + Export diagnostics | Missing | Backend configures no logging; `desktop.log` is plain text; diagnostics show metadata but cannot be exported. | 1.9 |
+| G-1.10 | Versioned SQLite migrations in app data, backup before each | Partial | `settings.db` has ordered migrations with a ledger; `code_chat.db` re-runs column checks on every boot with no ledger; neither is backed up before migrating. | 1.10 |
+
+### 6.2 Shared core (spec Phase 2)
+
+| ID | Requirement | Status | Evidence and gap | Task |
+| --- | --- | --- | --- | --- |
+| G-2.1 | One provider interface: streaming, tools, vision, thinking, cancellation, usage | Partial | `llm/base.py`: streaming, tools, cancellation, usage present; messages are text-only (no image/PDF parts); reasoning is captured but cannot be requested or tuned. | 2.1 |
+| G-2.2 | Anthropic first-class (streaming, tools, effort/thinking, caching, vision, PDF, model list) | Missing | `anthropic` survives only as a legacy enum value for archived rows. | 2.2 |
+| G-2.3 | OpenAI-compatible adapter with custom base URL (OpenAI, LM Studio, …) | Partial | `llm/openai_compatible_client.py` exists but is registered only as vLLM; sends `max_tokens` only. | 2.3 |
+| G-2.4 | Capability flags per model drive the UI | Partial | Tool/vision/JSON/reasoning flags exist; vision is never used; context size is a per-profile number, not discovered; vLLM flags stay unknown. | 2.4 |
+| G-2.5 | Retries with backoff + jitter, retry-after, timeouts, clean cancel | Partial | Exponential backoff without jitter; Ollama ignores `retry-after`; cancellation present. | 2.5 |
+| G-2.6 | One streaming pipeline, rAF batching, partial content kept on failure | Partial | rAF batching present; partial text lost on Stop or failure (B-010, B-009); the streaming message re-parses all Markdown every frame (B-024). | 2.6 |
+| G-2.7 | Tool registry: validation, per-tool permission, approvals, timeouts, truncation + full output, audit of every call | Partial | Hand-written JSON-schema validation; per-capability permissions; no "remember for this session"; no approval timeout; timeouts only on some tools; truncated output cannot be fetched in full; audit records lack duration. | 2.7 |
+| G-2.8 | Token counting, context meter, automatic visible compaction | Partial | Characters ÷ 4 estimate ignoring tool schemas; a context meter exists; compaction is a fixed snippet cut, stored silently, never shown; no compaction within a turn. | 2.8 |
+| G-2.9 | Usage and cost (needed by Phases 4 and 7) | Missing | Only the last model call's usage is stored (B-023); no price data anywhere. | 2.9 |
+
+### 6.3 App shell, design system, UI sweep (spec Phase 3)
+
+| ID | Requirement | Status | Evidence and gap | Task |
+| --- | --- | --- | --- | --- |
+| G-3.1 | Chat/Code/Research switcher + home visible everywhere | Partial | Sidebar-only switcher (`SessionSidebar.tsx`). | 3.1 |
+| G-3.2 | Mode switch preserves conversation, scroll, running tasks | Missing | `Workbench.tsx` `onSelectMode` → `startConversation()` resets the single session store. Runs keep going server-side. | 3.1 |
+| G-3.3 | Settings save immediately and persist | Partial | Most sections need "Save changes"; per-workspace overrides save instantly. | 3.2 |
+| G-3.4 | Ctrl+K palette everywhere; Ctrl+/ shortcut reference | Partial | Palette only inside the workbench, no home or mode commands; no shortcut reference. | 3.3 |
+| G-3.5 | Design tokens for everything; no ad-hoc values | Partial | Tokens exist (`styles/tokens.css`, `themes.css`); 763 raw `px` values, 10 ad-hoc hex colours, 19 distinct `z-index` literals in component CSS. | 3.4 |
+| G-3.6 | Light/dark/system, no flash | Present | Hashed inline pre-paint script; compact toggle cannot return to System (B-027). | 3.7 |
+| G-3.7 | Shared primitives used consistently | Partial | Confirm dialog, tooltip, toasts, tab keyboard helper exist; no Button/IconButton, Menu, Skeleton or Tabs component; no toast API with actions. | 3.5 |
+| G-3.8 | Explicit idle/loading/streaming/success/empty/error/cancelled states | Partial | Present on conversation surfaces; inconsistent on lists and panels (see section 4). | 3.6 |
+| G-3.9 | UI sweep checklist | Partial | Auto-scroll with "jump to latest", composer autosize, Enter/Shift+Enter, IME guard, double-submit guard and per-conversation drafts are present; no paste or drop of files; no shared timestamp formatting; console problems listed in section 4. | 3.7 |
+
+### 6.4 Chat mode (spec Phase 4)
+
+| ID | Requirement | Status | Evidence and gap | Task |
+| --- | --- | --- | --- | --- |
+| G-4.1 | Stop, regenerate, copy; edit any message to branch; ‹ n/m › navigation | Partial | Stop and copy only; the WebSocket protocol has no regenerate/edit/branch messages and `messages` has no parent. | 4.1 |
+| G-4.2 | GFM, highlighted code with label/copy/wrap, KaTeX, Mermaid, tables, sanitized | Partial | `MarkdownMessage.tsx`: GFM, tables, Shiki, copy, sanitization; no wrap toggle, KaTeX or Mermaid; language-less fences broken (B-011). | 4.2 |
+| G-4.3 | Collapsible thinking | Present | `ThinkingCard.tsx`. | 4.3 |
+| G-4.4 | Images, PDFs, text/code via picker, drag-drop, paste; previews; clear errors | Partial | Picker only, text only, pasted into the prompt; binary files offered to the library. | 4.4 |
+| G-4.5 | Grouped list, auto titles, rename, pin, delete with undo, FTS5 search | Partial | Date groups, rename, first-line titles; no pin, no undo (hard cascade delete), client-side title-only search. | 4.5 |
+| G-4.6 | Per-conversation model, effort, system prompt; presets; custom instructions | Missing | Provider fixed at creation; system prompts hard-coded per mode. | 4.6 |
+| G-4.7 | Tokens and estimated cost per message and conversation | Missing | The session reducer discards the `usage` event. | 4.7 |
+| G-4.8 | Export Markdown/JSON, import JSON | Missing | Only research reports and the audit log export. | 4.8 |
+| G-4.9 | Ctrl+N, Esc stop, Up edits last, Ctrl+Shift+C copies last | Partial | Ctrl+N only, and broken while typing (B-012). | 4.9 |
+| G-4.10 | (Should) web search + fetch in chat with citations | Missing | — | 4.10 |
+| G-4.11 | (Should) canvas side panel with copy, download, versions | Missing | — | 4.11 |
+| G-4.12 | (Should) projects with shared instructions and files | Missing | — | 4.12 |
+
+### 6.5 Code mode (spec Phase 5)
+
+| ID | Requirement | Status | Evidence and gap | Task |
+| --- | --- | --- | --- | --- |
+| G-5.1 | Native picker, recent workspaces, workspace in header | Partial | No recent list. | 5.1 |
+| G-5.2 | Confinement: realpath, `..`, symlinks, refuse outside root | Partial | `sandbox/jail.py` `resolve_in_jail` covers realpath and `..`; symlink logic untested on Windows (4 skipped tests); small resolve-then-write window. | 5.2 |
+| G-5.3 | Respect `.gitignore`; skip binary and huge files | Partial | `.gitignore` only when ripgrep is on PATH (not bundled); size caps but no binary detection. | 5.2 |
+| G-5.4 | Read AGENTS.md / CLAUDE.md | Partial | Root only, and README is injected too, up to 128k characters against a 32k-token default context (`prompts/coding.py`). | 5.3 |
+| G-5.5 | Iterative loop with visible todo, verify, iterate to budget | Partial | Turn limit and plan tool present; no automatic verification after edits; no cost budget; no compaction within a turn. | 5.5 |
+| G-5.6 | Tools: list_dir, glob, grep, read_file ranges, edit_file, write_file, run_command (PTY), git, graph_query, todo, web | Partial | Present: list_dir, read_file (ranges), write_file, edit_file (uniqueness enforced), search_code, run_command (pipes, no PTY), run_tests, plan, code_graph. Missing: glob, git, web tools, PTY. | 5.4 |
+| G-5.7 | Plan / Ask / Auto-edit / Full auto + allowlist + denylist; remembered approvals | Partial | Strict / supervised / full presets and a built-in denylist; no read-only Plan mode, no Auto-edit, no editable allowlist, no session-remembered approvals, no in-conversation selector. | 5.6 |
+| G-5.8 | Diffs unified + side-by-side with per-hunk accept/reject and accept-all | Partial | `DiffView.tsx` has both views; no per-hunk decisions; approval is whole-edit only. | 5.7 |
+| G-5.9 | Checkpoint before each turn; one-click rollback independent of git | Partial | Per-file "before" copies on each write; turn revert is a client-side loop; command side effects not covered; disabled when history retention is off. | 5.8 |
+| G-5.10 | Trace with inputs, output, duration, approval decision | Partial | `ToolCallCard.tsx`; duration measured in the browser and lost on scroll; no decision shown. | 5.9 |
+| G-5.11 | File tree, editor tabs, terminal, conversation, diff panel, graph; persisted layout | Partial | All but the terminal (none; `RuntimePanel.tsx` is a read-only log). Layout persists. | 5.10 |
+| G-5.12 | @-mentions for files and symbols | Present | `Composer.tsx`, `mentions.ts`; plain text, no chips. | 5.11 |
+| G-5.13 | Session history per workspace with resume | Partial | Global history; resume works through reconnect replay only. | 5.12 |
+| G-5.14 | (Should) MCP client | Missing | Deferred by decision (PLAN.md). | — |
+
+### 6.6 Graphify (spec Phase 6)
+
+| ID | Requirement | Status | Evidence and gap | Task |
+| --- | --- | --- | --- | --- |
+| G-6.1 | Indexing engine decision | — | See section 7. | 6.1 |
+| G-6.2 | Graph model: node kinds, edge kinds, metadata | Partial | graphify gives file and symbol nodes and contains/calls/imports/inherits/implements/references edges; no node kind, end line, signature, docstring, LOC, churn, language, directory or package nodes, or test edges. | 6.2 |
+| G-6.3 | Languages: TS/JS/TSX/JSX, Python, Rust, Go, Java, C/C++ | Present | All parsed (section 7). | — |
+| G-6.4 | Incremental: content hashes, watcher, background progress, cache in app data | Missing | Updates only after agent edits, 30 s debounce, whole-repo rebuild (section 7); writes `graphify-out/` into the repo (B-019); no watcher; progress is a boolean. | 6.1 |
+| G-6.5 | WebGL renderer, worker layout, semantic zoom, 3 layouts, colour/size modes, minimap, breadcrumb, legend, fit, keyboard | Partial | Canvas 2D with an O(n²) force layout in a worker; cluster drill-in, zoom, fit and a keyboard list exist; the rest is missing. | 6.4 |
+| G-6.6 | Search, details, open in editor, hover, filters, focus N-hop, path, impact, insights, export | Partial | Details panel, fixed 2-hop focus, path/impact/hubs as text queries; no search, filters, hover highlighting, visual path or impact, cycles, orphans or export. | 6.5 |
+| G-6.7 | Editor ↔ graph, agent `graph_query`, live highlights, architecture overview | Partial | Agent tool `code_graph` (query/path/explain/affected/god-nodes) without find-symbol, callers/callees or module summary; overview renders graphify's report; no "show in graph" or live highlighting. | 6.6 |
+
+### 6.7 Research mode (spec Phase 7)
+
+| ID | Requirement | Status | Evidence and gap | Task |
+| --- | --- | --- | --- | --- |
+| G-7.1 | Clarify → editable plan → parallel workers → reflect loop → synthesize → verify → deliver | Partial | One sequential loop; plan visible but not editable; no clarify, workers or reflect; verification is structural (excerpt must appear verbatim in the fetched page; citation numbers in range) and reports are stamped validated without a claim check (B-026). | 7.2 |
+| G-7.2 | Evidence note: claim, excerpt, URL, title, publisher, date | Partial | `research_notes`/`research_sources` lack publisher, author, date and locator. | 7.3 |
+| G-7.3 | Tavily, Exa, Brave, SearXNG; arXiv, OpenAlex, Semantic Scholar, Wikipedia, URL fetch | Partial | Tavily, SearXNG, Perplexica, DuckDuckGo, URL fetch present; Exa, Brave and all four key-free scholarly/encyclopedic sources missing. | 7.4 |
+| G-7.4 | User sources indexed locally and searched with the web | Missing | The library (`backend/app/rag/`) serves chat only. | 7.4 |
+| G-7.5 | Main-content extraction, PDF text, dedupe by URL + hash, page cache, rate limits, polite UA | Partial | Stdlib text extraction, isolated pypdf, URL normalisation, 15-minute in-memory cache; no hash dedupe, no rate limiting or robots.txt. | 7.5 |
+| G-7.6 | Source quality ranking, dates shown | Missing | — | 7.6 |
+| G-7.7 | Safety: untrusted content, read-only workers, SSRF guard | Partial | SSRF guard is thorough (DNS pinning, redirect re-validation); no prompt-injection tests. | 7.8 |
+| G-7.8 | Depth presets, budgets, live cost; live trace with favicons; cancel; steer; hover excerpts; follow-ups; save; MD/PDF/DOCX; resume | Partial | Cancel, numbered clickable citations, sources panel, MD/HTML/PDF export present; no presets, time/cost budgets, cost estimate, favicons, steering, hover excerpts, DOCX, or resume after restart; exports drop tables (B-025). | 7.9 |
+| G-7.9 | Eval set and scoring script | Missing | — | 7.1 |
+
+### 6.8 Hardening (spec Phase 8)
+
+| ID | Requirement | Status | Evidence and gap | Task |
+| --- | --- | --- | --- | --- |
+| G-8.1 | Virtualized lists, memoized markdown, lazy heavy modules, measured startup/TTFT/memory | Partial | Transcript virtualized; graph, editor and grammars lazy; no measurements. | 8.1 |
+| G-8.2 | WCAG 2.2 AA, axe on every screen | Partial | Live region for streaming, reduced motion, keyboard tab helper; no axe runs. | 8.2 |
+| G-8.3 | Security review, dependency audits clean, no eval | Partial | CSP with hashed inline script, no `innerHTML`/`eval`; dependency audits fail (B-005–B-008). | 8.3 |
+| G-8.4 | Installer ready for signing, auto-update hook | Partial | NSIS + portable with `CSC_LINK` signing hook; no auto-update; graphify and ripgrep not bundled (B-003). | 8.4 |
+| G-8.5 | README, docs/ARCHITECTURE.md, CONTRIBUTING, CHANGELOG, .env.example | Partial | README (broken steps) and root `ARCHITECTURE.md`; no CONTRIBUTING, CHANGELOG or LICENSE. | 8.5 |
+
+## 7. Graphify evaluation
+
+The spec asks for an evaluated choice between (a) consuming graphify's output and (b) a native tree-sitter
+indexer. graphify was measured on this laptop (22 logical CPUs, Windows 11) on 2026-10-02 with
+`graphifyy==0.9.31` installed into a fresh Python 3.14.6 virtualenv. Scripts and raw results are kept in the
+session scratchpad; the numbers below are what they printed.
+
+### Fit
+
+| Criterion | Finding |
+| --- | --- |
+| License | Apache-2.0 (code contributed earlier under MIT; ships `LICENSE`, `LICENSE-MIT`, `NOTICE`). Compatible with bundling; the NOTICE must ship. The project itself has **no LICENSE** (B-029). |
+| Windows / Python 3.14 | Installs from wheels in 62 s; tree-sitter grammars available for cp314. |
+| Bundling cost | 25 tree-sitter grammar packages plus networkx, numpy, rapidfuzz; not yet in the backend lock or the PyInstaller spec (B-003). |
+| Languages | All required ones produce symbol nodes and `contains`/`calls` edges in a 10-language fixture: TS, TSX, JS, JSX, Python, Rust, Go, Java, C, C++ (plus imports where present, `inherits` for Python/Java, `method` for classes). |
+| Output location | `GRAPHIFY_OUT=<absolute dir>` (or `extract --out`) keeps the repository untouched: verified, no `graphify-out/` created in either benchmark repo. |
+| Graph shape | Undirected node-link JSON. Nodes: `id`, `label`, `file_type`, `source_file`, `source_location` (start line only), `community`. Edges: `relation`, `confidence`, `source_location`, `context`. **No** node kind, end line, signature, docstring, LOC or language. |
+| LLM use | `--code-only` and the library path parse locally with no tokens; community naming would call an LLM only if a key is present (the app scrubs keys). |
+
+### Speed and memory
+
+| Repository | Code size | Full `extract --code-only` | `update`, one file changed | `update --no-cluster`, one file changed | `update --no-cluster`, nothing changed |
+| --- | --- | --- | --- | --- | --- |
+| pydantic (Python + Rust) | 602 files, 177,869 non-blank LOC | **54.9 s**, peak 1.04 GB (all workers) | 70.1 s | 50.4 s | 98.0 s |
+| excalidraw (TS/TSX) | 700 files, 194,345 non-blank LOC | **56.4 s**, peak 0.87 GB | 55.7 s | 50.2 s | 52.7 s |
+
+Library path, pydantic (`graphify.extract.extract`, content-hash cache in app data):
+
+| Stage | Time |
+| --- | --- |
+| `collect_files` | 1.6 s |
+| Cold `extract()` (parse + resolve) | 113.6 s |
+| Warm `extract()`, nothing changed (all files cached) | 132.9 s |
+| Warm `extract()`, one file changed | 134.2 s |
+| Per-file extractor on `pydantic/fields.py` alone (`extract_python`) | **0.135 s** |
+
+### Conclusion
+
+- **Initial index:** meets the target. Roughly 30 s per 100k LOC, well under a minute.
+- **Incremental update:** graphify's own paths miss the "< 1 s for one changed file" target by two orders of
+  magnitude. The time is in whole-repo cross-file resolution, not parsing. Every update re-resolves and
+  rewrites the entire graph, even when nothing changed.
+- **Per-file parsing:** fast (0.135 s for a large file). An incremental index that re-parses only changed files
+  with graphify's extractors and re-resolves only the affected edges can meet the target.
+- **Recommendation:** a hybrid, recorded as ADR-003 and in PLAN.md (b). Use graphify's parsers for every
+  language and for the initial build. Our own index provides incremental updates, enrichment and the graph
+  model. Phase 6.0 is a spike that confirms the incremental path before the rest of Phase 6 builds on it.
