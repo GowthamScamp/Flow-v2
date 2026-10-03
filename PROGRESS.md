@@ -36,6 +36,12 @@ PLAN.md are approved.
 
 Phase 0 is complete. Phase 1 starts when AUDIT.md and PLAN.md are approved.
 
+## Hand-off
+
+The remaining work (Phases 1–9, 81 tasks) is written up for execution in [remaining_work.md](remaining_work.md):
+open decisions with safe defaults, rules, commands, environment gotchas, every task with acceptance criteria,
+and the defect register.
+
 ## Next (after approval)
 
 Phase 1 in PLAN.md order, starting with 1.0 — the security patch (Electron ≥ 43.5.0, pypdf ≥ 6.19.0,
