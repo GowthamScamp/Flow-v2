@@ -1,5 +1,61 @@
 # PLAN — production overhaul
 
+## Approved execution plan (2026-10-03)
+
+The owner approved **Complete CODE_CHAT for Windows production readiness** and requested implementation.
+All 81 tasks and their acceptance criteria in [remaining_work.md](remaining_work.md) remain in scope;
+cross-check that file before implementing and before marking each task complete. The phase/task inventory
+below is retained for traceability. This section supersedes conflicting recommendations and ordering.
+
+**Target:** verified Windows desktop, NSIS and portable artifacts. Public distribution remains blocked by
+the undecided project license and signing certificate. Do not push, tag, add telemetry or implement MCP.
+Preserve storage anchors, credentials, database IDs, user data and the untracked PROMPT.md.
+
+**Order:** foundations 1.0–1.10; shared core 2.1–2.9; shell 3.1–3.8; Chat 4.1–4.12; Code 5.1–5.12;
+Graph 6.0–6.7; Research 7.1–7.10; hardening 8.1–8.5; acceptance 9.1–9.6.
+Dependency corrections: migration backups precede every new schema; 2.1 then shared retry 2.5 precede
+new adapters; Code confinement/permissions and turn checkpoints precede autonomous verification;
+Research evaluation baseline precedes changes, and evidence schema 7.3 precedes orchestrator 7.2.
+
+**Security:** exact-pinned patched Electron in manifest, lock and builder configuration; audited Python
+and npm chains; approved Tailwind 4 migration using its Vite plugin, preserving visual behavior and the
+820/1100 px tiers. Do not hide advisories or force incompatible dependency downgrades.
+
+**Architecture:** retain Electron/React/TypeScript/FastAPI/SQLite/CodeMirror. Incrementally extract
+run lifecycle and Research from the large WebSocket handler. Keep one active socket with per-session
+cached state and durable replay. Autosave coordination survives drawer unmount and orders writes.
+Extend provider-neutral content parts/capabilities/errors; unknown usage remains unknown; persist
+partial output with failed/cancelled outcomes. Regenerate typed API contracts for route/schema changes.
+
+**Persistence and safety:** ordered SQLite migrations, backup API before upgrades, five retained backups,
+forward-schema refusal. Tool decisions layer global → workspace → session without bypassing confinement,
+execution profiles or structural denials. Serialize mutating turns per canonical workspace. Checkpoints
+include command side effects, new/deleted/binary files and exclude user .git internals; rollback uses
+conflict validation, journaling, staged replacement and recovery, not a claim of OS multi-file atomicity.
+Restart resume is explicit and never automatically repeats side effects.
+
+**Graph:** spike initial and incremental paths; background per-file graphify extraction and local directed
+index, with our tree-sitter incremental path if the subsecond target fails. Compare initial extraction
+strategies rather than assuming the slower library path meets the full-index target. Use lazy Sigma,
+graphology and worker ForceAtlas2/dagre/radial layouts; label uncertain relationships; app-data output only.
+
+**Research:** clarify → editable plan → bounded parallel workers (default at most three) → reflect →
+evidence-only synthesis → claim verification → limitations/confidence. Persist evidence, stages, budgets
+and actual source availability; retain SSRF protections for cache/robots/favicons. Include steering,
+explicit resume, evidence reuse and table-preserving Markdown/PDF/DOCX exports.
+
+**Verification:** failing regression first for behavior, per-task gate plus secret scan before commits;
+record all task/defect evidence in PROGRESS/AUDIT. Final checks include 272 screenshots plus new flows,
+zero serious/critical axe findings, keyboard review, clean app consoles, 200-message performance,
+entry <500 KiB/lazy <700 KiB, graph incremental <1 s/full ~100k LOC <60 s, research 15-question before/after
+evaluation, clean audits, frozen Windows smoke checks and README-only setup at a path with spaces.
+Independent final review and FINAL_REPORT distinguish verified behavior from unavailable live/platform checks.
+
+**Owner choices:** leave license undecided; prepare notices; US$5 total OpenRouter spend including workers,
+titles, compaction and eval calls; keys only through Settings. Keep 2.1.3 until 8.5, then propose 3.0.0.
+Signing, Linux build, hosted CI, NVIDIA-dependent vLLM and unavailable live-provider checks are reported
+prerequisites, never invented passes.
+
 Ordered work to take open Friday (CODE_CHAT) from its audited state ([AUDIT.md](AUDIT.md)) to the bar in
 [docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md). Progress is tracked task by task in [PROGRESS.md](PROGRESS.md);
 decisions are recorded in [docs/DECISIONS.md](docs/DECISIONS.md). The previous plan (three-mode

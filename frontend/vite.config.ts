@@ -1,11 +1,12 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
 
 // The React app talks to the FastAPI backend over a WebSocket. In dev, point the
 // client at ws://localhost:8000 via VITE_WS_URL (see .env.example); we also proxy
 // /api and /health so a same-origin default works without any env at all.
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), tailwindcss()],
   build: {
     manifest: true,
     // Large syntax grammars are intentionally lazy. The post-build gate keeps

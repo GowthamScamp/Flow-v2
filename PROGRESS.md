@@ -7,8 +7,32 @@ Read this file first after any break or context compaction.
 
 ## Current phase
 
-**Phase 0 — Discovery and audit: complete, waiting for approval.** Phase 1 starts only after AUDIT.md and
-PLAN.md are approved.
+**Phase 1 — Foundations: in progress.** The owner approved the complete Windows production-readiness
+plan on 2026-10-03 and requested execution, with explicit cross-checks against remaining_work.md.
+
+## Execution ledger
+
+- Plan approved and saved to PLAN.md; all 81 task IDs and acceptance criteria retained.
+- [x] 1.0 security patch: verified 2026-10-03. Electron 43.7.7 (manifest/lock/builder), pypdf 6.19.0,
+  urllib3 2.8.0, Tailwind + Vite plugin 4.3.3; compatible patched npm overrides. Both npm audits and
+  isolated pip-audit 2.10.1 report no known vulnerabilities. Dev/Ubuntu locks inherit the runtime pins.
+  Frontend 463 tests, backend security baseline 796/4 existing skips, types/build/contracts/Ruff/compile/
+  pip check/secret scan/LF gate pass. Entry 127.9 KiB, largest lazy 622.6 KiB. Electron e2e passes.
+  Windows NSIS + portable build, seven fuses, artifact checksums and both boot smoke tests pass.
+  Screenshot audit: 272 screens, zero recorded problems after a targeted 360-dark rerun; the initial
+  pass overlapped packaging's frontend rebuild. Artifacts: qa-artifacts/security-tailwind4/.
+  Note: the targeted rerun used the harness default label, refreshing before/360-dark; its corrected
+  captures/report were copied to security-tailwind4/360-dark. Other original baseline groups remain.
+- 1.1 install path: implementation ready; three setup-helper regressions and PowerShell syntax pass;
+  fresh-clone acceptance pending.
+- 1.10 migration backups: implemented, seven new recovery tests pass; full backend 803/4 existing skips.
+  Commit/gate and ledger cross-check pending; no product feature data added yet.
+- 1.2 strict typing: Vite/Vitest configuration check passes; initial strict mypy scan with the Pydantic
+  plugin finds 154 errors in 36 modules. Fixes in progress; strict gate is not yet claimed green.
+- Approved addition: migrate Tailwind 3 to 4 to remove its unpatched build-chain advisory.
+- Verified preimplementation baseline: backend 796 passed / 4 existing Windows privilege skips;
+  frontend 463 passed; typecheck/build/contracts/Electron smoke passed. Five audit reproductions confirm bugs.
+- No paid calls made; OpenRouter spend **US$0 / US$5**.
 
 ## Phase 0 checklist
 
@@ -34,7 +58,7 @@ PLAN.md are approved.
 
 ## Phase 0 result
 
-Phase 0 is complete. Phase 1 starts when AUDIT.md and PLAN.md are approved.
+Phase 0 is complete. The owner approved the plan and authorized Phase 1 on 2026-10-03.
 
 ## Hand-off
 
@@ -42,7 +66,7 @@ The remaining work (Phases 1–9, 81 tasks) is written up for execution in [rema
 open decisions with safe defaults, rules, commands, environment gotchas, every task with acceptance criteria,
 and the defect register.
 
-## Next (after approval)
+## Next
 
 Phase 1 in PLAN.md order, starting with 1.0 — the security patch (Electron ≥ 43.5.0, pypdf ≥ 6.19.0,
 urllib3 ≥ 2.8.0), because B-005–B-007 are P0.
@@ -63,5 +87,5 @@ Full records in [docs/DECISIONS.md](docs/DECISIONS.md):
 
 ## Blockers
 
-Waiting for your approval of AUDIT.md and PLAN.md (spec checkpoint after Phase 0), and answers to the
-questions at the end of the Phase 0 checkpoint message.
+No implementation approval blocker. Public distribution needs an owner-selected license and signing
+certificate. Linux packaging and hosted CI require their respective environments; no push is authorized.

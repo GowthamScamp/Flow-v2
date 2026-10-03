@@ -5,7 +5,7 @@ Short ADR-style records of significant choices made during the production overha
 
 ## ADR-001 — Desktop only; the browser path is for development and tests
 
-- **Status:** Proposed (Phase 0, awaiting approval of PLAN.md)
+- **Status:** Accepted (owner approved execution plan, 2026-10-03)
 - **Context:** The spec asks whether the product should be desktop (Tauri/Electron), web, or both, and wants
   Docker Compose if web. open Friday is already a hardened Electron app with a loopback-only backend and a
   per-launch token. The coding tools execute commands on the user's machine.
@@ -25,7 +25,7 @@ Short ADR-style records of significant choices made during the production overha
 
 ## ADR-003 — Code graph engine: graphify's per-file parsers + our own incremental index
 
-- **Status:** Proposed (confirmed by the Phase 6.0 spike before Phase 6 builds on it)
+- **Status:** Accepted approach, conditional on the Phase 6.0 performance spike (2026-10-03)
 - **Context:** Phase 0 measurements (AUDIT.md section 7): graphify 0.9.31 parses every required language and
   fully indexes ~180–190k LOC in about 55 s, but `graphify update` takes 50–70 s after a one-line change and
   98 s with nothing changed; its library `extract()` spends ~2 minutes in whole-repo cross-file resolution even
@@ -43,11 +43,11 @@ Short ADR-style records of significant choices made during the production overha
 
 ## ADR-004 — Graph renderer: Sigma.js + graphology (WebGL)
 
-- **Status:** Proposed
+- **Status:** Accepted (owner approved execution plan, 2026-10-03)
 - **Context:** The current map is a hand-written Canvas 2D renderer with an O(n²) force layout; it redraws and
   re-renders React on every pointer move. The spec wants smooth interaction with thousands of nodes, worker
   layouts, semantic zoom and graph algorithms.
-- **Decision:** Replace it with Sigma 3 on graphology, ForceAtlas2 in a web worker, ELK for hierarchical
+- **Decision:** Replace it with Sigma 3 on graphology, ForceAtlas2 in a web worker, dagre for hierarchical
   layout in a worker, and graphology's community, metrics and shortest-path packages. Keep it in its own lazy
   chunk.
 - **Consequences:** A rewrite of `components/graph/GraphView.tsx` and its layout worker, justified because the
@@ -96,3 +96,14 @@ Short ADR-style records of significant choices made during the production overha
   data directory and workspace copy per run. Defects found by the audit are reproduced as characterization
   tests (`specs/audit-repros.spec.ts`) that assert the current behaviour; each is rewritten to assert the
   correct behaviour before its fix.
+
+## ADR-010 — Windows readiness and dependency migration
+
+- **Status:** Accepted (owner decisions and execution request, 2026-10-03)
+- **Decision:** Complete all locally achievable features and Windows installer checks. Track signing,
+  license selection, Linux packaging and hosted CI as separate distribution prerequisites. Do not choose
+  a project license; prepare third-party notices. Preserve the US$5 total OpenRouter testing budget.
+- **Decision:** Upgrade Tailwind to the current stable 4.x release and its Vite plugin to remove the
+  unpatched Tailwind 3 build dependency chain. Preserve themes, visual behavior and sanctioned breakpoints;
+  verify with unit/build and screenshot checks. Pin new dependencies exactly after registry verification.
+- **Source:** https://tailwindcss.com/docs/upgrade-guide

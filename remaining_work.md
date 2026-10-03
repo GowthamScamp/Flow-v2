@@ -1,5 +1,12 @@
 # Remaining work — CODE_CHAT (open Friday) production overhaul
 
+> **Execution update (2026-10-03):** The owner approved the complete Windows production-readiness plan
+> and requested implementation with per-task cross-checks against this file. PLAN.md's approved execution
+> section controls dependency ordering; the 81 task IDs and acceptance criteria below remain authoritative.
+> PROGRESS.md records current verification, and AUDIT.md records defect closure. The old Phase 0 approval
+> checkpoint is satisfied. Tailwind 4 migration is approved as part of 1.0. License remains undecided;
+> no push is authorized; the US$5 total OpenRouter cap remains in force.
+
 This is the hand-off for the coding agent that finishes the production overhaul. It is self-contained: read it
 top to bottom once, then work task by task. Everything here is derived from the Phase 0 audit carried out on
 2026-10-02 and recorded in the repository.

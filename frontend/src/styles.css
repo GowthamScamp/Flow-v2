@@ -1,6 +1,23 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import "tailwindcss";
+@config "../tailwind.config.js";
+
+/* Keep the class-based theme switch used by Appearance and Electron startup. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Utilities must use the same tiers as the application layout. */
+@theme {
+  --breakpoint-*: initial;
+  --breakpoint-md: 820px;
+  --breakpoint-lg: 1100px;
+}
+
+/* Tailwind 3 used gray-200 as the implicit border color. Keep that reset while
+   semantic component borders continue to use the theme's --line token. */
+@layer base {
+  *, ::before, ::after, ::backdrop, ::file-selector-button {
+    border-color: var(--color-gray-200, currentColor);
+  }
+}
 
 /* Base layer: the semantic colour aliases, global resets, and animations that
    every other stylesheet builds on.

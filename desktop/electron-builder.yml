@@ -8,7 +8,7 @@ directories:
 
 # electron is a devDependency of this workspace, but npm may hoist it; without an
 # explicit version electron-builder can fail to detect which runtime to bundle.
-electronVersion: 43.2.0
+electronVersion: 43.7.7
 
 # The app ships no native modules — the Python side is a separate frozen binary —
 # so there is nothing to rebuild, and skipping it avoids a slow no-op step.
