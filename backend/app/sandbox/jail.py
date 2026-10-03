@@ -30,7 +30,7 @@ def resolve_in_jail(workspace_root: str | os.PathLike[str], requested: str) -> P
 
     # Treat an absolute request as relative to the workspace, not the host FS.
     req = str(requested).replace("\\", "/").lstrip("/")
-    candidate = (root / req)
+    candidate = root / req
 
     # Resolve without requiring existence (strict=False) so writes to new files
     # still get jailed. os.path.realpath collapses .. and follows symlinks.

@@ -33,9 +33,7 @@ describe("ThinkingCard", () => {
   });
 
   it("opens while reasoning streams and collapses when the answer begins", () => {
-    const { rerender } = render(
-      <ThinkingCard card={card({ streaming: true, endedAt: null })} />
-    );
+    const { rerender } = render(<ThinkingCard card={card({ streaming: true, endedAt: null })} />);
 
     expect(screen.getByRole("button")).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("weighing the options")).toBeInTheDocument();
@@ -71,9 +69,7 @@ describe("ThinkingCard", () => {
   });
 
   it("says Thinking while live and Thought once finished", () => {
-    const { rerender } = render(
-      <ThinkingCard card={card({ streaming: true, endedAt: null })} />
-    );
+    const { rerender } = render(<ThinkingCard card={card({ streaming: true, endedAt: null })} />);
     expect(screen.getByText("Thinking")).toBeInTheDocument();
 
     rerender(<ThinkingCard card={card({ streaming: false })} />);

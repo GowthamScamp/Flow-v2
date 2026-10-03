@@ -30,7 +30,9 @@ async def test_checkpoint_accepts_a_future_returning_persistence_callback():
         asyncio.get_running_loop().call_soon(pending.set_result, None)
         return pending
 
-    context = SimpleNamespace(record_file_change=record, current_tool_call_id="future-tool")
+    context = SimpleNamespace(
+        record_file_change=record, current_tool_call_id="future-tool"
+    )
     warning = await record_file_checkpoint(
         context,
         path="file.txt",

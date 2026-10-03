@@ -78,8 +78,27 @@ class ResearchCorpus:
 
 
 _STOPWORDS = {
-    "the", "who", "what", "where", "when", "and", "is", "are", "a", "an",
-    "of", "in", "on", "to", "for", "was", "were", "did", "does", "do", "it",
+    "the",
+    "who",
+    "what",
+    "where",
+    "when",
+    "and",
+    "is",
+    "are",
+    "a",
+    "an",
+    "of",
+    "in",
+    "on",
+    "to",
+    "for",
+    "was",
+    "were",
+    "did",
+    "does",
+    "do",
+    "it",
 }
 
 

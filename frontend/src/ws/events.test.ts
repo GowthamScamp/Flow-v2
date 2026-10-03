@@ -35,11 +35,16 @@ describe("normalizeServerEvent", () => {
     expect(
       normalizeServerEvent(
         envelope("usage", {
-          usage: { prompt_tokens: 10, completion_tokens: 40, total_tokens: 50, reasoning_tokens: 33 },
+          usage: {
+            prompt_tokens: 10,
+            completion_tokens: 40,
+            total_tokens: 50,
+            reasoning_tokens: 33,
+          },
           context_tokens: 50,
           context_budget: 8_000,
-        })
-      )
+        }),
+      ),
     ).toEqual({
       type: "usage",
       usage: { prompt_tokens: 10, completion_tokens: 40, total_tokens: 50, reasoning_tokens: 33 },
@@ -52,31 +57,41 @@ describe("normalizeServerEvent", () => {
         usage: { prompt_tokens: 1, completion_tokens: 2, total_tokens: 3 },
         context_tokens: 3,
         context_budget: 8_000,
-      })
+      }),
     );
     expect(plain).not.toBeNull();
     // Absent, not zero: the provider reported no split at all.
-    expect((plain as { usage: { reasoning_tokens?: number } }).usage.reasoning_tokens).toBeUndefined();
+    expect(
+      (plain as { usage: { reasoning_tokens?: number } }).usage.reasoning_tokens,
+    ).toBeUndefined();
   });
 
   it("preserves tool call identity across start and completion frames", () => {
-    expect(normalizeServerEvent(envelope("tool_started", {
-      tool_call_id: "call-17",
-      name: "read_file",
-      arguments: { path: "src/app.ts" },
-    }))).toEqual({
+    expect(
+      normalizeServerEvent(
+        envelope("tool_started", {
+          tool_call_id: "call-17",
+          name: "read_file",
+          arguments: { path: "src/app.ts" },
+        }),
+      ),
+    ).toEqual({
       type: "tool_call",
       tool_call_id: "call-17",
       name: "read_file",
       args: { path: "src/app.ts" },
     });
 
-    expect(normalizeServerEvent(envelope("tool_completed", {
-      tool_call_id: "call-17",
-      name: "read_file",
-      ok: true,
-      summary: "12 lines",
-    }))).toEqual({
+    expect(
+      normalizeServerEvent(
+        envelope("tool_completed", {
+          tool_call_id: "call-17",
+          name: "read_file",
+          ok: true,
+          summary: "12 lines",
+        }),
+      ),
+    ).toEqual({
       type: "tool_result",
       tool_call_id: "call-17",
       name: "read_file",
@@ -91,10 +106,14 @@ describe("normalizeServerEvent", () => {
       type: "prompt_started",
       text: "Resume me",
     });
-    expect(normalizeServerEvent(envelope("run_completed", {
-      status: "cancelled",
-      stopped: true,
-    }))).toEqual({ type: "turn_end", stopped: true });
+    expect(
+      normalizeServerEvent(
+        envelope("run_completed", {
+          status: "cancelled",
+          stopped: true,
+        }),
+      ),
+    ).toEqual({ type: "turn_end", stopped: true });
   });
 
   it("rejects malformed values without throwing", () => {
@@ -102,42 +121,78 @@ describe("normalizeServerEvent", () => {
     expect(normalizeServerEvent("not an event")).toBeNull();
     expect(normalizeServerEvent(envelope("future_event", {}))).toBeNull();
     expect(normalizeServerEvent(envelope("message_delta", { delta: 17 }))).toBeNull();
-    expect(normalizeServerEvent(envelope("tool_started", {
-      name: "read_file",
-      arguments: {},
-    }))).toBeNull();
+    expect(
+      normalizeServerEvent(
+        envelope("tool_started", {
+          name: "read_file",
+          arguments: {},
+        }),
+      ),
+    ).toBeNull();
   });
 
   it("accepts the open Friday v2 envelope", () => {
-    expect(normalizeServerEvent(envelope("message_delta", {
-      delta: "hello",
-    }, "2.0"))).toEqual({ type: "text_delta", delta: "hello" });
+    expect(
+      normalizeServerEvent(
+        envelope(
+          "message_delta",
+          {
+            delta: "hello",
+          },
+          "2.0",
+        ),
+      ),
+    ).toEqual({ type: "text_delta", delta: "hello" });
   });
 
   it("decodes v2 run coordination and capability events", () => {
-    expect(normalizeServerEvent(envelope("run_snapshot", {
-      state: "planning",
-      snapshot: { workspace_profile_id: "workspace-1" },
-    }, "2.0"))).toEqual({
+    expect(
+      normalizeServerEvent(
+        envelope(
+          "run_snapshot",
+          {
+            state: "planning",
+            snapshot: { workspace_profile_id: "workspace-1" },
+          },
+          "2.0",
+        ),
+      ),
+    ).toEqual({
       type: "run_snapshot",
       state: "planning",
       snapshot: { workspace_profile_id: "workspace-1" },
     });
-    expect(normalizeServerEvent(envelope("task_progress", {
-      state: "executing",
-      message: "Running tests",
-    }, "2.0"))).toEqual({
+    expect(
+      normalizeServerEvent(
+        envelope(
+          "task_progress",
+          {
+            state: "executing",
+            message: "Running tests",
+          },
+          "2.0",
+        ),
+      ),
+    ).toEqual({
       type: "task_progress",
       state: "executing",
       message: "Running tests",
     });
-    expect(normalizeServerEvent(envelope("capabilities_updated", {
-      mode: "coding",
-      workspace_available: true,
-      web_search_available: false,
-      provider: { tool_calling: true },
-      permissions: { shell_commands: "ask" },
-    }, "2.0"))).toEqual({
+    expect(
+      normalizeServerEvent(
+        envelope(
+          "capabilities_updated",
+          {
+            mode: "coding",
+            workspace_available: true,
+            web_search_available: false,
+            provider: { tool_calling: true },
+            permissions: { shell_commands: "ask" },
+          },
+          "2.0",
+        ),
+      ),
+    ).toEqual({
       type: "capabilities_updated",
       mode: "coding",
       workspaceAvailable: true,
@@ -145,11 +200,19 @@ describe("normalizeServerEvent", () => {
       provider: { tool_calling: true },
       permissions: { shell_commands: "ask" },
     });
-    expect(normalizeServerEvent(envelope("notification", {
-      level: "info",
-      title: "open Friday task completed",
-      message: "completed",
-    }, "2.0"))).toEqual({
+    expect(
+      normalizeServerEvent(
+        envelope(
+          "notification",
+          {
+            level: "info",
+            title: "open Friday task completed",
+            message: "completed",
+          },
+          "2.0",
+        ),
+      ),
+    ).toEqual({
       type: "notification",
       level: "info",
       title: "open Friday task completed",
@@ -158,27 +221,51 @@ describe("normalizeServerEvent", () => {
   });
 
   it("rejects malformed v2 coordination payloads", () => {
-    expect(normalizeServerEvent(envelope("task_progress", {
-      state: "unknown",
-      message: "bad state",
-    }, "2.0"))).toBeNull();
-    expect(normalizeServerEvent(envelope("notification", {
-      level: "fatal",
-      title: "bad",
-      message: "bad",
-    }, "2.0"))).toBeNull();
+    expect(
+      normalizeServerEvent(
+        envelope(
+          "task_progress",
+          {
+            state: "unknown",
+            message: "bad state",
+          },
+          "2.0",
+        ),
+      ),
+    ).toBeNull();
+    expect(
+      normalizeServerEvent(
+        envelope(
+          "notification",
+          {
+            level: "fatal",
+            title: "bad",
+            message: "bad",
+          },
+          "2.0",
+        ),
+      ),
+    ).toBeNull();
   });
 
   it("carries the active search adapter and code-graph state on capabilities", () => {
-    expect(normalizeServerEvent(envelope("capabilities_updated", {
-      mode: "coding",
-      workspace_available: true,
-      web_search_available: true,
-      search: "auto:duckduckgo",
-      code_graph: "building",
-      provider: {},
-      permissions: {},
-    }, "2.0"))).toEqual({
+    expect(
+      normalizeServerEvent(
+        envelope(
+          "capabilities_updated",
+          {
+            mode: "coding",
+            workspace_available: true,
+            web_search_available: true,
+            search: "auto:duckduckgo",
+            code_graph: "building",
+            provider: {},
+            permissions: {},
+          },
+          "2.0",
+        ),
+      ),
+    ).toEqual({
       type: "capabilities_updated",
       mode: "coding",
       workspaceAvailable: true,
@@ -191,13 +278,21 @@ describe("normalizeServerEvent", () => {
   });
 
   it("decodes streamed research sources and rejects malformed ones", () => {
-    expect(normalizeServerEvent(envelope("research_source_added", {
-      source_id: "row-1",
-      ordinal: 2,
-      title: "A page",
-      url: "https://example.com/a",
-      tool_call_id: "call-9",
-    }, "2.0"))).toEqual({
+    expect(
+      normalizeServerEvent(
+        envelope(
+          "research_source_added",
+          {
+            source_id: "row-1",
+            ordinal: 2,
+            title: "A page",
+            url: "https://example.com/a",
+            tool_call_id: "call-9",
+          },
+          "2.0",
+        ),
+      ),
+    ).toEqual({
       type: "research_source_added",
       sourceId: "row-1",
       ordinal: 2,
@@ -207,30 +302,54 @@ describe("normalizeServerEvent", () => {
     });
 
     // Persistence can be unavailable; the ordinal and URL still identify it.
-    expect(normalizeServerEvent(envelope("research_source_added", {
-      source_id: null,
-      ordinal: 1,
-      title: null,
-      url: "https://example.com/b",
-      tool_call_id: null,
-    }, "2.0"))).toMatchObject({ sourceId: null, ordinal: 1 });
+    expect(
+      normalizeServerEvent(
+        envelope(
+          "research_source_added",
+          {
+            source_id: null,
+            ordinal: 1,
+            title: null,
+            url: "https://example.com/b",
+            tool_call_id: null,
+          },
+          "2.0",
+        ),
+      ),
+    ).toMatchObject({ sourceId: null, ordinal: 1 });
 
-    expect(normalizeServerEvent(envelope("research_source_added", {
-      source_id: "row-1",
-      ordinal: 0,
-      title: null,
-      url: "https://example.com/c",
-      tool_call_id: null,
-    }, "2.0"))).toBeNull();
+    expect(
+      normalizeServerEvent(
+        envelope(
+          "research_source_added",
+          {
+            source_id: "row-1",
+            ordinal: 0,
+            title: null,
+            url: "https://example.com/c",
+            tool_call_id: null,
+          },
+          "2.0",
+        ),
+      ),
+    ).toBeNull();
   });
 
   it("decodes a cited library document and rejects a malformed one", () => {
-    expect(normalizeServerEvent(envelope("document_citation_added", {
-      document_id: "doc-1",
-      title: "Employee Handbook.pdf",
-      ordinal: 1,
-      tool_call_id: "call-3",
-    }, "2.0"))).toEqual({
+    expect(
+      normalizeServerEvent(
+        envelope(
+          "document_citation_added",
+          {
+            document_id: "doc-1",
+            title: "Employee Handbook.pdf",
+            ordinal: 1,
+            tool_call_id: "call-3",
+          },
+          "2.0",
+        ),
+      ),
+    ).toEqual({
       type: "document_citation_added",
       documentId: "doc-1",
       title: "Employee Handbook.pdf",
@@ -239,18 +358,34 @@ describe("normalizeServerEvent", () => {
     });
 
     // A document with no id identifies nothing and cannot be opened.
-    expect(normalizeServerEvent(envelope("document_citation_added", {
-      document_id: "",
-      title: "Untitled",
-      ordinal: 1,
-      tool_call_id: null,
-    }, "2.0"))).toBeNull();
+    expect(
+      normalizeServerEvent(
+        envelope(
+          "document_citation_added",
+          {
+            document_id: "",
+            title: "Untitled",
+            ordinal: 1,
+            tool_call_id: null,
+          },
+          "2.0",
+        ),
+      ),
+    ).toBeNull();
 
-    expect(normalizeServerEvent(envelope("document_citation_added", {
-      document_id: "doc-1",
-      title: "Employee Handbook.pdf",
-      ordinal: 0,
-      tool_call_id: null,
-    }, "2.0"))).toBeNull();
+    expect(
+      normalizeServerEvent(
+        envelope(
+          "document_citation_added",
+          {
+            document_id: "doc-1",
+            title: "Employee Handbook.pdf",
+            ordinal: 0,
+            tool_call_id: null,
+          },
+          "2.0",
+        ),
+      ),
+    ).toBeNull();
   });
 });

@@ -43,7 +43,9 @@ async def test_research_adapter_persists_and_hydrates_grounded_notes(tmp_path) -
 
 
 @pytest.mark.asyncio
-async def test_research_adapter_keeps_private_run_evidence_in_memory_only(tmp_path) -> None:
+async def test_research_adapter_keeps_private_run_evidence_in_memory_only(
+    tmp_path,
+) -> None:
     store = SessionStore(tmp_path / "private-sessions.db")
     session_id = await store.create_session("research", "Private evidence")
     working = NotesStore()

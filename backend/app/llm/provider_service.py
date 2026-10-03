@@ -4,7 +4,12 @@ from __future__ import annotations
 
 from typing import Protocol, cast, runtime_checkable
 
-from ..settings.models import ModelInfo, ProviderKind, ProviderProfile, ProviderTestResult
+from ..settings.models import (
+    ModelInfo,
+    ProviderKind,
+    ProviderProfile,
+    ProviderTestResult,
+)
 from ..settings.service import SettingsService
 from .base import LLMClient
 from .errors import ProviderError
@@ -91,7 +96,11 @@ class ProviderRuntimeService:
             tools_verified = False
             if profile.model:
                 selected = next(
-                    (model for model in models if profile.model in {model.id, model.name}),
+                    (
+                        model
+                        for model in models
+                        if profile.model in {model.id, model.name}
+                    ),
                     None,
                 )
                 if profile.kind is ProviderKind.OLLAMA and selected is None:
@@ -188,7 +197,9 @@ class ProviderRuntimeService:
         """
 
         try:
-            self.settings.record_provider_health(provider_id, healthy=healthy, error=error)
+            self.settings.record_provider_health(
+                provider_id, healthy=healthy, error=error
+            )
         except Exception:  # noqa: BLE001 - advisory write, never worth masking the result
             pass
 
@@ -204,7 +215,9 @@ class ProviderRuntimeService:
     async def restart_runtime(self, provider_id: str) -> dict[str, object]:
         return await self.vllm.restart(provider_id)
 
-    async def runtime_logs(self, provider_id: str, limit: int = 300) -> dict[str, object]:
+    async def runtime_logs(
+        self, provider_id: str, limit: int = 300
+    ) -> dict[str, object]:
         return await self.vllm.logs(provider_id, limit)
 
     async def aclose(self) -> None:

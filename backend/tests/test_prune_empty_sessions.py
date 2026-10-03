@@ -36,7 +36,9 @@ async def test_only_old_untitled_sessions_with_nothing_in_them_are_removed(tmp_p
     talked = await store.create_session("chat")
     await store.append_many(talked, [ChatMessage(role="user", content="hello")])
     private = await store.create_session("chat")
-    await store.create_run(private, "run-1", "turn-1", {"mode": "chat"}, retain_history=False)
+    await store.create_run(
+        private, "run-1", "turn-1", {"mode": "chat"}, retain_history=False
+    )
 
     for session_id in (orphan, titled, talked, private):
         _age(path, session_id, 7_200)

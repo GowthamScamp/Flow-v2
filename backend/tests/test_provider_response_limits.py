@@ -87,7 +87,9 @@ async def test_provider_error_body_stops_chunked_download_at_limit(monkeypatch, 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["openai", "ollama"])
-async def test_provider_stream_rejects_unterminated_frame_before_growth(monkeypatch, kind):
+async def test_provider_stream_rejects_unterminated_frame_before_growth(
+    monkeypatch, kind
+):
     body = _CountingBody([b"abc", b"def", b"must-not-be-read"])
 
     async def handler(_request: httpx.Request) -> httpx.Response:

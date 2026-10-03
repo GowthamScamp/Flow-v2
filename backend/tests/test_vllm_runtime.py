@@ -50,7 +50,9 @@ def _service(tmp_path: Path, model: Path, **runtime_overrides) -> SettingsServic
     return service
 
 
-def test_vllm_model_validation_accepts_a_safetensors_file_and_normalizes_parent(tmp_path):
+def test_vllm_model_validation_accepts_a_safetensors_file_and_normalizes_parent(
+    tmp_path,
+):
     model = _model_folder(tmp_path)
     selected = VllmRuntimeSupervisor.validate_model_path(
         model / "model-00001-of-00001.safetensors"
@@ -101,7 +103,9 @@ def test_external_vllm_discards_managed_only_fields(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_native_linux_command_uses_separate_argv_for_model_path(tmp_path, monkeypatch):
+async def test_native_linux_command_uses_separate_argv_for_model_path(
+    tmp_path, monkeypatch
+):
     model = _model_folder(tmp_path)
     service = _service(
         tmp_path,
@@ -127,13 +131,17 @@ async def test_native_linux_command_uses_separate_argv_for_model_path(tmp_path, 
 
 
 @pytest.mark.asyncio
-async def test_windows_command_uses_wsl_without_shell_composition(tmp_path, monkeypatch):
+async def test_windows_command_uses_wsl_without_shell_composition(
+    tmp_path, monkeypatch
+):
     model = _model_folder(tmp_path)
     service = _service(tmp_path, model, wsl_distribution="Ubuntu 24.04")
     supervisor = VllmRuntimeSupervisor(service)
     profile = service.get_provider_profile("vllm")
     monkeypatch.setattr(runtime_module, "_is_windows", lambda: True)
-    monkeypatch.setattr(runtime_module.shutil, "which", lambda name: "C:\\Windows\\wsl.exe")
+    monkeypatch.setattr(
+        runtime_module.shutil, "which", lambda name: "C:\\Windows\\wsl.exe"
+    )
     monkeypatch.setattr(runtime_module, "_free_loopback_port", lambda: 45124)
 
     async def translated(_executable, _prefix, path):
@@ -267,7 +275,9 @@ async def test_startup_probe_refuses_an_unbounded_models_body(monkeypatch):
     """Nothing guarantees vLLM owns the recycled loopback port it probes."""
 
     monkeypatch.setattr(runtime_module, "_READY_RESPONSE_LIMIT_BYTES", 1_024)
-    runtime = runtime_module._Runtime(provider_id="vllm", base_url="http://127.0.0.1:9/v1")
+    runtime = runtime_module._Runtime(
+        provider_id="vllm", base_url="http://127.0.0.1:9/v1"
+    )
     runtime.expected_model = "friday-local"
 
     async def handler(_request: httpx.Request) -> httpx.Response:
@@ -281,7 +291,9 @@ async def test_startup_probe_refuses_an_unbounded_models_body(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_startup_probe_accepts_the_expected_served_model():
-    runtime = runtime_module._Runtime(provider_id="vllm", base_url="http://127.0.0.1:9/v1")
+    runtime = runtime_module._Runtime(
+        provider_id="vllm", base_url="http://127.0.0.1:9/v1"
+    )
     runtime.expected_model = "friday-local"
 
     async def handler(request: httpx.Request) -> httpx.Response:
@@ -296,7 +308,9 @@ async def test_startup_probe_accepts_the_expected_served_model():
 
 @pytest.mark.asyncio
 async def test_startup_probe_rejects_a_different_served_model():
-    runtime = runtime_module._Runtime(provider_id="vllm", base_url="http://127.0.0.1:9/v1")
+    runtime = runtime_module._Runtime(
+        provider_id="vllm", base_url="http://127.0.0.1:9/v1"
+    )
     runtime.expected_model = "friday-local"
 
     async def handler(_request: httpx.Request) -> httpx.Response:
@@ -314,7 +328,9 @@ async def test_startup_probe_rejects_a_different_served_model():
 async def test_startup_probe_reports_a_foreign_listener():
     """A non-vLLM listener must not look like "still loading" for three minutes."""
 
-    runtime = runtime_module._Runtime(provider_id="vllm", base_url="http://127.0.0.1:9/v1")
+    runtime = runtime_module._Runtime(
+        provider_id="vllm", base_url="http://127.0.0.1:9/v1"
+    )
     runtime.expected_model = "friday-local"
 
     async def handler(_request: httpx.Request) -> httpx.Response:

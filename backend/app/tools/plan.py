@@ -35,7 +35,10 @@ class PlanTool(Tool):
                 "items": {
                     "type": "object",
                     "properties": {
-                        "text": {"type": "string", "description": "What this step accomplishes."},
+                        "text": {
+                            "type": "string",
+                            "description": "What this step accomplishes.",
+                        },
                         "status": {
                             "type": "string",
                             "enum": ["pending", "active", "done"],
@@ -55,12 +58,16 @@ class PlanTool(Tool):
 
         raw = args.get("steps")
         if not isinstance(raw, list) or not raw:
-            return ToolResult.failure("steps must be a non-empty array of {text, status?} objects.")
+            return ToolResult.failure(
+                "steps must be a non-empty array of {text, status?} objects."
+            )
 
         steps: list[PlanStep] = []
         for i, item in enumerate(raw):
             if not isinstance(item, dict) or "text" not in item:
-                return ToolResult.failure(f"step {i} must be an object with a 'text' field.")
+                return ToolResult.failure(
+                    f"step {i} must be an object with a 'text' field."
+                )
             status = str(item.get("status", "pending"))
             if status not in _VALID_STATUS:
                 return ToolResult.failure(

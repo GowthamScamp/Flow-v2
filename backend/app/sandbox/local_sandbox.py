@@ -121,4 +121,7 @@ def _shell_argv(command: str) -> list[str]:
 def _cap(text: str) -> str:
     if len(text) <= _MAX_OUTPUT_CHARS:
         return text
-    return text[:_MAX_OUTPUT_CHARS] + f"\n[output truncated — {len(text) - _MAX_OUTPUT_CHARS} more chars]"
+    return (
+        text[:_MAX_OUTPUT_CHARS]
+        + f"\n[output truncated — {len(text) - _MAX_OUTPUT_CHARS} more chars]"
+    )

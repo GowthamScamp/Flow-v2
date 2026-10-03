@@ -15,7 +15,7 @@ describe("ToolCallCard", () => {
           status: "running",
           liveOutput: "PASS src/example.test.ts\n",
         }}
-      />
+      />,
     );
 
     expect(await screen.findByText("live output")).toBeInTheDocument();
@@ -38,7 +38,7 @@ describe("ToolCallCard", () => {
           status: "ok",
           result: "ok",
         }}
-      />
+      />,
     );
 
     expect(screen.getByText("src/app/main.py")).toBeInTheDocument();
@@ -57,7 +57,7 @@ describe("ToolCallCard", () => {
           args: { path: long },
           status: "ok",
         }}
-      />
+      />,
     );
 
     const summary = screen.getByText(/^src\/nested/);
@@ -76,7 +76,7 @@ describe("ToolCallCard", () => {
           args: { steps: 3, done: true },
           status: "ok",
         }}
-      />
+      />,
     );
 
     expect(screen.getByText("2 arguments")).toBeInTheDocument();

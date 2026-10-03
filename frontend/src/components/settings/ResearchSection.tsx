@@ -1,11 +1,6 @@
 import { useState } from "react";
 import { backend } from "../../api/client";
-import type {
-  Bootstrap,
-  SearchProfile,
-  SearchProfileKind,
-  SearchSource,
-} from "../../api/types";
+import type { Bootstrap, SearchProfile, SearchProfileKind, SearchSource } from "../../api/types";
 import { NumberRow, SelectRow, TextRow, ToggleRow, type DraftProps } from "./rows";
 
 /** Search profiles, the zero-config fallback, and the provenance boundary. */
@@ -83,7 +78,10 @@ export function ResearchSection({
       setAdding(false);
       if (await test(created)) selectProfile(created);
     } catch (error) {
-      setStatus((value) => ({ ...value, new: error instanceof Error ? error.message : String(error) }));
+      setStatus((value) => ({
+        ...value,
+        new: error instanceof Error ? error.message : String(error),
+      }));
     }
   }
 
@@ -91,10 +89,16 @@ export function ResearchSection({
     setStatus((value) => ({ ...value, [profile.id]: "Checking…" }));
     try {
       const result = await backend.testSearchProfile(profile.id);
-      setStatus((value) => ({ ...value, [profile.id]: `${result.message} ${result.result_count} result(s).` }));
+      setStatus((value) => ({
+        ...value,
+        [profile.id]: `${result.message} ${result.result_count} result(s).`,
+      }));
       return result.ok;
     } catch (error) {
-      setStatus((value) => ({ ...value, [profile.id]: error instanceof Error ? error.message : String(error) }));
+      setStatus((value) => ({
+        ...value,
+        [profile.id]: error instanceof Error ? error.message : String(error),
+      }));
       return false;
     } finally {
       await refresh();
@@ -107,18 +111,25 @@ export function ResearchSection({
       if (draft.research.selected_search_profile_id === profile.id) applySelection(null);
       await onDeactivate(profile.id);
     } catch (error) {
-      setStatus((value) => ({ ...value, [profile.id]: error instanceof Error ? error.message : String(error) }));
+      setStatus((value) => ({
+        ...value,
+        [profile.id]: error instanceof Error ? error.message : String(error),
+      }));
     }
   }
 
   async function toggle(profile: SearchProfile) {
     try {
       const updated = await backend.updateSearchProfile(profile.id, { enabled: !profile.enabled });
-      if (!updated.enabled && draft.research.selected_search_profile_id === profile.id) applySelection(null);
+      if (!updated.enabled && draft.research.selected_search_profile_id === profile.id)
+        applySelection(null);
       if (!updated.enabled) await onDeactivate(profile.id);
       else await refresh();
     } catch (error) {
-      setStatus((value) => ({ ...value, [profile.id]: error instanceof Error ? error.message : String(error) }));
+      setStatus((value) => ({
+        ...value,
+        [profile.id]: error instanceof Error ? error.message : String(error),
+      }));
     }
   }
 
@@ -161,28 +172,22 @@ export function ResearchSection({
               type="radio"
               name="search-profile"
               disabled={
-                !profile.enabled ||
-                (profile.kind === "tavily" && !profile.api_key_configured)
+                !profile.enabled || (profile.kind === "tavily" && !profile.api_key_configured)
               }
               checked={research.selected_search_profile_id === profile.id}
               onChange={() => selectProfile(profile)}
             />
-            <span className="provider-badge">
-              {SEARCH_KIND_BADGE[profile.kind] ?? "??"}
-            </span>
+            <span className="provider-badge">{SEARCH_KIND_BADGE[profile.kind] ?? "??"}</span>
             <div>
               <strong>{profile.name}</strong>
               <code>
-                {profile.kind} · {profile.max_results} results ·{" "}
-                {profile.timeout_seconds}s
+                {profile.kind} · {profile.max_results} results · {profile.timeout_seconds}s
               </code>
               <small>{profile.base_url}</small>
             </div>
           </div>
           <div className="settings-card-meta">
-            <span className={`health-pill ${profile.last_health}`}>
-              {profile.last_health}
-            </span>
+            <span className={`health-pill ${profile.last_health}`}>{profile.last_health}</span>
             <span>
               {profile.kind !== "tavily"
                 ? "No key required"
@@ -202,9 +207,7 @@ export function ResearchSection({
             </button>
           </div>
           {(status[profile.id] || profile.last_error) && (
-            <p
-              className={`inline-status ${profile.last_health === "unhealthy" ? "error" : ""}`}
-            >
+            <p className={`inline-status ${profile.last_health === "unhealthy" ? "error" : ""}`}>
               {status[profile.id] || profile.last_error}
             </p>
           )}
@@ -264,9 +267,8 @@ export function ResearchSection({
               <fieldset className="source-scope">
                 <legend>Search these sources</legend>
                 <p className="settings-hint">
-                  Restrict what Perplexica draws on. Academic reaches
-                  peer-reviewed work; discussions reaches community threads.
-                  At least one is required.
+                  Restrict what Perplexica draws on. Academic reaches peer-reviewed work;
+                  discussions reaches community threads. At least one is required.
                 </p>
                 {(["web", "academic", "discussions"] as SearchSource[]).map((source) => {
                   const checked = sources.includes(source);
@@ -356,9 +358,9 @@ export function ResearchSection({
         onChange={(fallback_enabled) => patch({ fallback_enabled })}
       />
       <p className="settings-hint">
-        When the selected profile is unavailable — or none is configured —
-        research keeps working through the built-in no-key DuckDuckGo adapter, and
-        the run reports which provider actually answered.
+        When the selected profile is unavailable — or none is configured — research keeps working
+        through the built-in no-key DuckDuckGo adapter, and the run reports which provider actually
+        answered.
       </p>
       <NumberRow
         label="Fallback cooldown (seconds)"
@@ -384,17 +386,14 @@ export function ResearchSection({
       <div className="safety-callout">
         <strong>Provenance boundary</strong>
         <p>
-          Private and metadata addresses are blocked for hosted services,
-          redirects are revalidated, downloads are bounded, and notes must cite
-          fetched source excerpts. A provider&apos;s synthesized answer is treated
-          as a lead to verify, never as evidence.
+          Private and metadata addresses are blocked for hosted services, redirects are revalidated,
+          downloads are bounded, and notes must cite fetched source excerpts. A provider&apos;s
+          synthesized answer is treated as a lead to verify, never as evidence.
         </p>
       </div>
     </div>
   );
 }
-
-
 
 const SEARCH_KIND_DEFAULTS: Record<SearchProfileKind, { name: string; baseUrl: string }> = {
   tavily: { name: "Tavily", baseUrl: "https://api.tavily.com" },
@@ -405,8 +404,7 @@ const SEARCH_KIND_DEFAULTS: Record<SearchProfileKind, { name: string; baseUrl: s
 
 /** What each service is and what it needs, shown while adding a profile. */
 const SEARCH_KIND_HINT: Record<SearchProfileKind, string> = {
-  tavily:
-    "Tavily's hosted search API. Requires an API key, stored in the OS credential store.",
+  tavily: "Tavily's hosted search API. Requires an API key, stored in the OS credential store.",
   perplexica:
     "Perplexica is self-hosted and returns a synthesized answer with cited sources. Point this at your instance (localhost is expected); its own provider keys stay in Perplexica.",
   searxng: "A trusted SearXNG instance you host. No API key is sent.",

@@ -85,9 +85,7 @@ describe("Conversation scrolling", () => {
 
     fireEvent.scroll(scroller as HTMLElement);
 
-    expect(
-      screen.getByRole("button", { name: /jump to latest/i })
-    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /jump to latest/i })).toBeInTheDocument();
   });
 
   it("does not drag the reader back when new tokens arrive", () => {
@@ -100,9 +98,7 @@ describe("Conversation scrolling", () => {
     stream("General relativity, continued at length");
 
     expect(virtual.scrollToIndex).not.toHaveBeenCalled();
-    expect(
-      screen.getByRole("button", { name: /jump to latest/i })
-    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /jump to latest/i })).toBeInTheDocument();
   });
 
   it("does not re-scroll on a render that changed nothing", () => {
@@ -169,7 +165,10 @@ describe("Conversation announcements", () => {
     // The last answer of a restored conversation was never watched streaming,
     // so reading it aloud on mount would be an unprompted interruption.
     useSession.setState({
-      timeline: [PROMPT, { kind: "assistant", id: "old", text: "Earlier answer.", streaming: false }],
+      timeline: [
+        PROMPT,
+        { kind: "assistant", id: "old", text: "Earlier answer.", streaming: false },
+      ],
     });
 
     const { container } = render(<Conversation />);

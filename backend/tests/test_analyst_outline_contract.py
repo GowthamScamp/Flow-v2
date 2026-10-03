@@ -44,7 +44,9 @@ def test_the_frontend_file_exists_where_this_test_expects_it():
 
 
 def test_the_two_outlines_are_the_same_text():
-    frontend = [line.replace('\\"', '"').replace("\\\\", "\\") for line in _frontend_outline()]
+    frontend = [
+        line.replace('\\"', '"').replace("\\\\", "\\") for line in _frontend_outline()
+    ]
 
     assert frontend == list(ANALYST_OUTLINE), (
         "the analyst outline drifted between backend/app/tools/research/"

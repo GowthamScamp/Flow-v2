@@ -38,7 +38,11 @@ def _search_then_answer() -> list[MockTurn]:
 
 
 async def _results(loop) -> list:
-    return [event async for event in loop.run_turn("research this") if event.type == "tool_result"]
+    return [
+        event
+        async for event in loop.run_turn("research this")
+        if event.type == "tool_result"
+    ]
 
 
 @pytest.mark.asyncio

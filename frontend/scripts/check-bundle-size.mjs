@@ -4,11 +4,9 @@ import { fileURLToPath } from "node:url";
 
 const frontendDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const distDir = path.join(frontendDir, "dist");
-const manifest = JSON.parse(
-  readFileSync(path.join(distDir, ".vite", "manifest.json"), "utf8")
-);
+const manifest = JSON.parse(readFileSync(path.join(distDir, ".vite", "manifest.json"), "utf8"));
 const assets = Object.entries(manifest).filter(
-  ([, asset]) => typeof asset === "object" && asset && asset.file?.endsWith(".js")
+  ([, asset]) => typeof asset === "object" && asset && asset.file?.endsWith(".js"),
 );
 const entries = assets.filter(([, asset]) => asset.isEntry);
 

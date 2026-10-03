@@ -66,7 +66,9 @@ async def test_max_turns_stops_gracefully():
     loop = build_loop(budget=Budget(max_turns=0))
     events = await _collect(loop, "please echo")
 
-    assert any(e.type == "error" and "budget limit reached" in e.message for e in events)
+    assert any(
+        e.type == "error" and "budget limit reached" in e.message for e in events
+    )
     # Graceful: the user still gets a human summary, not just an error code.
     text = "".join(e.delta for e in events if e.type == "text_delta")
     assert "safety limit" in text

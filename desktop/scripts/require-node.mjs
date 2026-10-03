@@ -6,7 +6,7 @@ const [major = 0, minor = 0] = process.versions.node
 
 if (major < 22 || (major === 22 && minor < 12)) {
   console.error(
-    `[toolchain] Node.js 22.12.0 or newer is required; found ${process.versions.node}.`
+    `[toolchain] Node.js 22.12.0 or newer is required; found ${process.versions.node}.`,
   );
   process.exit(1);
 }

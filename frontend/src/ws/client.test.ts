@@ -83,11 +83,16 @@ describe("ChatSocket", () => {
     const events: ServerEvent[] = [];
     const opened = vi.fn();
     const closed = vi.fn();
-    const client = new ChatSocket("coding", {
-      onEvent: (event) => events.push(event),
-      onOpen: opened,
-      onClose: closed,
-    }, false, "session-1");
+    const client = new ChatSocket(
+      "coding",
+      {
+        onEvent: (event) => events.push(event),
+        onOpen: opened,
+        onClose: closed,
+      },
+      false,
+      "session-1",
+    );
 
     client.connect();
     await waitForSockets(1);
@@ -100,9 +105,11 @@ describe("ChatSocket", () => {
     const second = FakeWebSocket.instances[1];
 
     expect(first.readyState).toBe(FakeWebSocket.CLOSED);
-    staleMessage?.(new MessageEvent("message", {
-      data: JSON.stringify(envelope("run-old", 1, "stale")),
-    }));
+    staleMessage?.(
+      new MessageEvent("message", {
+        data: JSON.stringify(envelope("run-old", 1, "stale")),
+      }),
+    );
     staleClose?.(new CloseEvent("close"));
     second.open();
     second.message(envelope("run-new", 1, "current"));
@@ -115,11 +122,16 @@ describe("ChatSocket", () => {
 
   it("drops duplicate and out-of-order run envelopes", async () => {
     const events: ServerEvent[] = [];
-    const client = new ChatSocket("research", {
-      onEvent: (event) => events.push(event),
-      onOpen: () => undefined,
-      onClose: () => undefined,
-    }, false, "session-1");
+    const client = new ChatSocket(
+      "research",
+      {
+        onEvent: (event) => events.push(event),
+        onOpen: () => undefined,
+        onClose: () => undefined,
+      },
+      false,
+      "session-1",
+    );
 
     client.connect();
     await waitForSockets(1);
@@ -142,11 +154,16 @@ describe("ChatSocket", () => {
 
   it("does not let a malformed high-sequence frame poison replay", async () => {
     const events: ServerEvent[] = [];
-    const client = new ChatSocket("coding", {
-      onEvent: (event) => events.push(event),
-      onOpen: () => undefined,
-      onClose: () => undefined,
-    }, false, "session-1");
+    const client = new ChatSocket(
+      "coding",
+      {
+        onEvent: (event) => events.push(event),
+        onOpen: () => undefined,
+        onClose: () => undefined,
+      },
+      false,
+      "session-1",
+    );
 
     client.connect();
     await waitForSockets(1);
@@ -160,11 +177,16 @@ describe("ChatSocket", () => {
   });
 
   it("pairs a reconnect cursor with the run that produced it", async () => {
-    const client = new ChatSocket("coding", {
-      onEvent: () => undefined,
-      onOpen: () => undefined,
-      onClose: () => undefined,
-    }, false, "session-1");
+    const client = new ChatSocket(
+      "coding",
+      {
+        onEvent: () => undefined,
+        onOpen: () => undefined,
+        onClose: () => undefined,
+      },
+      false,
+      "session-1",
+    );
 
     client.connect();
     await waitForSockets(1);

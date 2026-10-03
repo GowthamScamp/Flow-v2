@@ -42,7 +42,9 @@ class SearXNGSearchProvider(SearchProvider):
             raise ValueError("SearXNG timeout_seconds must be between 1 and 120")
         if not 1 <= limit <= 100:
             raise ValueError("SearXNG max_results must be between 1 and 100")
-        self._endpoint = urlunsplit((parsed.scheme, parsed.netloc, f"{path}/search", "", ""))
+        self._endpoint = urlunsplit(
+            (parsed.scheme, parsed.netloc, f"{path}/search", "", "")
+        )
         self._timeout_seconds = timeout
         self._max_results = limit
 

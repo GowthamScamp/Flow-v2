@@ -43,7 +43,11 @@ async def test_chunks_are_stored_in_order_and_counted(store):
 
     chunks = await store.document_chunks(document.id)
 
-    assert [chunk.text for chunk in chunks] == ["first part", "second part", "third part"]
+    assert [chunk.text for chunk in chunks] == [
+        "first part",
+        "second part",
+        "third part",
+    ]
     assert [chunk.ordinal for chunk in chunks] == [0, 1, 2]
     assert (await store.document(document.id)).chunk_count == 3
 
@@ -69,7 +73,9 @@ async def test_indexing_state_is_recorded_so_the_ui_can_show_it(store):
     await store.set_document_status(document.id, "indexing")
     assert (await store.document(document.id)).status == "indexing"
 
-    await store.set_document_status(document.id, "failed", error="the model download failed")
+    await store.set_document_status(
+        document.id, "failed", error="the model download failed"
+    )
     failed = await store.document(document.id)
     assert failed.status == "failed"
     assert "model download" in (failed.error or "")

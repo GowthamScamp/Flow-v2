@@ -38,12 +38,20 @@ def test_policy_denies_catastrophic(cmd):
 
 @pytest.mark.parametrize(
     "cmd",
-    ["rm file.txt", "git push origin main", "git reset --hard HEAD~1", "sudo apt install x", "mv a b"],
+    [
+        "rm file.txt",
+        "git push origin main",
+        "git reset --hard HEAD~1",
+        "sudo apt install x",
+        "mv a b",
+    ],
 )
 def test_policy_flags_destructive(cmd):
     assert evaluate_command(cmd).verdict == Verdict.NEEDS_APPROVAL
 
 
-@pytest.mark.parametrize("cmd", ["ls -la", "python script.py", "cat README.md", "echo hi"])
+@pytest.mark.parametrize(
+    "cmd", ["ls -la", "python script.py", "cat README.md", "echo hi"]
+)
 def test_policy_allows_ordinary(cmd):
     assert evaluate_command(cmd).verdict == Verdict.ALLOW

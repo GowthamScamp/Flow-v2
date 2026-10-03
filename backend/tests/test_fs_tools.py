@@ -18,7 +18,9 @@ def _ctx(tmp_path, mode=ApprovalMode.AUTO):
 @pytest.mark.asyncio
 async def test_write_then_read(tmp_path):
     ctx = _ctx(tmp_path)
-    w = await WriteFileTool().execute({"file_path": "a.txt", "content": "line1\nline2"}, ctx)
+    w = await WriteFileTool().execute(
+        {"file_path": "a.txt", "content": "line1\nline2"}, ctx
+    )
     assert w.ok and (tmp_path / "a.txt").read_text() == "line1\nline2"
 
     r = await ReadFileTool().execute({"file_path": "a.txt"}, ctx)
@@ -36,7 +38,9 @@ async def test_read_missing_file(tmp_path):
 async def test_read_clamps_bad_offset(tmp_path):
     (tmp_path / "f.txt").write_text("a\nb\nc")
     # offset 0 must not become slice(-1); it clamps to line 1.
-    r = await ReadFileTool().execute({"file_path": "f.txt", "offset": 0}, _ctx(tmp_path))
+    r = await ReadFileTool().execute(
+        {"file_path": "f.txt", "offset": 0}, _ctx(tmp_path)
+    )
     assert r.ok and r.output.startswith("1\ta")
 
 
@@ -73,7 +77,9 @@ async def test_write_refused_in_read_only(tmp_path):
 @pytest.mark.asyncio
 async def test_write_refuses_escape(tmp_path):
     ctx = _ctx(tmp_path)
-    r = await WriteFileTool().execute({"file_path": "../escape.txt", "content": "x"}, ctx)
+    r = await WriteFileTool().execute(
+        {"file_path": "../escape.txt", "content": "x"}, ctx
+    )
     assert not r.ok and "outside the workspace" in r.error
 
 
@@ -106,7 +112,12 @@ async def test_edit_ambiguous_requires_unique(tmp_path):
     assert not r.ok and "unique" in r.error
     # replace_all makes it explicit
     r2 = await EditFileTool().execute(
-        {"file_path": "c.py", "old_string": "a", "new_string": "b", "replace_all": True},
+        {
+            "file_path": "c.py",
+            "old_string": "a",
+            "new_string": "b",
+            "replace_all": True,
+        },
         _ctx(tmp_path),
     )
     assert r2.ok and (tmp_path / "c.py").read_text() == "b\nb\n"

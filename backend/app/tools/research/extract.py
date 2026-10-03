@@ -72,7 +72,9 @@ def validate_url(url: str) -> str:
     if host in _BLOCKED_HOSTS or host.endswith(".localhost") or host.endswith(".local"):
         raise UrlError(f"URL host '{host}' is local/private and was blocked.")
     if port is not None and port not in _SAFE_PORTS:
-        raise UrlError(f"URL port {port} is not allowed; only ports 80 and 443 are permitted.")
+        raise UrlError(
+            f"URL port {port} is not allowed; only ports 80 and 443 are permitted."
+        )
     try:
         ipaddress.ip_address(host.split("%", 1)[0])
     except ValueError:
@@ -87,7 +89,9 @@ def validate_url(url: str) -> str:
     )
     host_display = f"[{host}]" if ":" in host else host
     netloc = host_display if port is None or default_port else f"{host_display}:{port}"
-    return urlunsplit((parsed.scheme.lower(), netloc, parsed.path or "/", parsed.query, ""))
+    return urlunsplit(
+        (parsed.scheme.lower(), netloc, parsed.path or "/", parsed.query, "")
+    )
 
 
 async def validate_public_destination(url: str) -> str:
@@ -107,23 +111,49 @@ async def validate_public_destination(url: str) -> str:
                 type=socket.SOCK_STREAM,
             )
         except socket.gaierror as exc:
-            raise UrlError(f"could not resolve URL host '{parsed.hostname}': {exc}") from exc
+            raise UrlError(
+                f"could not resolve URL host '{parsed.hostname}': {exc}"
+            ) from exc
         addresses = sorted({str(info[4][0]) for info in infos})
         if not addresses:
             # `from None`: the ValueError above only meant "not an IP literal",
             # and chaining it would suggest it caused this failure.
-            raise UrlError(f"URL host '{parsed.hostname}' resolved to no addresses.") from None
+            raise UrlError(
+                f"URL host '{parsed.hostname}' resolved to no addresses."
+            ) from None
     for address in addresses:
         _assert_public_ip(address)
     return _ValidatedPublicURL(normalized, addresses)
 
 
 _SKIP_SUBTREES = {
-    "script", "style", "noscript", "head", "nav", "footer", "aside", "svg", "template",
+    "script",
+    "style",
+    "noscript",
+    "head",
+    "nav",
+    "footer",
+    "aside",
+    "svg",
+    "template",
 }
 _BLOCKS = {
-    "p", "div", "section", "article", "br", "li", "tr", "h1", "h2", "h3",
-    "h4", "h5", "h6", "header", "blockquote", "pre",
+    "p",
+    "div",
+    "section",
+    "article",
+    "br",
+    "li",
+    "tr",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "header",
+    "blockquote",
+    "pre",
 }
 
 

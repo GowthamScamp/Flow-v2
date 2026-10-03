@@ -25,10 +25,10 @@ export function Toasts() {
             timers.current.delete(key);
             const state = useSession.getState();
             const current = state.notifications.findIndex(
-              (n) => `${n.level}:${n.title}:${n.message}` === key
+              (n) => `${n.level}:${n.title}:${n.message}` === key,
             );
             if (current >= 0) state.dismissNotification(current);
-          }, AUTO_DISMISS_MS)
+          }, AUTO_DISMISS_MS),
         );
       }
       void index;

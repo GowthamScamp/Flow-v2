@@ -193,7 +193,9 @@ async def test_reasoning_deltas_are_batched_ordered_and_replayable(
     ]
     assert streamed[0]["payload"]["delta"] == "first second"
 
-    terminal = next(event for event in socket.events if event["type"] == "run_completed")
+    terminal = next(
+        event for event in socket.events if event["type"] == "run_completed"
+    )
     assert terminal["payload"]["stopped"] is True
     assert terminal["payload"]["status"] == "cancelled"
     assert socket.events.index(streamed[0]) < socket.events.index(terminal)
@@ -334,7 +336,9 @@ def test_ws_demo_mode_runs_the_real_coding_workflow(tmp_path, monkeypatch):
                         # process policy cannot prove arbitrary Python is offline.
                         network_approved = True
                     else:
-                        raise AssertionError(f"unexpected approval kind: {payload['kind']}")
+                        raise AssertionError(
+                            f"unexpected approval kind: {payload['kind']}"
+                        )
                     ws.send_json(
                         {"type": "approval", "id": payload["id"], "approved": True}
                     )
@@ -342,12 +346,16 @@ def test_ws_demo_mode_runs_the_real_coding_workflow(tmp_path, monkeypatch):
                     break
 
         assert approved, "a file edit must be reviewed before it lands"
-        assert network_approved, "host commands must receive the separate egress decision"
-        assert any(
-            e["type"] == "plan_updated" for e in events
-        ), "the plan must reach the client"
+        assert network_approved, (
+            "host commands must receive the separate egress decision"
+        )
+        assert any(e["type"] == "plan_updated" for e in events), (
+            "the plan must reach the client"
+        )
         # The approved edit really landed on disk.
-        assert "InsufficientFunds" in (workspace / "bank.py").read_text(encoding="utf-8")
+        assert "InsufficientFunds" in (workspace / "bank.py").read_text(
+            encoding="utf-8"
+        )
     finally:
         services.reset_services()
 

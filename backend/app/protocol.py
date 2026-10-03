@@ -55,7 +55,9 @@ def canonical_event_payloads(event: AgentEvent) -> list[tuple[str, dict[str, Any
             "done": "verifying",
             "stopped": "cancelled",
         }.get(event.state)
-        events: list[tuple[str, dict[str, object]]] = [("run_state", {"state": event.state})]
+        events: list[tuple[str, dict[str, object]]] = [
+            ("run_state", {"state": event.state})
+        ]
         if lifecycle_state is not None:
             events.append(
                 (
@@ -111,7 +113,12 @@ def canonical_event_payloads(event: AgentEvent) -> list[tuple[str, dict[str, Any
         return [
             (
                 "plan_updated",
-                {"steps": [{"text": step.text, "status": step.status} for step in event.steps]},
+                {
+                    "steps": [
+                        {"text": step.text, "status": step.status}
+                        for step in event.steps
+                    ]
+                },
             )
         ]
     if event.type == "usage":

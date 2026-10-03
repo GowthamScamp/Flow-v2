@@ -56,8 +56,7 @@ export function CodebaseOverview({ workspaceId }: { workspaceId: string }) {
         if (!cancelled) setHubs(result.output);
       })
       .catch((cause) => {
-        if (!cancelled)
-          setHubsError(cause instanceof Error ? cause.message : String(cause));
+        if (!cancelled) setHubsError(cause instanceof Error ? cause.message : String(cause));
       });
 
     return () => {
@@ -110,8 +109,8 @@ export function CodebaseOverview({ workspaceId }: { workspaceId: string }) {
       {active === "hubs" && (
         <div role="tabpanel" id="overview-panel-hubs" aria-labelledby="overview-tab-hubs">
           <p className="graph-panel-hint">
-            The most connected nodes in this repository. They are where the most
-            code meets, so they are usually where reading it should start.
+            The most connected nodes in this repository. They are where the most code meets, so they
+            are usually where reading it should start.
           </p>
           {hubsError ? (
             <p className="graph-panel-error">{hubsError}</p>
@@ -149,8 +148,8 @@ export function CodebaseOverview({ workspaceId }: { workspaceId: string }) {
 
       {!overview?.report && !overview?.wiki && (
         <p className="graph-panel-hint">
-          This graph has no written report or wiki. graphify writes them during a
-          full build; a graph built with <code>--no-viz</code> has neither.
+          This graph has no written report or wiki. graphify writes them during a full build; a
+          graph built with <code>--no-viz</code> has neither.
         </p>
       )}
     </div>

@@ -43,7 +43,11 @@ def fix_bank_overdraft_scenario() -> list[MockTurn]:
         return [
             {
                 "text": s["text"],
-                "status": "done" if i < active else "active" if i == active else "pending",
+                "status": "done"
+                if i < active
+                else "active"
+                if i == active
+                else "pending",
             }
             for i, s in enumerate(_PLAN)
         ]
@@ -139,7 +143,9 @@ def fix_bank_with_failed_edit_then_recovery() -> list[MockTurn]:
             ],
         ),
         MockTurn(tool_calls=[_call("c4", "run_tests", command="python run_tests.py")]),
-        MockTurn(text="Recovered from the mis-quoted edit and fixed the bug; tests pass."),
+        MockTurn(
+            text="Recovered from the mis-quoted edit and fixed the bug; tests pass."
+        ),
     ]
 
 
@@ -188,7 +194,11 @@ def research_mona_lisa_scenario() -> list[MockTurn]:
             ]
         ),
         # SEARCH (sub-question 2: where it is).
-        MockTurn(tool_calls=[_call("r5", "web_search", query="where is the Mona Lisa displayed")]),
+        MockTurn(
+            tool_calls=[
+                _call("r5", "web_search", query="where is the Mona Lisa displayed")
+            ]
+        ),
         MockTurn(tool_calls=[_call("r6", "fetch_page", url=_LOCATION_URL)]),
         MockTurn(
             tool_calls=[

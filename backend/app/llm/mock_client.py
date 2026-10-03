@@ -46,7 +46,15 @@ class MockTurn:
 def _default_script() -> list[MockTurn]:
     return [
         # Turn 1: ask to echo something.
-        MockTurn(tool_calls=[ToolCall(id="call_1", name="echo", arguments='{"text": "hello from the loop"}')]),
+        MockTurn(
+            tool_calls=[
+                ToolCall(
+                    id="call_1",
+                    name="echo",
+                    arguments='{"text": "hello from the loop"}',
+                )
+            ]
+        ),
         # Turn 2: after seeing the echoed observation, answer.
         MockTurn(text="Done — the echo tool returned: hello from the loop"),
     ]
@@ -64,7 +72,9 @@ class MockLLMClient:
         self._index += 1
 
         if turn.tool_calls:
-            message = ChatMessage(role="assistant", content=turn.text, tool_calls=list(turn.tool_calls))
+            message = ChatMessage(
+                role="assistant", content=turn.text, tool_calls=list(turn.tool_calls)
+            )
             yield StreamDone(
                 result=CompletionResult(
                     message=message,
@@ -101,4 +111,6 @@ def _word_chunks(text: str) -> list[str]:
 def _estimate_usage(request: CompletionRequest, completion: str) -> Usage:
     prompt = sum(len(m.content or "") for m in request.messages) // 4
     comp = max(1, len(completion) // 4) if completion else 0
-    return Usage(prompt_tokens=prompt, completion_tokens=comp, total_tokens=prompt + comp)
+    return Usage(
+        prompt_tokens=prompt, completion_tokens=comp, total_tokens=prompt + comp
+    )

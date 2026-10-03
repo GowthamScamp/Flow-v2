@@ -78,18 +78,13 @@ describe("accent", () => {
     // themes.css carried these five blocks, and tokens.css a comment about
     // "the Appearance -> accent setting", long before anything could write
     // data-accent. This pins the picker to the rules that actually exist.
-    const css = readFileSync(
-      join(process.cwd(), "src", "styles", "themes.css"),
-      "utf8"
-    );
-    const declared = [
-      ...css.matchAll(/\[data-accent="(\w+)"\]/g),
-    ].map((match) => match[1]);
+    const css = readFileSync(join(process.cwd(), "src", "styles", "themes.css"), "utf8");
+    const declared = [...css.matchAll(/\[data-accent="(\w+)"\]/g)].map((match) => match[1]);
 
     expect([...new Set(declared)].sort()).toEqual(
       THEME_ACCENTS.filter((item) => item.id !== "default")
         .map((item) => item.id)
-        .sort()
+        .sort(),
     );
   });
 });

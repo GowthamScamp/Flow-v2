@@ -92,7 +92,9 @@ def test_bot_wall_marker_is_actionable(monkeypatch):
 
 
 def test_empty_markup_is_an_error_not_fabrication(monkeypatch):
-    _patch_client(monkeypatch, lambda request: httpx.Response(200, text="<html></html>"))
+    _patch_client(
+        monkeypatch, lambda request: httpx.Response(200, text="<html></html>")
+    )
     with pytest.raises(SearchError, match="no parseable results"):
         asyncio.run(DuckDuckGoSearchProvider().search("q"))
 

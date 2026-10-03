@@ -10,7 +10,9 @@ const python =
     : path.join(root, "backend", ".venv", "bin", "python");
 
 if (!existsSync(path.join(root, "frontend", "dist", "index.html"))) {
-  throw new Error("The e2e suite serves the built app. Run `npm --prefix frontend run build` first.");
+  throw new Error(
+    "The e2e suite serves the built app. Run `npm --prefix frontend run build` first.",
+  );
 }
 if (!existsSync(python)) {
   throw new Error(`Backend virtualenv not found at ${python}. Follow README step 3 first.`);

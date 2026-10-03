@@ -28,7 +28,13 @@ import json
 from typing import AsyncIterator
 
 from ..llm.base import CompletionRequest, LLMClient, StreamEvent
-from ..tools.base import CiteDocumentCallback, FileChangeCallback, PersistSourceCallback, ToolOutputCallback, ToolResult
+from ..tools.base import (
+    CiteDocumentCallback,
+    FileChangeCallback,
+    PersistSourceCallback,
+    ToolOutputCallback,
+    ToolResult,
+)
 from ..tools.registry import ToolRegistry
 from .budget import Budget, estimate_history_tokens
 from .cancel import CancelToken
@@ -80,7 +86,9 @@ class AgentLoop:
 
         # The durable, complete record. Compaction (a later phase) only affects
         # what we *send*, never this list.
-        self._history: list[ChatMessage] = [ChatMessage(role="system", content=system_prompt)]
+        self._history: list[ChatMessage] = [
+            ChatMessage(role="system", content=system_prompt)
+        ]
         if initial_history:
             self._history.extend(m for m in initial_history if m.role != "system")
 
@@ -98,7 +106,9 @@ class AgentLoop:
         replace only user/assistant/tool history from SQLite.
         """
 
-        system_messages = [message for message in self._history if message.role == "system"]
+        system_messages = [
+            message for message in self._history if message.role == "system"
+        ]
         self._history[:] = [
             *system_messages[:1],
             *(message for message in messages if message.role != "system"),
@@ -110,7 +120,9 @@ class AgentLoop:
 
     def set_recollections(self, recollections: list[str]) -> None:
         """Set bounded, ephemeral memory hints for the next model request."""
-        self._memory_context = [text[:2_000] for text in recollections[:3] if text.strip()]
+        self._memory_context = [
+            text[:2_000] for text in recollections[:3] if text.strip()
+        ]
 
     def set_tool_output_callback(self, callback: ToolOutputCallback | None) -> None:
         """Install the transport used for live stdout/stderr tool events."""
@@ -120,7 +132,9 @@ class AgentLoop:
         """Install the durable checkpoint sink used by coding write tools."""
         self._tools.set_file_change_callback(callback)
 
-    def set_persist_source_callback(self, callback: PersistSourceCallback | None) -> None:
+    def set_persist_source_callback(
+        self, callback: PersistSourceCallback | None
+    ) -> None:
         """Install (or wrap) the research source persistence sink."""
         self._tools.set_persist_source_callback(callback)
 
@@ -195,12 +209,18 @@ class AgentLoop:
                 ChatMessage(
                     role="system",
                     content="Current plan:\n"
-                    + "\n".join(f"- [{step.status}] {step.text}" for step in self._plan.steps),
+                    + "\n".join(
+                        f"- [{step.status}] {step.text}" for step in self._plan.steps
+                    ),
                 )
             )
         if inserts:
             first_non_system = next(
-                (index for index, message in enumerate(messages) if message.role != "system"),
+                (
+                    index
+                    for index, message in enumerate(messages)
+                    if message.role != "system"
+                ),
                 len(messages),
             )
             messages[first_non_system:first_non_system] = inserts
@@ -245,12 +265,16 @@ class AgentLoop:
             # Budget backstop, checked before each model call. Hitting either
             # ceiling ends the turn with a graceful summary, not a hard stop.
             if self._budget.turns_exhausted(turn_index):
-                async for e in self._graceful_stop(f"max turns = {self._budget.max_turns}"):
+                async for e in self._graceful_stop(
+                    f"max turns = {self._budget.max_turns}"
+                ):
                     yield e
                 return
             request_history = self._request_history()
             if self._budget.tokens_exhausted(request_history):
-                async for e in self._graceful_stop(f"max context tokens = {self._budget.max_tokens}"):
+                async for e in self._graceful_stop(
+                    f"max context tokens = {self._budget.max_tokens}"
+                ):
                     yield e
                 return
 
@@ -271,10 +295,16 @@ class AgentLoop:
                 cancel_wait = (
                     asyncio.create_task(cancel.wait()) if cancel is not None else None
                 )
-                waiters: set[asyncio.Task[StreamEvent] | asyncio.Task[ToolResult] | asyncio.Task[None]] = {next_event}
+                waiters: set[
+                    asyncio.Task[StreamEvent]
+                    | asyncio.Task[ToolResult]
+                    | asyncio.Task[None]
+                ] = {next_event}
                 if cancel_wait is not None:
                     waiters.add(cancel_wait)
-                done, _ = await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
+                done, _ = await asyncio.wait(
+                    waiters, return_when=asyncio.FIRST_COMPLETED
+                )
                 if cancel_wait is not None and cancel_wait in done:
                     next_event.cancel()
                     await asyncio.gather(next_event, return_exceptions=True)
@@ -331,7 +361,11 @@ class AgentLoop:
             )
             yield UsageEvent(
                 usage=result.usage
-                or Usage(prompt_tokens=context_tokens, completion_tokens=0, total_tokens=context_tokens),
+                or Usage(
+                    prompt_tokens=context_tokens,
+                    completion_tokens=0,
+                    total_tokens=context_tokens,
+                ),
                 context_tokens=context_tokens,
                 context_budget=self._budget.max_tokens,
             )
@@ -353,7 +387,9 @@ class AgentLoop:
                 yield StateEvent(state="running_tool")
 
                 try:
-                    args_for_display = json.loads(call.arguments) if call.arguments else {}
+                    args_for_display = (
+                        json.loads(call.arguments) if call.arguments else {}
+                    )
                 except json.JSONDecodeError:
                     args_for_display = {}
                 yield ToolCallEvent(
@@ -373,7 +409,9 @@ class AgentLoop:
                 waiters = {dispatch}
                 if cancel_wait is not None:
                     waiters.add(cancel_wait)
-                done, _ = await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
+                done, _ = await asyncio.wait(
+                    waiters, return_when=asyncio.FIRST_COMPLETED
+                )
                 if cancel_wait is not None and cancel_wait in done:
                     dispatch.cancel()
                     await asyncio.gather(dispatch, return_exceptions=True)
@@ -423,7 +461,12 @@ class AgentLoop:
                 # Pairing invariant: this tool message immediately follows the
                 # assistant message that requested it.
                 self._history.append(
-                    ChatMessage(role="tool", content=summary, tool_call_id=call.id, name=call.name)
+                    ChatMessage(
+                        role="tool",
+                        content=summary,
+                        tool_call_id=call.id,
+                        name=call.name,
+                    )
                 )
 
             # If the `plan` tool (or any tool) updated the shared plan this round,

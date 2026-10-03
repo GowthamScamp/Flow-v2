@@ -15,7 +15,9 @@ def compact_context(
     Older complete turns become a compact summary. Very small test/safety limits
     intentionally bypass compaction and continue to trigger the hard backstop.
     """
-    if max_tokens < 1_024 or estimate_history_tokens(messages) <= int(max_tokens * 0.85):
+    if max_tokens < 1_024 or estimate_history_tokens(messages) <= int(
+        max_tokens * 0.85
+    ):
         return list(messages), None
 
     systems = [message for message in messages if message.role == "system"]

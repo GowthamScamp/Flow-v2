@@ -57,7 +57,7 @@ describe("row action affordances", () => {
         // surfaces these rows sit on.
         expect(
           Number.parseFloat(opacity[1]),
-          `${selector} in ${name} rests at opacity ${opacity[1]}`
+          `${selector} in ${name} rests at opacity ${opacity[1]}`,
         ).toBeGreaterThanOrEqual(0.75);
       }
     });
@@ -110,12 +110,10 @@ const VISIBLE_FILL = /background(-color)?\s*:\s*(?!transparent|none)/;
 describe("search field affordances", () => {
   for (const { sheet: name, wrapper, label } of SEARCH_FIELDS) {
     it(`paints a visible field for ${label}`, () => {
-      const rules = rulesFor(sheet(name)).filter((rule) =>
-        rule.selector.includes(wrapper)
-      );
+      const rules = rulesFor(sheet(name)).filter((rule) => rule.selector.includes(wrapper));
       expect(
         rules.length,
-        `${wrapper} has no rules in ${name}; the field has no styling of its own`
+        `${wrapper} has no rules in ${name}; the field has no styling of its own`,
       ).toBeGreaterThan(0);
 
       // Either the wrapper or the input may carry the chrome -- the explorer
@@ -124,11 +122,11 @@ describe("search field affordances", () => {
       const combined = rules.map((rule) => rule.body).join(";");
       expect(
         VISIBLE_BORDER.test(combined),
-        `${wrapper} in ${name} declares no visible border`
+        `${wrapper} in ${name} declares no visible border`,
       ).toBe(true);
       expect(
         VISIBLE_FILL.test(combined),
-        `${wrapper} in ${name} declares no fill, so it reads as page background`
+        `${wrapper} in ${name} declares no fill, so it reads as page background`,
       ).toBe(true);
     });
 
@@ -136,7 +134,7 @@ describe("search field affordances", () => {
       // Without `min-width: 0` a flex item refuses to shrink below the input's
       // intrinsic width, so a narrow column overflows instead of adapting.
       const input = rulesFor(sheet(name)).find(
-        (rule) => rule.selector.includes(wrapper) && /\binput\b/.test(rule.selector)
+        (rule) => rule.selector.includes(wrapper) && /\binput\b/.test(rule.selector),
       );
 
       expect(input, `${wrapper} input has no rule in ${name}`).toBeDefined();
@@ -153,7 +151,7 @@ describe("search field affordances", () => {
     for (const { selector } of rulesFor(sheet("hub.css"))) {
       expect(
         /\.mode-recents\s*>\s*header\s+(input|label)\b/.test(selector),
-        `"${selector}" also matches the Select all control`
+        `"${selector}" also matches the Select all control`,
       ).toBe(false);
     }
   });
@@ -255,7 +253,7 @@ describe("composer library offer", () => {
     // rule ever stops removing the chrome, this guard should be revisited
     // rather than quietly continuing to pass for the wrong reason.
     const generic = rulesFor(sheet("chat.css")).find(
-      (rule) => rule.selector === ".attachment-strip button"
+      (rule) => rule.selector === ".attachment-strip button",
     );
     expect(generic, ".attachment-strip button no longer exists").toBeDefined();
     expect(generic!.body).toMatch(/border\s*:\s*0/);
@@ -263,7 +261,7 @@ describe("composer library offer", () => {
     for (const rule of offerRules()) {
       expect(
         rule.selector.includes(".attachment-strip"),
-        `"${rule.selector}" is less specific than .attachment-strip button and will lose`
+        `"${rule.selector}" is less specific than .attachment-strip button and will lose`,
       ).toBe(true);
     }
   });
@@ -284,12 +282,10 @@ describe("multi-action rows", () => {
     expect(trailing, ".library-list li > button no longer exists").toBeDefined();
     if (!/margin-left\s*:\s*auto/.test(trailing!.body)) return;
 
-    const sibling = rules.find(
-      (rule) => rule.selector === ".library-list li > button + button"
-    );
+    const sibling = rules.find((rule) => rule.selector === ".library-list li > button + button");
     expect(
       sibling?.body,
-      "a second row action inherits margin-left: auto and splits the gap"
+      "a second row action inherits margin-left: auto and splits the gap",
     ).toMatch(/margin-left\s*:\s*0/);
   });
 });

@@ -25,7 +25,7 @@ export function AppProviders({ children }: PropsWithChildren) {
           },
           mutations: { retry: false },
         },
-      })
+      }),
   );
 
   return (

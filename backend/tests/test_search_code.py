@@ -41,7 +41,9 @@ async def test_python_fallback_rejects_catastrophic_regex(tmp_path, monkeypatch)
     (tmp_path / "a.txt").write_text("a" * 10_000, encoding="utf-8")
     monkeypatch.setattr(module.shutil, "which", lambda _name: None)
 
-    result = await SearchCodeTool().execute({"pattern": "(a+)+$"}, ToolContext(workspace_dir=str(tmp_path)))
+    result = await SearchCodeTool().execute(
+        {"pattern": "(a+)+$"}, ToolContext(workspace_dir=str(tmp_path))
+    )
 
     assert not result.ok
     assert "too complex" in result.error
@@ -56,7 +58,9 @@ async def test_python_fallback_skips_oversized_files(tmp_path, monkeypatch):
         handle.truncate(2 * 1024 * 1024 + 1)
     monkeypatch.setattr(module.shutil, "which", lambda _name: None)
 
-    result = await SearchCodeTool().execute({"pattern": "target"}, ToolContext(workspace_dir=str(tmp_path)))
+    result = await SearchCodeTool().execute(
+        {"pattern": "target"}, ToolContext(workspace_dir=str(tmp_path))
+    )
 
     assert result.ok
     assert "no matches" in result.output.lower()

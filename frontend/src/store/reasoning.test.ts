@@ -17,7 +17,7 @@ function blank(): SessionState {
 function apply(state: SessionState, ...events: Parameters<typeof reduce>[1][]): SessionState {
   return events.reduce(
     (current, event) => ({ ...current, ...reduce(current, event) }) as SessionState,
-    state
+    state,
   );
 }
 
@@ -30,7 +30,7 @@ describe("reasoning timeline", () => {
     const state = apply(
       blank(),
       { type: "reasoning_delta", delta: "first " },
-      { type: "reasoning_delta", delta: "second" }
+      { type: "reasoning_delta", delta: "second" },
     );
 
     expect(state.timeline).toHaveLength(1);
@@ -42,7 +42,7 @@ describe("reasoning timeline", () => {
     const state = apply(
       blank(),
       { type: "reasoning_delta", delta: "let me check" },
-      { type: "text_delta", delta: "The answer." }
+      { type: "text_delta", delta: "The answer." },
     );
 
     const assistant = state.timeline.find((item) => item.kind === "assistant");
@@ -56,7 +56,7 @@ describe("reasoning timeline", () => {
     const state = apply(
       blank(),
       { type: "reasoning_delta", delta: "hmm" },
-      { type: "text_delta", delta: "Done." }
+      { type: "text_delta", delta: "Done." },
     );
 
     expect(thinking(state)?.streaming).toBe(false);
@@ -67,7 +67,7 @@ describe("reasoning timeline", () => {
     const state = apply(
       blank(),
       { type: "reasoning_delta", delta: "half a thou" },
-      { type: "turn_end", stopped: true }
+      { type: "turn_end", stopped: true },
     );
 
     expect(thinking(state)?.streaming).toBe(false);
@@ -83,7 +83,7 @@ describe("reasoning timeline", () => {
         usage: { prompt_tokens: 5, completion_tokens: 40, total_tokens: 45, reasoning_tokens: 33 },
         context_tokens: 45,
         context_budget: 8_000,
-      }
+      },
     );
 
     expect(thinking(state)?.tokens).toBe(33);
@@ -101,7 +101,7 @@ describe("reasoning timeline", () => {
         usage: { prompt_tokens: 5, completion_tokens: 40, total_tokens: 45 },
         context_tokens: 45,
         context_budget: 8_000,
-      }
+      },
     );
 
     expect(thinking(state)?.tokens).toBeNull();
@@ -113,7 +113,7 @@ describe("reasoning timeline", () => {
       blank(),
       { type: "reasoning_delta", delta: "first thought" },
       { type: "text_delta", delta: "partial" },
-      { type: "reasoning_delta", delta: "second thought" }
+      { type: "reasoning_delta", delta: "second thought" },
     );
 
     const cards = state.timeline.filter((item) => item.kind === "thinking");

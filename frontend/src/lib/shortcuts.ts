@@ -6,11 +6,7 @@
  * are what users actually read.
  */
 export type ShortcutAction =
-  | "command_palette"
-  | "toggle_sidebar"
-  | "toggle_bottom"
-  | "new_session"
-  | "toggle_inspector";
+  "command_palette" | "toggle_sidebar" | "toggle_bottom" | "new_session" | "toggle_inspector";
 
 export interface ShortcutDefinition {
   action: ShortcutAction;
@@ -27,7 +23,7 @@ export const SHORTCUT_DEFINITIONS: readonly ShortcutDefinition[] = [
 ] as const;
 
 const DEFAULT_SHORTCUTS = Object.fromEntries(
-  SHORTCUT_DEFINITIONS.map((item) => [item.action, item.defaultValue])
+  SHORTCUT_DEFINITIONS.map((item) => [item.action, item.defaultValue]),
 ) as Record<ShortcutAction, string>;
 
 const MODIFIER_ALIASES: Record<string, "Mod" | "Ctrl" | "Meta" | "Alt" | "Shift"> = {
@@ -70,10 +66,7 @@ export interface ShortcutEvent {
   shiftKey: boolean;
 }
 
-export function configuredShortcut(
-  values: Record<string, string>,
-  action: ShortcutAction
-): string {
+export function configuredShortcut(values: Record<string, string>, action: ShortcutAction): string {
   return values[action] ?? DEFAULT_SHORTCUTS[action];
 }
 
@@ -108,7 +101,7 @@ export function normalizeShortcut(value: string): string | null {
   }
 
   const ordered = ["Mod", "Ctrl", "Meta", "Alt", "Shift"].filter((item) =>
-    modifiers.has(item as "Mod" | "Ctrl" | "Meta" | "Alt" | "Shift")
+    modifiers.has(item as "Mod" | "Ctrl" | "Meta" | "Alt" | "Shift"),
   );
   return [...ordered, key].join("+");
 }
@@ -137,10 +130,7 @@ export function shortcutError(values: Record<string, string>): string | null {
  * Settings left the interface advertising the old key. Everything that renders
  * a <kbd> goes through here instead.
  */
-export function formatShortcut(
-  values: Record<string, string>,
-  action: ShortcutAction
-): string {
+export function formatShortcut(values: Record<string, string>, action: ShortcutAction): string {
   const raw = configuredShortcut(values, action);
   const normalized = normalizeShortcut(raw);
   if (!normalized) return raw;
@@ -160,7 +150,7 @@ export function formatShortcut(
 export function matchesShortcut(
   event: ShortcutEvent,
   values: Record<string, string>,
-  action: ShortcutAction
+  action: ShortcutAction,
 ): boolean {
   const normalized = normalizeShortcut(configuredShortcut(values, action));
   if (!normalized) return false;
@@ -204,7 +194,7 @@ function normalizeEventKey(key: string): string {
 export function modalIsOpen(): boolean {
   return (
     document.querySelector(
-      '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]'
+      '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]',
     ) !== null
   );
 }

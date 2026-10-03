@@ -106,7 +106,9 @@ async def test_an_indexing_failure_is_visible_rather_than_silent(tmp_path):
 @pytest.mark.asyncio
 async def test_search_returns_chunks_with_their_document(service):
     library, _store, _vectors = service
-    document = await library.add(b"Wombats are nocturnal marsupials.", filename="wombats.md")
+    document = await library.add(
+        b"Wombats are nocturnal marsupials.", filename="wombats.md"
+    )
 
     hits = await library.search("wombats")
 

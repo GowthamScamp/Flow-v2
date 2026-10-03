@@ -74,9 +74,7 @@ const MAX_HIGHLIGHT_CHARACTERS = 200_000;
 let highlighterPromise: Promise<HighlighterCore> | null = null;
 const languagePromises = new Map<SupportedHighlightLanguage, Promise<void>>();
 
-export function resolveHighlightLanguage(
-  language: string
-): SupportedHighlightLanguage | null {
+export function resolveHighlightLanguage(language: string): SupportedHighlightLanguage | null {
   const raw = language.trim().toLowerCase();
   const normalized = ALIASES[raw] ?? raw;
   return Object.prototype.hasOwnProperty.call(LANGUAGE_LOADERS, normalized)
@@ -88,7 +86,7 @@ export function resolveHighlightLanguage(
 export async function highlightCode(
   code: string,
   language: string,
-  dark: boolean
+  dark: boolean,
 ): Promise<HighlightedLine[] | null> {
   if (code.length > MAX_HIGHLIGHT_CHARACTERS) return null;
   const resolvedLanguage = resolveHighlightLanguage(language);
@@ -121,7 +119,7 @@ function getHighlighter(): Promise<HighlighterCore> {
       themes: [darkTheme.default, lightTheme.default],
       langs: [],
       warnings: false,
-    })
+    }),
   );
   highlighterPromise = pending;
   void pending.catch(() => {
@@ -132,7 +130,7 @@ function getHighlighter(): Promise<HighlighterCore> {
 
 async function ensureLanguage(
   highlighter: HighlighterCore,
-  language: SupportedHighlightLanguage
+  language: SupportedHighlightLanguage,
 ): Promise<void> {
   let pending = languagePromises.get(language);
   if (!pending) {

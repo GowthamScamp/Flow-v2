@@ -23,7 +23,7 @@ vi.mock("../store/session", () => ({
       sessionId: string | null;
       busy: boolean;
       resumeSession: (id: string | null) => void;
-    }) => unknown
+    }) => unknown,
   ) =>
     selector({
       sessionId: openSessionId,
@@ -66,7 +66,7 @@ function renderList() {
   return render(
     <ConfirmProvider>
       <SessionList expanded mode="coding" onSessionDeleted={onSessionDeleted} />
-    </ConfirmProvider>
+    </ConfirmProvider>,
   );
 }
 
@@ -99,7 +99,7 @@ describe("SessionList", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save title" }));
 
     await waitFor(() =>
-      expect(backend.updateSession).toHaveBeenCalledWith("s1", { title: "Renamed" })
+      expect(backend.updateSession).toHaveBeenCalledWith("s1", { title: "Renamed" }),
     );
   });
 

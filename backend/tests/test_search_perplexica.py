@@ -66,7 +66,10 @@ def test_base_url_validation_and_endpoint_normalization():
         "http://127.0.0.1:3000/api",
         "http://127.0.0.1:3000/",
     ):
-        assert PerplexicaSearchProvider(raw)._endpoint == "http://127.0.0.1:3000/api/search"
+        assert (
+            PerplexicaSearchProvider(raw)._endpoint
+            == "http://127.0.0.1:3000/api/search"
+        )
     with pytest.raises(ValueError):
         PerplexicaSearchProvider("http://user:pw@127.0.0.1:3000")
     with pytest.raises(ValueError):
@@ -128,7 +131,9 @@ def test_connection_error_names_endpoint(monkeypatch):
         raise httpx.ConnectError("refused", request=request)
 
     _patch_client(monkeypatch, httpx.MockTransport(handler))
-    with pytest.raises(SearchError, match="is the\n?.*instance running|instance running"):
+    with pytest.raises(
+        SearchError, match="is the\n?.*instance running|instance running"
+    ):
         asyncio.run(_provider().search("q"))
 
 
@@ -189,7 +194,9 @@ def test_system_instructions_are_sent_when_set(monkeypatch):
     payloads: list[dict] = []
     _patch_client(monkeypatch, _transport_capturing(payloads))
     asyncio.run(
-        _provider(system_instructions="Answer as an analyst; separate fact from inference.").search("q")
+        _provider(
+            system_instructions="Answer as an analyst; separate fact from inference."
+        ).search("q")
     )
 
     assert payloads[0]["systemInstructions"] == (

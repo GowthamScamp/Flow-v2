@@ -29,5 +29,5 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
         <App />
       </BrowserNavigationProvider>
     </AppProviders>
-  </React.StrictMode>
+  </React.StrictMode>,
 );

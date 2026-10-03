@@ -22,7 +22,7 @@ function wsUrl(
   demo: boolean,
   sessionId: string,
   afterRunId: string | null,
-  afterSequence: number
+  afterSequence: number,
 ): string {
   const query = new URLSearchParams({ mode, session_id: sessionId });
   if (afterRunId && afterSequence >= 0) {
@@ -99,14 +99,8 @@ export class ChatSocket {
     let ws: WebSocket;
     try {
       ws = new WebSocket(
-        wsUrl(
-          this.mode,
-          this.demo,
-          this.sessionId,
-          this.lastRunId,
-          this.lastSequence
-        ),
-        protocols
+        wsUrl(this.mode, this.demo, this.sessionId, this.lastRunId, this.lastSequence),
+        protocols,
       );
     } catch {
       if (this.closedByUser || generation !== this.generation) return;
@@ -116,8 +110,7 @@ export class ChatSocket {
     }
     this.ws = ws;
 
-    const isCurrent = () =>
-      !this.closedByUser && generation === this.generation && this.ws === ws;
+    const isCurrent = () => !this.closedByUser && generation === this.generation && this.ws === ws;
 
     ws.onopen = () => {
       if (!isCurrent()) return;
@@ -129,11 +122,8 @@ export class ChatSocket {
       try {
         const raw = JSON.parse(ev.data);
         const cursor = envelopeCursor(raw);
-        if (
-          cursor &&
-          cursor.runId === this.lastRunId &&
-          cursor.sequence <= this.lastSequence
-        ) return;
+        if (cursor && cursor.runId === this.lastRunId && cursor.sequence <= this.lastSequence)
+          return;
         if (isTerminalConfigurationError(raw)) this.retryAllowed = false;
         const event = normalizeServerEvent(raw);
         // Acknowledgement-only events are deliberately not rendered, but they
@@ -211,10 +201,7 @@ export class ChatSocket {
     current.onmessage = null;
     current.onclose = null;
     current.onerror = null;
-    if (
-      current.readyState === WebSocket.CONNECTING ||
-      current.readyState === WebSocket.OPEN
-    ) {
+    if (current.readyState === WebSocket.CONNECTING || current.readyState === WebSocket.OPEN) {
       current.close();
     }
   }
@@ -236,7 +223,8 @@ function envelopeCursor(frame: unknown): EnvelopeCursor | null {
     typeof record.sequence !== "number" ||
     !Number.isSafeInteger(record.sequence) ||
     record.sequence < 0
-  ) return null;
+  )
+    return null;
   return { runId: record.run_id, sequence: record.sequence };
 }
 

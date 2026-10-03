@@ -72,10 +72,14 @@ def test_service_masks_secret_and_never_persists_plaintext(tmp_path):
     assert "secret_ref" not in serialized
     assert service.resolve_provider_secret("cloud") == "super-secret-value"
 
-    on_disk = b"".join(path.read_bytes() for path in tmp_path.iterdir() if path.is_file())
+    on_disk = b"".join(
+        path.read_bytes() for path in tmp_path.iterdir() if path.is_file()
+    )
     assert b"super-secret-value" not in on_disk
 
-    cleared = service.update_provider("cloud", ProviderProfileUpdate(clear_api_key=True))
+    cleared = service.update_provider(
+        "cloud", ProviderProfileUpdate(clear_api_key=True)
+    )
     assert cleared.api_key_configured is False
     assert service.resolve_provider_secret("cloud") is None
 
@@ -217,7 +221,9 @@ def test_composite_store_can_fail_closed_when_durable_storage_is_locked():
 def test_workspace_registration_and_selected_settings(tmp_path):
     workspace = tmp_path / "project"
     workspace.mkdir()
-    service = SettingsService(SettingsStore(tmp_path / "settings.db"), MemorySecretStore())
+    service = SettingsService(
+        SettingsStore(tmp_path / "settings.db"), MemorySecretStore()
+    )
     saved_workspace = service.create_workspace(
         WorkspaceProfileCreate(
             id="project",

@@ -7,7 +7,9 @@ import pytest
 from app.prompts import coding as coding_prompt
 
 
-def test_guidance_discovers_root_files_in_precedence_order_and_wraps_boundaries(tmp_path):
+def test_guidance_discovers_root_files_in_precedence_order_and_wraps_boundaries(
+    tmp_path,
+):
     names = ("AGENTS.md", "CLAUDE.md", "README.md", "README")
     for index, name in enumerate(names):
         (tmp_path / name).write_text(f"guidance-{index}", encoding="utf-8")

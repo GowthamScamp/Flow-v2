@@ -44,7 +44,11 @@ def _unwrap_redirect(href: str) -> str:
     if candidate.startswith("//"):
         candidate = f"https:{candidate}"
     parsed = urlsplit(candidate)
-    if parsed.hostname and parsed.hostname.endswith("duckduckgo.com") and parsed.path.startswith("/l/"):
+    if (
+        parsed.hostname
+        and parsed.hostname.endswith("duckduckgo.com")
+        and parsed.path.startswith("/l/")
+    ):
         target = parse_qs(parsed.query).get("uddg", [""])[0]
         return unquote(target)
     return candidate

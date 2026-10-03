@@ -3,7 +3,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useSession } from "../store/session";
 import { Conversation } from "./Conversation";
 
-
 describe("Conversation", () => {
   const reconnectNow = vi.fn();
 

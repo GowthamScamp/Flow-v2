@@ -57,7 +57,12 @@ def test_windows_destructive_policy(command, verdict):
 
 @pytest.mark.parametrize(
     "command",
-    ["curl https://example.com", "git fetch origin", "python -m pip install x", "iwr https://x"],
+    [
+        "curl https://example.com",
+        "git fetch origin",
+        "python -m pip install x",
+        "iwr https://x",
+    ],
 )
 def test_network_command_detection(command):
     assert command_requests_network(command)
@@ -118,9 +123,9 @@ async def test_network_rejection_prevents_execution():
 @pytest.mark.parametrize(
     "command",
     [
-        "python -c \"import socket\"",
+        'python -c "import socket"',
         "node -e \"require('net')\"",
-        "powershell -Command \"[Net.WebClient]::new()\"",
+        'powershell -Command "[Net.WebClient]::new()"',
         "renamed-helper --opaque-arguments",
     ],
 )
@@ -253,7 +258,9 @@ def test_subprocess_environment_scrubs_proxy_userinfo_but_keeps_benign_proxies()
     ],
 )
 def test_subprocess_environment_scrubs_scheme_less_and_encoded_proxy_credentials(value):
-    assert scrubbed_environment({"https_proxy": value, "PATH": "bin"}) == {"PATH": "bin"}
+    assert scrubbed_environment({"https_proxy": value, "PATH": "bin"}) == {
+        "PATH": "bin"
+    }
 
 
 @pytest.mark.asyncio

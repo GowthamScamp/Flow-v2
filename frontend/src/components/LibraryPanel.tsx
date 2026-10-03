@@ -80,7 +80,7 @@ export function LibraryPanel({
         : documents && documents.length > 0
           ? `Indexing ${file.name}…`
           : `Indexing ${file.name}. The first document also downloads the embedding ` +
-            `model (~130 MB), so this one takes longer than the rest.`
+            `model (~130 MB), so this one takes longer than the rest.`,
     );
     try {
       const content_base64 = toBase64(new Uint8Array(await file.arrayBuffer()));
@@ -150,8 +150,8 @@ export function LibraryPanel({
       {!memoryEnabled && (
         <div className="library-disabled" role="status">
           <p>
-            The library needs semantic memory, which is switched off. Once it is
-            on, documents you add are searchable from any chat.
+            The library needs semantic memory, which is switched off. Once it is on, documents you
+            add are searchable from any chat.
           </p>
           {onOpenSettings && (
             <button type="button" onClick={() => onOpenSettings("memory")}>
@@ -196,13 +196,9 @@ export function LibraryPanel({
           an abandoned retry would quietly redirect the next ordinary add. */}
       {reindexing && (
         <p className="library-reindex">
-          Choose the file to reindex <strong>{reindexing.title}</strong>. Only its
-          extracted text is stored, so the file has to be supplied again.
-          <button
-            type="button"
-            onClick={() => setReindexing(null)}
-            aria-label="Cancel the reindex"
-          >
+          Choose the file to reindex <strong>{reindexing.title}</strong>. Only its extracted text is
+          stored, so the file has to be supplied again.
+          <button type="button" onClick={() => setReindexing(null)} aria-label="Cancel the reindex">
             Cancel
           </button>
         </p>
@@ -216,9 +212,8 @@ export function LibraryPanel({
 
       {documents !== null && documents.length === 0 ? (
         <p className="library-empty">
-          Nothing here yet. A document you add can be searched by the assistant
-          in any conversation, instead of being pasted into one prompt and
-          forgotten.
+          Nothing here yet. A document you add can be searched by the assistant in any conversation,
+          instead of being pasted into one prompt and forgotten.
         </p>
       ) : (
         <ul className="library-list">

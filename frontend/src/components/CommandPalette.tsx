@@ -211,7 +211,7 @@ export function CommandPalette({
         !row.requires_rebind &&
         // Anything the workbench can actually route to. Listing only coding
         // and research hid every chat conversation from the palette.
-        (row.mode === "coding" || row.mode === "research" || row.mode === "chat")
+        (row.mode === "coding" || row.mode === "research" || row.mode === "chat"),
     )
     .slice(0, 8);
   if (recent.length) {

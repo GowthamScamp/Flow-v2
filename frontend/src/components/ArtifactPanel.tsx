@@ -184,9 +184,7 @@ export function ArtifactPanel({
               // it what to open. The event is how CodeWorkspace already learns
               // about external file changes.
               setTab("files");
-              window.dispatchEvent(
-                new CustomEvent("friday:open-file", { detail: { path, line } })
-              );
+              window.dispatchEvent(new CustomEvent("friday:open-file", { detail: { path, line } }));
             }}
           />
         </div>
@@ -322,8 +320,8 @@ function OutputTab() {
       <div className="panel-empty">
         <strong>No tool trace yet</strong>
         <span>
-          Tool calls, streamed command output, and errors are recorded here. Commands run under
-          the approval posture — this is not an unrestricted host shell.
+          Tool calls, streamed command output, and errors are recorded here. Commands run under the
+          approval posture — this is not an unrestricted host shell.
         </span>
       </div>
     );

@@ -42,15 +42,14 @@ function groupByTurn(checkpoints: ArtifactRecord[]): Turn[] {
 
 export function CheckpointWorkspace({ sessionId }: { sessionId: string | null }) {
   const checkpoints = useSession((state) => state.artifacts).filter(
-    (item) => item.kind === "file_checkpoint"
+    (item) => item.kind === "file_checkpoint",
   );
   const [selected, setSelected] = useState<string | null>(null);
   const [status, setStatus] = useState("");
   const [reverting, setReverting] = useState(false);
   const confirm = useConfirm();
   const turns = useMemo(() => groupByTurn(checkpoints), [checkpoints]);
-  const current =
-    checkpoints.find((item) => item.id === selected) ?? turns[0]?.items[0] ?? null;
+  const current = checkpoints.find((item) => item.id === selected) ?? turns[0]?.items[0] ?? null;
 
   /** Apply one revert and fold the result back into the session's artifacts. */
   async function revertOne(checkpoint: ArtifactRecord) {
@@ -58,7 +57,7 @@ export function CheckpointWorkspace({ sessionId }: { sessionId: string | null })
     const result = await backend.revertCheckpoint(sessionId, checkpoint.id);
     useSession.setState((state) => ({
       artifacts: state.artifacts.map((item) =>
-        item.id === checkpoint.id ? { ...item, metadata: result.metadata } : item
+        item.id === checkpoint.id ? { ...item, metadata: result.metadata } : item,
       ),
     }));
     window.dispatchEvent(new CustomEvent("friday:file-reverted", { detail: result }));
@@ -130,7 +129,7 @@ export function CheckpointWorkspace({ sessionId }: { sessionId: string | null })
       setStatus(
         done === 0
           ? `Nothing was reverted: ${reason}`
-          : `Reverted ${done} of ${ordered.length} files, then stopped: ${reason}`
+          : `Reverted ${done} of ${ordered.length} files, then stopped: ${reason}`,
       );
     } finally {
       setReverting(false);
@@ -159,7 +158,10 @@ export function CheckpointWorkspace({ sessionId }: { sessionId: string | null })
           return (
             // Two visits to one run are separate groups, so the run id alone
             // is not unique; the group's newest checkpoint is.
-            <div key={`${turn.runId ?? "unattributed"}:${turn.items[0].id}`} className="checkpoint-turn">
+            <div
+              key={`${turn.runId ?? "unattributed"}:${turn.items[0].id}`}
+              className="checkpoint-turn"
+            >
               <div className="checkpoint-turn-header">
                 <span>
                   Turn {turns.length - index} · {turn.items.length} file

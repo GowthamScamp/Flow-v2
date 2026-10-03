@@ -60,7 +60,7 @@ export function mentionAt(text: string, caret: number): MentionToken | null {
 export function applyMention(
   text: string,
   token: MentionToken,
-  value: string
+  value: string,
 ): { text: string; caret: number } {
   const inserted = `@${value} `;
   return {
@@ -103,7 +103,7 @@ export function rankPaths(paths: string[], query: string, limit = 8): string[] {
     scored.push({ path, rank });
   }
   scored.sort(
-    (a, b) => a.rank - b.rank || a.path.length - b.path.length || a.path.localeCompare(b.path)
+    (a, b) => a.rank - b.rank || a.path.length - b.path.length || a.path.localeCompare(b.path),
   );
   return scored.slice(0, limit).map((item) => item.path);
 }

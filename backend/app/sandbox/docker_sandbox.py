@@ -103,20 +103,37 @@ class DockerSandbox(Sandbox):
 
     def _docker_argv(self, command: str, *, network: bool, name: str) -> list[str]:
         return [
-            "docker", "run", "--rm", "-i", "--name", name,
-            "--network", "bridge" if network else "none",
-            "--user", "1000:1000",
-            "--cap-drop", "ALL",
-            "--security-opt", "no-new-privileges",
+            "docker",
+            "run",
+            "--rm",
+            "-i",
+            "--name",
+            name,
+            "--network",
+            "bridge" if network else "none",
+            "--user",
+            "1000:1000",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges",
             "--read-only",
-            "--tmpfs", "/tmp:rw,size=64m",
-            "-v", f"{self._workspace}:/workspace:rw",
-            "-w", "/workspace",
-            "--memory", "512m",
-            "--cpus", "1.0",
-            "--pids-limit", "256",
+            "--tmpfs",
+            "/tmp:rw,size=64m",
+            "-v",
+            f"{self._workspace}:/workspace:rw",
+            "-w",
+            "/workspace",
+            "--memory",
+            "512m",
+            "--cpus",
+            "1.0",
+            "--pids-limit",
+            "256",
             self._image,
-            "sh", "-lc", command,
+            "sh",
+            "-lc",
+            command,
         ]
 
     async def stream(
@@ -181,7 +198,9 @@ class DockerSandbox(Sandbox):
 async def _kill_container(name: str) -> None:
     try:
         proc = await asyncio.create_subprocess_exec(
-            "docker", "kill", name,
+            "docker",
+            "kill",
+            name,
             stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.DEVNULL,
             env=scrubbed_environment(),
@@ -194,4 +213,7 @@ async def _kill_container(name: str) -> None:
 def _cap(text: str) -> str:
     if len(text) <= _MAX_OUTPUT_CHARS:
         return text
-    return text[:_MAX_OUTPUT_CHARS] + f"\n[output truncated — {len(text) - _MAX_OUTPUT_CHARS} more chars]"
+    return (
+        text[:_MAX_OUTPUT_CHARS]
+        + f"\n[output truncated — {len(text) - _MAX_OUTPUT_CHARS} more chars]"
+    )

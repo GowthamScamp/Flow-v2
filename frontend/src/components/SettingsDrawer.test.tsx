@@ -22,12 +22,7 @@ const bootstrap = {
 
 function drawer(open: boolean) {
   return (
-    <SettingsDrawer
-      bootstrap={bootstrap}
-      open={open}
-      section="appearance"
-      onClose={vi.fn()}
-    />
+    <SettingsDrawer bootstrap={bootstrap} open={open} section="appearance" onClose={vi.fn()} />
   );
 }
 

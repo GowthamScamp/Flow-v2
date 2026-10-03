@@ -48,7 +48,10 @@ async def test_agent_fixes_sample_repo_and_tests_pass(tmp_path):
         approve=_auto_yes,
     )
 
-    events = [e async for e in loop.run_turn("Fix the overdraft bug and verify with the tests.")]
+    events = [
+        e
+        async for e in loop.run_turn("Fix the overdraft bug and verify with the tests.")
+    ]
 
     # The agent edited the file and ran the tests within the turn.
     tool_names = [e.name for e in events if e.type == "tool_call"]
@@ -56,8 +59,12 @@ async def test_agent_fixes_sample_repo_and_tests_pass(tmp_path):
     assert "run_tests" in tool_names
 
     # The run_tests observation the agent saw was a pass.
-    test_results = [e for e in events if e.type == "tool_result" and e.name == "run_tests"]
-    assert test_results and test_results[0].ok, "run_tests should report success after the fix"
+    test_results = [
+        e for e in events if e.type == "tool_result" and e.name == "run_tests"
+    ]
+    assert test_results and test_results[0].ok, (
+        "run_tests should report success after the fix"
+    )
 
     # The fix is really in the file...
     fixed = (ws / "bank.py").read_text()
@@ -65,7 +72,9 @@ async def test_agent_fixes_sample_repo_and_tests_pass(tmp_path):
 
     # ...and the suite genuinely passes now when run independently.
     after = await LocalSandbox(ws).run("python run_tests.py", timeout_s=60)
-    assert after.exit_code == 0, f"tests should pass after the fix; got:\n{after.stdout}\n{after.stderr}"
+    assert after.exit_code == 0, (
+        f"tests should pass after the fix; got:\n{after.stdout}\n{after.stderr}"
+    )
 
     # And the loop ended cleanly with a report.
     assert events[-1].type == "turn_end"
@@ -85,10 +94,12 @@ async def test_agent_recovers_from_a_mis_quoted_edit(tmp_path):
     )
     events = [e async for e in loop.run_turn("Fix the overdraft bug.")]
 
-    edit_results = [e for e in events if e.type == "tool_result" and e.name == "edit_file"]
+    edit_results = [
+        e for e in events if e.type == "tool_result" and e.name == "edit_file"
+    ]
     assert len(edit_results) == 2
     assert not edit_results[0].ok  # first attempt failed (mis-quoted)
-    assert edit_results[1].ok      # recovery succeeded
+    assert edit_results[1].ok  # recovery succeeded
 
     after = await LocalSandbox(ws).run("python run_tests.py", timeout_s=60)
     assert after.exit_code == 0
@@ -106,8 +117,12 @@ async def test_read_only_mode_blocks_the_fix(tmp_path):
         approve=_auto_yes,
     )
     events = [e async for e in loop.run_turn("Fix it.")]
-    edit_results = [e for e in events if e.type == "tool_result" and e.name == "edit_file"]
+    edit_results = [
+        e for e in events if e.type == "tool_result" and e.name == "edit_file"
+    ]
     assert edit_results and not edit_results[0].ok
     assert "read-only" in edit_results[0].summary
     # File untouched.
-    assert "InsufficientFunds" not in (ws / "bank.py").read_text().split("def withdraw")[1]
+    assert (
+        "InsufficientFunds" not in (ws / "bank.py").read_text().split("def withdraw")[1]
+    )

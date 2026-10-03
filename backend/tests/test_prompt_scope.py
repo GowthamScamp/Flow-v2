@@ -4,7 +4,12 @@ import pytest
 
 from app.agent.events import ChatMessage
 from app.agent.factory import build_coding_loop, build_research_loop
-from app.llm.base import CompletionRequest, CompletionResult, StreamDone, StreamTextDelta
+from app.llm.base import (
+    CompletionRequest,
+    CompletionResult,
+    StreamDone,
+    StreamTextDelta,
+)
 from app.prompts.coding import coding_system_prompt
 from app.prompts.research import research_system_prompt
 from app.sandbox.local_sandbox import LocalSandbox
@@ -50,8 +55,13 @@ def test_coding_prompt_limits_workspace_actions_not_conversation() -> None:
 
     assert "For a non-trivial workspace implementation task" in prompt
     assert "This workspace boundary does not restrict informational answers" in prompt
-    assert "These restrictions apply to tool actions, not conversational topics" in prompt
-    assert "You are a coding agent working inside a sandboxed project workspace" not in prompt
+    assert (
+        "These restrictions apply to tool actions, not conversational topics" in prompt
+    )
+    assert (
+        "You are a coding agent working inside a sandboxed project workspace"
+        not in prompt
+    )
 
 
 def test_research_prompt_only_requires_citations_for_sourced_research() -> None:
@@ -65,18 +75,24 @@ def test_research_prompt_only_requires_citations_for_sourced_research() -> None:
 
 @pytest.mark.asyncio
 async def test_coding_loop_can_answer_general_question_without_tools(tmp_path) -> None:
-    client = _DirectAnswerClient("Quantum mechanics describes nature at microscopic scales.")
+    client = _DirectAnswerClient(
+        "Quantum mechanics describes nature at microscopic scales."
+    )
     loop = build_coding_loop(
         workspace_dir=tmp_path,
         sandbox=LocalSandbox(tmp_path, allow_host_execution=False),
         llm=client,
     )
 
-    events = [event async for event in loop.run_turn("Explain quantum mechanics in detail")]
+    events = [
+        event async for event in loop.run_turn("Explain quantum mechanics in detail")
+    ]
 
     assert not any(event.type in {"tool_call", "tool_result"} for event in events)
     assert loop.history[-1].content == client.answer
-    assert "general-purpose AI assistant" in (client.requests[0].messages[0].content or "")
+    assert "general-purpose AI assistant" in (
+        client.requests[0].messages[0].content or ""
+    )
 
 
 @pytest.mark.asyncio
@@ -84,8 +100,12 @@ async def test_research_loop_can_answer_educational_question_without_tools() -> 
     client = _DirectAnswerClient("An async Python function is declared with async def.")
     loop = build_research_loop(llm=client)
 
-    events = [event async for event in loop.run_turn("Explain async functions in Python")]
+    events = [
+        event async for event in loop.run_turn("Explain async functions in Python")
+    ]
 
     assert not any(event.type in {"tool_call", "tool_result"} for event in events)
     assert loop.history[-1].content == client.answer
-    assert "timeless educational requests" in (client.requests[0].messages[0].content or "")
+    assert "timeless educational requests" in (
+        client.requests[0].messages[0].content or ""
+    )

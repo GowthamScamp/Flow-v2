@@ -188,9 +188,7 @@ class QdrantVectorStore:
         self._local = local_path is not None
         self._url = str(local_path) if local_path is not None else url
         self._model_name = embedding_model
-        self._collection = (
-            f"{collection_prefix}_{hashlib.sha256(embedding_model.encode()).hexdigest()[:10]}"
-        )
+        self._collection = f"{collection_prefix}_{hashlib.sha256(embedding_model.encode()).hexdigest()[:10]}"
         if local_path is not None:
             # Embedded Qdrant: one process holds the directory, which is exactly
             # right for a desktop app with a single backend. No port is opened
@@ -281,7 +279,9 @@ class QdrantVectorStore:
                 try:
                     self._client.create_collection(
                         collection_name=self._collection,
-                        vectors_config=VectorParams(size=dimension, distance=Distance.COSINE),
+                        vectors_config=VectorParams(
+                            size=dimension, distance=Distance.COSINE
+                        ),
                     )
                 except Exception:
                     # Another first writer (thread/process) may have created it
@@ -369,7 +369,11 @@ class QdrantVectorStore:
         # "not a document": turns written before 2.1.2 carry no source_type at
         # all, so requiring the tag would make every one of them unfindable.
         excluded = (
-            [FieldCondition(key="source_type", match=MatchValue(value=exclude_source_type))]
+            [
+                FieldCondition(
+                    key="source_type", match=MatchValue(value=exclude_source_type)
+                )
+            ]
             if exclude_source_type
             else []
         )
@@ -412,7 +416,12 @@ class QdrantVectorStore:
         return result
 
     def _delete_session_sync(self, session_id: str) -> None:
-        from qdrant_client.models import FieldCondition, Filter, MatchValue, FilterSelector
+        from qdrant_client.models import (
+            FieldCondition,
+            Filter,
+            MatchValue,
+            FilterSelector,
+        )
 
         prefix = self._collection.rsplit("_", 1)[0] + "_"
         collections = self._client.get_collections().collections
@@ -465,7 +474,12 @@ class QdrantVectorStore:
         if not query.strip():
             return []
         return await asyncio.to_thread(
-            self._recall_sync, query, limit, session_id, source_type, exclude_source_type
+            self._recall_sync,
+            query,
+            limit,
+            session_id,
+            source_type,
+            exclude_source_type,
         )
 
     async def delete_session(self, session_id: str) -> None:
@@ -482,7 +496,12 @@ class QdrantVectorStore:
         await asyncio.to_thread(self._forget_document_sync, document_id)
 
     def _forget_document_sync(self, document_id: str) -> None:
-        from qdrant_client.models import FieldCondition, Filter, FilterSelector, MatchValue
+        from qdrant_client.models import (
+            FieldCondition,
+            Filter,
+            FilterSelector,
+            MatchValue,
+        )
 
         if not self._client.collection_exists(self._collection):
             return
@@ -628,7 +647,11 @@ def active_vector_name(*, enabled: bool | None = None) -> str:
     try:
         from ..services import get_settings_service
 
-        return "qdrant" if get_settings_service().get_settings().memory.enabled else "disabled"
+        return (
+            "qdrant"
+            if get_settings_service().get_settings().memory.enabled
+            else "disabled"
+        )
     except Exception:
         return "qdrant-degraded"
 

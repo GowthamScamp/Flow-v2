@@ -13,7 +13,9 @@ from .base import Tool, ToolContext, ToolResult
 
 class EchoTool(Tool):
     name = "echo"
-    description = "Echo the given text back. A trivial tool used to exercise the agent loop."
+    description = (
+        "Echo the given text back. A trivial tool used to exercise the agent loop."
+    )
     parameters = {
         "type": "object",
         "properties": {

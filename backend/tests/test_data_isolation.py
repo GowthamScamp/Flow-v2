@@ -42,7 +42,9 @@ def test_no_state_path_resolves_inside_the_repository():
         config_module.config.settings_db_path,
         config_module.config.audit_path,
     ):
-        assert not _is_inside(path, _REPO_ROOT), f"{path} resolves inside the repository"
+        assert not _is_inside(path, _REPO_ROOT), (
+            f"{path} resolves inside the repository"
+        )
 
 
 def test_a_freshly_loaded_config_is_redirected_too():

@@ -60,8 +60,7 @@ vi.mock("./SessionSidebar", () => ({
 }));
 vi.mock("./TopBar", () => ({ TopBar: () => <div /> }));
 vi.mock("./CommandPalette", () => ({
-  CommandPalette: ({ open }: { open: boolean }) =>
-    open ? <div data-testid="palette" /> : null,
+  CommandPalette: ({ open }: { open: boolean }) => (open ? <div data-testid="palette" /> : null),
 }));
 
 const settings = {
@@ -146,7 +145,7 @@ function renderWorkbench({
           onBack={() => {}}
         />
       </ConfirmProvider>
-    </MemoryNavigationProvider>
+    </MemoryNavigationProvider>,
   );
 }
 
@@ -308,7 +307,7 @@ describe("Workbench draft adoption", () => {
         <ConfirmProvider>
           <DraftRoute />
         </ConfirmProvider>
-      </MemoryNavigationProvider>
+      </MemoryNavigationProvider>,
     );
     expect(connect).toHaveBeenCalledTimes(1);
     expect(connect).toHaveBeenLastCalledWith("coding", null);
@@ -316,9 +315,7 @@ describe("Workbench draft adoption", () => {
     // The first prompt's openSocket assigns the new session id.
     act(() => useSession.setState({ sessionId: "created" }));
 
-    await waitFor(() =>
-      expect(backend.session).toHaveBeenCalledWith("created")
-    );
+    await waitFor(() => expect(backend.session).toHaveBeenCalledWith("created"));
     expect(connect).toHaveBeenCalledTimes(1);
   });
 

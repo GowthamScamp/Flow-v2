@@ -29,13 +29,19 @@ class OperationManager:
 
     async def start_ollama_pull(self, provider_id: str, model: str) -> OperationRecord:
         selected = model.strip()
-        if not _OLLAMA_MODEL.fullmatch(selected) or ".." in selected or "//" in selected:
+        if (
+            not _OLLAMA_MODEL.fullmatch(selected)
+            or ".." in selected
+            or "//" in selected
+        ):
             raise SettingsValidationError(
                 "model must be a valid Ollama name using letters, numbers, '.', '_', '/', '+', ':' or '-'"
             )
         profile = self.settings.get_provider_profile(provider_id)
         if profile.kind is not ProviderKind.OLLAMA:
-            raise SettingsValidationError("model pulls are available only for Ollama profiles")
+            raise SettingsValidationError(
+                "model pulls are available only for Ollama profiles"
+            )
 
         async with self._lock:
             active = self.settings.store.list_operations(
@@ -59,6 +65,7 @@ class OperationManager:
                 name=f"open-friday-operation-{operation.id}",
             )
             self._tasks[operation.id] = task
+
             def remove_operation(_task: asyncio.Task[None]) -> None:
                 self._tasks.pop(operation.id, None)
 

@@ -97,7 +97,9 @@ def test_create_never_overwrites_an_existing_file(api_client, workspace):
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "entry_exists"
     # The point of the refusal: the original content survives.
-    assert (workspace / "src" / "main.py").read_text(encoding="utf-8") == "print('hi')\n"
+    assert (workspace / "src" / "main.py").read_text(
+        encoding="utf-8"
+    ) == "print('hi')\n"
 
 
 def test_renames_a_file(api_client, workspace):
@@ -110,7 +112,9 @@ def test_renames_a_file(api_client, workspace):
         "renamed": True,
     }
     assert not (workspace / "src" / "main.py").exists()
-    assert (workspace / "src" / "entry.py").read_text(encoding="utf-8") == "print('hi')\n"
+    assert (workspace / "src" / "entry.py").read_text(
+        encoding="utf-8"
+    ) == "print('hi')\n"
 
 
 def test_rename_never_overwrites_the_destination(api_client, workspace):
@@ -178,7 +182,9 @@ def test_refuses_paths_that_escape_the_workspace(api_client, workspace, escape):
     assert (workspace / "src" / "main.py").exists()
 
 
-def test_refuses_an_absolute_path_outside_the_workspace(api_client, workspace, tmp_path):
+def test_refuses_an_absolute_path_outside_the_workspace(
+    api_client, workspace, tmp_path
+):
     outside = tmp_path / "elsewhere.txt"
     outside.write_text("do not touch", encoding="utf-8")
 
@@ -246,12 +252,18 @@ def test_symlink_refusal_branch_holds_without_creating_one(
 
 
 def test_entry_routes_require_the_launch_token(api_client, workspace):
-    assert api_client.post(
-        "/api/v1/workspaces/project/entry", json={"path": "x.txt", "kind": "file"}
-    ).status_code == 401
-    assert api_client.request(
-        "DELETE", "/api/v1/workspaces/project/entry", params={"path": "src/main.py"}
-    ).status_code == 401
+    assert (
+        api_client.post(
+            "/api/v1/workspaces/project/entry", json={"path": "x.txt", "kind": "file"}
+        ).status_code
+        == 401
+    )
+    assert (
+        api_client.request(
+            "DELETE", "/api/v1/workspaces/project/entry", params={"path": "src/main.py"}
+        ).status_code
+        == 401
+    )
     assert (workspace / "src" / "main.py").exists()
 
 

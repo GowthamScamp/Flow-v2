@@ -6,7 +6,7 @@ import {
   seedLayout,
   stepLayout,
   type LayoutInputEdge,
-  type LayoutInputNode
+  type LayoutInputNode,
 } from "./forceLayout";
 
 /**
@@ -25,7 +25,7 @@ function edge(source: string, target: string, weight?: number): LayoutInputEdge 
 function distance(
   positions: Record<string, { x: number; y: number }>,
   a: string,
-  b: string
+  b: string,
 ): number {
   return Math.hypot(positions[a].x - positions[b].x, positions[a].y - positions[b].y);
 }
@@ -57,7 +57,13 @@ describe("seeding", () => {
   });
 
   it("gives a group standing for many symbols more mass than a lone node", () => {
-    const state = seedLayout([{ id: "big", size: 256 }, { id: "small", size: 1 }], []);
+    const state = seedLayout(
+      [
+        { id: "big", size: 256 },
+        { id: "small", size: 1 },
+      ],
+      [],
+    );
 
     expect(state.mass[0]).toBeGreaterThan(state.mass[1]);
   });
@@ -84,10 +90,7 @@ describe("forces", () => {
     // Without the centering force an isolated node is only ever repelled, so it
     // accelerates outward and ends up thousands of units off-screen where no
     // sane zoom level can show it alongside the rest.
-    const positions = runLayout(nodes("a", "b", "c", "lonely"), [
-      edge("a", "b"),
-      edge("b", "c")
-    ]);
+    const positions = runLayout(nodes("a", "b", "c", "lonely"), [edge("a", "b"), edge("b", "c")]);
 
     // Measured: 155 with the centering force, 413 without it.
     expect(Math.hypot(positions.lonely.x, positions.lonely.y)).toBeLessThan(250);
@@ -137,9 +140,7 @@ describe("forces", () => {
 
   it("produces finite coordinates for every node in a dense graph", () => {
     const ids = Array.from({ length: 40 }, (_unused, index) => `n${index}`);
-    const dense = ids.flatMap((id, index) =>
-      ids.slice(index + 1).map((other) => edge(id, other))
-    );
+    const dense = ids.flatMap((id, index) => ids.slice(index + 1).map((other) => edge(id, other)));
     const positions = runLayout(nodes(...ids), dense, 60);
 
     for (const { x, y } of Object.values(positions)) {

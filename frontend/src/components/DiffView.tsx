@@ -46,13 +46,15 @@ export function DiffView({ diff }: { diff: string }) {
         <div className="diff-split" role="region" aria-label="Side-by-side file diff">
           {split.map((row, index) =>
             row.kind === "hunk" || row.kind === "meta" ? (
-              <div className={`diff-span ${row.kind}`} key={index}>{row.left || row.right || " "}</div>
+              <div className={`diff-span ${row.kind}`} key={index}>
+                {row.left || row.right || " "}
+              </div>
             ) : (
               <div className="diff-pair" key={index}>
                 <code className={row.leftKind}>{row.left || " "}</code>
                 <code className={row.rightKind}>{row.right || " "}</code>
               </div>
-            )
+            ),
           )}
         </div>
       )}

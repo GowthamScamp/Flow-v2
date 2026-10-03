@@ -59,9 +59,8 @@ export function Workbench({
       state.timeline.filter(
         (item) =>
           isProblem(item) ||
-          (item.kind === "tool" &&
-            (item.name === "run_command" || item.name === "run_tests"))
-      ).length
+          (item.kind === "tool" && (item.name === "run_command" || item.name === "run_tests")),
+      ).length,
   );
 
   const refresh = useApp((state) => state.refresh);
@@ -89,8 +88,8 @@ export function Workbench({
   const [branch, setBranch] = useState<string | null>(null);
   const [binding, setBinding] = useState<SessionSummary | null>(
     requestedSessionId
-      ? bootstrap.sessions.find((item) => item.id === requestedSessionId) ?? null
-      : null
+      ? (bootstrap.sessions.find((item) => item.id === requestedSessionId) ?? null)
+      : null,
   );
   const previousRuntimeSignal = useRef(runtimeSignal);
   /**
@@ -108,14 +107,12 @@ export function Workbench({
   const providerId = hasLoadedBinding
     ? binding?.provider_profile_id
     : bootstrap.settings.selected_provider_id;
-  const provider = bootstrap.providers.find(
-    (item) => item.id === providerId
-  );
+  const provider = bootstrap.providers.find((item) => item.id === providerId);
   const providerReady = Boolean(
     provider?.enabled &&
-      provider.last_health === "healthy" &&
-      provider.model.trim() &&
-      (provider.kind !== "openrouter" || provider.api_key_configured)
+    provider.last_health === "healthy" &&
+    provider.model.trim() &&
+    (provider.kind !== "openrouter" || provider.api_key_configured),
   );
   const providerLabel = provider
     ? `${provider.name} · ${provider.model || "select model"}`
@@ -126,9 +123,7 @@ export function Workbench({
     ? binding?.workspace_profile_id
     : bootstrap.settings.selected_workspace_id;
   const workspace =
-    bootstrap.workspaces.find((item) => item.id === workspaceId) ??
-    binding?.workspace ??
-    undefined;
+    bootstrap.workspaces.find((item) => item.id === workspaceId) ?? binding?.workspace ?? undefined;
 
   useEffect(() => {
     if (!requestedSessionId) {
@@ -365,11 +360,7 @@ export function Workbench({
       )}
     </div>
   ) : (
-    <PanelGroup
-      autoSaveId="friday:artifact-layout"
-      className="work-area"
-      direction="horizontal"
-    >
+    <PanelGroup autoSaveId="friday:artifact-layout" className="work-area" direction="horizontal">
       {/* Complements the 38 the artifacts panel takes when it is open. */}
       <Panel id="conversation" order={1} defaultSize={62} minSize={30}>
         <section className="center-surface">
@@ -431,9 +422,7 @@ export function Workbench({
           </span>
           <button
             onClick={() =>
-              binding?.requires_rebind
-                ? void rebindProvider()
-                : onOpenSettings("providers")
+              binding?.requires_rebind ? void rebindProvider() : onOpenSettings("providers")
             }
           >
             {binding?.requires_rebind ? "Use active model" : "Open Settings"}
@@ -501,7 +490,11 @@ export function Workbench({
           {main}
         </>
       ) : (
-        <PanelGroup autoSaveId="friday:primary-layout" className="app-panels" direction="horizontal">
+        <PanelGroup
+          autoSaveId="friday:primary-layout"
+          className="app-panels"
+          direction="horizontal"
+        >
           {sidebarOpen && (
             <>
               <Panel id="sidebar" order={1} defaultSize={19} minSize={14} maxSize={32}>

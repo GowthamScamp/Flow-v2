@@ -62,7 +62,9 @@ class ProviderRegistry:
 
     def register(self, registration: ProviderRegistration) -> None:
         if registration.kind in self._registrations:
-            raise ValueError(f"provider kind '{registration.kind.value}' is already registered")
+            raise ValueError(
+                f"provider kind '{registration.kind.value}' is already registered"
+            )
         self._registrations[registration.kind] = registration
 
     def get(self, kind: ProviderKind | str) -> ProviderRegistration:

@@ -18,9 +18,7 @@ export interface ResearchCapability {
   detail: string;
 }
 
-export function researchCapability(
-  settings: Bootstrap["settings"]
-): ResearchCapability {
+export function researchCapability(settings: Bootstrap["settings"]): ResearchCapability {
   if (settings.research.selected_search_profile_id) {
     return {
       tone: "verified",

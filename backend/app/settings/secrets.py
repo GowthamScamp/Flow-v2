@@ -59,7 +59,11 @@ class MemorySecretStore:
 
     def put(self, value: str, *, reference: str | None = None) -> str:
         secret = _validate_secret(value)
-        ref = reference if reference and reference.startswith("memory:") else f"memory:{uuid.uuid4().hex}"
+        ref = (
+            reference
+            if reference and reference.startswith("memory:")
+            else f"memory:{uuid.uuid4().hex}"
+        )
         with self._lock:
             self._values[ref] = secret
         return ref
@@ -119,12 +123,16 @@ class KeyringBackend(Protocol):
 class KeyringSecretStore:
     """OS credential-store adapter loaded lazily so keyring remains optional."""
 
-    def __init__(self, *, service_name: str = "CODE_CHAT", backend: KeyringBackend | None = None) -> None:
+    def __init__(
+        self, *, service_name: str = "CODE_CHAT", backend: KeyringBackend | None = None
+    ) -> None:
         # "CODE_CHAT" is a storage anchor — see CREDENTIAL_SERVICE_NAME below.
         if backend is None:
             try:
                 import keyring
-            except ImportError as exc:  # pragma: no cover - platform/dependency specific
+            except (
+                ImportError
+            ) as exc:  # pragma: no cover - platform/dependency specific
                 raise SecretStoreError("the keyring package is not installed") from exc
             backend = keyring
         assert backend is not None
@@ -151,30 +159,48 @@ class KeyringSecretStore:
 
     def put(self, value: str, *, reference: str | None = None) -> str:
         secret = _validate_secret(value)
-        ref = reference if reference and reference.startswith("keyring:") else f"keyring:{uuid.uuid4().hex}"
+        ref = (
+            reference
+            if reference and reference.startswith("keyring:")
+            else f"keyring:{uuid.uuid4().hex}"
+        )
         account = ref.removeprefix("keyring:")
         try:
             self._backend.set_password(self._service_name, account, secret)
-        except Exception as exc:  # pragma: no cover - depends on host credential manager
-            raise SecretStoreError(f"could not store credential in the OS keyring: {exc}") from exc
+        except (
+            Exception
+        ) as exc:  # pragma: no cover - depends on host credential manager
+            raise SecretStoreError(
+                f"could not store credential in the OS keyring: {exc}"
+            ) from exc
         return ref
 
     def get(self, reference: str) -> str | None:
         if not reference.startswith("keyring:"):
             return None
         try:
-            return self._backend.get_password(self._service_name, reference.removeprefix("keyring:"))
-        except Exception as exc:  # pragma: no cover - depends on host credential manager
-            raise SecretStoreError(f"could not read credential from the OS keyring: {exc}") from exc
+            return self._backend.get_password(
+                self._service_name, reference.removeprefix("keyring:")
+            )
+        except (
+            Exception
+        ) as exc:  # pragma: no cover - depends on host credential manager
+            raise SecretStoreError(
+                f"could not read credential from the OS keyring: {exc}"
+            ) from exc
 
     def delete(self, reference: str) -> None:
         if not reference.startswith("keyring:"):
             return
         try:
-            self._backend.delete_password(self._service_name, reference.removeprefix("keyring:"))
+            self._backend.delete_password(
+                self._service_name, reference.removeprefix("keyring:")
+            )
         except Exception as exc:
             if type(exc).__name__ != "PasswordDeleteError":
-                raise SecretStoreError(f"could not delete credential from the OS keyring: {exc}") from exc
+                raise SecretStoreError(
+                    f"could not delete credential from the OS keyring: {exc}"
+                ) from exc
 
 
 class _WindowsCredentialApi:
@@ -192,7 +218,9 @@ class _WindowsCredentialApi:
 
     def __init__(self) -> None:
         if sys.platform != "win32":
-            raise SecretStoreError("Windows Credential Manager is only available on Windows")
+            raise SecretStoreError(
+                "Windows Credential Manager is only available on Windows"
+            )
 
         import ctypes
         from ctypes import wintypes
@@ -224,7 +252,11 @@ class _WindowsCredentialApi:
             ctypes.POINTER(credential_pointer),
         ]
         advapi32.CredReadW.restype = wintypes.BOOL
-        advapi32.CredDeleteW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD]
+        advapi32.CredDeleteW.argtypes = [
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            wintypes.DWORD,
+        ]
         advapi32.CredDeleteW.restype = wintypes.BOOL
         advapi32.CredFree.argtypes = [ctypes.c_void_p]
         advapi32.CredFree.restype = None
@@ -236,10 +268,14 @@ class _WindowsCredentialApi:
 
     def write(self, target: str, account: str, value: str) -> None:
         if sys.platform != "win32":
-            raise SecretStoreError("Windows Credential Manager is only available on Windows")
+            raise SecretStoreError(
+                "Windows Credential Manager is only available on Windows"
+            )
         encoded = value.encode("utf-16-le")
         if len(encoded) > self._MAX_BLOB_BYTES:
-            raise SecretStoreError("credential exceeds the Windows Credential Manager size limit")
+            raise SecretStoreError(
+                "credential exceeds the Windows Credential Manager size limit"
+            )
 
         blob = (self._ctypes.c_ubyte * len(encoded)).from_buffer_copy(encoded)
         credential = self._credential_type()
@@ -256,7 +292,9 @@ class _WindowsCredentialApi:
 
     def read(self, target: str) -> str | None:
         if sys.platform != "win32":
-            raise SecretStoreError("Windows Credential Manager is only available on Windows")
+            raise SecretStoreError(
+                "Windows Credential Manager is only available on Windows"
+            )
         pointer = self._credential_pointer()
         if not self._advapi32.CredReadW(
             target,
@@ -280,7 +318,9 @@ class _WindowsCredentialApi:
 
     def delete(self, target: str) -> None:
         if sys.platform != "win32":
-            raise SecretStoreError("Windows Credential Manager is only available on Windows")
+            raise SecretStoreError(
+                "Windows Credential Manager is only available on Windows"
+            )
         if self._advapi32.CredDeleteW(target, self._CRED_TYPE_GENERIC, 0):
             return
         error_code = self._ctypes.get_last_error()
@@ -289,12 +329,16 @@ class _WindowsCredentialApi:
 
     def _raise_last_error(self, operation: str) -> None:
         if sys.platform != "win32":
-            raise SecretStoreError("Windows Credential Manager is only available on Windows")
+            raise SecretStoreError(
+                "Windows Credential Manager is only available on Windows"
+            )
         self._raise_error(operation, self._ctypes.get_last_error())
 
     def _raise_error(self, operation: str, error_code: int) -> None:
         if sys.platform != "win32":
-            raise SecretStoreError("Windows Credential Manager is only available on Windows")
+            raise SecretStoreError(
+                "Windows Credential Manager is only available on Windows"
+            )
         error = self._ctypes.WinError(error_code)
         raise SecretStoreError(
             f"Windows Credential Manager could not {operation} the credential: {error}"
@@ -353,7 +397,9 @@ class WindowsCredentialSecretStore:
         except SecretStoreError:
             raise
         except Exception as exc:
-            raise SecretStoreError("could not store credential in Windows Credential Manager") from exc
+            raise SecretStoreError(
+                "could not store credential in Windows Credential Manager"
+            ) from exc
         return ref
 
     def get(self, reference: str) -> str | None:
@@ -365,7 +411,9 @@ class WindowsCredentialSecretStore:
         except SecretStoreError:
             raise
         except Exception as exc:
-            raise SecretStoreError("could not read credential from Windows Credential Manager") from exc
+            raise SecretStoreError(
+                "could not read credential from Windows Credential Manager"
+            ) from exc
 
     def delete(self, reference: str) -> None:
         if not reference.startswith("keyring:"):
@@ -376,7 +424,9 @@ class WindowsCredentialSecretStore:
         except SecretStoreError:
             raise
         except Exception as exc:
-            raise SecretStoreError("could not delete credential from Windows Credential Manager") from exc
+            raise SecretStoreError(
+                "could not delete credential from Windows Credential Manager"
+            ) from exc
 
     def _target(self, account: str) -> str:
         return f"{self._service_name}:{account}"
@@ -422,7 +472,9 @@ class CompositeSecretStore:
                 # secret to be written to disk. The process-only fallback is safe.
                 if not self._fallback_on_durable_error:
                     raise
-        memory_ref = reference if reference and reference.startswith("memory:") else None
+        memory_ref = (
+            reference if reference and reference.startswith("memory:") else None
+        )
         return self._memory.put(value, reference=memory_ref)
 
     def get(self, reference: str) -> str | None:
@@ -452,7 +504,9 @@ class CompositeSecretStore:
 CREDENTIAL_SERVICE_NAME = "CODE_CHAT"
 
 
-def build_secret_store(*, service_name: str = CREDENTIAL_SERVICE_NAME) -> CompositeSecretStore:
+def build_secret_store(
+    *, service_name: str = CREDENTIAL_SERVICE_NAME
+) -> CompositeSecretStore:
     if os.name == "nt":
         # Desktop credentials must either persist durably or fail visibly. A
         # successful-looking save that becomes a memory reference is unsafe and
@@ -463,7 +517,11 @@ def build_secret_store(*, service_name: str = CREDENTIAL_SERVICE_NAME) -> Compos
             fallback_on_durable_error=False,
         )
 
-    keyring_store = KeyringSecretStore(service_name=service_name) if KeyringSecretStore.available() else None
+    keyring_store = (
+        KeyringSecretStore(service_name=service_name)
+        if KeyringSecretStore.available()
+        else None
+    )
     return CompositeSecretStore(keyring_store=keyring_store)
 
 

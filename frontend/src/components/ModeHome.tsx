@@ -26,22 +26,59 @@ type WorkspaceMode = "coding" | "research" | "chat";
 
 const SUGGESTIONS: Record<WorkspaceMode, { title: string; prompt: string }[]> = {
   chat: [
-    { title: "Think something through", prompt: "Help me think through this decision, laying out the options and tradeoffs." },
-    { title: "Explain a concept", prompt: "Explain this concept clearly, starting from the fundamentals." },
+    {
+      title: "Think something through",
+      prompt: "Help me think through this decision, laying out the options and tradeoffs.",
+    },
+    {
+      title: "Explain a concept",
+      prompt: "Explain this concept clearly, starting from the fundamentals.",
+    },
     { title: "Draft some writing", prompt: "Help me draft and refine a piece of writing." },
-    { title: "Brainstorm ideas", prompt: "Brainstorm ideas with me and help me pick the strongest ones." },
+    {
+      title: "Brainstorm ideas",
+      prompt: "Brainstorm ideas with me and help me pick the strongest ones.",
+    },
   ],
   coding: [
-    { title: "Understand a repository", prompt: "Explain how this project is structured and identify its main entry points." },
-    { title: "Fix failing tests", prompt: "Run the relevant tests, diagnose the failures, implement a focused fix, and verify it." },
-    { title: "Review changes", prompt: "Review the current changes for bugs, security issues, and missing tests." },
-    { title: "Implement a feature", prompt: "Help me plan and implement a production-quality feature in this project." },
+    {
+      title: "Understand a repository",
+      prompt: "Explain how this project is structured and identify its main entry points.",
+    },
+    {
+      title: "Fix failing tests",
+      prompt:
+        "Run the relevant tests, diagnose the failures, implement a focused fix, and verify it.",
+    },
+    {
+      title: "Review changes",
+      prompt: "Review the current changes for bugs, security issues, and missing tests.",
+    },
+    {
+      title: "Implement a feature",
+      prompt: "Help me plan and implement a production-quality feature in this project.",
+    },
   ],
   research: [
-    { title: "Investigate a topic", prompt: "Research this topic from first principles and clearly separate verified evidence from model knowledge." },
-    { title: "Compare approaches", prompt: "Compare the leading approaches, their tradeoffs, and the strength of available evidence." },
-    { title: "Validate a claim", prompt: "Assess this claim, identify what evidence would verify it, and report any uncertainty." },
-    { title: "Create a report", prompt: "Create a structured research plan and an editable report for this question." },
+    {
+      title: "Investigate a topic",
+      prompt:
+        "Research this topic from first principles and clearly separate verified evidence from model knowledge.",
+    },
+    {
+      title: "Compare approaches",
+      prompt:
+        "Compare the leading approaches, their tradeoffs, and the strength of available evidence.",
+    },
+    {
+      title: "Validate a claim",
+      prompt:
+        "Assess this claim, identify what evidence would verify it, and report any uncertainty.",
+    },
+    {
+      title: "Create a report",
+      prompt: "Create a structured research plan and an editable report for this question.",
+    },
   ],
 };
 
@@ -70,16 +107,15 @@ export function ModeHome({
       bootstrap.sessions.filter(
         (item) =>
           item.mode === mode &&
-          (!query.trim() ||
-            item.title.toLowerCase().includes(query.trim().toLowerCase()))
+          (!query.trim() || item.title.toLowerCase().includes(query.trim().toLowerCase())),
       ),
-    [bootstrap.sessions, mode, query]
+    [bootstrap.sessions, mode, query],
   );
   const research = mode === "research";
   const searchState = researchCapability(bootstrap.settings);
   const chat = mode === "chat";
   const provider = bootstrap.providers.find(
-    (item) => item.id === bootstrap.settings.selected_provider_id
+    (item) => item.id === bootstrap.settings.selected_provider_id,
   );
 
   // Everything the user can act on is the selection intersected with what the
@@ -88,7 +124,7 @@ export function ModeHome({
   // would promise one thing and do another.
   const visibleSelected = useMemo(
     () => sessions.filter((item) => selected.has(item.id)),
-    [sessions, selected]
+    [sessions, selected],
   );
   const allSelected = sessions.length > 0 && visibleSelected.length === sessions.length;
 
@@ -161,7 +197,11 @@ export function ModeHome({
       return;
     }
     try {
-      const name = path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "Project";
+      const name =
+        path
+          .replace(/[\\/]+$/, "")
+          .split(/[\\/]/)
+          .pop() || "Project";
       const workspace = await backend.createWorkspace({
         name,
         path,
@@ -217,9 +257,7 @@ export function ModeHome({
           <p className="eyebrow">
             {research ? "Research workspace" : chat ? "Chat workspace" : "Coding workspace"}
           </p>
-          <h1>
-            {research ? "Research Assistant" : chat ? "Chat Assistant" : "Coding Assistant"}
-          </h1>
+          <h1>{research ? "Research Assistant" : chat ? "Chat Assistant" : "Coding Assistant"}</h1>
           <p>
             {research
               ? "Investigate questions, evaluate evidence, and build structured reports."
@@ -230,7 +268,9 @@ export function ModeHome({
         </div>
         <div className="mode-health">
           <i className={provider?.last_health === "healthy" ? "ready" : ""} />
-          {provider ? `${provider.name} · ${provider.model || "model not selected"}` : "No model connected"}
+          {provider
+            ? `${provider.name} · ${provider.model || "model not selected"}`
+            : "No model connected"}
         </div>
       </section>
 
@@ -306,9 +346,7 @@ export function ModeHome({
             <>
               {visibleSelected.length > 0 && (
                 <div className="bulk-bar" role="status">
-                  <strong>
-                    {visibleSelected.length} selected
-                  </strong>
+                  <strong>{visibleSelected.length} selected</strong>
                   <button className="quiet-action" onClick={clearVisible}>
                     Clear
                   </button>
@@ -367,7 +405,11 @@ export function ModeHome({
           ))}
         </aside>
       </section>
-      {status && <p className="mode-home-status" role="status">{status}</p>}
+      {status && (
+        <p className="mode-home-status" role="status">
+          {status}
+        </p>
+      )}
     </main>
   );
 }

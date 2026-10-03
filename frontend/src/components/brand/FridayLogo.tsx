@@ -38,12 +38,7 @@ export function FridayLogo({ size = 32, className = "", ...props }: FridayLogoPr
         strokeLinejoin="round"
         strokeWidth="2.3"
       />
-      <path
-        d="M12.9 16.7h4.2"
-        stroke="currentColor"
-        strokeLinecap="round"
-        strokeWidth="2.3"
-      />
+      <path d="M12.9 16.7h4.2" stroke="currentColor" strokeLinecap="round" strokeWidth="2.3" />
       {/* Spark in the gap. */}
       <circle cx="25.1" cy="7.6" fill="currentColor" r="2.4" />
     </svg>

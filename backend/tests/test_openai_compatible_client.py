@@ -38,7 +38,10 @@ async def test_openai_compatible_accumulates_sse_tool_calls_and_usage():
                                     "index": 0,
                                     "id": "call-7",
                                     "type": "function",
-                                    "function": {"name": "read_", "arguments": '{"path":"app/'},
+                                    "function": {
+                                        "name": "read_",
+                                        "arguments": '{"path":"app/',
+                                    },
                                 }
                             ],
                         },
@@ -54,7 +57,10 @@ async def test_openai_compatible_accumulates_sse_tool_calls_and_usage():
                             "tool_calls": [
                                 {
                                     "index": 0,
-                                    "function": {"name": "file", "arguments": 'main.py"}'},
+                                    "function": {
+                                        "name": "file",
+                                        "arguments": 'main.py"}',
+                                    },
                                 }
                             ]
                         },
@@ -64,11 +70,20 @@ async def test_openai_compatible_accumulates_sse_tool_calls_and_usage():
             },
             {
                 "choices": [],
-                "usage": {"prompt_tokens": 21, "completion_tokens": 4, "total_tokens": 25},
+                "usage": {
+                    "prompt_tokens": 21,
+                    "completion_tokens": 4,
+                    "total_tokens": 25,
+                },
             },
         ]
-        body = "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks) + "data: [DONE]\n\n"
-        return httpx.Response(200, content=body, headers={"content-type": "text/event-stream"})
+        body = (
+            "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks)
+            + "data: [DONE]\n\n"
+        )
+        return httpx.Response(
+            200, content=body, headers={"content-type": "text/event-stream"}
+        )
 
     request = CompletionRequest(
         messages=[
@@ -79,13 +94,19 @@ async def test_openai_compatible_accumulates_sse_tool_calls_and_usage():
             {
                 "name": "read_file",
                 "description": "Read a file",
-                "parameters": {"type": "object", "properties": {"path": {"type": "string"}}},
+                "parameters": {
+                    "type": "object",
+                    "properties": {"path": {"type": "string"}},
+                },
             }
         ],
     )
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
         client = OpenAICompatibleClient(
-            api_key="sk-test", model="agent-model", base_url="https://api.example.com/v1", client=http
+            api_key="sk-test",
+            model="agent-model",
+            base_url="https://api.example.com/v1",
+            client=http,
         )
         events = await _collect(client, request)
 
@@ -134,9 +155,18 @@ async def test_openai_compatible_translates_history_and_streams_text():
             CompletionRequest(messages=history),
         )
 
-    assert [event.delta for event in events if event.type == "text_delta"] == ["Hi", "!"]
-    assert seen_payload["messages"][0]["tool_calls"][0]["function"]["arguments"] == '{"text":"x"}'
-    assert seen_payload["messages"][0]["reasoning_details"] == history[0].provider_reasoning_details
+    assert [event.delta for event in events if event.type == "text_delta"] == [
+        "Hi",
+        "!",
+    ]
+    assert (
+        seen_payload["messages"][0]["tool_calls"][0]["function"]["arguments"]
+        == '{"text":"x"}'
+    )
+    assert (
+        seen_payload["messages"][0]["reasoning_details"]
+        == history[0].provider_reasoning_details
+    )
     assert "reasoning" not in seen_payload["messages"][0]
     assert seen_payload["messages"][1]["tool_call_id"] == "c1"
 
@@ -221,7 +251,10 @@ async def test_openai_compatible_surfaces_http_error_without_leaking_key():
 def test_profile_factory_never_falls_back_when_secret_or_model_is_missing():
     secrets = MemorySecretStore()
     cloud = ProviderProfile(
-        name="OpenRouter", kind="openrouter", model="agent-model", secret_ref="memory:missing"
+        name="OpenRouter",
+        kind="openrouter",
+        model="agent-model",
+        secret_ref="memory:missing",
     )
     with pytest.raises(ProviderConfigurationError) as missing_secret:
         build_provider_client(cloud, secrets=secrets)

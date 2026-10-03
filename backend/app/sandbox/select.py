@@ -38,7 +38,10 @@ def build_sandbox(workspace_dir: str | os.PathLike[str] | None = None) -> Sandbo
     if forced == "docker" or docker_available():
         return DockerSandbox(ws)
     trusted = (os.getenv("ALLOW_HOST_EXECUTION") or "").strip().lower() in {
-        "1", "true", "yes", "on"
+        "1",
+        "true",
+        "yes",
+        "on",
     }
     return LocalSandbox(ws, allow_host_execution=trusted)
 

@@ -15,7 +15,9 @@ from app.tools.registry import _TOOL_CAPABILITIES
 
 
 class _FakeRuntime:
-    def __init__(self, *, output: str = "graph says hi", error: str | None = None) -> None:
+    def __init__(
+        self, *, output: str = "graph says hi", error: str | None = None
+    ) -> None:
         self.output = output
         self.error = error
         self.calls: list[tuple[str, str, list[str]]] = []
@@ -32,13 +34,17 @@ def _run(tool: CodeGraphTool, args: dict, workspace: str | None = "C:/ws"):
 
 
 def test_requires_workspace():
-    result = _run(CodeGraphTool(_FakeRuntime()), {"action": "query", "query": "x"}, workspace=None)
+    result = _run(
+        CodeGraphTool(_FakeRuntime()), {"action": "query", "query": "x"}, workspace=None
+    )
     assert not result.ok
 
 
 def test_query_action_maps_to_budgeted_cli():
     runtime = _FakeRuntime()
-    result = _run(CodeGraphTool(runtime), {"action": "query", "query": "where is auth?"})
+    result = _run(
+        CodeGraphTool(runtime), {"action": "query", "query": "where is auth?"}
+    )
     assert result.ok and result.output == "graph says hi"
     assert runtime.calls == [("C:/ws", "query", ["where is auth?", "--budget", "2000"])]
 
@@ -147,10 +153,10 @@ def test_god_nodes_clamps_top_and_refuses_non_integers():
     runtime = _FakeRuntime()
     for supplied, expected in (
         (30, "30"),
-        (0, "15"),        # below the floor falls back to the default
-        (500, "15"),      # above the ceiling too, rather than clamping to 50
-        ("20", "15"),     # a string is not a count
-        (True, "15"),     # bool is an int subclass; "--top True" is not a count
+        (0, "15"),  # below the floor falls back to the default
+        (500, "15"),  # above the ceiling too, rather than clamping to 50
+        ("20", "15"),  # a string is not a count
+        (True, "15"),  # bool is an int subclass; "--top True" is not a count
         (None, "15"),
     ):
         runtime.calls.clear()

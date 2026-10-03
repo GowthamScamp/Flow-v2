@@ -59,7 +59,8 @@ const TEST_FAILURE_HINTS: Record<string, string> = {
     "The endpoint answered but could not generate. The model may be too large to load.",
   provider_inference_probe_unsupported:
     "This adapter cannot verify inference; connectivity was checked instead.",
-  provider_unavailable: "Nothing answered at this base URL. Check the address and that the server is up.",
+  provider_unavailable:
+    "Nothing answered at this base URL. Check the address and that the server is up.",
   provider_secret_missing: "No API key is stored for this profile. Add one in Edit.",
 };
 
@@ -67,12 +68,7 @@ function testFailureHint(code: string | null | undefined): string {
   return code ? (TEST_FAILURE_HINTS[code] ?? "") : "";
 }
 
-export function ProviderSettingsPanel({
-  bootstrap,
-  refresh,
-  onSelect,
-  onRuntimeChange,
-}: Props) {
+export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeChange }: Props) {
   const [editing, setEditing] = useState<string | "new" | null>(null);
   const [kind, setKind] = useState<ProviderKind>("openrouter");
   const [name, setName] = useState(providerPresets.openrouter.name);
@@ -94,16 +90,19 @@ export function ProviderSettingsPanel({
     let active = true;
     for (const provider of bootstrap.providers) {
       if (provider.kind !== "vllm" || provider.runtime?.mode !== "managed") continue;
-      void backend.providerRuntime(provider.id).then((result) => {
-        if (!active) return;
-        setRuntimeStatus((value) => ({ ...value, [provider.id]: result }));
-      }).catch((error) => {
-        if (!active) return;
-        setStatus((value) => ({
-          ...value,
-          [provider.id]: error instanceof Error ? error.message : String(error),
-        }));
-      });
+      void backend
+        .providerRuntime(provider.id)
+        .then((result) => {
+          if (!active) return;
+          setRuntimeStatus((value) => ({ ...value, [provider.id]: result }));
+        })
+        .catch((error) => {
+          if (!active) return;
+          setStatus((value) => ({
+            ...value,
+            [provider.id]: error instanceof Error ? error.message : String(error),
+          }));
+        });
     }
     return () => {
       active = false;
@@ -133,8 +132,8 @@ export function ProviderSettingsPanel({
           backend.providerRuntime(id).then((result) => {
             if (!active) return;
             setRuntimeStatus((value) => ({ ...value, [id]: result }));
-          })
-        )
+          }),
+        ),
       ).finally(() => {
         inFlight = false;
       });
@@ -152,24 +151,28 @@ export function ProviderSettingsPanel({
     const timer = window.setInterval(() => {
       if (inFlight) return;
       inFlight = true;
-      void backend.operation(pullOperation.id).then((next) => {
-        if (!active) return;
-        setPullOperation(next);
-        const progress = next.progress == null ? "" : ` ${Math.round(next.progress * 100)}%`;
-        setStatus((value) => ({ ...value, [next.provider_id]: `${next.message}${progress}` }));
-        if (next.status === "succeeded") {
-          setModel(next.target);
-          void discover(next.provider_id);
-        }
-      }).catch((error) => {
-        if (!active) return;
-        setStatus((value) => ({
-          ...value,
-          [pullOperation.provider_id]: error instanceof Error ? error.message : String(error),
-        }));
-      }).finally(() => {
-        inFlight = false;
-      });
+      void backend
+        .operation(pullOperation.id)
+        .then((next) => {
+          if (!active) return;
+          setPullOperation(next);
+          const progress = next.progress == null ? "" : ` ${Math.round(next.progress * 100)}%`;
+          setStatus((value) => ({ ...value, [next.provider_id]: `${next.message}${progress}` }));
+          if (next.status === "succeeded") {
+            setModel(next.target);
+            void discover(next.provider_id);
+          }
+        })
+        .catch((error) => {
+          if (!active) return;
+          setStatus((value) => ({
+            ...value,
+            [pullOperation.provider_id]: error instanceof Error ? error.message : String(error),
+          }));
+        })
+        .finally(() => {
+          inFlight = false;
+        });
     }, 1_000);
     return () => {
       active = false;
@@ -396,17 +399,17 @@ export function ProviderSettingsPanel({
     <div className="settings-stack">
       <div className="safety-callout">
         <strong>Three supported runtimes</strong>
-        <p>Save configuration independently from connection testing. OpenRouter keys are stored by the operating system.</p>
+        <p>
+          Save configuration independently from connection testing. OpenRouter keys are stored by
+          the operating system.
+        </p>
       </div>
       {bootstrap.providers.map((provider) => {
         const selected = bootstrap.settings.selected_provider_id === provider.id;
         const managed = provider.kind === "vllm" && provider.runtime?.mode === "managed";
         const live = runtimeStatus[provider.id];
         return (
-          <article
-            className={`settings-card ${selected ? "selected" : ""}`}
-            key={provider.id}
-          >
+          <article className={`settings-card ${selected ? "selected" : ""}`} key={provider.id}>
             <div className="settings-card-main">
               <span className={`provider-badge ${provider.kind}`}>
                 {providerPresets[provider.kind].badge}
@@ -418,17 +421,13 @@ export function ProviderSettingsPanel({
                 </strong>
                 <code>{provider.model || "No model selected"}</code>
                 <small>
-                  {managed
-                    ? provider.runtime?.model_path || "No model folder"
-                    : provider.base_url}
+                  {managed ? provider.runtime?.model_path || "No model folder" : provider.base_url}
                 </small>
               </div>
             </div>
 
             <div className="settings-card-meta">
-              <span className={`health-pill ${provider.last_health}`}>
-                {provider.last_health}
-              </span>
+              <span className={`health-pill ${provider.last_health}`}>{provider.last_health}</span>
               <span>
                 {provider.api_key_configured
                   ? "Key stored"
@@ -445,8 +444,7 @@ export function ProviderSettingsPanel({
                   disabled={
                     !provider.enabled ||
                     !provider.model.trim() ||
-                    (providerNeedsApiKey(provider.kind) &&
-                      !provider.api_key_configured)
+                    (providerNeedsApiKey(provider.kind) && !provider.api_key_configured)
                   }
                   onClick={() => void onSelect(provider.id)}
                 >
@@ -457,23 +455,16 @@ export function ProviderSettingsPanel({
               {managed && (
                 <button
                   onClick={() =>
-                    void controlRuntime(
-                      provider.id,
-                      live?.state === "running" ? "stop" : "start"
-                    )
+                    void controlRuntime(provider.id, live?.state === "running" ? "stop" : "start")
                   }
                 >
                   {live?.state === "running" ? "Stop" : "Start"}
                 </button>
               )}
               {managed && live?.state === "running" && (
-                <button onClick={() => void controlRuntime(provider.id, "restart")}>
-                  Restart
-                </button>
+                <button onClick={() => void controlRuntime(provider.id, "restart")}>Restart</button>
               )}
-              {managed && (
-                <button onClick={() => void showRuntimeLogs(provider.id)}>Logs</button>
-              )}
+              {managed && <button onClick={() => void showRuntimeLogs(provider.id)}>Logs</button>}
               <button onClick={() => beginEdit(provider)}>Edit</button>
               <button className="danger-link" onClick={() => void remove(provider)}>
                 Remove
@@ -481,17 +472,12 @@ export function ProviderSettingsPanel({
             </div>
 
             {(status[provider.id] || provider.last_error) && (
-              <p
-                className={`inline-status ${provider.last_health === "unhealthy" ? "error" : ""}`}
-              >
+              <p className={`inline-status ${provider.last_health === "unhealthy" ? "error" : ""}`}>
                 {status[provider.id] || provider.last_error}
               </p>
             )}
             {runtimeLogs[provider.id] && (
-              <pre
-                className="runtime-log"
-                aria-label={`${provider.name} runtime logs`}
-              >
+              <pre className="runtime-log" aria-label={`${provider.name} runtime logs`}>
                 {runtimeLogs[provider.id].join("\n") || "No runtime output yet."}
               </pre>
             )}
@@ -611,10 +597,9 @@ export function ProviderSettingsPanel({
                 >
                   Pull
                 </button>
-                {pullOperation &&
-                  ["queued", "running"].includes(pullOperation.status) && (
-                    <button onClick={() => void cancelPull()}>Cancel</button>
-                  )}
+                {pullOperation && ["queued", "running"].includes(pullOperation.status) && (
+                  <button onClick={() => void cancelPull()}>Cancel</button>
+                )}
               </span>
             </label>
           )}
@@ -716,14 +701,9 @@ export function ProviderSettingsPanel({
             </p>
           )}
 
-          {(kind === "openrouter" ||
-            (kind === "vllm" && runtime.mode === "external")) && (
+          {(kind === "openrouter" || (kind === "vllm" && runtime.mode === "external")) && (
             <label className="setting-row">
-              <span>
-                {kind === "openrouter"
-                  ? "OpenRouter API key"
-                  : "API key (optional)"}
-              </span>
+              <span>{kind === "openrouter" ? "OpenRouter API key" : "API key (optional)"}</span>
               <input
                 type="password"
                 autoComplete="new-password"
@@ -752,21 +732,19 @@ export function ProviderSettingsPanel({
             >
               Cancel
             </button>
-            <button
-              className="primary-action"
-              disabled={!valid}
-              onClick={() => void save()}
-            >
+            <button className="primary-action" disabled={!valid} onClick={() => void save()}>
               Save provider
             </button>
           </div>
 
-          {status[editing] && (
-            <p className="inline-status error">{status[editing]}</p>
-          )}
+          {status[editing] && <p className="inline-status error">{status[editing]}</p>}
         </article>
       )}
-      {!editing && <button className="add-card" onClick={beginAdd}>＋ Add provider profile</button>}
+      {!editing && (
+        <button className="add-card" onClick={beginAdd}>
+          ＋ Add provider profile
+        </button>
+      )}
     </div>
   );
 }

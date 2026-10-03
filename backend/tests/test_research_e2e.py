@@ -60,7 +60,9 @@ async def test_research_mode_end_to_end_produces_cited_report():
     assert names.count("fetch_page") == 2
     assert names.count("save_note") == 4
     assert names.count("synthesize") == 1
-    assert names.index("web_search") < names.index("fetch_page") < names.index("save_note")
+    assert (
+        names.index("web_search") < names.index("fetch_page") < names.index("save_note")
+    )
     assert names[-1] == "synthesize"  # synthesize is the last tool before the report
 
     # Notes were actually saved with their real sources (two distinct sources).
@@ -91,8 +93,8 @@ async def test_fetch_page_reads_from_corpus_offline():
     )
     assert r.ok
     assert "Leonardo da Vinci" in r.output
-    assert "site menu" not in r.output   # <nav> stripped
-    assert "copyright" not in r.output   # <footer> stripped
+    assert "site menu" not in r.output  # <nav> stripped
+    assert "copyright" not in r.output  # <footer> stripped
     assert "# Mona Lisa: the painter" in r.output  # title captured
 
 

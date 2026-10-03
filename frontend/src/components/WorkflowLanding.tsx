@@ -31,12 +31,12 @@ export function WorkflowLanding({
     void refresh();
   }, [refresh]);
   const provider = bootstrap.providers.find(
-    (item) => item.id === bootstrap.settings.selected_provider_id
+    (item) => item.id === bootstrap.settings.selected_provider_id,
   );
   const configured = Boolean(
     provider?.enabled &&
-      provider.model.trim() &&
-      (provider.kind !== "openrouter" || provider.api_key_configured)
+    provider.model.trim() &&
+    (provider.kind !== "openrouter" || provider.api_key_configured),
   );
   const providerReady = configured && provider?.last_health === "healthy";
   const [testing, setTesting] = useState(false);
@@ -136,9 +136,8 @@ export function WorkflowLanding({
         <p className="eyebrow">Choose a workspace</p>
         <h1>What would you like to work on?</h1>
         <p>
-          Chat, code, or research — each with its own focused workspace. Your
-          conversations, projects, reports, and active tasks stay available in
-          all three.
+          Chat, code, or research — each with its own focused workspace. Your conversations,
+          projects, reports, and active tasks stay available in all three.
         </p>
       </section>
 
@@ -208,7 +207,13 @@ export function WorkflowLanding({
             </div>
             <div>
               <dt>Vector memory</dt>
-              <dd>{bootstrap.memory.enabled ? (bootstrap.memory.healthy ? "Ready" : "Degraded") : "Off"}</dd>
+              <dd>
+                {bootstrap.memory.enabled
+                  ? bootstrap.memory.healthy
+                    ? "Ready"
+                    : "Degraded"
+                  : "Off"}
+              </dd>
             </div>
           </dl>
         </aside>

@@ -21,9 +21,6 @@ describe("RuntimePanel", () => {
     expect(problems).toHaveFocus();
     expect(problems).toHaveAttribute("aria-selected", "true");
     expect(terminal).toHaveAttribute("tabindex", "-1");
-    expect(screen.getByRole("tabpanel")).toHaveAttribute(
-      "aria-labelledby",
-      "runtime-tab-problems"
-    );
+    expect(screen.getByRole("tabpanel")).toHaveAttribute("aria-labelledby", "runtime-tab-problems");
   });
 });

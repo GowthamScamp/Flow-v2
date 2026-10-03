@@ -56,9 +56,7 @@ export function ThinkingCard({ card }: { card: ThinkingCardItem }) {
         <span className="thinking-card-icon" aria-hidden>
           <Brain aria-hidden size={14} />
         </span>
-        <span className="thinking-card-name">
-          {card.streaming ? "Thinking" : "Thought"}
-        </span>
+        <span className="thinking-card-name">{card.streaming ? "Thinking" : "Thought"}</span>
         <span
           className="thinking-card-tokens"
           // Screen readers should not be told a rough number is a precise one.
@@ -66,9 +64,7 @@ export function ThinkingCard({ card }: { card: ThinkingCardItem }) {
         >
           {tokenLabel}
         </span>
-        {elapsed >= 100 && (
-          <span className="thinking-card-elapsed">{formatElapsed(elapsed)}</span>
-        )}
+        {elapsed >= 100 && <span className="thinking-card-elapsed">{formatElapsed(elapsed)}</span>}
         {open ? <ChevronDown aria-hidden size={14} /> : <ChevronRight aria-hidden size={14} />}
       </button>
 

@@ -153,6 +153,7 @@ def _frontend_dir() -> Path | None:
 
 _FRONTEND = _frontend_dir()
 
+
 def _inline_script_hashes(index_html: Path) -> list[str]:
     """CSP source expressions for the inline scripts in the built shell.
 
@@ -171,7 +172,9 @@ def _inline_script_hashes(index_html: Path) -> list[str]:
 
     hashes: list[str] = []
     # Inline scripts only: anything with a src= attribute is covered by 'self'.
-    for match in re.finditer(r"<script\b([^>]*)>(.*?)</script\s*>", html, re.DOTALL | re.IGNORECASE):
+    for match in re.finditer(
+        r"<script\b([^>]*)>(.*?)</script\s*>", html, re.DOTALL | re.IGNORECASE
+    ):
         if re.search(r"\bsrc\s*=", match.group(1), re.IGNORECASE):
             continue
         body = match.group(2)

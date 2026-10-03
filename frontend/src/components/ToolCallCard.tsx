@@ -11,9 +11,7 @@ import { SourceChipRow } from "./SourceCard";
  * a call is the value: which file, which command, which query.
  */
 function summarize(args: Record<string, unknown>): string {
-  const PREFERRED = [
-    "path", "file_path", "command", "query", "pattern", "url", "name", "action",
-  ];
+  const PREFERRED = ["path", "file_path", "command", "query", "pattern", "url", "name", "action"];
   const key =
     PREFERRED.find((candidate) => typeof args[candidate] === "string" && args[candidate]) ??
     Object.keys(args).find((candidate) => typeof args[candidate] === "string");
@@ -57,10 +55,7 @@ export function ToolCallCard({
   const [elapsed, setElapsed] = useState<number | null>(null);
   useEffect(() => {
     if (card.status === "running") {
-      const tick = window.setInterval(
-        () => setElapsed(Date.now() - startedAt.current),
-        200
-      );
+      const tick = window.setInterval(() => setElapsed(Date.now() - startedAt.current), 200);
       return () => window.clearInterval(tick);
     }
     setElapsed(Date.now() - startedAt.current);

@@ -30,7 +30,9 @@ def test_long_text_is_split():
 def test_chunks_overlap_so_a_fact_on_a_boundary_is_not_lost():
     # Without overlap, a sentence spanning a split is in neither chunk as a
     # whole, and the question it answers retrieves nothing.
-    text = "\n\n".join(f"Paragraph {index} with some filler text." for index in range(40))
+    text = "\n\n".join(
+        f"Paragraph {index} with some filler text." for index in range(40)
+    )
     chunks = chunk_text(text, size=300, overlap=80)
 
     assert len(chunks) > 1

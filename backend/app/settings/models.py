@@ -16,7 +16,14 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit, urlunsplit
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    field_validator,
+    model_validator,
+)
 
 
 OLLAMA_DEFAULT_BASE_URL = "http://127.0.0.1:11434"
@@ -46,7 +53,9 @@ def utc_now() -> datetime:
 
 
 class StrictModel(BaseModel):
-    model_config = ConfigDict(extra="forbid", validate_assignment=True, str_strip_whitespace=True)
+    model_config = ConfigDict(
+        extra="forbid", validate_assignment=True, str_strip_whitespace=True
+    )
 
 
 class ProviderKind(str, Enum):
@@ -158,7 +167,9 @@ class ProviderCapabilities(StrictModel):
         return normalized
 
     @classmethod
-    def from_names(cls, names: list[str] | set[str] | tuple[str, ...]) -> "ProviderCapabilities":
+    def from_names(
+        cls, names: list[str] | set[str] | tuple[str, ...]
+    ) -> "ProviderCapabilities":
         """Build from a provider's capability list, preserving the tri-state.
 
         An empty list means the provider told us nothing -- older Ollama daemons
@@ -219,7 +230,9 @@ def normalize_provider_base_url(kind: ProviderKind | str, value: str | None) -> 
     try:
         hostname = hostname.encode("idna").decode("ascii")
     except UnicodeError as exc:
-        raise ValueError("base_url contains an invalid internationalized hostname") from exc
+        raise ValueError(
+            "base_url contains an invalid internationalized hostname"
+        ) from exc
     try:
         address = ipaddress.ip_address(hostname)
     except ValueError:
@@ -256,7 +269,9 @@ def normalize_provider_base_url(kind: ProviderKind | str, value: str | None) -> 
                 if provider_kind is ProviderKind.OLLAMA
                 else "Local OpenAI-compatible"
             )
-            raise ValueError(f"{label} base_url must use localhost or a loopback IP address")
+            raise ValueError(
+                f"{label} base_url must use localhost or a loopback IP address"
+            )
         if provider_kind is ProviderKind.OLLAMA and parts.path not in {"", "/"}:
             raise ValueError("Ollama base_url must not contain an API path")
     else:
@@ -265,7 +280,9 @@ def normalize_provider_base_url(kind: ProviderKind | str, value: str | None) -> 
         if hostname == "localhost" or hostname.endswith(_BLOCKED_HOST_SUFFIXES):
             raise ValueError("cloud provider base_url must not target a local hostname")
         if re.fullmatch(r"(?:0x[0-9a-f]+|[0-9.]+)", hostname, flags=re.IGNORECASE):
-            raise ValueError("cloud provider base_url must not use an ambiguous numeric hostname")
+            raise ValueError(
+                "cloud provider base_url must not use an ambiguous numeric hostname"
+            )
         if address and not address.is_global:
             raise ValueError("cloud provider base_url must use a public address")
 
@@ -275,14 +292,18 @@ def normalize_provider_base_url(kind: ProviderKind | str, value: str | None) -> 
     netloc = f"{host_for_url}:{port}" if port is not None else host_for_url
     if provider_kind is ProviderKind.OPENROUTER:
         if hostname != "openrouter.ai":
-            raise ValueError("OpenRouter profiles must use the official openrouter.ai API host")
+            raise ValueError(
+                "OpenRouter profiles must use the official openrouter.ai API host"
+            )
         if port not in {None, 443}:
             raise ValueError("OpenRouter profiles must use the standard HTTPS port")
         if path in {"", "/models", "/api/v1/models"}:
             path = "/api/v1"
         elif path != "/api/v1":
             raise ValueError("OpenRouter base_url must be https://openrouter.ai/api/v1")
-    elif provider_kind is ProviderKind.OPENAI_COMPATIBLE and hostname == "openrouter.ai":
+    elif (
+        provider_kind is ProviderKind.OPENAI_COMPATIBLE and hostname == "openrouter.ai"
+    ):
         # Repair the common website-URL mistake shown by older generic profiles.
         # The API adapter appends /models and /chat/completions itself.
         if port not in {None, 443}:
@@ -291,7 +312,11 @@ def normalize_provider_base_url(kind: ProviderKind | str, value: str | None) -> 
             path = "/api/v1"
         elif path != "/api/v1":
             raise ValueError("OpenRouter base_url must be https://openrouter.ai/api/v1")
-    elif provider_kind is ProviderKind.OPENAI_COMPATIBLE and hostname == "api.openai.com" and not path:
+    elif (
+        provider_kind is ProviderKind.OPENAI_COMPATIBLE
+        and hostname == "api.openai.com"
+        and not path
+    ):
         path = "/v1"
     return urlunsplit((parts.scheme.lower(), netloc, path, "", ""))
 
@@ -339,7 +364,9 @@ def normalize_search_base_url(kind: SearchProfileKind | str, value: str | None) 
     try:
         hostname = hostname.encode("idna").decode("ascii")
     except UnicodeError as exc:
-        raise ValueError("base_url contains an invalid internationalized hostname") from exc
+        raise ValueError(
+            "base_url contains an invalid internationalized hostname"
+        ) from exc
     if hostname in _METADATA_HOSTS:
         raise ValueError("base_url must not target a cloud metadata service")
     if re.fullmatch(r"(?:0x[0-9a-f]+|[0-9.]+)", hostname, flags=re.IGNORECASE):
@@ -348,7 +375,9 @@ def normalize_search_base_url(kind: SearchProfileKind | str, value: str | None) 
         try:
             address = ipaddress.ip_address(hostname)
         except ValueError as exc:
-            raise ValueError("base_url must not use an ambiguous numeric hostname") from exc
+            raise ValueError(
+                "base_url must not use an ambiguous numeric hostname"
+            ) from exc
     else:
         try:
             address = ipaddress.ip_address(hostname)
@@ -375,12 +404,18 @@ def normalize_search_base_url(kind: SearchProfileKind | str, value: str | None) 
             raise ValueError("DuckDuckGo base_url is fixed and cannot be overridden")
         return DUCKDUCKGO_DEFAULT_BASE_URL
 
-    kind_label = "Perplexica" if search_kind is SearchProfileKind.PERPLEXICA else "SearXNG"
-    if address is not None and not address.is_loopback and (
-        address.is_link_local
-        or address.is_multicast
-        or address.is_unspecified
-        or address.is_reserved
+    kind_label = (
+        "Perplexica" if search_kind is SearchProfileKind.PERPLEXICA else "SearXNG"
+    )
+    if (
+        address is not None
+        and not address.is_loopback
+        and (
+            address.is_link_local
+            or address.is_multicast
+            or address.is_unspecified
+            or address.is_reserved
+        )
     ):
         raise ValueError(f"{kind_label} base_url targets an unsafe address")
     local_http = bool(
@@ -404,7 +439,9 @@ def normalize_search_base_url(kind: SearchProfileKind | str, value: str | None) 
 
 
 class ProviderProfile(StrictModel):
-    id: str = Field(default_factory=lambda: uuid.uuid4().hex, min_length=1, max_length=64)
+    id: str = Field(
+        default_factory=lambda: uuid.uuid4().hex, min_length=1, max_length=64
+    )
     name: str = Field(min_length=1, max_length=100)
     kind: ProviderKind
     base_url: str | None = Field(default=None, max_length=2_048)
@@ -434,23 +471,33 @@ class ProviderProfile(StrictModel):
     @classmethod
     def validate_secret_ref(cls, value: str | None) -> str | None:
         if value is not None and not _SECRET_REF.fullmatch(value):
-            raise ValueError("secret_ref must be an opaque keyring, memory, or env reference")
+            raise ValueError(
+                "secret_ref must be an opaque keyring, memory, or env reference"
+            )
         return value
 
     @model_validator(mode="after")
     def normalize_and_validate(self) -> "ProviderProfile":
         # Bypass assignment validation here to avoid recursively re-entering
         # this model validator while storing the canonical form.
-        object.__setattr__(self, "base_url", normalize_provider_base_url(self.kind, self.base_url))
+        object.__setattr__(
+            self, "base_url", normalize_provider_base_url(self.kind, self.base_url)
+        )
         if self.kind is ProviderKind.VLLM:
             object.__setattr__(self, "runtime", self.runtime or VllmRuntimeConfig())
         elif self.runtime is not None:
             raise ValueError("runtime configuration is only valid for vLLM profiles")
-        if self.kind in {
-            ProviderKind.OLLAMA,
-            ProviderKind.LOCAL_OPENAI_COMPATIBLE,
-        } and self.secret_ref is not None:
-            raise ValueError("local provider profiles do not accept API-key credentials")
+        if (
+            self.kind
+            in {
+                ProviderKind.OLLAMA,
+                ProviderKind.LOCAL_OPENAI_COMPATIBLE,
+            }
+            and self.secret_ref is not None
+        ):
+            raise ValueError(
+                "local provider profiles do not accept API-key credentials"
+            )
         return self
 
 
@@ -518,7 +565,9 @@ class ProviderProfilePublic(StrictModel):
         cls, profile: ProviderProfile, *, credential_available: bool | None = None
     ) -> "ProviderProfilePublic":
         configured = (
-            bool(profile.secret_ref) if credential_available is None else credential_available
+            bool(profile.secret_ref)
+            if credential_available is None
+            else credential_available
         )
         data = profile.model_dump(exclude={"secret_ref", "archived"})
         data["api_key_configured"] = configured
@@ -533,7 +582,9 @@ def _default_search_sources() -> list[Literal["web", "academic", "discussions"]]
 class SearchProfile(StrictModel):
     """Persisted search configuration containing only an opaque secret reference."""
 
-    id: str = Field(default_factory=lambda: uuid.uuid4().hex, min_length=1, max_length=64)
+    id: str = Field(
+        default_factory=lambda: uuid.uuid4().hex, min_length=1, max_length=64
+    )
     name: str = Field(min_length=1, max_length=100)
     kind: SearchProfileKind
     base_url: str | None = Field(default=None, max_length=2_048)
@@ -574,7 +625,9 @@ class SearchProfile(StrictModel):
     @classmethod
     def validate_secret_ref(cls, value: str | None) -> str | None:
         if value is not None and not _SECRET_REF.fullmatch(value):
-            raise ValueError("secret_ref must be an opaque keyring, memory, or env reference")
+            raise ValueError(
+                "secret_ref must be an opaque keyring, memory, or env reference"
+            )
         return value
 
     @field_validator("sources")
@@ -596,7 +649,9 @@ class SearchProfile(StrictModel):
         cleaned = value.strip()
         return cleaned or None
 
-    @field_validator("chat_provider", "chat_model", "embedding_provider", "embedding_model")
+    @field_validator(
+        "chat_provider", "chat_model", "embedding_provider", "embedding_model"
+    )
     @classmethod
     def validate_model_override(cls, value: str | None) -> str | None:
         if value is None:
@@ -610,13 +665,20 @@ class SearchProfile(StrictModel):
 
     @model_validator(mode="after")
     def normalize_and_validate(self) -> "SearchProfile":
-        object.__setattr__(self, "base_url", normalize_search_base_url(self.kind, self.base_url))
+        object.__setattr__(
+            self, "base_url", normalize_search_base_url(self.kind, self.base_url)
+        )
         if self.kind is not SearchProfileKind.TAVILY and self.secret_ref is not None:
             raise ValueError(
                 f"{self.kind.value} profiles do not accept API-key credentials"
             )
         if self.kind is not SearchProfileKind.PERPLEXICA and any(
-            (self.chat_provider, self.chat_model, self.embedding_provider, self.embedding_model)
+            (
+                self.chat_provider,
+                self.chat_model,
+                self.embedding_provider,
+                self.embedding_model,
+            )
         ):
             raise ValueError("model overrides are only valid on Perplexica profiles")
         return self
@@ -697,7 +759,9 @@ class SearchProfilePublic(StrictModel):
         cls, profile: SearchProfile, *, credential_available: bool | None = None
     ) -> "SearchProfilePublic":
         configured = (
-            bool(profile.secret_ref) if credential_available is None else credential_available
+            bool(profile.secret_ref)
+            if credential_available is None
+            else credential_available
         )
         data = profile.model_dump(exclude={"secret_ref"})
         data["api_key_configured"] = configured
@@ -810,7 +874,9 @@ class ExecutionProfile(str, Enum):
 
 
 class WorkspaceProfile(StrictModel):
-    id: str = Field(default_factory=lambda: uuid.uuid4().hex, min_length=1, max_length=64)
+    id: str = Field(
+        default_factory=lambda: uuid.uuid4().hex, min_length=1, max_length=64
+    )
     name: str = Field(min_length=1, max_length=100)
     path: Path
     permission_mode: WorkspacePermissionMode = WorkspacePermissionMode.SUPERVISED
@@ -870,7 +936,9 @@ class WorkspaceProfileUpdate(StrictModel):
 
 
 class WorkspacePermissionSettings(StrictModel):
-    overrides: dict[PermissionCapability, PermissionDecision] = Field(default_factory=dict)
+    overrides: dict[PermissionCapability, PermissionDecision] = Field(
+        default_factory=dict
+    )
 
 
 class AgentLimits(StrictModel):
@@ -945,7 +1013,10 @@ class VectorMemorySettings(StrictModel):
     backend: Literal["local", "server"] = "local"
     url: str = Field(default=QDRANT_DEFAULT_URL, max_length=2_048)
     collection_prefix: str = Field(
-        default="open_friday_memory", min_length=1, max_length=100, pattern=r"^[A-Za-z0-9_-]+$"
+        default="open_friday_memory",
+        min_length=1,
+        max_length=100,
+        pattern=r"^[A-Za-z0-9_-]+$",
     )
     embedding_model: str = Field(
         default="BAAI/bge-small-en-v1.5", min_length=1, max_length=300
@@ -960,7 +1031,9 @@ class VectorMemorySettings(StrictModel):
         if parts.scheme not in {"http", "https"} or not parts.hostname:
             raise ValueError("Qdrant URL must be an absolute http(s) URL")
         if parts.username or parts.password or parts.query or parts.fragment:
-            raise ValueError("Qdrant URL must not contain credentials, query, or fragment")
+            raise ValueError(
+                "Qdrant URL must not contain credentials, query, or fragment"
+            )
         try:
             port = parts.port
         except ValueError as exc:
@@ -1044,7 +1117,9 @@ class AppSettings(StrictModel):
     onboarding_completed: bool = False
     selected_provider_id: str | None = None
     selected_workspace_id: str | None = None
-    default_permission_mode: WorkspacePermissionMode = WorkspacePermissionMode.SUPERVISED
+    default_permission_mode: WorkspacePermissionMode = (
+        WorkspacePermissionMode.SUPERVISED
+    )
     permissions: PermissionSettings = Field(default_factory=PermissionSettings)
     agent: AgentLimits = Field(default_factory=AgentLimits)
     research: ResearchSettings = Field(default_factory=ResearchSettings)
@@ -1063,7 +1138,12 @@ class AppSettings(StrictModel):
             raise ValueError("at most 100 keyboard shortcuts may be configured")
         cleaned: dict[str, str] = {}
         for action, shortcut in value.items():
-            if not action.strip() or len(action) > 100 or not shortcut.strip() or len(shortcut) > 100:
+            if (
+                not action.strip()
+                or len(action) > 100
+                or not shortcut.strip()
+                or len(shortcut) > 100
+            ):
                 raise ValueError("shortcut actions and values must be 1-100 characters")
             cleaned[action.strip()] = shortcut.strip()
         return cleaned

@@ -45,7 +45,10 @@ def test_overview_groups_by_directory_when_the_build_did_not_cluster():
     assert view.mode == "overview"
     assert view.grouped_by == "directory"
     assert {node.label for node in view.nodes} == {"app/llm", "app/memory"}
-    assert {node.label: node.size for node in view.nodes} == {"app/llm": 2, "app/memory": 1}
+    assert {node.label: node.size for node in view.nodes} == {
+        "app/llm": 2,
+        "app/memory": 1,
+    }
 
 
 def test_overview_prefers_the_communities_the_build_assigned():
@@ -191,7 +194,13 @@ def test_focus_walks_only_as_far_as_the_requested_depth():
 
 def test_focus_resolves_a_node_by_label_and_case_insensitively():
     graph = _graph(
-        [_node("app/llm/base.py::LLMClient", label="LLMClient", source_file="app/llm/base.py")],
+        [
+            _node(
+                "app/llm/base.py::LLMClient",
+                label="LLMClient",
+                source_file="app/llm/base.py",
+            )
+        ],
         [],
     )
 
@@ -307,7 +316,11 @@ def test_symbol_search_ranks_exact_then_prefix_then_substring():
     )
     results = search_symbols(graph, "parse")
 
-    assert [item["label"] for item in results] == ["parse", "parse_config", "reparse_later"]
+    assert [item["label"] for item in results] == [
+        "parse",
+        "parse_config",
+        "reparse_later",
+    ]
 
 
 def test_symbol_search_prefers_the_better_connected_node_within_a_tier():
@@ -327,7 +340,14 @@ def test_symbol_search_prefers_the_better_connected_node_within_a_tier():
 
 def test_symbol_search_returns_the_location_a_mention_needs():
     graph = _graph(
-        [_node("1", label="build_loop", source_file="app/agent/factory.py", source_location="L48")],
+        [
+            _node(
+                "1",
+                label="build_loop",
+                source_file="app/agent/factory.py",
+                source_location="L48",
+            )
+        ],
         [],
     )
     (result,) = search_symbols(graph, "build_loop")

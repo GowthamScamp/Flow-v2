@@ -37,7 +37,10 @@ def production_api(tmp_path, monkeypatch):
 def test_provider_workspace_session_snapshots_are_masked_and_stable(production_api):
     client, workspace, service = production_api
 
-    assert client.get("/api/v1/bootstrap", headers={"Authorization": ""}).status_code == 401
+    assert (
+        client.get("/api/v1/bootstrap", headers={"Authorization": ""}).status_code
+        == 401
+    )
 
     provider = client.post(
         "/api/v1/providers",

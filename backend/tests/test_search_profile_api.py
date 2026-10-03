@@ -36,12 +36,12 @@ def search_api(tmp_path, monkeypatch):
     services.reset_services()
 
 
-def test_authenticated_search_profile_crud_and_bootstrap_never_expose_secret(search_api):
+def test_authenticated_search_profile_crud_and_bootstrap_never_expose_secret(
+    search_api,
+):
     client = search_api
     assert (
-        client.get(
-            "/api/v1/search-profiles", headers={"Authorization": ""}
-        ).status_code
+        client.get("/api/v1/search-profiles", headers={"Authorization": ""}).status_code
         == 401
     )
 
@@ -116,9 +116,7 @@ def test_search_profile_connection_test_records_success_and_failure(
             assert query == "open Friday connectivity test"
             assert max_results == 1
             return [
-                SearchResult(
-                    title="Connected", url="https://example.com", snippet="ok"
-                )
+                SearchResult(title="Connected", url="https://example.com", snippet="ok")
             ]
 
     monkeypatch.setattr(
@@ -154,15 +152,18 @@ def test_search_profile_connection_test_has_timestamp_fallback(search_api, monke
     import app.api_v1 as api_module
 
     client = search_api
-    assert client.post(
-        "/api/v1/search-profiles",
-        json={
-            "id": "fallback-time",
-            "name": "Fallback timestamp",
-            "kind": "searxng",
-            "base_url": "http://127.0.0.1:8080",
-        },
-    ).status_code == 201
+    assert (
+        client.post(
+            "/api/v1/search-profiles",
+            json={
+                "id": "fallback-time",
+                "name": "Fallback timestamp",
+                "kind": "searxng",
+                "base_url": "http://127.0.0.1:8080",
+            },
+        ).status_code
+        == 201
+    )
 
     class Healthy:
         async def search(self, query, *, max_results=5):
@@ -175,7 +176,9 @@ def test_search_profile_connection_test_has_timestamp_fallback(search_api, monke
         public = original_record(profile_id, healthy=healthy, error=error)
         return public.model_copy(update={"last_checked_at": None})
 
-    monkeypatch.setattr(api_module, "build_profile_search_provider", lambda *args, **kwargs: Healthy())
+    monkeypatch.setattr(
+        api_module, "build_profile_search_provider", lambda *args, **kwargs: Healthy()
+    )
     monkeypatch.setattr(service, "record_search_health", record_without_timestamp)
 
     response = client.post("/api/v1/search-profiles/fallback-time/test")

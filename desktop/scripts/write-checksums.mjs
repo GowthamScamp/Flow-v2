@@ -16,9 +16,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const desktopDir = path.resolve(here, "..");
 const releaseDir = path.join(desktopDir, "release");
 const target = process.argv[2];
-const packageMetadata = JSON.parse(
-  readFileSync(path.join(desktopDir, "package.json"), "utf8")
-);
+const packageMetadata = JSON.parse(readFileSync(path.join(desktopDir, "package.json"), "utf8"));
 const productName = packageMetadata.productName;
 const version = packageMetadata.version;
 
@@ -41,10 +39,7 @@ if (
 const artifacts =
   target === "win32"
     ? [`${productName} Setup ${version}.exe`, `${productName}-${version}-portable.exe`]
-    : [
-        `${productName}-${version}-ubuntu-x64.AppImage`,
-        `${productName}-${version}-ubuntu-x64.deb`,
-      ];
+    : [`${productName}-${version}-ubuntu-x64.AppImage`, `${productName}-${version}-ubuntu-x64.deb`];
 
 const missing = artifacts.filter((artifact) => {
   const candidate = path.join(releaseDir, artifact);

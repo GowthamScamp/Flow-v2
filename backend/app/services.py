@@ -104,7 +104,11 @@ async def shutdown_services() -> None:
 
 def reset_services() -> None:
     """Discard cached services after a test or explicit data-directory change."""
-    global _operation_manager, _operation_path, _provider_runtime, _provider_runtime_path
+    global \
+        _operation_manager, \
+        _operation_path, \
+        _provider_runtime, \
+        _provider_runtime_path
     global _settings_service, _settings_path, _graphify_runtime, _graphify_path
     _settings_service = None
     _settings_path = None

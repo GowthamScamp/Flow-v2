@@ -21,9 +21,15 @@ async def test_fetch_page_counts_only_current_run_sources_and_enforces_limit_bef
         return f"evidence for {url}", "text/plain"
 
     context = ToolContext(notes=notes, page_fetcher=fetch, max_sources=1)
-    first = await FetchPageTool().execute({"url": "https://example.com/current"}, context)
-    second = await FetchPageTool().execute({"url": "https://example.com/blocked"}, context)
-    repeat = await FetchPageTool().execute({"url": "https://example.com/current"}, context)
+    first = await FetchPageTool().execute(
+        {"url": "https://example.com/current"}, context
+    )
+    second = await FetchPageTool().execute(
+        {"url": "https://example.com/blocked"}, context
+    )
+    repeat = await FetchPageTool().execute(
+        {"url": "https://example.com/current"}, context
+    )
 
     assert first.ok and repeat.ok
     assert not second.ok and "source limit reached (1)" in (second.error or "")
@@ -56,15 +62,19 @@ async def test_save_note_and_synthesis_ignore_prior_run_evidence():
     context = ToolContext(notes=notes)
 
     rejected = await SaveNoteTool().execute(
-        {"text": "reuse prior", "source": prior.url, "excerpt": "prior excerpt"}, context
+        {"text": "reuse prior", "source": prior.url, "excerpt": "prior excerpt"},
+        context,
     )
     empty = await SynthesizeTool().execute({}, context)
-    assert not rejected.ok and "not fetched in this research run" in (rejected.error or "")
+    assert not rejected.ok and "not fetched in this research run" in (
+        rejected.error or ""
+    )
     assert not empty.ok and "no notes" in (empty.error or "")
 
     notes.register_source(prior.url, "prior excerpt")
     accepted = await SaveNoteTool().execute(
-        {"text": "current fact", "source": prior.url, "excerpt": "prior excerpt"}, context
+        {"text": "current fact", "source": prior.url, "excerpt": "prior excerpt"},
+        context,
     )
     synthesis = await SynthesizeTool().execute({}, context)
     assert accepted.ok and synthesis.ok

@@ -1,0 +1,12 @@
+**/node_modules/
+**/dist/
+**/release/
+**/.venv/
+**/.release-venv/
+.test-runtime/
+qa-artifacts/
+**/test-results/
+**/playwright-report/
+**/.runs/
+frontend/src/api/generated.ts
+frontend/src/api/openapi.generated.json

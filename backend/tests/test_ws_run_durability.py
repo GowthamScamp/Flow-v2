@@ -91,7 +91,9 @@ async def test_prompt_is_persisted_before_a_degraded_recall_error(tmp_path) -> N
 
 
 @pytest.mark.asyncio
-async def test_reconnected_loop_rehydrates_retained_run_before_follow_up(tmp_path) -> None:
+async def test_reconnected_loop_rehydrates_retained_run_before_follow_up(
+    tmp_path,
+) -> None:
     store = SessionStore(tmp_path / "retained-reconnect.db")
     session_id = await store.create_session("skeleton", title="existing")
     prior = [
@@ -232,7 +234,9 @@ async def test_run_is_durable_before_prompt_is_acknowledged(tmp_path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_finalization_failure_is_not_reported_as_success(tmp_path, monkeypatch) -> None:
+async def test_finalization_failure_is_not_reported_as_success(
+    tmp_path, monkeypatch
+) -> None:
     socket = _RecordingSocket()
     loop = _CompletingLoop()
     store = SessionStore(tmp_path / "finish-failure.db")
@@ -267,7 +271,9 @@ async def test_finalization_failure_is_not_reported_as_success(tmp_path, monkeyp
 
 
 @pytest.mark.asyncio
-async def test_private_finalization_failure_still_scrubs_content(tmp_path, monkeypatch) -> None:
+async def test_private_finalization_failure_still_scrubs_content(
+    tmp_path, monkeypatch
+) -> None:
     socket = _RecordingSocket()
     loop = _CompletingLoop()
     store = SessionStore(tmp_path / "private-finish-failure.db")
@@ -288,7 +294,9 @@ async def test_private_finalization_failure_still_scrubs_content(tmp_path, monke
 
     await connection.run_prompt("do not retain me")
 
-    terminal = [event for event in socket.events if event["type"] == "run_completed"][-1]
+    terminal = [event for event in socket.events if event["type"] == "run_completed"][
+        -1
+    ]
     run_id = terminal["run_id"]
     stored = await store.get_run(run_id)
     assert stored is not None
@@ -298,7 +306,9 @@ async def test_private_finalization_failure_still_scrubs_content(tmp_path, monke
 
 
 @pytest.mark.asyncio
-async def test_private_cleanup_failure_is_reported_as_fatal(tmp_path, monkeypatch) -> None:
+async def test_private_cleanup_failure_is_reported_as_fatal(
+    tmp_path, monkeypatch
+) -> None:
     socket = _RecordingSocket()
     loop = _CompletingLoop()
     store = SessionStore(tmp_path / "private-cleanup-failure.db")
@@ -320,7 +330,9 @@ async def test_private_cleanup_failure_is_reported_as_fatal(tmp_path, monkeypatc
 
     await connection.run_prompt("sensitive content")
 
-    terminal = [event for event in socket.events if event["type"] == "run_completed"][-1]
+    terminal = [event for event in socket.events if event["type"] == "run_completed"][
+        -1
+    ]
     assert terminal["payload"]["status"] == "failed"
     assert terminal["payload"]["error_code"] == "privacy_cleanup_failed"
     privacy_errors = [

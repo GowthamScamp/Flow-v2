@@ -50,16 +50,13 @@ export default function App() {
     const appearance = bootstrap.settings.appearance;
     adoptTheme(appearance);
     document.documentElement.style.fontSize = `${Math.round(appearance.font_scale * 100)}%`;
-    document.documentElement.classList.toggle(
-      "reduced-motion",
-      appearance.reduced_motion
-    );
+    document.documentElement.classList.toggle("reduced-motion", appearance.reduced_motion);
     // The shell creates its window and splash before this renderer exists, so
     // it cannot ask what colour to paint. Reporting the resolved ground lets
     // the *next* launch open in the theme actually in use instead of a
     // hardcoded dark -- which a light-theme user saw as a dark flash.
     window.openFridayDesktop?.reportGround?.(
-      getComputedStyle(document.documentElement).getPropertyValue("--ground").trim()
+      getComputedStyle(document.documentElement).getPropertyValue("--ground").trim(),
     );
   }, [bootstrap?.settings.updated_at, adoptTheme]);
   useEffect(() => {
@@ -112,12 +109,11 @@ export default function App() {
   const params = new URLSearchParams(location.search);
   const requestedSection = params.get("settings") as Section | null;
   const auditRoute = location.pathname === "/audit";
-  const section =
-    auditRoute
-      ? "audit"
-      : requestedSection && SETTINGS_SECTION_IDS.has(requestedSection)
-        ? requestedSection
-        : "providers";
+  const section = auditRoute
+    ? "audit"
+    : requestedSection && SETTINGS_SECTION_IDS.has(requestedSection)
+      ? requestedSection
+      : "providers";
   const settingsOpen = auditRoute || requestedSection !== null;
 
   function openSettings(nextSection = "providers") {
@@ -192,21 +188,13 @@ export default function App() {
       />
     );
   } else if (location.pathname === "/coding") {
-    screen = (
-      <ModeHome bootstrap={bootstrap} mode="coding" onOpenSettings={openSettings} />
-    );
+    screen = <ModeHome bootstrap={bootstrap} mode="coding" onOpenSettings={openSettings} />;
   } else if (location.pathname === "/research") {
-    screen = (
-      <ModeHome bootstrap={bootstrap} mode="research" onOpenSettings={openSettings} />
-    );
+    screen = <ModeHome bootstrap={bootstrap} mode="research" onOpenSettings={openSettings} />;
   } else if (location.pathname === "/chat") {
-    screen = (
-      <ModeHome bootstrap={bootstrap} mode="chat" onOpenSettings={openSettings} />
-    );
+    screen = <ModeHome bootstrap={bootstrap} mode="chat" onOpenSettings={openSettings} />;
   } else {
-    screen = (
-      <WorkflowLanding bootstrap={bootstrap} onOpenSettings={openSettings} />
-    );
+    screen = <WorkflowLanding bootstrap={bootstrap} onOpenSettings={openSettings} />;
   }
 
   return (
@@ -225,9 +213,7 @@ export default function App() {
       )}
       {/* A conversation mounts its own, in its top bar: this corner is where
           the composer's Send button sits. */}
-      {!(codingMatch || researchMatch || chatMatch) && (
-        <TaskCenter sessions={bootstrap.sessions} />
-      )}
+      {!(codingMatch || researchMatch || chatMatch) && <TaskCenter sessions={bootstrap.sessions} />}
       <ApprovalDialog />
       {/* Above the route switch, not inside the workbench: a notification
           raised from the hub, Onboarding, or Settings had no surface before

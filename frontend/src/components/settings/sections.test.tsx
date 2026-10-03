@@ -45,7 +45,7 @@ describe("CodeGraphSection", () => {
     expect(setDraft).toHaveBeenCalledWith(
       expect.objectContaining({
         code_graph: expect.objectContaining({ binary_path: "C:/tools/graphify.exe" }),
-      })
+      }),
     );
   });
 
@@ -62,7 +62,7 @@ describe("CodeGraphSection", () => {
     expect(setDraft).toHaveBeenCalledWith(
       expect.objectContaining({
         code_graph: expect.objectContaining({ binary_path: null }),
-      })
+      }),
     );
   });
 
@@ -138,7 +138,7 @@ describe("DesktopSection", () => {
     // window toggles and never showed the backend it was named for.
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => new Response(JSON.stringify({ status: "ok", version: "9.9.9" })))
+      vi.fn(async () => new Response(JSON.stringify({ status: "ok", version: "9.9.9" }))),
     );
     render(
       <DesktopSection
@@ -146,7 +146,7 @@ describe("DesktopSection", () => {
         draft={desktopDraft}
         setDraft={vi.fn()}
         view="diagnostics"
-      />
+      />,
     );
 
     expect(await screen.findByText("Running · version 9.9.9")).toBeInTheDocument();
@@ -157,7 +157,12 @@ describe("DesktopSection", () => {
 
   it("keeps the desktop entry to window behaviour", () => {
     render(
-      <DesktopSection bootstrap={bootstrap} draft={desktopDraft} setDraft={vi.fn()} view="desktop" />
+      <DesktopSection
+        bootstrap={bootstrap}
+        draft={desktopDraft}
+        setDraft={vi.fn()}
+        view="desktop"
+      />,
     );
 
     expect(screen.getByLabelText("Restore window and panels")).toBeInTheDocument();
@@ -195,7 +200,7 @@ describe("settings rows", () => {
         value="supervised"
         options={["supervised", "full"]}
         onChange={() => false}
-      />
+      />,
     );
     const select = screen.getByLabelText("Mode") as HTMLSelectElement;
 
@@ -254,7 +259,7 @@ describe("PrivacySection", () => {
     fireEvent.change(screen.getByLabelText("Vector storage"), { target: { value: "server" } });
 
     expect(setDraft).toHaveBeenCalledWith(
-      expect.objectContaining({ memory: expect.objectContaining({ backend: "server" }) })
+      expect.objectContaining({ memory: expect.objectContaining({ backend: "server" }) }),
     );
   });
 
@@ -287,7 +292,7 @@ describe("PrivacySection", () => {
     // memory entry -- where the library's "turn it on" link lands -- opened on
     // four unrelated retention rows.
     const { unmount } = render(
-      <PrivacySection draft={withMemory("local")} setDraft={vi.fn()} view="memory" />
+      <PrivacySection draft={withMemory("local")} setDraft={vi.fn()} view="memory" />,
     );
     expect(screen.getByLabelText("Enabled")).toBeInTheDocument();
     expect(screen.queryByLabelText("Retain conversation history")).not.toBeInTheDocument();

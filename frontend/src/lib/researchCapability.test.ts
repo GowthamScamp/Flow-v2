@@ -42,7 +42,7 @@ describe("researchCapability", () => {
 
   it("prefers an explicit profile over the fallback", () => {
     const state = researchCapability(
-      settings({ selected_search_profile_id: "tavily", fallback_enabled: true })
+      settings({ selected_search_profile_id: "tavily", fallback_enabled: true }),
     );
 
     expect(state.title).toBe("Web verification available");

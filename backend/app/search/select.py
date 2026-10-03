@@ -22,7 +22,10 @@ def _mock_explicitly_enabled() -> bool:
     # Retained for test/demo harnesses, never selected merely because a real
     # provider is missing.
     return (os.getenv("OPEN_FRIDAY_ENABLE_MOCK_SEARCH") or "").strip().lower() in {
-        "1", "true", "yes", "on"
+        "1",
+        "true",
+        "yes",
+        "on",
     }
 
 
@@ -69,7 +72,15 @@ def build_profile_search_provider(
 
     if require_enabled and not profile.enabled:
         raise SearchError(f"search profile '{profile.id}' is disabled")
-    if profile.kind in {SearchProfileKind.TAVILY, SearchProfileKind.SEARXNG, SearchProfileKind.PERPLEXICA} and not profile.base_url:
+    if (
+        profile.kind
+        in {
+            SearchProfileKind.TAVILY,
+            SearchProfileKind.SEARXNG,
+            SearchProfileKind.PERPLEXICA,
+        }
+        and not profile.base_url
+    ):
         raise SearchError(f"search profile '{profile.id}' has no base URL")
     if profile.kind is SearchProfileKind.TAVILY:
         if not api_key or not api_key.strip():

@@ -22,7 +22,7 @@ if (!homepageUrl || homepageUrl.protocol !== "https:") {
 }
 if (!maintainer || !/^.+\s<[^<>\s]+@[^<>\s]+>$/.test(maintainer)) {
   console.error(
-    '[linux-package] OPEN_FRIDAY_LINUX_MAINTAINER must use "Name <email@example.com>" format'
+    '[linux-package] OPEN_FRIDAY_LINUX_MAINTAINER must use "Name <email@example.com>" format',
   );
   process.exit(1);
 }

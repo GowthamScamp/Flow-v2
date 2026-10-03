@@ -11,8 +11,7 @@ import { WorkflowLanding } from "./WorkflowLanding";
 const { refresh } = vi.hoisted(() => ({ refresh: vi.fn(async () => undefined) }));
 
 vi.mock("../store/app", () => ({
-  useApp: (selector: (state: { refresh: () => Promise<void> }) => unknown) =>
-    selector({ refresh }),
+  useApp: (selector: (state: { refresh: () => Promise<void> }) => unknown) => selector({ refresh }),
 }));
 
 vi.mock("../api/client", () => ({
@@ -59,7 +58,7 @@ function renderLanding() {
       <ConfirmProvider>
         <LandingTestRoute />
       </ConfirmProvider>
-    </MemoryNavigationProvider>
+    </MemoryNavigationProvider>,
   );
 }
 
@@ -103,7 +102,7 @@ describe("WorkflowLanding", () => {
     await waitFor(() =>
       expect(backend.updateSession).toHaveBeenCalledWith("research-session", {
         title: "Evidence review v2",
-      })
+      }),
     );
     expect(refresh).toHaveBeenCalled();
   });
@@ -124,9 +123,7 @@ describe("WorkflowLanding", () => {
     fireEvent.click(screen.getByRole("button", { name: "Delete Evidence review" }));
     fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
 
-    await waitFor(() =>
-      expect(backend.deleteSession).toHaveBeenCalledWith("research-session")
-    );
+    await waitFor(() => expect(backend.deleteSession).toHaveBeenCalledWith("research-session"));
     expect(refresh).toHaveBeenCalled();
   });
 });

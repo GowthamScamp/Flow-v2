@@ -96,7 +96,7 @@ describe("ArtifactPanel", () => {
     render(
       <ConfirmProvider>
         <ArtifactPanel workspace={workspace} mode="chat" />
-      </ConfirmProvider>
+      </ConfirmProvider>,
     );
     expect(tabNames()).toEqual(["Library"]);
   });
@@ -119,7 +119,7 @@ describe("ArtifactPanel", () => {
     render(
       <ConfirmProvider>
         <ArtifactPanel workspace={workspace} mode="coding" onClose={vi.fn()} />
-      </ConfirmProvider>
+      </ConfirmProvider>,
     );
     const tabs = screen.getAllByRole("tab");
     const close = screen.getByRole("button", { name: "Close artifact panel" });
@@ -130,7 +130,7 @@ describe("ArtifactPanel", () => {
     expect(tabs[0]).toHaveAttribute("aria-controls", "artifact-panel-plan");
     expect(document.getElementById("artifact-panel-plan")).toHaveAttribute(
       "aria-labelledby",
-      tabs[0].id
+      tabs[0].id,
     );
     tabs[0].focus();
     fireEvent.keyDown(tabs[0], { key: "ArrowRight" });
@@ -140,7 +140,7 @@ describe("ArtifactPanel", () => {
     expect(tabs[0]).toHaveAttribute("tabindex", "-1");
     expect(document.getElementById("artifact-panel-files")).toHaveAttribute(
       "aria-labelledby",
-      tabs[1].id
+      tabs[1].id,
     );
 
     fireEvent.keyDown(tabs[1], { key: "End" });

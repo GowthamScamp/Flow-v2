@@ -39,12 +39,11 @@ function requiredYamlScalar(relativePath, key, label) {
   const raw = requiredMatch(
     relativePath,
     new RegExp(`^${escapedKey}:\\s*([^#\\r\\n]+?)\\s*$`, "m"),
-    label
+    label,
   ).trim();
   if (
     raw.length >= 2 &&
-    ((raw.startsWith('"') && raw.endsWith('"')) ||
-      (raw.startsWith("'") && raw.endsWith("'")))
+    ((raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'")))
   ) {
     return raw.slice(1, -1);
   }
@@ -78,12 +77,12 @@ const openApi = readJson("frontend/src/api/openapi.generated.json");
 const builderProductName = requiredYamlScalar(
   "desktop/electron-builder.yml",
   "productName",
-  "electron-builder product name"
+  "electron-builder product name",
 );
 const builderElectronVersion = requiredYamlScalar(
   "desktop/electron-builder.yml",
   "electronVersion",
-  "electron-builder runtime version"
+  "electron-builder runtime version",
 );
 
 assertVersion("electron-builder productName", builderProductName, productName);
@@ -91,15 +90,19 @@ assertVersion("generated OpenAPI title", openApi.info?.title, productName);
 assertVersion(
   "electron-builder Electron version",
   builderElectronVersion,
-  desktopLock.packages?.["node_modules/electron"]?.version
+  desktopLock.packages?.["node_modules/electron"]?.version,
 );
 assertVersion("desktop package-lock name", desktopLock.name, desktopPackage.name);
-assertVersion("desktop package-lock root name", desktopLock.packages?.[""]?.name, desktopPackage.name);
+assertVersion(
+  "desktop package-lock root name",
+  desktopLock.packages?.[""]?.name,
+  desktopPackage.name,
+);
 assertVersion("frontend package-lock name", frontendLock.name, frontendPackage.name);
 assertVersion(
   "frontend package-lock root name",
   frontendLock.packages?.[""]?.name,
-  frontendPackage.name
+  frontendPackage.name,
 );
 
 const releaseVersions = [
@@ -121,7 +124,7 @@ const releaseVersions = [
     requiredMatch(
       "desktop/scripts/boot-check.mjs",
       /npm_package_version\s*\?\?\s*["']([^"']+)["']/,
-      "packaged smoke-test fallback version"
+      "packaged smoke-test fallback version",
     ),
   ],
   ["generated OpenAPI version", openApi.info?.version],
@@ -153,8 +156,7 @@ const outputs = {
   windows_setup: `desktop/release/${productName} Setup ${version}.exe`,
   windows_portable: `desktop/release/${productName}-${version}-portable.exe`,
   windows_unpacked_app: `desktop/release/win-unpacked/${productName}.exe`,
-  windows_unpacked_backend:
-    "desktop/release/win-unpacked/resources/backend/open-friday-server.exe",
+  windows_unpacked_backend: "desktop/release/win-unpacked/resources/backend/open-friday-server.exe",
   windows_checksums: "desktop/release/SHA256SUMS-win32.txt",
   linux_appimage: `desktop/release/${productName}-${version}-ubuntu-x64.AppImage`,
   linux_deb: `desktop/release/${productName}-${version}-ubuntu-x64.deb`,
@@ -172,10 +174,10 @@ if (process.argv.includes("--github-output")) {
     Object.entries(outputs)
       .map(([key, value]) => `${key}=${value}`)
       .join("\n") + "\n",
-    "utf8"
+    "utf8",
   );
 }
 
 console.log(
-  `[release-version] ${productName} ${version}${tagName ? ` (${tagName})` : ""}; all metadata agrees`
+  `[release-version] ${productName} ${version}${tagName ? ` (${tagName})` : ""}; all metadata agrees`,
 );

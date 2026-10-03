@@ -14,22 +14,13 @@ const frontendDir = path.resolve(here, "..");
 const backendDir = path.resolve(frontendDir, "..", "backend");
 const windows = process.platform === "win32";
 const environmentPython = (name) =>
-  path.join(
-    backendDir,
-    name,
-    windows ? "Scripts" : "bin",
-    windows ? "python.exe" : "python"
-  );
+  path.join(backendDir, name, windows ? "Scripts" : "bin", windows ? "python.exe" : "python");
 // Release/CI verification has already prepared this isolated environment. Use
 // it before a developer venv so contract generation exercises the exact locked
 // backend that will be packaged and does not depend on global Python packages.
-const pythonCandidates = [
-  environmentPython(".release-venv"),
-  environmentPython(".venv"),
-];
+const pythonCandidates = [environmentPython(".release-venv"), environmentPython(".venv")];
 const python =
-  pythonCandidates.find((candidate) => existsSync(candidate)) ??
-  (windows ? "python" : "python3");
+  pythonCandidates.find((candidate) => existsSync(candidate)) ?? (windows ? "python" : "python3");
 const schemaPath = path.join(frontendDir, "src", "api", "openapi.generated.json");
 const outputPath = path.join(frontendDir, "src", "api", "generated.ts");
 const temporaryOutput = `${outputPath}.tmp`;
@@ -40,7 +31,7 @@ const exported = spawnSync(
     "-c",
     "import json; from app.main import app; print(json.dumps(app.openapi(), separators=(',', ':')))",
   ],
-  { cwd: backendDir, encoding: "utf8", maxBuffer: 32 * 1024 * 1024 }
+  { cwd: backendDir, encoding: "utf8", maxBuffer: 32 * 1024 * 1024 },
 );
 
 if (exported.status !== 0 || !exported.stdout.trim()) {
@@ -50,17 +41,15 @@ if (exported.status !== 0 || !exported.stdout.trim()) {
 
 writeFileSync(schemaPath, `${exported.stdout.trim()}\n`, "utf8");
 
-const generator = path.join(
-  frontendDir,
-  "node_modules",
-  "openapi-typescript",
-  "bin",
-  "cli.js"
+const generator = path.join(frontendDir, "node_modules", "openapi-typescript", "bin", "cli.js");
+const generated = spawnSync(
+  process.execPath,
+  [generator, schemaPath, "--output", temporaryOutput],
+  {
+    cwd: frontendDir,
+    encoding: "utf8",
+  },
 );
-const generated = spawnSync(process.execPath, [generator, schemaPath, "--output", temporaryOutput], {
-  cwd: frontendDir,
-  encoding: "utf8",
-});
 
 if (generated.status !== 0) {
   process.stderr.write(generated.stderr || "openapi-typescript failed.\n");

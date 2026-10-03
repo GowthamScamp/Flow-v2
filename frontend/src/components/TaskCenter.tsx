@@ -66,9 +66,7 @@ export function TaskCenter({
         const known = new Set(sessionsRef.current.map((item) => item.id));
         const needsTitles = rows.some((run) => !known.has(run.session_id));
         const latestSessions =
-          openRef.current || needsTitles
-            ? await backend.sessions()
-            : sessionsRef.current;
+          openRef.current || needsTitles ? await backend.sessions() : sessionsRef.current;
         if (!mounted) return;
 
         const previous = previousStatuses.current;
@@ -81,23 +79,19 @@ export function TaskCenter({
               run.status === "failed" ||
               run.status === "awaiting_approval"
             ) {
-              const session = latestSessions.find(
-                (item) => item.id === run.session_id
-              );
+              const session = latestSessions.find((item) => item.id === run.session_id);
               void window.openFridayDesktop?.notify?.(
                 run.status === "awaiting_approval"
                   ? "open Friday needs approval"
                   : run.status === "completed"
                     ? "open Friday task completed"
                     : "open Friday task failed",
-                session?.title ?? "Agent task"
+                session?.title ?? "Agent task",
               );
             }
           }
         }
-        previousStatuses.current = new Map(
-          rows.map((run) => [run.id, run.status])
-        );
+        previousStatuses.current = new Map(rows.map((run) => [run.id, run.status]));
         setRuns(rows.slice(0, 30));
         setSessionRows(latestSessions);
         setStatus("");
@@ -115,7 +109,7 @@ export function TaskCenter({
       const busy = rows?.some((run) => ACTIVE.has(run.status)) ?? false;
       timer = window.setTimeout(
         () => void tick(),
-        busy || openRef.current ? ACTIVE_POLL_MS : IDLE_POLL_MS
+        busy || openRef.current ? ACTIVE_POLL_MS : IDLE_POLL_MS,
       );
     }
 
@@ -151,7 +145,7 @@ export function TaskCenter({
 
   const sessionsById = useMemo(
     () => new Map(sessionRows.map((session) => [session.id, session])),
-    [sessionRows]
+    [sessionRows],
   );
   const activeCount = runs.filter((run) => ACTIVE.has(run.status)).length;
 
@@ -159,9 +153,7 @@ export function TaskCenter({
     try {
       await backend.cancelRun(run.id);
       setRuns((rows) =>
-        rows.map((item) =>
-          item.id === run.id ? { ...item, status: "cancelled" } : item
-        )
+        rows.map((item) => (item.id === run.id ? { ...item, status: "cancelled" } : item)),
       );
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
@@ -210,9 +202,7 @@ export function TaskCenter({
               // task to /coding/<id>, where the workbench would mount the
               // wrong loop for the transcript it was about to load.
               const mode =
-                session?.mode === "research" || session?.mode === "chat"
-                  ? session.mode
-                  : "coding";
+                session?.mode === "research" || session?.mode === "chat" ? session.mode : "coding";
               return (
                 <article key={run.id}>
                   <button

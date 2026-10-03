@@ -51,7 +51,12 @@ class RunTestsTool(Tool):
                 "maxLength": 32_768,
                 "description": "A test runner name (e.g. 'pytest') or a full test command.",
             },
-            "timeout_s": {"type": "integer", "minimum": 1, "maximum": 1_800, "description": f"Max seconds (default {DEFAULT_TIMEOUT_S})."},
+            "timeout_s": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1_800,
+                "description": f"Max seconds (default {DEFAULT_TIMEOUT_S}).",
+            },
         },
         "required": ["command"],
     }
@@ -66,7 +71,9 @@ class RunTestsTool(Tool):
 
         policy = evaluate_command(command)
         if policy.verdict == Verdict.DENY:
-            return ToolResult.failure(f"test command refused by policy — {policy.reason}.")
+            return ToolResult.failure(
+                f"test command refused by policy — {policy.reason}."
+            )
 
         is_known = raw in _KNOWN or _looks_like_known_test_command(command)
         if is_known:
@@ -114,10 +121,9 @@ class RunTestsTool(Tool):
             if capability_gate is not None:
                 return capability_gate
 
-        network = (
-            not bool(getattr(ctx.sandbox, "network_isolated", False))
-            or command_requests_network(command)
-        )
+        network = not bool(
+            getattr(ctx.sandbox, "network_isolated", False)
+        ) or command_requests_network(command)
         if network:
             network_gate = await gate_network(ctx, command=command)
             if network_gate is not None:

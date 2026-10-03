@@ -34,8 +34,8 @@ export class ErrorBoundary extends Component<PropsWithChildren, State> {
         <p className="eyebrow">Renderer recovery</p>
         <h1>open Friday hit an unexpected interface error</h1>
         <p>
-          Your conversations remain in the local database. Reload the workbench;
-          if the problem repeats, open diagnostics from the desktop recovery screen.
+          Your conversations remain in the local database. Reload the workbench; if the problem
+          repeats, open diagnostics from the desktop recovery screen.
         </p>
         <details>
           <summary>Technical detail</summary>

@@ -33,7 +33,9 @@ def json_object(value: str) -> dict[str, Any]:
     return parsed if isinstance(parsed, dict) else {}
 
 
-def to_openai_messages(messages: list[ChatMessage], *, ollama: bool = False) -> list[dict[str, Any]]:
+def to_openai_messages(
+    messages: list[ChatMessage], *, ollama: bool = False
+) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for message in messages:
         item: dict[str, Any] = {"role": message.role, "content": message.content or ""}
@@ -42,7 +44,9 @@ def to_openai_messages(messages: list[ChatMessage], *, ollama: bool = False) -> 
             for index, call in enumerate(message.tool_calls):
                 function: dict[str, Any] = {
                     "name": call.name,
-                    "arguments": json_object(call.arguments) if ollama else call.arguments,
+                    "arguments": json_object(call.arguments)
+                    if ollama
+                    else call.arguments,
                 }
                 if ollama:
                     function["index"] = index
@@ -79,7 +83,9 @@ def to_openai_tools(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "function": {
                     "name": tool["name"],
                     "description": tool.get("description", ""),
-                    "parameters": tool.get("parameters", {"type": "object", "properties": {}}),
+                    "parameters": tool.get(
+                        "parameters", {"type": "object", "properties": {}}
+                    ),
                 },
             }
         )
@@ -123,7 +129,9 @@ class ToolCallAccumulator:
             except (TypeError, ValueError):
                 index = position
             if index not in self._calls and len(self._calls) >= self._max_calls:
-                raise ProviderProtocolError("provider exceeded the streamed tool-call limit")
+                raise ProviderProtocolError(
+                    "provider exceeded the streamed tool-call limit"
+                )
             state = self._calls.setdefault(index, _AccumulatedCall())
             if raw.get("id"):
                 state.id = str(raw["id"])[:512]
@@ -135,7 +143,9 @@ class ToolCallAccumulator:
                 elif fragment != state.name:
                     state.name += fragment
                 if len(state.name) > 512:
-                    raise ProviderProtocolError("provider tool name exceeded 512 characters")
+                    raise ProviderProtocolError(
+                        "provider tool name exceeded 512 characters"
+                    )
             arguments = function.get("arguments")
             if isinstance(arguments, dict):
                 argument_size = len(
@@ -162,7 +172,9 @@ class ToolCallAccumulator:
         for index, state in sorted(self._calls.items()):
             arguments = "".join(state.argument_fragments)
             if not arguments:
-                arguments = json.dumps(state.argument_object or {}, separators=(",", ":"))
+                arguments = json.dumps(
+                    state.argument_object or {}, separators=(",", ":")
+                )
             calls.append(
                 ToolCall(
                     id=state.id or f"{self._id_prefix}_{index + 1}",
@@ -205,7 +217,9 @@ def provider_error_details(payload: Any, *, fallback: str) -> ProviderErrorDetai
             message = str(error)
         elif payload.get("message"):
             message = str(payload["message"])
-        status_code = status_code or _http_status(payload.get("status") or payload.get("code"))
+        status_code = status_code or _http_status(
+            payload.get("status") or payload.get("code")
+        )
         error_type = error_type or _bounded_label(payload.get("error_type"))
     result = (message or fallback).replace("\x00", "").strip()
     return ProviderErrorDetails(

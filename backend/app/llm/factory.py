@@ -32,7 +32,8 @@ def build_provider_client(
         )
     if require_model and not profile.model.strip():
         raise ProviderConfigurationError(
-            f"Provider profile '{profile.name}' has no selected model.", code="model_missing"
+            f"Provider profile '{profile.name}' has no selected model.",
+            code="model_missing",
         )
 
     registration = provider_registry.get(profile.kind)

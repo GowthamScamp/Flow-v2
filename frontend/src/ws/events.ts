@@ -6,12 +6,7 @@ import { z } from "zod";
 import type { ResearchBasis } from "../api/types";
 
 export type AgentState =
-  | "idle"
-  | "calling_model"
-  | "awaiting_approval"
-  | "running_tool"
-  | "stopped"
-  | "done";
+  "idle" | "calling_model" | "awaiting_approval" | "running_tool" | "stopped" | "done";
 
 export type PlanStatus = "pending" | "active" | "done";
 
@@ -253,40 +248,52 @@ export type ClientMessage =
   | { type: "artifact_update"; artifact_id: string; content: string }
   | { type: "terminal_input"; data: string };
 
-const restoredMessageSchema = z.object({
-  role: z.enum(["system", "user", "assistant", "tool"]),
-  content: z.string().nullable(),
-  name: z.string().nullable(),
-  tool_call_id: z.string().nullable(),
-  tool_calls: z.array(z.object({
-    id: z.string(),
-    name: z.string(),
-    arguments: z.string(),
-  }).strict()),
-}).strict();
+const restoredMessageSchema = z
+  .object({
+    role: z.enum(["system", "user", "assistant", "tool"]),
+    content: z.string().nullable(),
+    name: z.string().nullable(),
+    tool_call_id: z.string().nullable(),
+    tool_calls: z.array(
+      z
+        .object({
+          id: z.string(),
+          name: z.string(),
+          arguments: z.string(),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
 
-const adaptersSchema = z.object({
-  llm: z.string(),
-  search: z.string(),
-  sandbox: z.string(),
-  memory: z.string(),
-}).strict();
+const adaptersSchema = z
+  .object({
+    llm: z.string(),
+    search: z.string(),
+    sandbox: z.string(),
+    memory: z.string(),
+  })
+  .strict();
 
-const planStepSchema = z.object({
-  text: z.string(),
-  status: z.enum(["pending", "active", "done"]),
-}).strict();
+const planStepSchema = z
+  .object({
+    text: z.string(),
+    status: z.enum(["pending", "active", "done"]),
+  })
+  .strict();
 
-const usageSchema = z.object({
-  prompt_tokens: z.number(),
-  completion_tokens: z.number(),
-  total_tokens: z.number(),
-  // Present only when the provider reports a split, so its absence means "not
-  // reported" rather than zero. This schema is strict: without declaring the
-  // key here, a reasoning model's usage event would fail to decode and be
-  // dropped entirely, taking the context-budget reading down with it.
-  reasoning_tokens: z.number().optional(),
-}).strict();
+const usageSchema = z
+  .object({
+    prompt_tokens: z.number(),
+    completion_tokens: z.number(),
+    total_tokens: z.number(),
+    // Present only when the provider reports a split, so its absence means "not
+    // reported" rather than zero. This schema is strict: without declaring the
+    // key here, a reasoning model's usage event would fail to decode and be
+    // dropped entirely, taking the context-budget reading down with it.
+    reasoning_tokens: z.number().optional(),
+  })
+  .strict();
 
 const runProgressStateSchema = z.enum([
   "queued",
@@ -299,16 +306,18 @@ const runProgressStateSchema = z.enum([
   "cancelled",
 ]);
 
-const envelopeSchema = z.object({
-  version: z.enum(["1.0", "2.0"]),
-  type: z.string(),
-  session_id: z.string().nullable(),
-  run_id: z.string().nullable(),
-  turn_id: z.string().nullable(),
-  sequence: z.number().int().nonnegative(),
-  timestamp: z.number(),
-  payload: z.record(z.unknown()),
-}).strict();
+const envelopeSchema = z
+  .object({
+    version: z.enum(["1.0", "2.0"]),
+    type: z.string(),
+    session_id: z.string().nullable(),
+    run_id: z.string().nullable(),
+    turn_id: z.string().nullable(),
+    sequence: z.number().int().nonnegative(),
+    timestamp: z.number(),
+    payload: z.record(z.unknown()),
+  })
+  .strict();
 
 function decodePayload<T>(schema: z.ZodType<T>, value: unknown): T | null {
   const parsed = schema.safeParse(value);
@@ -330,12 +339,17 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
   const rawPayload = envelope.payload;
   switch (envelope.type) {
     case "ready": {
-      const payload = decodePayload(z.object({
-        mode: z.string(),
-        demo: z.boolean(),
-        history: z.array(restoredMessageSchema),
-        adapters: adaptersSchema,
-      }).passthrough(), rawPayload);
+      const payload = decodePayload(
+        z
+          .object({
+            mode: z.string(),
+            demo: z.boolean(),
+            history: z.array(restoredMessageSchema),
+            adapters: adaptersSchema,
+          })
+          .passthrough(),
+        rawPayload,
+      );
       if (!payload) return null;
       return {
         type: "ready",
@@ -348,13 +362,18 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
       };
     }
     case "run_state": {
-      const payload = decodePayload(z.object({
-        state: z.string(),
-        attempt: z.number().optional(),
-        max_attempts: z.number().optional(),
-        delay_s: z.number().optional(),
-        reason: z.string().optional(),
-      }).passthrough(), rawPayload);
+      const payload = decodePayload(
+        z
+          .object({
+            state: z.string(),
+            attempt: z.number().optional(),
+            max_attempts: z.number().optional(),
+            delay_s: z.number().optional(),
+            reason: z.string().optional(),
+          })
+          .passthrough(),
+        rawPayload,
+      );
       if (!payload) return null;
       if (payload.state === "retrying") {
         return {
@@ -365,7 +384,12 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
           reason: payload.reason ?? "provider retry",
         };
       }
-      if (!["idle", "calling_model", "awaiting_approval", "running_tool", "stopped", "done"].includes(payload.state)) return null;
+      if (
+        !["idle", "calling_model", "awaiting_approval", "running_tool", "stopped", "done"].includes(
+          payload.state,
+        )
+      )
+        return null;
       return { type: "state", state: payload.state as AgentState };
     }
     case "message_delta": {
@@ -375,7 +399,7 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
     case "prompt_started": {
       const payload = decodePayload(
         z.object({ text: z.string().min(1) }).passthrough(),
-        rawPayload
+        rawPayload,
       );
       return payload ? { type: "prompt_started", text: payload.text } : null;
     }
@@ -384,11 +408,16 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
       return payload ? { type: "reasoning_delta", delta: payload.delta } : null;
     }
     case "tool_started": {
-      const payload = decodePayload(z.object({
-        tool_call_id: z.string().min(1),
-        name: z.string().min(1),
-        arguments: z.record(z.unknown()),
-      }).passthrough(), rawPayload);
+      const payload = decodePayload(
+        z
+          .object({
+            tool_call_id: z.string().min(1),
+            name: z.string().min(1),
+            arguments: z.record(z.unknown()),
+          })
+          .passthrough(),
+        rawPayload,
+      );
       if (!payload) return null;
       return {
         type: "tool_call",
@@ -398,12 +427,17 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
       };
     }
     case "tool_completed": {
-      const payload = decodePayload(z.object({
-        tool_call_id: z.string().min(1),
-        name: z.string().min(1),
-        ok: z.boolean(),
-        summary: z.string(),
-      }).passthrough(), rawPayload);
+      const payload = decodePayload(
+        z
+          .object({
+            tool_call_id: z.string().min(1),
+            name: z.string().min(1),
+            ok: z.boolean(),
+            summary: z.string(),
+          })
+          .passthrough(),
+        rawPayload,
+      );
       if (!payload) return null;
       return {
         type: "tool_result",
@@ -414,12 +448,17 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
       };
     }
     case "tool_output_delta": {
-      const payload = decodePayload(z.object({
-        tool_call_id: z.string().min(1),
-        name: z.string().min(1),
-        stream: z.enum(["stdout", "stderr", "result"]),
-        delta: z.string(),
-      }).passthrough(), rawPayload);
+      const payload = decodePayload(
+        z
+          .object({
+            tool_call_id: z.string().min(1),
+            name: z.string().min(1),
+            stream: z.enum(["stdout", "stderr", "result"]),
+            delta: z.string(),
+          })
+          .passthrough(),
+        rawPayload,
+      );
       if (!payload) return null;
       return {
         type: "tool_output_delta",
@@ -430,19 +469,29 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
       };
     }
     case "plan_updated": {
-      const payload = decodePayload(z.object({
-        steps: z.array(planStepSchema),
-      }).passthrough(), rawPayload);
+      const payload = decodePayload(
+        z
+          .object({
+            steps: z.array(planStepSchema),
+          })
+          .passthrough(),
+        rawPayload,
+      );
       return payload ? { type: "plan", steps: payload.steps } : null;
     }
     case "approval_required": {
-      const payload = decodePayload(z.object({
-        id: z.string().min(1),
-        kind: z.string(),
-        summary: z.string(),
-        detail: z.string(),
-        proposed_content: z.string().nullable().optional(),
-      }).passthrough(), rawPayload);
+      const payload = decodePayload(
+        z
+          .object({
+            id: z.string().min(1),
+            kind: z.string(),
+            summary: z.string(),
+            detail: z.string(),
+            proposed_content: z.string().nullable().optional(),
+          })
+          .passthrough(),
+        rawPayload,
+      );
       if (!payload) return null;
       return {
         type: "approval_request",
@@ -454,11 +503,16 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
       };
     }
     case "usage": {
-      const payload = decodePayload(z.object({
-        usage: usageSchema,
-        context_tokens: z.number(),
-        context_budget: z.number().positive(),
-      }).passthrough(), rawPayload);
+      const payload = decodePayload(
+        z
+          .object({
+            usage: usageSchema,
+            context_tokens: z.number(),
+            context_budget: z.number().positive(),
+          })
+          .passthrough(),
+        rawPayload,
+      );
       if (!payload) return null;
       return {
         type: "usage",
@@ -468,11 +522,16 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
       };
     }
     case "error": {
-      const payload = decodePayload(z.object({
-        message: z.string(),
-        code: z.string().optional(),
-        retryable: z.boolean().optional(),
-      }).passthrough(), rawPayload);
+      const payload = decodePayload(
+        z
+          .object({
+            message: z.string(),
+            code: z.string().optional(),
+            retryable: z.boolean().optional(),
+          })
+          .passthrough(),
+        rawPayload,
+      );
       return payload
         ? {
             type: "error",
@@ -483,19 +542,29 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
         : null;
     }
     case "run_completed": {
-      const payload = decodePayload(z.object({
-        stopped: z.boolean().optional(),
-      }).passthrough(), rawPayload);
+      const payload = decodePayload(
+        z
+          .object({
+            stopped: z.boolean().optional(),
+          })
+          .passthrough(),
+        rawPayload,
+      );
       return payload ? { type: "turn_end", stopped: payload.stopped ?? false } : null;
     }
     case "artifact_upserted": {
-      const payload = decodePayload(z.object({
-        id: z.string().min(1),
-        kind: z.string(),
-        title: z.string(),
-        content: z.string(),
-        metadata: z.record(z.unknown()),
-      }).passthrough(), rawPayload);
+      const payload = decodePayload(
+        z
+          .object({
+            id: z.string().min(1),
+            kind: z.string(),
+            title: z.string(),
+            content: z.string(),
+            metadata: z.record(z.unknown()),
+          })
+          .passthrough(),
+        rawPayload,
+      );
       if (!payload) return null;
       return {
         type: "artifact_upserted",
@@ -513,15 +582,20 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
       };
     }
     case "research_basis_changed": {
-      const payload = decodePayload(z.object({
-        basis: z.enum([
-          "model_knowledge",
-          "externally_verified",
-          "mixed",
-          "verification_unavailable",
-        ]),
-        web_search_available: z.boolean(),
-      }).passthrough(), rawPayload);
+      const payload = decodePayload(
+        z
+          .object({
+            basis: z.enum([
+              "model_knowledge",
+              "externally_verified",
+              "mixed",
+              "verification_unavailable",
+            ]),
+            web_search_available: z.boolean(),
+          })
+          .passthrough(),
+        rawPayload,
+      );
       return payload
         ? {
             type: "research_basis",
@@ -531,33 +605,48 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
         : null;
     }
     case "run_snapshot": {
-      const payload = decodePayload(z.object({
-        state: runProgressStateSchema,
-        snapshot: z.record(z.unknown()),
-      }).passthrough(), rawPayload);
+      const payload = decodePayload(
+        z
+          .object({
+            state: runProgressStateSchema,
+            snapshot: z.record(z.unknown()),
+          })
+          .passthrough(),
+        rawPayload,
+      );
       return payload
         ? { type: "run_snapshot", state: payload.state, snapshot: payload.snapshot }
         : null;
     }
     case "task_progress": {
-      const payload = decodePayload(z.object({
-        state: runProgressStateSchema,
-        message: z.string(),
-      }).passthrough(), rawPayload);
+      const payload = decodePayload(
+        z
+          .object({
+            state: runProgressStateSchema,
+            message: z.string(),
+          })
+          .passthrough(),
+        rawPayload,
+      );
       return payload
         ? { type: "task_progress", state: payload.state, message: payload.message }
         : null;
     }
     case "capabilities_updated": {
-      const payload = decodePayload(z.object({
-        mode: z.string(),
-        workspace_available: z.boolean(),
-        web_search_available: z.boolean(),
-        search: z.string().optional(),
-        code_graph: z.enum(["unavailable", "building", "ready"]).optional(),
-        provider: z.record(z.unknown()),
-        permissions: z.record(z.unknown()),
-      }).passthrough(), rawPayload);
+      const payload = decodePayload(
+        z
+          .object({
+            mode: z.string(),
+            workspace_available: z.boolean(),
+            web_search_available: z.boolean(),
+            search: z.string().optional(),
+            code_graph: z.enum(["unavailable", "building", "ready"]).optional(),
+            provider: z.record(z.unknown()),
+            permissions: z.record(z.unknown()),
+          })
+          .passthrough(),
+        rawPayload,
+      );
       return payload
         ? {
             type: "capabilities_updated",
@@ -572,13 +661,18 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
         : null;
     }
     case "research_source_added": {
-      const payload = decodePayload(z.object({
-        source_id: z.string().nullable(),
-        ordinal: z.number().int().positive(),
-        title: z.string().nullable(),
-        url: z.string().min(1),
-        tool_call_id: z.string().nullable(),
-      }).passthrough(), rawPayload);
+      const payload = decodePayload(
+        z
+          .object({
+            source_id: z.string().nullable(),
+            ordinal: z.number().int().positive(),
+            title: z.string().nullable(),
+            url: z.string().min(1),
+            tool_call_id: z.string().nullable(),
+          })
+          .passthrough(),
+        rawPayload,
+      );
       return payload
         ? {
             type: "research_source_added",
@@ -591,12 +685,17 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
         : null;
     }
     case "document_citation_added": {
-      const payload = decodePayload(z.object({
-        document_id: z.string().min(1),
-        title: z.string(),
-        ordinal: z.number().int().positive(),
-        tool_call_id: z.string().nullable(),
-      }).passthrough(), rawPayload);
+      const payload = decodePayload(
+        z
+          .object({
+            document_id: z.string().min(1),
+            title: z.string(),
+            ordinal: z.number().int().positive(),
+            tool_call_id: z.string().nullable(),
+          })
+          .passthrough(),
+        rawPayload,
+      );
       return payload
         ? {
             type: "document_citation_added",
@@ -608,11 +707,16 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
         : null;
     }
     case "notification": {
-      const payload = decodePayload(z.object({
-        level: z.enum(["info", "warning", "error"]),
-        title: z.string(),
-        message: z.string(),
-      }).passthrough(), rawPayload);
+      const payload = decodePayload(
+        z
+          .object({
+            level: z.enum(["info", "warning", "error"]),
+            title: z.string(),
+            message: z.string(),
+          })
+          .passthrough(),
+        rawPayload,
+      );
       return payload
         ? {
             type: "notification",
@@ -632,18 +736,24 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
 }
 
 function readResearchPayload(value: Record<string, unknown>): ReadyEvent["research"] {
-  const parsed = z.object({
-    research: z.object({
-      basis: z.enum([
-        "model_knowledge",
-        "externally_verified",
-        "mixed",
-        "verification_unavailable",
-      ]),
-      web_search_available: z.boolean(),
-      search_profile_id: z.string().nullable(),
-      warning: z.string().nullable(),
-    }).passthrough().optional(),
-  }).passthrough().safeParse(value);
+  const parsed = z
+    .object({
+      research: z
+        .object({
+          basis: z.enum([
+            "model_knowledge",
+            "externally_verified",
+            "mixed",
+            "verification_unavailable",
+          ]),
+          web_search_available: z.boolean(),
+          search_profile_id: z.string().nullable(),
+          warning: z.string().nullable(),
+        })
+        .passthrough()
+        .optional(),
+    })
+    .passthrough()
+    .safeParse(value);
   return parsed.success ? parsed.data.research : undefined;
 }

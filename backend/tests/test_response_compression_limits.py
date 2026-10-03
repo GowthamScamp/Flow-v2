@@ -31,9 +31,13 @@ from app.search.http_limits import SearchResponseTooLarge, request_bounded
 
 def _provider(kind: str, http: httpx.AsyncClient):
     if kind == "openai":
-        return OpenAICompatibleClient(api_key="secret", model="model", client=http, max_retries=0)
+        return OpenAICompatibleClient(
+            api_key="secret", model="model", client=http, max_retries=0
+        )
     if kind == "openrouter":
-        return OpenRouterClient(api_key="secret", model="model", client=http, max_retries=0)
+        return OpenRouterClient(
+            api_key="secret", model="model", client=http, max_retries=0
+        )
     return OllamaClient(model="model", client=http, max_retries=0)
 
 
@@ -92,7 +96,9 @@ async def test_search_requests_decline_content_encoding_at_the_choke_point():
         return httpx.Response(200, json={})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
-        await request_bounded(http, "GET", "https://search.example/api", max_bytes=1_000)
+        await request_bounded(
+            http, "GET", "https://search.example/api", max_bytes=1_000
+        )
 
     assert seen[0]["accept-encoding"] == "identity"
 
@@ -175,7 +181,9 @@ async def test_identity_content_length_still_short_circuits_before_reading():
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
         async with http.stream("GET", "https://provider.example/models") as response:
             with pytest.raises(ProviderProtocolError, match="too large"):
-                await read_bounded_body(response, max_bytes=50, too_large_message="too large")
+                await read_bounded_body(
+                    response, max_bytes=50, too_large_message="too large"
+                )
 
     assert read is False
 
@@ -240,7 +248,9 @@ async def test_sse_event_split_across_data_lines_is_bounded(monkeypatch):
 async def test_multi_line_sse_event_under_the_bound_still_reassembles():
     """The bound must not break legitimate multi-line `data:` events."""
 
-    body = 'data: {"choices":[{"delta":\ndata: {"content":"hello"}}]}\n\ndata: [DONE]\n\n'
+    body = (
+        'data: {"choices":[{"delta":\ndata: {"content":"hello"}}]}\n\ndata: [DONE]\n\n'
+    )
 
     async def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, text=body)

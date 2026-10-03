@@ -10,7 +10,7 @@ const releasePython = path.join(
   backendDir,
   ".release-venv",
   isWindows ? "Scripts" : "bin",
-  isWindows ? "python.exe" : "python"
+  isWindows ? "python.exe" : "python",
 );
 const script = path.join(here, "generate-icons.py");
 
@@ -24,6 +24,8 @@ const result = spawnSync(releasePython, [script], {
   stdio: "inherit",
 });
 if (result.status !== 0) {
-  console.error("[icons] generation failed; ensure Pillow is installed in the backend environment.");
+  console.error(
+    "[icons] generation failed; ensure Pillow is installed in the backend environment.",
+  );
   process.exit(result.status ?? 1);
 }

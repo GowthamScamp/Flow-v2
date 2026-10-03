@@ -99,11 +99,7 @@ interface ThemeState {
   setFamily: (family: ThemeFamily) => void;
   setAccent: (accent: ThemeAccent) => void;
   /** Adopt what the backend has persisted, without writing back to it. */
-  adopt: (next: {
-    theme: Theme;
-    theme_family: ThemeFamily;
-    accent: ThemeAccent;
-  }) => void;
+  adopt: (next: { theme: Theme; theme_family: ThemeFamily; accent: ThemeAccent }) => void;
   /** Apply the saved theme/family/accent and follow the OS while on "system". */
   init: () => () => void;
 }

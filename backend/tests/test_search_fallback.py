@@ -19,7 +19,11 @@ class _Fake:
         self.calls += 1
         if self.fail:
             raise SearchError(f"{self.name} down")
-        return [SearchResult(title=self.name, url=f"https://{self.name}.example", snippet="")]
+        return [
+            SearchResult(
+                title=self.name, url=f"https://{self.name}.example", snippet=""
+            )
+        ]
 
 
 class _FakeAnswer(_Fake):
@@ -28,7 +32,11 @@ class _FakeAnswer(_Fake):
         if self.fail:
             raise SearchError(f"{self.name} down")
         return SearchResponse(
-            results=[SearchResult(title=self.name, url=f"https://{self.name}.example", snippet="")],
+            results=[
+                SearchResult(
+                    title=self.name, url=f"https://{self.name}.example", snippet=""
+                )
+            ],
             answer=f"answer from {self.name}",
             provider_name=self.name,
         )
@@ -63,7 +71,9 @@ def test_cooldown_skips_failed_provider_then_retries(monkeypatch):
 
     monkeypatch.setattr("app.search.fallback.time.monotonic", fake_monotonic)
     first, second = _Fake("first", fail=True), _Fake("second")
-    chain = FallbackSearchProvider([first, second], failure_threshold=2, cooldown_seconds=100)
+    chain = FallbackSearchProvider(
+        [first, second], failure_threshold=2, cooldown_seconds=100
+    )
 
     asyncio.run(chain.search("q"))  # failure 1, still eligible next time
     asyncio.run(chain.search("q"))  # failure 2 -> cooldown starts

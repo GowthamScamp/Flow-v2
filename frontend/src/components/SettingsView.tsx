@@ -55,11 +55,7 @@ export function SettingsView({
       document.documentElement.style.fontSize = `${Math.round(persisted.font_scale * 100)}%`;
       document.documentElement.classList.toggle("reduced-motion", persisted.reduced_motion);
     };
-  }, [
-    bootstrap.settings.appearance,
-    draft.appearance,
-    adoptTheme,
-  ]);
+  }, [bootstrap.settings.appearance, draft.appearance, adoptTheme]);
 
   async function saveSettings(next = draft) {
     const invalidShortcut = shortcutError(next.keyboard_shortcuts);
@@ -82,7 +78,7 @@ export function SettingsView({
       setStatus(
         desktopWarning
           ? `Settings saved, but desktop preferences could not be applied: ${desktopWarning}`
-          : "Settings saved"
+          : "Settings saved",
       );
       await refresh();
     } catch (error) {
@@ -131,9 +127,7 @@ export function SettingsView({
           <ProviderSettingsPanel
             bootstrap={bootstrap}
             refresh={refresh}
-            onSelect={(selected_provider_id) =>
-              saveSettings({ ...draft, selected_provider_id })
-            }
+            onSelect={(selected_provider_id) => saveSettings({ ...draft, selected_provider_id })}
             onRuntimeChange={() => undefined}
           />
         )}
@@ -141,15 +135,11 @@ export function SettingsView({
           <WorkspaceSection
             bootstrap={bootstrap}
             refresh={refresh}
-            onSelect={(selected_workspace_id) =>
-              saveSettings({ ...draft, selected_workspace_id })
-            }
+            onSelect={(selected_workspace_id) => saveSettings({ ...draft, selected_workspace_id })}
             onRuntimeChange={() => undefined}
           />
         )}
-        {section === "permissions" && (
-          <PermissionSection bootstrap={bootstrap} refresh={refresh} />
-        )}
+        {section === "permissions" && <PermissionSection bootstrap={bootstrap} refresh={refresh} />}
         {section === "research" && (
           <ResearchSection
             bootstrap={bootstrap}
@@ -161,9 +151,7 @@ export function SettingsView({
               // Only clear the selection if the deleted profile was the one
               // selected; otherwise a delete elsewhere would silently switch
               // research off.
-              if (
-                bootstrap.settings.research.selected_search_profile_id !== profileId
-              ) {
+              if (bootstrap.settings.research.selected_search_profile_id !== profileId) {
                 await refresh();
                 return;
               }
@@ -179,9 +167,7 @@ export function SettingsView({
             }}
           />
         )}
-        {section === "code-graph" && (
-          <CodeGraphSection draft={draft} setDraft={setDraft} />
-        )}
+        {section === "code-graph" && <CodeGraphSection draft={draft} setDraft={setDraft} />}
         {(section === "agent" || section === "limits") && (
           <LimitSection draft={draft} setDraft={setDraft} />
         )}
@@ -192,12 +178,7 @@ export function SettingsView({
           <AppearanceSection draft={draft} setDraft={setDraft} view={section} />
         )}
         {(section === "desktop" || section === "diagnostics") && (
-          <DesktopSection
-            bootstrap={bootstrap}
-            draft={draft}
-            setDraft={setDraft}
-            view={section}
-          />
+          <DesktopSection bootstrap={bootstrap} draft={draft} setDraft={setDraft} view={section} />
         )}
         {section === "audit" && <AuditSection />}
 

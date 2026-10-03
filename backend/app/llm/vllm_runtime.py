@@ -115,7 +115,9 @@ class VllmRuntimeSupervisor:
         profile = self.settings.get_provider_profile(provider_id)
         self._require_vllm(profile.kind)
         runtime = self._runtime(provider_id)
-        mode = profile.runtime.mode.value if profile.runtime else VllmMode.EXTERNAL.value
+        mode = (
+            profile.runtime.mode.value if profile.runtime else VllmMode.EXTERNAL.value
+        )
         if mode == VllmMode.EXTERNAL.value:
             runtime.base_url = profile.base_url
             runtime.expected_model = profile.model
@@ -166,8 +168,12 @@ class VllmRuntimeSupervisor:
             runtime.started_at = utc_now()
             runtime.base_url = profile.base_url
             runtime.readers = [
-                asyncio.create_task(self._read_stream(process.stdout, runtime, "stdout")),
-                asyncio.create_task(self._read_stream(process.stderr, runtime, "stderr")),
+                asyncio.create_task(
+                    self._read_stream(process.stdout, runtime, "stdout")
+                ),
+                asyncio.create_task(
+                    self._read_stream(process.stderr, runtime, "stderr")
+                ),
             ]
             runtime.monitor = asyncio.create_task(self._monitor(runtime))
             try:
@@ -187,7 +193,9 @@ class VllmRuntimeSupervisor:
             runtime = self._runtime(provider_id)
             await self._stop_locked(runtime)
             return runtime.public(
-                mode=profile.runtime.mode.value if profile.runtime else VllmMode.EXTERNAL.value
+                mode=profile.runtime.mode.value
+                if profile.runtime
+                else VllmMode.EXTERNAL.value
             )
 
     async def restart(self, provider_id: str) -> dict[str, Any]:
@@ -210,24 +218,36 @@ class VllmRuntimeSupervisor:
     @staticmethod
     def validate_model_path(value: Path | None) -> Path:
         if value is None:
-            raise SettingsValidationError("Select a vLLM model folder containing safetensors.")
+            raise SettingsValidationError(
+                "Select a vLLM model folder containing safetensors."
+            )
         path = value.expanduser().resolve(strict=False)
         if path.is_file() and path.suffix.lower() == ".safetensors":
             path = path.parent
         if not path.is_dir():
-            raise SettingsValidationError("The selected vLLM model folder does not exist.")
+            raise SettingsValidationError(
+                "The selected vLLM model folder does not exist."
+            )
         if not (path / "config.json").is_file():
-            raise SettingsValidationError("The vLLM model folder is missing config.json.")
-        weights = list(path.glob("*.safetensors")) + list(path.glob("*.safetensors.index.json"))
+            raise SettingsValidationError(
+                "The vLLM model folder is missing config.json."
+            )
+        weights = list(path.glob("*.safetensors")) + list(
+            path.glob("*.safetensors.index.json")
+        )
         if not weights:
-            raise SettingsValidationError("The vLLM model folder contains no safetensors weights.")
+            raise SettingsValidationError(
+                "The vLLM model folder contains no safetensors weights."
+            )
         tokenizer_files = (
             "tokenizer.json",
             "tokenizer.model",
             "tokenizer_config.json",
         )
         if not any((path / name).is_file() for name in tokenizer_files):
-            raise SettingsValidationError("The vLLM model folder is missing tokenizer artifacts.")
+            raise SettingsValidationError(
+                "The vLLM model folder is missing tokenizer artifacts."
+            )
         return path
 
     @staticmethod
@@ -236,11 +256,15 @@ class VllmRuntimeSupervisor:
             return None
         path = value.expanduser().resolve(strict=False)
         if not path.is_file():
-            raise SettingsValidationError("The configured vLLM chat template does not exist.")
+            raise SettingsValidationError(
+                "The configured vLLM chat template does not exist."
+            )
         try:
             size = path.stat().st_size
             if size <= 0:
-                raise SettingsValidationError("The configured vLLM chat template is empty.")
+                raise SettingsValidationError(
+                    "The configured vLLM chat template is empty."
+                )
             if size > 2 * 1024 * 1024:
                 raise SettingsValidationError(
                     "The configured vLLM chat template exceeds the 2 MiB limit."
@@ -260,7 +284,9 @@ class VllmRuntimeSupervisor:
         assert profile.runtime is not None
         port = _free_loopback_port()
         profile.base_url = f"http://127.0.0.1:{port}/v1"
-        served_name = profile.runtime.served_model_name or profile.model or model_dir.name
+        served_name = (
+            profile.runtime.served_model_name or profile.model or model_dir.name
+        )
         profile.model = served_name
         self.settings.store.save_provider(profile)
         common = [
@@ -290,9 +316,7 @@ class VllmRuntimeSupervisor:
                 ]
             )
         if profile.runtime.reasoning_parser:
-            common.extend(
-                ["--reasoning-parser", profile.runtime.reasoning_parser]
-            )
+            common.extend(["--reasoning-parser", profile.runtime.reasoning_parser])
         if not _is_windows():
             executable = shutil.which("vllm")
             if not executable:
@@ -329,7 +353,11 @@ class VllmRuntimeSupervisor:
             while asyncio.get_running_loop().time() < deadline:
                 process = runtime.process
                 if process is None or process.returncode is not None:
-                    message = runtime.logs[-1] if runtime.logs else "vLLM exited during startup."
+                    message = (
+                        runtime.logs[-1]
+                        if runtime.logs
+                        else "vLLM exited during startup."
+                    )
                     runtime.state = "failed"
                     runtime.last_error = message
                     raise SettingsValidationError(message)
@@ -344,9 +372,7 @@ class VllmRuntimeSupervisor:
         # owns the port, or the served model name does not match -- and only the
         # first is worth waiting three minutes for.
         detail = f" Last probe: {last_reason}." if last_reason else ""
-        runtime.last_error = (
-            f"vLLM did not become ready within {_READY_DEADLINE_SECONDS:g} seconds.{detail}"
-        )
+        runtime.last_error = f"vLLM did not become ready within {_READY_DEADLINE_SECONDS:g} seconds.{detail}"
         raise SettingsValidationError(runtime.last_error)
 
     @staticmethod
@@ -386,7 +412,10 @@ class VllmRuntimeSupervisor:
         try:
             payload = json.loads(body)
         except (json.JSONDecodeError, UnicodeDecodeError):
-            return False, "/models did not return JSON, so something else may own this port"
+            return (
+                False,
+                "/models did not return JSON, so something else may own this port",
+            )
         models = payload.get("data") if isinstance(payload, dict) else None
         if not isinstance(models, list):
             return False, "/models returned no model list"
@@ -493,7 +522,9 @@ class VllmRuntimeSupervisor:
     @staticmethod
     def _require_vllm(kind: ProviderKind) -> None:
         if kind is not ProviderKind.VLLM:
-            raise SettingsValidationError("runtime management is only available for vLLM")
+            raise SettingsValidationError(
+                "runtime management is only available for vLLM"
+            )
 
 
 async def _wsl_path(executable: str, prefix: list[str], path: Path) -> str:
@@ -543,10 +574,9 @@ async def _run_bounded_helper(
         "env": _runtime_environment(),
     }
     if _is_windows():
-        options["creationflags"] = (
-            getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-            | getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        )
+        options["creationflags"] = getattr(
+            subprocess, "CREATE_NEW_PROCESS_GROUP", 0
+        ) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
     else:
         options["start_new_session"] = True
 
@@ -732,11 +762,15 @@ async def _terminate_windows_process_tree(
             remaining = deadline - asyncio.get_running_loop().time()
             if remaining > 0:
                 try:
-                    await asyncio.wait_for(taskkill.wait(), timeout=min(0.25, remaining))
+                    await asyncio.wait_for(
+                        taskkill.wait(), timeout=min(0.25, remaining)
+                    )
                 except asyncio.TimeoutError:
                     pass
     except (FileNotFoundError, OSError) as exc:
-        warning = f"taskkill could not start ({str(exc)[:500]}); used direct kill fallback"
+        warning = (
+            f"taskkill could not start ({str(exc)[:500]}); used direct kill fallback"
+        )
 
     remaining = deadline - asyncio.get_running_loop().time()
     if process.returncode is None and (warning or remaining <= 0):
@@ -752,15 +786,16 @@ async def _terminate_windows_process_tree(
                 process.kill()
             except (ProcessLookupError, OSError):
                 pass
-            warning = warning or "process did not exit after taskkill; used direct kill fallback"
+            warning = (
+                warning
+                or "process did not exit after taskkill; used direct kill fallback"
+            )
             remaining = deadline - asyncio.get_running_loop().time()
             if process.returncode is None and remaining > 0:
                 try:
                     await asyncio.wait_for(process.wait(), timeout=remaining)
                 except asyncio.TimeoutError:
-                    warning = (
-                        f"{warning}; process handle did not report exit before cleanup deadline"
-                    )
+                    warning = f"{warning}; process handle did not report exit before cleanup deadline"
     return warning
 
 

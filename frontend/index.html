@@ -33,8 +33,7 @@
           var saved = localStorage.getItem("friday:theme") || "system";
           var dark =
             saved === "dark" ||
-            (saved === "system" &&
-              window.matchMedia("(prefers-color-scheme: dark)").matches);
+            (saved === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
           root.classList.toggle("dark", dark);
 
           // "friday" and "default" are the base ramps, and carry no attribute.

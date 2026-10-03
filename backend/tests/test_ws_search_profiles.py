@@ -73,7 +73,9 @@ def _create_research_session(service, cfg) -> str:
     )
 
 
-def test_selected_search_runtime_reports_missing_disabled_and_missing_credentials(v1_runtime):
+def test_selected_search_runtime_reports_missing_disabled_and_missing_credentials(
+    v1_runtime,
+):
     ws_module, service, _ = v1_runtime
 
     with pytest.raises(SearchError, match="No search profile is selected"):
@@ -101,7 +103,9 @@ def test_selected_search_runtime_reports_missing_disabled_and_missing_credential
             kind="tavily",
         ),
     )
-    with pytest.raises(SearchError, match="API key is not configured or is unavailable"):
+    with pytest.raises(
+        SearchError, match="API key is not configured or is unavailable"
+    ):
         ws_module._selected_search_runtime(service)
 
 

@@ -31,10 +31,7 @@ describe("Composer", () => {
    * which is what a real layout would report for hard-wrapped text.
    */
   function stubMeasuredHeight(lineHeight = 24, padding = 20, cssFloor = 0) {
-    const descriptor = Object.getOwnPropertyDescriptor(
-      HTMLElement.prototype,
-      "scrollHeight"
-    );
+    const descriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollHeight");
     Object.defineProperty(HTMLTextAreaElement.prototype, "scrollHeight", {
       configurable: true,
       get(this: HTMLTextAreaElement) {
@@ -104,10 +101,7 @@ describe("Composer", () => {
     // prompt never changes its text. Here the first reading is deliberately
     // wrong and only later readings are honest.
     let firstReadingTaken = false;
-    const descriptor = Object.getOwnPropertyDescriptor(
-      HTMLElement.prototype,
-      "scrollHeight"
-    );
+    const descriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollHeight");
     Object.defineProperty(HTMLTextAreaElement.prototype, "scrollHeight", {
       configurable: true,
       get(this: HTMLTextAreaElement) {
@@ -169,7 +163,7 @@ describe("Composer", () => {
     fireEvent.change(input, { target: { value: "/test provider adapters" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(sendPrompt).toHaveBeenCalledWith(
-      "Run the appropriate repository tests for provider adapters, diagnose failures, and report the exact results."
+      "Run the appropriate repository tests for provider adapters, diagnose failures, and report the exact results.",
     );
   });
 
@@ -196,9 +190,7 @@ describe("Composer", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
 
     expect(input).toHaveValue("keep this draft");
-    await waitFor(() =>
-      expect(screen.getByText(/draft is preserved/i)).toBeInTheDocument()
-    );
+    await waitFor(() => expect(screen.getByText(/draft is preserved/i)).toBeInTheDocument());
   });
 
   it("states what Enter does, rather than leaving it to be discovered", () => {
@@ -224,20 +216,22 @@ describe("Composer @ mentions", () => {
   beforeEach(() => {
     sendPrompt.mockReset().mockReturnValue(true);
     useSession.setState({ connected: true, busy: false, stopping: false, sendPrompt });
-    vi.mocked(backend.workspaceTree).mockReset().mockResolvedValue({
-      root: "C:/repo",
-      entries: [
-        {
-          path: "src",
-          kind: "directory",
-          children: [
-            { path: "src/api/client.ts", kind: "file" },
-            { path: "src/main.tsx", kind: "file" },
-          ],
-        },
-        { path: "README.md", kind: "file" },
-      ],
-    } as never);
+    vi.mocked(backend.workspaceTree)
+      .mockReset()
+      .mockResolvedValue({
+        root: "C:/repo",
+        entries: [
+          {
+            path: "src",
+            kind: "directory",
+            children: [
+              { path: "src/api/client.ts", kind: "file" },
+              { path: "src/main.tsx", kind: "file" },
+            ],
+          },
+          { path: "README.md", kind: "file" },
+        ],
+      } as never);
     vi.mocked(backend.graphSymbols).mockReset().mockResolvedValue([]);
     useComposer.setState({ draft: "" });
   });
@@ -263,7 +257,7 @@ describe("Composer @ mentions", () => {
     // out carrying `undefined` as the workspace, which the backend answers with
     // a 404 per keystroke.
     await waitFor(() =>
-      expect(screen.queryByRole("listbox", { name: /Insert a file/ })).not.toBeInTheDocument()
+      expect(screen.queryByRole("listbox", { name: /Insert a file/ })).not.toBeInTheDocument(),
     );
     expect(backend.workspaceTree).not.toHaveBeenCalled();
     expect(backend.graphSymbols).not.toHaveBeenCalled();
@@ -272,10 +266,7 @@ describe("Composer @ mentions", () => {
   it("does not promise @file in the placeholder when there is no workspace", () => {
     render(<Composer />);
 
-    expect(screen.getByRole("textbox")).toHaveAttribute(
-      "placeholder",
-      "Ask, or use /commands…"
-    );
+    expect(screen.getByRole("textbox")).toHaveAttribute("placeholder", "Ask, or use /commands…");
   });
 
   it("inserts the chosen path in place of what was typed", async () => {
@@ -339,14 +330,21 @@ describe("Composer @ mentions", () => {
     fireEvent.keyDown(input, { key: "Escape" });
 
     await waitFor(() =>
-      expect(screen.queryByRole("listbox", { name: /Insert a file/ })).not.toBeInTheDocument()
+      expect(screen.queryByRole("listbox", { name: /Insert a file/ })).not.toBeInTheDocument(),
     );
     expect(input.value).toBe("look at @cli");
   });
 
   it("offers graph symbols alongside files once enough is typed", async () => {
     vi.mocked(backend.graphSymbols).mockResolvedValue([
-      { id: "n1", label: "build_loop", kind: "code", file: "app/agent/factory.py", line: 48, degree: 9 },
+      {
+        id: "n1",
+        label: "build_loop",
+        kind: "code",
+        file: "app/agent/factory.py",
+        line: 48,
+        degree: 9,
+      },
     ]);
     render(<Composer workspaceId="ws-1" />);
     type(screen.getByRole("textbox"), "@build");
@@ -356,8 +354,8 @@ describe("Composer @ mentions", () => {
 
     await waitFor(() =>
       expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe(
-        "@app/agent/factory.py:48 "
-      )
+        "@app/agent/factory.py:48 ",
+      ),
     );
   });
 
@@ -399,7 +397,7 @@ describe("Composer @ mentions", () => {
     type(screen.getByRole("textbox"), "mail gowtham@example");
 
     await waitFor(() =>
-      expect(screen.queryByRole("listbox", { name: /Insert a file/ })).not.toBeInTheDocument()
+      expect(screen.queryByRole("listbox", { name: /Insert a file/ })).not.toBeInTheDocument(),
     );
   });
 });
@@ -417,7 +415,9 @@ describe("Composer attachments that do not fit a prompt", () => {
       sendPrompt: vi.fn().mockReturnValue(true),
     });
     useComposer.setState({ draft: "" });
-    vi.mocked(backend.addDocument).mockReset().mockResolvedValue({} as never);
+    vi.mocked(backend.addDocument)
+      .mockReset()
+      .mockResolvedValue({} as never);
   });
 
   /**
@@ -445,9 +445,7 @@ describe("Composer attachments that do not fit a prompt", () => {
     const { container } = render(<Composer />);
     choose(container, file("logo.png", "\0\0PNG binary"));
 
-    expect(
-      await screen.findByRole("button", { name: /Add to library/ })
-    ).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /Add to library/ })).toBeInTheDocument();
   });
 
   it("offers the library for a file too large to fit in a prompt", async () => {
@@ -456,9 +454,7 @@ describe("Composer attachments that do not fit a prompt", () => {
     // so what reaches the model is a fragment of it.
     choose(container, file("handbook.md", "a sentence", 4 * 1024 * 1024));
 
-    expect(
-      await screen.findByRole("button", { name: /Add to library/ })
-    ).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /Add to library/ })).toBeInTheDocument();
   });
 
   it("does not offer the library for a file the prompt carried whole", async () => {
@@ -481,14 +477,14 @@ describe("Composer attachments that do not fit a prompt", () => {
 
     await waitFor(() =>
       expect(backend.addDocument).toHaveBeenCalledWith(
-        expect.objectContaining({ filename: "logo.png", content_base64: btoa(whole) })
-      )
+        expect.objectContaining({ filename: "logo.png", content_base64: btoa(whole) }),
+      ),
     );
   });
 
   it("reports an upload failure instead of appearing to succeed", async () => {
     vi.mocked(backend.addDocument).mockRejectedValue(
-      new Error("The document library needs semantic memory")
+      new Error("The document library needs semantic memory"),
     );
     const { container } = render(<Composer />);
     choose(container, file("logo.png", "\0PNG"));
@@ -504,10 +500,7 @@ describe("Composer attachments that do not fit a prompt", () => {
     // itself, so it could never be true and the message was never shown: five
     // files went in, four came out, and nothing said the fifth was dropped.
     const { container } = render(<Composer />);
-    choose(
-      container,
-      ...["a", "b", "c", "d", "e"].map((name) => file(`${name}.md`, "text"))
-    );
+    choose(container, ...["a", "b", "c", "d", "e"].map((name) => file(`${name}.md`, "text")));
 
     expect(await screen.findByText(/Only the first 4 of 5 files/)).toBeInTheDocument();
   });

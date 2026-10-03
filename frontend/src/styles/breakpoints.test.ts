@@ -23,7 +23,7 @@ function widthQueries(): { file: string; value: string }[] {
   return [...files].flatMap(([path, name]) => {
     const source = readFileSync(path, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     return [...source.matchAll(/@media[^{]*?\(\s*(?:max|min)-width\s*:\s*([^)]+?)\s*\)/g)].map(
-      (match) => ({ file: name, value: match[1] })
+      (match) => ({ file: name, value: match[1] }),
     );
   });
 }
@@ -39,10 +39,10 @@ describe("breakpoints", () => {
     // The landing has exactly three cards. Dropping to two columns without
     // spanning the last one leaves it alone on a half-width row, which is what
     // the three-column default was written to avoid.
-    const source = readFileSync(
-      join(process.cwd(), "src", "styles", "hub.css"),
-      "utf8"
-    ).replace(/\/\*[\s\S]*?\*\//g, "");
+    const source = readFileSync(join(process.cwd(), "src", "styles", "hub.css"), "utf8").replace(
+      /\/\*[\s\S]*?\*\//g,
+      "",
+    );
     // Take everything from the 1100px prelude to the start of the next tier;
     // the guard only needs to know the rule lives inside this block.
     const start = source.search(/@media[^{]*\(\s*max-width\s*:\s*1100px\s*\)/);
@@ -69,7 +69,7 @@ describe("breakpoints", () => {
     // has not, and the layout is simply broken there.
     const workbench = readFileSync(
       join(process.cwd(), "src", "components", "Workbench.tsx"),
-      "utf8"
+      "utf8",
     );
 
     expect(workbench).toMatch(/useMediaQuery\(\s*"\(max-width:\s*1100px\)"\s*\)/);

@@ -38,7 +38,8 @@ let tokenPromise: Promise<string | null> | null = null;
 
 export function authToken(): Promise<string | null> {
   if (!tokenPromise) {
-    tokenPromise = window.openFridayDesktop?.getAuthToken?.().catch(() => null) ?? Promise.resolve(null);
+    tokenPromise =
+      window.openFridayDesktop?.getAuthToken?.().catch(() => null) ?? Promise.resolve(null);
   }
   return tokenPromise;
 }
@@ -64,7 +65,7 @@ function boundedSignal(source: AbortSignal | null | undefined, timeoutMs: number
   else source?.addEventListener("abort", onAbort, { once: true });
   const timer = window.setTimeout(
     () => controller.abort(new DOMException("Request timed out", "TimeoutError")),
-    timeoutMs
+    timeoutMs,
   );
   return {
     signal: controller.signal,
@@ -78,7 +79,7 @@ function boundedSignal(source: AbortSignal | null | undefined, timeoutMs: number
 export async function api<T>(
   path: string,
   init: RequestInit = {},
-  timeoutMs = DEFAULT_API_TIMEOUT_MS
+  timeoutMs = DEFAULT_API_TIMEOUT_MS,
 ): Promise<T> {
   const token = await authToken();
   const headers = new Headers(init.headers);
@@ -114,13 +115,14 @@ export async function api<T>(
     bounded.cleanup();
   }
   if (!response.ok) {
-    const record = body && typeof body === "object" ? body as Record<string, unknown> : null;
+    const record = body && typeof body === "object" ? (body as Record<string, unknown>) : null;
     const detail = record?.detail;
     const detailMessage =
       detail && typeof detail === "object"
         ? (detail as Record<string, unknown>).message
         : undefined;
-    const message = detailMessage ?? detail ?? record?.message ?? `Request failed (${response.status})`;
+    const message =
+      detailMessage ?? detail ?? record?.message ?? `Request failed (${response.status})`;
     throw new Error(typeof message === "string" ? message : JSON.stringify(message));
   }
   return body as T;
@@ -130,8 +132,7 @@ export const backend = {
   bootstrap: () => api<Bootstrap>("/bootstrap"),
   saveSettings: (settings: AppSettings) =>
     api<AppSettings>("/settings", { method: "PUT", body: JSON.stringify(settings) }),
-  permissionSettings: () =>
-    api<{ defaults: PermissionMap }>("/settings/permissions"),
+  permissionSettings: () => api<{ defaults: PermissionMap }>("/settings/permissions"),
   savePermissionSettings: (defaults: PermissionMap) =>
     api<{ defaults: PermissionMap }>("/settings/permissions", {
       method: "PUT",
@@ -159,14 +160,14 @@ export const backend = {
     api<ProviderTestResult>(
       `/providers/${encodeURIComponent(id)}/test`,
       { method: "POST" },
-      RUNTIME_START_TIMEOUT_MS
+      RUNTIME_START_TIMEOUT_MS,
     ),
   models: async (id: string) =>
     (
       await api<{ models: ModelInfo[] }>(
         `/providers/${encodeURIComponent(id)}/models`,
         {},
-        RUNTIME_START_TIMEOUT_MS
+        RUNTIME_START_TIMEOUT_MS,
       )
     ).models,
   providerCatalog: async () =>
@@ -174,34 +175,45 @@ export const backend = {
   providerRuntime: (id: string) =>
     api<ProviderRuntimeStatus>(`/providers/${encodeURIComponent(id)}/runtime`),
   startProviderRuntime: (id: string) =>
-    api<ProviderRuntimeStatus>(`/providers/${encodeURIComponent(id)}/runtime/start`, {
-      method: "POST",
-    }, RUNTIME_START_TIMEOUT_MS),
+    api<ProviderRuntimeStatus>(
+      `/providers/${encodeURIComponent(id)}/runtime/start`,
+      {
+        method: "POST",
+      },
+      RUNTIME_START_TIMEOUT_MS,
+    ),
   stopProviderRuntime: (id: string) =>
     api<ProviderRuntimeStatus>(`/providers/${encodeURIComponent(id)}/runtime/stop`, {
       method: "POST",
     }),
   restartProviderRuntime: (id: string) =>
-    api<ProviderRuntimeStatus>(`/providers/${encodeURIComponent(id)}/runtime/restart`, {
-      method: "POST",
-    }, RUNTIME_START_TIMEOUT_MS),
+    api<ProviderRuntimeStatus>(
+      `/providers/${encodeURIComponent(id)}/runtime/restart`,
+      {
+        method: "POST",
+      },
+      RUNTIME_START_TIMEOUT_MS,
+    ),
   providerRuntimeLogs: (id: string, limit = 300) =>
     api<{ provider_id: string; lines: string[] }>(
-      `/providers/${encodeURIComponent(id)}/runtime/logs?limit=${limit}`
+      `/providers/${encodeURIComponent(id)}/runtime/logs?limit=${limit}`,
     ),
   pullOllamaModel: (id: string, model: string) =>
-    api<OperationRecord>(`/providers/${encodeURIComponent(id)}/models/pull`, {
-      method: "POST",
-      body: JSON.stringify({ model }),
-    }, 90_000),
-  operation: (id: string) =>
-    api<OperationRecord>(`/operations/${encodeURIComponent(id)}`),
+    api<OperationRecord>(
+      `/providers/${encodeURIComponent(id)}/models/pull`,
+      {
+        method: "POST",
+        body: JSON.stringify({ model }),
+      },
+      90_000,
+    ),
+  operation: (id: string) => api<OperationRecord>(`/operations/${encodeURIComponent(id)}`),
   cancelOperation: (id: string) =>
     api<OperationRecord>(`/operations/${encodeURIComponent(id)}`, { method: "DELETE" }),
   operations: async (providerId?: string) =>
     (
       await api<{ operations: OperationRecord[] }>(
-        `/operations${providerId ? `?provider_id=${encodeURIComponent(providerId)}` : ""}`
+        `/operations${providerId ? `?provider_id=${encodeURIComponent(providerId)}` : ""}`,
       )
     ).operations,
   searchProfiles: async () =>
@@ -250,46 +262,61 @@ export const backend = {
   deleteWorkspace: (id: string) =>
     api<WorkspaceProfile>(`/workspaces/${encodeURIComponent(id)}`, { method: "DELETE" }),
   workspaceTree: (id: string) =>
-    api<{ root: string; entries: WorkspaceTreeNode[] }>(`/workspaces/${encodeURIComponent(id)}/tree?depth=4`),
+    api<{ root: string; entries: WorkspaceTreeNode[] }>(
+      `/workspaces/${encodeURIComponent(id)}/tree?depth=4`,
+    ),
   readFile: (id: string, path: string) =>
-    api<{ path: string; content: string; sha256: string; language: string }>(`/workspaces/${encodeURIComponent(id)}/file?path=${encodeURIComponent(path)}`),
+    api<{ path: string; content: string; sha256: string; language: string }>(
+      `/workspaces/${encodeURIComponent(id)}/file?path=${encodeURIComponent(path)}`,
+    ),
   saveFile: (id: string, value: { path: string; content: string; expected_sha256: string }) =>
-    api<{ path: string; sha256: string; saved: boolean }>(`/workspaces/${encodeURIComponent(id)}/file`, { method: "PUT", body: JSON.stringify(value) }),
+    api<{ path: string; sha256: string; saved: boolean }>(
+      `/workspaces/${encodeURIComponent(id)}/file`,
+      { method: "PUT", body: JSON.stringify(value) },
+    ),
   createWorkspaceEntry: (id: string, value: { path: string; kind: "file" | "directory" }) =>
     api<{ path: string; kind: "file" | "directory"; created: boolean }>(
       `/workspaces/${encodeURIComponent(id)}/entry`,
-      { method: "POST", body: JSON.stringify(value) }
+      { method: "POST", body: JSON.stringify(value) },
     ),
   renameWorkspaceEntry: (id: string, value: { path: string; new_path: string }) =>
     api<{ path: string; previous_path?: string; renamed: boolean }>(
       `/workspaces/${encodeURIComponent(id)}/entry/rename`,
-      { method: "POST", body: JSON.stringify(value) }
+      { method: "POST", body: JSON.stringify(value) },
     ),
   deleteWorkspaceEntry: (id: string, path: string) =>
     api<{ path: string; kind: "file" | "directory"; removed: number; deleted: boolean }>(
       `/workspaces/${encodeURIComponent(id)}/entry?path=${encodeURIComponent(path)}`,
-      { method: "DELETE" }
+      { method: "DELETE" },
     ),
   searchWorkspace: (id: string, query: string) =>
-    api<{ matches: { path: string; line: number; preview: string }[] }>(`/workspaces/${encodeURIComponent(id)}/search?q=${encodeURIComponent(query)}`),
-  git: (id: string) => api<{ available: boolean; branch: string | null; status: string[]; error: string | null }>(`/workspaces/${encodeURIComponent(id)}/git`),
-  graphStatus: (id: string) =>
-    api<GraphStatus>(`/workspaces/${encodeURIComponent(id)}/graph`),
+    api<{ matches: { path: string; line: number; preview: string }[] }>(
+      `/workspaces/${encodeURIComponent(id)}/search?q=${encodeURIComponent(query)}`,
+    ),
+  git: (id: string) =>
+    api<{ available: boolean; branch: string | null; status: string[]; error: string | null }>(
+      `/workspaces/${encodeURIComponent(id)}/git`,
+    ),
+  graphStatus: (id: string) => api<GraphStatus>(`/workspaces/${encodeURIComponent(id)}/graph`),
   buildGraph: (id: string) =>
     api<GraphBuildResponse>(`/workspaces/${encodeURIComponent(id)}/graph/build`, {
       method: "POST",
     }),
   queryGraph: (id: string, value: GraphQueryInput) =>
-    api<{ output: string }>(`/workspaces/${encodeURIComponent(id)}/graph/query`, {
-      method: "POST",
-      body: JSON.stringify(value),
-    }, 90_000),
+    api<{ output: string }>(
+      `/workspaces/${encodeURIComponent(id)}/graph/query`,
+      {
+        method: "POST",
+        body: JSON.stringify(value),
+      },
+      90_000,
+    ),
   // The map. `focus` omitted means the whole repository collapsed into groups;
   // supplying one asks for that node's neighbourhood instead. The caps live on
   // the server -- these parameters only ever narrow what it would send anyway.
   graphMap: (
     id: string,
-    options: { focus?: string; group?: string; depth?: number; limit?: number } = {}
+    options: { focus?: string; group?: string; depth?: number; limit?: number } = {},
   ) => {
     const query = new URLSearchParams();
     if (options.focus) query.set("focus", options.focus);
@@ -300,19 +327,18 @@ export const backend = {
     return api<GraphMap>(
       `/workspaces/${encodeURIComponent(id)}/graph/data${suffix ? `?${suffix}` : ""}`,
       {},
-      60_000
+      60_000,
     );
   },
   graphSymbols: async (id: string, query: string, limit = 20) =>
     (
       await api<{ symbols: GraphSymbol[] }>(
-        `/workspaces/${encodeURIComponent(id)}/graph/symbols?q=${encodeURIComponent(query)}&limit=${limit}`
+        `/workspaces/${encodeURIComponent(id)}/graph/symbols?q=${encodeURIComponent(query)}&limit=${limit}`,
       )
     ).symbols,
   graphOverview: (id: string) =>
     api<GraphOverview>(`/workspaces/${encodeURIComponent(id)}/graph/overview`),
-  documents: async () =>
-    (await api<{ documents: LibraryDocument[] }>("/documents")).documents,
+  documents: async () => (await api<{ documents: LibraryDocument[] }>("/documents")).documents,
   addDocument: (value: DocumentCreateInput) =>
     // Indexing runs inside the request: the first document also downloads the
     // embedding model, which can take minutes on a slow connection, so this
@@ -324,34 +350,36 @@ export const backend = {
     api<LibraryDocument>(
       `/documents/${encodeURIComponent(id)}/reindex`,
       { method: "POST", body: JSON.stringify(value) },
-      600_000
+      600_000,
     ),
   documentChunks: async (id: string) =>
     (await api<{ chunks: LibraryChunk[] }>(`/documents/${encodeURIComponent(id)}/chunks`)).chunks,
   deleteDocument: (id: string) =>
     api<void>(`/documents/${encodeURIComponent(id)}`, { method: "DELETE" }),
-  instructions: (id: string) => api<{ instructions: { path: string; content: string }[] }>(`/workspaces/${encodeURIComponent(id)}/instructions`),
+  instructions: (id: string) =>
+    api<{ instructions: { path: string; content: string }[] }>(
+      `/workspaces/${encodeURIComponent(id)}/instructions`,
+    ),
   createSession: (value: Record<string, unknown>) =>
     api<SessionSummary>("/sessions", { method: "POST", body: JSON.stringify(value) }),
   sessions: async () => (await api<{ sessions: SessionSummary[] }>("/sessions")).sessions,
-  session: (id: string) =>
-    api<SessionSummary>(`/sessions/${encodeURIComponent(id)}`),
+  session: (id: string) => api<SessionSummary>(`/sessions/${encodeURIComponent(id)}`),
   runs: async (status?: string) =>
     (
       await api<{ runs: RunRecord[] }>(
-        `/runs${status ? `?status=${encodeURIComponent(status)}` : ""}`
+        `/runs${status ? `?status=${encodeURIComponent(status)}` : ""}`,
       )
     ).runs,
   runEvents: async (runId: string, afterSequence = -1) =>
     (
       await api<{ events: Record<string, unknown>[] }>(
-        `/runs/${encodeURIComponent(runId)}/events?after_sequence=${afterSequence}`
+        `/runs/${encodeURIComponent(runId)}/events?after_sequence=${afterSequence}`,
       )
     ).events,
   cancelRun: (runId: string) =>
     api<{ accepted: boolean; status: string; run_id: string }>(
       `/runs/${encodeURIComponent(runId)}/cancel`,
-      { method: "POST" }
+      { method: "POST" },
     ),
   updateSession: (
     id: string,
@@ -360,7 +388,7 @@ export const backend = {
       provider_id?: string | null;
       workspace_id?: string | null;
       permission_mode?: "strict" | "supervised" | "full";
-    }
+    },
   ) =>
     api<SessionSummary>(`/sessions/${encodeURIComponent(id)}`, {
       method: "PATCH",
@@ -369,7 +397,11 @@ export const backend = {
   deleteSession: (id: string) =>
     api<{ status: string }>(`/sessions/${encodeURIComponent(id)}`, { method: "DELETE" }),
   artifacts: async (sessionId: string) =>
-    (await api<{ artifacts: ArtifactRecord[] }>(`/sessions/${encodeURIComponent(sessionId)}/artifacts`)).artifacts,
+    (
+      await api<{ artifacts: ArtifactRecord[] }>(
+        `/sessions/${encodeURIComponent(sessionId)}/artifacts`,
+      )
+    ).artifacts,
   revertCheckpoint: (sessionId: string, artifactId: string) =>
     api<{
       status: "reverted";
@@ -378,17 +410,30 @@ export const backend = {
       sha256: string | null;
       deleted: boolean;
       metadata: Record<string, unknown>;
-    }>(`/sessions/${encodeURIComponent(sessionId)}/checkpoints/${encodeURIComponent(artifactId)}/revert`, {
-      method: "POST",
-    }),
+    }>(
+      `/sessions/${encodeURIComponent(sessionId)}/checkpoints/${encodeURIComponent(artifactId)}/revert`,
+      {
+        method: "POST",
+      },
+    ),
   sources: async (sessionId: string) =>
-    (await api<{ sources: ResearchSource[] }>(`/sessions/${encodeURIComponent(sessionId)}/sources`)).sources,
+    (await api<{ sources: ResearchSource[] }>(`/sessions/${encodeURIComponent(sessionId)}/sources`))
+      .sources,
   notes: async (sessionId: string) =>
-    (await api<{ notes: ResearchNote[] }>(`/sessions/${encodeURIComponent(sessionId)}/notes`)).notes,
+    (await api<{ notes: ResearchNote[] }>(`/sessions/${encodeURIComponent(sessionId)}/notes`))
+      .notes,
   sourceDocuments: async (sessionId: string, sourceId: string) =>
-    (await api<{ documents: ResearchDocument[] }>(`/sessions/${encodeURIComponent(sessionId)}/sources/${encodeURIComponent(sourceId)}/documents`)).documents,
+    (
+      await api<{ documents: ResearchDocument[] }>(
+        `/sessions/${encodeURIComponent(sessionId)}/sources/${encodeURIComponent(sourceId)}/documents`,
+      )
+    ).documents,
   reportCitations: async (artifactId: string) =>
-    (await api<{ citations: ReportCitation[] }>(`/reports/${encodeURIComponent(artifactId)}/citations`)).citations,
+    (
+      await api<{ citations: ReportCitation[] }>(
+        `/reports/${encodeURIComponent(artifactId)}/citations`,
+      )
+    ).citations,
   exportReport: async (artifactId: string, format: "markdown" | "html" | "pdf") => {
     const token = await authToken();
     const bounded = boundedSignal(null, 120_000);
@@ -415,7 +460,9 @@ export const backend = {
       bounded.cleanup();
     }
     const disposition = response.headers.get("content-disposition") ?? "";
-    const filename = /filename="([^"]+)"/.exec(disposition)?.[1] ?? `research-report.${format === "markdown" ? "md" : format}`;
+    const filename =
+      /filename="([^"]+)"/.exec(disposition)?.[1] ??
+      `research-report.${format === "markdown" ? "md" : format}`;
     const url = URL.createObjectURL(payload);
     const anchor = document.createElement("a");
     anchor.href = url;

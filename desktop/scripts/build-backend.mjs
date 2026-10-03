@@ -19,12 +19,12 @@ const releasePython = path.join(
   backendDir,
   ".release-venv",
   isWindows ? "Scripts" : "bin",
-  isWindows ? "python.exe" : "python"
+  isWindows ? "python.exe" : "python",
 );
 if (!existsSync(releasePython)) {
   console.error(
     `[build-backend] verified release environment missing: ${releasePython}\n` +
-      `[build-backend] run "npm run prepare:backend" from desktop first.`
+      `[build-backend] run "npm run prepare:backend" from desktop first.`,
   );
   process.exit(1);
 }
@@ -42,12 +42,12 @@ const preflight = spawnSync(
       "assert os.name != 'nt' or store.durable, 'Windows Credential Manager is unavailable'",
     ].join("; "),
   ],
-  { cwd: backendDir, stdio: "inherit" }
+  { cwd: backendDir, stdio: "inherit" },
 );
 
 if (preflight.status !== 0) {
   console.error(
-    "[build-backend] dependency/credential preflight failed; install the backend project before packaging."
+    "[build-backend] dependency/credential preflight failed; install the backend project before packaging.",
   );
   process.exit(preflight.status ?? 1);
 }
@@ -65,7 +65,7 @@ const result = spawnSync(
     "--workpath",
     "build-server",
   ],
-  { cwd: backendDir, stdio: "inherit" }
+  { cwd: backendDir, stdio: "inherit" },
 );
 
 if (result.status !== 0) {

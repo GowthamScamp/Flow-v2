@@ -198,8 +198,13 @@ def test_a_large_group_is_capped_to_its_best_connected_members():
 
 def test_a_group_that_fits_is_not_reported_as_truncated():
     index = build_index(
-        {"nodes": [_node("a", community=0, name="x"), _node("b", community=0, name="x")],
-         "edges": [_edge("a", "b")]}
+        {
+            "nodes": [
+                _node("a", community=0, name="x"),
+                _node("b", community=0, name="x"),
+            ],
+            "edges": [_edge("a", "b")],
+        }
     )
     key = view_from_index(index).nodes[0].group
 

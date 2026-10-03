@@ -6,7 +6,10 @@ import { Toasts } from "./Toasts";
 function pushNotification(level: "info" | "warning" | "error", title: string) {
   act(() => {
     useSession.setState((state) => ({
-      notifications: [...state.notifications, { type: "notification", level, title, message: `${title} body` }],
+      notifications: [
+        ...state.notifications,
+        { type: "notification", level, title, message: `${title} body` },
+      ],
     }));
   });
 }

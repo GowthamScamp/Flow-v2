@@ -24,7 +24,7 @@ export function WorkspaceSection({
         setStatus(
           window.openFridayDesktop
             ? "No folder selected."
-            : "The native folder picker is available in the desktop app."
+            : "The native folder picker is available in the desktop app.",
         );
         return;
       }
@@ -70,10 +70,7 @@ export function WorkspaceSection({
       {bootstrap.workspaces.map((workspace) => {
         const active = bootstrap.settings.selected_workspace_id === workspace.id;
         return (
-          <article
-            className={`settings-card ${active ? "selected" : ""}`}
-            key={workspace.id}
-          >
+          <article className={`settings-card ${active ? "selected" : ""}`} key={workspace.id}>
             <div className="settings-card-main">
               <span className="provider-badge workspace">⌑</span>
               <div>
@@ -88,13 +85,8 @@ export function WorkspaceSection({
               </div>
             </div>
             <div className="card-actions">
-              {!active && (
-                <button onClick={() => void onSelect(workspace.id)}>Use</button>
-              )}
-              <button
-                className="danger-link"
-                onClick={() => void removeWorkspace(workspace.id)}
-              >
+              {!active && <button onClick={() => void onSelect(workspace.id)}>Use</button>}
+              <button className="danger-link" onClick={() => void removeWorkspace(workspace.id)}>
                 Remove
               </button>
             </div>

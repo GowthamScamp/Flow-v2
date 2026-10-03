@@ -37,5 +37,5 @@ if (!dryRun) {
 console.log(
   `[release-clean] ${dryRun ? "would remove" : "removed"} ${entries.length} generated entr${
     entries.length === 1 ? "y" : "ies"
-  } from ${releaseDir}`
+  } from ${releaseDir}`,
 );

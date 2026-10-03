@@ -11,7 +11,11 @@ from app.settings import ACTIVE_PROVIDER_KINDS, ProviderProfile
 
 def test_registry_covers_every_provider_kind():
     assert set(provider_registry.registrations) == set(ACTIVE_PROVIDER_KINDS)
-    assert {item["id"] for item in provider_catalog()} == {"ollama", "openrouter", "vllm"}
+    assert {item["id"] for item in provider_catalog()} == {
+        "ollama",
+        "openrouter",
+        "vllm",
+    }
 
 
 @pytest.mark.asyncio

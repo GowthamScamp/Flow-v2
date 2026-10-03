@@ -22,7 +22,7 @@ function mount() {
   render(
     <MemoryNavigationProvider>
       <TaskCenter sessions={[]} />
-    </MemoryNavigationProvider>
+    </MemoryNavigationProvider>,
   );
 }
 
@@ -140,7 +140,7 @@ describe("TaskCenter routes a run to its own mode", () => {
       <MemoryNavigationProvider>
         <Probe />
         <TaskCenter sessions={[session]} />
-      </MemoryNavigationProvider>
+      </MemoryNavigationProvider>,
     );
     fireEvent.click(screen.getByRole("button", { name: "Open Task Center" }));
     fireEvent.click(await screen.findByText("A task"));

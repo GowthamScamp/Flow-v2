@@ -29,7 +29,10 @@ class WebSearchTool(Tool):
         "type": "object",
         "properties": {
             "query": {"type": "string", "description": "The search query."},
-            "max_results": {"type": "integer", "description": "How many results (1–10, default 5)."},
+            "max_results": {
+                "type": "integer",
+                "description": "How many results (1–10, default 5).",
+            },
             "sources": {
                 "type": "array",
                 "items": {"type": "string", "enum": ["web", "academic", "discussions"]},
@@ -62,13 +65,17 @@ class WebSearchTool(Tool):
         try:
             if isinstance(ctx.search_provider, AnswerSearchProvider):
                 response = await ctx.search_provider.search_with_answer(
-                    query, max_results=max_results, **({"sources": scoped} if scoped else {})
+                    query,
+                    max_results=max_results,
+                    **({"sources": scoped} if scoped else {}),
                 )
                 results = response.results
                 answer = response.answer
                 provider_label = response.provider_name or provider_label
             else:
-                results = await ctx.search_provider.search(query, max_results=max_results)
+                results = await ctx.search_provider.search(
+                    query, max_results=max_results
+                )
         except Exception as exc:  # e.g. SearchError — surface, don't crash the loop
             return ToolResult.failure(f"search failed: {exc}")
 
@@ -98,13 +105,13 @@ class WebSearchTool(Tool):
                     )
                 )
                 if not over_cap:
-                    source = ctx.notes.register_source(
-                        r.url, r.snippet, title=r.title
-                    )
+                    source = ctx.notes.register_source(r.url, r.snippet, title=r.title)
                     registered_id = source.id
                     if ctx.persist_source is not None:
                         await ctx.persist_source(source, "text/html")
-            marker = f"[s{registered_id}]" if registered_id is not None else "[unregistered]"
+            marker = (
+                f"[s{registered_id}]" if registered_id is not None else "[unregistered]"
+            )
             source_lines.append(f"{marker} {r.title} — {r.url}\n     {r.snippet}")
 
         parts = [

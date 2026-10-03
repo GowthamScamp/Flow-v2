@@ -29,9 +29,12 @@ describe("syntaxHighlight", () => {
     const lines = await highlightCode("const answer: number = 42", "ts", true);
 
     expect(lines).not.toBeNull();
-    expect(lines?.flat().map((token) => token.content).join("")).toBe(
-      "const answer: number = 42"
-    );
+    expect(
+      lines
+        ?.flat()
+        .map((token) => token.content)
+        .join(""),
+    ).toBe("const answer: number = 42");
     expect(lines?.flat().some((token) => Boolean(token.color))).toBe(true);
   });
 

@@ -14,12 +14,11 @@ export function CodeGraphSection({ draft, setDraft }: DraftProps) {
         onChange={(enabled) => patch({ enabled })}
       />
       <p className="settings-hint">
-        open Friday indexes an attached coding workspace with the external{" "}
-        <code>graphify</code> CLI (<code>pip install graphifyy</code>) so the agent
-        can answer structural questions — what calls what, what breaks if this
-        changes — instead of grepping repeatedly. Indexing is local AST parsing
-        only: builds run with credentials stripped from the environment, so nothing
-        is sent to a model.
+        open Friday indexes an attached coding workspace with the external <code>graphify</code> CLI
+        (<code>pip install graphifyy</code>) so the agent can answer structural questions — what
+        calls what, what breaks if this changes — instead of grepping repeatedly. Indexing is local
+        AST parsing only: builds run with credentials stripped from the environment, so nothing is
+        sent to a model.
       </p>
       <TextRow
         label="graphify binary path (optional)"
@@ -54,10 +53,9 @@ export function CodeGraphSection({ draft, setDraft }: DraftProps) {
       <div className="safety-callout">
         <strong>Where the graph lives</strong>
         <p>
-          Each workspace keeps its graph in its own <code>graphify-out/</code>{" "}
-          directory, which is graphify&apos;s convention. Add that directory to the
-          repository&apos;s .gitignore — open Friday never edits your files to do
-          it.
+          Each workspace keeps its graph in its own <code>graphify-out/</code> directory, which is
+          graphify&apos;s convention. Add that directory to the repository&apos;s .gitignore — open
+          Friday never edits your files to do it.
         </p>
       </div>
     </div>

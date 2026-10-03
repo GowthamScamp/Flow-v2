@@ -54,7 +54,9 @@ class SearchDocumentsTool(Tool):
         raw = args.get("limit")
         limit = (
             raw
-            if isinstance(raw, int) and not isinstance(raw, bool) and _MIN_LIMIT <= raw <= _MAX_LIMIT
+            if isinstance(raw, int)
+            and not isinstance(raw, bool)
+            and _MIN_LIMIT <= raw <= _MAX_LIMIT
             else _DEFAULT_LIMIT
         )
 

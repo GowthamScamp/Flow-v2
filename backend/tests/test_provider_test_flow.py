@@ -136,7 +136,8 @@ async def test_openrouter_without_a_model_still_verifies_the_key(tmp_path, monke
             # This mock used to invent `provider_auth_failed`, which nothing
             # raises -- so it passed while the UI's hint for it was dead text.
             raise ProviderConnectionError(
-                "OpenRouter rejected the API key.", code="provider_authentication_failed"
+                "OpenRouter rejected the API key.",
+                code="provider_authentication_failed",
             )
 
         async def aclose(self):
@@ -155,7 +156,9 @@ async def test_openrouter_without_a_model_still_verifies_the_key(tmp_path, monke
 
 
 @pytest.mark.asyncio
-async def test_a_good_key_with_no_model_says_inference_is_unverified(tmp_path, monkeypatch):
+async def test_a_good_key_with_no_model_says_inference_is_unverified(
+    tmp_path, monkeypatch
+):
     service = _service(tmp_path)
     created = service.create_provider(
         ProviderProfileCreate(
@@ -190,7 +193,9 @@ async def test_a_good_key_with_no_model_says_inference_is_unverified(tmp_path, m
 
 
 @pytest.mark.asyncio
-async def test_health_write_failure_does_not_mask_the_provider_error(tmp_path, monkeypatch):
+async def test_health_write_failure_does_not_mask_the_provider_error(
+    tmp_path, monkeypatch
+):
     service = _service(tmp_path)
     created = service.create_provider(
         ProviderProfileCreate(

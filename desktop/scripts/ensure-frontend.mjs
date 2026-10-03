@@ -6,7 +6,9 @@ import path from "node:path";
 function buildFrontend(directory) {
   const npmCli = process.env.npm_execpath;
   if (!npmCli || !existsSync(npmCli)) {
-    throw new Error("Run npm start from desktop, or build first with npm --prefix frontend run build.");
+    throw new Error(
+      "Run npm start from desktop, or build first with npm --prefix frontend run build.",
+    );
   }
   console.log("[dev] renderer missing; building frontend…");
   // Invoke npm's JS entrypoint directly, without shell interpolation of paths.
@@ -15,7 +17,9 @@ function buildFrontend(directory) {
   });
   if (result.error) throw result.error;
   if (result.status !== 0) {
-    throw new Error(`Frontend build failed (${result.status ?? result.signal}). Fix the build before starting.`);
+    throw new Error(
+      `Frontend build failed (${result.status ?? result.signal}). Fix the build before starting.`,
+    );
   }
 }
 
@@ -24,6 +28,8 @@ export function ensureFrontend(directory, build = buildFrontend) {
   if (existsSync(entrypoint)) return;
   build(directory);
   if (!existsSync(entrypoint)) {
-    throw new Error(`Frontend build did not produce ${entrypoint}. Run npm --prefix frontend run build.`);
+    throw new Error(
+      `Frontend build did not produce ${entrypoint}. Run npm --prefix frontend run build.`,
+    );
   }
 }

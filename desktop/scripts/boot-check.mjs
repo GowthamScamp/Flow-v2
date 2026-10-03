@@ -50,10 +50,12 @@ function resolveTarget() {
     const executable = path.join(
       projectDir,
       "release",
-      `open Friday-${process.env.npm_package_version ?? "2.1.3"}-portable.exe`
+      `open Friday-${process.env.npm_package_version ?? "2.1.3"}-portable.exe`,
     );
     if (!existsSync(executable)) {
-      console.error(`[boot-check] portable app not found: ${executable}\nRun "npm run dist:win" first.`);
+      console.error(
+        `[boot-check] portable app not found: ${executable}\nRun "npm run dist:win" first.`,
+      );
       process.exit(1);
     }
     return { command: executable, args: [] };
@@ -79,7 +81,13 @@ delete env.ELECTRON_RUN_AS_NODE; // see dev.mjs
 const smokeUserData = mkdtempSync(path.join(os.tmpdir(), "open-friday-smoke-"));
 env.OPEN_FRIDAY_SMOKE_USER_DATA = smokeUserData;
 
-const targetLabel = explicitTarget ? "release artifact" : portable ? "portable" : packaged ? "packaged" : "dev";
+const targetLabel = explicitTarget
+  ? "release artifact"
+  : portable
+    ? "portable"
+    : packaged
+      ? "packaged"
+      : "dev";
 console.log(`[boot-check] launching ${targetLabel} app…`);
 const child = spawn(command, args, {
   cwd: projectDir,
@@ -233,7 +241,7 @@ async function finish(ok, reason) {
     // the flag under some shells and silently falls back to the dev launcher, so
     // an unqualified PASS could be mistaken for evidence about a shipped binary.
     console.log(
-      `[boot-check] PASS (${targetLabel}) — backend, authenticated transport, and renderer are ready.`
+      `[boot-check] PASS (${targetLabel}) — backend, authenticated transport, and renderer are ready.`,
     );
     process.exit(0);
   }
@@ -289,5 +297,5 @@ if (portable) {
 
 resultTimeout = setTimeout(
   () => void finish(false, `timed out after ${TIMEOUT_MS / 1000}s`),
-  TIMEOUT_MS
+  TIMEOUT_MS,
 );

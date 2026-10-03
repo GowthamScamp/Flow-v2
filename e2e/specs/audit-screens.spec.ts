@@ -72,7 +72,8 @@ function runDir(): string {
 const sessionsFile = () => path.join(runDir(), "audit-sessions.json");
 
 function seededSessions(): Sessions {
-  if (!existsSync(sessionsFile())) throw new Error("the seed test has not created the conversations");
+  if (!existsSync(sessionsFile()))
+    throw new Error("the seed test has not created the conversations");
   return JSON.parse(readFileSync(sessionsFile(), "utf8")) as Sessions;
 }
 
@@ -81,7 +82,7 @@ class Recorder {
 
   constructor(
     private readonly app: AppPage,
-    private readonly combo: string
+    private readonly combo: string,
   ) {}
 
   async shot(screen: string, act: () => Promise<void>): Promise<void> {
@@ -95,7 +96,9 @@ class Recorder {
     }
     const dir = path.join(OUT, this.combo);
     mkdirSync(dir, { recursive: true });
-    await this.app.page.screenshot({ path: path.join(dir, `${screen}.png`) }).catch(() => undefined);
+    await this.app.page
+      .screenshot({ path: path.join(dir, `${screen}.png`) })
+      .catch(() => undefined);
     this.records.push({
       combo: this.combo,
       screen,
@@ -134,7 +137,10 @@ test.describe("screenshot and console audit", () => {
         const recorder = new Recorder(app, combo);
         await recorder.shot("00-onboarding", async () => {
           await settle(app.page, "/");
-          await app.page.getByText(/Connect a model/i).first().waitFor();
+          await app.page
+            .getByText(/Connect a model/i)
+            .first()
+            .waitFor();
         });
         recorder.save("report-onboarding.json");
         await app.context.close();
@@ -142,7 +148,10 @@ test.describe("screenshot and console audit", () => {
     }
   }
 
-  test("seed a provider, a workspace, search and one conversation per mode", async ({ browser, request }) => {
+  test("seed a provider, a workspace, search and one conversation per mode", async ({
+    browser,
+    request,
+  }) => {
     test.setTimeout(300_000);
     if (existsSync(sessionsFile())) return;
     await seedConfiguration(request, path.join(runDir(), "workspace"));
@@ -170,7 +179,10 @@ test.describe("screenshot and console audit", () => {
     await waitForRunToFinish(page, 120_000);
     const research = page.url();
 
-    writeFileSync(sessionsFile(), JSON.stringify({ chat, coding, research } satisfies Sessions, null, 2));
+    writeFileSync(
+      sessionsFile(),
+      JSON.stringify({ chat, coding, research } satisfies Sessions, null, 2),
+    );
     await app.context.close();
   });
 
@@ -199,7 +211,9 @@ test.describe("screenshot and console audit", () => {
 
           await shot("07-coding-conversation", () => settle(page, sessions.coding));
           for (const [index, tab] of ["Plan", "Files", "Changes", "Graph", "Trace"].entries()) {
-            await shot(`${String(8 + index).padStart(2, "0")}-coding-${tab.toLowerCase()}`, () => openTab(page, tab));
+            await shot(`${String(8 + index).padStart(2, "0")}-coding-${tab.toLowerCase()}`, () =>
+              openTab(page, tab),
+            );
           }
 
           await shot("13-research-conversation", () => settle(page, sessions.research));
@@ -228,7 +242,10 @@ test.describe("screenshot and console audit", () => {
           });
           // At narrow widths an open side panel can cover the Stop button; that is
           // recorded by the screenshot, and the run still ends on its own.
-          await page.locator(".composer-stop").click({ timeout: 5_000 }).catch(() => undefined);
+          await page
+            .locator(".composer-stop")
+            .click({ timeout: 5_000 })
+            .catch(() => undefined);
           await waitForRunToFinish(page, 60_000).catch(() => undefined);
           await shot("42-stopped", () => page.waitForTimeout(300));
 
@@ -237,7 +254,10 @@ test.describe("screenshot and console audit", () => {
             await sendPrompt(page, "Please write a short note.");
             await page.getByRole("dialog").waitFor({ timeout: 30_000 });
           });
-          await page.getByRole("button", { name: "Reject", exact: true }).click({ timeout: 5_000 }).catch(() => undefined);
+          await page
+            .getByRole("button", { name: "Reject", exact: true })
+            .click({ timeout: 5_000 })
+            .catch(() => undefined);
           await waitForRunToFinish(page, 60_000).catch(() => undefined);
 
           await shot("44-error", async () => {

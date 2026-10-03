@@ -104,7 +104,7 @@ describe("GraphView", () => {
     fireEvent.dblClick(await screen.findByRole("button", { name: /app\/llm/ }));
 
     await waitFor(() =>
-      expect(backend.graphMap).toHaveBeenCalledWith("ws-1", { group: "app/llm" })
+      expect(backend.graphMap).toHaveBeenCalledWith("ws-1", { group: "app/llm" }),
     );
   });
 
@@ -117,25 +117,33 @@ describe("GraphView", () => {
         map({
           grouped_by: "community",
           nodes: [
-            node({ id: "group:community:7", label: "runtime.py", kind: "group", group: "community:7", size: 73 }),
+            node({
+              id: "group:community:7",
+              label: "runtime.py",
+              kind: "group",
+              group: "community:7",
+              size: 73,
+            }),
           ],
           edges: [],
-        })
+        }),
       )
       .mockResolvedValue(
         map({
           mode: "group",
           focus: "runtime.py",
-          nodes: [node({ id: "n1", label: "GraphifyRuntime", file: "app/graph/runtime.py", line: 40 })],
+          nodes: [
+            node({ id: "n1", label: "GraphifyRuntime", file: "app/graph/runtime.py", line: 40 }),
+          ],
           edges: [],
-        })
+        }),
       );
     render(<GraphView workspaceId="ws-1" />);
 
     fireEvent.dblClick(await screen.findByRole("button", { name: /runtime\.py/ }));
 
     await waitFor(() =>
-      expect(backend.graphMap).toHaveBeenLastCalledWith("ws-1", { group: "community:7" })
+      expect(backend.graphMap).toHaveBeenLastCalledWith("ws-1", { group: "community:7" }),
     );
     expect(await screen.findByText(/In runtime\.py/)).toBeInTheDocument();
     expect(screen.queryByText(/community:7/)).not.toBeInTheDocument();
@@ -147,9 +155,11 @@ describe("GraphView", () => {
         map({
           mode: "group",
           focus: "runtime.py",
-          nodes: [node({ id: "n1", label: "GraphifyRuntime", file: "app/graph/runtime.py", line: 40 })],
+          nodes: [
+            node({ id: "n1", label: "GraphifyRuntime", file: "app/graph/runtime.py", line: 40 }),
+          ],
           edges: [],
-        })
+        }),
       )
       .mockResolvedValue(map({ mode: "focus", focus: "GraphifyRuntime", edges: [] }));
     render(<GraphView workspaceId="ws-1" />);
@@ -160,7 +170,7 @@ describe("GraphView", () => {
       expect(backend.graphMap).toHaveBeenLastCalledWith("ws-1", {
         focus: "n1",
         depth: 2,
-      })
+      }),
     );
   });
 
@@ -199,7 +209,7 @@ describe("GraphView", () => {
         focus: "build_loop",
         nodes: [node({ id: "n1", label: "build_loop", file: "app/agent/factory.py", line: 48 })],
         edges: [],
-      })
+      }),
     );
     render(<GraphView workspaceId="ws-1" onOpenFile={onOpenFile} />);
 
@@ -234,7 +244,12 @@ describe("GraphView", () => {
     // instead of explaining anything. The id is exact.
     const onExplain = vi.fn();
     vi.mocked(backend.graphMap).mockResolvedValue(
-      map({ mode: "focus", focus: "parse", nodes: [node({ id: "n1", label: "parse" })], edges: [] })
+      map({
+        mode: "focus",
+        focus: "parse",
+        nodes: [node({ id: "n1", label: "parse" })],
+        edges: [],
+      }),
     );
     render(<GraphView workspaceId="ws-1" onExplain={onExplain} />);
 
@@ -247,11 +262,16 @@ describe("GraphView", () => {
   it("drills into and explains the node that was clicked when labels collide", async () => {
     const onExplain = vi.fn();
     const twins = [
-      node({ id: "app_agent_loop_init", label: ".__init__()", file: "app/agent/loop.py", line: 54 }),
+      node({
+        id: "app_agent_loop_init",
+        label: ".__init__()",
+        file: "app/agent/loop.py",
+        line: 54,
+      }),
       node({ id: "app_audit_init", label: ".__init__()", file: "app/audit.py", line: 12 }),
     ];
     vi.mocked(backend.graphMap).mockResolvedValue(
-      map({ mode: "group", focus: "ChatMessage", nodes: twins, edges: [] })
+      map({ mode: "group", focus: "ChatMessage", nodes: twins, edges: [] }),
     );
     render(<GraphView workspaceId="ws-1" onExplain={onExplain} />);
 
@@ -265,7 +285,7 @@ describe("GraphView", () => {
       expect(backend.graphMap).toHaveBeenLastCalledWith("ws-1", {
         focus: "app_audit_init",
         depth: 2,
-      })
+      }),
     );
   });
 
@@ -278,7 +298,7 @@ describe("GraphView", () => {
 
   it("says so when the graph has nothing to draw", async () => {
     vi.mocked(backend.graphMap).mockResolvedValue(
-      map({ nodes: [], edges: [], total_nodes: 0, total_edges: 0 })
+      map({ nodes: [], edges: [], total_nodes: 0, total_edges: 0 }),
     );
     render(<GraphView workspaceId="ws-1" />);
 

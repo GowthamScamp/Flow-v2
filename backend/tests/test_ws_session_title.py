@@ -55,13 +55,17 @@ async def _run_until_started(store: SessionStore, session_id: str, *, retain: bo
         retain_history=retain,
         audit_enabled=False,
     )
-    task = asyncio.create_task(connection.run_prompt("Fix the overdraft bug\n\nmore detail"))
+    task = asyncio.create_task(
+        connection.run_prompt("Fix the overdraft bug\n\nmore detail")
+    )
     await loop.started.wait()
     return loop, task
 
 
 @pytest.mark.asyncio
-async def test_a_new_conversation_is_titled_while_its_first_run_is_still_going(tmp_path):
+async def test_a_new_conversation_is_titled_while_its_first_run_is_still_going(
+    tmp_path,
+):
     store = SessionStore(tmp_path / "title.db")
     session_id = await store.create_session("coding")
 
@@ -88,5 +92,8 @@ async def test_a_private_run_leaves_the_conversation_untitled(tmp_path):
 
 
 def test_the_title_is_the_first_line_of_the_prompt():
-    assert _title_from_prompt("\n  Explain this\n[BEGIN USER ATTACHMENT: a.txt]") == "Explain this"
+    assert (
+        _title_from_prompt("\n  Explain this\n[BEGIN USER ATTACHMENT: a.txt]")
+        == "Explain this"
+    )
     assert len(_title_from_prompt("x" * 200)) == 80

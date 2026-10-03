@@ -30,10 +30,24 @@ def _sensitive_key(key: object) -> bool:
         return False
     compact = value.replace("_", "")
     return compact in {
-        "apikey", "token", "accesstoken", "refreshtoken", "idtoken",
-        "password", "passwd", "secret", "clientsecret", "credential",
-        "authorization", "proxyauthorization", "cookie", "setcookie", "privatekey",
-    } or compact.endswith(("apikey", "accesstoken", "refreshtoken", "clientsecret", "privatekey"))
+        "apikey",
+        "token",
+        "accesstoken",
+        "refreshtoken",
+        "idtoken",
+        "password",
+        "passwd",
+        "secret",
+        "clientsecret",
+        "credential",
+        "authorization",
+        "proxyauthorization",
+        "cookie",
+        "setcookie",
+        "privatekey",
+    } or compact.endswith(
+        ("apikey", "accesstoken", "refreshtoken", "clientsecret", "privatekey")
+    )
 
 
 def _redact_string(value: str) -> str:
@@ -50,7 +64,9 @@ def _redact_string(value: str) -> str:
     return output
 
 
-def redact_sensitive(value: Any, *, limit: int = 2000, key: object | None = None) -> Any:
+def redact_sensitive(
+    value: Any, *, limit: int = 2000, key: object | None = None
+) -> Any:
     """Recursively remove secrets and bound audit payload size.
 
     Key-aware redaction catches structured credentials while string scanning
@@ -129,7 +145,9 @@ class AuditLog:
         # Writes own and close their handles synchronously.
         return None
 
-    async def record(self, event: str, session_id: str | None = None, **fields: Any) -> None:
+    async def record(
+        self, event: str, session_id: str | None = None, **fields: Any
+    ) -> None:
         safe_fields = redact_sensitive(fields)
         record = {
             "ts": time.time(),
@@ -360,7 +378,9 @@ class AuditLog:
             temp.replace(self._path)
             for index in range(1, self._backups + 1):
                 try:
-                    self._path.with_name(f"{self._path.name}.{index}").unlink(missing_ok=True)
+                    self._path.with_name(f"{self._path.name}.{index}").unlink(
+                        missing_ok=True
+                    )
                 except OSError:
                     continue
         finally:

@@ -81,7 +81,9 @@ class WriteFileTool(Tool):
             return ToolResult.failure(f"could not write file: {exc}")
 
         verb = "Overwrote" if snapshot.exists else "Created"
-        lines = content.count("\n") + (1 if content and not content.endswith("\n") else 0)
+        lines = content.count("\n") + (
+            1 if content and not content.endswith("\n") else 0
+        )
         checkpoint_error = await record_file_checkpoint(
             ctx,
             path=rel,

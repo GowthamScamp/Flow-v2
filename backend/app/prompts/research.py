@@ -6,7 +6,12 @@ full decompose-to-report workflow end-to-end.
 
 from __future__ import annotations
 
-from .sections import GENERAL_ASSISTANCE, PLANNING_DISCIPLINE, VERIFY_BEFORE_DONE, compose
+from .sections import (
+    GENERAL_ASSISTANCE,
+    PLANNING_DISCIPLINE,
+    VERIFY_BEFORE_DONE,
+    compose,
+)
 
 _RESEARCH_WORKFLOW = """When the user requests sourced research, current information, evidence
 comparison, or a report, use the research tools to produce a well-organized answer whose factual claims

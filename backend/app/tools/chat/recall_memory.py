@@ -55,7 +55,9 @@ class RecallMemoryTool(Tool):
         raw = args.get("limit")
         limit = (
             raw
-            if isinstance(raw, int) and not isinstance(raw, bool) and 1 <= raw <= _MAX_LIMIT
+            if isinstance(raw, int)
+            and not isinstance(raw, bool)
+            and 1 <= raw <= _MAX_LIMIT
             else _DEFAULT_LIMIT
         )
         # Widening to every conversation is explicit. Pulling another

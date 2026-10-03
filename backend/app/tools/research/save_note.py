@@ -21,8 +21,14 @@ class SaveNoteTool(Tool):
     parameters = {
         "type": "object",
         "properties": {
-            "text": {"type": "string", "description": "One factual point, in your own words."},
-            "source": {"type": "string", "description": "The exact fetched source URL."},
+            "text": {
+                "type": "string",
+                "description": "One factual point, in your own words.",
+            },
+            "source": {
+                "type": "string",
+                "description": "The exact fetched source URL.",
+            },
             "excerpt": {
                 "type": "string",
                 "description": "The sentence(s) supporting the fact, copied verbatim from the fetched page.",
@@ -40,7 +46,9 @@ class SaveNoteTool(Tool):
         if not text:
             return ToolResult.failure("note text must not be empty.")
         if not source:
-            return ToolResult.failure("a source is required — every note must be attributable.")
+            return ToolResult.failure(
+                "a source is required — every note must be attributable."
+            )
 
         fetched = ctx.notes.source_for(source)
         # Backward-compatible for direct/offline stores with no source registry;

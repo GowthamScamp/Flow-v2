@@ -125,7 +125,9 @@ class OpenRouterClient(OpenAICompatibleClient):
     ) -> str:
         category = (details.error_type or details.provider_code or "").strip()
         label = f" ({category})" if category else ""
-        http_label = f"HTTP {status_code}" if status_code is not None else "provider error"
+        http_label = (
+            f"HTTP {status_code}" if status_code is not None else "provider error"
+        )
         raw = details.message.strip()
         generic = raw.lower() in {
             "provider returned error",
@@ -133,12 +135,18 @@ class OpenRouterClient(OpenAICompatibleClient):
             "internal server error",
         }
 
-        if status_code in {401, 403} or category in {"authentication", "invalid_api_key"}:
+        if status_code in {401, 403} or category in {
+            "authentication",
+            "invalid_api_key",
+        }:
             return (
                 f"OpenRouter rejected the API key ({http_label}){label}. Re-enter the key in "
                 "Settings and test the provider again."
             )
-        if status_code == 402 or category in {"insufficient_credits", "payment_required"}:
+        if status_code == 402 or category in {
+            "insufficient_credits",
+            "payment_required",
+        }:
             return (
                 f"OpenRouter has insufficient credits or free quota ({http_label}){label}. "
                 "Check the OpenRouter account limits or select an available free model."

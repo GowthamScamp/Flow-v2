@@ -23,7 +23,9 @@ class ValidationError:
     message: str
 
 
-def validate_against_schema(schema: dict[str, Any], value: Any) -> list[ValidationError]:
+def validate_against_schema(
+    schema: dict[str, Any], value: Any
+) -> list[ValidationError]:
     errors: list[ValidationError] = []
     _validate_node(schema, value, "$", errors, depth=0)
     return errors
@@ -71,7 +73,9 @@ def _validate_node(
                 matched = True
                 break
         if not matched:
-            errors.append(ValidationError(path, "did not match any allowed argument shape"))
+            errors.append(
+                ValidationError(path, "did not match any allowed argument shape")
+            )
 
     expected = schema.get("type")
 
@@ -86,11 +90,15 @@ def _validate_node(
 
     if expected == "object":
         if not isinstance(value, dict):
-            errors.append(ValidationError(path, f"expected object, got {_type_of(value)}"))
+            errors.append(
+                ValidationError(path, f"expected object, got {_type_of(value)}")
+            )
             return
         for key in schema.get("required", []):
             if key not in value:
-                errors.append(ValidationError(f"{path}.{key}", "required property missing"))
+                errors.append(
+                    ValidationError(f"{path}.{key}", "required property missing")
+                )
         for key, prop_schema in schema.get("properties", {}).items():
             if key in value:
                 _validate_node(
@@ -111,7 +119,9 @@ def _validate_node(
 
     if expected == "array":
         if not isinstance(value, list):
-            errors.append(ValidationError(path, f"expected array, got {_type_of(value)}"))
+            errors.append(
+                ValidationError(path, f"expected array, got {_type_of(value)}")
+            )
             return
         item_schema = schema.get("items")
         if item_schema:
@@ -128,7 +138,9 @@ def _validate_node(
 
     if expected == "string":
         if not isinstance(value, str):
-            errors.append(ValidationError(path, f"expected string, got {_type_of(value)}"))
+            errors.append(
+                ValidationError(path, f"expected string, got {_type_of(value)}")
+            )
             return
         enum = schema.get("enum")
         if enum is not None and value not in enum:
@@ -138,9 +150,13 @@ def _validate_node(
         if isinstance(pattern, str):
             try:
                 if re.fullmatch(pattern, value) is None:
-                    errors.append(ValidationError(path, "value does not match required pattern"))
+                    errors.append(
+                        ValidationError(path, "value does not match required pattern")
+                    )
             except re.error:
-                errors.append(ValidationError(path, "schema contains an invalid pattern"))
+                errors.append(
+                    ValidationError(path, "schema contains an invalid pattern")
+                )
         return
 
     if expected in ("number", "integer"):
@@ -148,12 +164,18 @@ def _validate_node(
         # Reject NaN/inf too: they're floats but unusable as a tool argument and
         # would otherwise slip through to execute().
         if isinstance(value, bool) or not isinstance(value, (int, float)):
-            errors.append(ValidationError(path, f"expected a number, got {_type_of(value)}"))
+            errors.append(
+                ValidationError(path, f"expected a number, got {_type_of(value)}")
+            )
             return
         if isinstance(value, float) and not math.isfinite(value):
             errors.append(ValidationError(path, "expected a finite number"))
             return
-        if expected == "integer" and isinstance(value, float) and not value.is_integer():
+        if (
+            expected == "integer"
+            and isinstance(value, float)
+            and not value.is_integer()
+        ):
             errors.append(ValidationError(path, "expected an integer"))
         minimum = schema.get("minimum")
         maximum = schema.get("maximum")
@@ -165,7 +187,9 @@ def _validate_node(
 
     if expected == "boolean":
         if not isinstance(value, bool):
-            errors.append(ValidationError(path, f"expected boolean, got {_type_of(value)}"))
+            errors.append(
+                ValidationError(path, f"expected boolean, got {_type_of(value)}")
+            )
         return
 
     # Unknown/absent type: accept. The registry still parsed it as valid JSON.

@@ -70,11 +70,16 @@ async def test_session_and_messages_round_trip(store):
         ChatMessage(
             role="assistant",
             content="on it",
-            tool_calls=[ToolCall(id="c1", name="read_file", arguments='{"file_path":"a.py"}')],
+            tool_calls=[
+                ToolCall(id="c1", name="read_file", arguments='{"file_path":"a.py"}')
+            ],
         ),
     )
     await store.append(
-        sid, ChatMessage(role="tool", content="file contents", tool_call_id="c1", name="read_file")
+        sid,
+        ChatMessage(
+            role="tool", content="file contents", tool_call_id="c1", name="read_file"
+        ),
     )
 
     restored = await store.messages(sid)
@@ -262,9 +267,12 @@ async def test_non_retained_run_purges_every_run_owned_content_table(store):
                 ).fetchone()[0]
                 == 0
             )
-        assert connection.execute(
-            "SELECT COUNT(*) FROM citations WHERE id='private-citation'"
-        ).fetchone()[0] == 0
+        assert (
+            connection.execute(
+                "SELECT COUNT(*) FROM citations WHERE id='private-citation'"
+            ).fetchone()[0]
+            == 0
+        )
 
 
 @pytest.mark.asyncio
@@ -333,7 +341,9 @@ async def test_finishing_a_missing_or_already_terminal_run_fails_closed(store):
 @pytest.mark.asyncio
 async def test_retained_run_keeps_snapshot_and_replay_events(store):
     session_id = await store.create_session("coding")
-    await store.create_run(session_id, "run-retained", "turn-retained", {"mode": "coding"})
+    await store.create_run(
+        session_id, "run-retained", "turn-retained", {"mode": "coding"}
+    )
     await store.append_run_event(
         "run-retained", 0, "message_delta", {"payload": {"delta": "answer"}}, 1.0
     )
@@ -433,9 +443,7 @@ async def test_private_purge_preserves_sources_referenced_by_retained_history(st
         ],
     )
 
-    await store.finish_run(
-        "private-source-run", status="completed", outcome="success"
-    )
+    await store.finish_run("private-source-run", status="completed", outcome="success")
 
     surviving = await store.research_source(source.id)
     assert surviving is not None
@@ -455,7 +463,8 @@ async def test_restored_history_keeps_the_pairing_invariant(store):
         [
             ChatMessage(role="user", content="go"),
             ChatMessage(
-                role="assistant", tool_calls=[ToolCall(id="x1", name="echo", arguments="{}")]
+                role="assistant",
+                tool_calls=[ToolCall(id="x1", name="echo", arguments="{}")],
             ),
             ChatMessage(role="tool", content="ok", tool_call_id="x1", name="echo"),
         ],
@@ -546,7 +555,9 @@ async def test_research_records_round_trip_refresh_and_enforce_provenance(store)
         content="Grounded source text",
     )
     assert len(document.content_hash) == 64
-    assert (await store.research_document(document.id)).content == "Grounded source text"
+    assert (
+        await store.research_document(document.id)
+    ).content == "Grounded source text"
     with pytest.raises(ValueError, match="hash"):
         await store.upsert_research_document(
             "document-bad",
@@ -634,7 +645,9 @@ async def test_research_source_and_session_deletes_cascade(store):
 
 
 @pytest.mark.asyncio
-async def test_run_start_refreshes_retention_activity_and_artifact_ids_are_session_owned(store):
+async def test_run_start_refreshes_retention_activity_and_artifact_ids_are_session_owned(
+    store,
+):
     first = await store.create_session("research")
     before = await store.get_session(first)
     assert before is not None
@@ -841,7 +854,9 @@ def test_ws_resumes_a_session_and_replays_its_history(isolated_db):
         assert any(
             m["role"] == "user" and m["content"] == "first message" for m in history
         ), "the restored conversation comes back"
-        assert all(m["role"] != "system" for m in history), "the prompt isn't replayed to the UI"
+        assert all(m["role"] != "system" for m in history), (
+            "the prompt isn't replayed to the UI"
+        )
 
         # And the loop continues that conversation rather than starting fresh.
         ws.send_json({"type": "prompt", "text": "second message"})
@@ -876,7 +891,9 @@ def test_restored_wire_carries_tool_call_ids_and_args():
     assert assistant["tool_calls"][1]["arguments"] == '{"file_path":"b.py"}'
 
     result = _message_to_wire(
-        ChatMessage(role="tool", content="b contents", tool_call_id="c2", name="read_file")
+        ChatMessage(
+            role="tool", content="b contents", tool_call_id="c2", name="read_file"
+        )
     )
     assert result["tool_call_id"] == "c2", "the result must name the call it answers"
 
@@ -973,7 +990,9 @@ def test_still_opens_its_own_and_older_databases(tmp_path):
 def test_v5_run_schema_migrates_with_retention_enabled(tmp_path):
     path = tmp_path / "v5-runs.db"
     with closing(sqlite3.connect(path)) as conn, conn:
-        conn.execute("CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        conn.execute(
+            "CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+        )
         conn.execute(
             "INSERT INTO schema_meta (key, value) VALUES ('schema_version', '5')"
         )

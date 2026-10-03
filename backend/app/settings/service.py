@@ -56,7 +56,9 @@ class SettingsService:
         if settings.selected_provider_id is not None:
             profile = self.store.get_provider(settings.selected_provider_id)
             if profile.archived or profile.kind not in ACTIVE_PROVIDER_KINDS:
-                raise SettingsValidationError("selected provider is archived or unsupported")
+                raise SettingsValidationError(
+                    "selected provider is archived or unsupported"
+                )
         if settings.selected_workspace_id is not None:
             self.store.get_workspace(settings.selected_workspace_id)
         if settings.research.selected_search_profile_id is not None:
@@ -92,13 +94,20 @@ class SettingsService:
 
     # -- provider profiles ---------------------------------------------
 
-    def list_providers(self, *, enabled_only: bool = False) -> list[ProviderProfilePublic]:
-        return [self._public(profile) for profile in self.store.list_providers(enabled_only=enabled_only)]
+    def list_providers(
+        self, *, enabled_only: bool = False
+    ) -> list[ProviderProfilePublic]:
+        return [
+            self._public(profile)
+            for profile in self.store.list_providers(enabled_only=enabled_only)
+        ]
 
     def get_provider(self, provider_id: str) -> ProviderProfilePublic:
         profile = self.store.get_provider(provider_id)
         if profile.archived:
-            raise SettingsNotFoundError(f"provider profile '{provider_id}' was not found")
+            raise SettingsNotFoundError(
+                f"provider profile '{provider_id}' was not found"
+            )
         return self._public(profile)
 
     def get_provider_profile(self, provider_id: str) -> ProviderProfile:
@@ -118,12 +127,18 @@ class SettingsService:
             **({"id": request.id} if request.id else {}),
         )
         if profile.kind not in ACTIVE_PROVIDER_KINDS:
-            raise SettingsValidationError("only OpenRouter, Ollama, and vLLM are supported")
+            raise SettingsValidationError(
+                "only OpenRouter, Ollama, and vLLM are supported"
+            )
         api_key = request.api_key.get_secret_value() if request.api_key else None
-        if profile.kind in {
-            ProviderKind.OLLAMA,
-            ProviderKind.LOCAL_OPENAI_COMPATIBLE,
-        } and api_key:
+        if (
+            profile.kind
+            in {
+                ProviderKind.OLLAMA,
+                ProviderKind.LOCAL_OPENAI_COMPATIBLE,
+            }
+            and api_key
+        ):
             raise SettingsValidationError("local provider profiles do not use API keys")
         if api_key:
             profile.secret_ref = self.secrets.put(api_key)
@@ -185,7 +200,9 @@ class SettingsService:
             self.store.save_settings(settings)
         return ProviderProfilePublic.from_profile(deleted, credential_available=False)
 
-    def attach_environment_secret(self, provider_id: str, variable_name: str) -> ProviderProfilePublic:
+    def attach_environment_secret(
+        self, provider_id: str, variable_name: str
+    ) -> ProviderProfilePublic:
         profile = self.store.get_provider(provider_id)
         if profile.kind in {
             ProviderKind.OLLAMA,
@@ -199,7 +216,9 @@ class SettingsService:
             self.secrets.delete(old_ref)
         return self._public(saved)
 
-    def resolve_provider_secret(self, profile_or_id: ProviderProfile | str) -> str | None:
+    def resolve_provider_secret(
+        self, profile_or_id: ProviderProfile | str
+    ) -> str | None:
         profile = (
             profile_or_id
             if isinstance(profile_or_id, ProviderProfile)
@@ -217,8 +236,12 @@ class SettingsService:
         error: str | None = None,
     ) -> ProviderProfilePublic:
         profile = self.store.get_provider(provider_id)
-        profile.last_health = ProviderHealth.HEALTHY if healthy else ProviderHealth.UNHEALTHY
-        profile.last_error = None if healthy else (error or "provider health check failed")[:2_000]
+        profile.last_health = (
+            ProviderHealth.HEALTHY if healthy else ProviderHealth.UNHEALTHY
+        )
+        profile.last_error = (
+            None if healthy else (error or "provider health check failed")[:2_000]
+        )
         profile.last_checked_at = utc_now()
         return self._public(self.store.save_provider(profile))
 
@@ -242,7 +265,9 @@ class SettingsService:
 
         return self.store.get_search_profile(profile_id)
 
-    def get_selected_search_profile(self, *, require_enabled: bool = True) -> SearchProfile | None:
+    def get_selected_search_profile(
+        self, *, require_enabled: bool = True
+    ) -> SearchProfile | None:
         """Resolve the selected internal profile for research runtime construction."""
 
         profile_id = self.get_settings().research.selected_search_profile_id
@@ -253,7 +278,9 @@ class SettingsService:
             raise SettingsValidationError(f"search profile '{profile_id}' is disabled")
         return profile
 
-    def create_search_profile(self, request: SearchProfileCreate) -> SearchProfilePublic:
+    def create_search_profile(
+        self, request: SearchProfileCreate
+    ) -> SearchProfilePublic:
         request_data = request.model_dump(exclude={"id", "api_key"})
         profile = SearchProfile(
             **request_data,
@@ -361,7 +388,9 @@ class SettingsService:
         profile.last_health = (
             SearchProfileHealth.HEALTHY if healthy else SearchProfileHealth.UNHEALTHY
         )
-        profile.last_error = None if healthy else (error or "search health check failed")[:2_000]
+        profile.last_error = (
+            None if healthy else (error or "search health check failed")[:2_000]
+        )
         profile.last_checked_at = utc_now()
         return self._search_public(self.store.save_search_profile(profile))
 
@@ -405,7 +434,9 @@ class SettingsService:
                 available = self.secrets.get(profile.secret_ref) is not None
             except SecretStoreError:
                 available = False
-        return ProviderProfilePublic.from_profile(profile, credential_available=available)
+        return ProviderProfilePublic.from_profile(
+            profile, credential_available=available
+        )
 
     def _search_public(self, profile: SearchProfile) -> SearchProfilePublic:
         available = False
@@ -423,9 +454,13 @@ class SettingsService:
         if not path.is_dir():
             raise SettingsValidationError("workspace path is not a directory")
         if path == Path(path.anchor):
-            raise SettingsValidationError("a filesystem root cannot be registered as a workspace")
+            raise SettingsValidationError(
+                "a filesystem root cannot be registered as a workspace"
+            )
         if str(path.anchor).startswith("\\\\"):
-            raise SettingsValidationError("network-share workspaces are disabled by default")
+            raise SettingsValidationError(
+                "network-share workspaces are disabled by default"
+            )
 
 
 __all__ = [

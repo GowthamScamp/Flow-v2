@@ -36,10 +36,7 @@ export function SessionList({
 
   async function refresh() {
     try {
-      const [sessions, runs] = await Promise.all([
-        backend.sessions(),
-        backend.runs(),
-      ]);
+      const [sessions, runs] = await Promise.all([backend.sessions(), backend.runs()]);
       setRows(sessions);
       setActiveSessionIds(
         new Set(
@@ -52,10 +49,10 @@ export function SessionList({
                 "executing",
                 "verifying",
                 "awaiting_approval",
-              ].includes(run.status)
+              ].includes(run.status),
             )
-            .map((run) => run.session_id)
-        )
+            .map((run) => run.session_id),
+        ),
       );
       setStatus("");
     } catch (error) {
@@ -145,7 +142,11 @@ export function SessionList({
                     <button type="submit" disabled={!title.trim()} aria-label="Save title">
                       <Check aria-hidden size={12} />
                     </button>
-                    <button type="button" onClick={() => setEditing(null)} aria-label="Cancel rename">
+                    <button
+                      type="button"
+                      onClick={() => setEditing(null)}
+                      aria-label="Cancel rename"
+                    >
                       <X aria-hidden size={12} />
                     </button>
                   </form>
@@ -174,11 +175,7 @@ export function SessionList({
                             badge because it can never be changed in place. */}
                         <span
                           className={`mode-badge ${
-                            row.mode === "research"
-                              ? "research"
-                              : row.mode === "chat"
-                                ? "chat"
-                                : ""
+                            row.mode === "research" ? "research" : row.mode === "chat" ? "chat" : ""
                           }`}
                         >
                           {row.mode === "research"

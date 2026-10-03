@@ -35,7 +35,11 @@ async def test_session_prune_is_strict_and_cascades_dependents(tmp_path):
         "old-artifact", old, run_id="old-run", kind="report", title="Old", content="old"
     )
     source = await store.upsert_research_source(
-        "old-source", old, run_id="old-run", url="https://example.com/old", status="fetched"
+        "old-source",
+        old,
+        run_id="old-run",
+        url="https://example.com/old",
+        status="fetched",
     )
     await store.upsert_research_document(
         "old-document", source.id, media_type="text/plain", content="old evidence"
@@ -51,9 +55,15 @@ async def test_session_prune_is_strict_and_cascades_dependents(tmp_path):
 
     cutoff = 1_000.0
     with closing(sqlite3.connect(path)) as connection, connection:
-        connection.execute("UPDATE sessions SET updated_at=? WHERE id=?", (cutoff - 10, old))
-        connection.execute("UPDATE sessions SET updated_at=? WHERE id=?", (cutoff, boundary))
-        connection.execute("UPDATE sessions SET updated_at=? WHERE id=?", (cutoff + 10, fresh))
+        connection.execute(
+            "UPDATE sessions SET updated_at=? WHERE id=?", (cutoff - 10, old)
+        )
+        connection.execute(
+            "UPDATE sessions SET updated_at=? WHERE id=?", (cutoff, boundary)
+        )
+        connection.execute(
+            "UPDATE sessions SET updated_at=? WHERE id=?", (cutoff + 10, fresh)
+        )
 
     assert await store.prune_older_than(cutoff) == [old]
     assert await store.get_session(old) is None
@@ -66,8 +76,18 @@ async def test_session_prune_is_strict_and_cascades_dependents(tmp_path):
     assert await store.get_session(boundary) is not None
     assert await store.get_session(fresh) is not None
     with closing(sqlite3.connect(path)) as connection, connection:
-        assert connection.execute("SELECT COUNT(*) FROM plans WHERE session_id=?", (old,)).fetchone()[0] == 0
-        assert connection.execute("SELECT COUNT(*) FROM approvals WHERE session_id=?", (old,)).fetchone()[0] == 0
+        assert (
+            connection.execute(
+                "SELECT COUNT(*) FROM plans WHERE session_id=?", (old,)
+            ).fetchone()[0]
+            == 0
+        )
+        assert (
+            connection.execute(
+                "SELECT COUNT(*) FROM approvals WHERE session_id=?", (old,)
+            ).fetchone()[0]
+            == 0
+        )
 
 
 @pytest.mark.asyncio
@@ -75,14 +95,17 @@ async def test_audit_prune_compacts_rotations_keeps_boundary_and_can_append(tmp_
     path = tmp_path / "audit.log"
     cutoff = 1_000.0
     path.with_name("audit.log.2").write_text(
-        json.dumps({"ts": cutoff - 1, "event": "old", "api_key": "sk-old-secret"}) + "\n",
+        json.dumps({"ts": cutoff - 1, "event": "old", "api_key": "sk-old-secret"})
+        + "\n",
         encoding="utf-8",
     )
     path.with_name("audit.log.1").write_text(
         json.dumps({"ts": cutoff, "event": "boundary"}) + "\n",
         encoding="utf-8",
     )
-    path.write_text(json.dumps({"ts": cutoff + 1, "event": "new"}) + "\n", encoding="utf-8")
+    path.write_text(
+        json.dumps({"ts": cutoff + 1, "event": "new"}) + "\n", encoding="utf-8"
+    )
     log = AuditLog(path, backups=2)
 
     assert await log.prune_older_than(cutoff) == {"kept": 2, "removed": 1}

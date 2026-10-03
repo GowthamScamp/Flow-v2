@@ -32,7 +32,9 @@ def test_chat_has_no_tools_when_memory_is_off():
 
 
 def test_chat_gains_retrieval_when_a_library_is_available():
-    loop = build_general_loop(library=_StubLibrary(), memory=_StubMemory(), session_id="s1")
+    loop = build_general_loop(
+        library=_StubLibrary(), memory=_StubMemory(), session_id="s1"
+    )
 
     assert _names(loop) == ["search_documents", "recall_memory"]
 

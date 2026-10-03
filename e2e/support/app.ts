@@ -22,7 +22,7 @@ export interface AppPage {
 export async function openApp(
   browser: Browser,
   viewport: { width: number; height: number },
-  colorScheme: Scheme
+  colorScheme: Scheme,
 ): Promise<AppPage> {
   const context = await browser.newContext({ viewport, colorScheme });
   await context.addInitScript((token: string) => {
@@ -51,7 +51,10 @@ export function watchProblems(page: Page): Problem[] {
     const reason = request.failure()?.errorText ?? "";
     // Navigations and polls cancelled by the page itself are not failures.
     if (!reason.includes("ERR_ABORTED")) {
-      problems.push({ kind: "requestfailed", text: `${request.method()} ${request.url()} ${reason}` });
+      problems.push({
+        kind: "requestfailed",
+        text: `${request.method()} ${request.url()} ${reason}`,
+      });
     }
   });
   page.on("response", (response) => {
@@ -72,7 +75,7 @@ export async function api<T>(
   request: APIRequestContext,
   method: Method,
   route: string,
-  body?: unknown
+  body?: unknown,
 ): Promise<T> {
   const response = await request.fetch(`/api/v1${route}`, {
     method,
@@ -101,7 +104,10 @@ interface AppSettings {
  * and mark onboarding complete. The built-in DuckDuckGo fallback is switched off
  * so research runs only ever reach the stand-in search server.
  */
-export async function seedConfiguration(request: APIRequestContext, workspacePath: string): Promise<void> {
+export async function seedConfiguration(
+  request: APIRequestContext,
+  workspacePath: string,
+): Promise<void> {
   await api(request, "POST", "/providers", {
     id: "scripted",
     name: "Scripted model",
@@ -129,13 +135,24 @@ export async function seedConfiguration(request: APIRequestContext, workspacePat
     selected_provider_id: "scripted",
     selected_workspace_id: "demo",
     onboarding_completed: true,
-    research: { ...settings.research, selected_search_profile_id: "local-searxng", fallback_enabled: false },
+    research: {
+      ...settings.research,
+      selected_search_profile_id: "local-searxng",
+      fallback_enabled: false,
+    },
   });
 }
 
 /** Seed once per run: later spec files reuse what an earlier one configured. */
-export async function ensureSeeded(request: APIRequestContext, workspacePath: string): Promise<void> {
-  const providers = await api<{ id: string }[] | { providers: { id: string }[] }>(request, "GET", "/providers");
+export async function ensureSeeded(
+  request: APIRequestContext,
+  workspacePath: string,
+): Promise<void> {
+  const providers = await api<{ id: string }[] | { providers: { id: string }[] }>(
+    request,
+    "GET",
+    "/providers",
+  );
   const list = Array.isArray(providers) ? providers : providers.providers;
   if (!list.some((provider) => provider.id === "scripted")) {
     await seedConfiguration(request, workspacePath);
@@ -151,6 +168,9 @@ export async function sendPrompt(page: Page, text: string): Promise<void> {
 }
 
 export async function waitForRunToFinish(page: Page, timeout = 90_000): Promise<void> {
-  await page.locator(".composer-stop").waitFor({ state: "visible", timeout: 15_000 }).catch(() => undefined);
+  await page
+    .locator(".composer-stop")
+    .waitFor({ state: "visible", timeout: 15_000 })
+    .catch(() => undefined);
   await page.waitForFunction(() => !document.querySelector(".composer-stop"), null, { timeout });
 }

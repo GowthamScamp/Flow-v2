@@ -30,16 +30,34 @@ class PolicyResult:
 _I = re.IGNORECASE | re.DOTALL
 
 _DENY_PATTERNS: list[tuple[re.Pattern[str], str]] = [
-    (re.compile(r"\brm\s+(-[a-z]*\s+)*(-rf|-fr|-r\s+-f)\s+/(\s|$)", _I), "recursive delete of the filesystem root"),
-    (re.compile(r"\brm\s+-rf\s+~(/|\s|$)", _I), "recursive delete of the home directory"),
+    (
+        re.compile(r"\brm\s+(-[a-z]*\s+)*(-rf|-fr|-r\s+-f)\s+/(\s|$)", _I),
+        "recursive delete of the filesystem root",
+    ),
+    (
+        re.compile(r"\brm\s+-rf\s+~(/|\s|$)", _I),
+        "recursive delete of the home directory",
+    ),
     (re.compile(r":\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:", _I), "fork bomb"),
     (re.compile(r"\bmkfs(\.\w+)?\b", _I), "filesystem format"),
-    (re.compile(r"\bdd\b.*\bof=/dev/(sd|nvme|hd|disk)", _I), "raw write to a block device"),
+    (
+        re.compile(r"\bdd\b.*\bof=/dev/(sd|nvme|hd|disk)", _I),
+        "raw write to a block device",
+    ),
     (re.compile(r"\b(shutdown|reboot|halt|poweroff)\b", _I), "host power control"),
     (re.compile(r">\s*/dev/(sd|nvme|hd)\w*", _I), "redirect over a block device"),
-    (re.compile(r"\bchmod\s+-R\s+0*000\s+/", _I), "stripping all permissions from root"),
-    (re.compile(r"\b(format-volume|clear-disk|initialize-disk)\b", _I), "Windows disk destruction"),
-    (re.compile(r"\b(stop-computer|restart-computer)\b", _I), "Windows host power control"),
+    (
+        re.compile(r"\bchmod\s+-R\s+0*000\s+/", _I),
+        "stripping all permissions from root",
+    ),
+    (
+        re.compile(r"\b(format-volume|clear-disk|initialize-disk)\b", _I),
+        "Windows disk destruction",
+    ),
+    (
+        re.compile(r"\b(stop-computer|restart-computer)\b", _I),
+        "Windows host power control",
+    ),
     (
         re.compile(
             r"\b(remove-item|del|erase|rd|rmdir)\b[^\r\n]*"
@@ -62,16 +80,25 @@ _DENY_PATTERNS: list[tuple[re.Pattern[str], str]] = [
 _DESTRUCTIVE_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\brm\s+(-[a-z]*\s+)*", _I), "deletes files"),
     (re.compile(r"\brmdir\b", _I), "removes a directory"),
-    (re.compile(r"\b(remove-item|del|erase|clear-content)\b", _I), "deletes Windows files/content"),
+    (
+        re.compile(r"\b(remove-item|del|erase|clear-content)\b", _I),
+        "deletes Windows files/content",
+    ),
     (re.compile(r"\b(move-item|rename-item)\b", _I), "moves/renames Windows files"),
     (re.compile(r"\bgit\s+push\b", _I), "pushes to a remote"),
     (re.compile(r"\bgit\s+reset\s+--hard\b", _I), "discards local changes"),
     (re.compile(r"\bgit\s+clean\b", _I), "deletes untracked files"),
-    (re.compile(r"\bgit\s+(?:checkout|restore)\s+--\s", _I), "discards changes to files"),
+    (
+        re.compile(r"\bgit\s+(?:checkout|restore)\s+--\s", _I),
+        "discards changes to files",
+    ),
     (re.compile(r"\bdd\b", _I), "raw disk write"),
     (re.compile(r"\bmv\b", _I), "moves/overwrites files"),
     (re.compile(r"\b(npm|pnpm|yarn)\s+publish\b", _I), "publishes a package"),
-    (re.compile(r"\b(?:pip|python\s+-m\s+pip)\s+.*\buninstall\b", _I), "uninstalls packages"),
+    (
+        re.compile(r"\b(?:pip|python\s+-m\s+pip)\s+.*\buninstall\b", _I),
+        "uninstalls packages",
+    ),
     (
         re.compile(
             r"\b(?:curl|wget|invoke-webrequest|iwr)\b.*"
@@ -94,7 +121,9 @@ _DESTRUCTIVE_PATTERNS: list[tuple[re.Pattern[str], str]] = [
 _NETWORK_PATTERNS: list[re.Pattern[str]] = [
     re.compile(r"\b(curl|wget|invoke-webrequest|iwr|invoke-restmethod|irm)\b", _I),
     re.compile(r"\b(git\s+(clone|fetch|pull|ls-remote)|ssh|scp|sftp|ftp|telnet)\b", _I),
-    re.compile(r"\b(pip|pip3|npm|pnpm|yarn|cargo|go)\s+(install|add|download|get)\b", _I),
+    re.compile(
+        r"\b(pip|pip3|npm|pnpm|yarn|cargo|go)\s+(install|add|download|get)\b", _I
+    ),
     re.compile(r"\bpython\s+-m\s+pip\s+(install|download)\b", _I),
     re.compile(r"\b(npx|docker\s+(pull|login|push)|winget|choco)\b", _I),
 ]
@@ -105,9 +134,7 @@ _PACKAGE_INSTALL_PATTERN = re.compile(
     r"|\b(?:npx|winget|choco)\b",
     _I,
 )
-_GIT_REMOTE_PATTERN = re.compile(
-    r"\bgit\s+(?:clone|fetch|pull|push|ls-remote)\b", _I
-)
+_GIT_REMOTE_PATTERN = re.compile(r"\bgit\s+(?:clone|fetch|pull|push|ls-remote)\b", _I)
 _GIT_WRITE_PATTERN = re.compile(
     r"\bgit\s+(?:add|commit|checkout|switch|reset|clean|merge|rebase|"
     r"cherry-pick|revert|tag|stash|rm|mv)\b",

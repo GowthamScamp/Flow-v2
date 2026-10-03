@@ -97,7 +97,9 @@ def bound_session(tmp_path, monkeypatch):
     services.reset_services()
 
 
-def test_closes_the_provider_client_when_session_start_fails(bound_session, monkeypatch):
+def test_closes_the_provider_client_when_session_start_fails(
+    bound_session, monkeypatch
+):
     client, session_id = bound_session
     recorded = _RecordingClient()
 
@@ -121,7 +123,9 @@ def test_closes_the_provider_client_when_session_start_fails(bound_session, monk
     )
 
 
-def test_closing_the_client_does_not_mask_the_original_failure(bound_session, monkeypatch):
+def test_closing_the_client_does_not_mask_the_original_failure(
+    bound_session, monkeypatch
+):
     """A failure to close must not replace the error the user needs to read."""
 
     client, session_id = bound_session
@@ -163,4 +167,6 @@ def test_a_successful_start_leaves_the_client_open(bound_session, monkeypatch):
     with client.websocket_connect(f"/api/v2/ws?session_id={session_id}") as ws:
         ready = ws.receive_json()
         assert ready["type"] == "ready", ready
-        assert recorded.closed == 0, "the client was closed while the session still needed it"
+        assert recorded.closed == 0, (
+            "the client was closed while the session still needed it"
+        )

@@ -36,7 +36,9 @@ class _RecordingRuntime:
         )
 
 
-def test_coding_session_start_reads_graph_status_off_the_event_loop(tmp_path, monkeypatch):
+def test_coding_session_start_reads_graph_status_off_the_event_loop(
+    tmp_path, monkeypatch
+):
     import app.config as config_module
     from app import services, ws
     from app.main import app

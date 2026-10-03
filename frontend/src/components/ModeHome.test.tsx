@@ -17,8 +17,7 @@ import { ModeHome } from "./ModeHome";
 const { refresh } = vi.hoisted(() => ({ refresh: vi.fn(async () => undefined) }));
 
 vi.mock("../store/app", () => ({
-  useApp: (selector: (state: { refresh: () => Promise<void> }) => unknown) =>
-    selector({ refresh }),
+  useApp: (selector: (state: { refresh: () => Promise<void> }) => unknown) => selector({ refresh }),
 }));
 
 vi.mock("../api/client", () => ({
@@ -80,7 +79,7 @@ function renderHome() {
       <ConfirmProvider>
         <HomeTestRoute />
       </ConfirmProvider>
-    </MemoryNavigationProvider>
+    </MemoryNavigationProvider>,
   );
 }
 
@@ -116,7 +115,7 @@ describe("ModeHome", () => {
     await waitFor(() =>
       expect(backend.updateSession).toHaveBeenCalledWith("s1", {
         title: "Rewrite the parser",
-      })
+      }),
     );
     expect(refresh).toHaveBeenCalled();
   });
@@ -140,9 +139,9 @@ describe("ModeHome", () => {
 
     expect(screen.getByText("Older conversation 14")).toBeInTheDocument();
     // One per row; the header's "Select all" is deliberately excluded.
-    expect(
-      screen.getAllByRole("checkbox", { name: /^Select (?!all conversations)/ })
-    ).toHaveLength(16);
+    expect(screen.getAllByRole("checkbox", { name: /^Select (?!all conversations)/ })).toHaveLength(
+      16,
+    );
   });
 
   it("deletes a selection in one confirmed action", async () => {
@@ -195,7 +194,7 @@ describe("ModeHome", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Delete 2" }));
 
     expect(
-      await screen.findByText("1 of 2 could not be deleted. The rest were removed.")
+      await screen.findByText("1 of 2 could not be deleted. The rest were removed."),
     ).toBeInTheDocument();
   });
 
@@ -203,9 +202,7 @@ describe("ModeHome", () => {
     renderHome();
 
     fireEvent.click(screen.getByRole("button", { name: "Delete Refactor the parser" }));
-    expect(
-      await screen.findByText("Delete “Refactor the parser”?")
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Delete “Refactor the parser”?")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
 
     await waitFor(() => expect(backend.deleteSession).toHaveBeenCalledWith("s1"));

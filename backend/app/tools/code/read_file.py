@@ -24,9 +24,24 @@ class ReadFileTool(Tool):
     parameters = {
         "type": "object",
         "properties": {
-            "file_path": {"type": "string", "minLength": 1, "maxLength": 2_000, "description": "Path relative to the workspace root."},
-            "offset": {"type": "integer", "minimum": 1, "maximum": 10_000_000, "description": "1-indexed line to start from."},
-            "limit": {"type": "integer", "minimum": 0, "maximum": _MAX_LINES, "description": "Max number of lines to return."},
+            "file_path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2_000,
+                "description": "Path relative to the workspace root.",
+            },
+            "offset": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10_000_000,
+                "description": "1-indexed line to start from.",
+            },
+            "limit": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": _MAX_LINES,
+                "description": "Max number of lines to return.",
+            },
         },
         "required": ["file_path"],
     }
@@ -39,7 +54,9 @@ class ReadFileTool(Tool):
         if not path.exists():
             return ToolResult.failure(f"file not found: {args['file_path']}")
         if path.is_dir():
-            return ToolResult.failure(f"{args['file_path']} is a directory; use list_dir.")
+            return ToolResult.failure(
+                f"{args['file_path']} is a directory; use list_dir."
+            )
 
         # Clamp: a model may pass 0, a negative, or a huge value; a naive slice
         # would then return the wrong lines or nothing.

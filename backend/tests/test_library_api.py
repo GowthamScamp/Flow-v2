@@ -61,7 +61,9 @@ def enabled(api_client, monkeypatch):
 
         async def forget_document(self, document_id):
             self.stored = [
-                item for item in self.stored if item[1].get("document_id") != document_id
+                item
+                for item in self.stored
+                if item[1].get("document_id") != document_id
             ]
 
         async def health(self):
@@ -69,7 +71,9 @@ def enabled(api_client, monkeypatch):
 
     vectors = _Vectors()
     monkeypatch.setattr("app.memory.vector.build_vector_store", lambda **kw: vectors)
-    monkeypatch.setattr("app.services.build_vector_store", lambda **kw: vectors, raising=False)
+    monkeypatch.setattr(
+        "app.services.build_vector_store", lambda **kw: vectors, raising=False
+    )
     return vectors
 
 
@@ -77,7 +81,10 @@ def _upload(client, name="notes.md", body=b"Wombats are nocturnal marsupials."):
     return client.post(
         "/api/v1/documents",
         headers=_headers(),
-        json={"filename": name, "content_base64": base64.b64encode(body).decode("ascii")},
+        json={
+            "filename": name,
+            "content_base64": base64.b64encode(body).decode("ascii"),
+        },
     )
 
 
@@ -94,7 +101,9 @@ def test_a_document_is_uploaded_indexed_and_listed(api_client, enabled):
 
 
 def test_an_unreadable_file_is_refused_with_a_reason(api_client, enabled):
-    response = _upload(api_client, name="logo.png", body=b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 8)
+    response = _upload(
+        api_client, name="logo.png", body=b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 8
+    )
 
     assert response.status_code == 422
     assert "does not look like text" in response.json()["detail"]["message"]
@@ -120,9 +129,12 @@ def test_chunks_can_be_inspected(api_client, enabled):
 def test_a_document_can_be_deleted(api_client, enabled):
     document = _upload(api_client).json()
 
-    assert api_client.delete(
-        f"/api/v1/documents/{document['id']}", headers=_headers()
-    ).status_code == 204
+    assert (
+        api_client.delete(
+            f"/api/v1/documents/{document['id']}", headers=_headers()
+        ).status_code
+        == 204
+    )
 
     listed = api_client.get("/api/v1/documents", headers=_headers()).json()
     assert listed["documents"] == []
@@ -218,7 +230,9 @@ def test_reindexing_replaces_what_the_document_says(api_client, enabled):
 def test_reindexing_keeps_the_same_library_entry(api_client, enabled):
     document = _upload(api_client).json()
 
-    reindexed = _reindex(api_client, document["id"], b"Badgers are nocturnal mustelids.").json()
+    reindexed = _reindex(
+        api_client, document["id"], b"Badgers are nocturnal mustelids."
+    ).json()
 
     assert reindexed["id"] == document["id"]
     assert reindexed["title"] == document["title"]
@@ -291,7 +305,9 @@ def test_a_document_over_the_general_body_limit_can_still_be_added(api_client, e
     assert response.json()["status"] == "ready"
 
 
-def test_a_document_reindex_over_the_general_body_limit_is_accepted(api_client, enabled):
+def test_a_document_reindex_over_the_general_body_limit_is_accepted(
+    api_client, enabled
+):
     document = _upload(api_client).json()
 
     response = _reindex(api_client, document["id"], _large_text(7 * 1024 * 1024))
@@ -313,7 +329,9 @@ def test_other_routes_keep_the_general_body_limit(api_client):
     assert response.json()["detail"]["code"] == "request_too_large"
 
 
-def test_a_document_past_the_library_limit_is_refused_before_it_is_read(api_client, enabled):
+def test_a_document_past_the_library_limit_is_refused_before_it_is_read(
+    api_client, enabled
+):
     from app.rag.limits import LIBRARY_UPLOAD_BODY
 
     response = api_client.post(

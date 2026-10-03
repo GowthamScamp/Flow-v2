@@ -16,11 +16,15 @@ from app.search.tavily import TavilySearchProvider
 class _StreamResponse:
     status_code = 200
 
-    def __init__(self, chunks: list[bytes], *, content_length: int | None = None) -> None:
+    def __init__(
+        self, chunks: list[bytes], *, content_length: int | None = None
+    ) -> None:
         self._chunks = chunks
         self.read_count = 0
         self.headers = (
-            {"content-length": str(content_length)} if content_length is not None else {}
+            {"content-length": str(content_length)}
+            if content_length is not None
+            else {}
         )
 
     async def aiter_bytes(self, *, chunk_size: int | None = None):
@@ -59,7 +63,9 @@ class _StreamingClient:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["tavily", "searxng"])
-async def test_search_response_stream_is_capped_before_full_download(monkeypatch, kind: str):
+async def test_search_response_stream_is_capped_before_full_download(
+    monkeypatch, kind: str
+):
     if kind == "tavily":
         from app.search import tavily as module
 
@@ -96,7 +102,9 @@ class _SlowClient:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["tavily", "searxng"])
-async def test_search_total_deadline_stops_slow_trickle_transport(monkeypatch, kind: str):
+async def test_search_total_deadline_stops_slow_trickle_transport(
+    monkeypatch, kind: str
+):
     if kind == "tavily":
         from app.search import tavily as module
 

@@ -66,7 +66,9 @@ class _SwitchingProvider:
 
     async def search(self, query: str, *, max_results: int = 5):
         return [
-            SearchResult(title="Fallback hit", url="https://fallback.example/a", snippet="s")
+            SearchResult(
+                title="Fallback hit", url="https://fallback.example/a", snippet="s"
+            )
         ]
 
 
@@ -163,7 +165,9 @@ def test_registered_sources_stream_to_the_client_and_replay(runtime, monkeypatch
 
     # Persisted before it was sent: the durable run log replays it verbatim.
     run_id = added[0]["run_id"]
-    stored = asyncio.run(SessionStore(cfg.db_path).run_events(run_id, after_sequence=-1))
+    stored = asyncio.run(
+        SessionStore(cfg.db_path).run_events(run_id, after_sequence=-1)
+    )
     replayed = [row for row in stored if row.event_type == "research_source_added"]
     assert len(replayed) == 1
     assert replayed[0].payload["payload"]["url"] == "https://sources.example/one"

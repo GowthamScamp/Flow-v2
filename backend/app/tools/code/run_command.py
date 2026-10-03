@@ -35,9 +35,22 @@ class RunCommandTool(Tool):
     parameters = {
         "type": "object",
         "properties": {
-            "command": {"type": "string", "minLength": 1, "maxLength": 32_768, "description": "The shell command to run."},
-            "timeout_s": {"type": "integer", "minimum": 1, "maximum": 600, "description": f"Max seconds to run (default {DEFAULT_TIMEOUT_S})."},
-            "network": {"type": "boolean", "description": "Allow network egress (default false). Sandbox-enforced."},
+            "command": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 32_768,
+                "description": "The shell command to run.",
+            },
+            "timeout_s": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 600,
+                "description": f"Max seconds to run (default {DEFAULT_TIMEOUT_S}).",
+            },
+            "network": {
+                "type": "boolean",
+                "description": "Allow network egress (default false). Sandbox-enforced.",
+            },
         },
         "required": ["command"],
     }
@@ -58,7 +71,9 @@ class RunCommandTool(Tool):
             needs_approval=policy.verdict == Verdict.NEEDS_APPROVAL,
             summary=command,
             detail=review_detail(policy),
-            kind="destructive_command" if policy.verdict == Verdict.NEEDS_APPROVAL else "command",
+            kind="destructive_command"
+            if policy.verdict == Verdict.NEEDS_APPROVAL
+            else "command",
         )
         if gate is not None:
             return gate

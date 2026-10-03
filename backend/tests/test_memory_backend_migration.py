@@ -22,12 +22,15 @@ from app.settings.store import SCHEMA_VERSION
 def _rewind_to_v9(db_path, *, enabled: bool) -> None:
     with closing(sqlite3.connect(db_path)) as connection, connection:
         connection.row_factory = sqlite3.Row
-        row = connection.execute("SELECT payload_json FROM app_settings WHERE singleton_id = 1").fetchone()
+        row = connection.execute(
+            "SELECT payload_json FROM app_settings WHERE singleton_id = 1"
+        ).fetchone()
         payload = json.loads(row["payload_json"])
         payload["memory"]["enabled"] = enabled
         payload["memory"].pop("backend", None)
         connection.execute(
-            "UPDATE app_settings SET payload_json = ? WHERE singleton_id = 1", (json.dumps(payload),)
+            "UPDATE app_settings SET payload_json = ? WHERE singleton_id = 1",
+            (json.dumps(payload),),
         )
         connection.execute("DELETE FROM settings_migrations WHERE version = 10")
         connection.execute("PRAGMA user_version = 9")
@@ -36,7 +39,9 @@ def _rewind_to_v9(db_path, *, enabled: bool) -> None:
 def _backend(db_path) -> str:
     with closing(sqlite3.connect(db_path)) as connection, connection:
         connection.row_factory = sqlite3.Row
-        row = connection.execute("SELECT payload_json FROM app_settings WHERE singleton_id = 1").fetchone()
+        row = connection.execute(
+            "SELECT payload_json FROM app_settings WHERE singleton_id = 1"
+        ).fetchone()
     return json.loads(row["payload_json"])["memory"]["backend"]
 
 

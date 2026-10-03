@@ -119,7 +119,9 @@ async def test_live_qdrant_round_trip_and_cleanup():
     store = QdrantVectorStore(
         url=os.getenv("QDRANT_URL", "http://127.0.0.1:6333"),
         api_key=os.getenv("QDRANT_API_KEY") or None,
-        collection_prefix=os.getenv("QDRANT_COLLECTION_PREFIX", "open_friday_live_test"),
+        collection_prefix=os.getenv(
+            "QDRANT_COLLECTION_PREFIX", "open_friday_live_test"
+        ),
         embedding_model=os.getenv("QDRANT_EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5"),
         timeout_seconds=30,
     )
@@ -185,7 +187,9 @@ async def test_live_fastembed_local_qdrant_round_trip_and_cleanup():
                 store.recall(text, limit=1, session_id=session_id), timeout=120
             )
             assert recalled and recalled[0].text == text
-            assert any(cache_path.rglob("*")), "FastEmbed did not populate its model cache"
+            assert any(cache_path.rglob("*")), (
+                "FastEmbed did not populate its model cache"
+            )
 
             await asyncio.wait_for(store.delete_session(session_id), timeout=60)
             assert not await asyncio.wait_for(

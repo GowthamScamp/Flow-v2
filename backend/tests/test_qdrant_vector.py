@@ -126,7 +126,9 @@ async def test_session_deletion_retries_qdrant_cleanup_from_durable_outbox(
                 raise VectorStoreUnavailable("offline")
 
     vectors = Deletions()
-    monkeypatch.setattr("app.memory.vector.build_vector_store", lambda **_kwargs: vectors)
+    monkeypatch.setattr(
+        "app.memory.vector.build_vector_store", lambda **_kwargs: vectors
+    )
 
     degraded = await flush_vector_deletions(sessions)
     assert degraded["pending"] == 1
@@ -162,13 +164,17 @@ async def test_recall_can_be_restricted_to_one_kind_of_memory():
     turns = await store.recall("python", limit=5, source_type="conversation_turn")
 
     assert [item.metadata.get("document_id") for item in documents] == ["d1"]
-    assert all(item.metadata.get("source_type") == "conversation_turn" for item in turns)
+    assert all(
+        item.metadata.get("source_type") == "conversation_turn" for item in turns
+    )
 
 
 @pytest.mark.asyncio
 async def test_recall_without_a_filter_still_returns_everything():
     store = _memory_store()
-    await store.remember("a turn", {"session_id": "s1", "source_type": "conversation_turn"})
+    await store.remember(
+        "a turn", {"session_id": "s1", "source_type": "conversation_turn"}
+    )
     await store.remember("a document", {"document_id": "d1", "source_type": "document"})
 
     assert len(await store.recall("a", limit=5)) == 2

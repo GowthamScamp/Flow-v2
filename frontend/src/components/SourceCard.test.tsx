@@ -63,11 +63,7 @@ describe("SourceChip link safety", () => {
   it("renders a non-navigable chip for a non-http scheme", () => {
     // No producer stores such a URL today, but React does not sanitize href,
     // so the guard lives here rather than relying on every upstream writer.
-    render(
-      <SourceChipRow
-        sources={[{ ...source, url: "javascript:alert(document.domain)" }]}
-      />
-    );
+    render(<SourceChipRow sources={[{ ...source, url: "javascript:alert(document.domain)" }]} />);
 
     expect(screen.queryByRole("link")).toBeNull();
     expect(document.querySelector(".source-chip-inert")).not.toBeNull();
@@ -114,7 +110,7 @@ describe("DocumentChip", () => {
           },
         ]}
         documents={[citation]}
-      />
+      />,
     );
 
     expect(screen.getByText("example.com")).toBeInTheDocument();

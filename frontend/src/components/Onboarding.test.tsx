@@ -141,9 +141,13 @@ const healthy = {
 
 async function reachSafetyStep() {
   fireEvent.click(screen.getByRole("button", { name: /^continue$/i }));
-  expect(await screen.findByRole("heading", { name: /open a project folder/i })).toBeInTheDocument();
+  expect(
+    await screen.findByRole("heading", { name: /open a project folder/i }),
+  ).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: /continue/i }));
-  expect(await screen.findByRole("heading", { name: /choose an approval posture/i })).toBeInTheDocument();
+  expect(
+    await screen.findByRole("heading", { name: /choose an approval posture/i }),
+  ).toBeInTheDocument();
 }
 
 describe("Onboarding", () => {
@@ -168,14 +172,14 @@ describe("Onboarding", () => {
     await waitFor(() =>
       expect(backend.updateWorkspace).toHaveBeenCalledWith(workspace.id, {
         permission_mode: "strict",
-      })
+      }),
     );
     expect(backend.saveSettings).toHaveBeenCalledWith(
       expect.objectContaining({
         selected_provider_id: provider.id,
         selected_workspace_id: workspace.id,
         default_permission_mode: "strict",
-      })
+      }),
     );
     expect(onComplete).toHaveBeenCalledOnce();
   });
@@ -210,9 +214,11 @@ describe("Onboarding", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: /save and continue/i }));
 
-    expect(await screen.findByRole("heading", { name: /open a project folder/i })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: /open a project folder/i }),
+    ).toBeInTheDocument();
     expect(backend.createProvider).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: "openrouter", api_key: "sk-or-typed" })
+      expect.objectContaining({ kind: "openrouter", api_key: "sk-or-typed" }),
     );
   });
 
@@ -250,9 +256,13 @@ describe("Onboarding", () => {
 
     expect(screen.getAllByRole("button", { name: /openrouter|ollama|vllm/i })).toHaveLength(3);
     fireEvent.click(screen.getByRole("button", { name: /configure later/i }));
-    expect(await screen.findByRole("heading", { name: /open a project folder/i })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: /open a project folder/i }),
+    ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /configure later/i }));
-    expect(await screen.findByRole("heading", { name: /choose an approval posture/i })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: /choose an approval posture/i }),
+    ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /open workbench/i }));
 
     await waitFor(() => expect(onComplete).toHaveBeenCalledOnce());
@@ -262,7 +272,7 @@ describe("Onboarding", () => {
         selected_provider_id: null,
         selected_workspace_id: null,
         default_permission_mode: "supervised",
-      })
+      }),
     );
     expect(backend.testProvider).not.toHaveBeenCalled();
     expect(backend.createProvider).not.toHaveBeenCalled();

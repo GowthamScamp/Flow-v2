@@ -101,7 +101,9 @@ class TavilySearchProvider(SearchProvider):
         if resp.status_code == 401:
             raise SearchError("Tavily rejected the API key (401).")
         if resp.status_code != 200:
-            raise SearchError(f"Tavily returned HTTP {resp.status_code}: {resp.text[:200]}")
+            raise SearchError(
+                f"Tavily returned HTTP {resp.status_code}: {resp.text[:200]}"
+            )
 
         try:
             data = resp.json()
@@ -114,9 +116,13 @@ class TavilySearchProvider(SearchProvider):
             raise SearchError("Tavily returned an invalid results list.")
         return [
             SearchResult(
-                title=str(r.get("title") or r.get("url") or "untitled")[:_MAX_TITLE_CHARS],
+                title=str(r.get("title") or r.get("url") or "untitled")[
+                    :_MAX_TITLE_CHARS
+                ],
                 url=str(r.get("url") or "")[:_MAX_URL_CHARS],
-                snippet=str(r.get("content") or r.get("snippet") or "")[:_MAX_SNIPPET_CHARS],
+                snippet=str(r.get("content") or r.get("snippet") or "")[
+                    :_MAX_SNIPPET_CHARS
+                ],
             )
             for r in results[:limit]
             if isinstance(r, dict)

@@ -6,7 +6,12 @@ import pytest
 
 from app.operations.manager import OperationManager
 from app.operations.models import OperationStatus
-from app.settings import MemorySecretStore, ProviderProfile, SettingsService, SettingsStore
+from app.settings import (
+    MemorySecretStore,
+    ProviderProfile,
+    SettingsService,
+    SettingsStore,
+)
 
 
 class _PullClient:
@@ -20,7 +25,9 @@ class _PullClient:
 
 @pytest.mark.asyncio
 async def test_ollama_pull_operation_persists_progress(tmp_path, monkeypatch):
-    service = SettingsService(SettingsStore(tmp_path / "settings.db"), MemorySecretStore())
+    service = SettingsService(
+        SettingsStore(tmp_path / "settings.db"), MemorySecretStore()
+    )
     service.store.save_provider(
         ProviderProfile(id="local", name="Local Ollama", kind="ollama", model="")
     )

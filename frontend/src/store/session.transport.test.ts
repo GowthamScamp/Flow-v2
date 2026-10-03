@@ -2,11 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({
   authToken: vi.fn(async () => null as string | null),
-  sessions: vi.fn(async () => [{
-    id: "session-1",
-    mode: "coding",
-    requires_rebind: false,
-  }]),
+  sessions: vi.fn(async () => [
+    {
+      id: "session-1",
+      mode: "coding",
+      requires_rebind: false,
+    },
+  ]),
   createSession: vi.fn(async () => ({ id: "new-session" })),
   artifacts: vi.fn(async () => []),
 }));
@@ -64,7 +66,7 @@ function envelope(
   type: string,
   payload: Record<string, unknown>,
   sequence: number,
-  runId: string | null = "run-1"
+  runId: string | null = "run-1",
 ) {
   return {
     version: "2.0",
@@ -79,12 +81,17 @@ function envelope(
 }
 
 function ready(sequence = 1) {
-  return envelope("ready", {
-    mode: "coding",
-    demo: false,
-    history: [],
-    adapters: { llm: "test", search: "none", sandbox: "local", memory: "none" },
-  }, sequence, null);
+  return envelope(
+    "ready",
+    {
+      mode: "coding",
+      demo: false,
+      history: [],
+      adapters: { llm: "test", search: "none", sandbox: "local", memory: "none" },
+    },
+    sequence,
+    null,
+  );
 }
 
 async function waitForSockets(count: number): Promise<void> {
@@ -95,11 +102,13 @@ describe("session transport coordination", () => {
   beforeEach(() => {
     vi.stubGlobal("WebSocket", FakeWebSocket);
     FakeWebSocket.instances = [];
-    api.sessions.mockResolvedValue([{
-      id: "session-1",
-      mode: "coding",
-      requires_rebind: false,
-    }]);
+    api.sessions.mockResolvedValue([
+      {
+        id: "session-1",
+        mode: "coding",
+        requires_rebind: false,
+      },
+    ]);
     api.createSession.mockResolvedValue({ id: "new-session" });
     useSession.getState().setTransportEnabled(false);
     useSession.setState({
@@ -127,17 +136,29 @@ describe("session transport coordination", () => {
     const first = FakeWebSocket.instances[0];
     first.open();
     first.message(ready());
-    first.message(envelope("run_snapshot", {
-      state: "planning",
-      snapshot: {},
-    }, 1));
-    first.message(envelope("approval_required", {
-      id: "approval-1",
-      kind: "write",
-      summary: "Write app.ts",
-      detail: "diff",
-      proposed_content: "content",
-    }, 2));
+    first.message(
+      envelope(
+        "run_snapshot",
+        {
+          state: "planning",
+          snapshot: {},
+        },
+        1,
+      ),
+    );
+    first.message(
+      envelope(
+        "approval_required",
+        {
+          id: "approval-1",
+          kind: "write",
+          summary: "Write app.ts",
+          detail: "diff",
+          proposed_content: "content",
+        },
+        2,
+      ),
+    );
 
     expect(useSession.getState().busy).toBe(true);
     expect(useSession.getState().approval?.id).toBe("approval-1");
@@ -175,11 +196,13 @@ describe("session transport coordination", () => {
       timeline: [{ kind: "user", id: "old", text: "old session" }],
     });
 
-    api.sessions.mockResolvedValue([{
-      id: "session-2",
-      mode: "research",
-      requires_rebind: false,
-    }]);
+    api.sessions.mockResolvedValue([
+      {
+        id: "session-2",
+        mode: "research",
+        requires_rebind: false,
+      },
+    ]);
     useSession.getState().connect("research", "session-2");
 
     expect(first.readyState).toBe(FakeWebSocket.CLOSED);
@@ -213,9 +236,7 @@ describe("session transport coordination", () => {
     second.message(ready(2));
 
     expect(second.sent).toEqual([]);
-    expect(
-      useSession.getState().timeline.filter((item) => item.kind === "user")
-    ).toHaveLength(1);
+    expect(useSession.getState().timeline.filter((item) => item.kind === "user")).toHaveLength(1);
   });
 
   it("resolves a first prompt as unsent when its connection is retired before ready", async () => {
@@ -240,9 +261,10 @@ describe("session transport coordination", () => {
   it("latches first-prompt submission before session creation can race", async () => {
     let resolveCreate!: (value: { id: string }) => void;
     api.createSession.mockImplementationOnce(
-      () => new Promise((resolve) => {
-        resolveCreate = resolve;
-      })
+      () =>
+        new Promise((resolve) => {
+          resolveCreate = resolve;
+        }),
     );
     useSession.getState().startConversation("coding");
     useSession.getState().setTransportEnabled(true);

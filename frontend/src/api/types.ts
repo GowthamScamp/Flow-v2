@@ -24,10 +24,7 @@ export type PermissionCapability =
   | "local_models";
 export type PermissionMap = Record<PermissionCapability, PermissionDecision>;
 export type ResearchBasis =
-  | "model_knowledge"
-  | "externally_verified"
-  | "mixed"
-  | "verification_unavailable";
+  "model_knowledge" | "externally_verified" | "mixed" | "verification_unavailable";
 export type ThemeMode = "light" | "dark" | "system";
 /** Palette family. Orthogonal to light/dark and to the accent. */
 export type ThemeFamily = "friday" | "aurora" | "forest" | "sand" | "mono";
@@ -395,12 +392,7 @@ export interface ProviderTestResult {
 }
 
 export type OperationStatus =
-  | "queued"
-  | "running"
-  | "succeeded"
-  | "failed"
-  | "cancelled"
-  | "interrupted";
+  "queued" | "running" | "succeeded" | "failed" | "cancelled" | "interrupted";
 
 export interface OperationRecord {
   id: string;

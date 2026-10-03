@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-_BANK_PY = '''\
+_BANK_PY = """\
 class InsufficientFunds(Exception):
     pass
 
@@ -32,7 +32,7 @@ class Account:
         # BUG: no funds check — this lets the balance go negative.
         self.balance -= amount
         return self.balance
-'''
+"""
 
 _RUN_TESTS_PY = '''\
 """Dependency-free test runner: exits non-zero on the first failure."""
@@ -68,13 +68,13 @@ if __name__ == "__main__":
     print("ALL TESTS PASSED")
 '''
 
-_README = '''\
+_README = """\
 # bank
 
 A tiny account library. Run the tests with:
 
     python run_tests.py
-'''
+"""
 
 
 def materialize_sample(dest: str | Path) -> Path:

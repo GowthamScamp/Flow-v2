@@ -62,9 +62,9 @@ class ApprovalMode(str, Enum):
 
 @dataclass
 class ApprovalRequest:
-    kind: str          # "command" | "write" | "destructive_command"
-    summary: str       # one-line human description of what will happen
-    detail: str = ""   # e.g. the command, or a unified diff preview
+    kind: str  # "command" | "write" | "destructive_command"
+    summary: str  # one-line human description of what will happen
+    detail: str = ""  # e.g. the command, or a unified diff preview
     # For write/edit requests: the proposed file content. When the user chooses
     # "Edit" in the UI, the decision comes back with a replacement for this.
     proposed_content: str | None = None
@@ -193,8 +193,7 @@ class Tool(abc.ABC):
     requires_approval: bool = False
 
     @abc.abstractmethod
-    async def execute(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
-        ...
+    async def execute(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult: ...
 
     def schema(self) -> dict[str, Any]:
         """The advertised signature: name, description, JSON-Schema parameters."""

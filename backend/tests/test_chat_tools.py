@@ -38,7 +38,13 @@ class _FakeMemory:
         self.calls: list[dict] = []
 
     async def recall(
-        self, query, limit=3, *, session_id=None, source_type=None, exclude_source_type=None
+        self,
+        query,
+        limit=3,
+        *,
+        session_id=None,
+        source_type=None,
+        exclude_source_type=None,
     ):
         self.calls.append(
             {
@@ -64,11 +70,23 @@ def _run(tool, args, ctx):
 def test_search_documents_cites_the_document_each_passage_came_from():
     library = _FakeLibrary(
         [
-            LibraryHit(document_id="d1", title="Handbook.pdf", text="Leave is 25 days.", distance=0.1),
-            LibraryHit(document_id="d2", title="Policy.md", text="Carry over up to 5.", distance=0.3),
+            LibraryHit(
+                document_id="d1",
+                title="Handbook.pdf",
+                text="Leave is 25 days.",
+                distance=0.1,
+            ),
+            LibraryHit(
+                document_id="d2",
+                title="Policy.md",
+                text="Carry over up to 5.",
+                distance=0.3,
+            ),
         ]
     )
-    result = _run(SearchDocumentsTool(), {"query": "leave"}, ToolContext(library=library))
+    result = _run(
+        SearchDocumentsTool(), {"query": "leave"}, ToolContext(library=library)
+    )
 
     assert result.ok
     assert "Handbook.pdf" in result.output
@@ -77,7 +95,9 @@ def test_search_documents_cites_the_document_each_passage_came_from():
 
 
 def test_search_documents_says_when_the_library_has_no_answer():
-    result = _run(SearchDocumentsTool(), {"query": "leave"}, ToolContext(library=_FakeLibrary()))
+    result = _run(
+        SearchDocumentsTool(), {"query": "leave"}, ToolContext(library=_FakeLibrary())
+    )
 
     assert result.ok
     assert "No passages" in result.output
@@ -91,7 +111,9 @@ def test_search_documents_without_a_library_is_a_clear_refusal():
 
 
 def test_search_documents_requires_a_query():
-    result = _run(SearchDocumentsTool(), {"query": "   "}, ToolContext(library=_FakeLibrary()))
+    result = _run(
+        SearchDocumentsTool(), {"query": "   "}, ToolContext(library=_FakeLibrary())
+    )
 
     assert not result.ok
 
@@ -104,7 +126,11 @@ def test_search_documents_bounds_the_limit():
     library = _FakeLibrary()
     for supplied, expected in ((999, 5), (0, 5), (-1, 5), ("3", 5), (True, 5), (3, 3)):
         library.calls.clear()
-        _run(SearchDocumentsTool(), {"query": "x", "limit": supplied}, ToolContext(library=library))
+        _run(
+            SearchDocumentsTool(),
+            {"query": "x", "limit": supplied},
+            ToolContext(library=library),
+        )
         assert library.calls[0][1] == expected, supplied
 
 
@@ -121,7 +147,9 @@ def test_a_storage_failure_is_an_observation_not_a_crash():
 
 
 def test_recall_memory_searches_only_this_conversation_by_default():
-    memory = _FakeMemory([Recollection(text="Q: hi\nA: hello", metadata={}, distance=0.2)])
+    memory = _FakeMemory(
+        [Recollection(text="Q: hi\nA: hello", metadata={}, distance=0.2)]
+    )
     ctx = ToolContext(recall_memory=memory, session_id="s1")
 
     result = _run(RecallMemoryTool(), {"query": "greeting"}, ctx)
@@ -150,7 +178,11 @@ def test_recall_memory_never_returns_library_documents():
     # Those are search_documents' job; mixing them would cite a document as if
     # it were something the user had said.
     memory = _FakeMemory()
-    _run(RecallMemoryTool(), {"query": "x"}, ToolContext(recall_memory=memory, session_id="s1"))
+    _run(
+        RecallMemoryTool(),
+        {"query": "x"},
+        ToolContext(recall_memory=memory, session_id="s1"),
+    )
 
     # Excluded rather than required: turns written before the source_type tag
     # existed have none, and requiring it hid every one of them.

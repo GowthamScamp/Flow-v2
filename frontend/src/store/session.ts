@@ -82,12 +82,7 @@ export interface RetryItem {
 }
 
 export type TimelineItem =
-  | UserMessage
-  | AssistantMessage
-  | ThinkingCard
-  | ToolCard
-  | ErrorItem
-  | RetryItem;
+  UserMessage | AssistantMessage | ThinkingCard | ToolCard | ErrorItem | RetryItem;
 
 /**
  * An error worth surfacing as a problem. A stop the user asked for is recorded
@@ -434,7 +429,7 @@ export const useSession = create<SessionState>((set, get) => {
     requestedMode: Mode,
     demo: boolean,
     sessionId: string | null,
-    initialPrompt?: string
+    initialPrompt?: string,
   ): Promise<boolean> {
     const generation = ++connectionGeneration;
     settleAbandonedOpen();
@@ -451,9 +446,7 @@ export const useSession = create<SessionState>((set, get) => {
       if (resolvedSession) {
         const rows = await backend.sessions();
         if (generation !== connectionGeneration) return false;
-        const row = rows.find(
-          (item) => item.id === resolvedSession && !item.requires_rebind
-        );
+        const row = rows.find((item) => item.id === resolvedSession && !item.requires_rebind);
         if (!row) {
           resolvedSession = null;
         } else if (isMode(row.mode) && row.mode !== mode) {
@@ -524,10 +517,7 @@ export const useSession = create<SessionState>((set, get) => {
                 set((state) => ({
                   busy: true,
                   stopping: false,
-                  timeline: [
-                    ...state.timeline,
-                    { kind: "user", id: nextId(), text: prompt },
-                  ],
+                  timeline: [...state.timeline, { kind: "user", id: nextId(), text: prompt }],
                 }));
               }
               finishOpen(sent);
@@ -555,7 +545,7 @@ export const useSession = create<SessionState>((set, get) => {
         },
       },
       demo,
-      resolvedSession
+      resolvedSession,
     );
     if (generation !== connectionGeneration) {
       nextSocket.close();
@@ -821,8 +811,7 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
         // A resumed session arrives with its history; redraw it as a timeline.
         timeline: ev.history?.length ? rebuildTimeline(ev.history) : s.timeline,
         researchBasis: ev.research?.basis ?? s.researchBasis,
-        researchWebAvailable:
-          ev.research?.web_search_available ?? s.researchWebAvailable,
+        researchWebAvailable: ev.research?.web_search_available ?? s.researchWebAvailable,
         researchWarning: ev.research?.warning ?? null,
       };
     }
@@ -875,7 +864,7 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
       // Keyed by document *and* call: the same handbook cited in two turns is
       // one document with one ordinal, but it belongs under both tool cards.
       const existing = s.liveDocuments.findIndex(
-        (item) => item.documentId === ev.documentId && item.toolCallId === ev.toolCallId
+        (item) => item.documentId === ev.documentId && item.toolCallId === ev.toolCallId,
       );
       if (existing >= 0) {
         const next = [...s.liveDocuments];
@@ -1045,15 +1034,13 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
       };
 
     case "error": {
-      const terminal = ev.retryable === false
-        ? { busy: false, stopping: false, agentState: "idle" as AgentState }
-        : {};
+      const terminal =
+        ev.retryable === false
+          ? { busy: false, stopping: false, agentState: "idle" as AgentState }
+          : {};
       if (
         s.timeline.some(
-          (item) =>
-            item.kind === "error" &&
-            item.message === ev.message &&
-            item.code === ev.code
+          (item) => item.kind === "error" && item.message === ev.message && item.code === ev.code,
         )
       ) {
         return terminal;
@@ -1079,8 +1066,7 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
       // already ended the turn, treating that summary as a no-op prevents a
       // duplicate "Turn stopped" row while keeping recovery idempotent.
       const hasStreamingContent = s.timeline.some(
-        (item) =>
-          (item.kind === "assistant" || item.kind === "thinking") && item.streaming
+        (item) => (item.kind === "assistant" || item.kind === "thinking") && item.streaming,
       );
       if (!s.busy && !s.stopping && !hasStreamingContent)
         return { approval: null, autoApproveWrites: false, autoApproveWeb: false };
@@ -1110,10 +1096,7 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
   }
 }
 
-function progressUpdate(
-  state: RunProgressState,
-  message: string
-): Partial<SessionState> {
+function progressUpdate(state: RunProgressState, message: string): Partial<SessionState> {
   const terminal = state === "completed" || state === "failed" || state === "cancelled";
   const agentState: AgentState =
     state === "executing"

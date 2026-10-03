@@ -24,7 +24,7 @@ const NON_TEXT = /^(?:--|line-height|letter-spacing)/;
 function fontSizeDeclarations(file: string): string[] {
   const source = readFileSync(join(process.cwd(), "src", "styles", file), "utf8").replace(
     /\/\*[\s\S]*?\*\//g,
-    ""
+    "",
   );
   return [...source.matchAll(/(?<!-)font-size\s*:\s*([^;}]+)/g)]
     .map((match) => match[1].trim())
@@ -34,7 +34,7 @@ function fontSizeDeclarations(file: string): string[] {
 describe("type scale", () => {
   it.each(GUARDED)("%s sizes text only through --text-* tokens", (file) => {
     const rogue = fontSizeDeclarations(file).filter(
-      (value) => !/^var\(--text-[a-z0-9]+\)$/.test(value)
+      (value) => !/^var\(--text-[a-z0-9]+\)$/.test(value),
     );
 
     expect(rogue).toEqual([]);

@@ -23,7 +23,15 @@ from ..sandbox.base import Sandbox
 from ..sandbox.select import build_sandbox
 from ..search.base import SearchProvider
 from ..search.select import build_search_provider
-from ..tools.base import ApprovalCallback, ApprovalMode, PageFetcher, PersistNoteCallback, PersistSourceCallback, ToolContext, _deny_all
+from ..tools.base import (
+    ApprovalCallback,
+    ApprovalMode,
+    PageFetcher,
+    PersistNoteCallback,
+    PersistSourceCallback,
+    ToolContext,
+    _deny_all,
+)
 from ..tools.chat.all import chat_tools
 from ..tools.code.all import coding_tools
 from ..tools.echo import EchoTool

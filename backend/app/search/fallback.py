@@ -126,7 +126,8 @@ class FallbackSearchProvider:
                     # DuckDuckGo fallback has none and answers the question as is.
                     scoped = (
                         {"sources": sources}
-                        if sources is not None and getattr(provider, "sources", None) is not None
+                        if sources is not None
+                        and getattr(provider, "sources", None) is not None
                         else {}
                     )
                     response = await provider.search_with_answer(
@@ -150,6 +151,4 @@ class FallbackSearchProvider:
                 continue
             self._record_success(provider)
             return response
-        raise SearchError(
-            "all search providers failed — " + "; ".join(errors)
-        )
+        raise SearchError("all search providers failed — " + "; ".join(errors))

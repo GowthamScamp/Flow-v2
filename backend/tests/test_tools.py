@@ -65,7 +65,10 @@ def test_validator_rejects_non_finite_and_bool_as_number():
 
 
 def test_validator_enum():
-    schema = {"type": "object", "properties": {"mode": {"type": "string", "enum": ["a", "b"]}}}
+    schema = {
+        "type": "object",
+        "properties": {"mode": {"type": "string", "enum": ["a", "b"]}},
+    }
     assert validate_against_schema(schema, {"mode": "a"}) == []
     assert validate_against_schema(schema, {"mode": "c"})
 
@@ -93,7 +96,9 @@ async def test_registry_rejects_unknown_and_oversized_arguments():
     reg.register(EchoTool())
 
     unknown = await reg.dispatch("echo", '{"text":"ok","unexpected":true}')
-    oversized = await reg.dispatch("echo", '{"text":"' + ("x" * (2 * 1024 * 1024)) + '"}')
+    oversized = await reg.dispatch(
+        "echo", '{"text":"' + ("x" * (2 * 1024 * 1024)) + '"}'
+    )
 
     assert not unknown.ok and "unknown property" in unknown.error
     assert not oversized.ok and "2 MiB" in oversized.error

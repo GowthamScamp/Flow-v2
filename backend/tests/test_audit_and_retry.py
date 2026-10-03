@@ -93,11 +93,17 @@ async def test_audit_write_failure_is_counted_not_raised(tmp_path, monkeypatch):
 def test_audit_tail_skips_malformed_lines(tmp_path):
     path = tmp_path / "audit.log"
     path.write_text(
-        json.dumps({"event": "a"}) + "\n" + "{ not json\n" + json.dumps({"event": "b"}) + "\n",
+        json.dumps({"event": "a"})
+        + "\n"
+        + "{ not json\n"
+        + json.dumps({"event": "b"})
+        + "\n",
         encoding="utf-8",
     )
     entries = AuditLog(path).tail()
-    assert [e["event"] for e in entries] == ["a", "b"], "a torn line can't break reading"
+    assert [e["event"] for e in entries] == ["a", "b"], (
+        "a torn line can't break reading"
+    )
 
 
 def test_audit_tail_of_a_missing_file_is_empty(tmp_path):
@@ -147,7 +153,10 @@ class _FlakyClient:
         while self._left > 0:
             self._left -= 1
             yield StreamRetry(
-                attempt=1, max_attempts=3, delay_s=0.0, reason="APIConnectionError: boom"
+                attempt=1,
+                max_attempts=3,
+                delay_s=0.0,
+                reason="APIConnectionError: boom",
             )
         yield StreamTextDelta(delta="recovered")
         yield StreamDone(
@@ -205,7 +214,9 @@ def test_retry_event_serializes_for_the_wire():
     from app.agent.serialize import event_to_dict
 
     payload = event_to_dict(
-        RetryEvent(attempt=2, max_attempts=3, delay_s=1.5, reason="RateLimitError: slow down")
+        RetryEvent(
+            attempt=2, max_attempts=3, delay_s=1.5, reason="RateLimitError: slow down"
+        )
     )
     assert payload == {
         "type": "retry",

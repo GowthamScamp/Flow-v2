@@ -80,15 +80,11 @@ export type OrphanFields<Contract, Hand> = Exclude<keyof Hand, keyof Contract>;
  * actionable — the compiler error says which field drifted.
  */
 export type SendableFields<Contract, Hand> = {
-  [K in keyof Hand & keyof Contract]-?: Loosen<Hand[K]> extends Loosen<Contract[K]>
-    ? never
-    : K;
+  [K in keyof Hand & keyof Contract]-?: Loosen<Hand[K]> extends Loosen<Contract[K]> ? never : K;
 }[keyof Hand & keyof Contract];
 
 export type ReceivableFields<Contract, Hand> = {
-  [K in keyof Hand & keyof Contract]-?: Loosen<Contract[K]> extends Loosen<Hand[K]>
-    ? never
-    : K;
+  [K in keyof Hand & keyof Contract]-?: Loosen<Contract[K]> extends Loosen<Hand[K]> ? never : K;
 }[keyof Hand & keyof Contract];
 
 type Verdict<Orphans, Mismatches> = [Orphans] extends [never]
@@ -180,7 +176,6 @@ export type _PermissionDecisions = Assert<
     ? true
     : false
 >;
-
 
 // ---------------------------------------------------------------------------
 // The code map. Bound here because the renderer consumes this structurally --

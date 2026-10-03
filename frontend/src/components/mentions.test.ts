@@ -76,7 +76,7 @@ describe("applying a chosen mention", () => {
     const token = mentionAt(text, 10)!;
 
     expect(applyMention(text, token, "src/api/client.ts").text).toBe(
-      "check @src/api/client.ts  then stop"
+      "check @src/api/client.ts  then stop",
     );
   });
 
@@ -91,10 +91,7 @@ describe("applying a chosen mention", () => {
 
 describe("ranking file paths", () => {
   it("puts a basename match ahead of one buried in a directory name", () => {
-    const ranked = rankPaths(
-      ["src/client-shims/deep/index.ts", "src/api/client.ts"],
-      "client"
-    );
+    const ranked = rankPaths(["src/client-shims/deep/index.ts", "src/api/client.ts"], "client");
 
     expect(ranked[0]).toBe("src/api/client.ts");
   });

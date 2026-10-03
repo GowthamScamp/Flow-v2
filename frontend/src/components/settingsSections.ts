@@ -26,8 +26,16 @@ export const SETTINGS_SECTIONS: readonly {
 }[] = [
   { id: "providers", label: "Providers & models", description: "OpenRouter, Ollama, and vLLM" },
   { id: "workspaces", label: "Workspaces", description: "Projects and recent folders" },
-  { id: "permissions", label: "Permissions & sandbox", description: "Approval and execution posture" },
-  { id: "research", label: "Search & research", description: "Sources, fetch, and search backends" },
+  {
+    id: "permissions",
+    label: "Permissions & sandbox",
+    description: "Approval and execution posture",
+  },
+  {
+    id: "research",
+    label: "Search & research",
+    description: "Sources, fetch, and search backends",
+  },
   { id: "code-graph", label: "Code graph", description: "graphify indexing for coding workspaces" },
   { id: "memory", label: "Vector memory", description: "Qdrant, FastEmbed, and health" },
   { id: "agent", label: "Agent", description: "Context, output, turns, and retries" },

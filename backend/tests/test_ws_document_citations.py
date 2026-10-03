@@ -120,7 +120,9 @@ def _drive(ws_module, monkeypatch, library, session_id, turns, prompts):
 def test_a_cited_document_reaches_the_transcript(runtime, monkeypatch):
     ws_module, service, cfg = runtime
     session_id = _session(service, cfg)
-    library = _Library([_hit("doc-1", "Employee Handbook.pdf", "Leave accrues monthly.")])
+    library = _Library(
+        [_hit("doc-1", "Employee Handbook.pdf", "Leave accrues monthly.")]
+    )
 
     events = _drive(
         ws_module,
@@ -194,7 +196,9 @@ def test_a_document_keeps_its_number_across_turns(runtime, monkeypatch):
     # on the next question would make the transcript's own citations disagree.
     ws_module, service, cfg = runtime
     session_id = _session(service, cfg)
-    library = _Library([_hit("doc-1", "Employee Handbook.pdf", "Leave accrues monthly.")])
+    library = _Library(
+        [_hit("doc-1", "Employee Handbook.pdf", "Leave accrues monthly.")]
+    )
 
     events = _drive(
         ws_module,
@@ -220,7 +224,9 @@ def test_the_answer_survives_a_failed_announcement(runtime, monkeypatch):
     # problem while announcing must not cost the user their answer.
     ws_module, service, cfg = runtime
     session_id = _session(service, cfg)
-    library = _Library([_hit("doc-1", "Employee Handbook.pdf", "Leave accrues monthly.")])
+    library = _Library(
+        [_hit("doc-1", "Employee Handbook.pdf", "Leave accrues monthly.")]
+    )
 
     async def _explode(self, document_id: str, title: str) -> None:
         raise RuntimeError("socket went away")

@@ -37,9 +37,7 @@ async def gate_write(
       (a ``str``) for the tool to write instead.
     """
     capability_decision = (
-        ctx.permission_policy.get("filesystem_write")
-        if ctx.permission_policy
-        else None
+        ctx.permission_policy.get("filesystem_write") if ctx.permission_policy else None
     )
     if capability_decision == "deny" or (
         capability_decision is None and ctx.approval_mode == ApprovalMode.READ_ONLY

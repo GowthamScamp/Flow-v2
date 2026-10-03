@@ -20,12 +20,15 @@ from app.tools.research.web_search import WebSearchTool
 
 # ---- URL validation ---------------------------------------------------------
 
+
 @pytest.mark.parametrize("url", ["https://example.com", "http://a.b/c?d=e"])
 def test_validate_url_accepts_http(url):
     assert validate_url(url).startswith("http")
 
 
-@pytest.mark.parametrize("url", ["file:///etc/passwd", "ftp://x/y", "data:text/html,x", "javascript:1"])
+@pytest.mark.parametrize(
+    "url", ["file:///etc/passwd", "ftp://x/y", "data:text/html,x", "javascript:1"]
+)
 def test_validate_url_rejects_non_http(url):
     with pytest.raises(UrlError):
         validate_url(url)
@@ -37,6 +40,7 @@ def test_validate_url_requires_host():
 
 
 # ---- HTML -> text -----------------------------------------------------------
+
 
 def test_html_to_text_strips_tags_scripts_and_keeps_prose():
     html = """
@@ -55,7 +59,7 @@ def test_html_to_text_strips_tags_scripts_and_keeps_prose():
     assert "First paragraph with bold text." in text
     assert "Second paragraph." in text
     assert "var x" not in text  # script dropped
-    assert ".x{}" not in text   # style dropped
+    assert ".x{}" not in text  # style dropped
     assert "skip me" not in text  # nav dropped
 
 
@@ -65,6 +69,7 @@ def test_html_to_text_decodes_entities():
 
 
 # ---- notes store ------------------------------------------------------------
+
 
 def test_notes_store_add_and_sources():
     store = NotesStore()
@@ -77,6 +82,7 @@ def test_notes_store_add_and_sources():
 
 
 # ---- search selection + mock ------------------------------------------------
+
 
 def test_search_selection_requires_real_provider_by_default(monkeypatch):
     from pathlib import Path
@@ -115,10 +121,13 @@ async def test_mock_search_returns_labelled_results():
 
 # ---- tools ------------------------------------------------------------------
 
+
 @pytest.mark.asyncio
 async def test_web_search_tool_formats_results():
     ctx = ToolContext(search_provider=MockSearchProvider())
-    r = await WebSearchTool().execute({"query": "quantum computing", "max_results": 2}, ctx)
+    r = await WebSearchTool().execute(
+        {"query": "quantum computing", "max_results": 2}, ctx
+    )
     assert r.ok
     assert "1." in r.output and "https://" in r.output
 
@@ -126,7 +135,9 @@ async def test_web_search_tool_formats_results():
 @pytest.mark.asyncio
 async def test_save_note_requires_source():
     ctx = ToolContext(notes=NotesStore())
-    ok = await SaveNoteTool().execute({"text": "a fact", "source": "https://x.com"}, ctx)
+    ok = await SaveNoteTool().execute(
+        {"text": "a fact", "source": "https://x.com"}, ctx
+    )
     assert ok.ok and len(ctx.notes) == 1
     bad = await SaveNoteTool().execute({"text": "orphan fact", "source": "  "}, ctx)
     assert not bad.ok and "source is required" in bad.error
@@ -158,6 +169,7 @@ async def test_synthesize_empty_is_a_helpful_error():
 
 # ---- fetch_page (network faked) ---------------------------------------------
 
+
 class _FakeResponse:
     def __init__(self, text, status_code=200, content_type="text/html"):
         self.text = text
@@ -168,7 +180,9 @@ class _FakeResponse:
 class _FakeAsyncClient:
     """Stands in for httpx.AsyncClient; returns a scripted response."""
 
-    _response: _FakeResponse = _FakeResponse("<html><title>T</title><body><p>Hello world.</p></body></html>")
+    _response: _FakeResponse = _FakeResponse(
+        "<html><title>T</title><body><p>Hello world.</p></body></html>"
+    )
 
     def __init__(self, *a, **k):
         pass
@@ -204,7 +218,9 @@ async def test_fetch_page_extracts_html(fake_fetch_network):
         "<html><title>Doc</title><body><script>x</script><p>Readable prose.</p></body></html>"
     )
 
-    r = await fp.FetchPageTool().execute({"url": "https://example.com/a"}, ToolContext())
+    r = await fp.FetchPageTool().execute(
+        {"url": "https://example.com/a"}, ToolContext()
+    )
     assert r.ok
     assert "# Doc" in r.output
     assert "Readable prose." in r.output
@@ -222,8 +238,12 @@ async def test_fetch_page_rejects_bad_url():
 @pytest.mark.asyncio
 async def test_fetch_page_reports_invalid_pdf(fake_fetch_network):
     fp = fake_fetch_network
-    _FakeAsyncClient._response = _FakeResponse("<binary>", content_type="application/pdf")
-    r = await fp.FetchPageTool().execute({"url": "https://example.com/f.pdf"}, ToolContext())
+    _FakeAsyncClient._response = _FakeResponse(
+        "<binary>", content_type="application/pdf"
+    )
+    r = await fp.FetchPageTool().execute(
+        {"url": "https://example.com/f.pdf"}, ToolContext()
+    )
     assert not r.ok and "could not extract PDF text" in r.error
 
 
@@ -247,8 +267,12 @@ def test_pdf_extraction_reads_text_and_metadata():
 @pytest.mark.asyncio
 async def test_fetch_page_refuses_unsupported_binary(fake_fetch_network):
     fp = fake_fetch_network
-    _FakeAsyncClient._response = _FakeResponse("<binary>", content_type="application/zip")
-    r = await fp.FetchPageTool().execute({"url": "https://example.com/archive.zip"}, ToolContext())
+    _FakeAsyncClient._response = _FakeResponse(
+        "<binary>", content_type="application/zip"
+    )
+    r = await fp.FetchPageTool().execute(
+        {"url": "https://example.com/archive.zip"}, ToolContext()
+    )
     assert not r.ok and "unsupported content type" in r.error
 
 
@@ -266,12 +290,16 @@ async def test_fetch_source_limit_counts_only_sources_fetched_in_current_run():
     ctx = ToolContext(notes=notes, page_fetcher=fetch, max_sources=1)
     first = await FetchPageTool().execute({"url": "https://example.com/current"}, ctx)
     blocked = await FetchPageTool().execute({"url": "https://example.com/second"}, ctx)
-    repeated = await FetchPageTool().execute({"url": "https://example.com/current"}, ctx)
+    repeated = await FetchPageTool().execute(
+        {"url": "https://example.com/current"}, ctx
+    )
 
     assert first.ok
     assert not blocked.ok and "source limit reached" in blocked.error
     assert repeated.ok
-    assert [source.url for source in notes.run_sources()] == ["https://example.com/current"]
+    assert [source.url for source in notes.run_sources()] == [
+        "https://example.com/current"
+    ]
 
 
 @pytest.mark.asyncio

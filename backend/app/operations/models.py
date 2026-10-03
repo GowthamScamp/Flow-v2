@@ -37,9 +37,13 @@ TERMINAL_OPERATION_STATUSES = {
 
 
 class OperationRecord(BaseModel):
-    model_config = ConfigDict(extra="forbid", validate_assignment=True, str_strip_whitespace=True)
+    model_config = ConfigDict(
+        extra="forbid", validate_assignment=True, str_strip_whitespace=True
+    )
 
-    id: str = Field(default_factory=lambda: uuid.uuid4().hex, min_length=1, max_length=64)
+    id: str = Field(
+        default_factory=lambda: uuid.uuid4().hex, min_length=1, max_length=64
+    )
     kind: OperationKind
     provider_id: str = Field(min_length=1, max_length=64)
     target: str = Field(min_length=1, max_length=200)

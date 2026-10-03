@@ -29,7 +29,7 @@ function jsonResponse(body: unknown, status = 200): Response {
     ok: status < 400,
     status,
     json: async () => body,
-    headers: new Headers()
+    headers: new Headers(),
   } as unknown as Response;
 }
 
@@ -41,7 +41,7 @@ function undecodableResponse(status: number): Response {
     json: async () => {
       throw new SyntaxError("Unexpected token < in JSON at position 0");
     },
-    headers: new Headers()
+    headers: new Headers(),
   } as unknown as Response;
 }
 
@@ -137,7 +137,7 @@ describe("authentication", () => {
     const { api } = await freshClient({
       getAuthToken: async () => {
         throw new Error("IPC unavailable");
-      }
+      },
     });
     fetchMock.mockResolvedValue(jsonResponse({ ok: true }));
 
@@ -249,7 +249,10 @@ describe("error reporting", () => {
   it("surfaces the message FastAPI put in detail", async () => {
     const { api } = await freshClient();
     fetchMock.mockResolvedValue(
-      jsonResponse({ detail: { message: "provider profile is disabled", code: "provider_disabled" } }, 409)
+      jsonResponse(
+        { detail: { message: "provider profile is disabled", code: "provider_disabled" } },
+        409,
+      ),
     );
 
     await expect(api("/providers/x/test")).rejects.toThrow("provider profile is disabled");
@@ -280,8 +283,12 @@ describe("error reporting", () => {
 
   it("stringifies a structured message rather than rendering [object Object]", async () => {
     const { api } = await freshClient();
-    fetchMock.mockResolvedValue(jsonResponse({ detail: [{ loc: ["body", "mode"], msg: "field required" }] }, 422));
+    fetchMock.mockResolvedValue(
+      jsonResponse({ detail: [{ loc: ["body", "mode"], msg: "field required" }] }, 422),
+    );
 
-    await expect(api("/sessions", { method: "POST", body: "{}" })).rejects.toThrow(/field required/);
+    await expect(api("/sessions", { method: "POST", body: "{}" })).rejects.toThrow(
+      /field required/,
+    );
   });
 });

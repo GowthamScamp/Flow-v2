@@ -42,7 +42,7 @@ const http = require("node:http");
 // It has survived code-chat -> Orion -> open Friday for exactly this reason.
 app.setPath(
   "userData",
-  process.env.OPEN_FRIDAY_SMOKE_USER_DATA || path.join(app.getPath("appData"), "code-chat")
+  process.env.OPEN_FRIDAY_SMOKE_USER_DATA || path.join(app.getPath("appData"), "code-chat"),
 );
 app.setName("open Friday");
 
@@ -121,9 +121,10 @@ function applyDesktopPreferences(value) {
 
 function log(...parts) {
   const message = parts.join(" ");
-  const boundedMessage = message.length > DESKTOP_LOG_ENTRY_MAX_CHARS
-    ? `${message.slice(0, DESKTOP_LOG_ENTRY_MAX_CHARS)}… [truncated]`
-    : message;
+  const boundedMessage =
+    message.length > DESKTOP_LOG_ENTRY_MAX_CHARS
+      ? `${message.slice(0, DESKTOP_LOG_ENTRY_MAX_CHARS)}… [truncated]`
+      : message;
   const line = `[${new Date().toISOString()}] ${boundedMessage}\n`;
   try {
     const currentSize = fs.statSync(logFile, { throwIfNoEntry: false })?.size || 0;
@@ -155,7 +156,7 @@ function readWindowState() {
   try {
     const value = JSON.parse(fs.readFileSync(windowStateFile, "utf8"));
     const sane = [value.width, value.height, value.x, value.y].every(
-      (item) => item === undefined || (Number.isFinite(item) && Math.abs(item) < 100_000)
+      (item) => item === undefined || (Number.isFinite(item) && Math.abs(item) < 100_000),
     );
     return sane ? value : {};
   } catch {
@@ -167,11 +168,18 @@ function normalizedWindowState() {
   const saved = readWindowState();
   const primary = screen.getPrimaryDisplay().workArea;
   const width = Math.min(Math.max(Number(saved.width) || 1440, 900), Math.max(primary.width, 900));
-  const height = Math.min(Math.max(Number(saved.height) || 900, 600), Math.max(primary.height, 600));
-  const hasVisibleArea = Number.isFinite(saved.x) && Number.isFinite(saved.y) &&
+  const height = Math.min(
+    Math.max(Number(saved.height) || 900, 600),
+    Math.max(primary.height, 600),
+  );
+  const hasVisibleArea =
+    Number.isFinite(saved.x) &&
+    Number.isFinite(saved.y) &&
     screen.getAllDisplays().some(({ workArea }) => {
-      const overlapWidth = Math.min(saved.x + width, workArea.x + workArea.width) - Math.max(saved.x, workArea.x);
-      const overlapHeight = Math.min(saved.y + height, workArea.y + workArea.height) - Math.max(saved.y, workArea.y);
+      const overlapWidth =
+        Math.min(saved.x + width, workArea.x + workArea.width) - Math.max(saved.x, workArea.x);
+      const overlapHeight =
+        Math.min(saved.y + height, workArea.y + workArea.height) - Math.max(saved.y, workArea.y);
       return overlapWidth >= 64 && overlapHeight >= 64;
     });
   return {
@@ -207,9 +215,7 @@ function saveWindowState() {
  */
 function rememberedGround() {
   const saved = readWindowState().ground;
-  return typeof saved === "string" && /^#[0-9a-f]{6}$/i.test(saved)
-    ? saved
-    : DEFAULT_GROUND;
+  return typeof saved === "string" && /^#[0-9a-f]{6}$/i.test(saved) ? saved : DEFAULT_GROUND;
 }
 
 function rememberGround(ground) {
@@ -225,9 +231,17 @@ function rememberGround(ground) {
 }
 
 function loadingPage(message = "Starting the secure local agent…") {
-  const escaped = String(message).replace(/[&<>"']/g, (character) => ({
-    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
-  })[character]);
+  const escaped = String(message).replace(
+    /[&<>"']/g,
+    (character) =>
+      ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;",
+      })[character],
+  );
   // Same ground as the window and the app, so the splash-to-app handoff is not
   // a visible colour step -- these were three different darks (#0b1020,
   // #111318, #111214) before. Inline SVG rather than an <img>: the CSP here is
@@ -265,7 +279,7 @@ function resolveBackend() {
     backendDir,
     ".venv",
     process.platform === "win32" ? "Scripts" : "bin",
-    process.platform === "win32" ? "python.exe" : "python"
+    process.platform === "win32" ? "python.exe" : "python",
   );
   // Development must reflect the checked-out source. A stale frozen binary can
   // otherwise boot successfully while serving an older API contract. Opting in
@@ -277,7 +291,9 @@ function resolveBackend() {
     ? venv
     : fs.existsSync(frozen)
       ? frozen
-      : process.platform === "win32" ? "python" : "python3";
+      : process.platform === "win32"
+        ? "python"
+        : "python3";
   if (python === frozen) return { command: frozen, args: [], cwd: path.dirname(frozen) };
   return { command: python, args: ["-m", "app.server"], cwd: backendDir };
 }
@@ -462,7 +478,7 @@ function startBackend() {
         // Died while we were using it — say so rather than leaving a dead window.
         dialog.showErrorBox(
           "Backend stopped",
-          `The agent backend exited unexpectedly (code ${code}).\n\nLog: ${logFile}`
+          `The agent backend exited unexpectedly (code ${code}).\n\nLog: ${logFile}`,
         );
       }
     });
@@ -577,15 +593,16 @@ function forceTerminateBackendTree(child) {
       resolve();
     };
     timer = setTimeout(() => {
-      try { killer?.kill(); } catch {}
+      try {
+        killer?.kill();
+      } catch {}
       finish();
     }, BACKEND_FORCE_KILL_MS);
     try {
-      killer = spawn(
-        "taskkill.exe",
-        ["/pid", String(child.pid), "/t", "/f"],
-        { windowsHide: true, stdio: "ignore" }
-      );
+      killer = spawn("taskkill.exe", ["/pid", String(child.pid), "/t", "/f"], {
+        windowsHide: true,
+        stdio: "ignore",
+      });
       killer.once("exit", finish);
       killer.once("error", finish);
     } catch {
@@ -625,11 +642,12 @@ function stopBackend() {
       }
     }
     if (!gracefulRequested && process.platform !== "win32") {
-      try { child.kill("SIGTERM"); } catch {}
+      try {
+        child.kill("SIGTERM");
+      } catch {}
     }
-    const graceMs = gracefulRequested || process.platform !== "win32"
-      ? BACKEND_GRACEFUL_SHUTDOWN_MS
-      : 250;
+    const graceMs =
+      gracefulRequested || process.platform !== "win32" ? BACKEND_GRACEFUL_SHUTDOWN_MS : 250;
     if (!(await waitForChildExit(child, graceMs))) {
       log("backend graceful shutdown timed out; terminating process tree");
       await forceTerminateBackendTree(child);
@@ -750,7 +768,7 @@ function waitForRendererReady(timeoutMs = 30_000) {
     };
     waiter.timer = setTimeout(
       () => waiter.reject(new Error("renderer did not finish bootstrap in time")),
-      timeoutMs
+      timeoutMs,
     );
     rendererReadyWaiters.add(waiter);
   });
@@ -858,8 +876,12 @@ ipcMain.handle("open-friday:apply-desktop-settings", (event, value) => {
 ipcMain.handle("open-friday:notify", (event, value) => {
   if (!trustedRenderer(event)) throw new Error("untrusted renderer");
   if (!Notification.isSupported()) return false;
-  const title = String(value?.title || "open Friday").replace(/[\r\n]+/g, " ").slice(0, 100);
-  const body = String(value?.body || "").replace(/[\r\n]+/g, " ").slice(0, 500);
+  const title = String(value?.title || "open Friday")
+    .replace(/[\r\n]+/g, " ")
+    .slice(0, 100);
+  const body = String(value?.body || "")
+    .replace(/[\r\n]+/g, " ")
+    .slice(0, 500);
   new Notification({ title, body }).show();
   return true;
 });
@@ -893,7 +915,9 @@ Log: ${logFile}`,
     noLink: true,
   });
   if (response === 1) {
-    try { shell.showItemInFolder(logFile); } catch {}
+    try {
+      shell.showItemInFolder(logFile);
+    } catch {}
     return offerRecovery(title, message);
   }
   if (response === 0) return true;
@@ -905,75 +929,78 @@ Log: ${logFile}`,
 // Guarded by the lock: `app.quit()` above only *requests* a quit, so without
 // this a second launch still reaches `ready` and races the first, spawning a
 // second Python backend, with its own auth token, against the same database.
-if (hasSingleInstanceLock) app.whenReady().then(async () => {
-  log("app ready; packaged =", String(isPackaged));
-  Menu.setApplicationMenu(null);
-  createWindow();
+if (hasSingleInstanceLock)
+  app.whenReady().then(async () => {
+    log("app ready; packaged =", String(isPackaged));
+    Menu.setApplicationMenu(null);
+    createWindow();
 
-  // Each pass is driven by the user pressing "Try again", never by a timer.
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      backendOrigin = await startBackend();
-      log("backend origin", backendOrigin);
-      await waitForHealth(backendOrigin, STARTUP_TIMEOUT_MS);
-      log("backend healthy");
-      await verifyAuthenticatedTransport(backendOrigin);
-      log("authenticated transport healthy");
-      const settings = await authenticatedRequest(backendOrigin, "/api/v1/settings");
-      applyDesktopPreferences(settings.desktop);
-      break;
-    } catch (err) {
-      log(`startup failed (attempt ${attempt}):`, err.message);
-      if (desktopPreferences.open_logs_on_error) {
-        try { shell.showItemInFolder(logFile); } catch {}
-      }
-      if (win && !win.isDestroyed()) {
-        await win.loadURL(loadingPage(`Startup failed: ${err.message}`));
-      }
-      const retry = await offerRecovery(
-        "open Friday failed to start",
-        `The agent backend could not be started.
+    // Each pass is driven by the user pressing "Try again", never by a timer.
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        backendOrigin = await startBackend();
+        log("backend origin", backendOrigin);
+        await waitForHealth(backendOrigin, STARTUP_TIMEOUT_MS);
+        log("backend healthy");
+        await verifyAuthenticatedTransport(backendOrigin);
+        log("authenticated transport healthy");
+        const settings = await authenticatedRequest(backendOrigin, "/api/v1/settings");
+        applyDesktopPreferences(settings.desktop);
+        break;
+      } catch (err) {
+        log(`startup failed (attempt ${attempt}):`, err.message);
+        if (desktopPreferences.open_logs_on_error) {
+          try {
+            shell.showItemInFolder(logFile);
+          } catch {}
+        }
+        if (win && !win.isDestroyed()) {
+          await win.loadURL(loadingPage(`Startup failed: ${err.message}`));
+        }
+        const retry = await offerRecovery(
+          "open Friday failed to start",
+          `The agent backend could not be started.
 
-${err.message}`
-      );
-      if (!retry) return;
-      // A half-started backend would otherwise hold the port against the retry.
-      await stopBackend().catch(() => undefined);
-      if (win && !win.isDestroyed()) {
-        await win.loadURL(loadingPage("Starting the secure local agent..."));
+${err.message}`,
+        );
+        if (!retry) return;
+        // A half-started backend would otherwise hold the port against the retry.
+        await stopBackend().catch(() => undefined);
+        if (win && !win.isDestroyed()) {
+          await win.loadURL(loadingPage("Starting the secure local agent..."));
+        }
       }
     }
-  }
 
-  for (;;) {
-    try {
-      if (win && !win.isDestroyed()) {
-        const rendererReady = waitForRendererReady();
-        await Promise.all([win.loadURL(backendOrigin), rendererReady]);
-      }
-      break;
-    } catch (err) {
-      log("renderer startup failed:", err.message);
-      // Unlike the backend path, this used to leave the window showing whatever
-      // the failed load produced, with no explanation on screen at all.
-      if (win && !win.isDestroyed()) {
-        await win.loadURL(loadingPage(`Interface failed to load: ${err.message}`));
-      }
-      const retry = await offerRecovery(
-        "open Friday failed to load",
-        `The desktop interface did not finish starting.
+    for (;;) {
+      try {
+        if (win && !win.isDestroyed()) {
+          const rendererReady = waitForRendererReady();
+          await Promise.all([win.loadURL(backendOrigin), rendererReady]);
+        }
+        break;
+      } catch (err) {
+        log("renderer startup failed:", err.message);
+        // Unlike the backend path, this used to leave the window showing whatever
+        // the failed load produced, with no explanation on screen at all.
+        if (win && !win.isDestroyed()) {
+          await win.loadURL(loadingPage(`Interface failed to load: ${err.message}`));
+        }
+        const retry = await offerRecovery(
+          "open Friday failed to load",
+          `The desktop interface did not finish starting.
 
-${err.message}`
-      );
-      if (!retry) return;
+${err.message}`,
+        );
+        if (!retry) return;
+      }
     }
-  }
 
-  // macOS convention; harmless elsewhere.
-  app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow(backendOrigin);
+    // macOS convention; harmless elsewhere.
+    app.on("activate", () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow(backendOrigin);
+    });
   });
-});
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
@@ -993,11 +1020,11 @@ process.on("exit", () => {
   if (!backend || backend.exitCode !== null || backend.signalCode !== null) return;
   try {
     if (process.platform === "win32" && backend.pid) {
-      spawnSync(
-        "taskkill.exe",
-        ["/pid", String(backend.pid), "/t", "/f"],
-        { windowsHide: true, stdio: "ignore", timeout: BACKEND_FORCE_KILL_MS }
-      );
+      spawnSync("taskkill.exe", ["/pid", String(backend.pid), "/t", "/f"], {
+        windowsHide: true,
+        stdio: "ignore",
+        timeout: BACKEND_FORCE_KILL_MS,
+      });
     } else if (backend.pid) {
       forceTerminatePosixBackendTree(backend.pid);
     }

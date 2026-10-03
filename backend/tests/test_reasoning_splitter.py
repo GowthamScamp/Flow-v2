@@ -29,7 +29,18 @@ def test_a_whole_block_in_one_chunk():
 def test_tags_split_across_chunk_boundaries():
     """Every character of both tags can arrive in a different frame."""
 
-    chunks = ["<", "th", "ink", ">", "step one", " step two", "</", "thi", "nk>", "Done."]
+    chunks = [
+        "<",
+        "th",
+        "ink",
+        ">",
+        "step one",
+        " step two",
+        "</",
+        "thi",
+        "nk>",
+        "Done.",
+    ]
     assert joined(chunks, "reasoning") == "step one step two"
     assert joined(chunks, "content") == "Done."
 

@@ -50,10 +50,14 @@ class RequestBodyLimitMiddleware:
         try:
             declared = int(raw_length) if raw_length is not None else None
         except ValueError:
-            await self._reject(scope, receive, send, limit, code="invalid_content_length", status=400)
+            await self._reject(
+                scope, receive, send, limit, code="invalid_content_length", status=400
+            )
             return
         if declared is not None and declared < 0:
-            await self._reject(scope, receive, send, limit, code="invalid_content_length", status=400)
+            await self._reject(
+                scope, receive, send, limit, code="invalid_content_length", status=400
+            )
             return
         if declared is not None and declared > limit:
             await self._reject(scope, receive, send, limit)
@@ -120,9 +124,7 @@ class RequestBodyLimitMiddleware:
         await response(scope, receive, send)
 
 
-async def safe_validation_error(
-    _request: Request, exc: Exception
-) -> JSONResponse:
+async def safe_validation_error(_request: Request, exc: Exception) -> JSONResponse:
     """Exclude Pydantic's echoed input value, which may contain an API key."""
     if not isinstance(exc, RequestValidationError):
         raise exc

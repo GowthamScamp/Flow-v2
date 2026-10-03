@@ -31,9 +31,7 @@ _LIBRARY_PANEL = (
 
 def _frontend_limit() -> int:
     source = _LIBRARY_PANEL.read_text(encoding="utf-8")
-    match = re.search(
-        r"const MAX_UPLOAD_BYTES = (\d+) \* (\d+) \* (\d+);", source
-    )
+    match = re.search(r"const MAX_UPLOAD_BYTES = (\d+) \* (\d+) \* (\d+);", source)
     assert match, "MAX_UPLOAD_BYTES not found in LibraryPanel.tsx"
     return math.prod(int(part) for part in match.groups())
 
@@ -46,7 +44,9 @@ def test_the_base64_field_admits_exactly_the_largest_document():
     assert MAX_DOCUMENT_BASE64_CHARS == 4 * math.ceil(MAX_DOCUMENT_BYTES / 3)
     for model in (DocumentCreate, DocumentReindex):
         field = model.model_fields["content_base64"]
-        limits = [item.max_length for item in field.metadata if hasattr(item, "max_length")]
+        limits = [
+            item.max_length for item in field.metadata if hasattr(item, "max_length")
+        ]
         assert limits == [MAX_DOCUMENT_BASE64_CHARS], model.__name__
 
 

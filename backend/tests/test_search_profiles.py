@@ -100,7 +100,9 @@ def test_tavily_profile_secret_is_masked_rotated_selected_and_deleted(tmp_path):
     service.save_settings(settings)
     assert service.get_selected_search_profile().id == "tavily"
 
-    on_disk = b"".join(path.read_bytes() for path in tmp_path.iterdir() if path.is_file())
+    on_disk = b"".join(
+        path.read_bytes() for path in tmp_path.iterdir() if path.is_file()
+    )
     assert b"tvly-initial-secret" not in on_disk
     assert b"tvly-rotated-secret" not in on_disk
     assert b"tvly-final-secret" not in on_disk
@@ -202,7 +204,9 @@ def test_search_profile_models_are_strict_and_searxng_rejects_secret_refs():
 
     with pytest.raises(ValidationError):
         SearchProfileCreate(
-            name="Strict", kind="tavily", unexpected="field"  # type: ignore[call-arg]
+            name="Strict",
+            kind="tavily",
+            unexpected="field",  # type: ignore[call-arg]
         )
     with pytest.raises(ValidationError, match="cannot be used together"):
         SearchProfileUpdate(api_key="secret", clear_api_key=True)
@@ -268,8 +272,11 @@ def test_v6_database_gains_the_override_columns_without_losing_profiles(tmp_path
     service = SettingsService(SettingsStore(db_path), MemorySecretStore())
     service.create_search_profile(
         SearchProfileCreate(
-            id="px", name="Perplexica", kind=SearchProfileKind.PERPLEXICA,
-            base_url="http://127.0.0.1:3000", chat_model="qwen2.5:14b",
+            id="px",
+            name="Perplexica",
+            kind=SearchProfileKind.PERPLEXICA,
+            base_url="http://127.0.0.1:3000",
+            chat_model="qwen2.5:14b",
         )
     )
 
@@ -277,8 +284,11 @@ def test_v6_database_gains_the_override_columns_without_losing_profiles(tmp_path
     # the version marker back.
     with closing(sqlite3.connect(db_path)) as connection, connection:
         for column in (
-            "chat_provider", "chat_model", "embedding_provider",
-            "embedding_model", "optimization_mode",
+            "chat_provider",
+            "chat_model",
+            "embedding_provider",
+            "embedding_model",
+            "optimization_mode",
         ):
             connection.execute(f"ALTER TABLE search_profiles DROP COLUMN {column}")
         connection.execute("DELETE FROM settings_migrations WHERE version = 7")
@@ -415,7 +425,9 @@ def test_an_unreadable_sources_column_falls_back_to_the_default(tmp_path):
         )
     )
     with closing(sqlite3.connect(db_path)) as connection, connection:
-        connection.execute("UPDATE search_profiles SET sources = 'not json' WHERE id = 'px'")
+        connection.execute(
+            "UPDATE search_profiles SET sources = 'not json' WHERE id = 'px'"
+        )
 
     assert SettingsStore(db_path).get_search_profile("px").sources == ["web"]
 

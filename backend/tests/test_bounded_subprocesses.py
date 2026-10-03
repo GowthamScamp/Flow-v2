@@ -64,4 +64,3 @@ def test_git_status_returns_bounded_failure_text(tmp_path, monkeypatch):
 
     assert result["available"] is False
     assert len(result["error"]) <= 500
-

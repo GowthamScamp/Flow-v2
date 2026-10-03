@@ -46,7 +46,9 @@ def _force_missing_binary(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(GraphifyRuntime, "resolve_binary", lambda self: None)
 
 
-def test_graph_status_reports_unavailable_without_binary(api_client, tmp_path, monkeypatch):
+def test_graph_status_reports_unavailable_without_binary(
+    api_client, tmp_path, monkeypatch
+):
     workspace = tmp_path / "project"
     workspace.mkdir()
     _force_missing_binary(monkeypatch, tmp_path)
@@ -75,7 +77,9 @@ def test_graph_build_conflicts_when_binary_missing(api_client, tmp_path, monkeyp
     assert response.json()["detail"]["code"] == "graphify_missing"
 
 
-def test_graph_query_validates_arguments_and_maps_failures(api_client, tmp_path, monkeypatch):
+def test_graph_query_validates_arguments_and_maps_failures(
+    api_client, tmp_path, monkeypatch
+):
     workspace = tmp_path / "project"
     workspace.mkdir()
     _force_missing_binary(monkeypatch, tmp_path)
@@ -296,7 +300,11 @@ def test_graph_symbols_ranks_and_carries_the_location(api_client, tmp_path):
                 "source_file": "app/agent/factory.py",
                 "source_location": "L48",
             },
-            {"id": "2", "label": "build_coding_loop", "source_file": "app/agent/factory.py"},
+            {
+                "id": "2",
+                "label": "build_coding_loop",
+                "source_file": "app/agent/factory.py",
+            },
         ],
         [],
     )
@@ -344,7 +352,9 @@ def test_graph_overview_returns_what_graphify_wrote(api_client, tmp_path):
     workspace = tmp_path / "project"
     workspace.mkdir()
     out = _write_graph(workspace, [{"id": "a"}], [])
-    (out / "GRAPH_REPORT.md").write_text("# Architecture\n\nIt has layers.", encoding="utf-8")
+    (out / "GRAPH_REPORT.md").write_text(
+        "# Architecture\n\nIt has layers.", encoding="utf-8"
+    )
     (out / "wiki").mkdir()
     (out / "wiki" / "index.md").write_text("# Wiki\n\nStart here.", encoding="utf-8")
     workspace_id = _register_workspace(api_client, workspace)
@@ -390,12 +400,27 @@ def _community_graph(workspace):
     _write_graph(
         workspace,
         [
-            {"id": "a", "label": "parse", "source_file": "app/a.py",
-             "community": 0, "community_name": "runtime.py"},
-            {"id": "b", "label": "build", "source_file": "app/b.py",
-             "community": 0, "community_name": "runtime.py"},
-            {"id": "c", "label": "store", "source_file": "app/c.py",
-             "community": 1, "community_name": "LLMClient"},
+            {
+                "id": "a",
+                "label": "parse",
+                "source_file": "app/a.py",
+                "community": 0,
+                "community_name": "runtime.py",
+            },
+            {
+                "id": "b",
+                "label": "build",
+                "source_file": "app/b.py",
+                "community": 0,
+                "community_name": "runtime.py",
+            },
+            {
+                "id": "c",
+                "label": "store",
+                "source_file": "app/c.py",
+                "community": 1,
+                "community_name": "LLMClient",
+            },
         ],
         [
             {"source": "a", "target": "b", "relation": "calls"},
@@ -404,7 +429,9 @@ def _community_graph(workspace):
     )
 
 
-def test_the_overview_shows_community_names_and_hands_out_drillable_keys(api_client, tmp_path):
+def test_the_overview_shows_community_names_and_hands_out_drillable_keys(
+    api_client, tmp_path
+):
     workspace = tmp_path / "project"
     workspace.mkdir()
     _community_graph(workspace)

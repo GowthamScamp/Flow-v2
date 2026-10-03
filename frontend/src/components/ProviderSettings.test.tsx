@@ -60,7 +60,7 @@ function renderPanel(refresh = vi.fn(async () => {})) {
       refresh={refresh}
       onSelect={vi.fn(async () => {})}
       onRuntimeChange={vi.fn()}
-    />
+    />,
   );
   return refresh;
 }
@@ -84,7 +84,7 @@ describe("ProviderSettingsPanel connection test", () => {
     fireEvent.click(screen.getByRole("button", { name: "Test" }));
 
     expect(
-      await screen.findByText(/Start the Ollama daemon, then test again\./)
+      await screen.findByText(/Start the Ollama daemon, then test again\./),
     ).toBeInTheDocument();
   });
 

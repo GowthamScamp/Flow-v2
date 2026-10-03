@@ -12,6 +12,7 @@ Verified execution checkpoints (details and commands in PROGRESS.md):
 - [x] **1.10** — migration ledger/backups, WAL recovery, retention, future-version refusal and failure rollback.
 - [x] **1.1** — fresh setup with spaces, automatic missing-renderer build and real Electron flow verified.
 - [x] **1.2** — strict mypy on 121 app modules (Windows/Linux paths), TS app/config checks and regressions pass.
+- [ ] **1.3** — mechanical formatting verified separately; lint fixes and pre-commit hooks are in progress.
 
 This is the hand-off for the coding agent that finishes the production overhaul. It is self-contained: read it
 top to bottom once, then work task by task. Everything here is derived from the Phase 0 audit carried out on

@@ -256,7 +256,9 @@ def test_report_export_is_escaped_ascii_named_and_non_sniffable(api_client):
     assert response.headers["cache-control"] == "no-store"
 
 
-def test_research_source_and_note_lists_are_session_scoped_and_authenticated(api_client):
+def test_research_source_and_note_lists_are_session_scoped_and_authenticated(
+    api_client,
+):
     client, cfg = api_client
     store = SessionStore(cfg.db_path)
 
@@ -320,9 +322,7 @@ def test_research_source_and_note_lists_are_session_scoped_and_authenticated(api
 
     session_id = asyncio.run(seed())
     assert client.get(f"/api/v1/sessions/{session_id}/sources").status_code == 401
-    sources = client.get(
-        f"/api/v1/sessions/{session_id}/sources", headers=_headers()
-    )
+    sources = client.get(f"/api/v1/sessions/{session_id}/sources", headers=_headers())
     notes = client.get(
         f"/api/v1/sessions/{session_id}/notes",
         headers=_headers(),
@@ -334,9 +334,9 @@ def test_research_source_and_note_lists_are_session_scoped_and_authenticated(api
     assert sources.json()["sources"][0]["metadata"] == {"language": "en"}
     assert [item["id"] for item in notes.json()["notes"]] == ["note-api"]
     assert notes.json()["notes"][0]["source_id"] == "source-api"
-    assert client.get(
-        "/api/v1/reports/report-citations-api/citations"
-    ).status_code == 401
+    assert (
+        client.get("/api/v1/reports/report-citations-api/citations").status_code == 401
+    )
     citations = client.get(
         "/api/v1/reports/report-citations-api/citations", headers=_headers()
     )
@@ -350,9 +350,7 @@ def test_research_source_and_note_lists_are_session_scoped_and_authenticated(api
         "locator": "[1]",
         "claim_text": "Supported finding.",
     }
-    missing = client.get(
-        "/api/v1/sessions/missing/sources", headers=_headers()
-    )
+    missing = client.get("/api/v1/sessions/missing/sources", headers=_headers())
     assert missing.status_code == 404
     assert missing.json()["detail"]["code"] == "session_not_found"
 
@@ -453,9 +451,7 @@ def test_file_checkpoint_revert_is_bound_integrity_checked_and_idempotent(
         return session_id
 
     session_id = asyncio.run(seed())
-    listed = client.get(
-        f"/api/v1/sessions/{session_id}/artifacts", headers=_headers()
-    )
+    listed = client.get(f"/api/v1/sessions/{session_id}/artifacts", headers=_headers())
     assert listed.status_code == 200
     assert listed.json()["artifacts"][0]["content"] == ""
 
@@ -580,7 +576,9 @@ def test_active_session_cannot_be_deleted(api_client, monkeypatch):
     )
     assert created.status_code == 201
     session_id = created.json()["id"]
-    monkeypatch.setattr(api_module, "session_run_active", lambda value: value == session_id)
+    monkeypatch.setattr(
+        api_module, "session_run_active", lambda value: value == session_id
+    )
 
     response = client.delete(f"/api/v1/sessions/{session_id}", headers=_headers())
 

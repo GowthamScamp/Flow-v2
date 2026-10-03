@@ -8,12 +8,7 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  rmSync,
-} from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,7 +27,7 @@ const MAX_DIAGNOSTIC_CHARS = 8_000;
 
 if (process.env.CODECHAT_RUN_LIVE_FASTEMBED?.trim() !== "1") {
   console.error(
-    "[local-rag-check] not executed: set CODECHAT_RUN_LIVE_FASTEMBED=1 to permit the real model download"
+    "[local-rag-check] not executed: set CODECHAT_RUN_LIVE_FASTEMBED=1 to permit the real model download",
   );
   process.exit(2);
 }
@@ -53,7 +48,7 @@ function packagedBackend() {
       "win-unpacked",
       "resources",
       "backend",
-      "open-friday-server.exe"
+      "open-friday-server.exe",
     );
   }
   return path.join(
@@ -62,7 +57,7 @@ function packagedBackend() {
     "linux-unpacked",
     "resources",
     "backend",
-    "open-friday-server"
+    "open-friday-server",
   );
 }
 
@@ -105,9 +100,7 @@ function redactDiagnostics(value) {
 }
 
 function appendDiagnostic(chunk) {
-  diagnostics = redactDiagnostics(`${diagnostics}${chunk.toString()}`).slice(
-    -MAX_DIAGNOSTIC_CHARS
-  );
+  diagnostics = redactDiagnostics(`${diagnostics}${chunk.toString()}`).slice(-MAX_DIAGNOSTIC_CHARS);
 }
 
 child.stderr.on("data", appendDiagnostic);
@@ -117,7 +110,7 @@ function readyHandshake() {
     let stdout = "";
     const timer = setTimeout(
       () => reject(new Error("backend readiness timed out")),
-      STARTUP_TIMEOUT_MS
+      STARTUP_TIMEOUT_MS,
     );
     const cleanup = () => {
       clearTimeout(timer);
@@ -175,7 +168,7 @@ async function request(origin, token, pathname, options = {}) {
   const text = await response.text();
   if (!response.ok) {
     throw new Error(
-      `${options.method || "GET"} ${pathname} returned ${response.status}: ${text.slice(0, 2_000)}`
+      `${options.method || "GET"} ${pathname} returned ${response.status}: ${text.slice(0, 2_000)}`,
     );
   }
   if (!text) return null;
@@ -263,18 +256,15 @@ async function qualify() {
   const chunks = await request(
     origin,
     ready.token,
-    `/api/v1/documents/${encodeURIComponent(created.id)}/chunks`
+    `/api/v1/documents/${encodeURIComponent(created.id)}/chunks`,
   );
   if (!chunks.chunks?.some((chunk) => chunk.text.includes(marker))) {
     throw new Error("indexed document content could not be retrieved");
   }
 
-  await request(
-    origin,
-    ready.token,
-    `/api/v1/documents/${encodeURIComponent(created.id)}`,
-    { method: "DELETE" }
-  );
+  await request(origin, ready.token, `/api/v1/documents/${encodeURIComponent(created.id)}`, {
+    method: "DELETE",
+  });
   const remaining = await request(origin, ready.token, "/api/v1/documents");
   if (remaining.documents?.some((document) => document.id === created.id)) {
     throw new Error("qualified document remained after deletion");
@@ -287,7 +277,7 @@ try {
   await qualify();
   ok = true;
   console.log(
-    "[local-rag-check] PASS — model download, inference, embedded Qdrant indexing, authenticated retrieval, and deletion completed."
+    "[local-rag-check] PASS — model download, inference, embedded Qdrant indexing, authenticated retrieval, and deletion completed.",
   );
 } catch (error) {
   console.error(`[local-rag-check] FAIL — ${error.message}`);

@@ -43,7 +43,7 @@ function show() {
       draft={settings()}
       setDraft={setDraft}
       onDeactivate={vi.fn()}
-    />
+    />,
   );
   fireEvent.click(screen.getByRole("button", { name: /Add search profile/ }));
   return { setDraft };
@@ -56,15 +56,19 @@ function chooseKind(kind: string) {
 
 describe("ResearchSection source scoping", () => {
   beforeEach(() => {
-    vi.mocked(backend.createSearchProfile).mockReset().mockResolvedValue({
-      id: "px",
-      kind: "perplexica",
-    } as never);
-    vi.mocked(backend.testSearchProfile).mockReset().mockResolvedValue({
-      ok: true,
-      message: "Connected",
-      result_count: 3,
-    } as never);
+    vi.mocked(backend.createSearchProfile)
+      .mockReset()
+      .mockResolvedValue({
+        id: "px",
+        kind: "perplexica",
+      } as never);
+    vi.mocked(backend.testSearchProfile)
+      .mockReset()
+      .mockResolvedValue({
+        ok: true,
+        message: "Connected",
+        result_count: 3,
+      } as never);
   });
 
   it("offers corpus scoping only for the provider that has corpora", () => {
@@ -94,8 +98,8 @@ describe("ResearchSection source scoping", () => {
 
     await waitFor(() =>
       expect(backend.createSearchProfile).toHaveBeenCalledWith(
-        expect.objectContaining({ sources: ["web", "academic"] })
-      )
+        expect.objectContaining({ sources: ["web", "academic"] }),
+      ),
     );
   });
 
@@ -120,8 +124,8 @@ describe("ResearchSection source scoping", () => {
 
     await waitFor(() =>
       expect(backend.createSearchProfile).toHaveBeenCalledWith(
-        expect.objectContaining({ system_instructions: "Separate evidence from inference." })
-      )
+        expect.objectContaining({ system_instructions: "Separate evidence from inference." }),
+      ),
     );
   });
 
@@ -155,34 +159,36 @@ describe("ResearchSection selection", () => {
     const onSelectProfile = vi.fn(async () => undefined);
     render(
       <ResearchSection
-        bootstrap={{
-          search_profiles: [
-            {
-              id: "sx",
-              name: "Local SearXNG",
-              kind: "searxng",
-              base_url: "http://127.0.0.1:8080",
-              enabled: true,
-              api_key_configured: false,
-              max_results: 10,
-              timeout_seconds: 20,
-              last_health: "healthy",
-              last_error: null,
-            },
-          ],
-        } as unknown as Bootstrap}
+        bootstrap={
+          {
+            search_profiles: [
+              {
+                id: "sx",
+                name: "Local SearXNG",
+                kind: "searxng",
+                base_url: "http://127.0.0.1:8080",
+                enabled: true,
+                api_key_configured: false,
+                max_results: 10,
+                timeout_seconds: 20,
+                last_health: "healthy",
+                last_error: null,
+              },
+            ],
+          } as unknown as Bootstrap
+        }
         refresh={vi.fn()}
         draft={settings()}
         setDraft={vi.fn()}
         onDeactivate={vi.fn()}
         onSelectProfile={onSelectProfile}
-      />
+      />,
     );
 
     fireEvent.click(screen.getAllByRole("radio")[1]);
 
     expect(onSelectProfile).toHaveBeenCalledWith(
-      expect.objectContaining({ selected_search_profile_id: "sx", search_backend: "searxng" })
+      expect.objectContaining({ selected_search_profile_id: "sx", search_backend: "searxng" }),
     );
   });
 });

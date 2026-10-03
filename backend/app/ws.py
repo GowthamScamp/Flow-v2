@@ -58,7 +58,12 @@ from .agent.cancel import CancelToken
 from .agent.budget import Budget
 from .agent.events import AgentEvent, ChatMessage
 from .audit import AuditLog, get_audit_log
-from .agent.factory import build_coding_loop, build_general_loop, build_loop, build_research_loop
+from .agent.factory import (
+    build_coding_loop,
+    build_general_loop,
+    build_loop,
+    build_research_loop,
+)
 from .agent.loop import AgentLoop
 from . import config as config_module
 from .llm.select import active_backend_name
@@ -82,6 +87,7 @@ from .realtime import (
     TerminalInputMessage,
     parse_client_message,
 )
+
 # Re-exported for the schema regression tests, which assert the strict client
 # contract through the module that actually serves it. Not used in this file.
 from .realtime.schemas import CLIENT_MESSAGE_ADAPTER
@@ -112,7 +118,12 @@ from .settings import (
     SettingsService,
     SettingsValidationError,
 )
-from .tools.base import ApprovalCallback, ApprovalDecision, ApprovalMode, ApprovalRequest
+from .tools.base import (
+    ApprovalCallback,
+    ApprovalDecision,
+    ApprovalMode,
+    ApprovalRequest,
+)
 from .tools.code.diff import content_hash
 from .tools.research.notes import NotesStore, Source
 from .tools.research.synthesize import invalid_citations
@@ -150,13 +161,16 @@ def _finish_background(task: asyncio.Task[Any]) -> None:
         _log.warning("%s failed: %s", task.get_name(), error, exc_info=error)
 
 
-def _spawn_background(coroutine: Coroutine[Any, Any, Any], *, label: str) -> asyncio.Task[Any]:
+def _spawn_background(
+    coroutine: Coroutine[Any, Any, Any], *, label: str
+) -> asyncio.Task[Any]:
     """Start work without waiting for it, keeping it referenced and reported."""
 
     task = asyncio.create_task(coroutine, name=label)
     _BACKGROUND_TASKS.add(task)
     task.add_done_callback(_finish_background)
     return task
+
 
 def _selected_search_runtime(
     settings_service: SettingsService,
@@ -225,7 +239,9 @@ def _optional_search_runtime(
         profile_id: str | None,
         snapshot: dict[str, Any] | None,
         warning: str,
-    ) -> tuple[SearchProvider | None, str | None, dict[str, Any] | None, str, str | None]:
+    ) -> tuple[
+        SearchProvider | None, str | None, dict[str, Any] | None, str, str | None
+    ]:
         fallback = wrap_with_fallback(None, research)
         if fallback is None:
             return None, profile_id, snapshot, "verification_unavailable", warning
@@ -254,7 +270,13 @@ def _optional_search_runtime(
         provider = build_profile_search_provider(profile, api_key=api_key)
     except (SearchError, SecretStoreError, OSError) as exc:
         return _degraded(profile.id, snapshot, str(exc))
-    return wrap_with_fallback(provider, research), profile.id, snapshot, "model_knowledge", None
+    return (
+        wrap_with_fallback(provider, research),
+        profile.id,
+        snapshot,
+        "model_knowledge",
+        None,
+    )
 
 
 def _build_for_mode(
@@ -366,7 +388,9 @@ def _build_for_mode(
                 permission_policy=permission_policy,
                 approve=approve,
                 persist_source=(
-                    research_persistence.persist_source if research_persistence else None
+                    research_persistence.persist_source
+                    if research_persistence
+                    else None
                 ),
                 persist_note=(
                     research_persistence.persist_note if research_persistence else None
@@ -385,8 +409,12 @@ def _build_for_mode(
             web_enabled=research_web_enabled,
             permission_policy=permission_policy,
             approve=approve,
-            persist_source=(research_persistence.persist_source if research_persistence else None),
-            persist_note=(research_persistence.persist_note if research_persistence else None),
+            persist_source=(
+                research_persistence.persist_source if research_persistence else None
+            ),
+            persist_note=(
+                research_persistence.persist_note if research_persistence else None
+            ),
         )
     return build_loop(
         llm=llm,
@@ -415,7 +443,8 @@ def _message_to_wire(m: ChatMessage) -> dict[str, Any]:
         "name": m.name,
         "tool_call_id": m.tool_call_id,
         "tool_calls": [
-            {"id": tc.id, "name": tc.name, "arguments": tc.arguments} for tc in m.tool_calls
+            {"id": tc.id, "name": tc.name, "arguments": tc.arguments}
+            for tc in m.tool_calls
         ],
     }
 
@@ -655,7 +684,9 @@ class _Connection:
             },
         )
 
-    async def persist_and_announce_source(self, source: Source, content_type: str) -> ResearchSourceRow | None:
+    async def persist_and_announce_source(
+        self, source: Source, content_type: str
+    ) -> ResearchSourceRow | None:
         """Persist a research source, then stream it to the client as it lands.
 
         Installed over the raw ``ResearchPersistence.persist_source`` so the UI
@@ -843,7 +874,9 @@ class _Connection:
         finally:
             self._pending.pop(req_id, None)
 
-    def resolve_approval(self, req_id: str, approved: bool, edited: str | None = None) -> None:
+    def resolve_approval(
+        self, req_id: str, approved: bool, edited: str | None = None
+    ) -> None:
         fut = self._pending.get(req_id)
         if fut is not None and not fut.done():
             fut.set_result(ApprovalDecision(approved=approved, edited_content=edited))
@@ -911,7 +944,9 @@ class _Connection:
             if not self._run_identity_reserved:
                 self.reserve_run_identity()
             self._run_identity_reserved = False
-            assert self._identity.run_id is not None and self._identity.turn_id is not None
+            assert (
+                self._identity.run_id is not None and self._identity.turn_id is not None
+            )
             privacy_warning = await self._snapshot_privacy_settings()
             if self._research_persistence is not None:
                 self._research_persistence.begin_run(
@@ -1112,7 +1147,11 @@ class _Connection:
                                 for step in event.steps
                             ],
                         )
-                    elif event.type == "tool_result" and event.name == "synthesize" and event.ok:
+                    elif (
+                        event.type == "tool_result"
+                        and event.name == "synthesize"
+                        and event.ok
+                    ):
                         # The tool returns evidence scaffolding for the model. The
                         # actual editable artifact is the final assistant Markdown,
                         # validated and persisted in `_complete_run` below.
@@ -1184,7 +1223,9 @@ class _Connection:
                                     "capabilities_updated",
                                     {
                                         **self._capabilities_payload,
-                                        "search": self._search_provider.name if self._search_provider is not None else None,
+                                        "search": self._search_provider.name
+                                        if self._search_provider is not None
+                                        else None,
                                     },
                                 )
                     # Only a few event types are auditable; checking here avoids
@@ -1260,7 +1301,9 @@ class _Connection:
                 "",
             ).strip()
             source_count = (
-                len(self._research_notes.run_unique_sources()) if self._research_notes else 0
+                len(self._research_notes.run_unique_sources())
+                if self._research_notes
+                else 0
             )
             claim_citations = _citation_claims(report_text) if report_text else []
             cited = sorted({number for number, _claim in claim_citations})
@@ -1275,7 +1318,9 @@ class _Connection:
                 report_error = "The research run produced no final report text."
                 report_error_code = "citation_validation_failed"
             elif source_count and not cited:
-                report_error = "The final report contains no citations to the fetched sources."
+                report_error = (
+                    "The final report contains no citations to the fetched sources."
+                )
                 report_error_code = "citation_validation_failed"
             elif invalid:
                 report_error = (
@@ -1305,9 +1350,15 @@ class _Connection:
                                 else None
                             )
                             if persistent_source_id is None:
-                                raise ValueError("a cited source was not durably registered")
+                                raise ValueError(
+                                    "a cited source was not durably registered"
+                                )
                             local_note = next(
-                                (note for note in run_notes if note.source == source_url),
+                                (
+                                    note
+                                    for note in run_notes
+                                    if note.source == source_url
+                                ),
                                 None,
                             )
                             persistent_note_id = (
@@ -1322,7 +1373,9 @@ class _Connection:
                                     "source_id": persistent_source_id,
                                 }
                             )
-                        for occurrence, (number, claim) in enumerate(claim_citations, start=1):
+                        for occurrence, (number, claim) in enumerate(
+                            claim_citations, start=1
+                        ):
                             source_id, note_id = targets[number]
                             citation_rows.append(
                                 {
@@ -1335,9 +1388,7 @@ class _Connection:
                                 }
                             )
                     except (KeyError, ValueError):
-                        report_error = (
-                            "The report citation map could not be linked to durable fetched evidence."
-                        )
+                        report_error = "The report citation map could not be linked to durable fetched evidence."
                         report_error_code = "citation_persistence_failed"
                 try:
                     if report_error is None:
@@ -1348,7 +1399,10 @@ class _Connection:
                             "source_count": source_count,
                             "citation_numbers": cited,
                         }
-                        if self._retain_history and self._research_persistence is not None:
+                        if (
+                            self._retain_history
+                            and self._research_persistence is not None
+                        ):
                             metadata["citation_sources"] = citation_sources
                         if self._retain_history:
                             report_artifact = await self._store.upsert_artifact(
@@ -1361,7 +1415,9 @@ class _Connection:
                                 metadata=metadata,
                             )
                             if citation_rows:
-                                await self._store.replace_citations(artifact_id, citation_rows)
+                                await self._store.replace_citations(
+                                    artifact_id, citation_rows
+                                )
                         else:
                             # Private reports remain available to the attached
                             # renderer for this turn but never touch SQLite.
@@ -1387,7 +1443,9 @@ class _Connection:
                     # Artifact persistence is part of successful synthesis.  Do
                     # not lose the terminal event (or claim success) if storage
                     # fails; keep the raw exception out of the renderer/logs.
-                    report_error = "The final report could not be saved to local storage."
+                    report_error = (
+                        "The final report could not be saved to local storage."
+                    )
                     report_error_code = "artifact_persistence_failed"
             if report_error is not None:
                 status = "failed"
@@ -1472,10 +1530,14 @@ class _Connection:
                     "fatal": False,
                 },
             )
-        elif error_code in {
-            "run_finalization_failed",
-            "privacy_cleanup_failed",
-        } and error_message is not None:
+        elif (
+            error_code
+            in {
+                "run_finalization_failed",
+                "privacy_cleanup_failed",
+            }
+            and error_message is not None
+        ):
             await self.send(
                 "error",
                 {
@@ -1653,7 +1715,8 @@ class _Connection:
         """Summarize the turn as one memory: what was asked, what was answered."""
         asked = next((m.content for m in tail if m.role == "user" and m.content), "")
         answered = next(
-            (m.content for m in reversed(tail) if m.role == "assistant" and m.content), ""
+            (m.content for m in reversed(tail) if m.role == "assistant" and m.content),
+            "",
         )
         if not asked and not answered:
             return
@@ -1724,10 +1787,13 @@ async def chat_socket(ws: WebSocket) -> None:
         if auth_required()
         else ws.query_params.get("approval", ApprovalMode.AUTO.value)
     )
-    demo_enabled = os.getenv("OPEN_FRIDAY_ENABLE_DEMOS", "").lower() in {"1", "true", "yes"}
-    demo = (
-        ws.query_params.get("demo", "").lower() in ("1", "true", "yes")
-        and (demo_enabled or not auth_required())
+    demo_enabled = os.getenv("OPEN_FRIDAY_ENABLE_DEMOS", "").lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+    demo = ws.query_params.get("demo", "").lower() in ("1", "true", "yes") and (
+        demo_enabled or not auth_required()
     )
     if mode not in ("skeleton", "coding", "research", "chat"):
         mode = "skeleton"
@@ -1854,7 +1920,9 @@ async def chat_socket(ws: WebSocket) -> None:
     try:
         if session_row is not None:
             if session_row.requires_rebind:
-                raise ValueError("legacy session requires an explicit provider/workspace rebind")
+                raise ValueError(
+                    "legacy session requires an explicit provider/workspace rebind"
+                )
             if session_row.provider_profile_id:
                 settings_service = settings_service or get_settings_service()
                 current_profile = settings_service.get_provider_profile(
@@ -1879,11 +1947,17 @@ async def chat_socket(ws: WebSocket) -> None:
                 provider_client = build_provider_client(
                     selected_profile,
                     secrets=settings_service.secrets,
-                    max_retries=(app_settings.agent.retry_count if app_settings else None),
+                    max_retries=(
+                        app_settings.agent.retry_count if app_settings else None
+                    ),
                 )
-                provider_name = f"{selected_profile.kind.value}:{selected_profile.model}"
+                provider_name = (
+                    f"{selected_profile.kind.value}:{selected_profile.model}"
+                )
             elif mode in {"coding", "research", "chat"}:
-                raise ValueError("this session has no provider snapshot; rebind it in settings")
+                raise ValueError(
+                    "this session has no provider snapshot; rebind it in settings"
+                )
             if mode == "coding" and workspace:
                 # Probes Docker with subprocesses; keep them off the event loop.
                 selected_sandbox, resolved_name = await asyncio.to_thread(
@@ -1938,13 +2012,16 @@ async def chat_socket(ws: WebSocket) -> None:
                     elif app_settings is None or app_settings.code_graph.auto_build:
                         # Fire-and-forget: never block session start on indexing.
                         workspace_profile_id = (
-                            getattr(session_row, "workspace_profile_id", None) or "adhoc"
+                            getattr(session_row, "workspace_profile_id", None)
+                            or "adhoc"
                         )
                         _spawn_background(
                             graph_runtime.ensure_built(workspace_profile_id, workspace),
                             label="code graph build",
                         )
-                        graph_available = True  # tool registered; queries fail soft until built
+                        graph_available = (
+                            True  # tool registered; queries fail soft until built
+                        )
                         code_graph_state = "building"
             except Exception:
                 # Graph integration is strictly optional; a failure here must
@@ -1952,14 +2029,20 @@ async def chat_socket(ws: WebSocket) -> None:
                 graph_available = False
                 graph_runtime = None
                 code_graph_state = "unavailable"
-        effective_context = app_settings.agent.context_window if app_settings else 48_000
-        effective_output = app_settings.agent.max_output_tokens if app_settings else None
+        effective_context = (
+            app_settings.agent.context_window if app_settings else 48_000
+        )
+        effective_output = (
+            app_settings.agent.max_output_tokens if app_settings else None
+        )
         effective_temperature = None
         if session_row is not None and session_row.provider_profile_id:
             assert selected_profile is not None
             effective_context = min(effective_context, selected_profile.context_window)
             effective_output = min(
-                effective_output if effective_output is not None else selected_profile.max_output_tokens,
+                effective_output
+                if effective_output is not None
+                else selected_profile.max_output_tokens,
                 selected_profile.max_output_tokens,
             )
             effective_temperature = selected_profile.temperature
@@ -2014,7 +2097,9 @@ async def chat_socket(ws: WebSocket) -> None:
             # replayed below.
             attached_task = active_session_task(session_id)
             attached_run_id = active_session_run_id(session_id)
-    except Exception as exc:  # bad workspace, etc. — tell the client, don't 500 silently
+    except (
+        Exception
+    ) as exc:  # bad workspace, etc. — tell the client, don't 500 silently
         # The provider client is built well before the loop that owns it, and
         # everything between can raise. Nothing else will ever close it on this
         # path: no `_Connection` was constructed, so `close()` -- which reaches
@@ -2105,9 +2190,7 @@ async def chat_socket(ws: WebSocket) -> None:
         loop.set_cite_document_callback(conn.announce_document_citation)
     # One resolution for both the ready frame and the capabilities payload —
     # they used to compute this separately and disagreed in demo research.
-    reported_search_name = (
-        "corpus" if (demo and mode == "research") else search_name
-    )
+    reported_search_name = "corpus" if (demo and mode == "research") else search_name
     ready_history_count = len(restored)
     await conn.send_ready(
         {
@@ -2201,7 +2284,11 @@ async def chat_socket(ws: WebSocket) -> None:
                 terminal_recorded = await store.has_run_event(run_id, "run_completed")
                 if completed is None or terminal_recorded:
                     completed = None
-            if active is None and completed is not None and completed.completed_at is not None:
+            if (
+                active is None
+                and completed is not None
+                and completed.completed_at is not None
+            ):
                 # Private completion purges run_events by contract, and any run
                 # can crash after its metadata commit but before the live frame.
                 # A sanitized summary from the run row lets a reconnect clear
@@ -2228,7 +2315,10 @@ async def chat_socket(ws: WebSocket) -> None:
                 if len(supplied.encode("utf-8")) > 64 * 1024:
                     await conn.send(
                         "error",
-                        {"code": "prompt_too_large", "message": "Prompt limit is 64 KiB."},
+                        {
+                            "code": "prompt_too_large",
+                            "message": "Prompt limit is 64 KiB.",
+                        },
                     )
                     continue
                 text = supplied.strip()
@@ -2366,10 +2456,16 @@ async def chat_socket(ws: WebSocket) -> None:
                     )
                     continue
                 existing_artifact = await store.artifact(artifact_id)
-                if existing_artifact is None or existing_artifact.session_id != session_id:
+                if (
+                    existing_artifact is None
+                    or existing_artifact.session_id != session_id
+                ):
                     await conn.send(
                         "error",
-                        {"code": "artifact_not_found", "message": "No such session artifact."},
+                        {
+                            "code": "artifact_not_found",
+                            "message": "No such session artifact.",
+                        },
                     )
                     continue
                 if existing_artifact.kind != "report":
@@ -2384,7 +2480,9 @@ async def chat_socket(ws: WebSocket) -> None:
                 existing_citations = await store.citations(artifact_id)
                 edited_claims = _citation_claims(content)
                 edited_numbers = sorted({number for number, _claim in edited_claims})
-                source_count = int(existing_artifact.metadata.get("source_count", 0) or 0)
+                source_count = int(
+                    existing_artifact.metadata.get("source_count", 0) or 0
+                )
                 known_numbers = {
                     citation.citation_number for citation in existing_citations
                 } or set(range(1, source_count + 1))
@@ -2595,9 +2693,8 @@ async def _relay_active_run(
                 drain_all=True,
             )
             completed = await store.get_run(run_id)
-            if (
-                completed is not None
-                and not await store.has_run_event(run_id, "run_completed")
+            if completed is not None and not await store.has_run_event(
+                run_id, "run_completed"
             ):
                 await _forward_terminal_summary(conn, completed, cursor)
             return

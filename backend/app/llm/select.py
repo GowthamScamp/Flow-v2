@@ -24,7 +24,8 @@ def build_llm_client(cfg: Config | None = None) -> LLMClient:
         if selected == "ollama":
             if not cfg.ollama_model:
                 raise ProviderConfigurationError(
-                    "OLLAMA_MODEL is required when LLM_PROVIDER=ollama", code="model_missing"
+                    "OLLAMA_MODEL is required when LLM_PROVIDER=ollama",
+                    code="model_missing",
                 )
             from .ollama_client import OllamaClient
 
@@ -70,7 +71,8 @@ def build_llm_client(cfg: Config | None = None) -> LLMClient:
                 temperature=cfg.llm_temperature,
             )
         raise ProviderConfigurationError(
-            f"Unsupported LLM_PROVIDER '{cfg.llm_provider}'", code="provider_kind_invalid"
+            f"Unsupported LLM_PROVIDER '{cfg.llm_provider}'",
+            code="provider_kind_invalid",
         )
 
     return MockLLMClient()

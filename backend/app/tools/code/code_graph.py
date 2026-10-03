@@ -81,30 +81,42 @@ class CodeGraphTool(Tool):
         if action == "query":
             question = clean("query")
             if not question:
-                return ToolResult.failure("action 'query' requires a non-empty 'query'.")
+                return ToolResult.failure(
+                    "action 'query' requires a non-empty 'query'."
+                )
             arguments = [question, "--budget", "2000"]
         elif action == "explain":
             node = clean("query")
             if not node:
-                return ToolResult.failure("action 'explain' requires 'query' (the node name).")
+                return ToolResult.failure(
+                    "action 'explain' requires 'query' (the node name)."
+                )
             arguments = [node]
         elif action == "affected":
             node = clean("query")
             if not node:
-                return ToolResult.failure("action 'affected' requires 'query' (the node name).")
+                return ToolResult.failure(
+                    "action 'affected' requires 'query' (the node name)."
+                )
             depth = args.get("depth")
             depth_value = depth if isinstance(depth, int) and 1 <= depth <= 5 else 2
             arguments = [node, "--depth", str(depth_value)]
         elif action == "path":
             source, target = clean("source"), clean("target")
             if not source or not target:
-                return ToolResult.failure("action 'path' requires both 'source' and 'target'.")
+                return ToolResult.failure(
+                    "action 'path' requires both 'source' and 'target'."
+                )
             arguments = [source, target]
         elif action == "god-nodes":
             # No caller text at all: the only argument is a bounded count, so
             # nothing here can reach graphify's positional slots.
             top = args.get("top")
-            top_value = top if isinstance(top, int) and not isinstance(top, bool) and 1 <= top <= 50 else 15
+            top_value = (
+                top
+                if isinstance(top, int) and not isinstance(top, bool) and 1 <= top <= 50
+                else 15
+            )
             arguments = ["--top", str(top_value)]
         else:
             return ToolResult.failure(

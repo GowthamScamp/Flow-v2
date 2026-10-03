@@ -75,7 +75,9 @@ async def test_ollama_pull_streams_progress():
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
         client = OllamaClient(model="", client=http)
-        await client.pull_model("qwen3-coder:latest", lambda item: progress.append(item))
+        await client.pull_model(
+            "qwen3-coder:latest", lambda item: progress.append(item)
+        )
 
     assert seen_payload == {"model": "qwen3-coder:latest", "stream": True}
     assert progress[-1]["completed"] == 100
@@ -90,8 +92,12 @@ async def test_ollama_streams_text_and_maps_usage():
         seen_payload.update(json.loads(request.content))
         body = "\n".join(
             [
-                json.dumps({"message": {"role": "assistant", "content": "Hel"}, "done": False}),
-                json.dumps({"message": {"role": "assistant", "content": "lo"}, "done": False}),
+                json.dumps(
+                    {"message": {"role": "assistant", "content": "Hel"}, "done": False}
+                ),
+                json.dumps(
+                    {"message": {"role": "assistant", "content": "lo"}, "done": False}
+                ),
                 json.dumps(
                     {
                         "message": {"role": "assistant", "content": ""},
@@ -102,7 +108,9 @@ async def test_ollama_streams_text_and_maps_usage():
                 ),
             ]
         )
-        return httpx.Response(200, content=body, headers={"content-type": "application/x-ndjson"})
+        return httpx.Response(
+            200, content=body, headers={"content-type": "application/x-ndjson"}
+        )
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
         client = OllamaClient(model="qwen3:8b", context_window=65_536, client=http)
@@ -110,7 +118,10 @@ async def test_ollama_streams_text_and_maps_usage():
             client, CompletionRequest(messages=[ChatMessage(role="user", content="hi")])
         )
 
-    assert [event.delta for event in events if event.type == "text_delta"] == ["Hel", "lo"]
+    assert [event.delta for event in events if event.type == "text_delta"] == [
+        "Hel",
+        "lo",
+    ]
     done = next(event for event in events if event.type == "done")
     assert done.result.message.content == "Hello"
     assert done.result.usage.total_tokens == 15
@@ -136,7 +147,9 @@ async def test_ollama_history_uses_function_index_and_tool_name():
         ChatMessage(
             role="assistant",
             tool_calls=[
-                ToolCall(id="internal-id", name="read_file", arguments='{"path":"a.py"}')
+                ToolCall(
+                    id="internal-id", name="read_file", arguments='{"path":"a.py"}'
+                )
             ],
             provider_reasoning="checking the path",
         ),
@@ -148,7 +161,10 @@ async def test_ollama_history_uses_function_index_and_tool_name():
         ),
     ]
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
-        await _collect(OllamaClient(model="qwen3:8b", client=http), CompletionRequest(messages=history))
+        await _collect(
+            OllamaClient(model="qwen3:8b", client=http),
+            CompletionRequest(messages=history),
+        )
 
     assistant = seen_payload["messages"][0]
     tool_result = seen_payload["messages"][1]
@@ -201,7 +217,9 @@ async def test_ollama_accumulates_streamed_tool_call_arguments():
                         "done": False,
                     }
                 ),
-                json.dumps({"message": {"role": "assistant", "content": ""}, "done": True}),
+                json.dumps(
+                    {"message": {"role": "assistant", "content": ""}, "done": True}
+                ),
             ]
         )
         return httpx.Response(200, content=body)
@@ -231,7 +249,9 @@ async def test_ollama_accumulates_streamed_tool_call_arguments():
 
 @pytest.mark.asyncio
 async def test_ollama_blocks_tools_when_model_capability_is_false():
-    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda request: httpx.Response(500))) as http:
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(500))
+    ) as http:
         client = OllamaClient(model="text-only", supports_tools=False, client=http)
         events = await _collect(
             client,
@@ -328,7 +348,10 @@ async def test_cancelling_ollama_stream_closes_http_response():
         async def __aiter__(self):
             yield (
                 json.dumps(
-                    {"message": {"role": "assistant", "content": "partial"}, "done": False}
+                    {
+                        "message": {"role": "assistant", "content": "partial"},
+                        "done": False,
+                    }
                 ).encode()
                 + b"\n"
             )
@@ -344,7 +367,10 @@ async def test_cancelling_ollama_stream_closes_http_response():
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
         client = OllamaClient(model="qwen3:8b", client=http)
         task = asyncio.create_task(
-            _collect(client, CompletionRequest(messages=[ChatMessage(role="user", content="hi")]))
+            _collect(
+                client,
+                CompletionRequest(messages=[ChatMessage(role="user", content="hi")]),
+            )
         )
         await asyncio.wait_for(started.wait(), timeout=1.0)
         task.cancel()
@@ -394,7 +420,9 @@ async def test_a_reported_capability_list_still_yields_false_for_absent_entries(
 @pytest.mark.asyncio
 async def test_show_model_reports_the_thinking_capability():
     async def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"capabilities": ["completion", "tools", "thinking"]})
+        return httpx.Response(
+            200, json={"capabilities": ["completion", "tools", "thinking"]}
+        )
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
         client = OllamaClient(model="qwen3:8b", client=http, max_retries=0)

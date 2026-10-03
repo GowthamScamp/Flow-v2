@@ -35,7 +35,9 @@ def test_loopback_peer_accepts_local_addresses(host):
     assert _is_loopback_peer(host)
 
 
-@pytest.mark.parametrize("host", [None, "", "testclient", "0.0.0.0", "8.8.8.8", "example.com"])
+@pytest.mark.parametrize(
+    "host", [None, "", "testclient", "0.0.0.0", "8.8.8.8", "example.com"]
+)
 def test_loopback_peer_rejects_non_local_addresses(host):
     assert not _is_loopback_peer(host)
 

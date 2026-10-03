@@ -34,16 +34,19 @@ def api(tmp_path, monkeypatch):
     monkeypatch.setenv("OPEN_FRIDAY_AUTH_TOKEN", "launch-token")
     services.reset_services()
     with TestClient(app, headers={"Authorization": "Bearer launch-token"}) as client:
-        assert client.post(
-            "/api/v1/providers",
-            json={
-                "id": "local",
-                "name": "Local",
-                "kind": "ollama",
-                "model": "some-model",
-                "capabilities": {"tool_calling": True},
-            },
-        ).status_code == 201
+        assert (
+            client.post(
+                "/api/v1/providers",
+                json={
+                    "id": "local",
+                    "name": "Local",
+                    "kind": "ollama",
+                    "model": "some-model",
+                    "capabilities": {"tool_calling": True},
+                },
+            ).status_code
+            == 201
+        )
         yield client, workspace
     services.reset_services()
 

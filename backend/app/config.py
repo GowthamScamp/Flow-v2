@@ -93,7 +93,8 @@ def load_config() -> Config:
         workspace_dir=Path(workspace) if workspace else _REPO_ROOT / "workspace",
         data_dir=Path(data) if data else _REPO_ROOT / "data",
         llm_provider=_clean(os.getenv("LLM_PROVIDER")),
-        ollama_base_url=_clean(os.getenv("OLLAMA_BASE_URL")) or "http://127.0.0.1:11434",
+        ollama_base_url=_clean(os.getenv("OLLAMA_BASE_URL"))
+        or "http://127.0.0.1:11434",
         ollama_model=_clean(os.getenv("OLLAMA_MODEL")) or "",
         openrouter_api_key=_clean(os.getenv("OPENROUTER_API_KEY")),
         openrouter_base_url=(

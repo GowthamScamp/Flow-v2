@@ -53,7 +53,9 @@ def test_failed_turn_sealing_completes_dangling_tool_calls_once():
                     ToolCall(id="call-2", name="echo", arguments="{}"),
                 ],
             ),
-            ChatMessage(role="tool", content="done", tool_call_id="call-1", name="echo"),
+            ChatMessage(
+                role="tool", content="done", tool_call_id="call-1", name="echo"
+            ),
         ]
     )
 
@@ -62,11 +64,14 @@ def test_failed_turn_sealing_completes_dangling_tool_calls_once():
 
     results = [message for message in loop.history if message.role == "tool"]
     assert [message.tool_call_id for message in results] == ["call-1", "call-2"]
-    assert sum(
-        message.role == "assistant"
-        and message.content == "Turn ended because an internal run error occurred."
-        for message in loop.history
-    ) == 1
+    assert (
+        sum(
+            message.role == "assistant"
+            and message.content == "Turn ended because an internal run error occurred."
+            for message in loop.history
+        )
+        == 1
+    )
 
 
 class _ReplayStore:
@@ -89,9 +94,9 @@ class _ReplayStore:
         self, _run_id: str, *, after_sequence: int, limit: int
     ) -> list[SimpleNamespace]:
         self.calls.append(after_sequence)
-        return [
-            event for event in self.events if event.sequence > after_sequence
-        ][:limit]
+        return [event for event in self.events if event.sequence > after_sequence][
+            :limit
+        ]
 
     async def get_run(self, _run_id: str):
         return self.completed

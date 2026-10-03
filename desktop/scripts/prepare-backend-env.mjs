@@ -8,14 +8,7 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -27,7 +20,7 @@ const windows = process.platform === "win32";
 const releasePython = path.join(
   releaseVenv,
   windows ? "Scripts" : "bin",
-  windows ? "python.exe" : "python"
+  windows ? "python.exe" : "python",
 );
 const stampFile = path.join(releaseVenv, ".open-friday-release-environment.json");
 const requirementFile = windows ? "requirements-dev.lock" : "requirements-ubuntu.txt";
@@ -63,7 +56,7 @@ function run(command, args, options = {}) {
     if (options.capture && result.stderr) process.stderr.write(result.stderr);
     const detail = result.error ? `: ${result.error.message}` : "";
     throw new Error(
-      `${command} ${args.join(" ")} failed with status ${result.status ?? "unknown"}${detail}`
+      `${command} ${args.join(" ")} failed with status ${result.status ?? "unknown"}${detail}`,
     );
   }
   return options.capture ? result.stdout.trim() : "";
@@ -80,7 +73,7 @@ function pythonIdentity(command) {
         "print(json.dumps({'executable': sys.executable, 'implementation': platform.python_implementation(), 'version': platform.python_version()}))",
       ].join("; "),
     ],
-    { capture: true }
+    { capture: true },
   );
   let identity;
   try {
@@ -100,7 +93,7 @@ function pythonIdentity(command) {
 function environmentFingerprint(sourceIdentity) {
   const hash = createHash("sha256");
   hash.update(
-    `platform=${process.platform}\narch=${process.arch}\npython=${JSON.stringify(sourceIdentity)}\n`
+    `platform=${process.platform}\narch=${process.arch}\npython=${JSON.stringify(sourceIdentity)}\n`,
   );
   for (const relative of inputFiles) {
     hash.update(`file=${relative}\n`);
@@ -158,7 +151,9 @@ if (!reusable) {
     .split("\n")
     .filter((line) => /(^|[#/=])(anthropic|chromadb|code[_-]chat[_-]backend)(==|@|$)/i.test(line));
   if (forbidden.length) {
-    throw new Error(`removed provider/vector packages entered the release environment: ${forbidden.join(", ")}`);
+    throw new Error(
+      `removed provider/vector packages entered the release environment: ${forbidden.join(", ")}`,
+    );
   }
 
   const temporaryStamp = `${stampFile}.tmp`;
@@ -166,7 +161,7 @@ if (!reusable) {
   writeFileSync(
     temporaryStamp,
     `${JSON.stringify({ fingerprint, python: sourceIdentity, requirements: requirementFile, packages }, null, 2)}\n`,
-    "utf8"
+    "utf8",
   );
   renameSync(temporaryStamp, stampFile);
 } else {

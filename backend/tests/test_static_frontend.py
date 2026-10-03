@@ -23,7 +23,8 @@ from app.main import app, frontend_is_bundled  # noqa: E402
 # The frontend only exists after `npm run build`; skip rather than fail on a
 # checkout that hasn't built it.
 needs_frontend = pytest.mark.skipif(
-    not frontend_is_bundled(), reason="frontend not built (run: npm --prefix frontend run build)"
+    not frontend_is_bundled(),
+    reason="frontend not built (run: npm --prefix frontend run build)",
 )
 
 
@@ -34,7 +35,9 @@ def test_api_routes_win_over_the_spa_catch_all():
 
     health = client.get("/health")
     assert health.status_code == 200
-    assert health.json()["status"] == "ok", "/health must return JSON, not the SPA shell"
+    assert health.json()["status"] == "ok", (
+        "/health must return JSON, not the SPA shell"
+    )
 
     sessions = client.get("/api/v1/sessions")
     assert sessions.status_code == 200
@@ -129,13 +132,16 @@ def test_inline_theme_script_is_allowed_by_hash_not_by_unsafe_inline():
         for match in re.finditer(
             r"<script\b([^>]*)>(.*?)</script\s*>", html, re.DOTALL | re.IGNORECASE
         )
-        if not re.search(r"\bsrc\s*=", match.group(1), re.IGNORECASE) and match.group(2).strip()
+        if not re.search(r"\bsrc\s*=", match.group(1), re.IGNORECASE)
+        and match.group(2).strip()
     ]
     assert inline, "expected the pre-paint theme script to still be inline"
 
     policy = TestClient(app).get("/").headers["content-security-policy"]
     for body in inline:
-        digest = base64.b64encode(hashlib.sha256(body.encode("utf-8")).digest()).decode("ascii")
+        digest = base64.b64encode(hashlib.sha256(body.encode("utf-8")).digest()).decode(
+            "ascii"
+        )
         assert f"'sha256-{digest}'" in policy
 
 

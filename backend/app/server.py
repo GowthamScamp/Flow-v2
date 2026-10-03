@@ -61,16 +61,23 @@ def main(argv: list[str] | None = None) -> int:
         default=0,
         help="port to bind; 0 (default) picks a free one and reports it on stdout",
     )
-    parser.add_argument("--host", default="127.0.0.1", help="bind address (loopback by default)")
+    parser.add_argument(
+        "--host", default="127.0.0.1", help="bind address (loopback by default)"
+    )
     args = parser.parse_args(argv)
 
     try:
         _loopback_socket_family(args.host)
     except ValueError:
-        parser.error("open Friday is a single-user local application and only binds to loopback")
+        parser.error(
+            "open Friday is a single-user local application and only binds to loopback"
+        )
 
     generated_token: str | None = None
-    if not os.getenv("OPEN_FRIDAY_AUTH_TOKEN") and os.getenv("OPEN_FRIDAY_ALLOW_NO_AUTH") != "1":
+    if (
+        not os.getenv("OPEN_FRIDAY_AUTH_TOKEN")
+        and os.getenv("OPEN_FRIDAY_ALLOW_NO_AUTH") != "1"
+    ):
         generated_token = secrets.token_urlsafe(32)
         os.environ["OPEN_FRIDAY_AUTH_TOKEN"] = generated_token
 

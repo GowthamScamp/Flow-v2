@@ -34,12 +34,12 @@ function stylesheets(): { name: string; text: string }[] {
       .map((name) => ({ name, path: join(STYLES, name) })),
     ...readdirSync(SRC)
       .filter((name) => name.endsWith(".css"))
-      .map((name) => ({ name, path: join(SRC, name) }))
+      .map((name) => ({ name, path: join(SRC, name) })),
   ];
   return files.map(({ name, path }) => ({
     name,
     // Strip comments so prose mentioning a token never counts as a definition.
-    text: readFileSync(path, "utf8").replace(/\/\*[\s\S]*?\*\//g, "")
+    text: readFileSync(path, "utf8").replace(/\/\*[\s\S]*?\*\//g, ""),
   }));
 }
 
@@ -59,8 +59,8 @@ function references(): { file: string; token: string; fallback: boolean }[] {
     [...text.matchAll(/var\(\s*(--[a-z0-9-]+)\s*(,)?/gi)].map((match) => ({
       file: name,
       token: match[1],
-      fallback: Boolean(match[2])
-    }))
+      fallback: Boolean(match[2]),
+    })),
   );
 }
 

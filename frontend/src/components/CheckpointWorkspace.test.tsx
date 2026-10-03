@@ -15,7 +15,7 @@ function checkpoint(
   path: string,
   runId: string | null,
   createdAt: number,
-  reverted = false
+  reverted = false,
 ): ArtifactRecord {
   return {
     id,
@@ -35,7 +35,7 @@ function show(artifacts: ArtifactRecord[]) {
   return render(
     <ConfirmProvider>
       <CheckpointWorkspace sessionId="s1" />
-    </ConfirmProvider>
+    </ConfirmProvider>,
   );
 }
 
@@ -48,11 +48,14 @@ describe("CheckpointWorkspace", () => {
   beforeEach(() => {
     vi.mocked(backend.revertCheckpoint)
       .mockReset()
-      .mockImplementation(async (_session: string, id: string) => ({
-        path: `file-${id}`,
-        deleted: false,
-        metadata: { path: `file-${id}`, reverted: true },
-      }) as never);
+      .mockImplementation(
+        async (_session: string, id: string) =>
+          ({
+            path: `file-${id}`,
+            deleted: false,
+            metadata: { path: `file-${id}`, reverted: true },
+          }) as never,
+      );
     useSession.setState({ artifacts: [] });
   });
 
@@ -151,26 +154,20 @@ describe("CheckpointWorkspace", () => {
       } as never)
       .mockRejectedValueOnce(new Error("checkpoint_conflict: two.ts changed since"));
 
-    show([
-      checkpoint("b", "two.ts", "run-1", 2),
-      checkpoint("c", "three.ts", "run-1", 3),
-    ]);
+    show([checkpoint("b", "two.ts", "run-1", 2), checkpoint("c", "three.ts", "run-1", 3)]);
 
     fireEvent.click(screen.getByRole("button", { name: /Revert turn/ }));
     await confirmDialog(/Revert turn/);
 
     expect(await screen.findByRole("status")).toHaveTextContent(
-      /Reverted 1 of 2 files, then stopped/
+      /Reverted 1 of 2 files, then stopped/,
     );
   });
 
   it("says plainly when a turn revert changed nothing at all", async () => {
     vi.mocked(backend.revertCheckpoint).mockRejectedValue(new Error("session is gone"));
 
-    show([
-      checkpoint("b", "two.ts", "run-1", 2),
-      checkpoint("c", "three.ts", "run-1", 3),
-    ]);
+    show([checkpoint("b", "two.ts", "run-1", 2), checkpoint("c", "three.ts", "run-1", 3)]);
 
     fireEvent.click(screen.getByRole("button", { name: /Revert turn/ }));
     await confirmDialog(/Revert turn/);
@@ -179,10 +176,7 @@ describe("CheckpointWorkspace", () => {
   });
 
   it("does nothing when the confirmation is declined", async () => {
-    show([
-      checkpoint("b", "two.ts", "run-1", 2),
-      checkpoint("c", "three.ts", "run-1", 3),
-    ]);
+    show([checkpoint("b", "two.ts", "run-1", 2), checkpoint("c", "three.ts", "run-1", 3)]);
 
     fireEvent.click(screen.getByRole("button", { name: /Revert turn/ }));
     await confirmDialog(/Cancel/);

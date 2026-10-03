@@ -48,7 +48,7 @@ describe("migrateLegacyStorage", () => {
     migrateLegacyStorage();
 
     expect(localStorage.getItem("friday:prompt-draft:draft%3Aresearch")).toBe(
-      "half-written question"
+      "half-written question",
     );
     expect(localStorage.getItem("friday:prompt-draft:session-4")).toBe("unsent message");
   });
@@ -67,8 +67,6 @@ describe("migrateLegacyStorage", () => {
 
     migrateLegacyStorage();
 
-    expect(localStorage.getItem("friday:prompt-draft:draft%3Acoding")).toBe(
-      "preserve this draft"
-    );
+    expect(localStorage.getItem("friday:prompt-draft:draft%3Acoding")).toBe("preserve this draft");
   });
 });

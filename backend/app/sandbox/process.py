@@ -143,7 +143,9 @@ async def stream_process(
                 chunk = await reader.read(8192)
                 if not chunk:
                     return
-                await queue.put(OutputChunk(stream=label, text=chunk.decode(errors="replace")))
+                await queue.put(
+                    OutputChunk(stream=label, text=chunk.decode(errors="replace"))
+                )
         finally:
             await queue.put(done)
 

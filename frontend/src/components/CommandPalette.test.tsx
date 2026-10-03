@@ -35,12 +35,12 @@ describe("CommandPalette", () => {
         {...baseProps}
         onOpenChange={onOpenChange}
         onStartConversation={onStartConversation}
-      />
+      />,
     );
 
     fireEvent.change(
       screen.getByPlaceholderText("Search conversations, workspaces, and commands…"),
-      { target: { value: "new research" } }
+      { target: { value: "new research" } },
     );
     fireEvent.click(screen.getByText("New research conversation"));
 
@@ -54,7 +54,7 @@ describe("CommandPalette", () => {
         {...baseProps}
         onOpenChange={vi.fn()}
         shortcuts={{ new_session: "Mod+Shift+O" }}
-      />
+      />,
     );
 
     expect(screen.getByText("Ctrl Shift O")).toBeInTheDocument();
@@ -86,7 +86,7 @@ describe("CommandPalette", () => {
         onSelectWorkspace={onSelectWorkspace}
         workspaces={[{ id: "w1", name: "sample-repo", path: "C:/repos/sample-repo" }] as never}
         selectedWorkspaceId="w2"
-      />
+      />,
     );
 
     fireEvent.click(screen.getByText("sample-repo"));

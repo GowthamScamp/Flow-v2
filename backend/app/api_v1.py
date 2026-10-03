@@ -104,7 +104,9 @@ def _store() -> SessionStore:
     return SessionStore(config_module.config.db_path)
 
 
-async def _record_audit(event: str, session_id: str | None = None, **fields: Any) -> None:
+async def _record_audit(
+    event: str, session_id: str | None = None, **fields: Any
+) -> None:
     try:
         enabled = await asyncio.to_thread(
             lambda: get_settings_service().get_settings().privacy.audit_enabled
@@ -135,9 +137,13 @@ def _session_wire(row: SessionRow) -> dict[str, Any]:
 
 def _http_error(exc: Exception) -> HTTPException:
     if isinstance(exc, SettingsNotFoundError):
-        return HTTPException(status_code=404, detail={"code": "not_found", "message": str(exc)})
+        return HTTPException(
+            status_code=404, detail={"code": "not_found", "message": str(exc)}
+        )
     if isinstance(exc, SettingsConflictError):
-        return HTTPException(status_code=409, detail={"code": "conflict", "message": str(exc)})
+        return HTTPException(
+            status_code=409, detail={"code": "conflict", "message": str(exc)}
+        )
     if isinstance(exc, (SettingsValidationError, ValueError)):
         return HTTPException(
             status_code=422,
@@ -159,7 +165,10 @@ def _http_error(exc: Exception) -> HTTPException:
     if isinstance(exc, (SecretStoreError, SettingsStoreError)):
         return HTTPException(
             status_code=500,
-            detail={"code": "settings_storage_error", "message": "Settings storage failed."},
+            detail={
+                "code": "settings_storage_error",
+                "message": "Settings storage failed.",
+            },
         )
     return HTTPException(
         status_code=500,
@@ -327,7 +336,9 @@ async def update_provider(provider_id: str, request: ProviderProfileUpdate) -> A
 @router.delete("/providers/{provider_id}")
 async def delete_provider(provider_id: str) -> Any:
     try:
-        return await asyncio.to_thread(get_settings_service().delete_provider, provider_id)
+        return await asyncio.to_thread(
+            get_settings_service().delete_provider, provider_id
+        )
     except Exception as exc:
         raise _http_error(exc) from exc
 
@@ -400,7 +411,9 @@ async def pull_provider_model(
     request: OllamaPullRequest,
 ) -> Any:
     try:
-        return await get_operation_manager().start_ollama_pull(provider_id, request.model)
+        return await get_operation_manager().start_ollama_pull(
+            provider_id, request.model
+        )
     except Exception as exc:
         raise _http_error(exc) from exc
 
@@ -560,7 +573,9 @@ async def test_search_profile(profile_id: str) -> SearchProfileTestResult:
 
 @router.get("/workspaces")
 async def workspaces() -> dict[str, Any]:
-    return {"workspaces": await asyncio.to_thread(get_settings_service().list_workspaces)}
+    return {
+        "workspaces": await asyncio.to_thread(get_settings_service().list_workspaces)
+    }
 
 
 @router.post("/workspaces", status_code=201)
@@ -574,7 +589,9 @@ async def create_workspace(request: WorkspaceProfileCreate) -> Any:
 @router.get("/workspaces/{workspace_id}")
 async def get_workspace(workspace_id: str) -> Any:
     try:
-        return await asyncio.to_thread(get_settings_service().get_workspace, workspace_id)
+        return await asyncio.to_thread(
+            get_settings_service().get_workspace, workspace_id
+        )
     except Exception as exc:
         raise _http_error(exc) from exc
 
@@ -631,7 +648,9 @@ async def put_workspace_permissions(
 @router.delete("/workspaces/{workspace_id}")
 async def delete_workspace(workspace_id: str) -> Any:
     try:
-        return await asyncio.to_thread(get_settings_service().delete_workspace, workspace_id)
+        return await asyncio.to_thread(
+            get_settings_service().delete_workspace, workspace_id
+        )
     except Exception as exc:
         raise _http_error(exc) from exc
 
@@ -646,12 +665,18 @@ def _workspace_root(workspace_id: str) -> Path:
     except OSError as exc:
         raise HTTPException(
             status_code=409,
-            detail={"code": "workspace_unavailable", "message": "Workspace is unavailable."},
+            detail={
+                "code": "workspace_unavailable",
+                "message": "Workspace is unavailable.",
+            },
         ) from exc
     if not root.is_dir():
         raise HTTPException(
             status_code=409,
-            detail={"code": "workspace_unavailable", "message": "Workspace is unavailable."},
+            detail={
+                "code": "workspace_unavailable",
+                "message": "Workspace is unavailable.",
+            },
         )
     return root
 
@@ -666,15 +691,30 @@ async def workspace_tree(
     try:
         start = resolve_in_jail(root, path or ".")
     except JailError as exc:
-        raise HTTPException(status_code=400, detail={"code": "path_outside_workspace"}) from exc
-    skip = {".git", "node_modules", ".venv", "__pycache__", "dist", "build", "graphify-out"}
+        raise HTTPException(
+            status_code=400, detail={"code": "path_outside_workspace"}
+        ) from exc
+    skip = {
+        ".git",
+        "node_modules",
+        ".venv",
+        "__pycache__",
+        "dist",
+        "build",
+        "graphify-out",
+    }
 
-    def scan(directory: Path, remaining: int, counter: list[int]) -> list[dict[str, Any]]:
+    def scan(
+        directory: Path, remaining: int, counter: list[int]
+    ) -> list[dict[str, Any]]:
         output: list[dict[str, Any]] = []
         try:
             entries = sorted(
                 os.scandir(directory),
-                key=lambda item: (not item.is_dir(follow_symlinks=False), item.name.lower()),
+                key=lambda item: (
+                    not item.is_dir(follow_symlinks=False),
+                    item.name.lower(),
+                ),
             )
         except OSError:
             return output
@@ -700,7 +740,10 @@ async def workspace_tree(
             output.append(node)
         return output
 
-    return {"root": str(root), "entries": await asyncio.to_thread(scan, start, depth, [0])}
+    return {
+        "root": str(root),
+        "entries": await asyncio.to_thread(scan, start, depth, [0]),
+    }
 
 
 @router.get("/workspaces/{workspace_id}/file")
@@ -711,7 +754,9 @@ async def workspace_file(
     try:
         target = resolve_in_jail(root, path)
     except JailError as exc:
-        raise HTTPException(status_code=400, detail={"code": "path_outside_workspace"}) from exc
+        raise HTTPException(
+            status_code=400, detail={"code": "path_outside_workspace"}
+        ) from exc
     try:
         if not target.is_file():
             raise HTTPException(status_code=404, detail={"code": "file_not_found"})
@@ -739,7 +784,9 @@ async def save_workspace_file(workspace_id: str, request: FileWrite) -> dict[str
     try:
         target = resolve_in_jail(root, request.path)
     except JailError as exc:
-        raise HTTPException(status_code=400, detail={"code": "path_outside_workspace"}) from exc
+        raise HTTPException(
+            status_code=400, detail={"code": "path_outside_workspace"}
+        ) from exc
     try:
         snapshot = await asyncio.to_thread(read_snapshot, target)
     except UnicodeError as exc:
@@ -753,7 +800,10 @@ async def save_workspace_file(workspace_id: str, request: FileWrite) -> dict[str
     if expected_current != request.expected_sha256:
         raise HTTPException(
             status_code=409,
-            detail={"code": "file_changed", "message": "File changed since it was opened."},
+            detail={
+                "code": "file_changed",
+                "message": "File changed since it was opened.",
+            },
         )
     try:
         # Re-resolve after the potentially long client/editor interval and before
@@ -770,7 +820,10 @@ async def save_workspace_file(workspace_id: str, request: FileWrite) -> dict[str
     except (WriteConflictError, JailError, UnicodeError) as exc:
         raise HTTPException(
             status_code=409,
-            detail={"code": "file_changed", "message": "File changed since it was opened."},
+            detail={
+                "code": "file_changed",
+                "message": "File changed since it was opened.",
+            },
         ) from exc
     except OSError as exc:
         raise HTTPException(
@@ -787,7 +840,11 @@ async def save_workspace_file(workspace_id: str, request: FileWrite) -> dict[str
         after_sha256=content_hash(request.content),
         actor="local_user",
     )
-    return {"path": relative_path, "sha256": content_hash(request.content), "saved": True}
+    return {
+        "path": relative_path,
+        "sha256": content_hash(request.content),
+        "saved": True,
+    }
 
 
 def _explorer_target(root: Path, requested: str) -> Path:
@@ -863,7 +920,10 @@ async def create_workspace_entry(
     except OSError as exc:
         raise HTTPException(
             status_code=409,
-            detail={"code": "entry_unavailable", "message": "The entry could not be created."},
+            detail={
+                "code": "entry_unavailable",
+                "message": "The entry could not be created.",
+            },
         ) from exc
 
     relative_path = await asyncio.to_thread(_workspace_relative, root, target)
@@ -917,7 +977,10 @@ async def rename_workspace_entry(
     except OSError as exc:
         raise HTTPException(
             status_code=409,
-            detail={"code": "entry_unavailable", "message": "The entry could not be moved."},
+            detail={
+                "code": "entry_unavailable",
+                "message": "The entry could not be moved.",
+            },
         ) from exc
 
     from_path = await asyncio.to_thread(_workspace_relative, root, source)
@@ -959,11 +1022,16 @@ async def delete_workspace_entry(
     try:
         kind, removed = await asyncio.to_thread(remove)
     except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail={"code": "entry_not_found"}) from exc
+        raise HTTPException(
+            status_code=404, detail={"code": "entry_not_found"}
+        ) from exc
     except OSError as exc:
         raise HTTPException(
             status_code=409,
-            detail={"code": "entry_unavailable", "message": "The entry could not be deleted."},
+            detail={
+                "code": "entry_unavailable",
+                "message": "The entry could not be deleted.",
+            },
         ) from exc
 
     relative_path = await asyncio.to_thread(_workspace_relative, root, target)
@@ -990,7 +1058,15 @@ async def search_workspace(
     def search() -> list[dict[str, Any]]:
         matches: list[dict[str, Any]] = []
         needle = q.casefold()
-        skip = {".git", "node_modules", ".venv", "__pycache__", "dist", "build", "graphify-out"}
+        skip = {
+            ".git",
+            "node_modules",
+            ".venv",
+            "__pycache__",
+            "dist",
+            "build",
+            "graphify-out",
+        }
         for directory, dirs, files in os.walk(root):
             dirs[:] = [
                 name
@@ -1007,7 +1083,8 @@ async def search_workspace(
                     if path.stat().st_size > 2 * 1024 * 1024:
                         continue
                     for number, line in enumerate(
-                        path.read_text(encoding="utf-8", errors="replace").splitlines(), 1
+                        path.read_text(encoding="utf-8", errors="replace").splitlines(),
+                        1,
                     ):
                         if needle in line.casefold():
                             matches.append(
@@ -1040,10 +1117,15 @@ def _bounded_git_status(root: Path) -> dict[str, Any]:
     )
     command = [
         "git",
-        "-c", "core.fsmonitor=false",
-        "-c", "core.untrackedCache=false",
-        "-C", str(root),
-        "status", "--short", "--branch",
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "core.untrackedCache=false",
+        "-C",
+        str(root),
+        "status",
+        "--short",
+        "--branch",
     ]
     process: subprocess.Popen[str] | None = None
     timed_out = threading.Event()
@@ -1083,10 +1165,20 @@ def _bounded_git_status(root: Path) -> dict[str, Any]:
     except (OSError, subprocess.SubprocessError) as exc:
         if process is not None and process.poll() is None:
             process.kill()
-        return {"available": False, "branch": None, "status": [], "error": str(exc)[:500]}
+        return {
+            "available": False,
+            "branch": None,
+            "status": [],
+            "error": str(exc)[:500],
+        }
 
     if timed_out.is_set():
-        return {"available": False, "branch": None, "status": [], "error": "git status timed out"}
+        return {
+            "available": False,
+            "branch": None,
+            "status": [],
+            "error": "git status timed out",
+        }
     if process.returncode != 0 and not truncated:
         return {
             "available": False,
@@ -1094,7 +1186,9 @@ def _bounded_git_status(root: Path) -> dict[str, Any]:
             "status": [],
             "error": "\n".join(lines)[:500] or "git status failed",
         }
-    branch = lines[0].removeprefix("## ") if lines and lines[0].startswith("## ") else None
+    branch = (
+        lines[0].removeprefix("## ") if lines and lines[0].startswith("## ") else None
+    )
     status_lines = lines[1:500]
     if truncated:
         status_lines.append("!! [status truncated at 500 lines]")
@@ -1109,20 +1203,45 @@ async def workspace_git(workspace_id: str) -> dict[str, Any]:
         git_marker = root / ".git"
         try:
             if not git_marker.exists() or git_marker.is_symlink():
-                return {"available": False, "branch": None, "status": [], "error": "not a workspace repository"}
+                return {
+                    "available": False,
+                    "branch": None,
+                    "status": [],
+                    "error": "not a workspace repository",
+                }
             marker_resolved = git_marker.resolve()
             if marker_resolved != root and root not in marker_resolved.parents:
-                return {"available": False, "branch": None, "status": [], "error": "external git metadata is blocked"}
+                return {
+                    "available": False,
+                    "branch": None,
+                    "status": [],
+                    "error": "external git metadata is blocked",
+                }
             if git_marker.is_file():
                 marker = git_marker.read_text(encoding="utf-8", errors="strict")[:4_096]
                 prefix, _, location = marker.partition(":")
                 if prefix.strip().lower() != "gitdir" or not location.strip():
-                    return {"available": False, "branch": None, "status": [], "error": "invalid git metadata"}
+                    return {
+                        "available": False,
+                        "branch": None,
+                        "status": [],
+                        "error": "invalid git metadata",
+                    }
                 metadata = (root / location.strip()).resolve()
                 if metadata != root and root not in metadata.parents:
-                    return {"available": False, "branch": None, "status": [], "error": "external git metadata is blocked"}
+                    return {
+                        "available": False,
+                        "branch": None,
+                        "status": [],
+                        "error": "external git metadata is blocked",
+                    }
         except (OSError, UnicodeError):
-            return {"available": False, "branch": None, "status": [], "error": "git metadata is unavailable"}
+            return {
+                "available": False,
+                "branch": None,
+                "status": [],
+                "error": "git metadata is unavailable",
+            }
         return _bounded_git_status(root)
 
     return await asyncio.to_thread(inspect)
@@ -1138,7 +1257,11 @@ async def workspace_instructions(workspace_id: str) -> dict[str, Any]:
             path = resolve_in_jail(root, name)
         except JailError:
             continue
-        if path.is_file() and not path.is_symlink() and path.stat().st_size <= 512 * 1024:
+        if (
+            path.is_file()
+            and not path.is_symlink()
+            and path.stat().st_size <= 512 * 1024
+        ):
             discovered.append(
                 {
                     "path": name,
@@ -1205,7 +1328,10 @@ async def build_workspace_graph(workspace_id: str) -> dict[str, Any]:
     if operation is None:
         raise HTTPException(
             status_code=409,
-            detail={"code": "graph_build_unavailable", "message": "The graph build could not start."},
+            detail={
+                "code": "graph_build_unavailable",
+                "message": "The graph build could not start.",
+            },
         )
     return {
         "operation": operation.model_dump(mode="json"),
@@ -1292,7 +1418,9 @@ async def workspace_graph_overview(workspace_id: str) -> GraphOverviewResponse:
 
 
 @router.post("/workspaces/{workspace_id}/graph/query")
-async def query_workspace_graph(workspace_id: str, request: GraphQueryRequest) -> dict[str, Any]:
+async def query_workspace_graph(
+    workspace_id: str, request: GraphQueryRequest
+) -> dict[str, Any]:
     """Run a read-only graph query with the same argv/caps as the agent tool."""
 
     root = await asyncio.to_thread(_workspace_root, workspace_id)
@@ -1301,14 +1429,20 @@ async def query_workspace_graph(workspace_id: str, request: GraphQueryRequest) -
         if not request.query:
             raise HTTPException(
                 status_code=422,
-                detail={"code": "graph_query_invalid", "message": "'query' is required."},
+                detail={
+                    "code": "graph_query_invalid",
+                    "message": "'query' is required.",
+                },
             )
         arguments = [request.query, "--budget", "2000"]
     elif request.action in {"explain", "affected"}:
         if not request.query:
             raise HTTPException(
                 status_code=422,
-                detail={"code": "graph_query_invalid", "message": "'query' is required."},
+                detail={
+                    "code": "graph_query_invalid",
+                    "message": "'query' is required.",
+                },
             )
         arguments = [request.query]
         if request.action == "affected":
@@ -1402,7 +1536,10 @@ def _document_bytes(content_base64: str) -> bytes:
     except (ValueError, binascii.Error) as exc:
         raise HTTPException(
             status_code=422,
-            detail={"code": "document_unreadable", "message": "the file content was not valid base64."},
+            detail={
+                "code": "document_unreadable",
+                "message": "the file content was not valid base64.",
+            },
         ) from exc
 
 
@@ -1434,7 +1571,9 @@ async def add_document(request: DocumentCreate) -> dict[str, Any]:
 
 
 @router.post("/documents/{document_id}/reindex")
-async def reindex_document(document_id: str, request: DocumentReindex) -> dict[str, Any]:
+async def reindex_document(
+    document_id: str, request: DocumentReindex
+) -> dict[str, Any]:
     """Replace a document's text and vectors with a fresh read of the file.
 
     The recovery path for a document whose first index failed -- most often the
@@ -1557,8 +1696,13 @@ async def create_session(request: SessionCreate) -> dict[str, Any]:
         # Chat included: the socket refuses every one of these modes without a
         # provider snapshot, so a providerless chat was created only to fail on
         # its first prompt and linger as an empty "(untitled)" conversation.
-        if request.mode in {"coding", "research", "chat"} and not snapshots["provider_profile_id"]:
-            raise SettingsValidationError("select a provider before starting an agent session")
+        if (
+            request.mode in {"coding", "research", "chat"}
+            and not snapshots["provider_profile_id"]
+        ):
+            raise SettingsValidationError(
+                "select a provider before starting an agent session"
+            )
         if request.mode == "coding":
             # The same check the session socket makes, made before anything is
             # stored: a coding session that cannot start (Docker not running,
@@ -1571,7 +1715,9 @@ async def create_session(request: SessionCreate) -> dict[str, Any]:
                 )
             except ValueError as exc:
                 raise SettingsValidationError(str(exc)) from exc
-        session_id = await _store().create_session(request.mode, request.title, **snapshots)
+        session_id = await _store().create_session(
+            request.mode, request.title, **snapshots
+        )
         row = await _store().get_session(session_id)
         assert row is not None
         return _session_wire(row)
@@ -1605,7 +1751,9 @@ async def patch_session(session_id: str, request: SessionPatch) -> dict[str, Any
     if current is None:
         raise HTTPException(status_code=404, detail={"code": "session_not_found"})
     runtime_fields = {"provider_id", "workspace_id", "permission_mode"}
-    if request.model_fields_set.intersection(runtime_fields) and session_run_active(session_id):
+    if request.model_fields_set.intersection(runtime_fields) and session_run_active(
+        session_id
+    ):
         raise HTTPException(
             status_code=409,
             detail={
@@ -1626,13 +1774,17 @@ async def patch_session(session_id: str, request: SessionPatch) -> dict[str, Any
             updates["title"] = request.title
         if "provider_id" in provided:
             profile = (
-                await asyncio.to_thread(service.get_provider_profile, request.provider_id)
+                await asyncio.to_thread(
+                    service.get_provider_profile, request.provider_id
+                )
                 if request.provider_id
                 else None
             )
             updates["provider_profile_id"] = request.provider_id
             updates["provider_snapshot"] = (
-                profile.model_dump(mode="json", exclude={"secret_ref"}) if profile else None
+                profile.model_dump(mode="json", exclude={"secret_ref"})
+                if profile
+                else None
             )
         if "workspace_id" in provided:
             workspace = (
@@ -1646,7 +1798,9 @@ async def patch_session(session_id: str, request: SessionPatch) -> dict[str, Any
             )
             app_settings = await asyncio.to_thread(service.get_settings)
             permission = request.permission_mode or (
-                workspace.permission_mode if workspace else app_settings.default_permission_mode
+                workspace.permission_mode
+                if workspace
+                else app_settings.default_permission_mode
             )
             defaults = app_settings.permissions.defaults
             if request.permission_mode is not None or (
@@ -1654,7 +1808,10 @@ async def patch_session(session_id: str, request: SessionPatch) -> dict[str, Any
                 and workspace.permission_mode != app_settings.default_permission_mode
             ):
                 defaults = permission_preset(permission)
-            resolved = {**defaults, **(workspace.permission_overrides if workspace else {})}
+            resolved = {
+                **defaults,
+                **(workspace.permission_overrides if workspace else {}),
+            }
             updates["permission_snapshot"] = {
                 "mode": permission.value,
                 "capabilities": {
@@ -1761,7 +1918,9 @@ async def runs(
             status_code=422,
             detail={"code": "invalid_run_status", "message": "Unknown run status."},
         )
-    rows = await _store().list_runs(status=None if status == "active" else status, limit=limit)
+    rows = await _store().list_runs(
+        status=None if status == "active" else status, limit=limit
+    )
     if status == "active":
         rows = [
             row
@@ -1787,9 +1946,7 @@ async def run_events(
 ) -> dict[str, Any]:
     if await _store().get_run(run_id) is None:
         raise HTTPException(status_code=404, detail={"code": "run_not_found"})
-    rows = await _store().run_events(
-        run_id, after_sequence=after_sequence, limit=limit
-    )
+    rows = await _store().run_events(run_id, after_sequence=after_sequence, limit=limit)
     return {
         "events": [
             {
@@ -1833,7 +1990,9 @@ async def session_artifacts(
                 **artifact.__dict__,
                 # File preimages stay server-side; the UI needs only hashes and
                 # the bounded diff to render and request a revert.
-                "content": "" if artifact.kind == "file_checkpoint" else artifact.content,
+                "content": ""
+                if artifact.kind == "file_checkpoint"
+                else artifact.content,
             }
             for artifact in artifacts
         ]
@@ -1861,7 +2020,9 @@ async def revert_file_checkpoint(
             or checkpoint.session_id != session_id
             or checkpoint.kind != "file_checkpoint"
         ):
-            raise HTTPException(status_code=404, detail={"code": "checkpoint_not_found"})
+            raise HTTPException(
+                status_code=404, detail={"code": "checkpoint_not_found"}
+            )
 
         workspace = session.workspace_snapshot or {}
         root = workspace.get("path")
@@ -1948,9 +2109,7 @@ async def revert_file_checkpoint(
             path = resolve_in_jail(root, relative_path)
             current = await asyncio.to_thread(read_snapshot, path)
             already_applied = (
-                before_exists
-                and current.exists
-                and current.sha256 == before_sha256
+                before_exists and current.exists and current.sha256 == before_sha256
             ) or (not before_exists and not current.exists)
             if not already_applied:
                 if not current.exists or current.sha256 != after_sha256:
@@ -2013,7 +2172,10 @@ async def revert_file_checkpoint(
         except (JailError, OSError, UnicodeError) as exc:
             raise HTTPException(
                 status_code=400,
-                detail={"code": "checkpoint_revert_failed", "message": str(exc)[:1_000]},
+                detail={
+                    "code": "checkpoint_revert_failed",
+                    "message": str(exc)[:1_000],
+                },
             ) from exc
         except WriteConflictError as exc:
             raise HTTPException(
@@ -2036,7 +2198,9 @@ async def revert_file_checkpoint(
         return _checkpoint_revert_response(checkpoint, checkpoint.metadata)
 
 
-def _checkpoint_revert_response(checkpoint: Any, metadata: dict[str, Any]) -> dict[str, Any]:
+def _checkpoint_revert_response(
+    checkpoint: Any, metadata: dict[str, Any]
+) -> dict[str, Any]:
     return {
         "status": "reverted",
         "artifact_id": checkpoint.id,
@@ -2089,7 +2253,9 @@ async def session_research_documents(
 @router.post("/reports/{artifact_id}/export", response_class=Response)
 async def export_report(
     request: ReportExport,
-    artifact_id: str = ApiPath(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.-]+$"),
+    artifact_id: str = ApiPath(
+        min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.-]+$"
+    ),
 ) -> Response:
     artifact = await _store().artifact(artifact_id)
     if artifact is None or artifact.kind != "report":
@@ -2098,7 +2264,7 @@ async def export_report(
         raise HTTPException(status_code=413, detail={"code": "report_too_large"})
     report_title = artifact.title[:500] or "Research report"
     safe_name = re.sub(r"[^a-z0-9_-]+", "-", report_title.lower()).strip("-")
-    safe_name = (safe_name[:100].rstrip("-") or "research-report")
+    safe_name = safe_name[:100].rstrip("-") or "research-report"
     if request.format == "markdown":
         content = artifact.content.encode("utf-8")
         media_type, extension = "text/markdown; charset=utf-8", "md"
@@ -2134,7 +2300,9 @@ async def export_report(
 
 @router.get("/reports/{artifact_id}/citations")
 async def report_citations(
-    artifact_id: str = ApiPath(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.-]+$")
+    artifact_id: str = ApiPath(
+        min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.-]+$"
+    ),
 ) -> dict[str, Any]:
     store = _store()
     artifact = await store.artifact(artifact_id)

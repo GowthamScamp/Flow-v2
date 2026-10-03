@@ -24,7 +24,9 @@ from app.settings import (
 
 
 def test_openrouter_profile_uses_official_api_root_and_repairs_models_page_url():
-    default = ProviderProfile(name="OpenRouter", kind="openrouter", model="openrouter/free")
+    default = ProviderProfile(
+        name="OpenRouter", kind="openrouter", model="openrouter/free"
+    )
     repaired = ProviderProfile(
         name="OpenRouter legacy",
         kind="openai_compatible",
@@ -308,7 +310,9 @@ async def test_openrouter_probe_verifies_streaming_and_requires_tool_parameters(
 
 @pytest.mark.asyncio
 async def test_openrouter_settings_health_runs_inference_probe(tmp_path, monkeypatch):
-    service = SettingsService(SettingsStore(tmp_path / "settings.db"), MemorySecretStore())
+    service = SettingsService(
+        SettingsStore(tmp_path / "settings.db"), MemorySecretStore()
+    )
     created = service.create_provider(
         ProviderProfileCreate(
             id="openrouter",
@@ -364,7 +368,9 @@ async def test_verify_credentials_calls_the_authenticated_key_endpoint():
         return httpx.Response(200, json={"data": {"label": "test", "usage": 0}})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
-        client = OpenRouterClient(api_key="sk-real", model="", client=http, max_retries=0)
+        client = OpenRouterClient(
+            api_key="sk-real", model="", client=http, max_retries=0
+        )
         await client.verify_credentials()
 
     assert seen["path"] == "/api/v1/key"
@@ -374,7 +380,9 @@ async def test_verify_credentials_calls_the_authenticated_key_endpoint():
 @pytest.mark.asyncio
 async def test_verify_credentials_rejects_a_bad_key_and_hides_it():
     async def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(401, json={"error": {"message": "No auth credentials found"}})
+        return httpx.Response(
+            401, json={"error": {"message": "No auth credentials found"}}
+        )
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
         client = OpenRouterClient(

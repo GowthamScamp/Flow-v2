@@ -12,7 +12,7 @@ export function AuditSection() {
   const sessions = useApp((state) => state.bootstrap?.sessions);
   const titles = useMemo(
     () => new Map((sessions ?? []).map((session) => [session.id, session.title])),
-    [sessions]
+    [sessions],
   );
 
   useEffect(() => {
@@ -34,7 +34,7 @@ export function AuditSection() {
 
   const normalized = query.trim().toLowerCase();
   const filtered = (entries ?? []).filter((item) =>
-    normalized ? JSON.stringify(item).toLowerCase().includes(normalized) : true
+    normalized ? JSON.stringify(item).toLowerCase().includes(normalized) : true,
   );
 
   return (

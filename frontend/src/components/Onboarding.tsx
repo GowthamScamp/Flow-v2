@@ -1,11 +1,6 @@
 import { useId, useState } from "react";
 import { backend } from "../api/client";
-import type {
-  Bootstrap,
-  PermissionMode,
-  ProviderKind,
-  VllmRuntimeConfig,
-} from "../api/types";
+import type { Bootstrap, PermissionMode, ProviderKind, VllmRuntimeConfig } from "../api/types";
 import { providerNeedsApiKey, providerPresets, providerTemplates } from "../providers";
 import { FridayLogo } from "./brand/FridayLogo";
 
@@ -28,26 +23,20 @@ const defaultVllmRuntime: VllmRuntimeConfig = {
 
 export function Onboarding({ bootstrap, onComplete }: Props) {
   const initial = bootstrap.providers.find(
-    (provider) => provider.id === bootstrap.settings.selected_provider_id
+    (provider) => provider.id === bootstrap.settings.selected_provider_id,
   );
   const [step, setStep] = useState(0);
   const [kind, setKind] = useState<ProviderKind>(initial?.kind ?? "openrouter");
   const [name, setName] = useState(initial?.name ?? providerPresets.openrouter.name);
-  const [baseUrl, setBaseUrl] = useState(
-    initial?.base_url ?? providerPresets.openrouter.url
-  );
-  const [model, setModel] = useState(
-    initial?.model ?? providerPresets.openrouter.model
-  );
+  const [baseUrl, setBaseUrl] = useState(initial?.base_url ?? providerPresets.openrouter.url);
+  const [model, setModel] = useState(initial?.model ?? providerPresets.openrouter.model);
   const [apiKey, setApiKey] = useState("");
   const [providerId, setProviderId] = useState<string | null>(initial?.id ?? null);
-  const [runtime, setRuntime] = useState<VllmRuntimeConfig>(
-    initial?.runtime ?? defaultVllmRuntime
-  );
+  const [runtime, setRuntime] = useState<VllmRuntimeConfig>(initial?.runtime ?? defaultVllmRuntime);
   const [workspacePath, setWorkspacePath] = useState("");
   const [workspaceName, setWorkspaceName] = useState("My project");
   const [workspaceId, setWorkspaceId] = useState<string | null>(
-    bootstrap.settings.selected_workspace_id ?? bootstrap.workspaces[0]?.id ?? null
+    bootstrap.settings.selected_workspace_id ?? bootstrap.workspaces[0]?.id ?? null,
   );
   const [permission, setPermission] = useState<PermissionMode>("supervised");
   const [message, setMessage] = useState("");
@@ -65,13 +54,12 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
           initial.base_url,
           initial.model,
           initial.runtime ?? defaultVllmRuntime,
-          ""
+          "",
         )
-      : null
+      : null,
   );
   const unsaved =
-    providerId === null ||
-    formSignature(kind, name, baseUrl, model, runtime, apiKey) !== savedForm;
+    providerId === null || formSignature(kind, name, baseUrl, model, runtime, apiKey) !== savedForm;
 
   function chooseProvider(next: ProviderKind) {
     const preset = providerPresets[next];
@@ -90,9 +78,9 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
             existing.base_url,
             existing.model,
             existing.runtime ?? defaultVllmRuntime,
-            ""
+            "",
           )
-        : null
+        : null,
     );
     setApiKey("");
     setMessage("");
@@ -218,40 +206,64 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
   }
 
   const keyStored = Boolean(
-    bootstrap.providers.find((provider) => provider.id === providerId)?.api_key_configured
+    bootstrap.providers.find((provider) => provider.id === providerId)?.api_key_configured,
   );
   const canSaveProvider =
     name.trim() &&
     (!providerNeedsApiKey(kind) || keyStored || apiKey.trim()) &&
-    (kind !== "vllm" ||
-      runtime.mode === "external" ||
-      Boolean(runtime.model_path));
+    (kind !== "vllm" || runtime.mode === "external" || Boolean(runtime.model_path));
 
   return (
     <main className="onboarding-shell">
       <section className="onboarding-card" aria-labelledby="onboarding-title">
         <div className="brand-lockup">
-          <span className="brand-mark"><FridayLogo size={21} /></span> open Friday
+          <span className="brand-mark">
+            <FridayLogo size={21} />
+          </span>{" "}
+          open Friday
         </div>
-        <div className="step-track" role="progressbar" aria-label="Initial setup progress" aria-valuemin={1} aria-valuemax={3} aria-valuenow={step + 1}>
-          {[0, 1, 2].map((item) => <span aria-hidden="true" key={item} className={item <= step ? "active" : ""} />)}
+        <div
+          className="step-track"
+          role="progressbar"
+          aria-label="Initial setup progress"
+          aria-valuemin={1}
+          aria-valuemax={3}
+          aria-valuenow={step + 1}
+        >
+          {[0, 1, 2].map((item) => (
+            <span aria-hidden="true" key={item} className={item <= step ? "active" : ""} />
+          ))}
         </div>
 
         {step === 0 && (
           <div className="setup-step">
             <p className="eyebrow">Step 1 · model provider</p>
             <h1 id="onboarding-title">Connect a model when you are ready</h1>
-            <p className="muted">Choose one of three supported runtimes. You can skip this and configure it later in Settings.</p>
+            <p className="muted">
+              Choose one of three supported runtimes. You can skip this and configure it later in
+              Settings.
+            </p>
             <div className="choice-grid three-provider-grid">
               {providerTemplates.map((item) => (
-                <button type="button" aria-pressed={kind === item.kind} key={item.id} className={`choice-card ${kind === item.kind ? "selected" : ""}`} onClick={() => chooseProvider(item.kind)}>
-                  <strong>{item.label}{item.recommended && <em className="recommendation-badge">Recommended</em>}</strong>
+                <button
+                  type="button"
+                  aria-pressed={kind === item.kind}
+                  key={item.id}
+                  className={`choice-card ${kind === item.kind ? "selected" : ""}`}
+                  onClick={() => chooseProvider(item.kind)}
+                >
+                  <strong>
+                    {item.label}
+                    {item.recommended && <em className="recommendation-badge">Recommended</em>}
+                  </strong>
                   <span>{item.description}</span>
                 </button>
               ))}
             </div>
             <Field label="Profile name" value={name} onChange={setName} />
-            {kind !== "openrouter" && <Field label="Base URL" value={baseUrl} onChange={setBaseUrl} mono />}
+            {kind !== "openrouter" && (
+              <Field label="Base URL" value={baseUrl} onChange={setBaseUrl} mono />
+            )}
             {kind === "vllm" && (
               <>
                 <label className="field-group">
@@ -272,9 +284,7 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
                 </label>
                 {runtime.mode === "managed" && (
                   <div className="field-group">
-                    <label htmlFor="onboarding-model-folder">
-                      Model folder (.safetensors)
-                    </label>
+                    <label htmlFor="onboarding-model-folder">Model folder (.safetensors)</label>
                     <div className="path-picker">
                       <input
                         id="onboarding-model-folder"
@@ -332,20 +342,13 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
                 }
               }}
               placeholder={
-                kind === "ollama"
-                  ? "Select later or enter an installed model"
-                  : "Model ID"
+                kind === "ollama" ? "Select later or enter an installed model" : "Model ID"
               }
               mono
             />
-            {(kind === "openrouter" ||
-              (kind === "vllm" && runtime.mode === "external")) && (
+            {(kind === "openrouter" || (kind === "vllm" && runtime.mode === "external")) && (
               <Field
-                label={
-                  kind === "openrouter"
-                    ? "OpenRouter API key"
-                    : "API key (optional)"
-                }
+                label={kind === "openrouter" ? "OpenRouter API key" : "API key (optional)"}
                 value={apiKey}
                 onChange={setApiKey}
                 secret
@@ -384,7 +387,9 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
           <div className="setup-step">
             <p className="eyebrow">Step 2 · workspace</p>
             <h1 id="onboarding-title">Open a project folder</h1>
-            <p className="muted">A workspace is optional until you ask open Friday to inspect or modify project files.</p>
+            <p className="muted">
+              A workspace is optional until you ask open Friday to inspect or modify project files.
+            </p>
             {bootstrap.workspaces.length > 0 && (
               <select
                 className="field-control"
@@ -401,11 +406,7 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
             )}
             {!workspaceId && (
               <>
-                <Field
-                  label="Workspace name"
-                  value={workspaceName}
-                  onChange={setWorkspaceName}
-                />
+                <Field label="Workspace name" value={workspaceName} onChange={setWorkspaceName} />
                 <div className="field-group">
                   <label htmlFor={workspacePathId}>Folder</label>
                   <div className="path-picker">
@@ -445,7 +446,10 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
           <div className="setup-step">
             <p className="eyebrow">Step 3 · permissions</p>
             <h1 id="onboarding-title">Choose an approval posture</h1>
-            <p className="muted">Supervised keeps reads fast and asks before writes, commands, destructive actions, or network access.</p>
+            <p className="muted">
+              Supervised keeps reads fast and asks before writes, commands, destructive actions, or
+              network access.
+            </p>
             <div className="permission-list">
               {PERMISSION_CHOICES.map(([id, title, copy]) => (
                 <label
@@ -473,11 +477,7 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
               <button className="quiet-action" onClick={() => setStep(1)}>
                 Back
               </button>
-              <button
-                className="primary-action"
-                disabled={working}
-                onClick={() => void finish()}
-              >
+              <button className="primary-action" disabled={working} onClick={() => void finish()}>
                 {working ? "Opening…" : "Open workbench"}
               </button>
             </div>
@@ -502,7 +502,7 @@ function formSignature(
   baseUrl: string,
   model: string,
   runtime: VllmRuntimeConfig,
-  apiKey: string
+  apiKey: string,
 ): string {
   return JSON.stringify([
     kind,
@@ -548,5 +548,9 @@ function Field({
 }
 
 function Status({ text }: { text: string }) {
-  return <div className="setup-status" role="status">{text}</div>;
+  return (
+    <div className="setup-status" role="status">
+      {text}
+    </div>
+  );
 }

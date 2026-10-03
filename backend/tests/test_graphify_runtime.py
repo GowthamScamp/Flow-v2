@@ -49,10 +49,14 @@ else:
     )
     if sys.platform == "win32":
         shim = tmp_path / "graphify-shim.bat"
-        shim.write_text(f'@echo off\r\n"{sys.executable}" "{shim_py}" %*\r\n', encoding="utf-8")
+        shim.write_text(
+            f'@echo off\r\n"{sys.executable}" "{shim_py}" %*\r\n', encoding="utf-8"
+        )
     else:
         shim = tmp_path / "graphify-shim"
-        shim.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{shim_py}" "$@"\n', encoding="utf-8")
+        shim.write_text(
+            f'#!/bin/sh\nexec "{sys.executable}" "{shim_py}" "$@"\n', encoding="utf-8"
+        )
         shim.chmod(0o755)
     return shim
 
@@ -69,7 +73,9 @@ def _configure(runtime: GraphifyRuntime, monkeypatch, **overrides) -> None:
     monkeypatch.setattr(runtime, "_config", lambda: config)
 
 
-async def _wait_terminal(service: SettingsService, operation_id: str) -> OperationStatus:
+async def _wait_terminal(
+    service: SettingsService, operation_id: str
+) -> OperationStatus:
     for _ in range(400):
         record = service.store.get_operation(operation_id)
         if record.status in {
@@ -109,7 +115,9 @@ def test_build_succeeds_records_operation_and_scrubs_env(tmp_path, monkeypatch):
         # Duplicate request while in flight coalesces to the same operation.
         duplicate = await runtime.ensure_built("ws-profile", workspace)
         assert duplicate is not None and duplicate.id == operation.id
-        assert (await _wait_terminal(service, operation.id)) is OperationStatus.SUCCEEDED
+        assert (
+            await _wait_terminal(service, operation.id)
+        ) is OperationStatus.SUCCEEDED
         return operation
 
     asyncio.run(scenario())
@@ -207,7 +215,9 @@ def test_run_query_requires_graph_and_caps_output(tmp_path, monkeypatch):
 
     (workspace / "graphify-out").mkdir()
     (workspace / "graphify-out" / "graph.json").write_text('{"nodes": [], "edges": []}')
-    output = asyncio.run(runtime.run_query(workspace, "query", ["what is A", "--budget", "2000"]))
+    output = asyncio.run(
+        runtime.run_query(workspace, "query", ["what is A", "--budget", "2000"])
+    )
     assert "GRAPH OUTPUT: what is A --budget 2000" in output
 
     with pytest.raises(GraphifyError, match="unsupported graph action"):

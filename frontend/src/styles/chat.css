@@ -696,10 +696,10 @@
   gap: var(--friday-space-1);
   border: 1px solid var(--line);
   border-radius: var(--friday-radius-lg);
-  padding: var(--friday-space-2) var(--friday-space-2) var(--friday-space-2)
-    var(--friday-space-3);
+  padding: var(--friday-space-2) var(--friday-space-2) var(--friday-space-2) var(--friday-space-3);
   background: var(--surface-raised);
-  transition: border-color var(--motion-fast) var(--ease-standard),
+  transition:
+    border-color var(--motion-fast) var(--ease-standard),
     box-shadow var(--motion-fast) var(--ease-standard);
 }
 

@@ -128,7 +128,7 @@ describe("GraphPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Run" }));
 
     await waitFor(() =>
-      expect(backend.queryGraph).toHaveBeenCalledWith("ws-1", { action: "god-nodes", top: 20 })
+      expect(backend.queryGraph).toHaveBeenCalledWith("ws-1", { action: "god-nodes", top: 20 }),
     );
     expect(screen.queryByLabelText("Graph query")).not.toBeInTheDocument();
   });
@@ -149,7 +149,7 @@ describe("GraphPanel", () => {
     render(<GraphPanel workspaceId="ws-1" />);
 
     await waitFor(() =>
-      expect(screen.getByText(/graphify exited with status 3/)).toBeInTheDocument()
+      expect(screen.getByText(/graphify exited with status 3/)).toBeInTheDocument(),
     );
   });
 

@@ -218,10 +218,23 @@ async def test_ollama_surfaces_the_thinking_field():
             200,
             content=_ndjson(
                 [
-                    {"message": {"role": "assistant", "thinking": "let me "}, "done": False},
-                    {"message": {"role": "assistant", "thinking": "check"}, "done": False},
-                    {"message": {"role": "assistant", "content": "Done."}, "done": False},
-                    {"message": {"role": "assistant", "content": ""}, "done": True, "eval_count": 5},
+                    {
+                        "message": {"role": "assistant", "thinking": "let me "},
+                        "done": False,
+                    },
+                    {
+                        "message": {"role": "assistant", "thinking": "check"},
+                        "done": False,
+                    },
+                    {
+                        "message": {"role": "assistant", "content": "Done."},
+                        "done": False,
+                    },
+                    {
+                        "message": {"role": "assistant", "content": ""},
+                        "done": True,
+                        "eval_count": 5,
+                    },
                 ]
             ),
         )
@@ -242,10 +255,17 @@ async def test_ollama_splits_an_inline_think_block_from_an_older_model():
             content=_ndjson(
                 [
                     {
-                        "message": {"role": "assistant", "content": "<think>hmm</think>Answer"},
+                        "message": {
+                            "role": "assistant",
+                            "content": "<think>hmm</think>Answer",
+                        },
                         "done": False,
                     },
-                    {"message": {"role": "assistant", "content": ""}, "done": True, "eval_count": 5},
+                    {
+                        "message": {"role": "assistant", "content": ""},
+                        "done": True,
+                        "eval_count": 5,
+                    },
                 ]
             ),
         )

@@ -41,7 +41,10 @@ class _HashEmbedder:
     def embed(self, texts):
         texts = list(texts)
         self.batch_sizes.append(len(texts))
-        if self.fail_from_call is not None and len(self.batch_sizes) >= self.fail_from_call:
+        if (
+            self.fail_from_call is not None
+            and len(self.batch_sizes) >= self.fail_from_call
+        ):
             raise VectorStoreUnavailable("the embedding model stopped responding")
         for text in texts:
             vector = [0.0] * _DIMENSIONS
@@ -85,7 +88,9 @@ def _points_for(vectors: QdrantVectorStore, document_id: str) -> int:
     return vectors._client.count(
         vectors._collection,
         count_filter=Filter(
-            must=[FieldCondition(key="document_id", match=MatchValue(value=document_id))]
+            must=[
+                FieldCondition(key="document_id", match=MatchValue(value=document_id))
+            ]
         ),
         exact=True,
     ).count
@@ -162,7 +167,9 @@ async def test_indexing_embeds_in_batches_not_one_chunk_at_a_time(library):
 
 
 @pytest.mark.asyncio
-async def test_concurrent_reindexes_of_one_document_leave_one_consistent_version(library):
+async def test_concurrent_reindexes_of_one_document_leave_one_consistent_version(
+    library,
+):
     service, store, vectors, _embedder = library
     document = await service.add(_paragraphs(3, "quolls"), filename="quolls.md")
 
@@ -183,7 +190,11 @@ async def test_conversation_recall_still_finds_turns_written_before_tagging():
         await vectors.remember("python asyncio question", {"session_id": "s1"})
         await vectors.remember(
             "python asyncio chapter",
-            {"document_id": "d1", "source_type": "document", "memory_id": "document:d1:0"},
+            {
+                "document_id": "d1",
+                "source_type": "document",
+                "memory_id": "document:d1:0",
+            },
         )
 
         recalled = await vectors.recall(

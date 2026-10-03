@@ -8,12 +8,7 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { backend } from "../api/client";
-import type {
-  ReportCitation,
-  ResearchDocument,
-  ResearchNote,
-  ResearchSource,
-} from "../api/types";
+import type { ReportCitation, ResearchDocument, ResearchNote, ResearchSource } from "../api/types";
 import { useSession } from "../store/session";
 import { ANALYST_OUTLINE, isBlankReport } from "./analystOutline";
 import { useConfirm } from "./ConfirmDialog";
@@ -32,9 +27,11 @@ export function ResearchWorkspace({
   selectedSourceId,
   onOpenSource,
 }: ResearchWorkspaceProps) {
-  return view === "report"
-    ? <ReportEditor sessionId={sessionId} onOpenSource={onOpenSource} />
-    : <SourceLibrary sessionId={sessionId} selectedSourceId={selectedSourceId} />;
+  return view === "report" ? (
+    <ReportEditor sessionId={sessionId} onOpenSource={onOpenSource} />
+  ) : (
+    <SourceLibrary sessionId={sessionId} selectedSourceId={selectedSourceId} />
+  );
 }
 
 function ReportEditor({
@@ -45,7 +42,7 @@ function ReportEditor({
   onOpenSource?: (sourceId: string) => void;
 }) {
   const artifacts = useSession((state) => state.artifacts).filter(
-    (item) => item.kind === "report" && item.session_id === sessionId
+    (item) => item.kind === "report" && item.session_id === sessionId,
   );
   const updateArtifact = useSession((state) => state.updateArtifact);
   const draftCache = useRef(new Map<string, string>());
@@ -63,9 +60,8 @@ function ReportEditor({
   const current = artifacts.find((item) => item.id === selected) ?? artifacts[0];
   const ephemeral = current?.metadata.ephemeral === true;
   const draftKey = current && sessionId ? `${sessionId}\u0000${current.id}` : null;
-  const evidenceKey = current && sessionId
-    ? `${sessionId}\u0000${current.id}\u0000${current.updated_at}`
-    : null;
+  const evidenceKey =
+    current && sessionId ? `${sessionId}\u0000${current.id}\u0000${current.updated_at}` : null;
   const activeEvidenceKey = useRef<string | null>(null);
   activeEvidenceKey.current = evidenceKey;
   const citations = evidence?.key === evidenceKey ? evidence.citations : [];
@@ -108,10 +104,7 @@ function ReportEditor({
       return;
     }
     let active = true;
-    void Promise.all([
-      backend.reportCitations(current.id),
-      backend.sources(sessionId),
-    ])
+    void Promise.all([backend.reportCitations(current.id), backend.sources(sessionId)])
       .then(([nextCitations, nextSources]) => {
         if (!active) return;
         setEvidence({
@@ -180,7 +173,7 @@ function ReportEditor({
   async function openCitation(number: number) {
     if (ephemeral) {
       setStatus(
-        `Citation [${number}] is visible in this private report, but its source record was not retained.`
+        `Citation [${number}] is visible in this private report, but its source record was not retained.`,
       );
       return;
     }
@@ -259,16 +252,20 @@ function ReportEditor({
           }}
           aria-label="Report artifact"
         >
-          {artifacts.map((item) => <option value={item.id} key={item.id}>{item.title}</option>)}
+          {artifacts.map((item) => (
+            <option value={item.id} key={item.id}>
+              {item.title}
+            </option>
+          ))}
         </select>
         <span>
           {ephemeral
             ? "Private · not retained"
             : dirty
-            ? "Unsaved changes"
-            : current.metadata.citations_validated
-              ? `${citations.length} verified citation link${citations.length === 1 ? "" : "s"}`
-              : "Citation status unavailable"}
+              ? "Unsaved changes"
+              : current.metadata.citations_validated
+                ? `${citations.length} verified citation link${citations.length === 1 ? "" : "s"}`
+                : "Citation status unavailable"}
         </span>
         {ephemeral ? (
           <>
@@ -283,11 +280,16 @@ function ReportEditor({
               <button className={mode === "edit" ? "active" : ""} onClick={() => setMode("edit")}>
                 <PencilLine aria-hidden size={11} /> Edit
               </button>
-              <button className={mode === "preview" ? "active" : ""} onClick={() => setMode("preview")}>
+              <button
+                className={mode === "preview" ? "active" : ""}
+                onClick={() => setMode("preview")}
+              >
                 <FileSearch aria-hidden size={11} /> Preview
               </button>
             </div>
-            <button disabled={!dirty} onClick={save}>Save</button>
+            <button disabled={!dirty} onClick={save}>
+              Save
+            </button>
             {(["markdown", "html", "pdf"] as const).map((format) => (
               <button key={format} onClick={() => void exportReport(format)}>
                 {format === "markdown" ? "MD" : format.toUpperCase()}
@@ -323,24 +325,34 @@ function ReportEditor({
             </header>
             {ephemeral ? (
               <p>Private mode does not retain structured source records.</p>
-            ) : citationGroups.length ? citationGroups.map((group) => {
-              const source = sourceById.get(group.sourceId);
-              return (
-                <button key={group.number} onClick={() => onOpenSource?.(group.sourceId)}>
-                  <span>[{group.number}]</span>
-                  <span>
-                    <strong>{source?.title || safeHostname(source?.url) || "Fetched source"}</strong>
-                    <small>{group.claims.length} linked claim{group.claims.length === 1 ? "" : "s"}</small>
-                  </span>
-                </button>
-              );
-            }) : (
+            ) : citationGroups.length ? (
+              citationGroups.map((group) => {
+                const source = sourceById.get(group.sourceId);
+                return (
+                  <button key={group.number} onClick={() => onOpenSource?.(group.sourceId)}>
+                    <span>[{group.number}]</span>
+                    <span>
+                      <strong>
+                        {source?.title || safeHostname(source?.url) || "Fetched source"}
+                      </strong>
+                      <small>
+                        {group.claims.length} linked claim{group.claims.length === 1 ? "" : "s"}
+                      </small>
+                    </span>
+                  </button>
+                );
+              })
+            ) : (
               <p>No structured citation map is available for this legacy report.</p>
             )}
           </aside>
         </div>
       )}
-      {status && <div className="editor-status" role="status">{status}</div>}
+      {status && (
+        <div className="editor-status" role="status">
+          {status}
+        </div>
+      )}
     </div>
   );
 }
@@ -354,7 +366,7 @@ function SourceLibrary({
 }) {
   const timelineRevision = useSession(
     (state) =>
-      state.timeline.filter((item) => item.kind === "tool" && item.status !== "running").length
+      state.timeline.filter((item) => item.kind === "tool" && item.status !== "running").length,
   );
   const [library, setLibrary] = useState<{
     sessionId: string;
@@ -388,7 +400,7 @@ function SourceLibrary({
           const requested = selectedSourceId ?? value;
           return requested && nextSources.some((item) => item.id === requested)
             ? requested
-            : nextSources[0]?.id ?? null;
+            : (nextSources[0]?.id ?? null);
         });
         setError("");
       })
@@ -406,9 +418,10 @@ function SourceLibrary({
   }, [selectedSourceId, sources]);
 
   const current = sources.find((item) => item.id === selected);
-  const documentKey = sessionId && current
-    ? `${sessionId}\u0000${current.id}\u0000${current.content_hash ?? current.retrieved_at ?? ""}`
-    : null;
+  const documentKey =
+    sessionId && current
+      ? `${sessionId}\u0000${current.id}\u0000${current.content_hash ?? current.retrieved_at ?? ""}`
+      : null;
   const documents = documentState?.key === documentKey ? documentState.documents : [];
 
   useEffect(() => {
@@ -418,7 +431,8 @@ function SourceLibrary({
       return;
     }
     let active = true;
-    void backend.sourceDocuments(sessionId, current.id)
+    void backend
+      .sourceDocuments(sessionId, current.id)
       .then((nextDocuments) => {
         if (!active) return;
         setDocumentState({ key: documentKey, documents: nextDocuments });
@@ -456,10 +470,18 @@ function SourceLibrary({
     <div className="source-workspace">
       <aside className="source-list">
         <div className="source-list-dock">
-          <header><strong>Sources</strong><span>{sources.length}</span></header>
+          <header>
+            <strong>Sources</strong>
+            <span>{sources.length}</span>
+          </header>
           <label className="source-filter">
             <FileSearch aria-hidden size={12} />
-            <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Filter sources" aria-label="Filter research sources" />
+            <input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Filter sources"
+              aria-label="Filter research sources"
+            />
           </label>
         </div>
         <div className={`evidence-indicator ${groundedSourceCount < 2 ? "warning" : "ok"}`}>
@@ -519,9 +541,17 @@ function SourceLibrary({
               </button>
             </div>
             <div className="source-meta">
-              <span>SHA-256 <code>{current.content_hash?.slice(0, 16) ?? "unavailable"}…</code></span>
-              <span>{current.retrieved_at ? new Date(current.retrieved_at * 1000).toLocaleString() : "Not retrieved"}</span>
-              <span><CheckCircle2 aria-hidden size={10} /> {current.status}</span>
+              <span>
+                SHA-256 <code>{current.content_hash?.slice(0, 16) ?? "unavailable"}…</code>
+              </span>
+              <span>
+                {current.retrieved_at
+                  ? new Date(current.retrieved_at * 1000).toLocaleString()
+                  : "Not retrieved"}
+              </span>
+              <span>
+                <CheckCircle2 aria-hidden size={10} /> {current.status}
+              </span>
               {documents.length > 1 && (
                 <select
                   aria-label="Fetched document version"
@@ -529,7 +559,9 @@ function SourceLibrary({
                   onChange={(event) => setDocumentId(event.target.value)}
                 >
                   {documents.map((item, index) => (
-                    <option value={item.id} key={item.id}>Version {documents.length - index}</option>
+                    <option value={item.id} key={item.id}>
+                      Version {documents.length - index}
+                    </option>
                   ))}
                 </select>
               )}
@@ -539,13 +571,17 @@ function SourceLibrary({
             </pre>
             <section className="source-notes">
               <h3>Grounded notes ({sourceNotes.length})</h3>
-              {sourceNotes.length ? sourceNotes.map((note) => (
-                <article key={note.id}>
-                  <p>{note.note}</p>
-                  <blockquote>{note.excerpt}</blockquote>
-                  <small>{note.question || "General research question"}</small>
-                </article>
-              )) : <p>No notes reference this source yet.</p>}
+              {sourceNotes.length ? (
+                sourceNotes.map((note) => (
+                  <article key={note.id}>
+                    <p>{note.note}</p>
+                    <blockquote>{note.excerpt}</blockquote>
+                    <small>{note.question || "General research question"}</small>
+                  </article>
+                ))
+              ) : (
+                <p>No notes reference this source yet.</p>
+              )}
             </section>
           </>
         ) : (
@@ -562,11 +598,17 @@ function SourceLibrary({
           const questionSources = new Set(values.map((note) => note.source_id)).size;
           return (
             <details open key={question}>
-              <summary>{question || "General question"} <span>{values.length}</span></summary>
+              <summary>
+                {question || "General question"} <span>{values.length}</span>
+              </summary>
               <em className={questionSources < 2 ? "needs-evidence" : "comparison-ready"}>
-                {questionSources < 2 ? "Needs another source" : `Compare ${questionSources} sources`}
+                {questionSources < 2
+                  ? "Needs another source"
+                  : `Compare ${questionSources} sources`}
               </em>
-              {values.map((note) => <p key={note.id}>{note.note}</p>)}
+              {values.map((note) => (
+                <p key={note.id}>{note.note}</p>
+              ))}
             </details>
           );
         })}
@@ -616,5 +658,11 @@ function safeHttpUrl(url?: string): string | null {
 }
 
 function EmptyResearch({ title, text }: { title: string; text: string }) {
-  return <div className="artifact-empty"><FileSearch aria-hidden size={28} /><h2>{title}</h2><p>{text}</p></div>;
+  return (
+    <div className="artifact-empty">
+      <FileSearch aria-hidden size={28} />
+      <h2>{title}</h2>
+      <p>{text}</p>
+    </div>
+  );
 }

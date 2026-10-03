@@ -71,10 +71,14 @@ class OpenAICompatibleClient:
         extra_headers: Mapping[str, str] | None = None,
     ) -> None:
         self._api_key = api_key.strip() if api_key else None
-        if provider_kind not in {
-            ProviderKind.LOCAL_OPENAI_COMPATIBLE,
-            ProviderKind.VLLM,
-        } and not self._api_key:
+        if (
+            provider_kind
+            not in {
+                ProviderKind.LOCAL_OPENAI_COMPATIBLE,
+                ProviderKind.VLLM,
+            }
+            and not self._api_key
+        ):
             raise ValueError("api_key must not be empty")
         self._base_url = normalize_provider_base_url(provider_kind, base_url)
         self._provider_name = provider_name.strip() or "OpenAI-compatible provider"
@@ -110,7 +114,9 @@ class OpenAICompatibleClient:
             ) from exc
         raw_models = payload.get("data", [])
         if not isinstance(raw_models, list):
-            raise ProviderProtocolError("provider /models response contains an invalid data field")
+            raise ProviderProtocolError(
+                "provider /models response contains an invalid data field"
+            )
         models: list[ModelInfo] = []
         for raw in raw_models:
             if not isinstance(raw, dict) or not raw.get("id"):
@@ -152,7 +158,8 @@ class OpenAICompatibleClient:
                 continue
             if event.result.stop_reason == "error":
                 raise ProviderConnectionError(
-                    event.result.error or f"{self._provider_name} inference health check failed.",
+                    event.result.error
+                    or f"{self._provider_name} inference health check failed.",
                     code="provider_inference_probe_failed",
                 )
             return
@@ -163,7 +170,9 @@ class OpenAICompatibleClient:
 
     async def stream(self, request: CompletionRequest) -> AsyncIterator[StreamEvent]:
         if not self._model:
-            yield _error_result("No model is selected for the OpenAI-compatible provider.")
+            yield _error_result(
+                "No model is selected for the OpenAI-compatible provider."
+            )
             return
         if request.tools and self._supports_tools is False:
             yield _error_result(
@@ -186,10 +195,12 @@ class OpenAICompatibleClient:
             except Exception as exc:
                 retryable = isinstance(
                     exc, (TimeoutError, httpx.TimeoutException, httpx.TransportError)
-                ) or bool(
-                    getattr(exc, "retryable", False)
-                )
-                if retryable and not emitted_visible_delta and attempt < self._max_retries:
+                ) or bool(getattr(exc, "retryable", False))
+                if (
+                    retryable
+                    and not emitted_visible_delta
+                    and attempt < self._max_retries
+                ):
                     attempt += 1
                     exponential_delay = self._base_backoff * (2 ** (attempt - 1))
                     retry_after = getattr(exc, "retry_after_s", None)
@@ -205,13 +216,17 @@ class OpenAICompatibleClient:
                 yield _error_result(self._friendly_error(exc))
                 return
 
-    async def _stream_once(self, request: CompletionRequest) -> AsyncIterator[StreamEvent]:
+    async def _stream_once(
+        self, request: CompletionRequest
+    ) -> AsyncIterator[StreamEvent]:
         payload: dict[str, Any] = {
             "model": self._model,
             "messages": to_openai_messages(request.messages),
             "stream": True,
             "stream_options": {"include_usage": True},
-            "temperature": request.temperature if request.temperature is not None else self._temperature,
+            "temperature": request.temperature
+            if request.temperature is not None
+            else self._temperature,
             "max_tokens": request.max_tokens or self._default_max_tokens,
         }
         if request.tools:
@@ -225,9 +240,7 @@ class OpenAICompatibleClient:
         reasoning_chars = 0
         reasoning_detail_chars = 0
         splitter = ReasoningSplitter()
-        content_limit = _content_limit(
-            request.max_tokens or self._default_max_tokens
-        )
+        content_limit = _content_limit(request.max_tokens or self._default_max_tokens)
         tool_calls = ToolCallAccumulator(id_prefix="openai_call")
         usage = Usage()
         saw_data = False
@@ -244,7 +257,9 @@ class OpenAICompatibleClient:
                     body,
                     fallback=f"provider returned HTTP {response.status_code}",
                     status_code=response.status_code,
-                    retry_after_s=_retry_after_seconds(response.headers.get("retry-after")),
+                    retry_after_s=_retry_after_seconds(
+                        response.headers.get("retry-after")
+                    ),
                 )
             async for data in _iter_stream_data(response):
                 if data == "[DONE]":
@@ -253,9 +268,13 @@ class OpenAICompatibleClient:
                 try:
                     chunk = json.loads(data)
                 except json.JSONDecodeError as exc:
-                    raise ProviderProtocolError("provider returned malformed streaming JSON") from exc
+                    raise ProviderProtocolError(
+                        "provider returned malformed streaming JSON"
+                    ) from exc
                 if not isinstance(chunk, dict):
-                    raise ProviderProtocolError("provider returned a non-object stream event")
+                    raise ProviderProtocolError(
+                        "provider returned a non-object stream event"
+                    )
                 if chunk.get("error"):
                     raise self._provider_failure(
                         chunk,
@@ -276,12 +295,16 @@ class OpenAICompatibleClient:
                     usage = Usage(
                         prompt_tokens=prompt,
                         completion_tokens=completion,
-                        total_tokens=total if total is not None else prompt + completion,
+                        total_tokens=total
+                        if total is not None
+                        else prompt + completion,
                         reasoning_tokens=reasoning_tokens,
                     )
                 choices = chunk.get("choices", [])
                 if not isinstance(choices, list):
-                    raise ProviderProtocolError("provider stream choices must be a list")
+                    raise ProviderProtocolError(
+                        "provider stream choices must be a list"
+                    )
                 for choice in choices:
                     if not isinstance(choice, dict):
                         continue
@@ -290,7 +313,9 @@ class OpenAICompatibleClient:
                         # Reasoning models expose chain of thought out of band.
                         # `reasoning_content` is the DeepSeek/vLLM spelling and
                         # `reasoning` is OpenRouter's; both were being dropped.
-                        raw_reasoning = delta.get("reasoning_content") or delta.get("reasoning")
+                        raw_reasoning = delta.get("reasoning_content") or delta.get(
+                            "reasoning"
+                        )
                         raw_details = delta.get("reasoning_details")
                         detail_text = ""
                         if isinstance(raw_details, list):
@@ -387,7 +412,9 @@ class OpenAICompatibleClient:
         if not saw_data:
             raise ProviderProtocolError("provider stream returned no completion events")
         if not saw_terminal:
-            raise ProviderProtocolError("provider stream ended without a terminal marker")
+            raise ProviderProtocolError(
+                "provider stream ended without a terminal marker"
+            )
 
         calls = tool_calls.finish()
         yield StreamDone(
@@ -476,10 +503,14 @@ class OpenAICompatibleClient:
             return f"{self._provider_name} timed out at {self._base_url}."
         if isinstance(exc, httpx.TransportError):
             return f"{self._provider_name} is not reachable at {self._base_url}: {exc}"
-        return self._safe_error(f"{self._provider_name} request failed: {str(exc)[:1_500]}")
+        return self._safe_error(
+            f"{self._provider_name} request failed: {str(exc)[:1_500]}"
+        )
 
     def _safe_error(self, message: str) -> str:
-        return message.replace(self._api_key, "[REDACTED]") if self._api_key else message
+        return (
+            message.replace(self._api_key, "[REDACTED]") if self._api_key else message
+        )
 
 
 async def _iter_stream_data(response: httpx.Response) -> AsyncIterator[str]:
@@ -521,7 +552,9 @@ async def _iter_stream_data(response: httpx.Response) -> AsyncIterator[str]:
             fragment = line[5:].lstrip()
             event_chars += len(fragment) + 1
             if event_chars > _MAX_STREAM_EVENT_BYTES:
-                raise ProviderProtocolError("provider stream event exceeded the 2 MB limit")
+                raise ProviderProtocolError(
+                    "provider stream event exceeded the 2 MB limit"
+                )
             data_lines.append(fragment)
         elif line.lstrip().startswith("{") or line.strip() == "[DONE]":
             if data_lines:
@@ -582,7 +615,9 @@ _TRANSIENT_ERROR_TYPES = {
 def _is_transient_error(
     status_code: int | None, error_type: str | None, provider_code: str | None
 ) -> bool:
-    if status_code in {408, 425, 429} or (status_code is not None and status_code >= 500):
+    if status_code in {408, 425, 429} or (
+        status_code is not None and status_code >= 500
+    ):
         return True
     labels = {
         value.strip().lower()

@@ -8,10 +8,10 @@ import { handleTabKeyDown } from "./tabKeyboard";
 // chunk: they are only needed by a coding session that opens the map, and the
 // entry bundle is held to 500 KiB by `scripts/check-bundle-size.mjs`.
 const GraphView = lazy(() =>
-  import("./graph/GraphView").then((module) => ({ default: module.GraphView }))
+  import("./graph/GraphView").then((module) => ({ default: module.GraphView })),
 );
 const CodebaseOverview = lazy(() =>
-  import("./graph/CodebaseOverview").then((module) => ({ default: module.CodebaseOverview }))
+  import("./graph/CodebaseOverview").then((module) => ({ default: module.CodebaseOverview })),
 );
 
 type GraphTab = "map" | "overview" | "query";
@@ -163,8 +163,8 @@ export function GraphPanel({
 
       {status && !status.available && (
         <p className="graph-panel-hint">
-          The graphify CLI was not found. Install it with <code>pip install graphifyy</code> or
-          set its path in Settings &gt; Code graph.
+          The graphify CLI was not found. Install it with <code>pip install graphifyy</code> or set
+          its path in Settings &gt; Code graph.
         </p>
       )}
       {status && status.available && !status.enabled && (
@@ -177,9 +177,7 @@ export function GraphPanel({
         <dl className="graph-stats">
           <div>
             <dt>Status</dt>
-            <dd>
-              {busy ? "Building…" : status.built ? "Ready" : "Not built"}
-            </dd>
+            <dd>{busy ? "Building…" : status.built ? "Ready" : "Not built"}</dd>
           </div>
           <div>
             <dt>Nodes</dt>
@@ -200,9 +198,7 @@ export function GraphPanel({
         </dl>
       )}
 
-      {status?.last_error && (
-        <p className="graph-panel-error">Last error: {status.last_error}</p>
-      )}
+      {status?.last_error && <p className="graph-panel-error">Last error: {status.last_error}</p>}
 
       {status && status.available && status.enabled && (
         <div className="graph-actions">
@@ -284,60 +280,58 @@ export function GraphPanel({
             </div>
           )}
 
-        <div
-          className="graph-query"
-          role="tabpanel"
-          id="graph-panel-query"
-          aria-labelledby="graph-tab-query"
-          hidden={tab !== "query"}
-        >
-          <div className="graph-query-controls">
-            <select
-              value={action}
-              onChange={(event) => setAction(event.target.value as GraphQueryInput["action"])}
-              aria-label="Graph action"
-            >
-              <option value="query">query</option>
-              <option value="explain">explain</option>
-              <option value="affected">affected</option>
-              <option value="path">path</option>
-              <option value="god-nodes">god-nodes</option>
-            </select>
-            {action === "god-nodes" ? null : action === "path" ? (
-              <>
+          <div
+            className="graph-query"
+            role="tabpanel"
+            id="graph-panel-query"
+            aria-labelledby="graph-tab-query"
+            hidden={tab !== "query"}
+          >
+            <div className="graph-query-controls">
+              <select
+                value={action}
+                onChange={(event) => setAction(event.target.value as GraphQueryInput["action"])}
+                aria-label="Graph action"
+              >
+                <option value="query">query</option>
+                <option value="explain">explain</option>
+                <option value="affected">affected</option>
+                <option value="path">path</option>
+                <option value="god-nodes">god-nodes</option>
+              </select>
+              {action === "god-nodes" ? null : action === "path" ? (
+                <>
+                  <input
+                    value={source}
+                    onChange={(event) => setSource(event.target.value)}
+                    placeholder="Source node"
+                    aria-label="Source node"
+                  />
+                  <input
+                    value={target}
+                    onChange={(event) => setTarget(event.target.value)}
+                    placeholder="Target node"
+                    aria-label="Target node"
+                  />
+                </>
+              ) : (
                 <input
-                  value={source}
-                  onChange={(event) => setSource(event.target.value)}
-                  placeholder="Source node"
-                  aria-label="Source node"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") void runQuery();
+                  }}
+                  placeholder={action === "query" ? "Ask about the codebase…" : "Node name…"}
+                  aria-label="Graph query"
                 />
-                <input
-                  value={target}
-                  onChange={(event) => setTarget(event.target.value)}
-                  placeholder="Target node"
-                  aria-label="Target node"
-                />
-              </>
-            ) : (
-              <input
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") void runQuery();
-                }}
-                placeholder={
-                  action === "query" ? "Ask about the codebase…" : "Node name…"
-                }
-                aria-label="Graph query"
-              />
-            )}
-            <button type="button" onClick={() => void runQuery()} disabled={querying}>
-              {querying ? <Loader2 className="spin" size={13} aria-hidden /> : "Run"}
-            </button>
+              )}
+              <button type="button" onClick={() => void runQuery()} disabled={querying}>
+                {querying ? <Loader2 className="spin" size={13} aria-hidden /> : "Run"}
+              </button>
+            </div>
+            {queryError && <p className="graph-panel-error">{queryError}</p>}
+            {output !== null && <pre className="graph-output">{output}</pre>}
           </div>
-          {queryError && <p className="graph-panel-error">{queryError}</p>}
-          {output !== null && <pre className="graph-output">{output}</pre>}
-        </div>
         </>
       )}
     </div>

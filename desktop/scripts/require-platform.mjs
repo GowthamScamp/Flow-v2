@@ -11,7 +11,7 @@ if (process.platform !== expected) {
   const requested = expected === "linux" ? "Ubuntu/Linux" : "Windows";
   console.error(
     `[package] ${requested} artifacts must be built on ${requested}. ` +
-      `PyInstaller cannot cross-compile the embedded Python backend from ${process.platform}.`
+      `PyInstaller cannot cross-compile the embedded Python backend from ${process.platform}.`,
   );
   process.exit(1);
 }

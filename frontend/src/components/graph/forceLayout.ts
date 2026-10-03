@@ -73,10 +73,7 @@ function hash(value: string): number {
   return h >>> 0;
 }
 
-export function seedLayout(
-  nodes: LayoutInputNode[],
-  edges: LayoutInputEdge[]
-): LayoutState {
+export function seedLayout(nodes: LayoutInputNode[], edges: LayoutInputEdge[]): LayoutState {
   const ids = nodes.map((node) => node.id);
   const index = new Map(ids.map((id, position) => [id, position]));
   const count = ids.length;
@@ -199,7 +196,7 @@ export function positionsOf(state: LayoutState): Record<string, LayoutPosition> 
 export function runLayout(
   nodes: LayoutInputNode[],
   edges: LayoutInputEdge[],
-  ticks = 220
+  ticks = 220,
 ): Record<string, LayoutPosition> {
   return positionsOf(stepLayout(seedLayout(nodes, edges), ticks));
 }

@@ -15,8 +15,12 @@ class _PlainProvider:
 
     async def search(self, query: str, *, max_results: int = 5):
         return [
-            SearchResult(title="Alpha", url="https://a.example/1", snippet="alpha snippet"),
-            SearchResult(title="Beta", url="https://b.example/2", snippet="beta snippet"),
+            SearchResult(
+                title="Alpha", url="https://a.example/1", snippet="alpha snippet"
+            ),
+            SearchResult(
+                title="Beta", url="https://b.example/2", snippet="beta snippet"
+            ),
         ]
 
 
@@ -106,7 +110,9 @@ def test_fetch_page_replaces_snippet_content_in_place():
         "https://a.example/1", "the full fetched page body", title="Alpha"
     )
     assert full.id == snippet_source.id
-    assert notes.source_for("https://a.example/1").content == "the full fetched page body"
+    assert (
+        notes.source_for("https://a.example/1").content == "the full fetched page body"
+    )
 
 
 def test_search_error_is_failure_observation():
@@ -138,7 +144,9 @@ class _ScopedProvider(_PlainProvider):
     def sources(self) -> list[str]:
         return list(self.configured)
 
-    async def search_with_answer(self, query: str, *, max_results: int = 5, sources=None):
+    async def search_with_answer(
+        self, query: str, *, max_results: int = 5, sources=None
+    ):
         self.asked.append(list(sources) if sources is not None else None)
         return SearchResponse(
             results=await self.search(query, max_results=max_results),

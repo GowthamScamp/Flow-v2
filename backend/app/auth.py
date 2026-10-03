@@ -48,7 +48,9 @@ def load_local_auth() -> LocalAuthConfig:
         if value.strip()
     }
     token = _clean(os.getenv("OPEN_FRIDAY_AUTH_TOKEN"))
-    allow_no_auth = token is None and _clean(os.getenv("OPEN_FRIDAY_ALLOW_NO_AUTH")) == "1"
+    allow_no_auth = (
+        token is None and _clean(os.getenv("OPEN_FRIDAY_ALLOW_NO_AUTH")) == "1"
+    )
     return LocalAuthConfig(
         token=token,
         allowed_origins=frozenset(configured),

@@ -39,8 +39,7 @@ export function ApprovalDialog() {
 
   const isWrite = approval !== null && approval.proposedContent !== null;
   // A web search or page read: research's own network access.
-  const isWeb =
-    approval !== null && !isWrite && approval.kind.toLowerCase() === "external_apis";
+  const isWeb = approval !== null && !isWrite && approval.kind.toLowerCase() === "external_apis";
 
   // Once the turn's remaining writes are approved, later write requests are
   // answered without ever being shown. A command still opens the dialog: it
@@ -61,12 +60,12 @@ export function ApprovalDialog() {
   const risk = isWeb
     ? "This sends a request outside your machine: the query to your search service, or a request to the site being read."
     : kind.includes("network")
-    ? "This action can send data outside your machine."
-    : kind.includes("command") || kind.includes("shell") || kind.includes("process")
-      ? "This command can change files or system state. Review the exact command before allowing it."
-      : isWrite
-        ? "Only the reviewed content below will be applied. open Friday will reject the write if the file changed meanwhile."
-        : "Review the requested action and its scope before allowing it.";
+      ? "This action can send data outside your machine."
+      : kind.includes("command") || kind.includes("shell") || kind.includes("process")
+        ? "This command can change files or system state. Review the exact command before allowing it."
+        : isWrite
+          ? "Only the reviewed content below will be applied. open Friday will reject the write if the file changed meanwhile."
+          : "Review the requested action and its scope before allowing it.";
 
   return (
     <Dialog.Root open modal>
@@ -79,84 +78,86 @@ export function ApprovalDialog() {
           onEscapeKeyDown={(event) => event.preventDefault()}
           onPointerDownOutside={(event) => event.preventDefault()}
         >
-        <header>
-          <p className="approval-kind">
-            <AlertTriangle aria-hidden size={15} />
-            Review needed · {isWeb ? "web access" : approval.kind.replace(/_/g, " ")}
-          </p>
-          <Dialog.Title className="approval-summary" id="approval-summary">
-            {approval.summary}
-          </Dialog.Title>
-          <p className="approval-risk" id="approval-risk">{risk}</p>
-        </header>
+          <header>
+            <p className="approval-kind">
+              <AlertTriangle aria-hidden size={15} />
+              Review needed · {isWeb ? "web access" : approval.kind.replace(/_/g, " ")}
+            </p>
+            <Dialog.Title className="approval-summary" id="approval-summary">
+              {approval.summary}
+            </Dialog.Title>
+            <p className="approval-risk" id="approval-risk">
+              {risk}
+            </p>
+          </header>
 
-        <div className="approval-body">
-          {editing ? (
-            <>
-              <label htmlFor="edited-content" className="approval-label">
-                Edit the file content, then approve
-              </label>
-              <textarea
-                id="edited-content"
-                className="approval-editor"
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                spellCheck={false}
-              />
-            </>
-          ) : approval.detail && looksLikeDiff ? (
-            <DiffView diff={approval.detail} />
-          ) : approval.detail ? (
-            <pre className="approval-preview">{approval.detail}</pre>
-          ) : (
-            <p className="approval-risk">No preview available.</p>
-          )}
-        </div>
+          <div className="approval-body">
+            {editing ? (
+              <>
+                <label htmlFor="edited-content" className="approval-label">
+                  Edit the file content, then approve
+                </label>
+                <textarea
+                  id="edited-content"
+                  className="approval-editor"
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  spellCheck={false}
+                />
+              </>
+            ) : approval.detail && looksLikeDiff ? (
+              <DiffView diff={approval.detail} />
+            ) : approval.detail ? (
+              <pre className="approval-preview">{approval.detail}</pre>
+            ) : (
+              <p className="approval-risk">No preview available.</p>
+            )}
+          </div>
 
-        <footer>
-          {isWrite && !editing && (
-            <button className="approval-secondary" onClick={() => setEditing(true)}>
-              <PencilLine aria-hidden size={13} />
-              Edit…
+          <footer>
+            {isWrite && !editing && (
+              <button className="approval-secondary" onClick={() => setEditing(true)}>
+                <PencilLine aria-hidden size={13} />
+                Edit…
+              </button>
+            )}
+            {editing && (
+              <button className="approval-secondary quiet" onClick={() => setEditing(false)}>
+                ← Back to diff
+              </button>
+            )}
+            <button className="approval-reject" onClick={() => answer(false)} autoFocus>
+              <X aria-hidden size={14} />
+              Reject
             </button>
-          )}
-          {editing && (
-            <button className="approval-secondary quiet" onClick={() => setEditing(false)}>
-              ← Back to diff
-            </button>
-          )}
-          <button className="approval-reject" onClick={() => answer(false)} autoFocus>
-            <X aria-hidden size={14} />
-            Reject
-          </button>
-          {isWrite && !editing && (
+            {isWrite && !editing && (
+              <button
+                className="approval-secondary"
+                onClick={approveRemaining}
+                title="Apply this edit and the rest of this turn's edits without asking again"
+              >
+                <FastForward aria-hidden size={13} />
+                Approve this turn
+              </button>
+            )}
+            {isWeb && (
+              <button
+                className="approval-secondary"
+                onClick={approveRemainingWeb}
+                title="Allow this and the rest of this turn's web searches and page reads"
+              >
+                <FastForward aria-hidden size={13} />
+                Allow web access this turn
+              </button>
+            )}
             <button
-              className="approval-secondary"
-              onClick={approveRemaining}
-              title="Apply this edit and the rest of this turn's edits without asking again"
+              className="approval-approve"
+              onClick={() => answer(true, editing ? draft : undefined)}
             >
-              <FastForward aria-hidden size={13} />
-              Approve this turn
+              <ShieldCheck aria-hidden size={14} />
+              {editing ? "Apply my version" : "Approve"}
             </button>
-          )}
-          {isWeb && (
-            <button
-              className="approval-secondary"
-              onClick={approveRemainingWeb}
-              title="Allow this and the rest of this turn's web searches and page reads"
-            >
-              <FastForward aria-hidden size={13} />
-              Allow web access this turn
-            </button>
-          )}
-          <button
-            className="approval-approve"
-            onClick={() => answer(true, editing ? draft : undefined)}
-          >
-            <ShieldCheck aria-hidden size={14} />
-            {editing ? "Apply my version" : "Approve"}
-          </button>
-        </footer>
+          </footer>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

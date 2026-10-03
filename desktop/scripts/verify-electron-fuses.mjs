@@ -44,7 +44,8 @@ for (const [name, state] of expected) {
   const option = FuseV1Options[name];
   if (!Number.isInteger(option)) throw new Error(`installed @electron/fuses lacks ${name}`);
   if (wire[option] !== state) {
-    const actual = wire[option] === ENABLED ? "enabled" : wire[option] === DISABLED ? "disabled" : wire[option];
+    const actual =
+      wire[option] === ENABLED ? "enabled" : wire[option] === DISABLED ? "disabled" : wire[option];
     const wanted = state === ENABLED ? "enabled" : "disabled";
     throw new Error(`Electron fuse ${name} is ${actual}; expected ${wanted}`);
   }

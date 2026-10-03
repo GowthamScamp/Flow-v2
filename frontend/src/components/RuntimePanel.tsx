@@ -10,15 +10,11 @@ export function RuntimePanel({ onClose }: { onClose: () => void }) {
     () =>
       timeline.filter(
         (item): item is ToolCard =>
-          item.kind === "tool" &&
-          (item.name === "run_command" || item.name === "run_tests")
+          item.kind === "tool" && (item.name === "run_command" || item.name === "run_tests"),
       ),
-    [timeline]
+    [timeline],
   );
-  const errors = useMemo(
-    () => timeline.filter(isProblem),
-    [timeline]
-  );
+  const errors = useMemo(() => timeline.filter(isProblem), [timeline]);
 
   return (
     <section className="runtime-panel" aria-label="Runtime output">
@@ -70,9 +66,7 @@ export function RuntimePanel({ onClose }: { onClose: () => void }) {
                 <header>
                   <code>{item.name}</code>
                   <span className={item.status}>
-                    {item.status === "running" && (
-                      <LoaderCircle aria-hidden size={11} />
-                    )}
+                    {item.status === "running" && <LoaderCircle aria-hidden size={11} />}
                     {item.status}
                   </span>
                 </header>

@@ -44,10 +44,7 @@ const MAX_COMPOSER_HEIGHT = 216;
  * and nothing else, and the bounds are applied in JS rather than left to CSS,
  * so the height is decided in one place that a test can pin.
  */
-function useAutoGrow(
-  ref: React.RefObject<HTMLTextAreaElement | null>,
-  value: string
-): void {
+function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, value: string): void {
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;
@@ -148,7 +145,7 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
       const files: MentionCandidate[] = rankPaths(
         pathsRef.current?.paths ?? [],
         mention.query,
-        MAX_MENTION_CANDIDATES
+        MAX_MENTION_CANDIDATES,
       ).map((path) => ({ value: path, label: path, kind: "file" }));
 
       // Symbols cost a graph query, so they are only worth asking for once
@@ -165,7 +162,7 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
               (symbol) =>
                 symbol.file &&
                 symbol.label !== symbol.file &&
-                !symbol.file.endsWith(`/${symbol.label}`)
+                !symbol.file.endsWith(`/${symbol.label}`),
             )
             .map((symbol) => ({
               value: symbol.line ? `${symbol.file}:${symbol.line}` : symbol.file!,
@@ -208,7 +205,7 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
   }
   const draftContext = useMemo(
     () => (sessionId ? `session:${sessionId}` : `draft:${mode}`),
-    [mode, sessionId]
+    [mode, sessionId],
   );
 
   // A first prompt creates its session mid-send, which changes the draft
@@ -232,10 +229,13 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
       ? expandSlashCommand(text.trim(), commands)
       : "Review the attached files and help with their contents.";
     const attachmentBlock = attachments.length
-      ? `\n\n${attachments.map((item) => (
-          `[BEGIN USER ATTACHMENT: ${item.name}${item.truncated ? " (truncated)" : ""}]\n` +
-          `${item.content}\n[END USER ATTACHMENT: ${item.name}]`
-        )).join("\n\n")}`
+      ? `\n\n${attachments
+          .map(
+            (item) =>
+              `[BEGIN USER ATTACHMENT: ${item.name}${item.truncated ? " (truncated)" : ""}]\n` +
+              `${item.content}\n[END USER ATTACHMENT: ${item.name}]`,
+          )
+          .join("\n\n")}`
       : "";
     sendingRef.current = true;
     let sent = false;
@@ -305,7 +305,7 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
       notes.push(
         `${overflow.map((file) => file.name).join(", ")} ` +
           `${overflow.length === 1 ? "does" : "do"} not fit in a prompt whole. ` +
-          "Add to the library to keep all of it searchable."
+          "Add to the library to keep all of it searchable.",
       );
     } else if (next.length) {
       notes.push(`${next.length} local text attachment${next.length === 1 ? "" : "s"} ready.`);
@@ -331,13 +331,13 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
       setLibraryCandidates([]);
       setAttachmentStatus(
         `${added.join(", ")} added to the library. ` +
-          `Ask about ${added.length === 1 ? "it" : "them"} in any chat conversation.`
+          `Ask about ${added.length === 1 ? "it" : "them"} in any chat conversation.`,
       );
     } catch (cause) {
       // The offer stays: nothing was stored, so withdrawing it would lose the
       // file on an error the user can retry.
       setAttachmentStatus(
-        `Could not add to the library: ${cause instanceof Error ? cause.message : String(cause)}`
+        `Could not add to the library: ${cause instanceof Error ? cause.message : String(cause)}`,
       );
     } finally {
       setLibraryBusy(false);
@@ -451,9 +451,7 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
               }
               if (e.key === "ArrowUp") {
                 e.preventDefault();
-                setActiveCandidate(
-                  (index) => (index - 1 + candidates.length) % candidates.length
-                );
+                setActiveCandidate((index) => (index - 1 + candidates.length) % candidates.length);
                 return;
               }
               // Enter completes the mention rather than sending. Sending a
@@ -568,13 +566,16 @@ const SLASH_COMMANDS: Record<string, readonly (readonly [string, string])[]> = {
 
 function expandSlashCommand(
   value: string,
-  available: readonly (readonly [string, string])[]
+  available: readonly (readonly [string, string])[],
 ): string {
   const [command, ...rest] = value.split(/\s+/);
   if (!available.some(([name]) => name === command)) return value;
   const request = rest.join(" ").trim();
-  if (command === "/plan") return `Create and maintain a concrete execution plan${request ? ` for: ${request}` : " for this task"}.`;
-  if (command === "/research") return `Research this question using fetched, cited sources: ${request || "Ask me for the research question."}`;
-  if (command === "/test") return `Run the appropriate repository tests${request ? ` for ${request}` : ""}, diagnose failures, and report the exact results.`;
+  if (command === "/plan")
+    return `Create and maintain a concrete execution plan${request ? ` for: ${request}` : " for this task"}.`;
+  if (command === "/research")
+    return `Research this question using fetched, cited sources: ${request || "Ask me for the research question."}`;
+  if (command === "/test")
+    return `Run the appropriate repository tests${request ? ` for ${request}` : ""}, diagnose failures, and report the exact results.`;
   return value;
 }

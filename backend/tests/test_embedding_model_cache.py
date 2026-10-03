@@ -24,7 +24,9 @@ from app.memory.vector import QdrantVectorStore
 class _Recorder:
     created: list[str | None] = []
 
-    def __init__(self, model_name: str, cache_dir: str | None = None, **_kwargs) -> None:
+    def __init__(
+        self, model_name: str, cache_dir: str | None = None, **_kwargs
+    ) -> None:
         # Widen the window in which two threads could both see "no model yet".
         time.sleep(0.2)
         type(self).created.append(cache_dir)
@@ -64,7 +66,9 @@ def _store(tmp_path) -> QdrantVectorStore:
     )
 
 
-def test_the_model_is_cached_inside_the_app_data_directory(tmp_path, data_dir, stub_fastembed):
+def test_the_model_is_cached_inside_the_app_data_directory(
+    tmp_path, data_dir, stub_fastembed
+):
     store = _store(tmp_path)
     try:
         store._embed("hello")
@@ -79,7 +83,9 @@ def test_the_model_is_cached_inside_the_app_data_directory(tmp_path, data_dir, s
     assert model_cache_dir() == expected
 
 
-def test_an_explicit_fastembed_cache_path_still_wins(tmp_path, data_dir, stub_fastembed, monkeypatch):
+def test_an_explicit_fastembed_cache_path_still_wins(
+    tmp_path, data_dir, stub_fastembed, monkeypatch
+):
     chosen = tmp_path / "shared-models"
     monkeypatch.setenv("FASTEMBED_CACHE_PATH", str(chosen))
     store = _store(tmp_path)
@@ -97,7 +103,9 @@ def test_concurrent_first_use_loads_the_model_once(tmp_path, data_dir, stub_fast
     # same files into the same cache directory.
     store = _store(tmp_path)
     try:
-        threads = [threading.Thread(target=store._embed, args=(f"text {n}",)) for n in range(4)]
+        threads = [
+            threading.Thread(target=store._embed, args=(f"text {n}",)) for n in range(4)
+        ]
         for thread in threads:
             thread.start()
         for thread in threads:

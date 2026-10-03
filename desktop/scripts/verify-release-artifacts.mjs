@@ -9,9 +9,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const desktopDir = path.resolve(here, "..");
 const releaseDir = path.join(desktopDir, "release");
 const target = process.argv[2];
-const packageMetadata = JSON.parse(
-  readFileSync(path.join(desktopDir, "package.json"), "utf8")
-);
+const packageMetadata = JSON.parse(readFileSync(path.join(desktopDir, "package.json"), "utf8"));
 const productName = packageMetadata.productName;
 const version = packageMetadata.version;
 
@@ -32,10 +30,7 @@ if (
 const artifacts =
   target === "win32"
     ? [`${productName} Setup ${version}.exe`, `${productName}-${version}-portable.exe`]
-    : [
-        `${productName}-${version}-ubuntu-x64.AppImage`,
-        `${productName}-${version}-ubuntu-x64.deb`,
-      ];
+    : [`${productName}-${version}-ubuntu-x64.AppImage`, `${productName}-${version}-ubuntu-x64.deb`];
 const manifestName = `SHA256SUMS-${target}.txt`;
 const manifestPath = path.join(releaseDir, manifestName);
 
@@ -45,18 +40,19 @@ const manifestPath = path.join(releaseDir, manifestName);
 // and future workflow edits fail closed too. Builder diagnostics and unpacked
 // directories remain allowed.
 const expectedTopLevelFiles = new Set([...artifacts, manifestName]);
-const distributableName = /(?:\.(?:exe|msi|msix|AppImage|deb|rpm|snap|dmg|pkg|zip|7z)|\.tar\.(?:gz|xz))$/i;
+const distributableName =
+  /(?:\.(?:exe|msi|msix|AppImage|deb|rpm|snap|dmg|pkg|zip|7z)|\.tar\.(?:gz|xz))$/i;
 const checksumName = /^SHA256SUMS-[^/\\]+\.txt$/;
 const unexpectedReleaseFiles = existsSync(releaseDir)
   ? readdirSync(releaseDir).filter(
       (entry) =>
         !expectedTopLevelFiles.has(entry) &&
-        (distributableName.test(entry) || checksumName.test(entry))
+        (distributableName.test(entry) || checksumName.test(entry)),
     )
   : [];
 if (unexpectedReleaseFiles.length) {
   throw new Error(
-    `release directory contains unexpected distributables: ${unexpectedReleaseFiles.join(", ")}`
+    `release directory contains unexpected distributables: ${unexpectedReleaseFiles.join(", ")}`,
   );
 }
 
@@ -97,7 +93,7 @@ if (manifest.includes("\r") || !manifest.endsWith("\n") || manifest.includes("\n
 const lines = manifest.slice(0, -1).split("\n");
 if (lines.length !== artifacts.length) {
   throw new Error(
-    `${manifestName} must contain exactly ${artifacts.length} entries; found ${lines.length}`
+    `${manifestName} must contain exactly ${artifacts.length} entries; found ${lines.length}`,
   );
 }
 

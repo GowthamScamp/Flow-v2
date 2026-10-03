@@ -73,53 +73,57 @@ export function TopBar(props: Props) {
       </Tip>
       {props.showSidebarToggle && (
         <Tip label="Toggle sidebar">
-          <button className="icon-button" onClick={props.onToggleSidebar} aria-label="Toggle sidebar">
+          <button
+            className="icon-button"
+            onClick={props.onToggleSidebar}
+            aria-label="Toggle sidebar"
+          >
             <Menu aria-hidden size={17} />
           </button>
         </Tip>
       )}
 
       {usesWorkspace && (
-      <Popover.Root>
-        <Popover.Trigger asChild>
-          <button className="topbar-workspace" aria-label="Switch workspace">
-            <strong>{props.workspace?.name ?? "No workspace"}</strong>
-            <span>
-              <GitBranch aria-hidden size={11} />
-              {props.branch ?? "no git"}
-            </span>
-            <ChevronDown aria-hidden size={13} />
-          </button>
-        </Popover.Trigger>
-        <Popover.Portal>
-          <Popover.Content className="workspace-menu" align="start" sideOffset={6}>
-            <p>Workspaces</p>
-            {props.workspaces.map((item) => (
-              <button
-                key={item.id}
-                className={item.id === props.workspace?.id ? "active" : ""}
-                onClick={() => props.onSelectWorkspace(item.id)}
-              >
+        <Popover.Root>
+          <Popover.Trigger asChild>
+            <button className="topbar-workspace" aria-label="Switch workspace">
+              <strong>{props.workspace?.name ?? "No workspace"}</strong>
+              <span>
+                <GitBranch aria-hidden size={11} />
+                {props.branch ?? "no git"}
+              </span>
+              <ChevronDown aria-hidden size={13} />
+            </button>
+          </Popover.Trigger>
+          <Popover.Portal>
+            <Popover.Content className="workspace-menu" align="start" sideOffset={6}>
+              <p>Workspaces</p>
+              {props.workspaces.map((item) => (
+                <button
+                  key={item.id}
+                  className={item.id === props.workspace?.id ? "active" : ""}
+                  onClick={() => props.onSelectWorkspace(item.id)}
+                >
+                  <FolderKanban aria-hidden size={14} />
+                  <span>
+                    <strong>{item.name}</strong>
+                    <small>{item.path}</small>
+                  </span>
+                  {item.id === props.workspace?.id && <Check aria-hidden size={14} />}
+                </button>
+              ))}
+              {!props.workspaces.length && (
+                <p className="empty-sidebar">No workspaces registered yet.</p>
+              )}
+              <button onClick={props.onManageWorkspaces}>
                 <FolderKanban aria-hidden size={14} />
                 <span>
-                  <strong>{item.name}</strong>
-                  <small>{item.path}</small>
+                  <strong>Add or manage folders…</strong>
                 </span>
-                {item.id === props.workspace?.id && <Check aria-hidden size={14} />}
               </button>
-            ))}
-            {!props.workspaces.length && (
-              <p className="empty-sidebar">No workspaces registered yet.</p>
-            )}
-            <button onClick={props.onManageWorkspaces}>
-              <FolderKanban aria-hidden size={14} />
-              <span>
-                <strong>Add or manage folders…</strong>
-              </span>
-            </button>
-          </Popover.Content>
-        </Popover.Portal>
-      </Popover.Root>
+            </Popover.Content>
+          </Popover.Portal>
+        </Popover.Root>
       )}
 
       {/* Read-only: mode is fixed when the conversation is created. */}
@@ -128,7 +132,11 @@ export function TopBar(props: Props) {
       </span>
 
       <div className="topbar-meta">
-        <button className="palette-hint" onClick={props.onOpenPalette} aria-label="Open command palette">
+        <button
+          className="palette-hint"
+          onClick={props.onOpenPalette}
+          aria-label="Open command palette"
+        >
           <Search aria-hidden size={13} />
           <span>Search</span>
           <kbd>{props.paletteShortcut}</kbd>
@@ -144,9 +152,7 @@ export function TopBar(props: Props) {
             {contextPercent}%
           </span>
         )}
-        {!chat && (
-          <span className={`posture posture-${props.permission}`}>{props.permission}</span>
-        )}
+        {!chat && <span className={`posture posture-${props.permission}`}>{props.permission}</span>}
         {props.taskCenter}
         <Tip
           label={

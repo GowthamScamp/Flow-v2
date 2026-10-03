@@ -23,7 +23,7 @@ function rules(name: string): string[] {
 describe("transcript measurement", () => {
   it("keeps content-visibility off the virtualizer-measured rows", () => {
     const measured = rules("chat.css").filter((rule) =>
-      /\.transcript-item|\.virtual-transcript-row/.test(rule)
+      /\.transcript-item|\.virtual-transcript-row/.test(rule),
     );
 
     expect(measured.length).toBeGreaterThan(0);
@@ -57,7 +57,7 @@ describe("transcript measurement", () => {
     // absolute path, or a hex digest offers none, so without this the paragraph
     // is wider than the transcript and the tail is unreachable.
     const rule = rules("chat.css").find(
-      (block) => /\.markdown-message\s+p\b/.test(block) && /overflow-wrap/.test(block)
+      (block) => /\.markdown-message\s+p\b/.test(block) && /overflow-wrap/.test(block),
     );
 
     expect(rule).toBeDefined();
@@ -65,9 +65,7 @@ describe("transcript measurement", () => {
   });
 
   it("gives wide tables their own scroll container", () => {
-    const rule = rules("chat.css").find((block) =>
-      block.includes(".markdown-table-scroll")
-    );
+    const rule = rules("chat.css").find((block) => block.includes(".markdown-table-scroll"));
 
     expect(rule).toBeDefined();
     expect(rule).toMatch(/overflow-x\s*:\s*auto/);

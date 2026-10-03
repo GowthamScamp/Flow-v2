@@ -74,9 +74,7 @@ describe("motion", () => {
     // Only the ramps too light for white need to say so; this pins the fact
     // that the amber one does, in both light and dark.
     const themes = stylesheets().find((sheet) => sheet.name === "themes.css")!.source;
-    const amber = themes
-      .split("}")
-      .filter((rule) => rule.includes('[data-accent="amber"]'));
+    const amber = themes.split("}").filter((rule) => rule.includes('[data-accent="amber"]'));
 
     expect(amber.length).toBeGreaterThanOrEqual(2);
     expect(amber.filter((rule) => /--accent-ink/.test(rule)).length).toBe(2);

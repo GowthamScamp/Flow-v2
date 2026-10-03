@@ -129,8 +129,8 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
             if (context !== contextGeneration.current) return;
             setFiles((items) =>
               items.map((file) =>
-                file.path === path ? { ...value, savedContent: value.content } : file
-              )
+                file.path === path ? { ...value, savedContent: value.content } : file,
+              ),
             );
           })
           .catch((error) => {
@@ -175,7 +175,7 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
       setFiles((items) =>
         items.some((item) => item.path === path)
           ? items
-          : [...items, { ...value, savedContent: value.content }]
+          : [...items, { ...value, savedContent: value.content }],
       );
       setActive(path);
       setStatus("");
@@ -199,8 +199,8 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
         items.map((file) =>
           file.path === current.path
             ? { ...file, savedContent: file.content, sha256: value.sha256 }
-            : file
-        )
+            : file,
+        ),
       );
       await refreshWorkspace();
       setStatus(`Saved ${current.path} atomically.`);
@@ -209,7 +209,7 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
       setStatus(
         error instanceof Error
           ? `${error.message} Reload the file before retrying if it changed on disk.`
-          : String(error)
+          : String(error),
       );
     }
   }
@@ -293,13 +293,13 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
           items.map((file) =>
             file.path === previous || file.path.startsWith(`${previous}/`)
               ? { ...file, path: file.path.replace(previous, nextPath) }
-              : file
-          )
+              : file,
+          ),
         );
         setActive((value) =>
           value === previous || value?.startsWith(`${previous}/`)
             ? value.replace(previous, nextPath)
-            : value
+            : value,
         );
         setStatus(`Renamed to ${nextPath}`);
       }
@@ -332,17 +332,15 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
       if (context !== contextGeneration.current) return;
       // Editing a tab whose file no longer exists would silently recreate it.
       setFiles((items) =>
-        items.filter(
-          (file) => file.path !== node.path && !file.path.startsWith(`${node.path}/`)
-        )
+        items.filter((file) => file.path !== node.path && !file.path.startsWith(`${node.path}/`)),
       );
       setActive((value) =>
-        value === node.path || value?.startsWith(`${node.path}/`) ? null : value
+        value === node.path || value?.startsWith(`${node.path}/`) ? null : value,
       );
       setStatus(
         directory
           ? `Deleted ${result.path} and ${result.removed - 1} item${result.removed === 2 ? "" : "s"} inside it`
-          : `Deleted ${result.path}`
+          : `Deleted ${result.path}`,
       );
     } catch (error) {
       if (context !== contextGeneration.current) return;
@@ -359,7 +357,8 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
         confirmLabel: "Discard changes",
         tone: "danger",
       }))
-    ) return;
+    )
+      return;
     setFiles((items) => items.filter((item) => item.path !== file.path));
     if (active === file.path) {
       const index = files.findIndex((item) => item.path === file.path);
@@ -379,174 +378,212 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
 
   return (
     <div className="code-workspace-frame" ref={frameRef}>
-    <PanelGroup
-      // Remounted per direction, with its own saved layout: a stored
-      // side-by-side split is meaningless as a top/bottom one.
-      key={stacked ? "stacked" : "split"}
-      autoSaveId={stacked ? "friday:code-workspace-layout:stacked" : "friday:code-workspace-layout"}
-      className="code-workspace"
-      direction={stacked ? "vertical" : "horizontal"}
-    >
-      <Panel
-        id="code-explorer"
-        order={1}
-        defaultSize={stacked ? 40 : 24}
-        minSize={stacked ? 20 : 17}
-        maxSize={stacked ? 70 : 38}
+      <PanelGroup
+        // Remounted per direction, with its own saved layout: a stored
+        // side-by-side split is meaningless as a top/bottom one.
+        key={stacked ? "stacked" : "split"}
+        autoSaveId={
+          stacked ? "friday:code-workspace-layout:stacked" : "friday:code-workspace-layout"
+        }
+        className="code-workspace"
+        direction={stacked ? "vertical" : "horizontal"}
       >
-        <aside className="file-explorer">
-          <header className="explorer-header">
-            <strong>{workspace.name}</strong>
-            <button onClick={() => beginCreate("", "file")} aria-label="New file" title="New file">
-              <FilePlus aria-hidden size={13} />
-            </button>
-            <button
-              onClick={() => beginCreate("", "directory")}
-              aria-label="New folder"
-              title="New folder"
-            >
-              <FolderPlus aria-hidden size={13} />
-            </button>
-            <button onClick={() => void refreshWorkspace()} disabled={loading} aria-label="Refresh workspace">
-              <RefreshCw aria-hidden size={13} />
-            </button>
-          </header>
-          <div className="explorer-tabs" role="tablist" aria-label="Project explorer">
-            {([
-              ["files", Files, "Files"],
-              ["search", Search, "Search"],
-              ["git", GitBranch, "Source control"],
-            ] as const).map(([id, Icon, label]) => (
+        <Panel
+          id="code-explorer"
+          order={1}
+          defaultSize={stacked ? 40 : 24}
+          minSize={stacked ? 20 : 17}
+          maxSize={stacked ? 70 : 38}
+        >
+          <aside className="file-explorer">
+            <header className="explorer-header">
+              <strong>{workspace.name}</strong>
               <button
-                key={id}
-                role="tab"
-                id={`explorer-tab-${id}`}
-                aria-controls={`explorer-panel-${id}`}
-                aria-selected={explorerView === id}
-                tabIndex={explorerView === id ? 0 : -1}
-                className={explorerView === id ? "active" : ""}
-                title={label}
-                aria-label={label}
-                onClick={() => setExplorerView(id)}
-                onKeyDown={handleTabKeyDown}
+                onClick={() => beginCreate("", "file")}
+                aria-label="New file"
+                title="New file"
               >
-                <Icon aria-hidden size={14} />
-                {id === "git" && git?.status.length ? <span>{git.status.length}</span> : null}
+                <FilePlus aria-hidden size={13} />
               </button>
-            ))}
-          </div>
+              <button
+                onClick={() => beginCreate("", "directory")}
+                aria-label="New folder"
+                title="New folder"
+              >
+                <FolderPlus aria-hidden size={13} />
+              </button>
+              <button
+                onClick={() => void refreshWorkspace()}
+                disabled={loading}
+                aria-label="Refresh workspace"
+              >
+                <RefreshCw aria-hidden size={13} />
+              </button>
+            </header>
+            <div className="explorer-tabs" role="tablist" aria-label="Project explorer">
+              {(
+                [
+                  ["files", Files, "Files"],
+                  ["search", Search, "Search"],
+                  ["git", GitBranch, "Source control"],
+                ] as const
+              ).map(([id, Icon, label]) => (
+                <button
+                  key={id}
+                  role="tab"
+                  id={`explorer-tab-${id}`}
+                  aria-controls={`explorer-panel-${id}`}
+                  aria-selected={explorerView === id}
+                  tabIndex={explorerView === id ? 0 : -1}
+                  className={explorerView === id ? "active" : ""}
+                  title={label}
+                  aria-label={label}
+                  onClick={() => setExplorerView(id)}
+                  onKeyDown={handleTabKeyDown}
+                >
+                  <Icon aria-hidden size={14} />
+                  {id === "git" && git?.status.length ? <span>{git.status.length}</span> : null}
+                </button>
+              ))}
+            </div>
 
-          {explorerView === "files" && (
-            <div
-              className="explorer-scroll"
-              role="tabpanel"
-              id="explorer-panel-files"
-              aria-labelledby="explorer-tab-files"
-            >
-              <div className="file-tree">
-                {creating?.parent === "" && (
-                  <form
-                    className="tree-inline"
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      void submitEntryEdit();
+            {explorerView === "files" && (
+              <div
+                className="explorer-scroll"
+                role="tabpanel"
+                id="explorer-panel-files"
+                aria-labelledby="explorer-tab-files"
+              >
+                <div className="file-tree">
+                  {creating?.parent === "" && (
+                    <form
+                      className="tree-inline"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        void submitEntryEdit();
+                      }}
+                    >
+                      <input
+                        autoFocus
+                        maxLength={200}
+                        value={draft}
+                        aria-label={
+                          creating.kind === "directory" ? "New folder name" : "New file name"
+                        }
+                        onChange={(event) => setDraft(event.target.value)}
+                        onKeyDown={(event) => event.key === "Escape" && cancelEntryEdit()}
+                      />
+                      <button type="submit" disabled={!draft.trim()} aria-label="Confirm name">
+                        <Check aria-hidden size={11} />
+                      </button>
+                      <button type="button" onClick={cancelEntryEdit} aria-label="Cancel">
+                        <X aria-hidden size={11} />
+                      </button>
+                    </form>
+                  )}
+                  <Tree
+                    nodes={tree}
+                    open={open}
+                    actions={{
+                      onRename: beginRename,
+                      onDelete: (node) => void deleteEntry(node),
+                      onCreateIn: beginCreate,
                     }}
-                  >
-                    <input
-                      autoFocus
-                      maxLength={200}
-                      value={draft}
-                      aria-label={
-                        creating.kind === "directory" ? "New folder name" : "New file name"
-                      }
-                      onChange={(event) => setDraft(event.target.value)}
-                      onKeyDown={(event) => event.key === "Escape" && cancelEntryEdit()}
-                    />
-                    <button type="submit" disabled={!draft.trim()} aria-label="Confirm name">
-                      <Check aria-hidden size={11} />
-                    </button>
-                    <button type="button" onClick={cancelEntryEdit} aria-label="Cancel">
-                      <X aria-hidden size={11} />
-                    </button>
-                  </form>
+                    renaming={renaming}
+                    creating={creating}
+                    draft={draft}
+                    onDraft={setDraft}
+                    onSubmit={() => void submitEntryEdit()}
+                    onCancel={cancelEntryEdit}
+                  />
+                </div>
+                {instructions.length > 0 && (
+                  <div className="explorer-section">
+                    <header>
+                      <BookOpenText aria-hidden size={12} /> Workspace instructions
+                    </header>
+                    {instructions.map((item) => (
+                      <button key={item.path} onClick={() => void open(item.path)}>
+                        <span>{item.path}</span>
+                      </button>
+                    ))}
+                  </div>
                 )}
-                <Tree
-                  nodes={tree}
-                  open={open}
-                  actions={{
-                    onRename: beginRename,
-                    onDelete: (node) => void deleteEntry(node),
-                    onCreateIn: beginCreate,
-                  }}
-                  renaming={renaming}
-                  creating={creating}
-                  draft={draft}
-                  onDraft={setDraft}
-                  onSubmit={() => void submitEntryEdit()}
-                  onCancel={cancelEntryEdit}
-                />
               </div>
-              {instructions.length > 0 && (
-                <div className="explorer-section">
-                  <header><BookOpenText aria-hidden size={12} /> Workspace instructions</header>
-                  {instructions.map((item) => (
-                    <button key={item.path} onClick={() => void open(item.path)}>
-                      <span>{item.path}</span>
+            )}
+
+            {explorerView === "search" && (
+              <div
+                className="explorer-scroll"
+                role="tabpanel"
+                id="explorer-panel-search"
+                aria-labelledby="explorer-tab-search"
+              >
+                <div className="explorer-search">
+                  <input
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                    onKeyDown={(event) => event.key === "Enter" && void search()}
+                    placeholder="Search text across files"
+                    aria-label="Search workspace"
+                  />
+                  <button
+                    onClick={() => void search()}
+                    disabled={loading || !query.trim()}
+                    aria-label="Run search"
+                  >
+                    <Search aria-hidden size={13} />
+                  </button>
+                </div>
+                <div className="search-results">
+                  <header>
+                    <span>{matches.length} results</span>
+                    {matches.length > 0 && (
+                      <button
+                        aria-label="Clear search results"
+                        title="Clear results"
+                        onClick={() => setMatches([])}
+                      >
+                        <X aria-hidden size={11} />
+                      </button>
+                    )}
+                  </header>
+                  {matches.map((match) => (
+                    <button
+                      key={`${match.path}:${match.line}`}
+                      onClick={() => void open(match.path)}
+                    >
+                      <strong>
+                        {match.path}:{match.line}
+                      </strong>
+                      <small>{match.preview}</small>
                     </button>
                   ))}
+                  {!matches.length && (
+                    <p className="empty-sidebar">
+                      Enter a text query to search the registered workspace.
+                    </p>
+                  )}
                 </div>
-              )}
-            </div>
-          )}
+              </div>
+            )}
 
-          {explorerView === "search" && (
-            <div
-              className="explorer-scroll"
-              role="tabpanel"
-              id="explorer-panel-search"
-              aria-labelledby="explorer-tab-search"
-            >
-              <div className="explorer-search">
-                <input
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  onKeyDown={(event) => event.key === "Enter" && void search()}
-                  placeholder="Search text across files"
-                  aria-label="Search workspace"
-                />
-                <button onClick={() => void search()} disabled={loading || !query.trim()} aria-label="Run search">
-                  <Search aria-hidden size={13} />
-                </button>
-              </div>
-              <div className="search-results">
-                <header><span>{matches.length} results</span>{matches.length > 0 && <button aria-label="Clear search results" title="Clear results" onClick={() => setMatches([])}><X aria-hidden size={11} /></button>}</header>
-                {matches.map((match) => (
-                  <button key={`${match.path}:${match.line}`} onClick={() => void open(match.path)}>
-                    <strong>{match.path}:{match.line}</strong>
-                    <small>{match.preview}</small>
-                  </button>
-                ))}
-                {!matches.length && <p className="empty-sidebar">Enter a text query to search the registered workspace.</p>}
-              </div>
-            </div>
-          )}
-
-          {explorerView === "git" && (
-            <div
-              className="explorer-scroll"
-              role="tabpanel"
-              id="explorer-panel-git"
-              aria-labelledby="explorer-tab-git"
-            >
-              <div className="git-summary">
-                <GitBranch aria-hidden size={13} />
-                <strong>{git?.branch ?? "No branch"}</strong>
-                <span>{git?.available ? `${git.status.length} changed` : "Unavailable"}</span>
-              </div>
-              <div className="explorer-section git-files">
-                {git?.available && git.status.length === 0 && <p>Working tree is clean.</p>}
-                {git?.available
-                  ? git.status.slice(0, 200).map((line) => {
+            {explorerView === "git" && (
+              <div
+                className="explorer-scroll"
+                role="tabpanel"
+                id="explorer-panel-git"
+                aria-labelledby="explorer-tab-git"
+              >
+                <div className="git-summary">
+                  <GitBranch aria-hidden size={13} />
+                  <strong>{git?.branch ?? "No branch"}</strong>
+                  <span>{git?.available ? `${git.status.length} changed` : "Unavailable"}</span>
+                </div>
+                <div className="explorer-section git-files">
+                  {git?.available && git.status.length === 0 && <p>Working tree is clean.</p>}
+                  {git?.available ? (
+                    git.status.slice(0, 200).map((line) => {
                       const path = gitPath(line);
                       return (
                         <button key={line} onClick={() => void open(path)}>
@@ -555,79 +592,96 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
                         </button>
                       );
                     })
-                  : <p>{git?.error || "This workspace is not a Git repository."}</p>}
+                  ) : (
+                    <p>{git?.error || "This workspace is not a Git repository."}</p>
+                  )}
+                </div>
               </div>
-            </div>
-          )}
-        </aside>
-      </Panel>
-      <PanelResizeHandle
-        className={`workbench-resize-handle ${stacked ? "horizontal" : ""}`}
-      />
-      <Panel id="code-editor" order={2} defaultSize={stacked ? 60 : 76} minSize={stacked ? 30 : 45}>
-        <section className="editor-area">
-          <div className="editor-tabs">
-            {files.map((file) => (
-              <div className={`editor-tab ${active === file.path ? "active" : ""}`} key={file.path}>
-                <button onClick={() => setActive(file.path)} title={file.path}>
-                  <File aria-hidden size={12} />
-                  <span>{file.content !== file.savedContent ? "● " : ""}{file.path.split("/").pop()}</span>
-                </button>
-                <button onClick={() => void closeFile(file)} aria-label={`Close ${file.path}`}>
-                  <X aria-hidden size={11} />
-                </button>
-              </div>
-            ))}
-          </div>
-          {current ? (
-            <>
-              <div className="editor-toolbar">
-                <code>{current.path}</code>
-                <span>{current.language} · {lines} lines</span>
-                <button
-                  disabled={!dirty}
-                  onClick={() =>
-                    setFiles((items) =>
-                      items.map((file) =>
-                        file.path === current.path
-                          ? { ...file, content: file.savedContent }
-                          : file
-                      )
-                    )
-                  }
+            )}
+          </aside>
+        </Panel>
+        <PanelResizeHandle className={`workbench-resize-handle ${stacked ? "horizontal" : ""}`} />
+        <Panel
+          id="code-editor"
+          order={2}
+          defaultSize={stacked ? 60 : 76}
+          minSize={stacked ? 30 : 45}
+        >
+          <section className="editor-area">
+            <div className="editor-tabs">
+              {files.map((file) => (
+                <div
+                  className={`editor-tab ${active === file.path ? "active" : ""}`}
+                  key={file.path}
                 >
-                  <RotateCcw aria-hidden size={11} /> Revert
-                </button>
-                <button className="save-file" disabled={!dirty} onClick={() => void save()}>
-                  <Save aria-hidden size={11} /> Save
-                </button>
-              </div>
-              <Suspense fallback={<div className="editor-loading">Loading syntax editor…</div>}>
-                <CodeEditor
-                  path={current.path}
-                  value={current.content}
-                  onChange={(content) =>
-                    setFiles((items) =>
-                      items.map((file) =>
-                        file.path === current.path ? { ...file, content } : file
-                      )
-                    )
-                  }
-                  onSave={() => void save()}
-                />
-              </Suspense>
-            </>
-          ) : (
-            <div className="artifact-empty">
-              <File aria-hidden size={28} />
-              <h2>Open a file</h2>
-              <p>Browse, search, or choose a changed file. Saves are hash-checked and atomic.</p>
+                  <button onClick={() => setActive(file.path)} title={file.path}>
+                    <File aria-hidden size={12} />
+                    <span>
+                      {file.content !== file.savedContent ? "● " : ""}
+                      {file.path.split("/").pop()}
+                    </span>
+                  </button>
+                  <button onClick={() => void closeFile(file)} aria-label={`Close ${file.path}`}>
+                    <X aria-hidden size={11} />
+                  </button>
+                </div>
+              ))}
             </div>
-          )}
-          {status && <div className="editor-status" role="status">{status}</div>}
-        </section>
-      </Panel>
-    </PanelGroup>
+            {current ? (
+              <>
+                <div className="editor-toolbar">
+                  <code>{current.path}</code>
+                  <span>
+                    {current.language} · {lines} lines
+                  </span>
+                  <button
+                    disabled={!dirty}
+                    onClick={() =>
+                      setFiles((items) =>
+                        items.map((file) =>
+                          file.path === current.path
+                            ? { ...file, content: file.savedContent }
+                            : file,
+                        ),
+                      )
+                    }
+                  >
+                    <RotateCcw aria-hidden size={11} /> Revert
+                  </button>
+                  <button className="save-file" disabled={!dirty} onClick={() => void save()}>
+                    <Save aria-hidden size={11} /> Save
+                  </button>
+                </div>
+                <Suspense fallback={<div className="editor-loading">Loading syntax editor…</div>}>
+                  <CodeEditor
+                    path={current.path}
+                    value={current.content}
+                    onChange={(content) =>
+                      setFiles((items) =>
+                        items.map((file) =>
+                          file.path === current.path ? { ...file, content } : file,
+                        ),
+                      )
+                    }
+                    onSave={() => void save()}
+                  />
+                </Suspense>
+              </>
+            ) : (
+              <div className="artifact-empty">
+                <File aria-hidden size={28} />
+                <h2>Open a file</h2>
+                <p>Browse, search, or choose a changed file. Saves are hash-checked and atomic.</p>
+              </div>
+            )}
+            {status && (
+              <div className="editor-status" role="status">
+                {status}
+              </div>
+            )}
+          </section>
+        </Panel>
+      </PanelGroup>
     </div>
   );
 }
@@ -707,7 +761,7 @@ function Tree({
                 inline(
                   creating.kind === "directory"
                     ? `New folder in ${node.name}`
-                    : `New file in ${node.name}`
+                    : `New file in ${node.name}`,
                 )}
               <Tree
                 nodes={node.children ?? []}
@@ -736,19 +790,13 @@ function Tree({
             </button>
             <RowActions node={node} actions={actions} />
           </div>
-        )
+        ),
       )}
     </>
   );
 }
 
-function RowActions({
-  node,
-  actions,
-}: {
-  node: WorkspaceTreeNode;
-  actions: EntryActions;
-}) {
+function RowActions({ node, actions }: { node: WorkspaceTreeNode; actions: EntryActions }) {
   // Inside a <summary> a plain click toggles the folder, so every action here
   // has to claim the event before the disclosure sees it.
   const claim = (run: () => void) => (event: React.MouseEvent) => {

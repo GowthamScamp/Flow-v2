@@ -11,7 +11,7 @@ export function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
   const tablist = event.currentTarget.closest<HTMLElement>('[role="tablist"]');
   if (!tablist) return;
   const tabs = Array.from(
-    tablist.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)')
+    tablist.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)'),
   );
   const current = tabs.indexOf(event.currentTarget);
   if (current < 0 || tabs.length === 0) return;

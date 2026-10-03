@@ -1,9 +1,4 @@
-import {
-  fireEvent,
-  render as renderBare,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { fireEvent, render as renderBare, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { backend } from "../api/client";
 import type { WorkspaceProfile } from "../api/types";
@@ -86,7 +81,7 @@ describe("CodeWorkspace", () => {
         path: "src/main.ts",
         content: "const state = 'new';\n",
         expected_sha256: "before-hash",
-      })
+      }),
     );
     expect(await screen.findByRole("status")).toHaveTextContent("Saved src/main.ts atomically.");
   });
@@ -114,7 +109,7 @@ describe("CodeWorkspace", () => {
       expect(create).toHaveBeenCalledWith("workspace-1", {
         path: "notes.md",
         kind: "file",
-      })
+      }),
     );
     expect(await screen.findByLabelText("Mock code editor")).toBeInTheDocument();
   });
@@ -144,10 +139,10 @@ describe("CodeWorkspace", () => {
       expect(rename).toHaveBeenCalledWith("workspace-1", {
         path: "src/main.ts",
         new_path: "src/entry.ts",
-      })
+      }),
     );
     await waitFor(() =>
-      expect(screen.getByRole("status")).toHaveTextContent("Renamed to src/entry.ts")
+      expect(screen.getByRole("status")).toHaveTextContent("Renamed to src/entry.ts"),
     );
     fireEvent.change(screen.getByLabelText("Mock code editor"), {
       target: { value: "changed\n" },
@@ -156,8 +151,8 @@ describe("CodeWorkspace", () => {
     await waitFor(() =>
       expect(backend.saveFile).toHaveBeenCalledWith(
         "workspace-1",
-        expect.objectContaining({ path: "src/entry.ts" })
-      )
+        expect.objectContaining({ path: "src/entry.ts" }),
+      ),
     );
   });
 
@@ -185,12 +180,10 @@ describe("CodeWorkspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "Delete main.ts" }));
     fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
 
-    await waitFor(() =>
-      expect(remove).toHaveBeenCalledWith("workspace-1", "src/main.ts")
-    );
+    await waitFor(() => expect(remove).toHaveBeenCalledWith("workspace-1", "src/main.ts"));
     // The tab has to go with it; editing a deleted file would recreate it.
     await waitFor(() =>
-      expect(screen.queryByLabelText("Mock code editor")).not.toBeInTheDocument()
+      expect(screen.queryByLabelText("Mock code editor")).not.toBeInTheDocument(),
     );
   });
 
@@ -204,14 +197,12 @@ describe("CodeWorkspace", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Delete src" }));
 
     expect(await screen.findByText("Delete src?")).toBeInTheDocument();
-    expect(
-      screen.getByText(/folder and everything inside it are removed/i)
-    ).toBeInTheDocument();
+    expect(screen.getByText(/folder and everything inside it are removed/i)).toBeInTheDocument();
   });
 
   it("surfaces a refused path instead of reporting success", async () => {
     vi.spyOn(backend, "createWorkspaceEntry").mockRejectedValue(
-      new Error("Path resolves outside the workspace root and was refused.")
+      new Error("Path resolves outside the workspace root and was refused."),
     );
     render(<CodeWorkspace workspace={workspace} />);
     await screen.findByRole("button", { name: "Open main.ts" });
@@ -223,7 +214,7 @@ describe("CodeWorkspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "Confirm name" }));
 
     expect(await screen.findByRole("status")).toHaveTextContent(
-      "resolves outside the workspace root"
+      "resolves outside the workspace root",
     );
   });
 
@@ -259,7 +250,7 @@ describe("CodeWorkspace", () => {
     });
 
     await waitFor(() =>
-      expect(screen.queryByRole("button", { name: "Open old.ts" })).not.toBeInTheDocument()
+      expect(screen.queryByRole("button", { name: "Open old.ts" })).not.toBeInTheDocument(),
     );
   });
 

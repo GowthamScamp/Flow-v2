@@ -24,7 +24,8 @@ interface HistoryMessage {
 
 function workspacePath(): string {
   const runDir = process.env.E2E_RUN_DIR;
-  if (!runDir) throw new Error("E2E_RUN_DIR is set by playwright.config.ts; run through Playwright.");
+  if (!runDir)
+    throw new Error("E2E_RUN_DIR is set by playwright.config.ts; run through Playwright.");
   return path.join(runDir, "workspace");
 }
 
@@ -39,26 +40,40 @@ test.describe("audit reproductions (current behaviour)", () => {
     await ensureSeeded(request, workspacePath());
   });
 
-  test("B-009: a provider failure is saved as a completed run, not a failed one", async ({ browser, request }) => {
+  test("B-009: a provider failure is saved as a completed run, not a failed one", async ({
+    browser,
+    request,
+  }) => {
     const { context, page } = await openApp(browser, { width: 1280, height: 800 }, "dark");
     await page.goto("/chat/new");
     await sendPrompt(page, "Please fail now.");
     await waitForRunToFinish(page);
-    const { runs } = await api<{ runs: Run[] }>(request, "GET", `/sessions/${sessionIdOf(page)}/runs`);
+    const { runs } = await api<{ runs: Run[] }>(
+      request,
+      "GET",
+      `/sessions/${sessionIdOf(page)}/runs`,
+    );
     expect(runs).toHaveLength(1);
     console.log("B-009 observed run:", JSON.stringify(runs[0]));
     expect(runs[0].status).toBe("completed");
     await context.close();
   });
 
-  test("B-010: stopping a stream throws away the text already received", async ({ browser, request }) => {
+  test("B-010: stopping a stream throws away the text already received", async ({
+    browser,
+    request,
+  }) => {
     const { context, page } = await openApp(browser, { width: 1280, height: 800 }, "dark");
     await page.goto("/chat/new");
     await sendPrompt(page, "Write a slow, long answer please.");
     await expect(page.locator(".conversation-scroll")).toContainText("word5", { timeout: 15_000 });
     await page.locator(".composer-stop").click();
     await waitForRunToFinish(page);
-    const session = await api<{ history: HistoryMessage[] }>(request, "GET", `/sessions/${sessionIdOf(page)}`);
+    const session = await api<{ history: HistoryMessage[] }>(
+      request,
+      "GET",
+      `/sessions/${sessionIdOf(page)}`,
+    );
     const assistant = session.history.filter((message) => message.role === "assistant").pop();
     console.log("B-010 stored assistant message:", JSON.stringify(assistant));
     expect(assistant?.content ?? "").not.toContain("word5");
@@ -72,7 +87,9 @@ test.describe("audit reproductions (current behaviour)", () => {
     await waitForRunToFinish(page);
     // The scripted answer has two fences: one tagged python, one with no language.
     await expect(page.locator(".markdown-message .code-block")).toHaveCount(1);
-    await expect(page.locator(".markdown-message > code", { hasText: "a fenced block with no language" })).toHaveCount(1);
+    await expect(
+      page.locator(".markdown-message > code", { hasText: "a fenced block with no language" }),
+    ).toHaveCount(1);
     await context.close();
   });
 
@@ -89,15 +106,21 @@ test.describe("audit reproductions (current behaviour)", () => {
     await context.close();
   });
 
-  test("B-019: the code graph is written into the user's workspace", async ({ browser, request }) => {
+  test("B-019: the code graph is written into the user's workspace", async ({
+    browser,
+    request,
+  }) => {
     const { context, page } = await openApp(browser, { width: 1280, height: 800 }, "dark");
     await page.goto("/coding/new");
     await sendPrompt(page, "List the files.");
     await waitForRunToFinish(page);
     await expect
-      .poll(async () => (await api<{ built: boolean }>(request, "GET", "/workspaces/demo/graph")).built, {
-        timeout: 120_000,
-      })
+      .poll(
+        async () => (await api<{ built: boolean }>(request, "GET", "/workspaces/demo/graph")).built,
+        {
+          timeout: 120_000,
+        },
+      )
       .toBe(true);
     expect(existsSync(path.join(workspacePath(), "graphify-out", "graph.json"))).toBe(true);
     await context.close();

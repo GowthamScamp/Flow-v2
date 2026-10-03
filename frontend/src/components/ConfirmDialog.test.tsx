@@ -29,7 +29,7 @@ function ask(request: ConfirmRequest) {
   render(
     <ConfirmProvider>
       <Harness request={request} answers={answers} />
-    </ConfirmProvider>
+    </ConfirmProvider>,
   );
   fireEvent.click(screen.getByText("ask"));
   return answers;
@@ -106,7 +106,7 @@ describe("native dialogs", () => {
     // over a themed interface and blocks the renderer while it is up. Matching
     // on the opening paren so the prose above, which names it, does not trip.
     const offenders = sourceFiles(join(process.cwd(), "src")).filter((path) =>
-      /window\.(confirm|alert|prompt)\(/.test(readFileSync(path, "utf8"))
+      /window\.(confirm|alert|prompt)\(/.test(readFileSync(path, "utf8")),
     );
 
     expect(offenders).toEqual([]);

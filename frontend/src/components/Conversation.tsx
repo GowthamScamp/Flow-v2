@@ -70,9 +70,7 @@ export function Conversation({ workspaceId }: { workspaceId?: string }) {
   // following the tail needs a signal that changes while that row grows.
   const tail = timeline[timeline.length - 1];
   const tailLength =
-    tail && (tail.kind === "user" || tail.kind === "assistant")
-      ? tail.text.length
-      : 0;
+    tail && (tail.kind === "user" || tail.kind === "assistant") ? tail.text.length : 0;
 
   // The transcript cannot carry `aria-live` itself: it is virtualized, so rows
   // mount and unmount as the reader scrolls and every scroll would re-announce
@@ -105,8 +103,7 @@ export function Conversation({ workspaceId }: { workspaceId?: string }) {
   function onScroll() {
     const element = scrollerRef.current;
     if (!element) return;
-    const atBottom =
-      element.scrollHeight - element.scrollTop - element.clientHeight < 96;
+    const atBottom = element.scrollHeight - element.scrollTop - element.clientHeight < 96;
     // Only re-render on an actual edge crossing. Setting state on every scroll
     // event would re-render mid-gesture and stutter the scroll.
     setFollowing((current) => (current === atBottom ? current : atBottom));
@@ -153,9 +150,8 @@ export function Conversation({ workspaceId }: { workspaceId?: string }) {
       )}
       {contextRatio >= 0.8 && (
         <div className={`context-warning ${contextRatio >= 0.95 ? "critical" : ""}`}>
-          Context is {Math.round(contextRatio * 100)}% full. open Friday will preserve
-          the plan, recent turns, and referenced artifacts while compacting older
-          completed rounds.
+          Context is {Math.round(contextRatio * 100)}% full. open Friday will preserve the plan,
+          recent turns, and referenced artifacts while compacting older completed rounds.
         </div>
       )}
       <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
@@ -256,7 +252,7 @@ function EmptyState({ ready }: { ready: boolean }) {
 }
 
 function researchBasisLabel(
-  basis: "model_knowledge" | "externally_verified" | "mixed" | "verification_unavailable"
+  basis: "model_knowledge" | "externally_verified" | "mixed" | "verification_unavailable",
 ): string {
   if (basis === "externally_verified") return "Externally verified";
   if (basis === "mixed") return "Mixed evidence";
@@ -272,12 +268,12 @@ function ToolCardWithSources({ card }: { card: Extract<TimelineItem, { kind: "to
   const sources = useSession((s) =>
     s.liveSources.some((source) => source.toolCallId === card.toolCallId)
       ? s.liveSources
-      : EMPTY_SOURCES
+      : EMPTY_SOURCES,
   );
   const documents = useSession((s) =>
     s.liveDocuments.some((item) => item.toolCallId === card.toolCallId)
       ? s.liveDocuments
-      : EMPTY_SOURCES
+      : EMPTY_SOURCES,
   );
   const own = sources.filter((source) => source.toolCallId === card.toolCallId);
   const ownDocuments = documents.filter((item) => item.toolCallId === card.toolCallId);
@@ -286,11 +282,7 @@ function ToolCardWithSources({ card }: { card: Extract<TimelineItem, { kind: "to
 
 const EMPTY_SOURCES: never[] = [];
 
-const ConversationItem = memo(function ConversationItem({
-  item,
-}: {
-  item: TimelineItem;
-}) {
+const ConversationItem = memo(function ConversationItem({ item }: { item: TimelineItem }) {
   let content: React.ReactNode;
   if (item.kind === "user") {
     content = (

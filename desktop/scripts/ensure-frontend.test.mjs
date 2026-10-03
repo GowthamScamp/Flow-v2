@@ -31,6 +31,12 @@ test("leaves an existing renderer alone", (t) => {
 
 test("fails clearly when the build fails or produces no entrypoint", (t) => {
   const root = fixture(t);
-  assert.throws(() => ensureFrontend(root, () => { throw new Error("compiler failed"); }), /compiler failed/);
+  assert.throws(
+    () =>
+      ensureFrontend(root, () => {
+        throw new Error("compiler failed");
+      }),
+    /compiler failed/,
+  );
   assert.throws(() => ensureFrontend(root, () => {}), /dist.*index.html/);
 });

@@ -18,9 +18,7 @@ export function PermissionSection({
 }) {
   const [status, setStatus] = useState("");
   const confirm = useConfirm();
-  const [defaults, setDefaults] = useState<PermissionMap>(
-    bootstrap.settings.permissions.defaults
-  );
+  const [defaults, setDefaults] = useState<PermissionMap>(bootstrap.settings.permissions.defaults);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -52,7 +50,7 @@ export function PermissionSection({
 
   async function changePermission(
     workspace: Bootstrap["workspaces"][number],
-    permission_mode: string
+    permission_mode: string,
   ): Promise<boolean> {
     if (
       permission_mode === "full" &&
@@ -72,7 +70,7 @@ export function PermissionSection({
 
   async function changeExecution(
     workspace: Bootstrap["workspaces"][number],
-    execution_profile: string
+    execution_profile: string,
   ): Promise<boolean> {
     if (
       execution_profile === "trusted_host" &&
@@ -98,9 +96,8 @@ export function PermissionSection({
       <div className="safety-callout">
         <strong>Deterministic capability policy</strong>
         <p>
-          Every agent action resolves to allow, ask, or deny. Workspace overrides
-          take precedence over these global defaults, while hard security rules
-          remain enforced.
+          Every agent action resolves to allow, ask, or deny. Workspace overrides take precedence
+          over these global defaults, while hard security rules remain enforced.
         </p>
       </div>
 
@@ -125,9 +122,7 @@ export function PermissionSection({
               label={CAPABILITY_LABELS[capability]}
               value={defaults[capability]}
               unavailable={UNAVAILABLE_CAPABILITIES.has(capability)}
-              onChange={(decision) =>
-                setDefaults({ ...defaults, [capability]: decision })
-              }
+              onChange={(decision) => setDefaults({ ...defaults, [capability]: decision })}
             />
           ))}
         </div>
@@ -145,24 +140,18 @@ export function PermissionSection({
             label="Permission preset"
             value={workspace.permission_mode}
             options={["supervised", "strict", "full"]}
-            onChange={(permission_mode) =>
-              changePermission(workspace, permission_mode)
-            }
+            onChange={(permission_mode) => changePermission(workspace, permission_mode)}
           />
           <SelectRow
             label="Execution profile"
             value={workspace.execution_profile}
             options={["no_exec", "docker", "trusted_host"]}
-            onChange={(execution_profile) =>
-              changeExecution(workspace, execution_profile)
-            }
+            onChange={(execution_profile) => changeExecution(workspace, execution_profile)}
           />
           <ToggleRow
             label="Research tools in coding mode"
             checked={workspace.research_enabled}
-            onChange={(research_enabled) =>
-              void update(workspace.id, { research_enabled })
-            }
+            onChange={(research_enabled) => void update(workspace.id, { research_enabled })}
           />
           <details className="permission-overrides">
             <summary>Advanced capability overrides</summary>
@@ -184,24 +173,18 @@ export function PermissionSection({
                       if (event.target.value === "inherit") {
                         delete permission_overrides[capability];
                       } else {
-                        permission_overrides[capability] =
-                          event.target.value as PermissionDecision;
+                        permission_overrides[capability] = event.target.value as PermissionDecision;
                       }
                       void backend
-                        .saveWorkspacePermissions(
-                          workspace.id,
-                          permission_overrides
-                        )
+                        .saveWorkspacePermissions(workspace.id, permission_overrides)
                         .then(async () => {
                           setStatus(
-                            "Workspace override saved. Active runs keep their existing snapshot."
+                            "Workspace override saved. Active runs keep their existing snapshot.",
                           );
                           await refresh();
                         })
                         .catch((error) =>
-                          setStatus(
-                            error instanceof Error ? error.message : String(error)
-                          )
+                          setStatus(error instanceof Error ? error.message : String(error)),
                         );
                     }}
                   >
@@ -234,7 +217,10 @@ function PermissionRow({
 }) {
   return (
     <label className="permission-row">
-      <span>{label}{unavailable ? " · unavailable" : ""}</span>
+      <span>
+        {label}
+        {unavailable ? " · unavailable" : ""}
+      </span>
       <select
         disabled={unavailable}
         value={value}

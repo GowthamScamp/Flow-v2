@@ -428,9 +428,16 @@ class SessionStore:
 
     @staticmethod
     def _schema_version(conn: sqlite3.Connection) -> int:
-        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_meta'").fetchone() is None:
+        if (
+            conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_meta'"
+            ).fetchone()
+            is None
+        ):
             return 0
-        row = conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()
+        row = conn.execute(
+            "SELECT value FROM schema_meta WHERE key='schema_version'"
+        ).fetchone()
         try:
             return int(row[0]) if row else 0
         except (TypeError, ValueError):
@@ -442,11 +449,15 @@ class SessionStore:
         self._migrate_run_retention(conn)
         self._migrate_research_citations(conn)
         self._repair_message_sequences(conn)
-        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_messages_session_seq ON messages(session_id, seq)")
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ux_messages_session_seq ON messages(session_id, seq)"
+        )
 
     @staticmethod
     def _migrate_to_8(conn: sqlite3.Connection) -> None:
-        conn.execute("CREATE TABLE IF NOT EXISTS session_migrations (version INTEGER PRIMARY KEY, applied_at REAL NOT NULL)")
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS session_migrations (version INTEGER PRIMARY KEY, applied_at REAL NOT NULL)"
+        )
         conn.executemany(
             "INSERT OR IGNORE INTO session_migrations(version, applied_at) VALUES (?, ?)",
             [(version, time.time()) for version in (7, 8)],
@@ -558,7 +569,9 @@ class SessionStore:
                 (session_id,),
             ).fetchall()
             # Shift out of the positive range first to avoid transient collisions.
-            conn.execute("UPDATE messages SET seq = -id WHERE session_id=?", (session_id,))
+            conn.execute(
+                "UPDATE messages SET seq = -id WHERE session_id=?", (session_id,)
+            )
             conn.executemany(
                 "UPDATE messages SET seq=? WHERE id=?",
                 [(sequence, row["id"]) for sequence, row in enumerate(rows)],
@@ -592,24 +605,34 @@ class SessionStore:
                     now,
                     now,
                     provider_profile_id,
-                    json.dumps(provider_snapshot) if provider_snapshot is not None else None,
+                    json.dumps(provider_snapshot)
+                    if provider_snapshot is not None
+                    else None,
                     workspace_profile_id,
-                    json.dumps(workspace_snapshot) if workspace_snapshot is not None else None,
-                    json.dumps(permission_snapshot) if permission_snapshot is not None else None,
+                    json.dumps(workspace_snapshot)
+                    if workspace_snapshot is not None
+                    else None,
+                    json.dumps(permission_snapshot)
+                    if permission_snapshot is not None
+                    else None,
                     int(requires_rebind),
                 ),
             )
         return session_id
 
     @staticmethod
-    def _row_values(session_id: str, seq: int, message: ChatMessage, now: float) -> tuple[object, ...]:
+    def _row_values(
+        session_id: str, seq: int, message: ChatMessage, now: float
+    ) -> tuple[object, ...]:
         """One message flattened into INSERT parameter order."""
         return (
             session_id,
             seq,
             message.role,
             message.content,
-            json.dumps([tc.__dict__ for tc in message.tool_calls]) if message.tool_calls else None,
+            json.dumps([tc.__dict__ for tc in message.tool_calls])
+            if message.tool_calls
+            else None,
             message.tool_call_id,
             message.name,
             now,
@@ -643,7 +666,9 @@ class SessionStore:
                     for i, m in enumerate(messages)
                 ],
             )
-            conn.execute("UPDATE sessions SET updated_at = ? WHERE id = ?", (now, session_id))
+            conn.execute(
+                "UPDATE sessions SET updated_at = ? WHERE id = ?", (now, session_id)
+            )
 
     def _append_sync(self, session_id: str, message: ChatMessage) -> None:
         self._append_many_sync(session_id, [message])
@@ -711,11 +736,15 @@ class SessionStore:
 
     def _set_title_sync(self, session_id: str, title: str) -> None:
         with self._connect() as conn:
-            conn.execute("UPDATE sessions SET title = ? WHERE id = ?", (title, session_id))
+            conn.execute(
+                "UPDATE sessions SET title = ? WHERE id = ?", (title, session_id)
+            )
 
     def _get_session_sync(self, session_id: str) -> SessionRow | None:
         with self._connect() as conn:
-            r = conn.execute(f"{self._SESSION_SELECT} WHERE s.id = ?", (session_id,)).fetchone()
+            r = conn.execute(
+                f"{self._SESSION_SELECT} WHERE s.id = ?", (session_id,)
+            ).fetchone()
         return None if r is None else self._to_session_row(r)
 
     def _delete_sync(self, session_id: str) -> None:
@@ -763,7 +792,9 @@ class SessionStore:
 
     def _complete_vector_deletion_sync(self, session_id: str) -> None:
         with self._connect() as conn:
-            conn.execute("DELETE FROM vector_deletions WHERE session_id=?", (session_id,))
+            conn.execute(
+                "DELETE FROM vector_deletions WHERE session_id=?", (session_id,)
+            )
 
     def _fail_vector_deletion_sync(self, session_id: str, error: str) -> None:
         with self._connect() as conn:
@@ -831,7 +862,9 @@ class SessionStore:
             # Starting/resuming a run is session activity even when transcript
             # retention is disabled. Without this touch, lazy retention could
             # prune an old session while its newly started run is still active.
-            conn.execute("UPDATE sessions SET updated_at=? WHERE id=?", (now, session_id))
+            conn.execute(
+                "UPDATE sessions SET updated_at=? WHERE id=?", (now, session_id)
+            )
 
     def _finish_run_sync(
         self,
@@ -917,9 +950,7 @@ class SessionStore:
             if row is None:
                 raise SessionStoreError(f"run '{run_id}' does not exist")
             if bool(row["retain_history"]):
-                raise SessionStoreError(
-                    f"refusing to scrub retained run '{run_id}'"
-                )
+                raise SessionStoreError(f"refusing to scrub retained run '{run_id}'")
             self._purge_run_content(conn, run_id)
 
     def _interrupt_incomplete_runs_sync(self) -> int:
@@ -1192,14 +1223,20 @@ class SessionStore:
                     now,
                 ),
             )
-            conn.execute("UPDATE sessions SET updated_at=? WHERE id=?", (now, session_id))
-            row = conn.execute("SELECT * FROM artifacts WHERE id=?", (artifact_id,)).fetchone()
+            conn.execute(
+                "UPDATE sessions SET updated_at=? WHERE id=?", (now, session_id)
+            )
+            row = conn.execute(
+                "SELECT * FROM artifacts WHERE id=?", (artifact_id,)
+            ).fetchone()
         assert row is not None
         return self._to_artifact_row(row)
 
     def _artifact_sync(self, artifact_id: str) -> ArtifactRow | None:
         with self._connect() as conn:
-            row = conn.execute("SELECT * FROM artifacts WHERE id=?", (artifact_id,)).fetchone()
+            row = conn.execute(
+                "SELECT * FROM artifacts WHERE id=?", (artifact_id,)
+            ).fetchone()
         return None if row is None else self._to_artifact_row(row)
 
     def _artifacts_sync(self, session_id: str, limit: int) -> list[ArtifactRow]:
@@ -1246,12 +1283,15 @@ class SessionStore:
             raise ValueError("source_id, session_id, url, and status are required")
         with self._connect() as conn:
             by_id = conn.execute(
-                "SELECT id, session_id, url FROM research_sources WHERE id=?", (source_id,)
+                "SELECT id, session_id, url FROM research_sources WHERE id=?",
+                (source_id,),
             ).fetchone()
             if by_id is not None and (
                 by_id["session_id"] != session_id or by_id["url"] != url
             ):
-                raise ValueError("a research source ID cannot be moved to another session or URL")
+                raise ValueError(
+                    "a research source ID cannot be moved to another session or URL"
+                )
             by_url = conn.execute(
                 "SELECT id FROM research_sources WHERE session_id=? AND url=?",
                 (session_id, url),
@@ -1293,7 +1333,9 @@ class SessionStore:
             ).fetchone()
         return None if row is None else self._to_research_source_row(row)
 
-    def _research_sources_sync(self, session_id: str, limit: int) -> list[ResearchSourceRow]:
+    def _research_sources_sync(
+        self, session_id: str, limit: int
+    ) -> list[ResearchSourceRow]:
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT * FROM research_sources WHERE session_id=? "
@@ -1304,7 +1346,9 @@ class SessionStore:
 
     def _delete_research_source_sync(self, source_id: str) -> bool:
         with self._connect() as conn:
-            cursor = conn.execute("DELETE FROM research_sources WHERE id=?", (source_id,))
+            cursor = conn.execute(
+                "DELETE FROM research_sources WHERE id=?", (source_id,)
+            )
         return cursor.rowcount > 0
 
     @staticmethod
@@ -1330,13 +1374,17 @@ class SessionStore:
             raise ValueError("document_id, source_id, and media_type are required")
         actual_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
         if content_hash is not None and content_hash != actual_hash:
-            raise ValueError("research document content hash does not match its content")
+            raise ValueError(
+                "research document content hash does not match its content"
+            )
         with self._connect() as conn:
             existing = conn.execute(
                 "SELECT source_id FROM research_documents WHERE id=?", (document_id,)
             ).fetchone()
             if existing is not None and existing["source_id"] != source_id:
-                raise ValueError("a research document ID cannot be moved to another source")
+                raise ValueError(
+                    "a research document ID cannot be moved to another source"
+                )
             conn.execute(
                 "INSERT INTO research_documents "
                 "(id, source_id, media_type, content, content_hash, created_at) "
@@ -1371,7 +1419,9 @@ class SessionStore:
 
     def _delete_research_document_sync(self, document_id: str) -> bool:
         with self._connect() as conn:
-            cursor = conn.execute("DELETE FROM research_documents WHERE id=?", (document_id,))
+            cursor = conn.execute(
+                "DELETE FROM research_documents WHERE id=?", (document_id,)
+            )
         return cursor.rowcount > 0
 
     @staticmethod
@@ -1399,7 +1449,9 @@ class SessionStore:
         note: str,
     ) -> ResearchNoteRow:
         if not note_id or not session_id or not source_id or not excerpt or not note:
-            raise ValueError("note_id, session_id, source_id, excerpt, and note are required")
+            raise ValueError(
+                "note_id, session_id, source_id, excerpt, and note are required"
+            )
         now = time.time()
         with self._connect() as conn:
             source = conn.execute(
@@ -1408,29 +1460,49 @@ class SessionStore:
             if source is None:
                 raise ValueError("research note source does not exist")
             if source["session_id"] != session_id:
-                raise ValueError("research notes must belong to the same session as their source")
+                raise ValueError(
+                    "research notes must belong to the same session as their source"
+                )
             existing = conn.execute(
-                "SELECT session_id, source_id FROM research_notes WHERE id=?", (note_id,)
+                "SELECT session_id, source_id FROM research_notes WHERE id=?",
+                (note_id,),
             ).fetchone()
             if existing is not None and (
-                existing["session_id"] != session_id or existing["source_id"] != source_id
+                existing["session_id"] != session_id
+                or existing["source_id"] != source_id
             ):
-                raise ValueError("a research note ID cannot be moved to another session or source")
+                raise ValueError(
+                    "a research note ID cannot be moved to another session or source"
+                )
             conn.execute(
                 "INSERT INTO research_notes "
                 "(id, session_id, run_id, source_id, question, excerpt, note, created_at, updated_at) "
                 "VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
                 "run_id=excluded.run_id, question=excluded.question, excerpt=excluded.excerpt, "
                 "note=excluded.note, updated_at=excluded.updated_at",
-                (note_id, session_id, run_id, source_id, question, excerpt, note, now, now),
+                (
+                    note_id,
+                    session_id,
+                    run_id,
+                    source_id,
+                    question,
+                    excerpt,
+                    note,
+                    now,
+                    now,
+                ),
             )
-            row = conn.execute("SELECT * FROM research_notes WHERE id=?", (note_id,)).fetchone()
+            row = conn.execute(
+                "SELECT * FROM research_notes WHERE id=?", (note_id,)
+            ).fetchone()
         assert row is not None
         return self._to_research_note_row(row)
 
     def _research_note_sync(self, note_id: str) -> ResearchNoteRow | None:
         with self._connect() as conn:
-            row = conn.execute("SELECT * FROM research_notes WHERE id=?", (note_id,)).fetchone()
+            row = conn.execute(
+                "SELECT * FROM research_notes WHERE id=?", (note_id,)
+            ).fetchone()
         return None if row is None else self._to_research_note_row(row)
 
     def _research_notes_sync(
@@ -1487,9 +1559,16 @@ class SessionStore:
                     raise ValueError("citation_number must be a positive integer")
                 citation_number = number_value
                 locator_value = value.get("locator")
-                locator = str(locator_value)[:500] if locator_value is not None else None
+                locator = (
+                    str(locator_value)[:500] if locator_value is not None else None
+                )
                 claim_text = str(value.get("claim_text") or "").strip()[:4_000]
-                if not citation_id or not source_id or citation_number < 1 or not claim_text:
+                if (
+                    not citation_id
+                    or not source_id
+                    or citation_number < 1
+                    or not claim_text
+                ):
                     raise ValueError(
                         "citation id, source, positive number, and claim text are required"
                     )
@@ -1525,7 +1604,15 @@ class SessionStore:
                 "(id, artifact_id, source_id, note_id, citation_number, locator, claim_text) "
                 "VALUES (?,?,?,?,?,?,?)",
                 [
-                    (citation_id, artifact_id, source_id, note_id, number, locator, claim)
+                    (
+                        citation_id,
+                        artifact_id,
+                        source_id,
+                        note_id,
+                        number,
+                        locator,
+                        claim,
+                    )
                     for citation_id, source_id, note_id, number, locator, claim in validated
                 ],
             )
@@ -1656,7 +1743,9 @@ class SessionStore:
         return await asyncio.to_thread(self._interrupt_incomplete_runs_sync)
 
     async def prune_empty_sessions(self, *, older_than_seconds: float = 3_600) -> int:
-        return await asyncio.to_thread(self._prune_empty_sessions_sync, older_than_seconds)
+        return await asyncio.to_thread(
+            self._prune_empty_sessions_sync, older_than_seconds
+        )
 
     async def runs(self, session_id: str, limit: int = 100) -> list[RunRow]:
         return await asyncio.to_thread(self._runs_sync, session_id, limit)
@@ -1833,9 +1922,7 @@ class SessionStore:
     async def documents(self, limit: int = 200) -> list[DocumentRow]:
         return await asyncio.to_thread(self._documents_sync, limit)
 
-    async def replace_document_chunks(
-        self, document_id: str, chunks: list[str]
-    ) -> int:
+    async def replace_document_chunks(self, document_id: str, chunks: list[str]) -> int:
         """Swap in a new chunk set atomically.
 
         Replace, never append: a re-index of an edited document must not leave
@@ -1843,7 +1930,9 @@ class SessionStore:
         version of the document that no longer exists.
         """
 
-        return await asyncio.to_thread(self._replace_document_chunks_sync, document_id, chunks)
+        return await asyncio.to_thread(
+            self._replace_document_chunks_sync, document_id, chunks
+        )
 
     async def document_chunks(self, document_id: str) -> list[DocumentChunkRow]:
         return await asyncio.to_thread(self._document_chunks_sync, document_id)
@@ -1851,7 +1940,9 @@ class SessionStore:
     async def set_document_status(
         self, document_id: str, status: str, *, error: str | None = None
     ) -> None:
-        await asyncio.to_thread(self._set_document_status_sync, document_id, status, error)
+        await asyncio.to_thread(
+            self._set_document_status_sync, document_id, status, error
+        )
 
     async def delete_document(self, document_id: str) -> bool:
         return await asyncio.to_thread(self._delete_document_sync, document_id)
@@ -1934,7 +2025,9 @@ class SessionStore:
     def _replace_document_chunks_sync(self, document_id: str, chunks: list[str]) -> int:
         now = time.time()
         with self._connect() as conn:
-            conn.execute("DELETE FROM document_chunks WHERE document_id = ?", (document_id,))
+            conn.execute(
+                "DELETE FROM document_chunks WHERE document_id = ?", (document_id,)
+            )
             conn.executemany(
                 "INSERT INTO document_chunks(id, document_id, ordinal, text) VALUES (?, ?, ?, ?)",
                 [
@@ -2023,7 +2116,9 @@ class SessionStore:
         *,
         question: str | None = None,
     ) -> list[ResearchNoteRow]:
-        return await asyncio.to_thread(self._research_notes_sync, session_id, limit, question)
+        return await asyncio.to_thread(
+            self._research_notes_sync, session_id, limit, question
+        )
 
     async def delete_research_note(self, note_id: str) -> bool:
         return await asyncio.to_thread(self._delete_research_note_sync, note_id)

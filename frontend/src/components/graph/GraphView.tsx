@@ -3,13 +3,7 @@ import { ArrowLeft, Crosshair, Loader2, Maximize2, ZoomIn, ZoomOut } from "lucid
 import { backend } from "../../api/client";
 import type { GraphMap, GraphMapNode } from "../../api/types";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
-import {
-  boundsOf,
-  positionsOf,
-  seedLayout,
-  stepLayout,
-  type LayoutPosition,
-} from "./forceLayout";
+import { boundsOf, positionsOf, seedLayout, stepLayout, type LayoutPosition } from "./forceLayout";
 
 /**
  * The code map: graphify's graph drawn, not described.
@@ -98,7 +92,7 @@ export function GraphView({
           ? { group: stepValue }
           : stepKind === "node"
             ? { focus: stepValue, depth: 2 }
-            : {}
+            : {},
       )
       .then((next) => {
         if (cancelled) return;
@@ -187,7 +181,7 @@ export function GraphView({
     const padding = 60;
     const scale = Math.max(
       MIN_SCALE,
-      Math.min(MAX_SCALE, Math.min((width - padding) / spanX, (height - padding) / spanY))
+      Math.min(MAX_SCALE, Math.min((width - padding) / spanX, (height - padding) / spanY)),
     );
     setTransform({
       scale,
@@ -315,7 +309,7 @@ export function GraphView({
       }
       return best;
     },
-    [map, positions, transform]
+    [map, positions, transform],
   );
 
   function zoomBy(factor: number) {
@@ -353,7 +347,7 @@ export function GraphView({
 
   const selectedNode = useMemo(
     () => map?.nodes.find((node) => node.id === selected) ?? null,
-    [map, selected]
+    [map, selected],
   );
 
   // -- render -------------------------------------------------------------
@@ -380,7 +374,11 @@ export function GraphView({
   }
 
   if (!map || map.nodes.length === 0) {
-    return <div className="graph-map-empty"><p>This graph has nothing to draw yet.</p></div>;
+    return (
+      <div className="graph-map-empty">
+        <p>This graph has nothing to draw yet.</p>
+      </div>
+    );
   }
 
   return (
@@ -400,7 +398,7 @@ export function GraphView({
             ? `${plural(map.total_nodes, "node")} in ${plural(
                 map.nodes.length,
                 map.grouped_by === "community" ? "community" : "folder",
-                map.grouped_by === "community" ? "communities" : "folders"
+                map.grouped_by === "community" ? "communities" : "folders",
               )}`
             : map.mode === "group"
               ? `In ${map.focus}`

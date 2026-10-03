@@ -4,14 +4,7 @@ import type { Bootstrap } from "../api/types";
 
 /** Surfaces that share the single artifact panel on the right of the workbench. */
 export type ArtifactTab =
-  | "plan"
-  | "files"
-  | "changes"
-  | "graph"
-  | "library"
-  | "sources"
-  | "report"
-  | "output";
+  "plan" | "files" | "changes" | "graph" | "library" | "sources" | "report" | "output";
 
 export const ARTIFACT_TABS: readonly ArtifactTab[] = [
   "plan",
@@ -93,7 +86,7 @@ function remember(state: AppState): void {
         artifactOpen: state.artifactOpen,
         artifactTab: state.artifactTab,
         runtimeOpen: state.runtimeOpen,
-      })
+      }),
     );
   } catch {
     // Layout persistence is optional; never break the live workbench when the
@@ -136,7 +129,7 @@ export const useApp = create<AppState>((set, get) => ({
     try {
       const saved = await backend.saveSettings(settings);
       set((state) =>
-        state.bootstrap ? { bootstrap: { ...state.bootstrap, settings: saved } } : state
+        state.bootstrap ? { bootstrap: { ...state.bootstrap, settings: saved } } : state,
       );
     } catch {
       // Appearance is cosmetic and already applied locally; a failed write

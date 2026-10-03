@@ -39,11 +39,11 @@ class SearchResponse:
 class SearchProvider(Protocol):
     #: "tavily" | "mock" — for display/health.
     @property
-    def name(self) -> str:
-        ...
+    def name(self) -> str: ...
 
-    async def search(self, query: str, *, max_results: int = 5) -> list[SearchResult]:
-        ...
+    async def search(
+        self, query: str, *, max_results: int = 5
+    ) -> list[SearchResult]: ...
 
 
 @runtime_checkable
@@ -55,11 +55,11 @@ class AnswerSearchProvider(Protocol):
     """
 
     @property
-    def name(self) -> str:
-        ...
+    def name(self) -> str: ...
 
-    async def search(self, query: str, *, max_results: int = 5) -> list[SearchResult]:
-        ...
+    async def search(
+        self, query: str, *, max_results: int = 5
+    ) -> list[SearchResult]: ...
 
     async def search_with_answer(
         self, query: str, *, max_results: int = 5, sources: list[str] | None = None

@@ -23,9 +23,17 @@ const DESKTOP = process.env.E2E_DESKTOP_DIR
 function electronBinary(): string {
   const pointer = path.join(DESKTOP, "node_modules", "electron", "path.txt");
   if (!existsSync(pointer)) {
-    throw new Error("Electron is not downloaded yet: run `npm start` in desktop/ once, or `npx install-electron`.");
+    throw new Error(
+      "Electron is not downloaded yet: run `npm start` in desktop/ once, or `npx install-electron`.",
+    );
   }
-  return path.join(DESKTOP, "node_modules", "electron", "dist", readFileSync(pointer, "utf8").trim());
+  return path.join(
+    DESKTOP,
+    "node_modules",
+    "electron",
+    "dist",
+    readFileSync(pointer, "utf8").trim(),
+  );
 }
 
 function shellEnvironment(userData: string): Record<string, string> {
@@ -54,7 +62,8 @@ function processAlive(pid: number): boolean {
 test("the desktop shell boots, onboards, chats, reports diagnostics, and stops its backend", async () => {
   test.setTimeout(300_000);
   const runDir = process.env.E2E_RUN_DIR;
-  if (!runDir) throw new Error("E2E_RUN_DIR is set by playwright.config.ts; run through Playwright.");
+  if (!runDir)
+    throw new Error("E2E_RUN_DIR is set by playwright.config.ts; run through Playwright.");
   const userData = path.join(runDir, "electron-user-data");
   mkdirSync(userData, { recursive: true });
   mkdirSync(OUT, { recursive: true });
@@ -69,11 +78,20 @@ test("the desktop shell boots, onboards, chats, reports diagnostics, and stops i
   const problems = watchProblems(win);
   const shot = (name: string) => win.screenshot({ path: path.join(OUT, `${name}.png`) });
 
-  await win.getByText(/Connect a model/i).first().waitFor({ timeout: 120_000 });
+  await win
+    .getByText(/Connect a model/i)
+    .first()
+    .waitFor({ timeout: 120_000 });
   const bridge = await win.evaluate(async () => {
-    const desktop = (window as unknown as { openFridayDesktop?: { isDesktop?: boolean; getAuthToken?: () => Promise<string> } })
-      .openFridayDesktop;
-    return { isDesktop: desktop?.isDesktop ?? false, hasToken: Boolean(await desktop?.getAuthToken?.()) };
+    const desktop = (
+      window as unknown as {
+        openFridayDesktop?: { isDesktop?: boolean; getAuthToken?: () => Promise<string> };
+      }
+    ).openFridayDesktop;
+    return {
+      isDesktop: desktop?.isDesktop ?? false,
+      hasToken: Boolean(await desktop?.getAuthToken?.()),
+    };
   });
   expect(bridge).toEqual({ isDesktop: true, hasToken: true });
   await shot("01-onboarding");
@@ -94,7 +112,10 @@ test("the desktop shell boots, onboards, chats, reports diagnostics, and stops i
     window.history.pushState(null, "", "/?settings=providers");
     window.dispatchEvent(new PopStateEvent("popstate"));
   });
-  await win.locator("article.settings-card", { hasText: "fake-model" }).getByRole("button", { name: "Test" }).click();
+  await win
+    .locator("article.settings-card", { hasText: "fake-model" })
+    .getByRole("button", { name: "Test" })
+    .click();
   await win.getByText("Connected successfully").waitFor({ timeout: 60_000 });
   await win.keyboard.press("Escape");
 
@@ -105,8 +126,13 @@ test("the desktop shell boots, onboards, chats, reports diagnostics, and stops i
   const box = win.locator("textarea.composer-input");
   await box.fill("Hello from the desktop app, think about it.");
   await box.press("Enter");
-  await win.locator(".composer-stop").waitFor({ timeout: 15_000 }).catch(() => undefined);
-  await win.waitForFunction(() => !document.querySelector(".composer-stop"), null, { timeout: 60_000 });
+  await win
+    .locator(".composer-stop")
+    .waitFor({ timeout: 15_000 })
+    .catch(() => undefined);
+  await win.waitForFunction(() => !document.querySelector(".composer-stop"), null, {
+    timeout: 60_000,
+  });
   await expect(win.locator(".markdown-message").first()).toBeVisible();
   await shot("03-chat");
 
@@ -118,13 +144,18 @@ test("the desktop shell boots, onboards, chats, reports diagnostics, and stops i
   await win.locator(".diagnostics-report").waitFor({ timeout: 15_000 });
   await shot("04-diagnostics");
   const diagnostics = await win.evaluate(async () => {
-    const desktop = (window as unknown as { openFridayDesktop: { getDiagnostics: () => Promise<{ backendPid: number }> } })
-      .openFridayDesktop;
+    const desktop = (
+      window as unknown as {
+        openFridayDesktop: { getDiagnostics: () => Promise<{ backendPid: number }> };
+      }
+    ).openFridayDesktop;
     return desktop.getDiagnostics();
   });
 
   writeFileSync(path.join(OUT, "report.json"), JSON.stringify({ problems }, null, 2));
   await app.close();
   await new Promise((resolve) => setTimeout(resolve, 3_000));
-  expect(processAlive(diagnostics.backendPid), "the backend must stop when the app quits").toBe(false);
+  expect(processAlive(diagnostics.backendPid), "the backend must stop when the app quits").toBe(
+    false,
+  );
 });

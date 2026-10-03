@@ -24,7 +24,8 @@ def _capabilities(db_path, provider_id: str) -> dict:
     with closing(sqlite3.connect(db_path)) as connection, connection:
         connection.row_factory = sqlite3.Row
         row = connection.execute(
-            "SELECT capabilities_json FROM provider_profiles WHERE id = ?", (provider_id,)
+            "SELECT capabilities_json FROM provider_profiles WHERE id = ?",
+            (provider_id,),
         ).fetchone()
     return json.loads(row["capabilities_json"])
 
@@ -42,7 +43,9 @@ def _rewind_to_v7(db_path, provider_id: str, capabilities: dict) -> None:
 def test_v8_clears_a_collapsed_unknown_capability(tmp_path):
     db_path = tmp_path / "settings.db"
     store = SettingsStore(db_path)
-    store.save_provider(ProviderProfile(id="local", name="Local", kind=ProviderKind.OLLAMA))
+    store.save_provider(
+        ProviderProfile(id="local", name="Local", kind=ProviderKind.OLLAMA)
+    )
 
     # Exactly what the old from_names([]) wrote: False with an empty raw list.
     _rewind_to_v7(db_path, "local", {"tool_calling": False, "vision": False, "raw": []})
@@ -62,7 +65,9 @@ def test_v8_leaves_a_genuine_unsupported_answer_alone(tmp_path):
 
     db_path = tmp_path / "settings.db"
     store = SettingsStore(db_path)
-    store.save_provider(ProviderProfile(id="local", name="Local", kind=ProviderKind.OLLAMA))
+    store.save_provider(
+        ProviderProfile(id="local", name="Local", kind=ProviderKind.OLLAMA)
+    )
 
     _rewind_to_v7(
         db_path,
@@ -87,7 +92,9 @@ def test_v8_does_not_touch_other_provider_kinds(tmp_path):
         )
     )
 
-    _rewind_to_v7(db_path, "router", {"tool_calling": False, "vision": False, "raw": []})
+    _rewind_to_v7(
+        db_path, "router", {"tool_calling": False, "vision": False, "raw": []}
+    )
 
     SettingsStore(db_path)
 

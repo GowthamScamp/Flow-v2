@@ -86,7 +86,9 @@ class OllamaClient:
         payload = await self._request_json("GET", "/api/tags")
         raw_models = payload.get("models", [])
         if not isinstance(raw_models, list):
-            raise ProviderProtocolError("Ollama /api/tags returned an invalid models list")
+            raise ProviderProtocolError(
+                "Ollama /api/tags returned an invalid models list"
+            )
         models: list[ModelInfo] = []
         for raw in raw_models:
             if not isinstance(raw, dict):
@@ -101,7 +103,9 @@ class OllamaClient:
                     name=name,
                     size=_as_int(raw.get("size")),
                     modified_at=modified_at,
-                    details=raw.get("details") if isinstance(raw.get("details"), dict) else {},
+                    details=raw.get("details")
+                    if isinstance(raw.get("details"), dict)
+                    else {},
                 )
             )
         return models
@@ -113,11 +117,15 @@ class OllamaClient:
                 "Select an installed Ollama model before running the agent.",
                 code="model_missing",
             )
-        payload = await self._request_json("POST", "/api/show", json_body={"model": selected})
+        payload = await self._request_json(
+            "POST", "/api/show", json_body={"model": selected}
+        )
         capability_names = payload.get("capabilities", [])
         if not isinstance(capability_names, list):
             capability_names = []
-        details = payload.get("details") if isinstance(payload.get("details"), dict) else {}
+        details = (
+            payload.get("details") if isinstance(payload.get("details"), dict) else {}
+        )
         return ModelInfo(
             id=selected,
             name=selected,
@@ -173,7 +181,9 @@ class OllamaClient:
 
         selected = model.strip()
         if not selected:
-            raise ProviderConnectionError("Enter an Ollama model name.", code="model_missing")
+            raise ProviderConnectionError(
+                "Enter an Ollama model name.", code="model_missing"
+            )
         try:
             async with self._client.stream(
                 "POST",
@@ -189,7 +199,8 @@ class OllamaClient:
                             fallback=f"Ollama returned HTTP {response.status_code}",
                         ),
                         code="ollama_error",
-                        retryable=response.status_code == 429 or response.status_code >= 500,
+                        retryable=response.status_code == 429
+                        or response.status_code >= 500,
                     )
                 saw_event = False
                 async for line in iter_bounded_utf8_lines(
@@ -212,7 +223,9 @@ class OllamaClient:
                         )
                     if chunk.get("error"):
                         raise ProviderConnectionError(
-                            provider_error_message(chunk, fallback="Ollama pull failed"),
+                            provider_error_message(
+                                chunk, fallback="Ollama pull failed"
+                            ),
                             code="ollama_error",
                         )
                     saw_event = True
@@ -221,7 +234,9 @@ class OllamaClient:
                         if inspect.isawaitable(callback_result):
                             await callback_result
                 if not saw_event:
-                    raise ProviderProtocolError("Ollama pull returned no progress events")
+                    raise ProviderProtocolError(
+                        "Ollama pull returned no progress events"
+                    )
         except (httpx.TimeoutException, httpx.TransportError) as exc:
             raise ProviderConnectionError(
                 self._friendly_error(exc),
@@ -230,7 +245,9 @@ class OllamaClient:
 
     async def stream(self, request: CompletionRequest) -> AsyncIterator[StreamEvent]:
         if not self._model:
-            yield _error_result("No Ollama model is selected. Install a model and select it in Settings.")
+            yield _error_result(
+                "No Ollama model is selected. Install a model and select it in Settings."
+            )
             return
         if request.tools and self._supports_tools is None:
             try:
@@ -258,10 +275,12 @@ class OllamaClient:
             except Exception as exc:
                 retryable = isinstance(
                     exc, (TimeoutError, httpx.TimeoutException, httpx.TransportError)
-                ) or bool(
-                    getattr(exc, "retryable", False)
-                )
-                if retryable and not emitted_visible_delta and attempt < self._max_retries:
+                ) or bool(getattr(exc, "retryable", False))
+                if (
+                    retryable
+                    and not emitted_visible_delta
+                    and attempt < self._max_retries
+                ):
                     attempt += 1
                     delay = self._base_backoff * (2 ** (attempt - 1))
                     yield StreamRetry(
@@ -275,9 +294,13 @@ class OllamaClient:
                 yield _error_result(self._friendly_error(exc))
                 return
 
-    async def _stream_once(self, request: CompletionRequest) -> AsyncIterator[StreamEvent]:
+    async def _stream_once(
+        self, request: CompletionRequest
+    ) -> AsyncIterator[StreamEvent]:
         options: dict[str, Any] = {
-            "temperature": request.temperature if request.temperature is not None else self._temperature,
+            "temperature": request.temperature
+            if request.temperature is not None
+            else self._temperature,
             "num_predict": request.max_tokens or self._default_max_tokens,
         }
         if self._context_window is not None:
@@ -302,9 +325,7 @@ class OllamaClient:
         content_chars = 0
         reasoning_chars = 0
         splitter = ReasoningSplitter()
-        content_limit = _content_limit(
-            request.max_tokens or self._default_max_tokens
-        )
+        content_limit = _content_limit(request.max_tokens or self._default_max_tokens)
         tool_calls = ToolCallAccumulator(id_prefix="ollama_call")
         usage = Usage()
         saw_done = False
@@ -319,11 +340,14 @@ class OllamaClient:
                 error_message = provider_error_message(
                     body, fallback=f"Ollama returned HTTP {response.status_code}"
                 )
-                code = "model_missing" if response.status_code == 404 else "ollama_error"
+                code = (
+                    "model_missing" if response.status_code == 404 else "ollama_error"
+                )
                 raise ProviderConnectionError(
                     error_message,
                     code=code,
-                    retryable=response.status_code == 429 or response.status_code >= 500,
+                    retryable=response.status_code == 429
+                    or response.status_code >= 500,
                 )
             stream_chars = 0
             event_count = 0
@@ -340,13 +364,19 @@ class OllamaClient:
                 stream_chars += len(line)
                 event_count += 1
                 if stream_chars > _MAX_STREAM_BYTES or event_count > 100_000:
-                    raise ProviderProtocolError("Ollama stream exceeded its cumulative limit")
+                    raise ProviderProtocolError(
+                        "Ollama stream exceeded its cumulative limit"
+                    )
                 try:
                     chunk = json.loads(line)
                 except json.JSONDecodeError as exc:
-                    raise ProviderProtocolError("Ollama returned malformed NDJSON") from exc
+                    raise ProviderProtocolError(
+                        "Ollama returned malformed NDJSON"
+                    ) from exc
                 if not isinstance(chunk, dict):
-                    raise ProviderProtocolError("Ollama returned a non-object stream event")
+                    raise ProviderProtocolError(
+                        "Ollama returned a non-object stream event"
+                    )
                 if chunk.get("error"):
                     raise ProviderConnectionError(
                         provider_error_message(chunk, fallback="Ollama chat failed"),
@@ -446,7 +476,11 @@ class OllamaClient:
                 ) as response:
                     if response.status_code >= 400:
                         body = await _bounded_response_json(response)
-                        code = "model_missing" if response.status_code == 404 else "ollama_error"
+                        code = (
+                            "model_missing"
+                            if response.status_code == 404
+                            else "ollama_error"
+                        )
                         raise ProviderConnectionError(
                             provider_error_message(
                                 body,

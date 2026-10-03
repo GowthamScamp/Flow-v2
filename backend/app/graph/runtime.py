@@ -74,11 +74,11 @@ class GraphifyError(RuntimeError):
 
 @dataclass(frozen=True)
 class GraphStatus:
-    available: bool          # a usable graphify binary was found
+    available: bool  # a usable graphify binary was found
     binary: str | None
     enabled: bool
-    built: bool              # graphify-out/graph.json exists
-    building: bool           # a build/update for this workspace is in flight
+    built: bool  # graphify-out/graph.json exists
+    building: bool  # a build/update for this workspace is in flight
     node_count: int | None = None
     edge_count: int | None = None
     built_at: datetime | None = None
@@ -171,7 +171,9 @@ class GraphifyRuntime:
                 graph_bytes = stat.st_size
                 built_at = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc)
                 if stat.st_size <= _MAX_STATUS_PARSE_BYTES:
-                    node_count, edge_count = self._counts(graph, stat.st_mtime_ns, stat.st_size)
+                    node_count, edge_count = self._counts(
+                        graph, stat.st_mtime_ns, stat.st_size
+                    )
             except OSError:
                 built = False
         return GraphStatus(
@@ -187,7 +189,9 @@ class GraphifyRuntime:
             last_error=self._last_error.get(key),
         )
 
-    def _counts(self, graph: Path, mtime_ns: int, size: int) -> tuple[int | None, int | None]:
+    def _counts(
+        self, graph: Path, mtime_ns: int, size: int
+    ) -> tuple[int | None, int | None]:
         cached = self._count_cache.get(str(graph))
         if cached is not None and cached[0] == mtime_ns and cached[1] == size:
             return cached[2], cached[3]
@@ -353,6 +357,7 @@ class GraphifyRuntime:
                 name=f"open-friday-graph-build-{operation.id}",
             )
             self._build_tasks[key] = task
+
             def remove_build(_task: asyncio.Task[None]) -> None:
                 self._build_tasks.pop(key, None)
 

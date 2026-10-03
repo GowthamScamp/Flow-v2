@@ -47,7 +47,12 @@ plan on 2026-10-03 and requested execution, with explicit cross-checks against r
 - No paid calls made; OpenRouter spend **US$0 / US$5**.
 
 Local task commits: 1.0 **7911758**, 1.10 **65fc73c**, 1.1 **2e95958**.
-Task 1.2 commit is recorded by the next ledger update.
+Task 1.2: **e0d90a7**. Its updated Python dev-lock audit reports no known vulnerabilities.
+
+Task 1.3 is in progress. A separate mechanical Ruff/Prettier formatting pass preserves every Python AST;
+the existing frontend tests/typecheck/build/contracts pass. Pinned ESLint 10 compatibility probes reject
+known accessibility and hook defects. Full lint covers 166 files and currently reports 38 findings;
+Python maintenance findings are also pending. This task is not yet marked complete.
 
 ## Phase 0 checklist
 

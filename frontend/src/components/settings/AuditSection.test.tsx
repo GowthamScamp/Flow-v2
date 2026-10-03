@@ -58,7 +58,7 @@ describe("AuditSection", () => {
 describe("describeAuditEntry", () => {
   it("names a web request by what it asked for", () => {
     expect(
-      describeAuditEntry({ event: "tool_call", tool: "web_search", args: { query: "mona lisa" } })
+      describeAuditEntry({ event: "tool_call", tool: "web_search", args: { query: "mona lisa" } }),
     ).toBe("web_search · mona lisa");
   });
 

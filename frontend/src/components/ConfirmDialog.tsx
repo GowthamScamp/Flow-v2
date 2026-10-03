@@ -1,11 +1,4 @@
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { AlertTriangle } from "lucide-react";
 
@@ -61,7 +54,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
       live.current?.resolve(false);
       live.current = null;
     },
-    []
+    [],
   );
 
   const confirm = useCallback<Confirm>(
@@ -75,7 +68,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
           return { request, resolve };
         });
       }),
-    []
+    [],
   );
 
   function settle(answer: boolean) {

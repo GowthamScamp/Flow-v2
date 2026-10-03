@@ -81,13 +81,11 @@ export function useSessionActions(onChanged: () => void | Promise<void>) {
     if (!confirmed) return 0;
 
     const results = await Promise.allSettled(
-      sessions.map((session) => backend.deleteSession(session.id))
+      sessions.map((session) => backend.deleteSession(session.id)),
     );
     const failed = results.filter((result) => result.status === "rejected").length;
     setError(
-      failed
-        ? `${failed} of ${sessions.length} could not be deleted. The rest were removed.`
-        : ""
+      failed ? `${failed} of ${sessions.length} could not be deleted. The rest were removed.` : "",
     );
     await onChanged();
     return sessions.length - failed;

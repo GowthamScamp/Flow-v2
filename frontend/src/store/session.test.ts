@@ -120,7 +120,7 @@ describe("streamed research sources", () => {
     const first = reduce({ ...state, liveSources: [] }, added("https://a.example", 1));
     const second = reduce(
       { ...state, liveSources: first.liveSources! },
-      added("https://b.example", 2)
+      added("https://b.example", 2),
     );
 
     expect(second.liveSources!.map((item) => item.url)).toEqual([
@@ -136,7 +136,7 @@ describe("streamed research sources", () => {
     const first = reduce({ ...state, liveSources: [] }, added("https://a.example", 1, "call-1"));
     const again = reduce(
       { ...state, liveSources: first.liveSources! },
-      added("https://a.example", 1, "call-2")
+      added("https://a.example", 1, "call-2"),
     );
 
     expect(again.liveSources).toHaveLength(1);
@@ -147,12 +147,15 @@ describe("streamed research sources", () => {
     const state = useSession.getState();
     let notifications = state.notifications;
     for (let i = 0; i < 25; i += 1) {
-      notifications = reduce({ ...state, notifications }, {
-        type: "notification",
-        level: "info",
-        title: `n${i}`,
-        message: "m",
-      }).notifications!;
+      notifications = reduce(
+        { ...state, notifications },
+        {
+          type: "notification",
+          level: "info",
+          title: `n${i}`,
+          message: "m",
+        },
+      ).notifications!;
     }
 
     expect(notifications).toHaveLength(20);
@@ -206,24 +209,15 @@ describe("cited library documents", () => {
   it("appends each cited document in arrival order", () => {
     const state = useSession.getState();
     const first = reduce({ ...state, liveDocuments: [] }, cited("handbook", 1));
-    const second = reduce(
-      { ...state, liveDocuments: first.liveDocuments! },
-      cited("contract", 2)
-    );
+    const second = reduce({ ...state, liveDocuments: first.liveDocuments! }, cited("contract", 2));
 
-    expect(second.liveDocuments!.map((item) => item.documentId)).toEqual([
-      "handbook",
-      "contract",
-    ]);
+    expect(second.liveDocuments!.map((item) => item.documentId)).toEqual(["handbook", "contract"]);
   });
 
   it("keeps one entry when the same call cites a document twice", () => {
     const state = useSession.getState();
     const first = reduce({ ...state, liveDocuments: [] }, cited("handbook", 1));
-    const second = reduce(
-      { ...state, liveDocuments: first.liveDocuments! },
-      cited("handbook", 1)
-    );
+    const second = reduce({ ...state, liveDocuments: first.liveDocuments! }, cited("handbook", 1));
 
     expect(second.liveDocuments).toHaveLength(1);
   });
@@ -236,14 +230,11 @@ describe("cited library documents", () => {
     const first = reduce({ ...state, liveDocuments: [] }, cited("handbook", 1, "call-1"));
     const second = reduce(
       { ...state, liveDocuments: first.liveDocuments! },
-      cited("handbook", 1, "call-2")
+      cited("handbook", 1, "call-2"),
     );
 
     expect(second.liveDocuments).toHaveLength(2);
-    expect(second.liveDocuments!.map((item) => item.toolCallId)).toEqual([
-      "call-1",
-      "call-2",
-    ]);
+    expect(second.liveDocuments!.map((item) => item.toolCallId)).toEqual(["call-1", "call-2"]);
   });
 
   it("does not put a document into the research sources list", () => {

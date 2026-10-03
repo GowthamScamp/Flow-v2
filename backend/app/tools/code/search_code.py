@@ -27,8 +27,14 @@ _MAX_MATCH_LINE_CHARS = 4_000
 # for the agent. Both REST tree walkers already skip it; without it here the
 # agent greps its own index and spends the match budget on graph internals.
 _SKIP_DIRS = {
-    ".git", "node_modules", ".venv", "__pycache__", "dist", "build",
-    ".pytest_cache", "graphify-out",
+    ".git",
+    "node_modules",
+    ".venv",
+    "__pycache__",
+    "dist",
+    "build",
+    ".pytest_cache",
+    "graphify-out",
 }
 
 
@@ -41,9 +47,22 @@ class SearchCodeTool(Tool):
     parameters = {
         "type": "object",
         "properties": {
-            "pattern": {"type": "string", "minLength": 1, "maxLength": _MAX_PATTERN_CHARS, "description": "Regular expression to search for."},
-            "path": {"type": "string", "maxLength": 2_000, "description": "Subdirectory to limit the search to (optional)."},
-            "glob": {"type": "string", "maxLength": 500, "description": "Only search files matching this glob, e.g. '*.py' (optional)."},
+            "pattern": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": _MAX_PATTERN_CHARS,
+                "description": "Regular expression to search for.",
+            },
+            "path": {
+                "type": "string",
+                "maxLength": 2_000,
+                "description": "Subdirectory to limit the search to (optional).",
+            },
+            "glob": {
+                "type": "string",
+                "maxLength": 500,
+                "description": "Only search files matching this glob, e.g. '*.py' (optional).",
+            },
         },
         "required": ["pattern"],
     }
@@ -150,7 +169,11 @@ def _ripgrep(pattern: str, root: Path, glob: Any) -> ToolResult | None:
     if not lines:
         return ToolResult.success("(no matches)")
     capped = lines[:_MAX_MATCHES]
-    suffix = "" if len(lines) <= _MAX_MATCHES else f"\n[{len(lines) - _MAX_MATCHES} more matches]"
+    suffix = (
+        ""
+        if len(lines) <= _MAX_MATCHES
+        else f"\n[{len(lines) - _MAX_MATCHES} more matches]"
+    )
     return ToolResult.success("\n".join(capped) + suffix)
 
 
@@ -184,7 +207,9 @@ def _python_search(pattern: str, root: Path, workspace: Path, glob: Any) -> Tool
             if rx.search(line):
                 matches.append(f"{rel}:{i}:{line[:_MAX_MATCH_LINE_CHARS]}")
                 if len(matches) >= _MAX_MATCHES:
-                    return ToolResult.success("\n".join(matches) + "\n[truncated at 200 matches]")
+                    return ToolResult.success(
+                        "\n".join(matches) + "\n[truncated at 200 matches]"
+                    )
     return ToolResult.success("\n".join(matches) if matches else "(no matches)")
 
 

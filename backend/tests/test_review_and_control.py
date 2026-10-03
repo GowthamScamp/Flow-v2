@@ -62,7 +62,10 @@ async def test_stop_halts_the_loop_mid_run(tmp_path):
     (tmp_path / "a.txt").write_text("one\n", encoding="utf-8")
 
     # A script that would keep calling tools forever if never cancelled.
-    turns = [MockTurn(tool_calls=[_call(f"c{i}", "read_file", file_path="a.txt")]) for i in range(10)]
+    turns = [
+        MockTurn(tool_calls=[_call(f"c{i}", "read_file", file_path="a.txt")])
+        for i in range(10)
+    ]
     loop = build_coding_loop(
         workspace_dir=str(tmp_path),
         llm=MockLLMClient(turns),
@@ -90,7 +93,10 @@ async def test_stop_leaves_history_wire_valid(tmp_path):
     """Every tool message must still directly follow the assistant message that
     requested it — a torn history would 400 on the next real request."""
     (tmp_path / "a.txt").write_text("one\n", encoding="utf-8")
-    turns = [MockTurn(tool_calls=[_call(f"c{i}", "read_file", file_path="a.txt")]) for i in range(5)]
+    turns = [
+        MockTurn(tool_calls=[_call(f"c{i}", "read_file", file_path="a.txt")])
+        for i in range(5)
+    ]
     loop = build_coding_loop(
         workspace_dir=str(tmp_path),
         llm=MockLLMClient(turns),
@@ -113,7 +119,9 @@ async def test_stop_leaves_history_wire_valid(tmp_path):
 @pytest.mark.asyncio
 async def test_cancelled_before_start_ends_immediately(tmp_path):
     """A token already tripped stops the turn before any model call."""
-    loop = build_coding_loop(workspace_dir=str(tmp_path), llm=MockLLMClient(), approve=_auto_yes)
+    loop = build_coding_loop(
+        workspace_dir=str(tmp_path), llm=MockLLMClient(), approve=_auto_yes
+    )
     cancel = CancelToken()
     cancel.cancel()
 
@@ -193,7 +201,11 @@ async def test_plan_rejects_a_bad_status(tmp_path):
     validator catches the bad enum before the tool body even runs, and the model
     gets a corrective hint naming the allowed values."""
     turns = [
-        MockTurn(tool_calls=[_call("p1", "plan", steps=[{"text": "x", "status": "nonsense"}])]),
+        MockTurn(
+            tool_calls=[
+                _call("p1", "plan", steps=[{"text": "x", "status": "nonsense"}])
+            ]
+        ),
         MockTurn(text="ok"),
     ]
     loop = build_coding_loop(
@@ -234,7 +246,11 @@ async def test_edit_file_sends_a_diff_for_review(tmp_path):
         return ApprovalDecision.approve()
 
     r = await EditFileTool().execute(
-        {"file_path": "bank.py", "old_string": "balance = 0", "new_string": "balance = 100"},
+        {
+            "file_path": "bank.py",
+            "old_string": "balance = 0",
+            "new_string": "balance = 100",
+        },
         _ctx(tmp_path, approve=_capture),
     )
 
@@ -255,13 +271,19 @@ async def test_rejecting_a_diff_leaves_the_file_untouched(tmp_path):
         return ApprovalDecision.reject()
 
     r = await EditFileTool().execute(
-        {"file_path": "bank.py", "old_string": "balance = 0", "new_string": "balance = 100"},
+        {
+            "file_path": "bank.py",
+            "old_string": "balance = 0",
+            "new_string": "balance = 100",
+        },
         _ctx(tmp_path, approve=_reject),
     )
 
     assert not r.ok
     assert "not approved" in r.error
-    assert target.read_text(encoding="utf-8") == "balance = 0\n", "rejected edit must not land"
+    assert target.read_text(encoding="utf-8") == "balance = 0\n", (
+        "rejected edit must not land"
+    )
 
 
 @pytest.mark.asyncio
@@ -275,7 +297,11 @@ async def test_editing_a_diff_writes_the_users_version(tmp_path):
         return ApprovalDecision.approve(edited_content="balance = 42  # hand-tuned\n")
 
     r = await EditFileTool().execute(
-        {"file_path": "bank.py", "old_string": "balance = 0", "new_string": "balance = 100"},
+        {
+            "file_path": "bank.py",
+            "old_string": "balance = 0",
+            "new_string": "balance = 100",
+        },
         _ctx(tmp_path, approve=_edit),
     )
 
@@ -293,7 +319,8 @@ async def test_write_file_review_covers_new_files(tmp_path):
         return ApprovalDecision.approve()
 
     r = await WriteFileTool().execute(
-        {"file_path": "new.py", "content": "print('hi')\n"}, _ctx(tmp_path, approve=_capture)
+        {"file_path": "new.py", "content": "print('hi')\n"},
+        _ctx(tmp_path, approve=_capture),
     )
 
     assert r.ok

@@ -50,15 +50,21 @@ async def test_invalid_final_report_fails_once_without_artifact(tmp_path, report
     connection, socket, store, session_id = await _research_connection(tmp_path, report)
 
     for _ in range(2):
-        await connection._complete_run(status="completed", outcome="success", stopped=False)
+        await connection._complete_run(
+            status="completed", outcome="success", stopped=False
+        )
 
     terminals = [event for event in socket.events if event["type"] == "run_completed"]
     assert len(terminals) == 1
     assert terminals[0]["payload"]["status"] == "failed"
     assert terminals[0]["payload"]["error_code"] == "citation_validation_failed"
     errors = [event for event in socket.events if event["type"] == "error"]
-    assert [event["payload"]["code"] for event in errors] == ["citation_validation_failed"]
-    assert not [event for event in socket.events if event["type"] == "artifact_upserted"]
+    assert [event["payload"]["code"] for event in errors] == [
+        "citation_validation_failed"
+    ]
+    assert not [
+        event for event in socket.events if event["type"] == "artifact_upserted"
+    ]
     assert (await store.runs(session_id))[0].status == "failed"
     assert await store.artifacts(session_id) == []
 
@@ -72,7 +78,9 @@ async def test_valid_cited_report_persists_artifact_before_single_terminal(tmp_p
     types = [event["type"] for event in socket.events]
     assert types.count("run_completed") == 1
     assert types.index("artifact_upserted") < types.index("run_completed")
-    terminal = next(event for event in socket.events if event["type"] == "run_completed")
+    terminal = next(
+        event for event in socket.events if event["type"] == "run_completed"
+    )
     assert terminal["payload"]["status"] == "completed"
     artifact = (await store.artifacts(session_id))[0]
     assert artifact.content == report
@@ -138,7 +146,9 @@ async def test_valid_report_persists_structured_citations_to_fetched_evidence(tm
 
 
 @pytest.mark.asyncio
-async def test_report_persistence_failure_still_emits_one_terminal(tmp_path, monkeypatch):
+async def test_report_persistence_failure_still_emits_one_terminal(
+    tmp_path, monkeypatch
+):
     connection, socket, store, session_id = await _research_connection(
         tmp_path, "A grounded claim [1]."
     )

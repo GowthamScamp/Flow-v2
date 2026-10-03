@@ -111,7 +111,9 @@ async def test_a_document_with_more_text_than_the_limit_is_refused_not_truncated
     limits = PdfLimits(**{**DOCUMENT_PDF_LIMITS.__dict__, "max_chars": 40})
 
     with pytest.raises(PdfExtractionError, match="text"):
-        await _isolated(_pdf(pages=4, text="A long enough sentence of evidence"), limits=limits)
+        await _isolated(
+            _pdf(pages=4, text="A long enough sentence of evidence"), limits=limits
+        )
 
 
 @pytest.mark.asyncio
@@ -177,7 +179,9 @@ async def test_a_long_document_parse_does_not_starve_research_fetches(monkeypatc
     monkeypatch.setattr(fetch_page, "_run_pdf_worker", worker)
 
     documents = [
-        asyncio.create_task(fetch_page._pdf_to_text_isolated(b"%PDF", limits=DOCUMENT_PDF_LIMITS))
+        asyncio.create_task(
+            fetch_page._pdf_to_text_isolated(b"%PDF", limits=DOCUMENT_PDF_LIMITS)
+        )
         for _ in range(3)
     ]
     await asyncio.sleep(0)

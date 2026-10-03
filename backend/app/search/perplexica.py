@@ -76,7 +76,9 @@ class PerplexicaSearchProvider:
         if not 1 <= limit <= 100:
             raise ValueError("Perplexica max_results must be between 1 and 100")
         if optimization_mode not in _OPTIMIZATION_MODES:
-            raise ValueError("Perplexica optimization_mode must be speed, balanced, or quality")
+            raise ValueError(
+                "Perplexica optimization_mode must be speed, balanced, or quality"
+            )
         selected = tuple(sources) if sources is not None else ("web",)
         if not selected:
             raise ValueError("Perplexica sources must name at least one source")
@@ -200,7 +202,11 @@ class PerplexicaSearchProvider:
         if not isinstance(data, dict):
             raise SearchError("Perplexica returned an invalid response object.")
         answer = data.get("message")
-        answer_text = str(answer)[:_MAX_ANSWER_CHARS] if isinstance(answer, str) and answer.strip() else None
+        answer_text = (
+            str(answer)[:_MAX_ANSWER_CHARS]
+            if isinstance(answer, str) and answer.strip()
+            else None
+        )
         raw_sources = data.get("sources") or []
         if not isinstance(raw_sources, list):
             raise SearchError("Perplexica returned an invalid sources list.")
@@ -226,4 +232,6 @@ class PerplexicaSearchProvider:
             )
             if len(results) >= limit:
                 break
-        return SearchResponse(results=results, answer=answer_text, provider_name=self.name)
+        return SearchResponse(
+            results=results, answer=answer_text, provider_name=self.name
+        )

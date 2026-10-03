@@ -15,7 +15,7 @@ const event = (
     metaKey: boolean;
     altKey: boolean;
     shiftKey: boolean;
-  }> = {}
+  }> = {},
 ) => ({
   key,
   ctrlKey: false,
@@ -36,15 +36,17 @@ describe("keyboard shortcuts", () => {
   it("normalizes aliases and enforces exact modifiers", () => {
     expect(normalizeShortcut("command + shift + p")).toBe("Meta+Shift+P");
     const custom = { command_palette: "Ctrl+Alt+P" };
-    expect(matchesShortcut(event("p", { ctrlKey: true, altKey: true }), custom, "command_palette")).toBe(true);
+    expect(
+      matchesShortcut(event("p", { ctrlKey: true, altKey: true }), custom, "command_palette"),
+    ).toBe(true);
     expect(matchesShortcut(event("p", { ctrlKey: true }), custom, "command_palette")).toBe(false);
   });
 
   it("reports invalid and conflicting custom shortcuts", () => {
     expect(shortcutError({ command_palette: "Ctrl+" })).toMatch(/invalid shortcut/i);
-    expect(
-      shortcutError({ command_palette: "Ctrl+K", toggle_sidebar: "control+k" })
-    ).toMatch(/conflicts/i);
+    expect(shortcutError({ command_palette: "Ctrl+K", toggle_sidebar: "control+k" })).toMatch(
+      /conflicts/i,
+    );
     expect(shortcutError({ command_palette: "Ctrl+P" })).toBeNull();
   });
 
@@ -53,7 +55,7 @@ describe("keyboard shortcuts", () => {
   it("labels a shortcut from the user's configured binding, not the default", () => {
     expect(formatShortcut({}, "command_palette")).toBe("Ctrl K");
     expect(formatShortcut({ command_palette: "Ctrl+Shift+P" }, "command_palette")).toBe(
-      "Ctrl Shift P"
+      "Ctrl Shift P",
     );
     expect(formatShortcut({ new_session: "alt+n" }, "new_session")).toBe("Alt N");
   });
@@ -104,4 +106,3 @@ describe("modalIsOpen", () => {
     expect(modalIsOpen()).toBe(true);
   });
 });
-

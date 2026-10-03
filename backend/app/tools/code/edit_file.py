@@ -30,9 +30,18 @@ class EditFileTool(Tool):
             "file_path": {"type": "string", "description": "Workspace-relative path."},
             "old_string": {"type": "string", "description": "Exact text to replace."},
             "new_string": {"type": "string", "description": "Replacement text."},
-            "replace_all": {"type": "boolean", "description": "Replace all exact matches."},
-            "start_line": {"type": "integer", "description": "First 1-based hunk line."},
-            "end_line": {"type": "integer", "description": "Last 1-based hunk line, inclusive."},
+            "replace_all": {
+                "type": "boolean",
+                "description": "Replace all exact matches.",
+            },
+            "start_line": {
+                "type": "integer",
+                "description": "First 1-based hunk line.",
+            },
+            "end_line": {
+                "type": "integer",
+                "description": "Last 1-based hunk line, inclusive.",
+            },
             "expected_sha256": {
                 "type": "string",
                 "description": "Optional prior SHA-256; refuse if stale.",
@@ -71,7 +80,9 @@ class EditFileTool(Tool):
         if "old_string" in args:
             old = str(args["old_string"])
             if old == new:
-                return ToolResult.failure("old_string and new_string are identical — nothing to change.")
+                return ToolResult.failure(
+                    "old_string and new_string are identical — nothing to change."
+                )
             if not old:
                 return ToolResult.failure("old_string must not be empty.")
             count = content.count(old)
@@ -84,7 +95,11 @@ class EditFileTool(Tool):
                     f"old_string appears {count} times in {rel}; it must be unique. "
                     "Include more context, or set replace_all to true."
                 )
-            updated = content.replace(old, new) if replace_all else content.replace(old, new, 1)
+            updated = (
+                content.replace(old, new)
+                if replace_all
+                else content.replace(old, new, 1)
+            )
             where = f"{count} occurrences" if replace_all else "1 occurrence"
         else:
             try:

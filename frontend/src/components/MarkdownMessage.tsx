@@ -12,10 +12,7 @@ export function MarkdownMessage({
   text: string;
   onCitation?: (number: number) => void;
 }) {
-  const markdown = useMemo(
-    () => (onCitation ? linkifyCitations(text) : text),
-    [onCitation, text]
-  );
+  const markdown = useMemo(() => (onCitation ? linkifyCitations(text) : text), [onCitation, text]);
   const components = useMemo<Components>(
     () => ({
       pre: ({ children }) => <>{children}</>,
@@ -30,12 +27,7 @@ export function MarkdownMessage({
       code: ({ className, children }) => {
         const match = /language-([\w-]+)/.exec(className ?? "");
         if (match) {
-          return (
-            <CodeBlock
-              value={String(children).replace(/\n$/, "")}
-              language={match[1]}
-            />
-          );
+          return <CodeBlock value={String(children).replace(/\n$/, "")} language={match[1]} />;
         }
         return <code>{children}</code>;
       },
@@ -72,7 +64,7 @@ export function MarkdownMessage({
         );
       },
     }),
-    [onCitation]
+    [onCitation],
   );
 
   return (
@@ -88,13 +80,7 @@ export function MarkdownMessage({
   );
 }
 
-function CodeBlock({
-  value,
-  language,
-}: {
-  value: string;
-  language: string;
-}) {
+function CodeBlock({ value, language }: { value: string; language: string }) {
   const [copied, setCopied] = useState(false);
   // The highlighted text is kept beside the tokens. Highlighting is async, so
   // by the time it lands `value` may already have grown; rendering those tokens
@@ -173,9 +159,7 @@ function linkifyCitations(value: string): string {
   return value
     .split("```")
     .map((part, index) =>
-      index % 2 === 0
-        ? part.replace(/\[(\d+)\]/g, "[$&](#citation-$1)")
-        : part
+      index % 2 === 0 ? part.replace(/\[(\d+)\]/g, "[$&](#citation-$1)") : part,
     )
     .join("```");
 }

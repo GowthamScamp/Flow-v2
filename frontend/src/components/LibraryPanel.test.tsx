@@ -35,7 +35,7 @@ function show() {
   return render(
     <ConfirmProvider>
       <LibraryPanel />
-    </ConfirmProvider>
+    </ConfirmProvider>,
   );
 }
 
@@ -52,7 +52,9 @@ describe("LibraryPanel", () => {
   beforeEach(() => {
     vi.mocked(backend.documents).mockReset().mockResolvedValue([]);
     vi.mocked(backend.addDocument).mockReset().mockResolvedValue(document());
-    vi.mocked(backend.deleteDocument).mockReset().mockResolvedValue(undefined as never);
+    vi.mocked(backend.deleteDocument)
+      .mockReset()
+      .mockResolvedValue(undefined as never);
   });
 
   it("says semantic memory is off before a file is picked, with the way to turn it on", async () => {
@@ -65,7 +67,7 @@ describe("LibraryPanel", () => {
     render(
       <ConfirmProvider>
         <LibraryPanel onOpenSettings={onOpenSettings} />
-      </ConfirmProvider>
+      </ConfirmProvider>,
     );
 
     expect(await screen.findByText(/needs semantic memory/)).toBeInTheDocument();
@@ -133,8 +135,8 @@ describe("LibraryPanel", () => {
 
     await waitFor(() =>
       expect(backend.addDocument).toHaveBeenCalledWith(
-        expect.objectContaining({ filename: "notes.md", content_base64: btoa("hello") })
-      )
+        expect.objectContaining({ filename: "notes.md", content_base64: btoa("hello") }),
+      ),
     );
   });
 
@@ -154,7 +156,7 @@ describe("LibraryPanel", () => {
 
   it("reports an upload failure instead of appearing to succeed", async () => {
     vi.mocked(backend.addDocument).mockRejectedValue(
-      new Error("The document library needs semantic memory")
+      new Error("The document library needs semantic memory"),
     );
     const { container } = show();
     await screen.findByText(/Nothing here yet/);
@@ -207,7 +209,9 @@ describe("LibraryPanel reindexing", () => {
     vi.mocked(backend.documents).mockReset().mockResolvedValue([]);
     vi.mocked(backend.addDocument).mockReset().mockResolvedValue(document());
     vi.mocked(backend.reindexDocument).mockReset().mockResolvedValue(document());
-    vi.mocked(backend.deleteDocument).mockReset().mockResolvedValue(undefined as never);
+    vi.mocked(backend.deleteDocument)
+      .mockReset()
+      .mockResolvedValue(undefined as never);
   });
 
   it("offers a retry on a document whose indexing failed", async () => {
@@ -216,18 +220,14 @@ describe("LibraryPanel reindexing", () => {
     ]);
     show();
 
-    expect(
-      await screen.findByRole("button", { name: /Reindex Handbook.pdf/ })
-    ).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /Reindex Handbook.pdf/ })).toBeInTheDocument();
   });
 
   it("offers a reindex on a document that succeeded, for when the file changes", async () => {
     vi.mocked(backend.documents).mockResolvedValue([document()]);
     show();
 
-    expect(
-      await screen.findByRole("button", { name: /Reindex Handbook.pdf/ })
-    ).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /Reindex Handbook.pdf/ })).toBeInTheDocument();
   });
 
   it("reindexes the chosen document rather than adding a second copy", async () => {
@@ -242,8 +242,8 @@ describe("LibraryPanel reindexing", () => {
     await waitFor(() =>
       expect(backend.reindexDocument).toHaveBeenCalledWith(
         "d7",
-        expect.objectContaining({ content_base64: btoa("hi") })
-      )
+        expect.objectContaining({ content_base64: btoa("hi") }),
+      ),
     );
     expect(backend.addDocument).not.toHaveBeenCalled();
   });
@@ -288,7 +288,7 @@ describe("LibraryPanel reindexing", () => {
   it("reports a failed retry instead of leaving the row as it was", async () => {
     vi.mocked(backend.documents).mockResolvedValue([document({ id: "d7" })]);
     vi.mocked(backend.reindexDocument).mockRejectedValue(
-      new Error("the embedding model download failed")
+      new Error("the embedding model download failed"),
     );
     const { container } = show();
 
@@ -308,7 +308,12 @@ describe("LibraryPanel reindexing", () => {
     vi.mocked(backend.documents)
       .mockResolvedValueOnce([])
       .mockResolvedValue([
-        document({ id: "d9", title: "Paper.pdf", status: "failed", error: "Qdrant is not running" }),
+        document({
+          id: "d9",
+          title: "Paper.pdf",
+          status: "failed",
+          error: "Qdrant is not running",
+        }),
       ]);
     vi.mocked(backend.addDocument).mockRejectedValue(new Error("Qdrant is not running"));
     const { container } = show();
@@ -329,9 +334,7 @@ describe("LibraryPanel reindexing", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Reindex Handbook.pdf/ }));
     fireEvent.click(await screen.findByRole("button", { name: /Cancel the reindex/ }));
 
-    expect(
-      screen.queryByText(/Choose the file to reindex/)
-    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/Choose the file to reindex/)).not.toBeInTheDocument();
     expect(backend.reindexDocument).not.toHaveBeenCalled();
   });
 });

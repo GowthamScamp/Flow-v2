@@ -281,7 +281,9 @@ def _group_labels(
         if key.startswith("community:"):
             community = key.split(":", 1)[1]
             labels[key] = (
-                named.get(community) or per_node.get(community) or f"Community {community}"
+                named.get(community)
+                or per_node.get(community)
+                or f"Community {community}"
             )
         else:
             labels[key] = key
@@ -362,7 +364,11 @@ def build_overview(index: GraphIndex, *, limit: int) -> GraphView:
             continue
         if source_group not in kept_keys or target_group not in kept_keys:
             continue
-        pair = (source_group, target_group) if source_group < target_group else (target_group, source_group)
+        pair = (
+            (source_group, target_group)
+            if source_group < target_group
+            else (target_group, source_group)
+        )
         weights[pair] = weights.get(pair, 0.0) + 1.0
 
     ordered = sorted(weights.items(), key=lambda item: (-item[1], item[0]))
@@ -378,10 +384,7 @@ def build_overview(index: GraphIndex, *, limit: int) -> GraphView:
     for edge in edges:
         degree_of[edge.source] = degree_of.get(edge.source, 0) + 1
         degree_of[edge.target] = degree_of.get(edge.target, 0) + 1
-    nodes = [
-        replace(node, degree=int(degree_of.get(node.id, 0)))
-        for node in nodes
-    ]
+    nodes = [replace(node, degree=int(degree_of.get(node.id, 0))) for node in nodes]
 
     return GraphView(
         mode="overview",
@@ -444,9 +447,7 @@ def build_focus(index: GraphIndex, focus: str, *, depth: int, limit: int) -> Gra
 
     nodes = [index.nodes[node_id] for node_id in order]
     edges = [
-        edge
-        for edge in index.edges
-        if edge.source in seen and edge.target in seen
+        edge for edge in index.edges if edge.source in seen and edge.target in seen
     ]
     if len(edges) > MAX_VIEW_EDGES:
         edges = edges[:MAX_VIEW_EDGES]

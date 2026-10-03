@@ -145,7 +145,9 @@ class FetchPageTool(Tool):
             requested_url = validate_url(str(args["url"]))
         except UrlError as exc:
             return ToolResult.failure(str(exc))
-        max_chars = max(1, min(_int(args.get("max_chars"), _MAX_TEXT_CHARS), _MAX_RETURN_CHARS))
+        max_chars = max(
+            1, min(_int(args.get("max_chars"), _MAX_TEXT_CHARS), _MAX_RETURN_CHARS)
+        )
         if ctx.notes is not None and ctx.max_sources is not None:
             existing_source = ctx.notes.source_for(requested_url)
             already_fetched_this_run = bool(
@@ -169,7 +171,9 @@ class FetchPageTool(Tool):
                     raise ResponseTooLarge
                 fetched = _Fetched(requested_url, body, content_type.lower())
             except ResponseTooLarge:
-                return ToolResult.failure(f"page exceeded the {_MAX_BYTES}-byte download limit.")
+                return ToolResult.failure(
+                    f"page exceeded the {_MAX_BYTES}-byte download limit."
+                )
             except Exception as exc:
                 return ToolResult.failure(f"could not fetch page: {exc}")
         else:
@@ -179,7 +183,9 @@ class FetchPageTool(Tool):
                     timeout_s=ctx.fetch_timeout_seconds or _TIMEOUT_S,
                 )
             except ResponseTooLarge:
-                return ToolResult.failure(f"page exceeded the {_MAX_BYTES}-byte download limit.")
+                return ToolResult.failure(
+                    f"page exceeded the {_MAX_BYTES}-byte download limit."
+                )
             except (httpx.HTTPError, UrlError) as exc:
                 return ToolResult.failure(f"could not fetch page: {exc}")
 
@@ -189,7 +195,11 @@ class FetchPageTool(Tool):
             )
         if _is_pdf(fetched.content_type):
             try:
-                raw_pdf = fetched.body if isinstance(fetched.body, bytes) else fetched.body.encode("latin1")
+                raw_pdf = (
+                    fetched.body
+                    if isinstance(fetched.body, bytes)
+                    else fetched.body.encode("latin1")
+                )
                 # A thread cannot be forcibly stopped when a malformed parser
                 # input hangs. Parse in a disposable child process so timeout,
                 # cancellation, and resource-limit failures are killable.
@@ -221,7 +231,10 @@ class FetchPageTool(Tool):
 
         shown = text
         if len(shown) > max_chars:
-            shown = shown[:max_chars] + f"\n[truncated — {len(shown) - max_chars} more chars]"
+            shown = (
+                shown[:max_chars]
+                + f"\n[truncated — {len(shown) - max_chars} more chars]"
+            )
         title_line = f"# {title}\n" if title else ""
         # Explicit data boundaries make prompt-injection text visibly and
         # semantically separate from agent instructions.
@@ -233,7 +246,9 @@ class FetchPageTool(Tool):
         )
 
 
-async def _fetch_network(initial_url: str, *, timeout_s: float = _TIMEOUT_S) -> _Fetched:
+async def _fetch_network(
+    initial_url: str, *, timeout_s: float = _TIMEOUT_S
+) -> _Fetched:
     cached = _FETCH_CACHE.get(initial_url)
     if cached is not None and time.monotonic() - cached[0] <= _CACHE_TTL_S:
         return cached[1]
@@ -263,7 +278,11 @@ async def _fetch_network(initial_url: str, *, timeout_s: float = _TIMEOUT_S) -> 
 
 def _trim_fetch_cache() -> None:
     def weight(item: _Fetched) -> int:
-        return len(item.body) if isinstance(item.body, bytes) else len(item.body.encode("utf-8"))
+        return (
+            len(item.body)
+            if isinstance(item.body, bytes)
+            else len(item.body.encode("utf-8"))
+        )
 
     total = sum(weight(item) for _, item in _FETCH_CACHE.values())
     while _FETCH_CACHE and (
@@ -274,7 +293,9 @@ def _trim_fetch_cache() -> None:
         total -= weight(removed)
 
 
-async def _fetch_network_once(initial_url: str, *, timeout_s: float = _TIMEOUT_S) -> _Fetched:
+async def _fetch_network_once(
+    initial_url: str, *, timeout_s: float = _TIMEOUT_S
+) -> _Fetched:
     current = initial_url
     async with httpx.AsyncClient(
         timeout=max(1.0, min(float(timeout_s), 120.0)),
@@ -347,7 +368,9 @@ async def _request_streaming(
                     extensions = {"sni_hostname": sni_hostname}
             try:
                 stream = (
-                    client.stream("GET", request_url, headers=headers, extensions=extensions)
+                    client.stream(
+                        "GET", request_url, headers=headers, extensions=extensions
+                    )
                     if extensions is not None
                     else client.stream("GET", request_url, headers=headers)
                 )
@@ -421,13 +444,17 @@ def _pinned_request(url: str, address: str) -> tuple[str, str, str | None]:
 
 
 def _is_pdf(content_type: str) -> bool:
-    return "application/pdf" in content_type or content_type.startswith("application/x-pdf")
+    return "application/pdf" in content_type or content_type.startswith(
+        "application/x-pdf"
+    )
 
 
 def _is_unsupported_binary(content_type: str) -> bool:
     if not content_type:
         return False
-    if content_type.startswith(("image/", "audio/", "video/", "application/octet-stream")):
+    if content_type.startswith(
+        ("image/", "audio/", "video/", "application/octet-stream")
+    ):
         return True
     return "zip" in content_type
 
@@ -473,7 +500,9 @@ def _pdf_to_text(
             remaining -= len(parts[-1])
         if remaining <= 0:
             break
-    metadata_title = getattr(reader.metadata, "title", None) if reader.metadata else None
+    metadata_title = (
+        getattr(reader.metadata, "title", None) if reader.metadata else None
+    )
     title = str(metadata_title).strip()[:500] if metadata_title else None
     return "\n\n".join(parts), title
 
@@ -506,7 +535,9 @@ async def _pdf_to_text_isolated(
     try:
         await asyncio.wait_for(slots.acquire(), timeout=limits.queue_timeout_s)
     except TimeoutError as exc:
-        raise PdfExtractionError("PDF extraction capacity is busy; try again shortly") from exc
+        raise PdfExtractionError(
+            "PDF extraction capacity is busy; try again shortly"
+        ) from exc
     try:
         return await _run_pdf_worker(
             body,
@@ -560,7 +591,9 @@ async def _run_pdf_worker(
                         result_reader.recv_bytes, limits.result_bytes
                     )
                 except (EOFError, OSError) as exc:
-                    raise PdfExtractionError("PDF extractor returned an invalid result") from exc
+                    raise PdfExtractionError(
+                        "PDF extractor returned an invalid result"
+                    ) from exc
             remaining = deadline - asyncio.get_running_loop().time()
             if remaining <= 0:
                 raise PdfExtractionError(
@@ -574,7 +607,9 @@ async def _run_pdf_worker(
                     result_reader.recv_bytes, limits.result_bytes
                 )
             except (EOFError, OSError) as exc:
-                raise PdfExtractionError("PDF extractor returned an invalid result") from exc
+                raise PdfExtractionError(
+                    "PDF extractor returned an invalid result"
+                ) from exc
         exit_code = process.exitcode
         if exit_code != 0:
             raise PdfExtractionError(
@@ -585,7 +620,9 @@ async def _run_pdf_worker(
         try:
             payload = json.loads(raw_result)
         except (json.JSONDecodeError, UnicodeError) as exc:
-            raise PdfExtractionError("PDF extractor returned an invalid result") from exc
+            raise PdfExtractionError(
+                "PDF extractor returned an invalid result"
+            ) from exc
         if not isinstance(payload, dict) or payload.get("ok") is not True:
             detail = (
                 str(payload.get("error") or "PDF extraction failed")[:500]
@@ -595,7 +632,9 @@ async def _run_pdf_worker(
             raise PdfExtractionError(detail)
         text = payload.get("text")
         title = payload.get("title")
-        if not isinstance(text, str) or (title is not None and not isinstance(title, str)):
+        if not isinstance(text, str) or (
+            title is not None and not isinstance(title, str)
+        ):
             raise PdfExtractionError("PDF extractor returned invalid text fields")
         if len(text) > limits.max_chars or (title is not None and len(title) > 500):
             raise PdfExtractionError("PDF extractor exceeded its text limits")

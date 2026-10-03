@@ -12,7 +12,13 @@ from pathlib import Path
 from ..file_security import ensure_private_directory, ensure_private_file
 from ..migrations import backup_before_upgrade, execute_statements
 from ..operations.models import OperationRecord, OperationStatus
-from .models import AppSettings, ProviderProfile, SearchProfile, WorkspaceProfile, utc_now
+from .models import (
+    AppSettings,
+    ProviderProfile,
+    SearchProfile,
+    WorkspaceProfile,
+    utc_now,
+)
 
 SCHEMA_VERSION = 10
 
@@ -95,7 +101,8 @@ class SettingsStore:
                 return
             conn.execute("BEGIN IMMEDIATE")
             if current < 1:
-                execute_statements(conn,
+                execute_statements(
+                    conn,
                     """
                     CREATE TABLE IF NOT EXISTS settings_migrations (
                         version INTEGER PRIMARY KEY,
@@ -143,7 +150,7 @@ class SettingsStore:
                         ON provider_profiles(enabled, name);
                     CREATE INDEX IF NOT EXISTS idx_workspace_profiles_name
                         ON workspace_profiles(name);
-                    """
+                    """,
                 )
                 now = utc_now().isoformat()
                 conn.execute(
@@ -154,12 +161,16 @@ class SettingsStore:
                 conn.execute(
                     "INSERT OR IGNORE INTO app_settings(singleton_id, payload_json, updated_at) "
                     "VALUES (1, ?, ?)",
-                    (default_settings.model_dump_json(), default_settings.updated_at.isoformat()),
+                    (
+                        default_settings.model_dump_json(),
+                        default_settings.updated_at.isoformat(),
+                    ),
                 )
                 conn.execute("PRAGMA user_version = 1")
                 current = 1
             if current < 2:
-                execute_statements(conn,
+                execute_statements(
+                    conn,
                     """
                     CREATE TABLE IF NOT EXISTS search_profiles (
                         id TEXT PRIMARY KEY,
@@ -186,7 +197,7 @@ class SettingsStore:
 
                     CREATE INDEX IF NOT EXISTS idx_search_profiles_enabled
                         ON search_profiles(enabled, name);
-                    """
+                    """,
                 )
                 conn.execute(
                     "INSERT OR REPLACE INTO settings_migrations(version, applied_at) VALUES (?, ?)",
@@ -195,7 +206,8 @@ class SettingsStore:
                 conn.execute("PRAGMA user_version = 2")
                 current = 2
             if current < 3:
-                execute_statements(conn,
+                execute_statements(
+                    conn,
                     """
                     CREATE TABLE IF NOT EXISTS background_operations (
                         id TEXT PRIMARY KEY,
@@ -212,7 +224,7 @@ class SettingsStore:
                         ON background_operations(status, updated_at DESC);
                     CREATE INDEX IF NOT EXISTS idx_background_operations_provider
                         ON background_operations(provider_id, updated_at DESC);
-                    """
+                    """,
                 )
                 conn.execute(
                     "INSERT OR REPLACE INTO settings_migrations(version, applied_at) VALUES (?, ?)",
@@ -223,7 +235,9 @@ class SettingsStore:
             if current < 4:
                 columns = {
                     row["name"]
-                    for row in conn.execute("PRAGMA table_info(provider_profiles)").fetchall()
+                    for row in conn.execute(
+                        "PRAGMA table_info(provider_profiles)"
+                    ).fetchall()
                 }
                 if "runtime_config_json" not in columns:
                     conn.execute(
@@ -233,7 +247,8 @@ class SettingsStore:
                     conn.execute(
                         "ALTER TABLE provider_profiles ADD COLUMN archived INTEGER NOT NULL DEFAULT 0"
                     )
-                execute_statements(conn,
+                execute_statements(
+                    conn,
                     """
                     CREATE TABLE IF NOT EXISTS credential_refs (
                         name TEXT PRIMARY KEY,
@@ -243,7 +258,7 @@ class SettingsStore:
 
                     CREATE INDEX IF NOT EXISTS idx_provider_profiles_active
                         ON provider_profiles(archived, enabled, name);
-                    """
+                    """,
                 )
                 # Older vLLM presets were stored as local OpenAI-compatible
                 # profiles. Convert only profiles with an unambiguous vLLM
@@ -306,7 +321,9 @@ class SettingsStore:
             if current < 5:
                 columns = {
                     row["name"]
-                    for row in conn.execute("PRAGMA table_info(workspace_profiles)").fetchall()
+                    for row in conn.execute(
+                        "PRAGMA table_info(workspace_profiles)"
+                    ).fetchall()
                 }
                 if "permission_overrides_json" not in columns:
                     conn.execute(
@@ -347,7 +364,9 @@ class SettingsStore:
                 # error raised above.
                 columns = {
                     row["name"]
-                    for row in conn.execute("PRAGMA table_info(search_profiles)").fetchall()
+                    for row in conn.execute(
+                        "PRAGMA table_info(search_profiles)"
+                    ).fetchall()
                 }
                 for column, ddl in _SEARCH_PROFILE_V7_COLUMNS:
                     if column not in columns:
@@ -399,7 +418,9 @@ class SettingsStore:
             if current < 9:
                 columns = {
                     row["name"]
-                    for row in conn.execute("PRAGMA table_info(search_profiles)").fetchall()
+                    for row in conn.execute(
+                        "PRAGMA table_info(search_profiles)"
+                    ).fetchall()
                 }
                 for column, ddl in _SEARCH_PROFILE_V9_COLUMNS:
                     if column not in columns:
@@ -435,7 +456,9 @@ class SettingsStore:
                     if isinstance(payload, dict):
                         memory = payload.get("memory")
                         if isinstance(memory, dict) and "backend" not in memory:
-                            memory["backend"] = "server" if memory.get("enabled") else "local"
+                            memory["backend"] = (
+                                "server" if memory.get("enabled") else "local"
+                            )
                             conn.execute(
                                 "UPDATE app_settings SET payload_json = ? WHERE singleton_id = 1",
                                 (json.dumps(payload),),
@@ -489,7 +512,9 @@ class SettingsStore:
                 "SELECT * FROM provider_profiles WHERE id = ?", (provider_id,)
             ).fetchone()
         if row is None:
-            raise SettingsNotFoundError(f"provider profile '{provider_id}' was not found")
+            raise SettingsNotFoundError(
+                f"provider profile '{provider_id}' was not found"
+            )
         return self._provider_from_row(row)
 
     def save_provider(self, profile: ProviderProfile) -> ProviderProfile:
@@ -546,7 +571,9 @@ class SettingsStore:
                     values,
                 )
         except sqlite3.IntegrityError as exc:
-            raise SettingsConflictError(f"provider name '{saved.name}' is already in use") from exc
+            raise SettingsConflictError(
+                f"provider name '{saved.name}' is already in use"
+            ) from exc
         return saved
 
     def delete_provider(self, provider_id: str) -> ProviderProfile:
@@ -648,7 +675,9 @@ class SettingsStore:
         operations: list[OperationRecord] = []
         for row in rows:
             try:
-                operations.append(OperationRecord.model_validate_json(row["payload_json"]))
+                operations.append(
+                    OperationRecord.model_validate_json(row["payload_json"])
+                )
             except Exception as exc:
                 raise SettingsStoreError("stored operation is invalid") from exc
         return operations
@@ -659,14 +688,18 @@ class SettingsStore:
         for operation in operations:
             operation.status = OperationStatus.INTERRUPTED
             operation.message = "Interrupted because open Friday restarted."
-            operation.error = "The operation did not finish before the previous process exited."
+            operation.error = (
+                "The operation did not finish before the previous process exited."
+            )
             operation.finished_at = now
             self.save_operation(operation)
         return len(operations)
 
     # -- search providers -----------------------------------------------
 
-    def list_search_profiles(self, *, enabled_only: bool = False) -> list[SearchProfile]:
+    def list_search_profiles(
+        self, *, enabled_only: bool = False
+    ) -> list[SearchProfile]:
         sql = "SELECT * FROM search_profiles"
         params: tuple[object, ...] = ()
         if enabled_only:
@@ -772,7 +805,9 @@ class SettingsStore:
                 "SELECT * FROM workspace_profiles WHERE id = ?", (workspace_id,)
             ).fetchone()
         if row is None:
-            raise SettingsNotFoundError(f"workspace profile '{workspace_id}' was not found")
+            raise SettingsNotFoundError(
+                f"workspace profile '{workspace_id}' was not found"
+            )
         return self._workspace_from_row(row)
 
     def save_workspace(self, profile: WorkspaceProfile) -> WorkspaceProfile:
@@ -858,7 +893,9 @@ class SettingsStore:
                 }
             )
         except Exception as exc:
-            raise SettingsStoreError(f"stored provider profile '{row['id']}' is invalid") from exc
+            raise SettingsStoreError(
+                f"stored provider profile '{row['id']}' is invalid"
+            ) from exc
 
     @staticmethod
     def _workspace_from_row(row: sqlite3.Row) -> WorkspaceProfile:
@@ -868,7 +905,9 @@ class SettingsStore:
             data["permission_overrides"] = json.loads(raw_overrides or "{}")
             return WorkspaceProfile.model_validate(data)
         except Exception as exc:
-            raise SettingsStoreError(f"stored workspace profile '{row['id']}' is invalid") from exc
+            raise SettingsStoreError(
+                f"stored workspace profile '{row['id']}' is invalid"
+            ) from exc
 
     @staticmethod
     def _search_profile_from_row(row: sqlite3.Row) -> SearchProfile:
@@ -893,7 +932,9 @@ class SettingsStore:
                     data["sources"] = parsed
             return SearchProfile.model_validate(data)
         except Exception as exc:
-            raise SettingsStoreError(f"stored search profile '{row['id']}' is invalid") from exc
+            raise SettingsStoreError(
+                f"stored search profile '{row['id']}' is invalid"
+            ) from exc
 
 
 __all__ = [
