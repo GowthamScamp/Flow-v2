@@ -14,6 +14,9 @@ Verified execution checkpoints (details and commands in PROGRESS.md):
 - [x] **1.2** — strict mypy on 121 app modules (Windows/Linux paths), TS app/config checks and regressions pass.
 - [x] **1.3** — separate mechanical commit, full lint/format/types, all seven installed hooks,
   809 backend tests, 463 frontend tests, real Electron flow and dependency audits pass.
+- [ ] **1.4** — local record/replay, five live Ollama/five synthetic OpenRouter fixtures,
+  network-denied replay and coverage reports verified; live OpenRouter capture remains pending.
+  Latest full gate: backend 819/4 existing privilege skips; frontend 463; details in PROGRESS.md.
 
 This is the hand-off for the coding agent that finishes the production overhaul. It is self-contained: read it
 top to bottom once, then work task by task. Everything here is derived from the Phase 0 audit carried out on
@@ -135,16 +138,19 @@ Windows, 3.12 on Ubuntu), ripgrep 15.2 on PATH, Docker Desktop installed (often 
 ```powershell
 # Backend
 backend\.venv\Scripts\python.exe -m pytest backend\tests -q -p no:cacheprovider -W error
-backend\.venv\Scripts\python.exe -m ruff check --select E9,F,B,ASYNC,RUF006 backend/app backend/tests backend/live_tests
+backend\.venv\Scripts\python.exe -m ruff check backend/app backend/scripts backend/tests backend/live_tests scripts
+backend\.venv\Scripts\python.exe -m ruff format --check backend/app backend/scripts backend/tests backend/live_tests scripts
 backend\.venv\Scripts\python.exe -m compileall -q backend/app backend/scripts backend/tests backend/live_tests
 backend\.venv\Scripts\python.exe -m pip check
 backend\.venv\Scripts\python.exe backend/scripts/check-secrets.py
 backend\.venv\Scripts\python.exe -m mypy --config-file backend/pyproject.toml backend/app
-# after task 1.3 also: ruff format --check, the full ruff rule set, eslint, prettier
 
 # Frontend
 npm --prefix frontend run typecheck
 npm --prefix frontend test
+npm --prefix frontend run lint
+npm --prefix frontend run format:check
+npm --prefix frontend run check:lint-toolchain
 npm --prefix frontend run build                     # includes the bundle-size check
 npm --prefix frontend run generate:api; git diff --exit-code -- frontend/src/api   # contract freshness
 
@@ -161,7 +167,8 @@ Periodic / release checks:
 ```powershell
 npm --prefix frontend audit --audit-level=moderate
 npm --prefix desktop audit --audit-level=moderate
-python -m pip_audit --skip-editable -r backend/requirements-dev.lock   # pip-audit 2.10.1
+# Run the Python lock audit from backend/ so its editable-project path resolves:
+# python -m pip_audit --skip-editable -r requirements-dev.lock       # pip-audit 2.10.1
 npm --prefix desktop run dist:win            # ~10 min; NSIS + portable + fuses + checksums
 npm --prefix desktop run smoke:packaged
 npm --prefix desktop run smoke:portable

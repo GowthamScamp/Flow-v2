@@ -8,5 +8,14 @@ export default defineConfig({
     setupFiles: ["./src/test/setup.ts"],
     restoreMocks: true,
     clearMocks: true,
+    // Bound jsdom/coverage memory on developer laptops and CI runners.
+    maxWorkers: 2,
+    coverage: {
+      provider: "v8",
+      reportsDirectory: "../qa-artifacts/coverage/frontend",
+      reporter: ["text", "html", "json-summary", "lcov"],
+      include: ["src/**/*.{ts,tsx}"],
+      exclude: ["src/**/*.test.{ts,tsx}", "src/test/**", "src/api/generated.ts"],
+    },
   },
 });

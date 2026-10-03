@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "provider": "openrouter",
+  "model": "fixture-model",
+  "origin": "adapter_fixture",
+  "calls": [
+    {
+      "request": {
+        "roles": [
+          "system",
+          "user"
+        ],
+        "tools": []
+      },
+      "events": [
+        {
+          "result": {
+            "message": {
+              "role": "assistant",
+              "content": null,
+              "tool_calls": [],
+              "tool_call_id": null,
+              "name": null,
+              "provider_reasoning": null,
+              "provider_reasoning_details": []
+            },
+            "stop_reason": "error",
+            "usage": null,
+            "error": "OpenRouter's upstream provider is temporarily unable to serve model 'fixture-model' (HTTP 503). Provider message: fixture busy The API key was accepted; retry or select 'openrouter/free' for broader model fallback."
+          },
+          "type": "done"
+        }
+      ],
+      "outcome": "completed",
+      "failure": null
+    }
+  ]
+}

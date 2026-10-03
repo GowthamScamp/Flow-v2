@@ -135,3 +135,22 @@ Short ADR-style records of significant choices made during the production overha
   not import the settings package, whose persistence imports operation models. Cold-process
   import regressions guard this boundary independently of test collection order.
 - **Source:** https://eslint.org/blog/2024/05/eslint-compatibility-utilities/
+
+## ADR-013 — Provider recording provenance and offline coverage
+
+- **Status:** Implemented in the locally achievable part of task 1.4 (2026-10-03).
+- **Decision:** Keep record/replay in a dedicated module exported through mock_client.
+  Versioned fixtures store request structure and neutral stream events, with live,
+  synthetic adapter and scripted origins explicitly distinguished. Bounded atomic
+  publication redacts credential/account fields and exact known secrets, including
+  secrets split across stream chunks. Preserve ordinary chunk boundaries, unknown
+  usage, tool arguments and signed continuation data. Reject request-shape mismatch,
+  exhaustion and concurrent capture; interruption remains a development-fixture error.
+- **Decision:** Capture the installed local Ollama model with public prompts and only
+  read_file/web_search tools. Research uses the existing canned corpus and retains its
+  limited-source label. No command tool, model download or live search is authorized
+  by this capture harness. Synthetic OpenRouter transport fixtures exercise the real
+  adapter; live OpenRouter captures remain pending a configured credential-store profile.
+- **Decision:** Publish Python branch coverage and frontend V8 coverage as ignored local
+  artifacts. Bound frontend workers to two; run coverage separately from local inference.
+  Record initial coverage honestly without inventing a production-readiness threshold.

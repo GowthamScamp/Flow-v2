@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "provider": "ollama",
+  "model": "codechat-intentionally-missing-fixture-model",
+  "origin": "live",
+  "calls": [
+    {
+      "request": {
+        "roles": [
+          "system",
+          "user"
+        ],
+        "tools": []
+      },
+      "events": [
+        {
+          "result": {
+            "message": {
+              "role": "assistant",
+              "content": null,
+              "tool_calls": [],
+              "tool_call_id": null,
+              "name": null,
+              "provider_reasoning": null,
+              "provider_reasoning_details": []
+            },
+            "stop_reason": "error",
+            "usage": null,
+            "error": "model 'codechat-intentionally-missing-fixture-model' not found"
+          },
+          "type": "done"
+        }
+      ],
+      "outcome": "completed",
+      "failure": null
+    }
+  ]
+}

@@ -48,6 +48,27 @@ plan on 2026-10-03 and requested execution, with explicit cross-checks against r
 
 Local task commits: 1.0 **7911758**, 1.10 **65fc73c**, 1.1 **2e95958**.
 Task 1.2: **e0d90a7**. Its updated Python dev-lock audit reports no known vulnerabilities.
+Task 1.3: **38b9bb1**; all seven hooks ran successfully during the commit.
+
+Task 1.4 locally achievable implementation verified (live OpenRouter capture still pending):
+- Versioned, bounded, atomic record/replay exported through mock_client; request bodies and
+  transport credentials are omitted, with structured/exact/split-chunk redaction. Unknown usage,
+  reasoning, retry events, provider failures, interruption and tool pairing survive replay.
+- Ten new regression tests pass, including all ten committed fixtures with network connections denied.
+  Five are real Ollama qwen3.5:2b captures (plain, reasoning, Code, Research, missing-model failure);
+  five are clearly labeled synthetic OpenRouter adapter fixtures. Research's live model uses the
+  existing canned corpus and keeps its Limited sources label; live search is not claimed.
+- Full backend **819 passed / 4 existing Windows privilege skips**; frontend **463 passed** with
+  two bounded coverage workers. Initial coverage: backend lines/statements **81.20%**, branches
+  **67.51%** (combined **78.10%**); frontend lines **64.58%**, branches **55.15%**.
+  Reports: qa-artifacts/coverage/. Full typing/lint/format/build/contracts/compile/pip checks and
+  frontend/desktop/Python dev-lock dependency audits pass.
+  Real Electron onboarding/chat/diagnostics/shutdown passes (24.5 s); secret scan passes (471 files).
+- Early coverage overlapped CPU inference and timed out; rerunning separately with bounded workers
+  passed at the original test timeouts. A failed Research capture is not counted; the final canned-source
+  capture completes its tool loop. The explicitly started local test daemon was stopped after capture.
+- No configured provider profile exists in this checkout's settings database. Live OpenRouter captures
+  remain unavailable and unpassed; no credentials were printed or paid calls made (US$0 / US$5).
 
 - [x] Task 1.3: mechanical formatting is committed separately as **8ad9aaf**.
 Python/JavaScript lint, format, strict Windows/Linux typing, frontend **463 tests**, build and
@@ -69,7 +90,8 @@ approved plan are complete and are separate from these 81 implementation tasks.
 - [x] 1.2 Strict Python and TypeScript checks.
 - [x] 1.10 Backed-up, ordered SQLite migrations.
 - [x] 1.3 Linting, formatting and pre-commit checks.
-- [ ] 1.4 Deterministic provider fixtures and test harness completion.
+- [ ] 1.4 Deterministic provider fixtures and test harness completion — local record/replay
+  and coverage verified; live OpenRouter capture remains unavailable.
 - [ ] 1.5 CI definitions and local validation.
 - [ ] 1.6 Validated configuration and honest unconfigured-provider state.
 - [ ] 1.7 End-to-end secret redaction.
@@ -121,7 +143,7 @@ and the defect register.
 
 ## Next
 
-Complete deterministic provider fixtures and coverage (1.4), then CI definitions before config,
+Implement and validate CI definitions (1.5), then config,
 redaction, errors and diagnostics. Migration backups (1.10) already precede all further schema work.
 
 ## Decisions

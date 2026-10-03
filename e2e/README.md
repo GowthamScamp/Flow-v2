@@ -8,6 +8,9 @@ SSRF-checked fetcher.
 
 ## Run
 
+The root command is `npm --prefix e2e test`. Build the frontend first. This
+scripted-provider harness makes no paid provider calls.
+
 From the repository root, after README steps 1–5:
 
 ```powershell

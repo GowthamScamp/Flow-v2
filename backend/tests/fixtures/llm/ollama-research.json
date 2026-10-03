@@ -1,0 +1,566 @@
+{
+  "version": 1,
+  "provider": "ollama",
+  "model": "qwen3.5:2b",
+  "origin": "live",
+  "calls": [
+    {
+      "request": {
+        "roles": [
+          "system",
+          "user"
+        ],
+        "tools": [
+          "web_search"
+        ]
+      },
+      "events": [
+        {
+          "delta": "The",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " user",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " wants",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " me",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " to",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " search",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " for",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " information",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " about",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " who",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " painted",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " the",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " Mona",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " Lisa",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " using",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " the",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " web",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "_search",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " tool",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ",",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " and",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " then",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " provide",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " a",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " one",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "-s",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "entence",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " answer",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " based",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " on",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " the",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " results",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ".",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " They",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " also",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " want",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " me",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " to",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " label",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " the",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " answer",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " as",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " \"",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "Limited",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " sources",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\"",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " since",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " these",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " are",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " canned",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " fixture",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " sources",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ".",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n\nLet",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " me",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " make",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " the",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " web",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "_search",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " call",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " first",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ".",
+          "type": "reasoning_delta"
+        },
+        {
+          "result": {
+            "message": {
+              "role": "assistant",
+              "content": null,
+              "tool_calls": [
+                {
+                  "id": "call_oa1l80hf",
+                  "name": "web_search",
+                  "arguments": "{\"query\":\"who painted the Mona Lisa\",\"max_results\":5}"
+                }
+              ],
+              "tool_call_id": null,
+              "name": null,
+              "provider_reasoning": "The user wants me to search for information about who painted the Mona Lisa using the web_search tool, and then provide a one-sentence answer based on the results. They also want me to label the answer as \"Limited sources\" since these are canned fixture sources.\n\nLet me make the web_search call first.",
+              "provider_reasoning_details": []
+            },
+            "stop_reason": "tool_calls",
+            "usage": {
+              "prompt_tokens": 509,
+              "completion_tokens": 108,
+              "total_tokens": 617,
+              "reasoning_tokens": null
+            },
+            "error": null
+          },
+          "type": "done"
+        }
+      ],
+      "outcome": "completed",
+      "failure": null
+    },
+    {
+      "request": {
+        "roles": [
+          "system",
+          "user",
+          "assistant",
+          "tool"
+        ],
+        "tools": [
+          "web_search"
+        ]
+      },
+      "events": [
+        {
+          "delta": "The",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " search",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " result",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " shows",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " that",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " Leonardo",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " da",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " Vinci",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " painted",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " the",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " Mona",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " Lisa",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ".",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " I",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " can",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " now",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " provide",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " a",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " one",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "-s",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "entence",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " answer",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " based",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " on",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " this",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " snippet",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ",",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " labeling",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " it",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " as",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " \"",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "Limited",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " sources",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\"",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " as",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " requested",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ".",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "Limited",
+          "type": "text_delta"
+        },
+        {
+          "delta": " sources",
+          "type": "text_delta"
+        },
+        {
+          "delta": ":",
+          "type": "text_delta"
+        },
+        {
+          "delta": " The",
+          "type": "text_delta"
+        },
+        {
+          "delta": " Mona",
+          "type": "text_delta"
+        },
+        {
+          "delta": " Lisa",
+          "type": "text_delta"
+        },
+        {
+          "delta": " was",
+          "type": "text_delta"
+        },
+        {
+          "delta": " painted",
+          "type": "text_delta"
+        },
+        {
+          "delta": " by",
+          "type": "text_delta"
+        },
+        {
+          "delta": " Leonardo",
+          "type": "text_delta"
+        },
+        {
+          "delta": " da",
+          "type": "text_delta"
+        },
+        {
+          "delta": " Vinci",
+          "type": "text_delta"
+        },
+        {
+          "delta": " in",
+          "type": "text_delta"
+        },
+        {
+          "delta": " the",
+          "type": "text_delta"
+        },
+        {
+          "delta": " early",
+          "type": "text_delta"
+        },
+        {
+          "delta": " 1",
+          "type": "text_delta"
+        },
+        {
+          "delta": "6",
+          "type": "text_delta"
+        },
+        {
+          "delta": "th",
+          "type": "text_delta"
+        },
+        {
+          "delta": " century",
+          "type": "text_delta"
+        },
+        {
+          "delta": ".",
+          "type": "text_delta"
+        },
+        {
+          "result": {
+            "message": {
+              "role": "assistant",
+              "content": "Limited sources: The Mona Lisa was painted by Leonardo da Vinci in the early 16th century.",
+              "tool_calls": [],
+              "tool_call_id": null,
+              "name": null,
+              "provider_reasoning": "The search result shows that Leonardo da Vinci painted the Mona Lisa. I can now provide a one-sentence answer based on this snippet, labeling it as \"Limited sources\" as requested.",
+              "provider_reasoning_details": []
+            },
+            "stop_reason": "end_turn",
+            "usage": {
+              "prompt_tokens": 676,
+              "completion_tokens": 62,
+              "total_tokens": 738,
+              "reasoning_tokens": null
+            },
+            "error": null
+          },
+          "type": "done"
+        }
+      ],
+      "outcome": "completed",
+      "failure": null
+    }
+  ]
+}

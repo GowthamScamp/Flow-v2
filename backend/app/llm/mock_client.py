@@ -28,6 +28,8 @@ from .base import (
     StreamEvent,
     StreamTextDelta,
 )
+from .recordings import RecordingLLMClient as RecordingLLMClient
+from .recordings import ReplayLLMClient as ReplayLLMClient
 
 
 @dataclass

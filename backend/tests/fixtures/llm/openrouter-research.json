@@ -1,0 +1,94 @@
+{
+  "version": 1,
+  "provider": "openrouter",
+  "model": "fixture-model",
+  "origin": "adapter_fixture",
+  "calls": [
+    {
+      "request": {
+        "roles": [
+          "system",
+          "user"
+        ],
+        "tools": [
+          "web_search"
+        ]
+      },
+      "events": [
+        {
+          "result": {
+            "message": {
+              "role": "assistant",
+              "content": null,
+              "tool_calls": [
+                {
+                  "id": "fixture_call_1",
+                  "name": "web_search",
+                  "arguments": "{\"query\": \"fixture research question\"}"
+                }
+              ],
+              "tool_call_id": null,
+              "name": null,
+              "provider_reasoning": null,
+              "provider_reasoning_details": []
+            },
+            "stop_reason": "tool_calls",
+            "usage": {
+              "prompt_tokens": 11,
+              "completion_tokens": 7,
+              "total_tokens": 18,
+              "reasoning_tokens": null
+            },
+            "error": null
+          },
+          "type": "done"
+        }
+      ],
+      "outcome": "completed",
+      "failure": null
+    },
+    {
+      "request": {
+        "roles": [
+          "system",
+          "user",
+          "assistant",
+          "tool"
+        ],
+        "tools": [
+          "web_search"
+        ]
+      },
+      "events": [
+        {
+          "delta": "Limited sources: no search provider configured.",
+          "type": "text_delta"
+        },
+        {
+          "result": {
+            "message": {
+              "role": "assistant",
+              "content": "Limited sources: no search provider configured.",
+              "tool_calls": [],
+              "tool_call_id": null,
+              "name": null,
+              "provider_reasoning": null,
+              "provider_reasoning_details": []
+            },
+            "stop_reason": "end_turn",
+            "usage": {
+              "prompt_tokens": 11,
+              "completion_tokens": 7,
+              "total_tokens": 18,
+              "reasoning_tokens": null
+            },
+            "error": null
+          },
+          "type": "done"
+        }
+      ],
+      "outcome": "completed",
+      "failure": null
+    }
+  ]
+}

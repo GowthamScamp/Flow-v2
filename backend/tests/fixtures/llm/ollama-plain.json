@@ -1,0 +1,875 @@
+{
+  "version": 1,
+  "provider": "ollama",
+  "model": "qwen3.5:2b",
+  "origin": "live",
+  "calls": [
+    {
+      "request": {
+        "roles": [
+          "system",
+          "user"
+        ],
+        "tools": []
+      },
+      "events": [
+        {
+          "delta": "Thinking",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " Process",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ":",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n\n1",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ".",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "  **",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "An",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "alyze",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " the",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " Request",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ":**",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n    *",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "   Input",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ":",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " \"",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "Reply",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " with",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " exactly",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ":",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " fixture",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " ready",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ".\"",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n    *",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "   Constraint",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ":",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " The",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " user",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " wants",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " me",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " to",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " reply",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " with",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " a",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " specific",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " string",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ":",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " \"",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "fixture",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " ready",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ".\"",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n    *",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "   Intent",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ":",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " This",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " is",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " likely",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " a",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " test",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " of",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " instruction",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " following",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " or",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " a",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " simple",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " confirmation",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " task",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ".",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n\n2",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ".",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "  **",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "Verify",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " Constraints",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ":**",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n    *",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "   The",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " constraint",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " says",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " \"",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "ex",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "actly",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ":",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " fixture",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " ready",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ".\"",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " (",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "including",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " the",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " period",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ").",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n    *",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "   I",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " need",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " to",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " ensure",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " no",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " extra",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " text",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ",",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " explanations",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ",",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " or",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " markdown",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " formatting",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " surrounds",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " this",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " string",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ".",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n\n3",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ".",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "  **",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "Form",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "ulate",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " Output",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ":**",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n    *",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "   Target",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " string",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ":",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " `",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "fixture",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " ready",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ".`",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n    *",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "   Check",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " for",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " hidden",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " characters",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " or",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " new",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "lines",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ".",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n    *",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "   Ensure",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " it",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " matches",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " the",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " prompt",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "'s",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " instruction",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " precisely",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ".",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n\n4",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ".",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "  **",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "Final",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " Decision",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ":**",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n    *",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "   Output",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " only",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " the",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " specified",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " text",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ".",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n\n5",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ".",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "  **",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "Execution",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ":**",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n    *",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "   Type",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " \"",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "fixture",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " ready",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ".\"",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n\n6",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ".",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "  **",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "Safety",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " Check",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ":**",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n    *",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "   Does",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " this",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " violate",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " any",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " policies",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "?",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " No",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ",",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " it",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "'s",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " a",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " simple",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " string",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " output",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " request",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ".",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n    *",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "   Is",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " it",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " helpful",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "?",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " Yes",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ",",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " it",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " ful",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "fills",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " the",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " user",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "'s",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " instruction",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " directly",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ".",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n\n7",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ".",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "  **",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "Final",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " Output",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " Generation",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ":**",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n    *",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "   fixture",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " ready",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ".",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "fixture",
+          "type": "text_delta"
+        },
+        {
+          "delta": " ready",
+          "type": "text_delta"
+        },
+        {
+          "delta": ".",
+          "type": "text_delta"
+        },
+        {
+          "result": {
+            "message": {
+              "role": "assistant",
+              "content": "fixture ready.",
+              "tool_calls": [],
+              "tool_call_id": null,
+              "name": null,
+              "provider_reasoning": "Thinking Process:\n\n1.  **Analyze the Request:**\n    *   Input: \"Reply with exactly: fixture ready.\"\n    *   Constraint: The user wants me to reply with a specific string: \"fixture ready.\"\n    *   Intent: This is likely a test of instruction following or a simple confirmation task.\n\n2.  **Verify Constraints:**\n    *   The constraint says \"exactly: fixture ready.\" (including the period).\n    *   I need to ensure no extra text, explanations, or markdown formatting surrounds this string.\n\n3.  **Formulate Output:**\n    *   Target string: `fixture ready.`\n    *   Check for hidden characters or newlines.\n    *   Ensure it matches the prompt's instruction precisely.\n\n4.  **Final Decision:**\n    *   Output only the specified text.\n\n5.  **Execution:**\n    *   Type \"fixture ready.\"\n\n6.  **Safety Check:**\n    *   Does this violate any policies? No, it's a simple string output request.\n    *   Is it helpful? Yes, it fulfills the user's instruction directly.\n\n7.  **Final Output Generation:**\n    *   fixture ready.",
+              "provider_reasoning_details": []
+            },
+            "stop_reason": "end_turn",
+            "usage": {
+              "prompt_tokens": 36,
+              "completion_tokens": 265,
+              "total_tokens": 301,
+              "reasoning_tokens": null
+            },
+            "error": null
+          },
+          "type": "done"
+        }
+      ],
+      "outcome": "completed",
+      "failure": null
+    }
+  ]
+}

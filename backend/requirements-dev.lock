@@ -1,6 +1,7 @@
 -r requirements.lock
 altgraph==0.17.5
 cfgv==3.5.0
+coverage==7.16.2
 distlib==0.4.3
 ast-serialize==0.12.1
 httpx2==2.12.0
@@ -21,6 +22,7 @@ pyinstaller==6.21.0
 pyinstaller-hooks-contrib==2026.6
 python-discovery==1.6.1
 pytest==9.1.1
+pytest-cov==7.1.0
 pytest-asyncio==1.4.0
 pygments==2.21.0
 pywin32-ctypes==0.2.3

@@ -1,0 +1,406 @@
+{
+  "version": 1,
+  "provider": "ollama",
+  "model": "qwen3.5:2b",
+  "origin": "live",
+  "calls": [
+    {
+      "request": {
+        "roles": [
+          "system",
+          "user"
+        ],
+        "tools": [
+          "read_file"
+        ]
+      },
+      "events": [
+        {
+          "delta": "The",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " user",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " is",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " asking",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " me",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " to",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " first",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " call",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " read",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "_file",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " for",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " sample",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ".py",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " and",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " then",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " tell",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " them",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " what",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " add",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "(",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "1",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ",",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 2",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ")",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " returns",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ".",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " I",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " need",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " to",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " use",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " the",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " read",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "_file",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " tool",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " once",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " before",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " answering",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ".",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n\nLet",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " me",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " read",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " the",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " file",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " first",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ".",
+          "type": "reasoning_delta"
+        },
+        {
+          "result": {
+            "message": {
+              "role": "assistant",
+              "content": null,
+              "tool_calls": [
+                {
+                  "id": "call_7j5gvney",
+                  "name": "read_file",
+                  "arguments": "{\"file_path\":\"sample.py\"}"
+                }
+              ],
+              "tool_call_id": null,
+              "name": null,
+              "provider_reasoning": "The user is asking me to first call read_file for sample.py and then tell them what add(1, 2) returns. I need to use the read_file tool once before answering.\n\nLet me read the file first.",
+              "provider_reasoning_details": []
+            },
+            "stop_reason": "tool_calls",
+            "usage": {
+              "prompt_tokens": 392,
+              "completion_tokens": 77,
+              "total_tokens": 469,
+              "reasoning_tokens": null
+            },
+            "error": null
+          },
+          "type": "done"
+        }
+      ],
+      "outcome": "completed",
+      "failure": null
+    },
+    {
+      "request": {
+        "roles": [
+          "system",
+          "user",
+          "assistant",
+          "tool"
+        ],
+        "tools": [
+          "read_file"
+        ]
+      },
+      "events": [
+        {
+          "delta": "Now",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " I",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " can",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " see",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " the",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " add",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " function",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ".",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " When",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " you",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " call",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " add",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "(",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "1",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ",",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 2",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "),",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " it",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " returns",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 1",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " +",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 2",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " =",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 3",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ".",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "add",
+          "type": "text_delta"
+        },
+        {
+          "delta": "(",
+          "type": "text_delta"
+        },
+        {
+          "delta": "1",
+          "type": "text_delta"
+        },
+        {
+          "delta": ",",
+          "type": "text_delta"
+        },
+        {
+          "delta": " 2",
+          "type": "text_delta"
+        },
+        {
+          "delta": ")",
+          "type": "text_delta"
+        },
+        {
+          "delta": " returns",
+          "type": "text_delta"
+        },
+        {
+          "delta": " 3",
+          "type": "text_delta"
+        },
+        {
+          "delta": ".",
+          "type": "text_delta"
+        },
+        {
+          "result": {
+            "message": {
+              "role": "assistant",
+              "content": "add(1, 2) returns 3.",
+              "tool_calls": [],
+              "tool_call_id": null,
+              "name": null,
+              "provider_reasoning": "Now I can see the add function. When you call add(1, 2), it returns 1 + 2 = 3.",
+              "provider_reasoning_details": []
+            },
+            "stop_reason": "end_turn",
+            "usage": {
+              "prompt_tokens": 559,
+              "completion_tokens": 44,
+              "total_tokens": 603,
+              "reasoning_tokens": null
+            },
+            "error": null
+          },
+          "type": "done"
+        }
+      ],
+      "outcome": "completed",
+      "failure": null
+    }
+  ]
+}

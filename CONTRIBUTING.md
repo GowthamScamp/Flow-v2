@@ -42,6 +42,19 @@ including backend and frontend tests, type checks, production build, generated
 API freshness and the secret scan. End-to-end tests run with
 `npm --prefix e2e test`; Electron coverage requires Windows.
 
+Generate coverage from the repository root with:
+
+```powershell
+backend/.venv/Scripts/python.exe -m pytest backend/tests --cov=app --cov-config=backend/pyproject.toml --cov-report=html:qa-artifacts/coverage/backend-html --cov-report=json:qa-artifacts/coverage/backend.json --cov-report=term
+npm --prefix frontend run test:coverage
+```
+
+Reports are ignored artifacts under `qa-artifacts/coverage`. Run coverage
+separately from local model inference. Frontend workers are bounded to keep
+jsdom and instrumentation within laptop/CI memory limits. Provider recordings
+and their live/synthetic provenance are documented in
+[the fixture guide](backend/tests/fixtures/llm/README.md).
+
 Finish the frontend build before running backend or Electron integration tests:
 those tests read renderer assets and their content-security-policy hashes.
 Concurrent rebuilding can create inconsistent asset snapshots.

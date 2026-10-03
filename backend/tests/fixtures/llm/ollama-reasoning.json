@@ -1,0 +1,1159 @@
+{
+  "version": 1,
+  "provider": "ollama",
+  "model": "qwen3.5:2b",
+  "origin": "live",
+  "calls": [
+    {
+      "request": {
+        "roles": [
+          "system",
+          "user"
+        ],
+        "tools": []
+      },
+      "events": [
+        {
+          "delta": "Thinking",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " Process",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ":",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n\n1",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ".",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "  **",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "An",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "alyze",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " the",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " Request",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ":**",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n    *",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "   Task",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ":",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " Calculate",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " the",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " product",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " of",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 1",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "7",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " and",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 2",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "3",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ".",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n    *",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "   Constraint",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ":",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " Think",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " briefly",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " and",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " give",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " the",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " answer",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ".",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n\n2",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ".",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "  **",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "Perform",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " Calculation",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ":**",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n    *",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "   $",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "1",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "7",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " \\",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "times",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 2",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "3",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "$",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n    *",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "   Method",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 1",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " (",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "Standard",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "):",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n        *",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "   $",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "1",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "7",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " \\",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "times",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 2",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "0",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " =",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 3",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "4",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "0",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "$",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n        *",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "   $",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "1",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "7",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " \\",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "times",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 3",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " =",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 5",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "1",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "$",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n        *",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "   $",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "3",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "4",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "0",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " +",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 5",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "1",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " =",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 3",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "9",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "1",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "$",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n    *",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "   Method",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 2",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " (",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "Break",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "down",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "):",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n        *",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "   $(",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "2",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "0",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " -",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 3",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ")",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " \\",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "times",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 1",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "7",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " =",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 3",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "4",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "0",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " -",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 5",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "1",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " =",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 2",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "8",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "9",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "$",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "?",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " Wait",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ",",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " no",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ".",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n        *",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "   $",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "1",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "7",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " \\",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "times",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 2",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "3",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " =",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 1",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "7",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " \\",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "times",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " (",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "2",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "0",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " +",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 3",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ")$",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n        *",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "   $",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "1",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "7",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " \\",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "times",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 2",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "0",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " =",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 3",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "4",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "0",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "$",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n        *",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "   $",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "1",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "7",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " \\",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "times",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 3",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " =",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 5",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "1",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "$",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n        *",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "   $",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "3",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "4",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "0",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " +",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 5",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "1",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " =",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 3",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "9",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "1",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "$",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n    *",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "   Method",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 3",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " (",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "M",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "ental",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " Math",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "):",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n        *",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "   $",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "1",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "7",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " \\",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "times",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 2",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "3",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " \\",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "approx",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 1",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "7",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " \\",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "times",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 2",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "5",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " =",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 4",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "2",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "5",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "$.",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " So",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " it",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " should",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " be",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " less",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ".",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n        *",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "   $",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "1",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "7",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " \\",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "times",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 2",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "0",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " =",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 3",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "4",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "0",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "$.",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n        *",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "   $",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "1",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "7",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " \\",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "times",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 3",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " =",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 5",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "1",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "$.",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n        *",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "   $",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "3",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "4",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "0",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " +",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 5",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "1",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " =",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 3",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "9",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "1",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "$.",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n\n3",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ".",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "  **",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "Verify",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": ":**",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n    *",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "   $",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "1",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "0",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " \\",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "times",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 2",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "3",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " =",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 2",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "3",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "0",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "$",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "\n    *",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "   $",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "7",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " \\",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": "times",
+          "type": "reasoning_delta"
+        },
+        {
+          "delta": " 2",
+          "type": "reasoning_delta"
+        },
+        {
+          "result": {
+            "message": {
+              "role": "assistant",
+              "content": null,
+              "tool_calls": [],
+              "tool_call_id": null,
+              "name": null,
+              "provider_reasoning": "Thinking Process:\n\n1.  **Analyze the Request:**\n    *   Task: Calculate the product of 17 and 23.\n    *   Constraint: Think briefly and give the answer.\n\n2.  **Perform Calculation:**\n    *   $17 \\times 23$\n    *   Method 1 (Standard):\n        *   $17 \\times 20 = 340$\n        *   $17 \\times 3 = 51$\n        *   $340 + 51 = 391$\n    *   Method 2 (Breakdown):\n        *   $(20 - 3) \\times 17 = 340 - 51 = 289$? Wait, no.\n        *   $17 \\times 23 = 17 \\times (20 + 3)$\n        *   $17 \\times 20 = 340$\n        *   $17 \\times 3 = 51$\n        *   $340 + 51 = 391$\n    *   Method 3 (Mental Math):\n        *   $17 \\times 23 \\approx 17 \\times 25 = 425$. So it should be less.\n        *   $17 \\times 20 = 340$.\n        *   $17 \\times 3 = 51$.\n        *   $340 + 51 = 391$.\n\n3.  **Verify:**\n    *   $10 \\times 23 = 230$\n    *   $7 \\times 2",
+              "provider_reasoning_details": []
+            },
+            "stop_reason": "end_turn",
+            "usage": {
+              "prompt_tokens": 46,
+              "completion_tokens": 384,
+              "total_tokens": 430,
+              "reasoning_tokens": null
+            },
+            "error": null
+          },
+          "type": "done"
+        }
+      ],
+      "outcome": "completed",
+      "failure": null
+    }
+  ]
+}
