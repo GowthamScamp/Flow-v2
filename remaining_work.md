@@ -10,7 +10,7 @@
 Verified execution checkpoints (details and commands in PROGRESS.md):
 - [x] **1.0** — security patch, audits, Windows artifacts/fuses/smokes and renderer screenshot audit (7911758).
 - [x] **1.10** — migration ledger/backups, WAL recovery, retention, future-version refusal and failure rollback.
-- [ ] **1.1** — implementation ready; fresh clone with spaces is under verification.
+- [x] **1.1** — fresh setup with spaces, automatic missing-renderer build and real Electron flow verified.
 - [ ] **1.2** — strict typing in progress; remaining errors are tracked, not suppressed.
 
 This is the hand-off for the coding agent that finishes the production overhaul. It is self-contained: read it
@@ -29,7 +29,7 @@ top to bottom once, then work task by task. Everything here is derived from the 
 | Phase | Name | State | Tasks |
 | --- | --- | --- | --- |
 | 0 | Discovery & audit | **Done** (`712c441`) | — |
-| 1 | Foundations | Pending | 11 |
+| 1 | Foundations | In progress (1.0, 1.1, 1.10 verified) | 11 |
 | 2 | Shared core | Pending | 9 |
 | 3 | App shell, design system, UI sweep | Pending | 8 |
 | 4 | Chat mode | Pending | 12 |
@@ -39,8 +39,8 @@ top to bottom once, then work task by task. Everything here is derived from the 
 | 8 | Hardening | Pending | 5 |
 | 9 | Final verification | Pending | 6 |
 
-**81 tasks remain.** Execute them in the order listed in section 7: inside each phase the order is the
-dependency order.
+**81 tasks in scope; 3 verified, 78 remaining.** Use the approved ordering in PLAN.md, retaining every
+acceptance criterion in section 7 below.
 
 ### Read these first (all in the repo)
 

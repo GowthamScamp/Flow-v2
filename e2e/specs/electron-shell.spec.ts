@@ -14,7 +14,11 @@ import { LLM_BASE_URL } from "../support/ports";
 
 const LABEL = process.env.AUDIT_LABEL ?? "before";
 const OUT = path.resolve(__dirname, "..", "..", "qa-artifacts", LABEL, "electron");
-const DESKTOP = path.resolve(__dirname, "..", "..", "desktop");
+// Exercise README-only installation in an isolated clone without changing the
+// scripted model or the shell acceptance flow.
+const DESKTOP = process.env.E2E_DESKTOP_DIR
+  ? path.resolve(process.env.E2E_DESKTOP_DIR)
+  : path.resolve(__dirname, "..", "..", "desktop");
 
 function electronBinary(): string {
   const pointer = path.join(DESKTOP, "node_modules", "electron", "path.txt");

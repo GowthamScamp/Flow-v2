@@ -84,11 +84,16 @@ without any of them.
 ### 2. Clone the repository
 
 ```powershell
-git clone https://github.com/GowthamScamp/open Friday-Studio.git
-cd open Friday-Studio
+git clone https://github.com/GowthamScamp/Orion-Studio.git
+cd Orion-Studio
 ```
 
 ### 3. Install backend dependencies
+
+For automatic setup on Windows, run `./scripts/setup.ps1` from PowerShell. On Linux,
+run `bash scripts/setup.sh`. Both install the backend, all three npm workspaces and
+build the renderer. Add `-InstallBrowser` (Windows) or `--install-browser` (Linux)
+to install Chromium for end-to-end tests. The manual equivalent follows below.
 
 ```powershell
 cd backend
@@ -129,11 +134,13 @@ cd desktop
 npm start
 ```
 
-This starts the backend, builds the frontend in dev mode, and opens the open Friday
-desktop window. Leave the terminal running while you use the app; closing the
+This builds the frontend if its production output is missing, starts the backend,
+and opens the open Friday desktop window. After frontend source changes, run
+`npm --prefix frontend run build` from the repository root to refresh that output.
+Leave the terminal running while you use the app; closing the
 terminal or pressing `Ctrl C` in it stops open Friday.
 
-The first launch opens onboarding, then the Coding/Research workflow chooser.
+The first launch opens onboarding, then the Chat/Code/Research workflow chooser.
 No model provider is required to explore the app — see [Using
 open Friday](#using-open-friday) below. To connect a real model, open **Settings →
 Providers** inside the app once it's running (OpenRouter needs only an API

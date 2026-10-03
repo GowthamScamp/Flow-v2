@@ -319,7 +319,7 @@ Status against each spec requirement: **Present** (meets it), **Partial** (exist
 | G-1.7 | Secrets in the OS store, never in logs; redaction everywhere | Partial | Credential Manager store and audit redaction exist; backend stderr reaches `desktop.log` unredacted (B-022); raw exception text reaches the UI (`ws.py` `fail_run(f"turn failed: {exc}")`). | 1.7 |
 | G-1.8 | Global error boundary, global handlers, typed errors, actionable messages | Partial | One root `frontend/src/app/ErrorBoundary.tsx`; no `unhandledrejection` handler; no FastAPI catch-all (B-020); ~65 ad-hoc error codes; 18 swallowed exceptions (B-021). | 1.8 |
 | G-1.9 | Structured rotating log in app data + Export diagnostics | Missing | Backend configures no logging; `desktop.log` is plain text; diagnostics show metadata but cannot be exported. | 1.9 |
-| G-1.10 | Versioned SQLite migrations in app data, backup before each | Partial | `settings.db` has ordered migrations with a ledger; `code_chat.db` re-runs column checks on every boot with no ledger; neither is backed up before migrating. | 1.10 |
+| G-1.10 | Versioned SQLite migrations in app data, backup before each | Fixed 65fc73c | Ordered transcript ledger, SQLite backup API for both stores, WAL-safe copies, retention and transactional failure recovery; nine regressions. | 1.10 |
 
 ### 6.2 Shared core (spec Phase 2)
 

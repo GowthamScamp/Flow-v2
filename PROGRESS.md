@@ -23,8 +23,12 @@ plan on 2026-10-03 and requested execution, with explicit cross-checks against r
   pass overlapped packaging's frontend rebuild. Artifacts: qa-artifacts/security-tailwind4/.
   Note: the targeted rerun used the harness default label, refreshing before/360-dark; its corrected
   captures/report were copied to security-tailwind4/360-dark. Other original baseline groups remain.
-- 1.1 install path: implementation ready; three setup-helper regressions and PowerShell syntax pass;
-  fresh-clone acceptance pending.
+- [x] 1.1 install path: three setup-helper regressions and PowerShell syntax pass. Fresh local clone plus
+  candidate setup/dev/README files installed from scratch under `.test-runtime/README install with spaces`.
+  setup.ps1 completed; first launch rebuilt a deliberately missing renderer and passed authenticated boot.
+  The Electron onboarding/chat/diagnostics/shutdown acceptance passed (31.1 s). Linux script supplied;
+  native Linux installation remains unverified. Full gate: backend 805/4 existing skips, frontend 463,
+  config types/build/contracts/Ruff/compile/pip/secret checks pass. Phase 9 will repeat on the final commit.
 - [x] 1.10 migration backups: nine new recovery tests pass; full backend **805 passed / 4 existing skips**.
   Transcript v7 baseline now upgrades transactionally to v8 (migration ledger only), preserving IDs/content;
   older schemas retain their repair path. Both stores back up pending upgrades through SQLite's backup API,
@@ -38,7 +42,7 @@ plan on 2026-10-03 and requested execution, with explicit cross-checks against r
   frontend 463 passed; typecheck/build/contracts/Electron smoke passed. Five audit reproductions confirm bugs.
 - No paid calls made; OpenRouter spend **US$0 / US$5**.
 
-Local task commits: 1.0 **7911758**. Task 1.10 commit is recorded by the next ledger update.
+Local task commits: 1.0 **7911758**, 1.10 **65fc73c**. Task 1.1 commit is recorded by the next ledger update.
 
 ## Phase 0 checklist
 
@@ -74,17 +78,17 @@ and the defect register.
 
 ## Next
 
-Phase 1 in PLAN.md order, starting with 1.0 — the security patch (Electron ≥ 43.5.0, pypdf ≥ 6.19.0,
-urllib3 ≥ 2.8.0), because B-005–B-007 are P0.
+Finish strict typing (1.2), then establish lint/format/pre-commit and provider fixtures before config,
+redaction, errors and diagnostics. Migration backups (1.10) already precede all further schema work.
 
 ## Decisions
 
 Full records in [docs/DECISIONS.md](docs/DECISIONS.md):
 
-- ADR-001 desktop only — *proposed*
+- ADR-001 desktop only — accepted
 - ADR-002 keep CodeMirror 6 — accepted
-- ADR-003 hybrid graph engine (graphify per-file parsers + our incremental index) — *proposed*
-- ADR-004 Sigma.js + graphology renderer — *proposed*
+- ADR-003 hybrid graph engine — accepted, conditional on the Phase 6 feasibility spike
+- ADR-004 Sigma.js + graphology renderer — accepted (dagre default)
 - ADR-005 should-haves in scope (chat web tools, canvas, projects; MCP deferred) — accepted
 - ADR-006 live verification on Ollama + OpenRouter, fixtures for the rest — accepted
 - ADR-007 Anthropic model defaults — *proposed*
