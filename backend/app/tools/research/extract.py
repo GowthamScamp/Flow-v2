@@ -23,7 +23,7 @@ class _ValidatedPublicURL(str):
 
     addresses: tuple[str, ...]
 
-    def __new__(cls, value: str, addresses: list[str]):
+    def __new__(cls, value: str, addresses: list[str]) -> _ValidatedPublicURL:
         instance = super().__new__(cls, value)
         instance.addresses = tuple(addresses)
         return instance
@@ -135,7 +135,7 @@ class _TextExtractor(HTMLParser):
         self.title: str | None = None
         self._in_title = False
 
-    def handle_starttag(self, tag: str, attrs) -> None:
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         del attrs
         if tag in _SKIP_SUBTREES:
             self._skip_depth += 1

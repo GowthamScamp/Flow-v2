@@ -51,7 +51,7 @@ ClientMessage: TypeAlias = (
     | CancelMessage
 )
 
-CLIENT_MESSAGE_ADAPTER = TypeAdapter(
+CLIENT_MESSAGE_ADAPTER: TypeAdapter[ClientMessage] = TypeAdapter(
     Annotated[
         ClientMessage,
         Field(discriminator="type"),

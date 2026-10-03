@@ -657,6 +657,8 @@ async def _terminate_posix_process_group(
         return None
 
     def signal_group(number: int) -> bool:
+        if sys.platform == "win32":
+            return False
         try:
             os.killpg(os.getpgid(process.pid), number)
             return True

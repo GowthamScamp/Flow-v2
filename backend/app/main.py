@@ -19,6 +19,7 @@ import base64
 import hashlib
 import os
 import re
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -45,7 +46,7 @@ from .ws import chat_socket
 
 
 @asynccontextmanager
-async def _lifespan(_app: FastAPI):
+async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
     # A process-local run registry cannot survive a backend crash. Reconcile
     # durable non-terminal rows once, before accepting work, so Task Center never
     # reports ghost runs as active forever.
@@ -253,11 +254,13 @@ if _FRONTEND is not None:
                 status_code=404,
                 detail={"code": "not_found", "message": "No such endpoint."},
             )
-        candidate = (_FRONTEND / full_path).resolve()
+        frontend = _FRONTEND
+        assert frontend is not None
+        candidate = (frontend / full_path).resolve()
         # Keep the traversal guard: only serve files genuinely inside the bundle.
-        if full_path and candidate.is_file() and candidate.is_relative_to(_FRONTEND):
+        if full_path and candidate.is_file() and candidate.is_relative_to(frontend):
             return FileResponse(candidate, headers=_SPA_HEADERS)
-        return FileResponse(_FRONTEND / "index.html", headers=_SPA_HEADERS)
+        return FileResponse(frontend / "index.html", headers=_SPA_HEADERS)
 
 
 def frontend_is_bundled() -> bool:

@@ -328,7 +328,7 @@ class AuditLog:
         *,
         session_id: str | None = None,
         run_id: str | None = None,
-    ):
+    ) -> Iterator[str]:
         """Stream redacted retained records without loading the log into memory."""
         for record in self._iter_records():
             if session_id is not None and record.get("session_id") != session_id:

@@ -526,6 +526,10 @@ class ProviderProfilePublic(StrictModel):
         return cls.model_validate(data)
 
 
+def _default_search_sources() -> list[Literal["web", "academic", "discussions"]]:
+    return ["web"]
+
+
 class SearchProfile(StrictModel):
     """Persisted search configuration containing only an opaque secret reference."""
 
@@ -547,7 +551,7 @@ class SearchProfile(StrictModel):
     # the OpenAPI schema carries the constraint through to the generated client,
     # the same reasoning as ResearchSettings.search_backend.
     sources: list[Literal["web", "academic", "discussions"]] = Field(
-        default_factory=lambda: ["web"], max_length=3
+        default_factory=_default_search_sources, max_length=3
     )
     # Framing passed to Perplexica's own answering model. No key material; this
     # only shapes how it writes, which is what turns a search into an analysis.
@@ -632,7 +636,7 @@ class SearchProfileCreate(StrictModel):
     embedding_model: str | None = Field(default=None, max_length=200)
     optimization_mode: Literal["speed", "balanced", "quality"] = "balanced"
     sources: list[Literal["web", "academic", "discussions"]] = Field(
-        default_factory=lambda: ["web"], max_length=3
+        default_factory=_default_search_sources, max_length=3
     )
     system_instructions: str | None = Field(default=None, max_length=4_000)
     enabled: bool = True
@@ -676,7 +680,7 @@ class SearchProfilePublic(StrictModel):
     embedding_model: str | None = None
     optimization_mode: Literal["speed", "balanced", "quality"] = "balanced"
     sources: list[Literal["web", "academic", "discussions"]] = Field(
-        default_factory=lambda: ["web"], max_length=3
+        default_factory=_default_search_sources, max_length=3
     )
     system_instructions: str | None = Field(default=None, max_length=4_000)
     enabled: bool

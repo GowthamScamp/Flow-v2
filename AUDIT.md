@@ -228,8 +228,8 @@ the place named).
 
 | ID | Sev | Area | Defect | Repro / evidence | Verified | Status | Task |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| B-001 | P1 | Docs | README clone command points at `GowthamScamp/open Friday-Studio.git` (a space, wrong name); the repo is `Orion-Studio`. | README §2 | run | Open | 1.1 |
-| B-002 | P1 | Install | Following the README exactly, `npm start` opens a window showing `{"detail":"Not Found"}`: the dev shell serves `frontend/dist`, which no step builds, while the README claims `npm start` builds the frontend. | Fresh clone → steps 3–5 → `cd desktop; npm start`. `desktop/electron/main.cjs` `frontendDir()` | run | Open | 1.1 |
+| B-001 | P1 | Docs | README clone command points at `GowthamScamp/open Friday-Studio.git` (a space, wrong name); the repo is `Orion-Studio`. | README §2 | run | Fixed 2e95958 | 1.1 |
+| B-002 | P1 | Install | Following the README exactly, `npm start` opens a window showing `{"detail":"Not Found"}`: the dev shell serves `frontend/dist`, which no step builds, while the README claims `npm start` builds the frontend. | Fresh clone → steps 3–5 → `cd desktop; npm start`. `desktop/electron/main.cjs` `frontendDir()` | run | Fixed 2e95958 | 1.1 |
 | B-003 | P1 | Packaging | The packaged app has no code graph unless the user separately installs graphify on PATH: it is not in the backend lock, the PyInstaller spec or the bundled resources. | `backend/app/graph/runtime.py` `resolve_binary()` uses `shutil.which("graphify")` | code | Open | 6.1, 8.4 |
 | B-004 | P2 | CI | Generated API contracts were stale (the `/health` description), failing the CI contract gate. | `npm --prefix frontend run generate:api` + `git diff` | tool | **Fixed** `355dc51` | — |
 | B-005 | P0 | Security | Shipped Electron 43.2.0 has four high advisories (GHSA-gr2m-v5gq-v685, GHSA-j84w-jfhq-vhvj, GHSA-9qh4-3jw8-366w, GHSA-qmv3-fv6v-rmhq); fixed in 43.5.0. | `npm --prefix desktop audit` | tool | Fixed 7911758 | 1.0 |
@@ -240,8 +240,8 @@ the place named).
 | B-010 | P1 | Streaming | Stopping a reply (or a mid-stream failure) throws away the text already streamed: the stored transcript and the model's next context get "Turn stopped by the user." instead. | Repro B-010: slow answer, stop after `word5`, read `GET /api/v1/sessions/{id}` history | run | Open | 2.6 |
 | B-011 | P1 | Rendering | A fenced code block without a language tag renders as a one-line inline code chip: line breaks collapse and there is no Copy button. | Repro B-011. `frontend/src/components/MarkdownMessage.tsx` `pre`/`code` overrides | run | Open | 4.2 |
 | B-012 | P1 | Shortcuts | Ctrl+N does nothing while the composer has focus, which is most of the time. | Repro B-012. Workbench key handler returns early on `isEditableTarget` | run | Open | 3.3 |
-| B-013 | P3 | Docs | The README is tracked as `readme.md` while every reference says `README.md`; a fresh clone shows the lowercase name. | `git ls-files` | tool | Open | 1.1 |
-| B-014 | P3 | Docs | README text is stale: "onboarding, then the Coding/Research workflow chooser" (there are three modes); says `npm start` builds the frontend. | README "Install and run locally" | code | Open | 1.1 |
+| B-013 | P3 | Docs | The README is tracked as `readme.md` while every reference says `README.md`; a fresh clone shows the lowercase name. | `git ls-files` | tool | Fixed 2e95958 | 1.1 |
+| B-014 | P3 | Docs | README text is stale: "onboarding, then the Coding/Research workflow chooser" (there are three modes); says `npm start` builds the frontend. | README "Install and run locally" | code | Fixed 2e95958 | 1.1 |
 | B-015 | P3 | Security | Responses other than the app shell carry no CSP, so the dev window logs Electron's "Insecure Content-Security-Policy" warning on a 404. | Clean-clone run (B-002) console | run | Open | 1.8 |
 | B-016 | P2 | Settings | Closing Settings discards unsaved edits without a word — deliberately ("close without saving"), which conflicts with the spec's "changes save immediately". | Settings → Agent → change a limit → Esc → reopen: value reverted. `SettingsDrawer.tsx` (unmount on close, documented), `SettingsView.tsx` "Save changes" footer | code | Open | 3.2 |
 | B-017 | P2 | Trace | Tool-call duration is timed in the browser from when the card mounts, so it is wrong after the virtualized list remounts it and missing for history; the approval decision is not shown. | `ToolCallCard.tsx` `useRef(Date.now())` | code | Open | 5.9 |
@@ -310,8 +310,8 @@ Status against each spec requirement: **Present** (meets it), **Partial** (exist
 
 | ID | Requirement | Status | Evidence and gap | Task |
 | --- | --- | --- | --- | --- |
-| G-1.1 | Clean install with documented Windows commands | Partial | Works only with an undocumented frontend build; clone URL broken (B-001, B-002). | 1.1 |
-| G-1.2 | Strict typing (TS strict; mypy or pyright) | Partial | `frontend/tsconfig.json` is strict but skips `vite.config.ts`/`vitest.config.ts`; no Python type checker; 4 `# type: ignore` in `backend/app`. | 1.2 |
+| G-1.1 | Clean install with documented Windows commands | Fixed 2e95958 | Fresh setup in a path with spaces, missing-renderer boot check and real Electron onboarding/chat/diagnostics/shutdown pass. | 1.1 |
+| G-1.2 | Strict typing (TS strict; mypy or pyright) | Verified 1.2 | Strict TS app/config checks and mypy on 121 app modules for Windows/Linux paths; four ignores removed; task commit recorded next update. | 1.2 |
 | G-1.3 | Linter + formatter + pre-commit hook | Missing | Ruff runs only from CI with a narrow rule set and no `[tool.ruff]` config; no ESLint/Prettier; no pre-commit config. | 1.3 |
 | G-1.4 | Unit/integration/e2e harness; mock LLM with recorded fixtures | Partial | pytest (796) and vitest (463) exist; `llm/mock_client.py` plays hand-written scenarios, no recorded provider streams; Playwright e2e added in Phase 0 (`e2e/`). | 1.4 |
 | G-1.5 | CI on Windows and Linux: install, lint, typecheck, test, build | Partial | `.github/workflows/build-windows.yml` and `build-ubuntu.yml` build and test; no e2e, no TS lint, no type check for Python. | 1.5 |

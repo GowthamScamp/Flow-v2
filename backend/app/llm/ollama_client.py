@@ -316,12 +316,12 @@ class OllamaClient:
         ) as response:
             if response.status_code >= 400:
                 body = await _bounded_response_json(response)
-                message = provider_error_message(
+                error_message = provider_error_message(
                     body, fallback=f"Ollama returned HTTP {response.status_code}"
                 )
                 code = "model_missing" if response.status_code == 404 else "ollama_error"
                 raise ProviderConnectionError(
-                    message,
+                    error_message,
                     code=code,
                     retryable=response.status_code == 429 or response.status_code >= 500,
                 )

@@ -38,7 +38,9 @@ class SearchResponse:
 @runtime_checkable
 class SearchProvider(Protocol):
     #: "tavily" | "mock" — for display/health.
-    name: str
+    @property
+    def name(self) -> str:
+        ...
 
     async def search(self, query: str, *, max_results: int = 5) -> list[SearchResult]:
         ...
@@ -52,7 +54,9 @@ class AnswerSearchProvider(Protocol):
     existing plain providers are untouched by this widening.
     """
 
-    name: str
+    @property
+    def name(self) -> str:
+        ...
 
     async def search(self, query: str, *, max_results: int = 5) -> list[SearchResult]:
         ...

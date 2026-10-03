@@ -30,6 +30,9 @@ dev = [
     "pytest-asyncio>=0.23",
     "httpx2>=2.12",
     "ruff>=0.16.2",
+    "mypy==2.4.0",
+    "types-pywin32==312.0.0.20260928",
+    "types-reportlab==5.0.0.20260911",
     # Dependency vulnerability scanning, matching the CI gate. Deliberately not
     # in requirements-dev.lock: that lock builds the environment PyInstaller
     # freezes from, and an audit tool has no business inside the shipped app.
@@ -58,3 +61,14 @@ testpaths = ["tests"]
 markers = [
     "live: explicitly enabled tests that contact user-supplied real services",
 ]
+
+[tool.mypy]
+strict = true
+plugins = ["pydantic.mypy"]
+files = ["app"]
+cache_dir = ".mypy_cache"
+
+[[tool.mypy.overrides]]
+# Optional external package without stubs; application modules remain strict.
+module = ["keyring"]
+ignore_missing_imports = true

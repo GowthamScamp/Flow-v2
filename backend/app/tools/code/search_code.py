@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import threading
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -187,7 +188,7 @@ def _python_search(pattern: str, root: Path, workspace: Path, glob: Any) -> Tool
     return ToolResult.success("\n".join(matches) if matches else "(no matches)")
 
 
-def _walk_files(root: Path):
+def _walk_files(root: Path) -> Iterator[Path]:
     for p in root.rglob("*"):
         if p.is_dir():
             continue

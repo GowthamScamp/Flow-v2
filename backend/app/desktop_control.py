@@ -13,6 +13,7 @@ import ipaddress
 from typing import Protocol
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from starlette.applications import Starlette
 
 from .auth import require_desktop_control_auth
 
@@ -26,14 +27,14 @@ class GracefulServer(Protocol):
 _SERVER_STATE_ATTRIBUTE = "_open_friday_uvicorn_server"
 
 
-def attach_runtime_server(application: object, server: GracefulServer) -> None:
+def attach_runtime_server(application: Starlette, server: GracefulServer) -> None:
     """Attach the process-owning server without importing Uvicorn here."""
 
     state = application.state
     setattr(state, _SERVER_STATE_ATTRIBUTE, server)
 
 
-def detach_runtime_server(application: object, server: GracefulServer) -> None:
+def detach_runtime_server(application: Starlette, server: GracefulServer) -> None:
     """Remove only the server instance installed by ``attach_runtime_server``."""
 
     state = application.state

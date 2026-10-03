@@ -56,14 +56,17 @@ from pydantic import ValidationError
 from .auth import auth_required, authorize_websocket, websocket_subprotocol
 from .agent.cancel import CancelToken
 from .agent.budget import Budget
-from .agent.events import ChatMessage
-from .audit import get_audit_log
+from .agent.events import AgentEvent, ChatMessage
+from .audit import AuditLog, get_audit_log
 from .agent.factory import build_coding_loop, build_general_loop, build_loop, build_research_loop
 from .agent.loop import AgentLoop
 from . import config as config_module
 from .llm.select import active_backend_name
 from .llm.factory import build_provider_client
-from .memory.db import ArtifactRow, RunRow, SessionStore
+from .memory.db import ArtifactRow, ResearchSourceRow, RunRow, SessionStore
+from .llm.base import LLMClient
+from .rag.service import LibraryService
+from .sandbox.base import Sandbox
 from .memory.research_adapter import ResearchPersistence
 from .memory.vector import VectorStore, build_vector_store
 from .protocol import (
@@ -109,9 +112,9 @@ from .settings import (
     SettingsService,
     SettingsValidationError,
 )
-from .tools.base import ApprovalDecision, ApprovalMode, ApprovalRequest
+from .tools.base import ApprovalCallback, ApprovalDecision, ApprovalMode, ApprovalRequest
 from .tools.code.diff import content_hash
-from .tools.research.notes import NotesStore
+from .tools.research.notes import NotesStore, Source
 from .tools.research.synthesize import invalid_citations
 
 # How long token text may buffer before being flushed as one frame. ~one animation
@@ -258,14 +261,14 @@ def _build_for_mode(
     mode: str,
     workspace: str | None,
     approval: str,
-    approve,
+    approve: ApprovalCallback,
     demo: bool = False,
     history: list[ChatMessage] | None = None,
-    llm=None,
-    sandbox=None,
+    llm: LLMClient | None = None,
+    sandbox: Sandbox | None = None,
     notes: NotesStore | None = None,
     research_persistence: ResearchPersistence | None = None,
-    search_provider=None,
+    search_provider: SearchProvider | None = None,
     budget: Budget | None = None,
     temperature: float | None = None,
     max_tokens: int | None = None,
@@ -275,8 +278,8 @@ def _build_for_mode(
     research_web_enabled: bool | None = None,
     tools_enabled: bool = True,
     graph_available: bool = False,
-    library=None,
-    memory=None,
+    library: LibraryService | None = None,
+    memory: VectorStore | None = None,
     session_id: str | None = None,
 ) -> AgentLoop:
     """Build the loop for a mode.
@@ -509,7 +512,7 @@ class _Connection:
         self._run_identity_reserved = False
         self._history_refresh_run_id: str | None = None
         self._message_text: list[str] = []
-        self._last_usage: dict[str, int] | None = None
+        self._last_usage: dict[str, object] | None = None
         self._run_snapshot = run_snapshot or {"mode": mode}
         self._research_persistence = research_persistence
         self._retain_history = retain_history
@@ -652,7 +655,7 @@ class _Connection:
             },
         )
 
-    async def persist_and_announce_source(self, source, content_type: str):
+    async def persist_and_announce_source(self, source: Source, content_type: str) -> ResearchSourceRow | None:
         """Persist a research source, then stream it to the client as it lands.
 
         Installed over the raw ``ResearchPersistence.persist_source`` so the UI
@@ -908,6 +911,7 @@ class _Connection:
             if not self._run_identity_reserved:
                 self.reserve_run_identity()
             self._run_identity_reserved = False
+            assert self._identity.run_id is not None and self._identity.turn_id is not None
             privacy_warning = await self._snapshot_privacy_settings()
             if self._research_persistence is not None:
                 self._research_persistence.begin_run(
@@ -1180,7 +1184,7 @@ class _Connection:
                                     "capabilities_updated",
                                     {
                                         **self._capabilities_payload,
-                                        "search": self._search_provider.name,
+                                        "search": self._search_provider.name if self._search_provider is not None else None,
                                     },
                                 )
                     # Only a few event types are auditable; checking here avoids
@@ -1524,7 +1528,7 @@ class _Connection:
             except Exception:
                 pass
 
-    async def _audit_event(self, audit, event) -> None:
+    async def _audit_event(self, audit: AuditLog, event: AgentEvent) -> None:
         """Record the events that constitute *what the agent did* to the machine.
 
         Text deltas and state changes are conversation noise; tool calls, their
@@ -1645,7 +1649,7 @@ class _Connection:
             # Cosmetic; the end-of-turn write retries it.
             pass
 
-    async def _index_turn(self, tail: list) -> None:
+    async def _index_turn(self, tail: list[ChatMessage]) -> None:
         """Summarize the turn as one memory: what was asked, what was answered."""
         asked = next((m.content for m in tail if m.role == "user" and m.content), "")
         answered = next(
@@ -1952,6 +1956,7 @@ async def chat_socket(ws: WebSocket) -> None:
         effective_output = app_settings.agent.max_output_tokens if app_settings else None
         effective_temperature = None
         if session_row is not None and session_row.provider_profile_id:
+            assert selected_profile is not None
             effective_context = min(effective_context, selected_profile.context_window)
             effective_output = min(
                 effective_output if effective_output is not None else selected_profile.max_output_tokens,
@@ -2458,7 +2463,7 @@ async def chat_socket(ws: WebSocket) -> None:
                 # loop so it lands even while a turn is running. On a reconnect
                 # the active run may still belong to the detached connection, so
                 # cancel through the process-wide registry first.
-                if not cancel_session_run(conn.session_id):
+                if conn.session_id is None or not cancel_session_run(conn.session_id):
                     conn.stop()
     except WebSocketDisconnect:
         pass

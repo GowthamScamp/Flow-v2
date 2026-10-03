@@ -59,7 +59,10 @@ class OperationManager:
                 name=f"open-friday-operation-{operation.id}",
             )
             self._tasks[operation.id] = task
-            task.add_done_callback(lambda _task, operation_id=operation.id: self._tasks.pop(operation_id, None))
+            def remove_operation(_task: asyncio.Task[None]) -> None:
+                self._tasks.pop(operation.id, None)
+
+            task.add_done_callback(remove_operation)
             return operation
 
     async def cancel(self, operation_id: str) -> OperationRecord:

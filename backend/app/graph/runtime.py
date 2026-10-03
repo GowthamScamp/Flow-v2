@@ -353,7 +353,10 @@ class GraphifyRuntime:
                 name=f"open-friday-graph-build-{operation.id}",
             )
             self._build_tasks[key] = task
-            task.add_done_callback(lambda _t, k=key: self._build_tasks.pop(k, None))
+            def remove_build(_task: asyncio.Task[None]) -> None:
+                self._build_tasks.pop(key, None)
+
+            task.add_done_callback(remove_build)
             return operation
 
     async def _run_build(

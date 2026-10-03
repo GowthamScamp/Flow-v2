@@ -116,6 +116,21 @@ def test_a_server_backend_still_uses_the_configured_url(monkeypatch):
     assert _FakeRemoteClient.instances[0].kwargs["url"] == "http://127.0.0.1:6333"
 
 
+def test_remote_timeout_rounds_up_to_supported_whole_seconds(monkeypatch):
+    _replace_remote_client(monkeypatch)
+    store = QdrantVectorStore(
+        url="http://127.0.0.1:6333",
+        api_key=None,
+        collection_prefix="test",
+        embedding_model="test",
+        timeout_seconds=1.25,
+    )
+    timeout = _FakeRemoteClient.instances[0].kwargs["timeout"]
+    assert type(timeout) is int
+    assert timeout == 2
+    store.close()
+
+
 def test_local_and_server_stores_are_not_confused_by_the_cache(monkeypatch):
     # The cache key did not include the backend, so switching from server to
     # local would have kept handing back the server store.

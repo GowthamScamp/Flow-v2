@@ -27,7 +27,8 @@ import asyncio
 import json
 from typing import AsyncIterator
 
-from ..llm.base import CompletionRequest, LLMClient
+from ..llm.base import CompletionRequest, LLMClient, StreamEvent
+from ..tools.base import CiteDocumentCallback, FileChangeCallback, PersistSourceCallback, ToolOutputCallback, ToolResult
 from ..tools.registry import ToolRegistry
 from .budget import Budget, estimate_history_tokens
 from .cancel import CancelToken
@@ -111,19 +112,19 @@ class AgentLoop:
         """Set bounded, ephemeral memory hints for the next model request."""
         self._memory_context = [text[:2_000] for text in recollections[:3] if text.strip()]
 
-    def set_tool_output_callback(self, callback) -> None:
+    def set_tool_output_callback(self, callback: ToolOutputCallback | None) -> None:
         """Install the transport used for live stdout/stderr tool events."""
         self._tools.set_output_callback(callback)
 
-    def set_file_change_callback(self, callback) -> None:
+    def set_file_change_callback(self, callback: FileChangeCallback | None) -> None:
         """Install the durable checkpoint sink used by coding write tools."""
         self._tools.set_file_change_callback(callback)
 
-    def set_persist_source_callback(self, callback) -> None:
+    def set_persist_source_callback(self, callback: PersistSourceCallback | None) -> None:
         """Install (or wrap) the research source persistence sink."""
         self._tools.set_persist_source_callback(callback)
 
-    def set_cite_document_callback(self, callback) -> None:
+    def set_cite_document_callback(self, callback: CiteDocumentCallback | None) -> None:
         """Install the sink that streams cited library documents to the UI."""
         self._tools.set_cite_document_callback(callback)
 
@@ -266,11 +267,11 @@ class AgentLoop:
             result = None
             stream = self._llm.stream(request).__aiter__()
             while True:
-                next_event = asyncio.create_task(anext(stream))
+                next_event = asyncio.ensure_future(anext(stream))
                 cancel_wait = (
                     asyncio.create_task(cancel.wait()) if cancel is not None else None
                 )
-                waiters = {next_event}
+                waiters: set[asyncio.Task[StreamEvent] | asyncio.Task[ToolResult] | asyncio.Task[None]] = {next_event}
                 if cancel_wait is not None:
                     waiters.add(cancel_wait)
                 done, _ = await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)

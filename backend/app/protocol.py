@@ -55,7 +55,7 @@ def canonical_event_payloads(event: AgentEvent) -> list[tuple[str, dict[str, Any
             "done": "verifying",
             "stopped": "cancelled",
         }.get(event.state)
-        events = [("run_state", {"state": event.state})]
+        events: list[tuple[str, dict[str, object]]] = [("run_state", {"state": event.state})]
         if lifecycle_state is not None:
             events.append(
                 (

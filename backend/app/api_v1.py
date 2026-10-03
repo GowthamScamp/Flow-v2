@@ -44,6 +44,7 @@ from .memory.vector import build_vector_store, flush_vector_deletions
 from .llm.errors import ProviderError
 from .llm.registry import provider_catalog
 from .rag.ingest import IngestError
+from .rag.service import LibraryService
 from .services import (
     get_graphify_runtime,
     get_library_service,
@@ -635,7 +636,7 @@ async def delete_workspace(workspace_id: str) -> Any:
         raise _http_error(exc) from exc
 
 
-def _workspace_root(workspace_id: str):
+def _workspace_root(workspace_id: str) -> Path:
     try:
         profile = get_settings_service().get_workspace(workspace_id)
     except Exception as exc:
@@ -668,7 +669,7 @@ async def workspace_tree(
         raise HTTPException(status_code=400, detail={"code": "path_outside_workspace"}) from exc
     skip = {".git", "node_modules", ".venv", "__pycache__", "dist", "build", "graphify-out"}
 
-    def scan(directory, remaining: int, counter: list[int]) -> list[dict[str, Any]]:
+    def scan(directory: Path, remaining: int, counter: list[int]) -> list[dict[str, Any]]:
         output: list[dict[str, Any]] = []
         try:
             entries = sorted(
@@ -1365,7 +1366,7 @@ def _document_payload(document: Any) -> dict[str, Any]:
     }
 
 
-async def _require_library(store: SessionStore):
+async def _require_library(store: SessionStore) -> LibraryService:
     # Opening the store reads embedded Qdrant's collection from disk; keep it
     # off the event loop, as every other vector-store construction already is.
     library = await asyncio.to_thread(get_library_service, store)

@@ -14,7 +14,10 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from .base import ApprovalRequest, Tool, ToolContext, ToolResult
+from .base import (
+    ApprovalRequest, CiteDocumentCallback, FileChangeCallback, PersistSourceCallback,
+    Tool, ToolContext, ToolOutputCallback, ToolResult,
+)
 from .validate import validate_against_schema
 
 _MAX_RAW_ARGUMENT_BYTES = 2 * 1024 * 1024
@@ -37,16 +40,16 @@ class ToolRegistry:
         """Advertised signatures for every registered tool, for the model."""
         return [t.schema() for t in self._tools.values()]
 
-    def set_output_callback(self, callback) -> None:
+    def set_output_callback(self, callback: ToolOutputCallback | None) -> None:
         self._ctx.emit_output = callback
 
-    def set_file_change_callback(self, callback) -> None:
+    def set_file_change_callback(self, callback: FileChangeCallback | None) -> None:
         self._ctx.record_file_change = callback
 
-    def set_persist_source_callback(self, callback) -> None:
+    def set_persist_source_callback(self, callback: PersistSourceCallback | None) -> None:
         self._ctx.persist_source = callback
 
-    def set_cite_document_callback(self, callback) -> None:
+    def set_cite_document_callback(self, callback: CiteDocumentCallback | None) -> None:
         self._ctx.cite_document = callback
 
     @property
@@ -73,7 +76,7 @@ class ToolRegistry:
             return ToolResult.failure("tool arguments exceeded the 2 MiB limit")
         parsed = _parse_arguments(raw_arguments)
         if not parsed.ok:
-            return ToolResult.failure(parsed.error)  # type: ignore[arg-type]
+            return ToolResult.failure(parsed.error or "invalid tool arguments")
 
         errors = validate_against_schema(tool.schema()["parameters"], parsed.value)
         if errors:

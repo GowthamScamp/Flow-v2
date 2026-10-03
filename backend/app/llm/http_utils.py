@@ -114,10 +114,12 @@ class ToolCallAccumulator:
         for position, raw in enumerate(raw_calls):
             if not isinstance(raw, dict):
                 continue
-            function = raw.get("function") if isinstance(raw.get("function"), dict) else raw
+            function = raw.get("function")
+            if not isinstance(function, dict):
+                function = raw
             raw_index = raw.get("index", function.get("index", position))
             try:
-                index = int(raw_index)
+                index = int(raw_index) if raw_index is not None else position
             except (TypeError, ValueError):
                 index = position
             if index not in self._calls and len(self._calls) >= self._max_calls:

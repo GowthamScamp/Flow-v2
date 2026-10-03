@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 import io
 import json
 import math
 import multiprocessing
 import os
+import sys
 import time
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import httpx
@@ -684,7 +686,7 @@ def _apply_posix_pdf_limits(
     memory_bytes: int = _PDF_MEMORY_LIMIT_BYTES,
     result_bytes: int = _PDF_RESULT_MAX_BYTES,
 ) -> None:
-    if os.name == "nt":
+    if sys.platform == "win32":
         return
     try:
         import resource
@@ -723,7 +725,10 @@ def _assign_windows_job(
         import win32con
         import win32job
 
-        job = win32job.CreateJobObject(None, "")
+        # types-pywin32 incorrectly declares CreateJobObject as returning None.
+        # The native API returns an integer-compatible PyHANDLE (win32job.i).
+        create_job = cast(Callable[[None, str], int], win32job.CreateJobObject)
+        job = create_job(None, "")
         info = win32job.QueryInformationJobObject(
             job, win32job.JobObjectExtendedLimitInformation
         )

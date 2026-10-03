@@ -23,7 +23,7 @@ from ..sandbox.base import Sandbox
 from ..sandbox.select import build_sandbox
 from ..search.base import SearchProvider
 from ..search.select import build_search_provider
-from ..tools.base import ApprovalCallback, ApprovalMode, PageFetcher, ToolContext, _deny_all
+from ..tools.base import ApprovalCallback, ApprovalMode, PageFetcher, PersistNoteCallback, PersistSourceCallback, ToolContext, _deny_all
 from ..tools.chat.all import chat_tools
 from ..tools.code.all import coding_tools
 from ..tools.echo import EchoTool
@@ -210,8 +210,8 @@ def build_research_loop(
     temperature: float | None = None,
     max_tokens: int | None = None,
     initial_history: list[ChatMessage] | None = None,
-    persist_source=None,
-    persist_note=None,
+    persist_source: PersistSourceCallback | None = None,
+    persist_note: PersistNoteCallback | None = None,
     max_sources: int | None = None,
     fetch_timeout_seconds: float | None = None,
     web_enabled: bool | None = None,

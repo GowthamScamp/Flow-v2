@@ -49,7 +49,8 @@ def render_pdf(title: str, markdown: str) -> bytes:
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
     from reportlab.lib.units import mm
-    from reportlab.platypus import Paragraph, Preformatted, SimpleDocTemplate, Spacer
+    from reportlab.pdfgen.canvas import Canvas
+    from reportlab.platypus import BaseDocTemplate, Paragraph, Preformatted, SimpleDocTemplate, Spacer
 
     output = io.BytesIO()
     document = SimpleDocTemplate(
@@ -131,7 +132,7 @@ def render_pdf(title: str, markdown: str) -> bytes:
     if code:
         story.append(Preformatted(_pdf_text("\n".join(code)), styles["ReportCode"]))
 
-    def footer(canvas, doc) -> None:
+    def footer(canvas: Canvas, doc: BaseDocTemplate) -> None:
         canvas.saveState()
         canvas.setFont("Helvetica", 8)
         canvas.setFillColor(colors.HexColor("#777980"))

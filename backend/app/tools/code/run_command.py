@@ -8,6 +8,7 @@ by the sandbox and returned combined.
 from __future__ import annotations
 
 from typing import Any
+from ...sandbox.base import ExecResult
 
 from ..base import Tool, ToolContext, ToolResult
 from .gate import gate_command, gate_network
@@ -92,7 +93,7 @@ class RunCommandTool(Tool):
         return _format(command, result)
 
 
-def _format(command: str, result) -> ToolResult:
+def _format(command: str, result: ExecResult) -> ToolResult:
     body = "\n".join(p for p in (result.stdout, result.stderr) if p).strip()
     if result.timed_out:
         return ToolResult.failure(f"command timed out\n{body}")

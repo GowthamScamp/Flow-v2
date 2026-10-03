@@ -19,6 +19,7 @@ __pycache__/
 *.pyc
 *.egg-info/
 .pytest_cache/
+.mypy_cache/
 .pytest-*/
 .test-runtime/
 .open-friday-test-tmp/

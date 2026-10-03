@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 import threading
 import uuid
 from typing import Protocol, runtime_checkable
@@ -109,10 +110,16 @@ class EnvironmentSecretStore:
         return None
 
 
+class KeyringBackend(Protocol):
+    def set_password(self, service: str, username: str, password: str) -> None: ...
+    def get_password(self, service: str, username: str) -> str | None: ...
+    def delete_password(self, service: str, username: str) -> None: ...
+
+
 class KeyringSecretStore:
     """OS credential-store adapter loaded lazily so keyring remains optional."""
 
-    def __init__(self, *, service_name: str = "CODE_CHAT", backend=None) -> None:
+    def __init__(self, *, service_name: str = "CODE_CHAT", backend: KeyringBackend | None = None) -> None:
         # "CODE_CHAT" is a storage anchor — see CREDENTIAL_SERVICE_NAME below.
         if backend is None:
             try:
@@ -120,7 +127,8 @@ class KeyringSecretStore:
             except ImportError as exc:  # pragma: no cover - platform/dependency specific
                 raise SecretStoreError("the keyring package is not installed") from exc
             backend = keyring
-        self._backend = backend
+        assert backend is not None
+        self._backend: KeyringBackend = backend
         self._service_name = service_name
 
     @property
@@ -183,7 +191,7 @@ class _WindowsCredentialApi:
     _MAX_BLOB_BYTES = 5 * 512
 
     def __init__(self) -> None:
-        if os.name != "nt":
+        if sys.platform != "win32":
             raise SecretStoreError("Windows Credential Manager is only available on Windows")
 
         import ctypes
@@ -227,6 +235,8 @@ class _WindowsCredentialApi:
         self._advapi32 = advapi32
 
     def write(self, target: str, account: str, value: str) -> None:
+        if sys.platform != "win32":
+            raise SecretStoreError("Windows Credential Manager is only available on Windows")
         encoded = value.encode("utf-16-le")
         if len(encoded) > self._MAX_BLOB_BYTES:
             raise SecretStoreError("credential exceeds the Windows Credential Manager size limit")
@@ -245,6 +255,8 @@ class _WindowsCredentialApi:
             self._raise_last_error("write")
 
     def read(self, target: str) -> str | None:
+        if sys.platform != "win32":
+            raise SecretStoreError("Windows Credential Manager is only available on Windows")
         pointer = self._credential_pointer()
         if not self._advapi32.CredReadW(
             target,
@@ -267,6 +279,8 @@ class _WindowsCredentialApi:
             self._advapi32.CredFree(pointer)
 
     def delete(self, target: str) -> None:
+        if sys.platform != "win32":
+            raise SecretStoreError("Windows Credential Manager is only available on Windows")
         if self._advapi32.CredDeleteW(target, self._CRED_TYPE_GENERIC, 0):
             return
         error_code = self._ctypes.get_last_error()
@@ -274,9 +288,13 @@ class _WindowsCredentialApi:
             self._raise_error("delete", error_code)
 
     def _raise_last_error(self, operation: str) -> None:
+        if sys.platform != "win32":
+            raise SecretStoreError("Windows Credential Manager is only available on Windows")
         self._raise_error(operation, self._ctypes.get_last_error())
 
     def _raise_error(self, operation: str, error_code: int) -> None:
+        if sys.platform != "win32":
+            raise SecretStoreError("Windows Credential Manager is only available on Windows")
         error = self._ctypes.WinError(error_code)
         raise SecretStoreError(
             f"Windows Credential Manager could not {operation} the credential: {error}"

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+from pathlib import Path
 from typing import Any
 
 from ...sandbox.jail import JailError, resolve_in_jail
@@ -66,7 +67,7 @@ class ReadFileTool(Tool):
         return ToolResult.success(f"{body}\n[sha256: {digest}]")
 
 
-def _read_window(path, offset: int, limit: int) -> tuple[list[str], str, bool]:
+def _read_window(path: Path, offset: int, limit: int) -> tuple[list[str], str, bool]:
     hasher = hashlib.sha256()
     with path.open("rb") as handle:
         while chunk := handle.read(1024 * 1024):

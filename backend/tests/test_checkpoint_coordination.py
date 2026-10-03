@@ -21,6 +21,29 @@ from app.tools.code.diff import FileSnapshot, content_hash, record_file_checkpoi
 
 
 @pytest.mark.asyncio
+async def test_checkpoint_accepts_a_future_returning_persistence_callback():
+    recorded = []
+    pending = asyncio.get_running_loop().create_future()
+
+    def record(change):
+        recorded.append(change)
+        asyncio.get_running_loop().call_soon(pending.set_result, None)
+        return pending
+
+    context = SimpleNamespace(record_file_change=record, current_tool_call_id="future-tool")
+    warning = await record_file_checkpoint(
+        context,
+        path="file.txt",
+        before=FileSnapshot(True, "before", content_hash("before")),
+        after_content="after",
+        after_sha256=content_hash("after"),
+    )
+    assert warning is None
+    assert pending.done()
+    assert recorded[0]["after_sha256"] == content_hash("after")
+
+
+@pytest.mark.asyncio
 async def test_landed_write_finishes_checkpoint_before_cancellation_propagates():
     started = asyncio.Event()
     release = asyncio.Event()

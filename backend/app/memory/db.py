@@ -242,10 +242,10 @@ class SessionRow:
     updated_at: float
     message_count: int = 0
     provider_profile_id: str | None = None
-    provider_snapshot: dict | None = None
+    provider_snapshot: dict[str, object] | None = None
     workspace_profile_id: str | None = None
-    workspace_snapshot: dict | None = None
-    permission_snapshot: dict | None = None
+    workspace_snapshot: dict[str, object] | None = None
+    permission_snapshot: dict[str, object] | None = None
     context_summary: str | None = None
     requires_rebind: bool = False
 
@@ -260,8 +260,8 @@ class RunRow:
     completed_at: float | None = None
     outcome: str | None = None
     error_code: str | None = None
-    usage: dict | None = None
-    snapshot: dict | None = None
+    usage: dict[str, object] | None = None
+    snapshot: dict[str, object] | None = None
     retain_history: bool = True
 
 
@@ -571,10 +571,10 @@ class SessionStore:
         mode: str,
         title: str,
         provider_profile_id: str | None,
-        provider_snapshot: dict | None,
+        provider_snapshot: dict[str, object] | None,
         workspace_profile_id: str | None,
-        workspace_snapshot: dict | None,
-        permission_snapshot: dict | None,
+        workspace_snapshot: dict[str, object] | None,
+        permission_snapshot: dict[str, object] | None,
         requires_rebind: bool,
     ) -> str:
         session_id = uuid.uuid4().hex
@@ -602,7 +602,7 @@ class SessionStore:
         return session_id
 
     @staticmethod
-    def _row_values(session_id: str, seq: int, message: ChatMessage, now: float) -> tuple:
+    def _row_values(session_id: str, seq: int, message: ChatMessage, now: float) -> tuple[object, ...]:
         """One message flattened into INSERT parameter order."""
         return (
             session_id,
@@ -676,7 +676,7 @@ class SessionStore:
 
     @staticmethod
     def _to_session_row(r: sqlite3.Row) -> SessionRow:
-        def parsed(column: str) -> dict | None:
+        def parsed(column: str) -> dict[str, object] | None:
             value = r[column]
             if not value:
                 return None
@@ -809,7 +809,7 @@ class SessionStore:
         session_id: str,
         run_id: str,
         turn_id: str,
-        snapshot: dict | None,
+        snapshot: dict[str, object] | None,
         retain_history: bool,
     ) -> None:
         now = time.time()
@@ -839,7 +839,7 @@ class SessionStore:
         status: str,
         outcome: str | None,
         error_code: str | None,
-        usage: dict | None,
+        usage: dict[str, object] | None,
     ) -> None:
         with self._connect() as conn:
             cursor = conn.execute(
@@ -988,7 +988,7 @@ class SessionStore:
 
     @staticmethod
     def _to_run_row(r: sqlite3.Row) -> RunRow:
-        def parsed(value: str | None) -> dict | None:
+        def parsed(value: str | None) -> dict[str, object] | None:
             try:
                 result = json.loads(value) if value else None
                 return result if isinstance(result, dict) else None
@@ -1558,10 +1558,10 @@ class SessionStore:
         title: str = "",
         *,
         provider_profile_id: str | None = None,
-        provider_snapshot: dict | None = None,
+        provider_snapshot: dict[str, object] | None = None,
         workspace_profile_id: str | None = None,
-        workspace_snapshot: dict | None = None,
-        permission_snapshot: dict | None = None,
+        workspace_snapshot: dict[str, object] | None = None,
+        permission_snapshot: dict[str, object] | None = None,
         requires_rebind: bool = False,
     ) -> str:
         return await asyncio.to_thread(
@@ -1618,7 +1618,7 @@ class SessionStore:
         session_id: str,
         run_id: str,
         turn_id: str,
-        snapshot: dict | None = None,
+        snapshot: dict[str, object] | None = None,
         *,
         retain_history: bool = True,
     ) -> None:
@@ -1638,7 +1638,7 @@ class SessionStore:
         status: str,
         outcome: str | None = None,
         error_code: str | None = None,
-        usage: dict | None = None,
+        usage: dict[str, object] | None = None,
     ) -> None:
         await asyncio.to_thread(
             self._finish_run_sync,

@@ -91,7 +91,7 @@ StreamEvent = StreamTextDelta | StreamReasoningDelta | StreamRetry | StreamDone
 class LLMClient(Protocol):
     """Anything that can stream a completion. Structural — no base class needed."""
 
-    async def stream(self, request: CompletionRequest) -> AsyncIterator[StreamEvent]:
+    def stream(self, request: CompletionRequest) -> AsyncIterator[StreamEvent]:
         ...
 
 

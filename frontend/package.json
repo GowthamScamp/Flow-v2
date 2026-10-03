@@ -9,11 +9,11 @@
   "scripts": {
     "preinstall": "node ../desktop/scripts/require-node.mjs",
     "dev": "vite",
-    "build": "tsc -b && vite build && node scripts/check-bundle-size.mjs",
+    "build": "tsc -b && tsc -p tsconfig.node.json && vite build && node scripts/check-bundle-size.mjs",
     "check:bundle": "node scripts/check-bundle-size.mjs",
     "preview": "vite preview",
     "generate:api": "node scripts/generate-api.mjs",
-    "typecheck": "tsc -b --noEmit",
+    "typecheck": "tsc -b --noEmit && tsc -p tsconfig.node.json",
     "test": "vitest run"
   },
   "dependencies": {

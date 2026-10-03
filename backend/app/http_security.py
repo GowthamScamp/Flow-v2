@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
-from typing import Any
 
 from fastapi import Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 MAX_MUTATION_BODY = 8 * 1024 * 1024
 
@@ -20,7 +20,7 @@ RouteBodyLimit = tuple[str, "re.Pattern[str]", int]
 class RequestBodyLimitMiddleware:
     def __init__(
         self,
-        app,
+        app: ASGIApp,
         max_bytes: int = MAX_MUTATION_BODY,
         route_limits: Iterable[RouteBodyLimit] = (),
     ) -> None:
@@ -34,7 +34,7 @@ class RequestBodyLimitMiddleware:
                 return limit
         return self.max_bytes
 
-    async def __call__(self, scope, receive, send) -> None:
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         method = scope.get("method")
         if scope["type"] != "http" or method not in {
             "POST",
@@ -85,7 +85,7 @@ class RequestBodyLimitMiddleware:
         body = b"".join(chunks)
         replayed = False
 
-        async def replay_receive() -> dict[str, Any]:
+        async def replay_receive() -> Message:
             nonlocal replayed
             if not replayed:
                 replayed = True
@@ -96,9 +96,9 @@ class RequestBodyLimitMiddleware:
 
     async def _reject(
         self,
-        scope,
-        receive,
-        send,
+        scope: Scope,
+        receive: Receive,
+        send: Send,
         limit: int,
         *,
         code: str = "request_too_large",
@@ -121,9 +121,11 @@ class RequestBodyLimitMiddleware:
 
 
 async def safe_validation_error(
-    _request: Request, exc: RequestValidationError
+    _request: Request, exc: Exception
 ) -> JSONResponse:
     """Exclude Pydantic's echoed input value, which may contain an API key."""
+    if not isinstance(exc, RequestValidationError):
+        raise exc
     errors = [
         {
             "type": error.get("type"),

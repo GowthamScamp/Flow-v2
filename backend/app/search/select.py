@@ -39,10 +39,10 @@ def build_search_provider(cfg: Config | None = None) -> SearchProvider:
     """
 
     cfg = cfg or default_config
-    if cfg.has_tavily_key:
+    if cfg.tavily_api_key:
         from .tavily import TavilySearchProvider
 
-        return TavilySearchProvider(api_key=cfg.tavily_api_key)  # type: ignore[arg-type]
+        return TavilySearchProvider(api_key=cfg.tavily_api_key)
     if _searxng_url():
         from .searxng import SearXNGSearchProvider
 
@@ -69,6 +69,8 @@ def build_profile_search_provider(
 
     if require_enabled and not profile.enabled:
         raise SearchError(f"search profile '{profile.id}' is disabled")
+    if profile.kind in {SearchProfileKind.TAVILY, SearchProfileKind.SEARXNG, SearchProfileKind.PERPLEXICA} and not profile.base_url:
+        raise SearchError(f"search profile '{profile.id}' has no base URL")
     if profile.kind is SearchProfileKind.TAVILY:
         if not api_key or not api_key.strip():
             raise SearchError("Tavily API key is not configured or is unavailable")
@@ -76,7 +78,7 @@ def build_profile_search_provider(
 
         return TavilySearchProvider(
             api_key=api_key,
-            base_url=profile.base_url,
+            base_url=profile.base_url or "https://api.tavily.com",
             timeout_seconds=profile.timeout_seconds,
             max_results=profile.max_results,
         )
@@ -84,7 +86,7 @@ def build_profile_search_provider(
         from .searxng import SearXNGSearchProvider
 
         return SearXNGSearchProvider(
-            profile.base_url,
+            profile.base_url or "",
             timeout_seconds=profile.timeout_seconds,
             max_results=profile.max_results,
         )
@@ -92,7 +94,7 @@ def build_profile_search_provider(
         from .perplexica import PerplexicaSearchProvider
 
         return PerplexicaSearchProvider(
-            profile.base_url,
+            profile.base_url or "",
             timeout_seconds=profile.timeout_seconds,
             max_results=profile.max_results,
             chat_provider=profile.chat_provider,
@@ -100,7 +102,7 @@ def build_profile_search_provider(
             embedding_provider=profile.embedding_provider,
             embedding_model=profile.embedding_model,
             optimization_mode=profile.optimization_mode,
-            sources=profile.sources,
+            sources=list(profile.sources),
             system_instructions=profile.system_instructions,
         )
     if profile.kind is SearchProfileKind.DUCKDUCKGO:

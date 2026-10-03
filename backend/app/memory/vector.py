@@ -10,17 +10,32 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import math
 import os
 import threading
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from fastembed import TextEmbedding
+    from qdrant_client.models import Filter, PointStruct, ScoredPoint
     from .db import SessionStore
+
+
+class _LegacySearchClient(Protocol):
+    def search(
+        self,
+        *,
+        collection_name: str,
+        query_vector: list[float],
+        limit: int,
+        with_payload: bool,
+        query_filter: Filter | None,
+    ) -> list[ScoredPoint]: ...
 
 
 #: Texts embedded and upserted per round trip when indexing a document. Large
@@ -199,12 +214,12 @@ class QdrantVectorStore:
             self._client = QdrantClient(
                 url=url,
                 api_key=api_key,
-                timeout=timeout_seconds,
+                timeout=math.ceil(timeout_seconds),
                 prefer_grpc=False,
             )
         # Loading FastEmbed can download/initialize a model. Keep it lazy so a
         # deletion-only cleanup never performs embedding work.
-        self._embedder = None
+        self._embedder: TextEmbedding | None = None
         self._embedder_lock = threading.Lock()
         self._dimension: int | None = None
         self._ready = False
@@ -216,7 +231,7 @@ class QdrantVectorStore:
     def name(self) -> str:
         return "qdrant-local" if self._local else "qdrant"
 
-    def _embedder_instance(self):
+    def _embedder_instance(self) -> TextEmbedding:
         """The FastEmbed model, constructed once however many threads ask.
 
         Construction is what downloads the model on first use. Two callers
@@ -283,7 +298,7 @@ class QdrantVectorStore:
             self._ready = True
 
     @staticmethod
-    def _point(text: str, metadata: dict[str, Any], vector: list[float]):
+    def _point(text: str, metadata: dict[str, Any], vector: list[float]) -> PointStruct:
         """One Qdrant point, with an ID that is stable for its identity.
 
         A conversation turn is identified by its session and text, so a retried
@@ -375,7 +390,8 @@ class QdrantVectorStore:
             )
             hits = response.points
         else:
-            hits = self._client.search(
+            legacy_client = cast(_LegacySearchClient, self._client)
+            hits = legacy_client.search(
                 collection_name=self._collection,
                 query_vector=vector,
                 limit=limit,

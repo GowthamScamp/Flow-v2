@@ -16,7 +16,7 @@ from ..agent.events import ToolCall
 from .mock_client import MockTurn
 
 
-def _call(cid: str, name: str, **args) -> ToolCall:
+def _call(cid: str, name: str, **args: object) -> ToolCall:
     return ToolCall(id=cid, name=name, arguments=json.dumps(args))
 
 
@@ -38,7 +38,7 @@ def fix_bank_overdraft_scenario() -> list[MockTurn]:
         {"text": "Run the tests to verify"},
     ]
 
-    def _plan_at(active: int) -> list[dict]:
+    def _plan_at(active: int) -> list[dict[str, str]]:
         """The same three steps with everything before ``active`` marked done."""
         return [
             {

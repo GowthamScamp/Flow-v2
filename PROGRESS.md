@@ -35,14 +35,19 @@ plan on 2026-10-03 and requested execution, with explicit cross-checks against r
   retain five copies per database, refuse future versions before writes and fail closed if backup creation fails.
   New/reopened current databases create no redundant backup. Settings DDL no longer implicitly commits.
   Frontend 463 tests, types/build/contracts and Ruff/compile/pip/secret/LF checks pass.
-- 1.2 strict typing: Vite/Vitest configuration check passes; initial strict mypy scan with the Pydantic
-  plugin finds 154 errors in 36 modules. Fixes in progress; strict gate is not yet claimed green.
+- [x] 1.2 strict typing: mypy 2.4.0 + Pydantic plugin passes all 121 app modules for both Windows
+  and Linux type paths; strict Vite/Vitest config checks join tsc/build. All four application type ignores
+  removed. Typed provider/tool/persistence interfaces, subprocess kwargs and platform guards replace implicit
+  assumptions. Two regressions first failed on old behavior, then passed: Future-returning checkpoint callbacks
+  and whole-second remote-vector timeouts. Full backend **807 passed / 4 existing skips**; frontend 463,
+  types/build/contracts/Ruff/compile/pip/secret checks pass. Optional keyring is the sole missing-stub exception.
 - Approved addition: migrate Tailwind 3 to 4 to remove its unpatched build-chain advisory.
 - Verified preimplementation baseline: backend 796 passed / 4 existing Windows privilege skips;
   frontend 463 passed; typecheck/build/contracts/Electron smoke passed. Five audit reproductions confirm bugs.
 - No paid calls made; OpenRouter spend **US$0 / US$5**.
 
-Local task commits: 1.0 **7911758**, 1.10 **65fc73c**. Task 1.1 commit is recorded by the next ledger update.
+Local task commits: 1.0 **7911758**, 1.10 **65fc73c**, 1.1 **2e95958**.
+Task 1.2 commit is recorded by the next ledger update.
 
 ## Phase 0 checklist
 
@@ -78,7 +83,7 @@ and the defect register.
 
 ## Next
 
-Finish strict typing (1.2), then establish lint/format/pre-commit and provider fixtures before config,
+Establish lint/format/pre-commit (1.3) and provider fixtures before config,
 redaction, errors and diagnostics. Migration backups (1.10) already precede all further schema work.
 
 ## Decisions

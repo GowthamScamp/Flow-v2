@@ -157,7 +157,7 @@ async def record_file_checkpoint(
     if ctx.record_file_change is None:
         return None
     try:
-        checkpoint_task = asyncio.create_task(
+        checkpoint_task = asyncio.ensure_future(
             ctx.record_file_change(
                 {
                     "tool_call_id": ctx.current_tool_call_id,

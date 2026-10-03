@@ -82,6 +82,7 @@ class ProviderRegistry:
 
 def _ollama(context: ProviderBuildContext) -> LLMClient:
     profile = context.profile
+    assert profile.base_url is not None
     return OllamaClient(
         model=profile.model,
         base_url=profile.base_url,
@@ -100,6 +101,7 @@ def _ollama(context: ProviderBuildContext) -> LLMClient:
 
 def _openai_compatible(context: ProviderBuildContext) -> LLMClient:
     profile = context.profile
+    assert profile.base_url is not None
     return OpenAICompatibleClient(
         api_key=context.api_key,
         model=profile.model,
@@ -117,6 +119,7 @@ def _openai_compatible(context: ProviderBuildContext) -> LLMClient:
 def _openrouter(context: ProviderBuildContext) -> LLMClient:
     assert context.api_key is not None
     profile = context.profile
+    assert profile.base_url is not None
     return OpenRouterClient(
         api_key=context.api_key,
         model=profile.model,

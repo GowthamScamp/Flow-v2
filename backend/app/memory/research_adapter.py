@@ -110,11 +110,11 @@ class ResearchPersistence:
             source = notes.register_source(row.url, document.content, title=row.title or None)
             self._source_ids[source.id] = row.id
             persistent_to_local[row.id] = source
-        for row in reversed(await self._store.research_notes(self._session_id, 1_000)):
-            source = persistent_to_local.get(row.source_id)
-            if source is not None:
-                note = notes.add(row.note, source.url, excerpt=row.excerpt)
-                self._note_ids[note.id] = row.id
+        for note_row in reversed(await self._store.research_notes(self._session_id, 1_000)):
+            note_source = persistent_to_local.get(note_row.source_id)
+            if note_source is not None:
+                note = notes.add(note_row.note, note_source.url, excerpt=note_row.excerpt)
+                self._note_ids[note.id] = note_row.id
 
 
 __all__ = ["ResearchPersistence"]

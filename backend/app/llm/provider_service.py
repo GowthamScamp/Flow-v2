@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import cast
+from typing import Protocol, cast, runtime_checkable
 
 from ..settings.models import ModelInfo, ProviderKind, ProviderProfile, ProviderTestResult
 from ..settings.service import SettingsService
@@ -11,6 +11,11 @@ from .errors import ProviderError
 from .factory import build_provider_client
 from .ollama_client import OllamaClient
 from .vllm_runtime import VllmRuntimeSupervisor
+
+
+@runtime_checkable
+class ModelDiscoveryClient(Protocol):
+    async def list_models(self) -> list[ModelInfo]: ...
 
 
 class ProviderRuntimeService:
@@ -39,10 +44,9 @@ class ProviderRuntimeService:
             profile, secrets=self.settings.secrets, require_model=False
         )
         try:
-            discover = getattr(client, "list_models", None)
-            if discover is None:
+            if not isinstance(client, ModelDiscoveryClient):
                 return []
-            return await discover()
+            return await client.list_models()
         finally:
             await _close(client)
 

@@ -8,7 +8,7 @@ import re
 import signal
 import subprocess
 import sys
-from typing import AsyncIterator
+from typing import AsyncIterator, TypedDict
 from urllib.parse import urlsplit
 
 from .base import OutputChunk
@@ -80,7 +80,12 @@ def scrubbed_environment(source: dict[str, str] | None = None) -> dict[str, str]
     }
 
 
-def subprocess_group_options() -> dict[str, object]:
+class ProcessGroupOptions(TypedDict, total=False):
+    creationflags: int
+    start_new_session: bool
+
+
+def subprocess_group_options() -> ProcessGroupOptions:
     if sys.platform == "win32":
         return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
     return {"start_new_session": True}

@@ -10,7 +10,7 @@ always safe to run and never needs approval.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal, cast
 
 from ..agent.events import PlanStep
 from .base import Tool, ToolContext, ToolResult
@@ -66,7 +66,8 @@ class PlanTool(Tool):
                 return ToolResult.failure(
                     f"step {i} has invalid status {status!r}; use pending|active|done."
                 )
-            steps.append(PlanStep(text=str(item["text"]), status=status))
+            validated_status = cast(Literal["pending", "active", "done"], status)
+            steps.append(PlanStep(text=str(item["text"]), status=validated_status))
 
         ctx.plan.set(steps)
         done = sum(1 for s in steps if s.status == "done")

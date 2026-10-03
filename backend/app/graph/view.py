@@ -31,7 +31,7 @@ tested directly against a literal graph dict.
 from __future__ import annotations
 
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 #: What a caller may ask for, and what they get if they ask for nothing.
@@ -244,9 +244,7 @@ def build_index(data: Any) -> GraphIndex:
         degrees[target] = degrees.get(target, 0) + 1
 
     for node_id, degree in degrees.items():
-        nodes[node_id] = GraphNode(
-            **{**nodes[node_id].as_dict(), "degree": degree}  # type: ignore[arg-type]
-        )
+        nodes[node_id] = replace(nodes[node_id], degree=degree)
 
     return GraphIndex(
         nodes=nodes,
@@ -381,7 +379,7 @@ def build_overview(index: GraphIndex, *, limit: int) -> GraphView:
         degree_of[edge.source] = degree_of.get(edge.source, 0) + 1
         degree_of[edge.target] = degree_of.get(edge.target, 0) + 1
     nodes = [
-        GraphNode(**{**node.as_dict(), "degree": int(degree_of.get(node.id, 0))})  # type: ignore[arg-type]
+        replace(node, degree=int(degree_of.get(node.id, 0)))
         for node in nodes
     ]
 
