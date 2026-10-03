@@ -10,10 +10,10 @@ from __future__ import annotations
 import asyncio
 import os
 import sys
+from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import AsyncIterator
 
-from .base import BoundedText, DEFAULT_TIMEOUT_S, ExecResult, OutputChunk, Sandbox
+from .base import DEFAULT_TIMEOUT_S, BoundedText, ExecResult, OutputChunk, Sandbox
 from .process import (
     scrubbed_environment,
     stream_process,

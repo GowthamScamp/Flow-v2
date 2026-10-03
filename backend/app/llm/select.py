@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from ..config import Config, config as default_config
+from ..config import Config
+from ..config import config as default_config
 from .base import LLMClient
 from .errors import ProviderConfigurationError
 from .factory import build_provider_client
@@ -40,8 +41,8 @@ def build_llm_client(cfg: Config | None = None) -> LLMClient:
                     "VLLM_MODEL is required when LLM_PROVIDER=vllm",
                     code="model_missing",
                 )
-            from .openai_compatible_client import OpenAICompatibleClient
             from ..settings.models import ProviderKind
+            from .openai_compatible_client import OpenAICompatibleClient
 
             return OpenAICompatibleClient(
                 api_key=cfg.vllm_api_key,

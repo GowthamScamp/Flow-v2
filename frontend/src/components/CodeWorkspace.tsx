@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useFocusOnMount } from "../hooks/useFocusOnMount";
 import {
   BookOpenText,
   Check,
@@ -71,17 +72,19 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
   const contextGeneration = useRef(0);
   const refreshGeneration = useRef(0);
   const searchGeneration = useRef(0);
+  const focusSearch = useFocusOnMount<HTMLInputElement>();
+  const workspaceId = workspace?.id;
 
   const refreshWorkspace = useCallback(async () => {
-    if (!workspace) return;
+    if (!workspaceId) return;
     const context = contextGeneration.current;
     const request = ++refreshGeneration.current;
     setLoading(true);
     try {
       const [nextTree, nextGit, nextInstructions] = await Promise.all([
-        backend.workspaceTree(workspace.id),
-        backend.git(workspace.id),
-        backend.instructions(workspace.id),
+        backend.workspaceTree(workspaceId),
+        backend.git(workspaceId),
+        backend.instructions(workspaceId),
       ]);
       if (context !== contextGeneration.current || request !== refreshGeneration.current) return;
       setTree(nextTree.entries);
@@ -96,7 +99,7 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
         setLoading(false);
       }
     }
-  }, [workspace?.id]);
+  }, [workspaceId]);
 
   useEffect(() => {
     contextGeneration.current += 1;
@@ -113,7 +116,7 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
   }, [refreshWorkspace]);
 
   useEffect(() => {
-    if (!workspace) return;
+    if (!workspaceId) return;
     const handleRevert = (event: Event) => {
       const detail = (event as CustomEvent<{ path?: string; deleted?: boolean }>).detail;
       const path = detail?.path;
@@ -124,7 +127,7 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
       } else {
         const context = contextGeneration.current;
         void backend
-          .readFile(workspace.id, path)
+          .readFile(workspaceId, path)
           .then((value) => {
             if (context !== contextGeneration.current) return;
             setFiles((items) =>
@@ -143,47 +146,49 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
     };
     window.addEventListener("friday:file-reverted", handleRevert);
     return () => window.removeEventListener("friday:file-reverted", handleRevert);
-  }, [refreshWorkspace, workspace?.id]);
+  }, [refreshWorkspace, workspaceId]);
+
+  const current = files.find((file) => file.path === active) ?? null;
+  const dirty = current ? current.content !== current.savedContent : false;
+  const lines = useMemo(() => current?.content.split("\n").length ?? 1, [current?.content]);
+
+  const open = useCallback(
+    async (path: string) => {
+      if (!workspaceId || !path) return;
+      if (files.some((file) => file.path === path)) {
+        setActive(path);
+        return;
+      }
+      const context = contextGeneration.current;
+      try {
+        const value = await backend.readFile(workspaceId, path);
+        if (context !== contextGeneration.current) return;
+        setFiles((items) =>
+          items.some((item) => item.path === path)
+            ? items
+            : [...items, { ...value, savedContent: value.content }],
+        );
+        setActive(path);
+        setStatus("");
+      } catch (error) {
+        if (context !== contextGeneration.current) return;
+        setStatus(error instanceof Error ? error.message : String(error));
+      }
+    },
+    [files, workspaceId],
+  );
 
   // Opening a file from somewhere else in the app -- today the code map, which
   // knows the file a graph node lives in but has no way to reach this editor.
   useEffect(() => {
-    if (!workspace) return;
+    if (!workspaceId) return;
     const handleOpen = (event: Event) => {
       const detail = (event as CustomEvent<{ path?: string }>).detail;
       if (detail?.path) void open(detail.path);
     };
     window.addEventListener("friday:open-file", handleOpen);
     return () => window.removeEventListener("friday:open-file", handleOpen);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [workspace?.id, files]);
-
-  const current = files.find((file) => file.path === active) ?? null;
-  const dirty = current ? current.content !== current.savedContent : false;
-  const lines = useMemo(() => current?.content.split("\n").length ?? 1, [current?.content]);
-
-  async function open(path: string) {
-    if (!workspace || !path) return;
-    if (files.some((file) => file.path === path)) {
-      setActive(path);
-      return;
-    }
-    const context = contextGeneration.current;
-    try {
-      const value = await backend.readFile(workspace.id, path);
-      if (context !== contextGeneration.current) return;
-      setFiles((items) =>
-        items.some((item) => item.path === path)
-          ? items
-          : [...items, { ...value, savedContent: value.content }],
-      );
-      setActive(path);
-      setStatus("");
-    } catch (error) {
-      if (context !== contextGeneration.current) return;
-      setStatus(error instanceof Error ? error.message : String(error));
-    }
-  }
+  }, [workspaceId, open]);
 
   async function save() {
     if (!workspace || !current || !dirty) return;
@@ -464,7 +469,7 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
                       }}
                     >
                       <input
-                        autoFocus
+                        ref={focusSearch}
                         maxLength={200}
                         value={draft}
                         aria-label={
@@ -714,6 +719,7 @@ function Tree({
   onSubmit: () => void;
   onCancel: () => void;
 }) {
+  const focusName = useFocusOnMount<HTMLInputElement>();
   const inline = (label: string) => (
     <form
       className="tree-inline"
@@ -723,7 +729,7 @@ function Tree({
       }}
     >
       <input
-        autoFocus
+        ref={focusName}
         maxLength={200}
         value={draft}
         aria-label={label}

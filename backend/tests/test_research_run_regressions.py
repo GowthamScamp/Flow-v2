@@ -95,7 +95,11 @@ async def test_valid_cited_report_persists_artifact_before_single_terminal(tmp_p
 
 @pytest.mark.asyncio
 async def test_valid_report_persists_structured_citations_to_fetched_evidence(tmp_path):
-    report = "# Findings\n\nThe fetched evidence supports the claim [1].\n\n## Sources\n[1] https://example.com/evidence"
+    report = (
+        "# Findings\n\nThe fetched evidence "
+        "supports the claim [1].\n\n## Sources\n[1] "
+        "https://example.com/evidence"
+    )
     socket = _RecordingSocket()
     store = SessionStore(tmp_path / "structured-citations.db")
     session_id = await store.create_session("research")

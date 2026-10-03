@@ -12,6 +12,8 @@ directory. No port, no daemon, no configuration.
 
 from __future__ import annotations
 
+from typing import ClassVar
+
 import pytest
 
 from app.memory.vector import (
@@ -24,7 +26,7 @@ from app.settings.models import VectorMemorySettings
 
 
 class _FakeRemoteClient:
-    instances: list["_FakeRemoteClient"] = []
+    instances: ClassVar[list[_FakeRemoteClient]] = []
 
     def __init__(self, **kwargs):
         self.kwargs = kwargs

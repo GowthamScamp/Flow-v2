@@ -41,7 +41,7 @@ def test_the_panel_and_the_backend_agree_on_the_largest_document():
 
 
 def test_the_base64_field_admits_exactly_the_largest_document():
-    assert MAX_DOCUMENT_BASE64_CHARS == 4 * math.ceil(MAX_DOCUMENT_BYTES / 3)
+    assert 4 * math.ceil(MAX_DOCUMENT_BYTES / 3) == MAX_DOCUMENT_BASE64_CHARS
     for model in (DocumentCreate, DocumentReindex):
         field = model.model_fields["content_base64"]
         limits = [

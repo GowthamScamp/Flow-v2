@@ -23,7 +23,6 @@ const {
   dialog,
   Menu,
   ipcMain,
-  session,
   Notification,
   screen,
 } = require("electron");
@@ -595,7 +594,9 @@ function forceTerminateBackendTree(child) {
     timer = setTimeout(() => {
       try {
         killer?.kill();
-      } catch {}
+      } catch {
+        // Cleanup/recovery is best effort when the process or shell is already unavailable.
+      }
       finish();
     }, BACKEND_FORCE_KILL_MS);
     try {
@@ -644,7 +645,9 @@ function stopBackend() {
     if (!gracefulRequested && process.platform !== "win32") {
       try {
         child.kill("SIGTERM");
-      } catch {}
+      } catch {
+        // Cleanup/recovery is best effort when the process or shell is already unavailable.
+      }
     }
     const graceMs =
       gracefulRequested || process.platform !== "win32" ? BACKEND_GRACEFUL_SHUTDOWN_MS : 250;
@@ -917,7 +920,9 @@ Log: ${logFile}`,
   if (response === 1) {
     try {
       shell.showItemInFolder(logFile);
-    } catch {}
+    } catch {
+      // Cleanup/recovery is best effort when the process or shell is already unavailable.
+    }
     return offerRecovery(title, message);
   }
   if (response === 0) return true;
@@ -952,7 +957,9 @@ if (hasSingleInstanceLock)
         if (desktopPreferences.open_logs_on_error) {
           try {
             shell.showItemInFolder(logFile);
-          } catch {}
+          } catch {
+            // Cleanup/recovery is best effort when the process or shell is already unavailable.
+          }
         }
         if (win && !win.isDestroyed()) {
           await win.loadURL(loadingPage(`Startup failed: ${err.message}`));

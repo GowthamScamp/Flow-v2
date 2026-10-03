@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+from typing import ClassVar
 
 import pytest
 
@@ -275,7 +276,9 @@ async def test_untrusted_local_sandbox_refuses_host_execution(tmp_path):
 async def test_local_timeout_is_wall_clock_not_output_idle_timeout(tmp_path):
     command = (
         "$end=(Get-Date).AddSeconds(5); "
-        "while ((Get-Date) -lt $end) { Write-Output tick; Start-Sleep -Milliseconds 100 }"
+        "while ((Get-Date) -lt $end) { "
+        "Write-Output tick; Start-Sleep "
+        "-Milliseconds 100 }"
     )
     started = time.monotonic()
     result = await LocalSandbox(tmp_path).run(command, timeout_s=1)
@@ -369,8 +372,8 @@ class _StreamContext:
 
 
 class _StreamingClient:
-    responses = []
-    requests = []
+    responses: ClassVar[list[object]] = []
+    requests: ClassVar[list[object]] = []
 
     def __init__(self, *args, **kwargs):
         pass

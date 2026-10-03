@@ -65,7 +65,7 @@ const CP1252_HIGH: Record<string, number> = {
   Ÿ: 0x9f,
 };
 
-const NON_ASCII_RUN = new RegExp("[^\u0000-\u007F]+", "gu");
+const NON_ASCII_RUN = /[^\p{ASCII}]+/gu;
 
 function toCp1252(run: string): Uint8Array | null {
   const bytes = new Uint8Array(run.length);

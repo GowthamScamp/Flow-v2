@@ -10,7 +10,7 @@ as evidence.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, ClassVar
 
 from ...search.base import AnswerSearchProvider
 from ..base import Tool, ToolContext, ToolResult
@@ -25,13 +25,13 @@ class WebSearchTool(Tool):
         "fetch_page before citing. Use one focused search per sub-question, then "
         "fetch_page the most relevant URLs to read them in full."
     )
-    parameters = {
+    parameters: ClassVar[dict[str, object]] = {
         "type": "object",
         "properties": {
             "query": {"type": "string", "description": "The search query."},
             "max_results": {
                 "type": "integer",
-                "description": "How many results (1–10, default 5).",
+                "description": "How many results (1-10, default 5).",
             },
             "sources": {
                 "type": "array",

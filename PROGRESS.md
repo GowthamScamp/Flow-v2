@@ -49,10 +49,43 @@ plan on 2026-10-03 and requested execution, with explicit cross-checks against r
 Local task commits: 1.0 **7911758**, 1.10 **65fc73c**, 1.1 **2e95958**.
 Task 1.2: **e0d90a7**. Its updated Python dev-lock audit reports no known vulnerabilities.
 
-Task 1.3 is in progress. A separate mechanical Ruff/Prettier formatting pass preserves every Python AST;
-the existing frontend tests/typecheck/build/contracts pass. Pinned ESLint 10 compatibility probes reject
-known accessibility and hook defects. Full lint covers 166 files and currently reports 38 findings;
-Python maintenance findings are also pending. This task is not yet marked complete.
+- [x] Task 1.3: mechanical formatting is committed separately as **8ad9aaf**.
+Python/JavaScript lint, format, strict Windows/Linux typing, frontend **463 tests**, build and
+generated contracts pass. Entry 128.1 KiB; largest lazy chunk 622.6 KiB. Cold-import regressions
+first exposed an operation/settings cycle, fixed by a dependency-free shared UTC clock.
+Full backend **809 passed / 4 existing Windows privilege skips**; real Electron flow passed (25.7 s).
+Both npm audits and Python dev-lock audit report no known vulnerabilities; the local editable app
+has no PyPI advisory entry and remains outside pip-audit's package lookup. Local hooks are installed;
+all seven hooks pass on the settled tree. CONTRIBUTING.md documents their use. The task commit
+runs the hooks again; lint compatibility probes also pass from the npm workspace command.
+
+## Current todo checklist
+
+**5 of 81 implementation tasks complete; 76 tasks pending.** Discovery and the
+approved plan are complete and are separate from these 81 implementation tasks.
+
+- [x] 1.0 Dependency security patches and Tailwind 4 migration.
+- [x] 1.1 Reproducible setup and first-start frontend build.
+- [x] 1.2 Strict Python and TypeScript checks.
+- [x] 1.10 Backed-up, ordered SQLite migrations.
+- [x] 1.3 Linting, formatting and pre-commit checks.
+- [ ] 1.4 Deterministic provider fixtures and test harness completion.
+- [ ] 1.5 CI definitions and local validation.
+- [ ] 1.6 Validated configuration and honest unconfigured-provider state.
+- [ ] 1.7 End-to-end secret redaction.
+- [ ] 1.8 Consistent typed errors and security headers.
+- [ ] 1.9 Structured logs and diagnostics export.
+- [ ] Phase 2 (2.1–2.9): providers, retries, streaming outcomes, tools, context and usage accounting.
+- [ ] Phase 3 (3.1–3.8): navigation, settings autosave, shortcuts, accessible controls and responsive UI.
+- [ ] Phase 4 (4.1–4.12): branches, Markdown, reasoning, attachments, search, presets, exports, Canvas and Projects.
+- [ ] Phase 5 (5.1–5.12): workspace confinement, permissions, tools, PTYs, checkpoints, review and resumable work.
+- [ ] Phase 6 (6.0–6.7): graph feasibility measurements, incremental index, services, renderer and exports.
+- [ ] Phase 7 (7.1–7.10): Research evaluation, evidence, sources, safe fetching, orchestration and claim verification.
+- [ ] Phase 8 (8.1–8.5): performance, accessibility, security, final Windows packages, notices and documentation.
+- [ ] Phase 9 (9.1–9.6): final fresh install, acceptance scenarios, independent review and measured report.
+
+Every unchecked range retains its individual acceptance criteria in remaining_work.md. Early packaging
+and screenshot checks verify the security snapshot; final packaging and UI acceptance remain pending.
 
 ## Phase 0 checklist
 
@@ -88,7 +121,7 @@ and the defect register.
 
 ## Next
 
-Establish lint/format/pre-commit (1.3) and provider fixtures before config,
+Complete deterministic provider fixtures and coverage (1.4), then CI definitions before config,
 redaction, errors and diagnostics. Migration backups (1.10) already precede all further schema work.
 
 ## Decisions

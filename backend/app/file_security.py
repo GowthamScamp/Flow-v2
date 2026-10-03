@@ -7,6 +7,7 @@ umask cannot expose conversations, audit data, or credential references.
 
 from __future__ import annotations
 
+import contextlib
 import os
 from pathlib import Path
 
@@ -15,20 +16,16 @@ def ensure_private_directory(path: str | Path) -> Path:
     target = Path(path)
     target.mkdir(parents=True, exist_ok=True)
     if os.name == "posix":
-        try:
+        with contextlib.suppress(OSError):
             target.chmod(0o700)
-        except OSError:
-            pass
     return target
 
 
 def ensure_private_file(path: str | Path) -> Path:
     target = Path(path)
     if os.name == "posix" and target.exists():
-        try:
+        with contextlib.suppress(OSError):
             target.chmod(0o600)
-        except OSError:
-            pass
     return target
 
 

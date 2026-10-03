@@ -15,9 +15,9 @@ import json
 import sqlite3
 from contextlib import closing
 
-from app.settings.store import SCHEMA_VERSION
 from app.settings import ProviderKind, ProviderProfile, SettingsStore
 from app.settings.models import ProviderCapabilities
+from app.settings.store import SCHEMA_VERSION
 
 
 def _capabilities(db_path, provider_id: str) -> dict:

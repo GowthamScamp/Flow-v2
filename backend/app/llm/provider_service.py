@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from typing import Protocol, cast, runtime_checkable
 
 from ..settings.models import (
@@ -59,7 +60,10 @@ class ProviderRuntimeService:
         profile = self.settings.get_provider_profile(provider_id)
         if profile.kind is not ProviderKind.OLLAMA:
             raise ProviderError(
-                "detailed model inspection is currently available for Ollama profiles only",
+                (
+                    "detailed model inspection is currently "
+                    "available for Ollama profiles only"
+                ),
                 code="model_inspection_unsupported",
             )
         client = cast(
@@ -105,7 +109,8 @@ class ProviderRuntimeService:
                 )
                 if profile.kind is ProviderKind.OLLAMA and selected is None:
                     raise ProviderError(
-                        f"Ollama model '{profile.model}' is not installed. Pull it before running the agent.",
+                        f"Ollama model '{profile.model}' is not installed. Pull it "
+                        f"before running the agent.",
                         code="model_missing",
                     )
                 if profile.kind is ProviderKind.OLLAMA:
@@ -131,7 +136,10 @@ class ProviderRuntimeService:
                         probe = getattr(client, "probe_chat", None)
                         if probe is None:
                             raise ProviderError(
-                                "The provider adapter cannot verify streamed inference.",
+                                (
+                                    "The provider adapter cannot verify "
+                                    "streamed inference."
+                                ),
                                 code="provider_inference_probe_unsupported",
                             )
                         await probe()
@@ -155,7 +163,8 @@ class ProviderRuntimeService:
                 ok=True,
                 provider_id=provider_id,
                 message=(
-                    f"Connected successfully; discovered {len(models)} model(s){verification}."
+                    f"Connected successfully; "
+                    f"discovered {len(models)} model(s){verification}."
                 ),
                 models=models,
                 inference_verified=inference_verified,
@@ -196,12 +205,10 @@ class ProviderRuntimeService:
         unrelated database error. Health is advisory; the test result is not.
         """
 
-        try:
+        with contextlib.suppress(Exception):
             self.settings.record_provider_health(
                 provider_id, healthy=healthy, error=error
             )
-        except Exception:  # noqa: BLE001 - advisory write, never worth masking the result
-            pass
 
     async def runtime_status(self, provider_id: str) -> dict[str, object]:
         return await self.vllm.status(provider_id)

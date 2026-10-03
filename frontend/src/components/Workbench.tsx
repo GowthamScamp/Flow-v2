@@ -181,7 +181,7 @@ export function Workbench({
     return () => {
       active = false;
     };
-  }, [workspace?.id]);
+  }, [workspace]);
 
   useEffect(() => {
     // Chat has no runtime panel; opening it there would only leave it open,

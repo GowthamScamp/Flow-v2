@@ -10,7 +10,8 @@ The schema is deliberately close to the wire shape of ``ChatMessage`` so restori
 a session is a straight read, not a migration:
 
     sessions(id, mode, title, created_at, updated_at)
-    messages(id, session_id, seq, role, content, tool_calls, tool_call_id, name, created_at)
+    messages(id, session_id, seq, role, content, tool_calls,
+             tool_call_id, name, created_at)
 
 ``tool_calls`` is stored as a JSON blob: it's a list whose shape is owned by the
 event layer, and denormalizing it into its own table would buy nothing here — we
@@ -42,195 +43,232 @@ class SessionStoreError(RuntimeError):
     """The transcript database cannot be used as it stands."""
 
 
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS schema_meta (
-    key         TEXT PRIMARY KEY,
-    value       TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS sessions (
-    id          TEXT PRIMARY KEY,
-    mode        TEXT NOT NULL,
-    title       TEXT NOT NULL DEFAULT '',
-    created_at  REAL NOT NULL,
-    updated_at  REAL NOT NULL,
-    provider_profile_id TEXT,
-    provider_snapshot TEXT,
-    workspace_profile_id TEXT,
-    workspace_snapshot TEXT,
-    permission_snapshot TEXT,
-    context_summary TEXT,
-    requires_rebind INTEGER NOT NULL DEFAULT 0
-);
-
-CREATE TABLE IF NOT EXISTS messages (
-    id           INTEGER PRIMARY KEY AUTOINCREMENT,
-    session_id   TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    seq          INTEGER NOT NULL,
-    role         TEXT NOT NULL,
-    content      TEXT,
-    tool_calls   TEXT,
-    tool_call_id TEXT,
-    name         TEXT,
-    created_at   REAL NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, seq);
-CREATE INDEX IF NOT EXISTS idx_sessions_updated ON sessions(updated_at DESC);
-
-CREATE TABLE IF NOT EXISTS runs (
-    id              TEXT PRIMARY KEY,
-    session_id      TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    turn_id         TEXT NOT NULL,
-    status          TEXT NOT NULL,
-    started_at      REAL NOT NULL,
-    completed_at    REAL,
-    outcome         TEXT,
-    error_code      TEXT,
-    usage_json      TEXT,
-    snapshot_json   TEXT,
-    retain_history  INTEGER NOT NULL DEFAULT 1
-);
-CREATE INDEX IF NOT EXISTS idx_runs_session_started
-    ON runs(session_id, started_at DESC);
-
-CREATE TABLE IF NOT EXISTS run_events (
-    run_id          TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
-    sequence        INTEGER NOT NULL,
-    event_type      TEXT NOT NULL,
-    payload_json    TEXT NOT NULL,
-    created_at      REAL NOT NULL,
-    PRIMARY KEY(run_id, sequence)
-);
-CREATE INDEX IF NOT EXISTS idx_run_events_created
-    ON run_events(run_id, sequence);
-
-CREATE TABLE IF NOT EXISTS vector_deletions (
-    session_id      TEXT PRIMARY KEY,
-    created_at      REAL NOT NULL,
-    attempts        INTEGER NOT NULL DEFAULT 0,
-    last_error      TEXT
-);
-CREATE INDEX IF NOT EXISTS idx_vector_deletions_created
-    ON vector_deletions(created_at);
-
-CREATE TABLE IF NOT EXISTS plans (
-    session_id      TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
-    run_id          TEXT,
-    steps_json      TEXT NOT NULL,
-    updated_at      REAL NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_plans_run ON plans(run_id);
-
-CREATE TABLE IF NOT EXISTS artifacts (
-    id              TEXT PRIMARY KEY,
-    session_id      TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    run_id          TEXT,
-    kind            TEXT NOT NULL,
-    title           TEXT NOT NULL,
-    content         TEXT NOT NULL,
-    metadata_json   TEXT,
-    created_at      REAL NOT NULL,
-    updated_at      REAL NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_artifacts_session ON artifacts(session_id, updated_at DESC);
-CREATE INDEX IF NOT EXISTS idx_artifacts_run ON artifacts(run_id);
-
-CREATE TABLE IF NOT EXISTS approvals (
-    id              TEXT PRIMARY KEY,
-    session_id      TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    run_id          TEXT,
-    turn_id         TEXT,
-    tool_call_id    TEXT,
-    kind            TEXT NOT NULL,
-    summary         TEXT NOT NULL,
-    decision        TEXT NOT NULL,
-    decided_by      TEXT NOT NULL DEFAULT 'local-user',
-    created_at      REAL NOT NULL,
-    decided_at      REAL
-);
-CREATE INDEX IF NOT EXISTS idx_approvals_run ON approvals(run_id);
-
-CREATE TABLE IF NOT EXISTS research_sources (
-    id              TEXT PRIMARY KEY,
-    session_id      TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    run_id          TEXT,
-    url             TEXT NOT NULL,
-    title           TEXT NOT NULL DEFAULT '',
-    status          TEXT NOT NULL,
-    metadata_json   TEXT,
-    content_hash    TEXT,
-    retrieved_at    REAL,
-    error           TEXT,
-    UNIQUE(session_id, url)
-);
-CREATE INDEX IF NOT EXISTS idx_sources_session ON research_sources(session_id, retrieved_at DESC);
-CREATE INDEX IF NOT EXISTS idx_sources_run ON research_sources(run_id);
-
-CREATE TABLE IF NOT EXISTS research_documents (
-    id              TEXT PRIMARY KEY,
-    source_id       TEXT NOT NULL REFERENCES research_sources(id) ON DELETE CASCADE,
-    media_type      TEXT NOT NULL,
-    content         TEXT NOT NULL,
-    content_hash    TEXT NOT NULL,
-    created_at      REAL NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_documents_source ON research_documents(source_id);
-
-CREATE TABLE IF NOT EXISTS research_notes (
-    id              TEXT PRIMARY KEY,
-    session_id      TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    run_id          TEXT,
-    source_id       TEXT NOT NULL REFERENCES research_sources(id) ON DELETE CASCADE,
-    question        TEXT NOT NULL,
-    excerpt         TEXT NOT NULL,
-    note            TEXT NOT NULL,
-    created_at      REAL NOT NULL,
-    updated_at      REAL NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_notes_session ON research_notes(session_id, question);
-CREATE INDEX IF NOT EXISTS idx_notes_run ON research_notes(run_id);
-CREATE INDEX IF NOT EXISTS idx_notes_source ON research_notes(source_id);
-
--- The chat document library. Not tied to a session: a document is added once
--- and stays available to every later conversation, which is the whole point of
--- a library as opposed to the per-turn attachments it replaces.
-CREATE TABLE IF NOT EXISTS documents (
-    id              TEXT PRIMARY KEY,
-    title           TEXT NOT NULL,
-    source          TEXT NOT NULL,
-    media_type      TEXT NOT NULL DEFAULT 'text/plain',
-    byte_size       INTEGER NOT NULL DEFAULT 0,
-    status          TEXT NOT NULL DEFAULT 'pending',
-    error           TEXT,
-    chunk_count     INTEGER NOT NULL DEFAULT 0,
-    created_at      REAL NOT NULL,
-    updated_at      REAL NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_documents_created ON documents(created_at DESC);
-
-CREATE TABLE IF NOT EXISTS document_chunks (
-    id              TEXT PRIMARY KEY,
-    document_id     TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-    ordinal         INTEGER NOT NULL,
-    text            TEXT NOT NULL,
-    UNIQUE(document_id, ordinal)
-);
-CREATE INDEX IF NOT EXISTS idx_document_chunks_document
-    ON document_chunks(document_id, ordinal);
-
-CREATE TABLE IF NOT EXISTS citations (
-    id              TEXT PRIMARY KEY,
-    artifact_id     TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
-    source_id       TEXT NOT NULL REFERENCES research_sources(id) ON DELETE CASCADE,
-    note_id         TEXT REFERENCES research_notes(id) ON DELETE SET NULL,
-    citation_number INTEGER NOT NULL DEFAULT 0,
-    locator         TEXT,
-    claim_text      TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_citations_source ON citations(source_id);
-CREATE INDEX IF NOT EXISTS idx_citations_note ON citations(note_id);
-"""
+_SCHEMA = (
+    "\n"
+    "CREATE TABLE IF NOT EXISTS schema_meta (\n"
+    "    key         TEXT PRIMARY KEY,\n"
+    "    value       TEXT NOT NULL\n"
+    ");\n"
+    "\n"
+    "CREATE TABLE IF NOT EXISTS sessions (\n"
+    "    id          TEXT PRIMARY KEY,\n"
+    "    mode        TEXT NOT NULL,\n"
+    "    title       TEXT NOT NULL DEFAULT '',\n"
+    "    created_at  REAL NOT NULL,\n"
+    "    updated_at  REAL NOT NULL,\n"
+    "    provider_profile_id TEXT,\n"
+    "    provider_snapshot TEXT,\n"
+    "    workspace_profile_id TEXT,\n"
+    "    workspace_snapshot TEXT,\n"
+    "    permission_snapshot TEXT,\n"
+    "    context_summary TEXT,\n"
+    "    requires_rebind INTEGER NOT NULL DEFAULT 0\n"
+    ");\n"
+    "\n"
+    "CREATE TABLE IF NOT EXISTS messages (\n"
+    "    id           INTEGER PRIMARY KEY AUTOINCREMENT,\n"
+    "    session_id   TEXT NOT NULL REFERENCES sessions(id) "
+    "ON DELETE CASCADE,\n"
+    "    seq          INTEGER NOT NULL,\n"
+    "    role         TEXT NOT NULL,\n"
+    "    content      TEXT,\n"
+    "    tool_calls   TEXT,\n"
+    "    tool_call_id TEXT,\n"
+    "    name         TEXT,\n"
+    "    created_at   REAL NOT NULL\n"
+    ");\n"
+    "\n"
+    "CREATE INDEX IF NOT EXISTS idx_messages_session ON "
+    "messages(session_id, seq);\n"
+    "CREATE INDEX IF NOT EXISTS idx_sessions_updated ON "
+    "sessions(updated_at DESC);\n"
+    "\n"
+    "CREATE TABLE IF NOT EXISTS runs (\n"
+    "    id              TEXT PRIMARY KEY,\n"
+    "    session_id      TEXT NOT NULL REFERENCES "
+    "sessions(id) ON DELETE CASCADE,\n"
+    "    turn_id         TEXT NOT NULL,\n"
+    "    status          TEXT NOT NULL,\n"
+    "    started_at      REAL NOT NULL,\n"
+    "    completed_at    REAL,\n"
+    "    outcome         TEXT,\n"
+    "    error_code      TEXT,\n"
+    "    usage_json      TEXT,\n"
+    "    snapshot_json   TEXT,\n"
+    "    retain_history  INTEGER NOT NULL DEFAULT 1\n"
+    ");\n"
+    "CREATE INDEX IF NOT EXISTS idx_runs_session_started\n"
+    "    ON runs(session_id, started_at DESC);\n"
+    "\n"
+    "CREATE TABLE IF NOT EXISTS run_events (\n"
+    "    run_id          TEXT NOT NULL REFERENCES runs(id) "
+    "ON DELETE CASCADE,\n"
+    "    sequence        INTEGER NOT NULL,\n"
+    "    event_type      TEXT NOT NULL,\n"
+    "    payload_json    TEXT NOT NULL,\n"
+    "    created_at      REAL NOT NULL,\n"
+    "    PRIMARY KEY(run_id, sequence)\n"
+    ");\n"
+    "CREATE INDEX IF NOT EXISTS idx_run_events_created\n"
+    "    ON run_events(run_id, sequence);\n"
+    "\n"
+    "CREATE TABLE IF NOT EXISTS vector_deletions (\n"
+    "    session_id      TEXT PRIMARY KEY,\n"
+    "    created_at      REAL NOT NULL,\n"
+    "    attempts        INTEGER NOT NULL DEFAULT 0,\n"
+    "    last_error      TEXT\n"
+    ");\n"
+    "CREATE INDEX IF NOT EXISTS "
+    "idx_vector_deletions_created\n"
+    "    ON vector_deletions(created_at);\n"
+    "\n"
+    "CREATE TABLE IF NOT EXISTS plans (\n"
+    "    session_id      TEXT PRIMARY KEY REFERENCES "
+    "sessions(id) ON DELETE CASCADE,\n"
+    "    run_id          TEXT,\n"
+    "    steps_json      TEXT NOT NULL,\n"
+    "    updated_at      REAL NOT NULL\n"
+    ");\n"
+    "CREATE INDEX IF NOT EXISTS idx_plans_run ON "
+    "plans(run_id);\n"
+    "\n"
+    "CREATE TABLE IF NOT EXISTS artifacts (\n"
+    "    id              TEXT PRIMARY KEY,\n"
+    "    session_id      TEXT NOT NULL REFERENCES "
+    "sessions(id) ON DELETE CASCADE,\n"
+    "    run_id          TEXT,\n"
+    "    kind            TEXT NOT NULL,\n"
+    "    title           TEXT NOT NULL,\n"
+    "    content         TEXT NOT NULL,\n"
+    "    metadata_json   TEXT,\n"
+    "    created_at      REAL NOT NULL,\n"
+    "    updated_at      REAL NOT NULL\n"
+    ");\n"
+    "CREATE INDEX IF NOT EXISTS idx_artifacts_session ON "
+    "artifacts(session_id, updated_at DESC);\n"
+    "CREATE INDEX IF NOT EXISTS idx_artifacts_run ON "
+    "artifacts(run_id);\n"
+    "\n"
+    "CREATE TABLE IF NOT EXISTS approvals (\n"
+    "    id              TEXT PRIMARY KEY,\n"
+    "    session_id      TEXT NOT NULL REFERENCES "
+    "sessions(id) ON DELETE CASCADE,\n"
+    "    run_id          TEXT,\n"
+    "    turn_id         TEXT,\n"
+    "    tool_call_id    TEXT,\n"
+    "    kind            TEXT NOT NULL,\n"
+    "    summary         TEXT NOT NULL,\n"
+    "    decision        TEXT NOT NULL,\n"
+    "    decided_by      TEXT NOT NULL DEFAULT "
+    "'local-user',\n"
+    "    created_at      REAL NOT NULL,\n"
+    "    decided_at      REAL\n"
+    ");\n"
+    "CREATE INDEX IF NOT EXISTS idx_approvals_run ON "
+    "approvals(run_id);\n"
+    "\n"
+    "CREATE TABLE IF NOT EXISTS research_sources (\n"
+    "    id              TEXT PRIMARY KEY,\n"
+    "    session_id      TEXT NOT NULL REFERENCES "
+    "sessions(id) ON DELETE CASCADE,\n"
+    "    run_id          TEXT,\n"
+    "    url             TEXT NOT NULL,\n"
+    "    title           TEXT NOT NULL DEFAULT '',\n"
+    "    status          TEXT NOT NULL,\n"
+    "    metadata_json   TEXT,\n"
+    "    content_hash    TEXT,\n"
+    "    retrieved_at    REAL,\n"
+    "    error           TEXT,\n"
+    "    UNIQUE(session_id, url)\n"
+    ");\n"
+    "CREATE INDEX IF NOT EXISTS idx_sources_session ON "
+    "research_sources(session_id, retrieved_at DESC);\n"
+    "CREATE INDEX IF NOT EXISTS idx_sources_run ON "
+    "research_sources(run_id);\n"
+    "\n"
+    "CREATE TABLE IF NOT EXISTS research_documents (\n"
+    "    id              TEXT PRIMARY KEY,\n"
+    "    source_id       TEXT NOT NULL REFERENCES "
+    "research_sources(id) ON DELETE CASCADE,\n"
+    "    media_type      TEXT NOT NULL,\n"
+    "    content         TEXT NOT NULL,\n"
+    "    content_hash    TEXT NOT NULL,\n"
+    "    created_at      REAL NOT NULL\n"
+    ");\n"
+    "CREATE INDEX IF NOT EXISTS idx_documents_source ON "
+    "research_documents(source_id);\n"
+    "\n"
+    "CREATE TABLE IF NOT EXISTS research_notes (\n"
+    "    id              TEXT PRIMARY KEY,\n"
+    "    session_id      TEXT NOT NULL REFERENCES "
+    "sessions(id) ON DELETE CASCADE,\n"
+    "    run_id          TEXT,\n"
+    "    source_id       TEXT NOT NULL REFERENCES "
+    "research_sources(id) ON DELETE CASCADE,\n"
+    "    question        TEXT NOT NULL,\n"
+    "    excerpt         TEXT NOT NULL,\n"
+    "    note            TEXT NOT NULL,\n"
+    "    created_at      REAL NOT NULL,\n"
+    "    updated_at      REAL NOT NULL\n"
+    ");\n"
+    "CREATE INDEX IF NOT EXISTS idx_notes_session ON "
+    "research_notes(session_id, question);\n"
+    "CREATE INDEX IF NOT EXISTS idx_notes_run ON "
+    "research_notes(run_id);\n"
+    "CREATE INDEX IF NOT EXISTS idx_notes_source ON "
+    "research_notes(source_id);\n"
+    "\n"
+    "-- The chat document library. Not tied to a session: a "
+    "document is added once\n"
+    "-- and stays available to every later conversation, "
+    "which is the whole point of\n"
+    "-- a library as opposed to the per-turn attachments it "
+    "replaces.\n"
+    "CREATE TABLE IF NOT EXISTS documents (\n"
+    "    id              TEXT PRIMARY KEY,\n"
+    "    title           TEXT NOT NULL,\n"
+    "    source          TEXT NOT NULL,\n"
+    "    media_type      TEXT NOT NULL DEFAULT "
+    "'text/plain',\n"
+    "    byte_size       INTEGER NOT NULL DEFAULT 0,\n"
+    "    status          TEXT NOT NULL DEFAULT 'pending',\n"
+    "    error           TEXT,\n"
+    "    chunk_count     INTEGER NOT NULL DEFAULT 0,\n"
+    "    created_at      REAL NOT NULL,\n"
+    "    updated_at      REAL NOT NULL\n"
+    ");\n"
+    "CREATE INDEX IF NOT EXISTS idx_documents_created ON "
+    "documents(created_at DESC);\n"
+    "\n"
+    "CREATE TABLE IF NOT EXISTS document_chunks (\n"
+    "    id              TEXT PRIMARY KEY,\n"
+    "    document_id     TEXT NOT NULL REFERENCES "
+    "documents(id) ON DELETE CASCADE,\n"
+    "    ordinal         INTEGER NOT NULL,\n"
+    "    text            TEXT NOT NULL,\n"
+    "    UNIQUE(document_id, ordinal)\n"
+    ");\n"
+    "CREATE INDEX IF NOT EXISTS "
+    "idx_document_chunks_document\n"
+    "    ON document_chunks(document_id, ordinal);\n"
+    "\n"
+    "CREATE TABLE IF NOT EXISTS citations (\n"
+    "    id              TEXT PRIMARY KEY,\n"
+    "    artifact_id     TEXT NOT NULL REFERENCES "
+    "artifacts(id) ON DELETE CASCADE,\n"
+    "    source_id       TEXT NOT NULL REFERENCES "
+    "research_sources(id) ON DELETE CASCADE,\n"
+    "    note_id         TEXT REFERENCES research_notes(id) "
+    "ON DELETE SET NULL,\n"
+    "    citation_number INTEGER NOT NULL DEFAULT 0,\n"
+    "    locator         TEXT,\n"
+    "    claim_text      TEXT NOT NULL\n"
+    ");\n"
+    "CREATE INDEX IF NOT EXISTS idx_citations_source ON "
+    "citations(source_id);\n"
+    "CREATE INDEX IF NOT EXISTS idx_citations_note ON "
+    "citations(note_id);\n"
+)
 
 
 @dataclass
@@ -324,7 +362,7 @@ class ResearchNoteRow:
     updated_at: float
 
 
-def _document_row(row: sqlite3.Row) -> "DocumentRow":
+def _document_row(row: sqlite3.Row) -> DocumentRow:
     return DocumentRow(
         id=row["id"],
         title=row["title"],
@@ -421,7 +459,10 @@ class SessionStore:
                 if current < version:
                     apply(conn)
                     conn.execute(
-                        "INSERT OR REPLACE INTO schema_meta(key, value) VALUES ('schema_version', ?)",
+                        (
+                            "INSERT OR REPLACE INTO schema_meta(key, "
+                            "value) VALUES ('schema_version', ?)"
+                        ),
                         (str(version),),
                     )
                     current = version
@@ -450,16 +491,24 @@ class SessionStore:
         self._migrate_research_citations(conn)
         self._repair_message_sequences(conn)
         conn.execute(
-            "CREATE UNIQUE INDEX IF NOT EXISTS ux_messages_session_seq ON messages(session_id, seq)"
+            "CREATE UNIQUE INDEX IF NOT EXISTS "
+            "ux_messages_session_seq ON "
+            "messages(session_id, seq)"
         )
 
     @staticmethod
     def _migrate_to_8(conn: sqlite3.Connection) -> None:
         conn.execute(
-            "CREATE TABLE IF NOT EXISTS session_migrations (version INTEGER PRIMARY KEY, applied_at REAL NOT NULL)"
+            "CREATE TABLE IF NOT EXISTS "
+            "session_migrations (version INTEGER "
+            "PRIMARY KEY, applied_at REAL NOT NULL)"
         )
         conn.executemany(
-            "INSERT OR IGNORE INTO session_migrations(version, applied_at) VALUES (?, ?)",
+            (
+                "INSERT OR IGNORE INTO "
+                "session_migrations(version, applied_at) "
+                "VALUES (?, ?)"
+            ),
             [(version, time.time()) for version in (7, 8)],
         )
 
@@ -529,7 +578,9 @@ class SessionStore:
         existing = {row["name"] for row in conn.execute("PRAGMA table_info(citations)")}
         if "citation_number" not in existing:
             conn.execute(
-                "ALTER TABLE citations ADD COLUMN citation_number INTEGER NOT NULL DEFAULT 0"
+                "ALTER TABLE citations ADD COLUMN "
+                "citation_number INTEGER NOT NULL "
+                "DEFAULT 0"
             )
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_citations_artifact "
@@ -555,7 +606,9 @@ class SessionStore:
         uniqueness constraint prevents the race from recurring.
         """
         duplicates = conn.execute(
-            "SELECT 1 FROM messages GROUP BY session_id, seq HAVING COUNT(*) > 1 LIMIT 1"
+            "SELECT 1 FROM messages GROUP BY "
+            "session_id, seq HAVING COUNT(*) > 1 "
+            "LIMIT 1"
         ).fetchone()
         if duplicates is None:
             return
@@ -644,7 +697,7 @@ class SessionStore:
         The naive shape — loop and call a single-message append — cost one
         `sqlite3.connect()`, one `PRAGMA`, one `MAX(seq)` scan, one redundant
         `UPDATE sessions`, and one thread hop *per message*. For a typical
-        16-message turn that measured **112 ms**; batched it is **6.1 ms** (18×),
+        16-message turn that measured **112 ms**; batched it is **6.1 ms** (18x),
         and 18 connections become 1.
         """
         if not messages:
@@ -653,13 +706,18 @@ class SessionStore:
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
-                "SELECT COALESCE(MAX(seq), -1) + 1 AS next FROM messages WHERE session_id = ?",
+                (
+                    "SELECT COALESCE(MAX(seq), -1) + 1 AS "
+                    "next FROM messages WHERE session_id = ?"
+                ),
                 (session_id,),
             ).fetchone()
             start = row["next"]
             conn.executemany(
                 "INSERT INTO messages "
-                "(session_id, seq, role, content, tool_calls, tool_call_id, name, created_at) "
+                "(session_id, seq, role, content, "
+                "tool_calls, tool_call_id, name, "
+                "created_at) "
                 "VALUES (?,?,?,?,?,?,?,?)",
                 [
                     self._row_values(session_id, start + i, m, now)
@@ -772,7 +830,8 @@ class SessionStore:
             session_ids = [str(row["id"]) for row in rows]
             if session_ids:
                 conn.executemany(
-                    "INSERT INTO vector_deletions (session_id, created_at) VALUES (?, ?) "
+                    "INSERT INTO vector_deletions "
+                    "(session_id, created_at) VALUES (?, ?) "
                     "ON CONFLICT(session_id) DO NOTHING",
                     [(session_id, time.time()) for session_id in session_ids],
                 )
@@ -847,7 +906,9 @@ class SessionStore:
         with self._connect() as conn:
             conn.execute(
                 "INSERT INTO runs "
-                "(id, session_id, turn_id, status, started_at, snapshot_json, retain_history) "
+                "(id, session_id, turn_id, status, "
+                "started_at, snapshot_json, "
+                "retain_history) "
                 "VALUES (?,?,?,?,?,?,?)",
                 (
                     run_id,
@@ -876,7 +937,9 @@ class SessionStore:
     ) -> None:
         with self._connect() as conn:
             cursor = conn.execute(
-                "UPDATE runs SET status=?, completed_at=?, outcome=?, error_code=?, usage_json=? "
+                "UPDATE runs SET status=?, "
+                "completed_at=?, outcome=?, "
+                "error_code=?, usage_json=? "
                 "WHERE id=? AND completed_at IS NULL",
                 (
                     status,
@@ -889,7 +952,9 @@ class SessionStore:
             )
             if cursor.rowcount != 1:
                 raise SessionStoreError(
-                    f"run '{run_id}' does not exist or has already reached a terminal state"
+                    f"run '{run_id}' does not exist or has "
+                    f"already reached a terminal "
+                    f"state"
                 )
             # Non-retained content exists only while a run is active so a
             # detached renderer can reconnect. Completion turns the durable
@@ -1043,7 +1108,10 @@ class SessionStore:
     def _runs_sync(self, session_id: str, limit: int) -> list[RunRow]:
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM runs WHERE session_id=? ORDER BY started_at DESC LIMIT ?",
+                (
+                    "SELECT * FROM runs WHERE session_id=? "
+                    "ORDER BY started_at DESC LIMIT ?"
+                ),
                 (session_id, limit),
             ).fetchall()
         return [self._to_run_row(row) for row in rows]
@@ -1131,7 +1199,9 @@ class SessionStore:
     ) -> None:
         with self._connect() as conn:
             conn.execute(
-                "INSERT INTO plans (session_id, run_id, steps_json, updated_at) VALUES (?,?,?,?) "
+                "INSERT INTO plans (session_id, run_id, "
+                "steps_json, updated_at) VALUES "
+                "(?,?,?,?) "
                 "ON CONFLICT(session_id) DO UPDATE SET run_id=excluded.run_id, "
                 "steps_json=excluded.steps_json, updated_at=excluded.updated_at",
                 (session_id, run_id, json.dumps(steps), time.time()),
@@ -1152,7 +1222,8 @@ class SessionStore:
         with self._connect() as conn:
             conn.execute(
                 "INSERT OR REPLACE INTO approvals "
-                "(id, session_id, run_id, turn_id, tool_call_id, kind, summary, decision, "
+                "(id, session_id, run_id, turn_id, "
+                "tool_call_id, kind, summary, decision, "
                 "decided_by, created_at, decided_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     approval_id,
@@ -1206,7 +1277,9 @@ class SessionStore:
                 raise ValueError("an artifact ID cannot be moved to another session")
             conn.execute(
                 "INSERT INTO artifacts "
-                "(id, session_id, run_id, kind, title, content, metadata_json, created_at, updated_at) "
+                "(id, session_id, run_id, kind, title, "
+                "content, metadata_json, created_at, "
+                "updated_at) "
                 "VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
                 "run_id=excluded.run_id, kind=excluded.kind, title=excluded.title, "
                 "content=excluded.content, metadata_json=excluded.metadata_json, "
@@ -1242,7 +1315,11 @@ class SessionStore:
     def _artifacts_sync(self, session_id: str, limit: int) -> list[ArtifactRow]:
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM artifacts WHERE session_id=? ORDER BY updated_at DESC LIMIT ?",
+                (
+                    "SELECT * FROM artifacts WHERE "
+                    "session_id=? ORDER BY updated_at DESC "
+                    "LIMIT ?"
+                ),
                 (session_id, limit),
             ).fetchall()
         return [self._to_artifact_row(row) for row in rows]
@@ -1301,11 +1378,15 @@ class SessionStore:
             effective_id = by_url["id"] if by_url is not None else source_id
             conn.execute(
                 "INSERT INTO research_sources "
-                "(id, session_id, run_id, url, title, status, metadata_json, content_hash, "
+                "(id, session_id, run_id, url, title, "
+                "status, metadata_json, content_hash, "
                 "retrieved_at, error) VALUES (?,?,?,?,?,?,?,?,?,?) "
-                "ON CONFLICT(id) DO UPDATE SET run_id=excluded.run_id, title=excluded.title, "
+                "ON CONFLICT(id) DO UPDATE SET "
+                "run_id=excluded.run_id, "
+                "title=excluded.title, "
                 "status=excluded.status, metadata_json=excluded.metadata_json, "
-                "content_hash=excluded.content_hash, retrieved_at=excluded.retrieved_at, "
+                "content_hash=excluded.content_hash, "
+                "retrieved_at=excluded.retrieved_at, "
                 "error=excluded.error",
                 (
                     effective_id,
@@ -1476,9 +1557,13 @@ class SessionStore:
                 )
             conn.execute(
                 "INSERT INTO research_notes "
-                "(id, session_id, run_id, source_id, question, excerpt, note, created_at, updated_at) "
+                "(id, session_id, run_id, source_id, "
+                "question, excerpt, note, created_at, "
+                "updated_at) "
                 "VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
-                "run_id=excluded.run_id, question=excluded.question, excerpt=excluded.excerpt, "
+                "run_id=excluded.run_id, "
+                "question=excluded.question, "
+                "excerpt=excluded.excerpt, "
                 "note=excluded.note, updated_at=excluded.updated_at",
                 (
                     note_id,
@@ -1570,7 +1655,8 @@ class SessionStore:
                     or not claim_text
                 ):
                     raise ValueError(
-                        "citation id, source, positive number, and claim text are required"
+                        "citation id, source, positive number, "
+                        "and claim text are required"
                     )
                 source = conn.execute(
                     "SELECT session_id FROM research_sources WHERE id=?", (source_id,)
@@ -1601,7 +1687,8 @@ class SessionStore:
             conn.execute("DELETE FROM citations WHERE artifact_id=?", (artifact_id,))
             conn.executemany(
                 "INSERT INTO citations "
-                "(id, artifact_id, source_id, note_id, citation_number, locator, claim_text) "
+                "(id, artifact_id, source_id, note_id, "
+                "citation_number, locator, claim_text) "
                 "VALUES (?,?,?,?,?,?,?)",
                 [
                     (
@@ -1613,7 +1700,14 @@ class SessionStore:
                         locator,
                         claim,
                     )
-                    for citation_id, source_id, note_id, number, locator, claim in validated
+                    for (
+                        citation_id,
+                        source_id,
+                        note_id,
+                        number,
+                        locator,
+                        claim,
+                    ) in validated
                 ],
             )
             rows = conn.execute(
@@ -2029,7 +2123,11 @@ class SessionStore:
                 "DELETE FROM document_chunks WHERE document_id = ?", (document_id,)
             )
             conn.executemany(
-                "INSERT INTO document_chunks(id, document_id, ordinal, text) VALUES (?, ?, ?, ?)",
+                (
+                    "INSERT INTO document_chunks(id, "
+                    "document_id, ordinal, text) VALUES (?, "
+                    "?, ?, ?)"
+                ),
                 [
                     (uuid.uuid4().hex, document_id, ordinal, text)
                     for ordinal, text in enumerate(chunks)
@@ -2062,7 +2160,10 @@ class SessionStore:
     ) -> None:
         with self._connect() as conn:
             conn.execute(
-                "UPDATE documents SET status = ?, error = ?, updated_at = ? WHERE id = ?",
+                (
+                    "UPDATE documents SET status = ?, error "
+                    "= ?, updated_at = ? WHERE id = ?"
+                ),
                 # The reason is cleared with the state: a document that indexed
                 # successfully must not keep displaying why it failed last time.
                 (status, error, time.time(), document_id),

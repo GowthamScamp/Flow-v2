@@ -8,7 +8,7 @@ means retrieval happens because the model decided it was needed.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, ClassVar
 
 from ..base import Tool, ToolContext, ToolResult
 
@@ -25,7 +25,7 @@ class RecallMemoryTool(Tool):
         "setup'. scope='session' (the default) searches this conversation; "
         "scope='all' searches every conversation."
     )
-    parameters = {
+    parameters: ClassVar[dict[str, object]] = {
         "type": "object",
         "properties": {
             "query": {"type": "string", "description": "What to look for."},
@@ -36,7 +36,9 @@ class RecallMemoryTool(Tool):
             },
             "limit": {
                 "type": "integer",
-                "description": f"How many memories (1-{_MAX_LIMIT}, default {_DEFAULT_LIMIT}).",
+                "description": (
+                    f"How many memories (1-{_MAX_LIMIT}, default {_DEFAULT_LIMIT})."
+                ),
             },
         },
         "required": ["query"],
@@ -83,7 +85,8 @@ class RecallMemoryTool(Tool):
 
         if not recalled:
             return ToolResult.success(
-                f"Nothing in {'any conversation' if scope == 'all' else 'this conversation'} "
+                "Nothing in "
+                f"{'any conversation' if scope == 'all' else 'this conversation'} "
                 f"matched “{query}”."
             )
 

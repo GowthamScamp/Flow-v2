@@ -14,7 +14,11 @@
     "preview": "vite preview",
     "generate:api": "node scripts/generate-api.mjs",
     "typecheck": "tsc -b --noEmit && tsc -p tsconfig.node.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "lint": "node ../scripts/run-js-check.mjs lint",
+    "format:check": "node ../scripts/run-js-check.mjs format:check",
+    "format": "node ../scripts/run-js-check.mjs format",
+    "check:lint-toolchain": "node scripts/check-lint-toolchain.mjs"
   },
   "dependencies": {
     "@codemirror/lang-css": "^6.3.1",
@@ -57,11 +61,25 @@
     "tailwindcss": "4.3.3",
     "typescript": "^5.6.3",
     "vite": "^8.1.5",
-    "vitest": "^4.1.11"
+    "vitest": "^4.1.11",
+    "@eslint/compat": "2.1.1",
+    "@eslint/js": "10.0.1",
+    "eslint": "10.12.0",
+    "eslint-plugin-jsx-a11y": "6.10.2",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "globals": "17.13.0",
+    "prettier": "3.9.9",
+    "typescript-eslint": "8.71.0"
   },
   "overrides": {
-    "brace-expansion": "2.1.7",
     "browserslist": "4.28.9",
-    "js-yaml": "4.3.2"
+    "js-yaml": "4.3.2",
+    "eslint-plugin-jsx-a11y": {
+      "eslint": "$eslint"
+    },
+    "brace-expansion@^1.1.7": "1.1.21",
+    "brace-expansion@^2.0.1": "2.1.7",
+    "brace-expansion@^2.0.2": "2.1.7",
+    "brace-expansion@^5.0.8": "5.0.12"
   }
 }

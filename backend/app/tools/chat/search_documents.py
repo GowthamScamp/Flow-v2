@@ -8,7 +8,8 @@ the question, from documents that persist across conversations.
 
 from __future__ import annotations
 
-from typing import Any
+import contextlib
+from typing import Any, ClassVar
 
 from ..base import Tool, ToolContext, ToolResult
 
@@ -26,16 +27,21 @@ class SearchDocumentsTool(Tool):
         "handbook, a specification, notes, a PDF -- rather than answering from "
         "general knowledge. Cite the document by the title shown."
     )
-    parameters = {
+    parameters: ClassVar[dict[str, object]] = {
         "type": "object",
         "properties": {
             "query": {
                 "type": "string",
-                "description": "What to look for, phrased as the question being answered.",
+                "description": (
+                    "What to look for, phrased as the question being answered."
+                ),
             },
             "limit": {
                 "type": "integer",
-                "description": f"How many passages ({_MIN_LIMIT}-{_MAX_LIMIT}, default {_DEFAULT_LIMIT}).",
+                "description": (
+                    f"How many passages ({_MIN_LIMIT}-{_MAX_LIMIT}, "
+                    f"default {_DEFAULT_LIMIT})."
+                ),
             },
         },
         "required": ["query"],
@@ -84,10 +90,8 @@ class SearchDocumentsTool(Tool):
                 announced.add(hit.document_id)
                 # A failed announcement must not lose the answer: the chip is a
                 # convenience, the passages are the result.
-                try:
+                with contextlib.suppress(Exception):
                     await ctx.cite_document(hit.document_id, hit.title)
-                except Exception:
-                    pass
         lines.append(
             "Cite the document by its title. If none of these actually answer the "
             "question, say so rather than stretching them to fit."

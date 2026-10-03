@@ -19,8 +19,8 @@ from app.llm.scenarios import (
     fix_bank_overdraft_scenario,
     fix_bank_with_failed_edit_then_recovery,
 )
-from app.sandbox.local_sandbox import LocalSandbox
 from app.samples.fixture import materialize_sample
+from app.sandbox.local_sandbox import LocalSandbox
 from app.tools.base import ApprovalDecision, ApprovalMode, ApprovalRequest
 
 

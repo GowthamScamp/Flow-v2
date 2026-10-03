@@ -92,7 +92,8 @@ class SettingsStore:
             current = int(conn.execute("PRAGMA user_version").fetchone()[0])
             if current > SCHEMA_VERSION:
                 raise SettingsStoreError(
-                    f"settings database schema {current} is newer than supported {SCHEMA_VERSION}"
+                    f"settings database schema {current} is newer "
+                    f"than supported {SCHEMA_VERSION}"
                 )
             if current < SCHEMA_VERSION:
                 backup_before_upgrade(conn, self.path, current)
@@ -154,12 +155,18 @@ class SettingsStore:
                 )
                 now = utc_now().isoformat()
                 conn.execute(
-                    "INSERT OR REPLACE INTO settings_migrations(version, applied_at) VALUES (?, ?)",
+                    (
+                        "INSERT OR REPLACE INTO "
+                        "settings_migrations(version, "
+                        "applied_at) VALUES (?, ?)"
+                    ),
                     (1, now),
                 )
                 default_settings = AppSettings()
                 conn.execute(
-                    "INSERT OR IGNORE INTO app_settings(singleton_id, payload_json, updated_at) "
+                    "INSERT OR IGNORE INTO "
+                    "app_settings(singleton_id, "
+                    "payload_json, updated_at) "
                     "VALUES (1, ?, ?)",
                     (
                         default_settings.model_dump_json(),
@@ -200,7 +207,11 @@ class SettingsStore:
                     """,
                 )
                 conn.execute(
-                    "INSERT OR REPLACE INTO settings_migrations(version, applied_at) VALUES (?, ?)",
+                    (
+                        "INSERT OR REPLACE INTO "
+                        "settings_migrations(version, "
+                        "applied_at) VALUES (?, ?)"
+                    ),
                     (2, utc_now().isoformat()),
                 )
                 conn.execute("PRAGMA user_version = 2")
@@ -227,7 +238,11 @@ class SettingsStore:
                     """,
                 )
                 conn.execute(
-                    "INSERT OR REPLACE INTO settings_migrations(version, applied_at) VALUES (?, ?)",
+                    (
+                        "INSERT OR REPLACE INTO "
+                        "settings_migrations(version, "
+                        "applied_at) VALUES (?, ?)"
+                    ),
                     (3, utc_now().isoformat()),
                 )
                 conn.execute("PRAGMA user_version = 3")
@@ -241,11 +256,14 @@ class SettingsStore:
                 }
                 if "runtime_config_json" not in columns:
                     conn.execute(
-                        "ALTER TABLE provider_profiles ADD COLUMN runtime_config_json TEXT"
+                        "ALTER TABLE provider_profiles ADD "
+                        "COLUMN runtime_config_json TEXT"
                     )
                 if "archived" not in columns:
                     conn.execute(
-                        "ALTER TABLE provider_profiles ADD COLUMN archived INTEGER NOT NULL DEFAULT 0"
+                        "ALTER TABLE provider_profiles ADD "
+                        "COLUMN archived INTEGER NOT NULL "
+                        "DEFAULT 0"
                     )
                 execute_statements(
                     conn,
@@ -313,7 +331,11 @@ class SettingsStore:
                     except (TypeError, ValueError):
                         pass
                 conn.execute(
-                    "INSERT OR REPLACE INTO settings_migrations(version, applied_at) VALUES (?, ?)",
+                    (
+                        "INSERT OR REPLACE INTO "
+                        "settings_migrations(version, "
+                        "applied_at) VALUES (?, ?)"
+                    ),
                     (4, utc_now().isoformat()),
                 )
                 conn.execute("PRAGMA user_version = 4")
@@ -328,10 +350,15 @@ class SettingsStore:
                 if "permission_overrides_json" not in columns:
                     conn.execute(
                         "ALTER TABLE workspace_profiles "
-                        "ADD COLUMN permission_overrides_json TEXT NOT NULL DEFAULT '{}'"
+                        "ADD COLUMN permission_overrides_json "
+                        "TEXT NOT NULL DEFAULT '{}'"
                     )
                 conn.execute(
-                    "INSERT OR REPLACE INTO settings_migrations(version, applied_at) VALUES (?, ?)",
+                    (
+                        "INSERT OR REPLACE INTO "
+                        "settings_migrations(version, "
+                        "applied_at) VALUES (?, ?)"
+                    ),
                     (5, utc_now().isoformat()),
                 )
                 conn.execute("PRAGMA user_version = 5")
@@ -344,7 +371,11 @@ class SettingsStore:
                 # binary would crash inside StrictModel validation instead of
                 # failing with the clear "newer than supported" error above.
                 conn.execute(
-                    "INSERT OR REPLACE INTO settings_migrations(version, applied_at) VALUES (?, ?)",
+                    (
+                        "INSERT OR REPLACE INTO "
+                        "settings_migrations(version, "
+                        "applied_at) VALUES (?, ?)"
+                    ),
                     (6, utc_now().isoformat()),
                 )
                 conn.execute("PRAGMA user_version = 6")
@@ -372,7 +403,11 @@ class SettingsStore:
                     if column not in columns:
                         conn.execute(f"ALTER TABLE search_profiles ADD COLUMN {ddl}")
                 conn.execute(
-                    "INSERT OR REPLACE INTO settings_migrations(version, applied_at) VALUES (?, ?)",
+                    (
+                        "INSERT OR REPLACE INTO "
+                        "settings_migrations(version, "
+                        "applied_at) VALUES (?, ?)"
+                    ),
                     (7, utc_now().isoformat()),
                 )
                 conn.execute("PRAGMA user_version = 7")
@@ -392,7 +427,8 @@ class SettingsStore:
                 # send a capability list without "tools" is legitimately false
                 # and must be left alone.
                 for row in conn.execute(
-                    "SELECT id, capabilities_json FROM provider_profiles WHERE kind = 'ollama'"
+                    "SELECT id, capabilities_json FROM "
+                    "provider_profiles WHERE kind = 'ollama'"
                 ).fetchall():
                     try:
                         capabilities = json.loads(row["capabilities_json"])
@@ -406,11 +442,18 @@ class SettingsStore:
                         continue
                     capabilities["tool_calling"] = None
                     conn.execute(
-                        "UPDATE provider_profiles SET capabilities_json = ? WHERE id = ?",
+                        (
+                            "UPDATE provider_profiles SET "
+                            "capabilities_json = ? WHERE id = ?"
+                        ),
                         (json.dumps(capabilities), row["id"]),
                     )
                 conn.execute(
-                    "INSERT OR REPLACE INTO settings_migrations(version, applied_at) VALUES (?, ?)",
+                    (
+                        "INSERT OR REPLACE INTO "
+                        "settings_migrations(version, "
+                        "applied_at) VALUES (?, ?)"
+                    ),
                     (8, utc_now().isoformat()),
                 )
                 conn.execute("PRAGMA user_version = 8")
@@ -430,7 +473,11 @@ class SettingsStore:
                 # representation of "unset" is enough and existing profiles keep
                 # behaving exactly as they did.
                 conn.execute(
-                    "INSERT OR REPLACE INTO settings_migrations(version, applied_at) VALUES (?, ?)",
+                    (
+                        "INSERT OR REPLACE INTO "
+                        "settings_migrations(version, "
+                        "applied_at) VALUES (?, ?)"
+                    ),
                     (9, utc_now().isoformat()),
                 )
                 conn.execute("PRAGMA user_version = 9")
@@ -460,11 +507,18 @@ class SettingsStore:
                                 "server" if memory.get("enabled") else "local"
                             )
                             conn.execute(
-                                "UPDATE app_settings SET payload_json = ? WHERE singleton_id = 1",
+                                (
+                                    "UPDATE app_settings SET payload_json = "
+                                    "? WHERE singleton_id = 1"
+                                ),
                                 (json.dumps(payload),),
                             )
                 conn.execute(
-                    "INSERT OR REPLACE INTO settings_migrations(version, applied_at) VALUES (?, ?)",
+                    (
+                        "INSERT OR REPLACE INTO "
+                        "settings_migrations(version, "
+                        "applied_at) VALUES (?, ?)"
+                    ),
                     (10, utc_now().isoformat()),
                 )
                 conn.execute("PRAGMA user_version = 10")
@@ -488,7 +542,10 @@ class SettingsStore:
         saved.updated_at = utc_now()
         with self._lock, self._connect() as conn:
             conn.execute(
-                "UPDATE app_settings SET payload_json = ?, updated_at = ? WHERE singleton_id = 1",
+                (
+                    "UPDATE app_settings SET payload_json = "
+                    "?, updated_at = ? WHERE singleton_id = 1"
+                ),
                 (saved.model_dump_json(), saved.updated_at.isoformat()),
             )
         return saved
@@ -543,31 +600,48 @@ class SettingsStore:
         try:
             with self._lock, self._connect() as conn:
                 conn.execute(
-                    """
-                    INSERT INTO provider_profiles(
-                        id, name, kind, base_url, model, secret_ref,
-                        context_window, max_output_tokens, temperature,
-                        capabilities_json, runtime_config_json, enabled, archived, last_health, last_error,
-                        last_checked_at, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(id) DO UPDATE SET
-                        name=excluded.name,
-                        kind=excluded.kind,
-                        base_url=excluded.base_url,
-                        model=excluded.model,
-                        secret_ref=excluded.secret_ref,
-                        context_window=excluded.context_window,
-                        max_output_tokens=excluded.max_output_tokens,
-                        temperature=excluded.temperature,
-                        capabilities_json=excluded.capabilities_json,
-                        runtime_config_json=excluded.runtime_config_json,
-                        enabled=excluded.enabled,
-                        archived=excluded.archived,
-                        last_health=excluded.last_health,
-                        last_error=excluded.last_error,
-                        last_checked_at=excluded.last_checked_at,
-                        updated_at=excluded.updated_at
-                    """,
+                    (
+                        "\n"
+                        "                    INSERT INTO provider_profiles(\n"
+                        "                        id, name, kind, base_url, "
+                        "model, secret_ref,\n"
+                        "                        context_window, "
+                        "max_output_tokens, temperature,\n"
+                        "                        capabilities_json, "
+                        "runtime_config_json, enabled, archived, last_health, "
+                        "last_error,\n"
+                        "                        last_checked_at, created_at, "
+                        "updated_at\n"
+                        "                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, "
+                        "?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\n"
+                        "                    ON CONFLICT(id) DO UPDATE SET\n"
+                        "                        name=excluded.name,\n"
+                        "                        kind=excluded.kind,\n"
+                        "                        base_url=excluded.base_url,\n"
+                        "                        model=excluded.model,\n"
+                        "                        "
+                        "secret_ref=excluded.secret_ref,\n"
+                        "                        "
+                        "context_window=excluded.context_window,\n"
+                        "                        "
+                        "max_output_tokens=excluded.max_output_tokens,\n"
+                        "                        "
+                        "temperature=excluded.temperature,\n"
+                        "                        "
+                        "capabilities_json=excluded.capabilities_json,\n"
+                        "                        "
+                        "runtime_config_json=excluded.runtime_config_json,\n"
+                        "                        enabled=excluded.enabled,\n"
+                        "                        archived=excluded.archived,\n"
+                        "                        "
+                        "last_health=excluded.last_health,\n"
+                        "                        "
+                        "last_error=excluded.last_error,\n"
+                        "                        "
+                        "last_checked_at=excluded.last_checked_at,\n"
+                        "                        updated_at=excluded.updated_at\n"
+                        "                    "
+                    ),
                     values,
                 )
         except sqlite3.IntegrityError as exc:
@@ -747,35 +821,55 @@ class SettingsStore:
         try:
             with self._lock, self._connect() as conn:
                 conn.execute(
-                    """
-                    INSERT INTO search_profiles(
-                        id, name, kind, base_url, secret_ref, max_results,
-                        timeout_seconds, chat_provider, chat_model,
-                        embedding_provider, embedding_model, optimization_mode,
-                        sources, system_instructions,
-                        enabled, last_health, last_error,
-                        last_checked_at, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(id) DO UPDATE SET
-                        name=excluded.name,
-                        kind=excluded.kind,
-                        base_url=excluded.base_url,
-                        secret_ref=excluded.secret_ref,
-                        max_results=excluded.max_results,
-                        timeout_seconds=excluded.timeout_seconds,
-                        chat_provider=excluded.chat_provider,
-                        chat_model=excluded.chat_model,
-                        embedding_provider=excluded.embedding_provider,
-                        embedding_model=excluded.embedding_model,
-                        optimization_mode=excluded.optimization_mode,
-                        sources=excluded.sources,
-                        system_instructions=excluded.system_instructions,
-                        enabled=excluded.enabled,
-                        last_health=excluded.last_health,
-                        last_error=excluded.last_error,
-                        last_checked_at=excluded.last_checked_at,
-                        updated_at=excluded.updated_at
-                    """,
+                    (
+                        "\n"
+                        "                    INSERT INTO search_profiles(\n"
+                        "                        id, name, kind, base_url, "
+                        "secret_ref, max_results,\n"
+                        "                        timeout_seconds, "
+                        "chat_provider, chat_model,\n"
+                        "                        embedding_provider, "
+                        "embedding_model, optimization_mode,\n"
+                        "                        sources, system_instructions,\n"
+                        "                        enabled, last_health, "
+                        "last_error,\n"
+                        "                        last_checked_at, created_at, "
+                        "updated_at\n"
+                        "                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, "
+                        "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\n"
+                        "                    ON CONFLICT(id) DO UPDATE SET\n"
+                        "                        name=excluded.name,\n"
+                        "                        kind=excluded.kind,\n"
+                        "                        base_url=excluded.base_url,\n"
+                        "                        "
+                        "secret_ref=excluded.secret_ref,\n"
+                        "                        "
+                        "max_results=excluded.max_results,\n"
+                        "                        "
+                        "timeout_seconds=excluded.timeout_seconds,\n"
+                        "                        "
+                        "chat_provider=excluded.chat_provider,\n"
+                        "                        "
+                        "chat_model=excluded.chat_model,\n"
+                        "                        "
+                        "embedding_provider=excluded.embedding_provider,\n"
+                        "                        "
+                        "embedding_model=excluded.embedding_model,\n"
+                        "                        "
+                        "optimization_mode=excluded.optimization_mode,\n"
+                        "                        sources=excluded.sources,\n"
+                        "                        "
+                        "system_instructions=excluded.system_instructions,\n"
+                        "                        enabled=excluded.enabled,\n"
+                        "                        "
+                        "last_health=excluded.last_health,\n"
+                        "                        "
+                        "last_error=excluded.last_error,\n"
+                        "                        "
+                        "last_checked_at=excluded.last_checked_at,\n"
+                        "                        updated_at=excluded.updated_at\n"
+                        "                    "
+                    ),
                     values,
                 )
         except sqlite3.IntegrityError as exc:

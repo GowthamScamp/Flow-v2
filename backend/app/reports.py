@@ -41,8 +41,19 @@ def markdown_to_html(title: str, markdown: str) -> str:
             blocks.append(f"<p>{escaped}</p>")
     if code:
         blocks.append(f"<pre><code>{html.escape(chr(10).join(code))}</code></pre>")
-    return f"""<!doctype html><html><head><meta charset="utf-8"><title>{html.escape(title)}</title>
-<style>body{{max-width:820px;margin:48px auto;padding:0 28px;color:#202124;font:16px/1.65 system-ui,sans-serif}}h1,h2,h3{{line-height:1.25;margin-top:1.7em}}h1{{font-size:2.1em}}h2{{border-bottom:1px solid #ddd;padding-bottom:.25em}}pre{{overflow:auto;border-radius:8px;padding:16px;background:#15171b;color:#eee}}code{{font-family:ui-monospace,monospace}}a{{color:#4f46b8}}.bullet{{padding-left:1em}}</style></head><body>{"".join(blocks)}</body></html>"""
+    return (
+        '<!doctype html><html><head><meta charset="utf-8"><title>'
+        f"{html.escape(title)}</title>\n"
+        "<style>body{max-width:820px;margin:48px auto;padding:0 28px;"
+        "color:#202124;font:16px/1.65 system-ui,sans-serif}"
+        "h1,h2,h3{line-height:1.25;margin-top:1.7em}h1{font-size:2.1em}"
+        "h2{border-bottom:1px solid #ddd;padding-bottom:.25em}"
+        "pre{overflow:auto;border-radius:8px;padding:16px;"
+        "background:#15171b;color:#eee}"
+        "code{font-family:ui-monospace,monospace}a{color:#4f46b8}"
+        ".bullet{padding-left:1em}</style></head>"
+        f"<body>{''.join(blocks)}</body></html>"
+    )
 
 
 def render_pdf(title: str, markdown: str) -> bytes:

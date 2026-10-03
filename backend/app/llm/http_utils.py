@@ -252,8 +252,8 @@ def _bounded_label(value: Any) -> str | None:
 
 
 __all__ = [
-    "ProviderProtocolError",
     "ProviderErrorDetails",
+    "ProviderProtocolError",
     "ToolCallAccumulator",
     "json_object",
     "provider_error_details",

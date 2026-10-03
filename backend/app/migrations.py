@@ -44,7 +44,9 @@ def backup_before_upgrade(
         raise RuntimeError("database backup must precede the migration transaction")
     if (
         conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' LIMIT 1"
+            "SELECT 1 FROM sqlite_master WHERE "
+            "type='table' AND name NOT LIKE "
+            "'sqlite_%' LIMIT 1"
         ).fetchone()
         is None
     ):

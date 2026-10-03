@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import codecs
+import contextlib
 import json
 import os
 import shutil
@@ -27,7 +28,6 @@ from ..settings.models import ProviderKind, VllmMode, utc_now
 from ..settings.service import SettingsService, SettingsValidationError
 from .http_limits import IDENTITY_ENCODING, read_bounded_body
 from .http_utils import ProviderProtocolError
-
 
 _WSL_HELPER_TIMEOUT_SECONDS = 10.0
 _WINDOWS_TERMINATION_TIMEOUT_SECONDS = 5.0
@@ -372,7 +372,10 @@ class VllmRuntimeSupervisor:
         # owns the port, or the served model name does not match -- and only the
         # first is worth waiting three minutes for.
         detail = f" Last probe: {last_reason}." if last_reason else ""
-        runtime.last_error = f"vLLM did not become ready within {_READY_DEADLINE_SECONDS:g} seconds.{detail}"
+        runtime.last_error = (
+            f"vLLM did not become ready "
+            f"within {_READY_DEADLINE_SECONDS:g} seconds.{detail}"
+        )
         raise SettingsValidationError(runtime.last_error)
 
     @staticmethod
@@ -586,7 +589,7 @@ async def _run_bounded_helper(
             asyncio.create_subprocess_exec(executable, *args, **options),
             timeout=timeout,
         )
-    except asyncio.TimeoutError as exc:
+    except TimeoutError as exc:
         raise SettingsValidationError(
             f"{operation} could not start within {timeout:g} seconds. "
             "Check that WSL and the selected distribution are responsive."
@@ -704,7 +707,7 @@ async def _terminate_posix_process_group(
         try:
             await asyncio.wait_for(process.wait(), timeout=graceful_timeout)
             return None
-        except asyncio.TimeoutError:
+        except TimeoutError:
             pass
 
     if not signal_group(9):
@@ -714,7 +717,7 @@ async def _terminate_posix_process_group(
             return None
     try:
         await asyncio.wait_for(process.wait(), timeout=max(0.001, kill_timeout))
-    except asyncio.TimeoutError:
+    except TimeoutError:
         return "the process group did not exit after forced termination"
     return None
 
@@ -754,19 +757,20 @@ async def _terminate_windows_process_tree(
             timeout=max(0.001, taskkill_deadline - asyncio.get_running_loop().time()),
         )
         if taskkill.returncode:
-            warning = f"taskkill exited with code {taskkill.returncode}; used direct kill fallback"
-    except asyncio.TimeoutError:
+            warning = (
+                f"taskkill exited with code {taskkill.returncode}; "
+                "used direct kill fallback"
+            )
+    except TimeoutError:
         warning = "taskkill timed out; used direct kill fallback"
         if taskkill is not None and taskkill.returncode is None:
             taskkill.kill()
             remaining = deadline - asyncio.get_running_loop().time()
             if remaining > 0:
-                try:
+                with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(
                         taskkill.wait(), timeout=min(0.25, remaining)
                     )
-                except asyncio.TimeoutError:
-                    pass
     except (FileNotFoundError, OSError) as exc:
         warning = (
             f"taskkill could not start ({str(exc)[:500]}); used direct kill fallback"
@@ -774,18 +778,14 @@ async def _terminate_windows_process_tree(
 
     remaining = deadline - asyncio.get_running_loop().time()
     if process.returncode is None and (warning or remaining <= 0):
-        try:
+        with contextlib.suppress(ProcessLookupError, OSError):
             process.kill()
-        except (ProcessLookupError, OSError):
-            pass
     if process.returncode is None and remaining > 0:
         try:
             await asyncio.wait_for(process.wait(), timeout=max(0.001, remaining * 0.5))
-        except asyncio.TimeoutError:
-            try:
+        except TimeoutError:
+            with contextlib.suppress(ProcessLookupError, OSError):
                 process.kill()
-            except (ProcessLookupError, OSError):
-                pass
             warning = (
                 warning
                 or "process did not exit after taskkill; used direct kill fallback"
@@ -794,8 +794,12 @@ async def _terminate_windows_process_tree(
             if process.returncode is None and remaining > 0:
                 try:
                     await asyncio.wait_for(process.wait(), timeout=remaining)
-                except asyncio.TimeoutError:
-                    warning = f"{warning}; process handle did not report exit before cleanup deadline"
+                except TimeoutError:
+                    warning = (
+                        f"{warning}; process handle did not "
+                        f"report exit before cleanup "
+                        f"deadline"
+                    )
     return warning
 
 

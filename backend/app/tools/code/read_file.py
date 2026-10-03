@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from ...sandbox.jail import JailError, resolve_in_jail
 from ..base import Tool, ToolContext, ToolResult
@@ -21,7 +21,7 @@ class ReadFileTool(Tool):
         "Read a UTF-8 text file from the workspace. Returns line-numbered content. "
         "Use offset/limit for large files instead of reading the whole thing."
     )
-    parameters = {
+    parameters: ClassVar[dict[str, object]] = {
         "type": "object",
         "properties": {
             "file_path": {
@@ -66,7 +66,8 @@ class ReadFileTool(Tool):
             size = path.stat().st_size
             if size > _MAX_READABLE_BYTES:
                 return ToolResult.failure(
-                    "file exceeds the 16 MiB read limit; inspect it with a bounded external tool"
+                    "file exceeds the 16 MiB read limit; "
+                    "inspect it with a bounded external tool"
                 )
             window, digest, truncated = await asyncio.to_thread(
                 _read_window,

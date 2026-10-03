@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import contextlib
 import os
 import re
 import shutil
@@ -16,7 +17,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Path as ApiPath, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import Path as ApiPath
 from fastapi.responses import Response, StreamingResponse
 
 from . import config as config_module
@@ -36,22 +38,15 @@ from .api.schemas import (
     WorkspaceEntryCreate,
     WorkspaceEntryRename,
 )
-from .auth import auth_required, require_http_auth
 from .audit import get_audit_log
+from .auth import auth_required, require_http_auth
 from .graph.view import DEFAULT_VIEW_NODES, MAX_FOCUS_DEPTH, MAX_VIEW_NODES
-from .memory.db import SessionRow, SessionStore
-from .memory.vector import build_vector_store, flush_vector_deletions
 from .llm.errors import ProviderError
 from .llm.registry import provider_catalog
+from .memory.db import SessionRow, SessionStore
+from .memory.vector import build_vector_store, flush_vector_deletions
 from .rag.ingest import IngestError
 from .rag.service import LibraryService
-from .services import (
-    get_graphify_runtime,
-    get_library_service,
-    get_operation_manager,
-    get_provider_runtime,
-    get_settings_service,
-)
 from .reports import markdown_to_html, render_pdf
 from .run_registry import (
     begin_workspace_mutation,
@@ -65,12 +60,12 @@ from .sandbox.process import scrubbed_environment
 from .sandbox.select import workspace_sandbox
 from .search.base import SearchError
 from .search.select import build_profile_search_provider
-from .tools.code.diff import (
-    WriteConflictError,
-    atomic_delete_text,
-    atomic_write_text,
-    content_hash,
-    read_snapshot,
+from .services import (
+    get_graphify_runtime,
+    get_library_service,
+    get_operation_manager,
+    get_provider_runtime,
+    get_settings_service,
 )
 from .settings import (
     AppSettings,
@@ -82,15 +77,22 @@ from .settings import (
     SearchProfileCreate,
     SearchProfilePublic,
     SearchProfileUpdate,
+    SecretStoreError,
     SettingsConflictError,
     SettingsNotFoundError,
     SettingsStoreError,
     SettingsValidationError,
-    SecretStoreError,
     WorkspacePermissionSettings,
     WorkspaceProfileCreate,
     WorkspaceProfileUpdate,
     permission_preset,
+)
+from .tools.code.diff import (
+    WriteConflictError,
+    atomic_delete_text,
+    atomic_write_text,
+    content_hash,
+    read_snapshot,
 )
 
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_http_auth)])
@@ -200,10 +202,8 @@ async def bootstrap() -> dict[str, Any]:
                     pending=cleanup["pending"],
                     error=cleanup["error"],
                 )
-        try:
+        with contextlib.suppress(Exception):
             await get_audit_log().prune_older_than(audit_cutoff)
-        except Exception:
-            pass
         # Mark success only after session maintenance completes. Keying by the
         # data directory prevents one embedded/test instance from throttling a
         # different database, and monotonic time is immune to wall-clock jumps.
@@ -559,15 +559,13 @@ async def test_search_profile(profile_id: str) -> SearchProfileTestResult:
             if isinstance(failure, SearchError)
             else "search provider test failed"
         )
-        try:
+        with contextlib.suppress(Exception):
             await asyncio.to_thread(
                 service.record_search_health,
                 profile_id,
                 healthy=False,
                 error=health_message,
             )
-        except Exception:
-            pass
         raise _http_error(failure) from failure
 
 
@@ -876,7 +874,9 @@ def _explorer_target(root: Path, requested: str) -> Path:
             status_code=400,
             detail={
                 "code": "path_is_symlink",
-                "message": "Links are not shown in the explorer and cannot be modified here.",
+                "message": (
+                    "Links are not shown in the explorer and cannot be modified here."
+                ),
             },
         )
     return target
@@ -1310,7 +1310,9 @@ async def build_workspace_graph(workspace_id: str) -> dict[str, Any]:
             status_code=409,
             detail={
                 "code": "graph_disabled",
-                "message": "The code graph integration is disabled in Settings > Code graph.",
+                "message": (
+                    "The code graph integration is disabled in Settings > Code graph."
+                ),
             },
         )
     if not status.available:
@@ -1838,7 +1840,7 @@ async def patch_session(session_id: str, request: SessionPatch) -> dict[str, Any
             }
         provider_id = updates.get("provider_profile_id", current.provider_profile_id)
         updates["requires_rebind"] = bool(
-            (current.mode in {"coding", "research"} and not provider_id)
+            current.mode in {"coding", "research"} and not provider_id
         )
         await store.update_session(session_id, **updates)
         row = await store.get_session(session_id)
@@ -2068,7 +2070,9 @@ async def revert_file_checkpoint(
                 status_code=409,
                 detail={
                     "code": "checkpoint_workspace_mismatch",
-                    "message": "This checkpoint belongs to a different workspace binding.",
+                    "message": (
+                        "This checkpoint belongs to a different workspace binding."
+                    ),
                 },
             )
         if before_exists:

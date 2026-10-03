@@ -65,7 +65,7 @@ describe("ResearchWorkspace", () => {
   });
 
   it("keeps unsaved report drafts scoped to their conversation", async () => {
-    const updateArtifact = vi.fn((_artifactId: string, _content: string) => true);
+    const updateArtifact = vi.fn(() => true);
     useSession.setState({ updateArtifact });
     const { rerender } = render(<ResearchWorkspace view="report" sessionId="session-1" />);
 

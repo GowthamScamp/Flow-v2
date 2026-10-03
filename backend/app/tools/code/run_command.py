@@ -7,12 +7,12 @@ by the sandbox and returned combined.
 
 from __future__ import annotations
 
-from typing import Any
-from ...sandbox.base import ExecResult
+from typing import Any, ClassVar
 
+from ...sandbox.base import ExecResult
 from ..base import Tool, ToolContext, ToolResult
-from .gate import gate_command, gate_network
 from .execution import execute_command
+from .gate import gate_command, gate_network
 from .policy import (
     Verdict,
     command_capabilities,
@@ -32,7 +32,7 @@ class RunCommandTool(Tool):
         "some commands are blocked outright. Network is off unless explicitly allowed."
     )
     requires_approval = True
-    parameters = {
+    parameters: ClassVar[dict[str, object]] = {
         "type": "object",
         "properties": {
             "command": {
@@ -49,7 +49,9 @@ class RunCommandTool(Tool):
             },
             "network": {
                 "type": "boolean",
-                "description": "Allow network egress (default false). Sandbox-enforced.",
+                "description": (
+                    "Allow network egress (default false). Sandbox-enforced."
+                ),
             },
         },
         "required": ["command"],

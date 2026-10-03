@@ -7,11 +7,11 @@ a first-class step for the coding mode's explore→plan→verify discipline.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, ClassVar
 
 from ..base import Tool, ToolContext, ToolResult
-from .gate import gate_command, gate_network, gate_unrecognized_command
 from .execution import execute_command
+from .gate import gate_command, gate_network, gate_unrecognized_command
 from .policy import (
     Verdict,
     command_capabilities,
@@ -42,14 +42,16 @@ class RunTestsTool(Tool):
         "runner (pytest, npm, jest, vitest, go, cargo) or a full test command."
     )
     requires_approval = True
-    parameters = {
+    parameters: ClassVar[dict[str, object]] = {
         "type": "object",
         "properties": {
             "command": {
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 32_768,
-                "description": "A test runner name (e.g. 'pytest') or a full test command.",
+                "description": (
+                    "A test runner name (e.g. 'pytest') or a full test command."
+                ),
             },
             "timeout_s": {
                 "type": "integer",
@@ -102,7 +104,8 @@ class RunTestsTool(Tool):
                     else "unknown_test_command"
                 ),
                 detail=(
-                    "Unrecognized test command; this will execute as arbitrary shell code. "
+                    "Unrecognized test command; this will "
+                    "execute as arbitrary shell code. "
                     f"Policy classification: {policy.reason}."
                 ),
                 capability="code_execution",

@@ -9,6 +9,7 @@ as an explicit degraded store rather than a silent fallback database.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import math
 import os
@@ -17,12 +18,12 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol, cast
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 if TYPE_CHECKING:
     from fastembed import TextEmbedding
     from qdrant_client.models import Filter, PointStruct, ScoredPoint
+
     from .db import SessionStore
 
 
@@ -173,7 +174,7 @@ class QdrantVectorStore:
         collection_prefix: str,
         embedding_model: str,
         timeout_seconds: float,
-        local_path: "Path | None" = None,
+        local_path: Path | None = None,
     ) -> None:
         if os.name == "nt":
             # Hugging Face's cache has a supported copy-based fallback when
@@ -188,7 +189,8 @@ class QdrantVectorStore:
         self._local = local_path is not None
         self._url = str(local_path) if local_path is not None else url
         self._model_name = embedding_model
-        self._collection = f"{collection_prefix}_{hashlib.sha256(embedding_model.encode()).hexdigest()[:10]}"
+        model_digest = hashlib.sha256(embedding_model.encode()).hexdigest()[:10]
+        self._collection = f"{collection_prefix}_{model_digest}"
         if local_path is not None:
             # Embedded Qdrant: one process holds the directory, which is exactly
             # right for a desktop app with a single backend. No port is opened
@@ -292,7 +294,9 @@ class QdrantVectorStore:
             configured = _collection_dimension(info)
             if configured is not None and configured != dimension:
                 raise VectorStoreUnavailable(
-                    f"Qdrant collection dimension {configured} does not match embedding dimension {dimension}."
+                    f"Qdrant collection dimension {configured} "
+                    "does not match embedding "
+                    f"dimension {dimension}."
                 )
             self._dimension = dimension
             self._ready = True
@@ -313,7 +317,7 @@ class QdrantVectorStore:
         session_id = str(metadata.get("session_id") or "")
         digest = str(
             metadata.get("memory_id")
-            or hashlib.sha256(f"{session_id}\0{text}".encode("utf-8")).hexdigest()
+            or hashlib.sha256(f"{session_id}\0{text}".encode()).hexdigest()
         )
         point_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"open-friday-memory:{digest}"))
         scalar_metadata = {
@@ -419,8 +423,8 @@ class QdrantVectorStore:
         from qdrant_client.models import (
             FieldCondition,
             Filter,
-            MatchValue,
             FilterSelector,
+            MatchValue,
         )
 
         prefix = self._collection.rsplit("_", 1)[0] + "_"
@@ -614,7 +618,7 @@ def build_vector_store(*, enabled: bool | None = None) -> VectorStore:
             hashlib.sha256((api_key or "").encode("utf-8")).hexdigest(),
         )
         with _STORE_CACHE_LOCK:
-            if _STORE_CACHE_KEY == cache_key and _STORE_CACHE is not None:
+            if cache_key == _STORE_CACHE_KEY and _STORE_CACHE is not None:
                 return _STORE_CACHE
             previous = _STORE_CACHE
             _STORE_CACHE_KEY = None
@@ -668,17 +672,13 @@ def reset_vector_store_cache() -> None:
 def _close_vector_store(store: VectorStore | None) -> None:
     if store is None:
         return
-    try:
+    # Cache invalidation/shutdown must still permit replacing a broken transport.
+    with contextlib.suppress(Exception):
         store.close()
-    except Exception:
-        # Cache invalidation and application shutdown must remain best-effort:
-        # an already-broken remote transport cannot be allowed to prevent the
-        # replacement store or the backend itself from shutting down.
-        pass
 
 
 async def flush_vector_deletions(
-    sessions: "SessionStore",
+    sessions: SessionStore,
     *,
     limit: int = 100,
 ) -> dict[str, Any]:
@@ -722,7 +722,7 @@ __all__ = [
     "VectorStoreUnavailable",
     "active_vector_name",
     "build_vector_store",
-    "local_vector_path",
     "flush_vector_deletions",
+    "local_vector_path",
     "reset_vector_store_cache",
 ]

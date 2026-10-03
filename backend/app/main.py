@@ -33,8 +33,8 @@ from . import config as config_module
 from .api_v1 import router as api_v1_router
 from .auth import auth_required
 from .desktop_control import router as desktop_control_router
-from .llm.select import active_backend_name
 from .http_security import RequestBodyLimitMiddleware, safe_validation_error
+from .llm.select import active_backend_name
 from .memory.db import SessionStore
 from .memory.vector import active_vector_name
 from .rag.limits import LIBRARY_UPLOAD_BODY

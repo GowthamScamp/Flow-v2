@@ -172,7 +172,11 @@ def review_detail(result: PolicyResult) -> str:
             f"The command policy flags this as {result.reason}. "
             "Check what it will change before allowing it."
         )
-    return "Runs in the workspace folder. The command policy did not flag it as destructive."
+    return (
+        "Runs in the workspace folder. The "
+        "command policy did not flag it as "
+        "destructive."
+    )
 
 
 def command_requests_network(command: str) -> bool:

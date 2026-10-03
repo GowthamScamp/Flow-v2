@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import re
 import signal
 import subprocess
 import sys
-from typing import AsyncIterator, TypedDict
+from collections.abc import AsyncIterator
+from typing import TypedDict
 from urllib.parse import urlsplit
 
 from .base import OutputChunk
-
 
 # A bare `key` term is included because `api_key`/`access_key` alone let
 # SSH_KEY, DEPLOY_KEY, OPENAI_KEY and LICENSE_KEY through. `pat` catches the
@@ -116,10 +117,8 @@ async def terminate_process_tree(proc: asyncio.subprocess.Process) -> None:
             os.killpg(proc.pid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):
             proc.kill()
-    try:
+    with contextlib.suppress(TimeoutError, ProcessLookupError):
         await asyncio.wait_for(proc.wait(), timeout=5)
-    except (asyncio.TimeoutError, ProcessLookupError):
-        pass
 
 
 async def stream_process(
@@ -164,7 +163,7 @@ async def stream_process(
                 return
             try:
                 item = await asyncio.wait_for(queue.get(), timeout=remaining)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 yield OutputChunk(stream="_timeout", text="")
                 return
             if item is done:

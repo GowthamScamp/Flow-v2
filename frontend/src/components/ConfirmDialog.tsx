@@ -117,7 +117,6 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
                 onClick={() => settle(false)}
                 // Focus lands on the safe choice, so Enter on an unread dialog
                 // cancels rather than confirming.
-                autoFocus
               >
                 {request?.cancelLabel ?? "Cancel"}
               </button>

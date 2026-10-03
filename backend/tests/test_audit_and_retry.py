@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import warnings
-from typing import AsyncIterator
+from collections.abc import AsyncIterator
 
 import pytest
 

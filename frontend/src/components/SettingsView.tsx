@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { backend } from "../api/client";
 import type { AppSettings, Bootstrap } from "../api/types";
 import { useApp } from "../store/app";
@@ -34,11 +34,14 @@ export function SettingsView({
   const refresh = useApp((state) => state.refresh);
   const adoptTheme = useTheme((state) => state.adopt);
 
+  const settingsRef = useRef(bootstrap.settings);
+  settingsRef.current = bootstrap.settings;
+
   useEffect(() => {
     // Server-side deletes clear selected profile IDs. Only replace the local
     // draft when the persisted settings revision changes, so health refreshes
     // do not erase unrelated unsaved edits.
-    setDraft(bootstrap.settings);
+    setDraft(settingsRef.current);
   }, [bootstrap.settings.updated_at]);
 
   useEffect(() => {

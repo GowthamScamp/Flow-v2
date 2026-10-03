@@ -15,6 +15,7 @@ import sys
 import threading
 import time
 import types
+from typing import ClassVar
 
 import pytest
 
@@ -22,7 +23,7 @@ from app.memory.vector import QdrantVectorStore
 
 
 class _Recorder:
-    created: list[str | None] = []
+    created: ClassVar[list[str | None]] = []
 
     def __init__(
         self, model_name: str, cache_dir: str | None = None, **_kwargs

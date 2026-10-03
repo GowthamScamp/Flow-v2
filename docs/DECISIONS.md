@@ -119,3 +119,19 @@ Short ADR-style records of significant choices made during the production overha
 - **Decision:** Execute migration statements without executescript's implicit commit, with one explicit
   write transaction. Refuse newer schemas before journal-mode changes. A v7 binary must not open v8;
   pre-upgrade backups remain independently readable for recovery.
+
+## ADR-012 — Shared quality toolchain and import boundaries
+
+- **Status:** Accepted within task 1.3 (2026-10-03).
+- **Decision:** Use one root ESLint 10 flat configuration for frontend, desktop and e2e,
+  with exact development pins and root-resolving wrappers. The accessibility plugin's
+  older peer range is handled by a scoped override and ESLint's official compatibility
+  adapter. Executable probes verify that hook and accessibility rules still reject defects.
+  Keep the requested Ruff rule families enabled without adding suppression exceptions.
+- **Decision:** Local pre-commit hooks use the checkout's Python environment and JavaScript
+  dependencies, including secret and line-ending checks. Mechanical formatting is its own
+  commit. Tests and integration runs consume a completed renderer build.
+- **Decision:** Put the shared UTC clock in a dependency-free module. Operation models must
+  not import the settings package, whose persistence imports operation models. Cold-process
+  import regressions guard this boundary independently of test collection order.
+- **Source:** https://eslint.org/blog/2024/05/eslint-compatibility-utilities/

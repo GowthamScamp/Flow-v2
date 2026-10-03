@@ -12,9 +12,10 @@ instead of crashing the turn.
 from __future__ import annotations
 
 import abc
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from enum import Enum
-from typing import Any, Awaitable, Callable, TYPE_CHECKING
+from enum import Enum, StrEnum
+from typing import TYPE_CHECKING, Any, ClassVar
 
 if TYPE_CHECKING:
     from ..agent.plan import PlanStore
@@ -37,15 +38,16 @@ class ToolResult:
     error: str | None = None
 
     @classmethod
-    def success(cls, output: str) -> "ToolResult":
+    def success(cls, output: str) -> ToolResult:
         return cls(ok=True, output=output)
 
     @classmethod
-    def failure(cls, error: str) -> "ToolResult":
+    def failure(cls, error: str) -> ToolResult:
         return cls(ok=False, error=error)
 
 
-class ApprovalMode(str, Enum):
+class ApprovalMode(StrEnum):
+    __str__ = Enum.__str__
     """How much the tools may do without asking.
 
     * ``read_only`` — no command may execute and no file may be written; those
@@ -86,11 +88,11 @@ class ApprovalDecision:
     edited_content: str | None = None
 
     @classmethod
-    def approve(cls, edited_content: str | None = None) -> "ApprovalDecision":
+    def approve(cls, edited_content: str | None = None) -> ApprovalDecision:
         return cls(approved=True, edited_content=edited_content)
 
     @classmethod
-    def reject(cls) -> "ApprovalDecision":
+    def reject(cls) -> ApprovalDecision:
         return cls(approved=False)
 
 
@@ -112,7 +114,7 @@ CiteDocumentCallback = Callable[[str, str], Awaitable[None]]
 PageFetcher = Callable[[str], Awaitable["tuple[str, str]"]]
 
 
-async def _deny_all(_req: "ApprovalRequest") -> "ApprovalDecision":
+async def _deny_all(_req: ApprovalRequest) -> ApprovalDecision:
     """Default gate: refuse anything that needs approval. Safe by construction —
     a caller that wants things to run must supply a real callback."""
     return ApprovalDecision.reject()
@@ -126,7 +128,7 @@ class ToolContext:
     # The directory sandboxed/filesystem tools operate within (the jail root).
     workspace_dir: str | None = None
     # The execution sandbox for command-running tools. None until wired.
-    sandbox: "Sandbox | None" = None
+    sandbox: Sandbox | None = None
     # Current approval posture.
     approval_mode: ApprovalMode = ApprovalMode.AUTO
     # Called when a tool needs the user to confirm. Defaults to deny-all.
@@ -139,15 +141,15 @@ class ToolContext:
     # Keys use PermissionCapability values and values are allow/ask/deny.
     permission_policy: dict[str, str] | None = None
     # Research mode: the web-search provider and the shared notes store.
-    search_provider: "SearchProvider | None" = None
-    notes: "NotesStore | None" = None
+    search_provider: SearchProvider | None = None
+    notes: NotesStore | None = None
     # Optional offline page fetcher for fetch_page: async url -> (body, content_type).
     # When None, fetch_page uses the real network (httpx). A research corpus supplies
     # one so the whole workflow runs offline; the real path stays untouched.
-    page_fetcher: "PageFetcher | None" = None
+    page_fetcher: PageFetcher | None = None
     # The shared working plan the `plan` tool writes to. Both modes get one so the
     # UI can render a live checklist; None means no plan tool is registered.
-    plan: "PlanStore | None" = None
+    plan: PlanStore | None = None
     # Set only while a tool is executing. Approval gates copy this into their
     # request so repeated calls to the same tool remain independently auditable.
     current_tool_call_id: str | None = None
@@ -166,8 +168,8 @@ class ToolContext:
     # Chat mode: the document library and the session's own past conversations.
     # None when semantic memory is switched off, which is what keeps the tools
     # unregistered rather than registered-and-always-empty.
-    library: "LibraryService | None" = None
-    recall_memory: "MemoryRecall | None" = None
+    library: LibraryService | None = None
+    recall_memory: MemoryRecall | None = None
     session_id: str | None = None
     # Announce a cited library document so the transcript can show which of the
     # user's own files an answer rests on. Absent in headless runs.
@@ -187,7 +189,7 @@ class Tool(abc.ABC):
     #: One-line description the model sees.
     description: str
     #: JSON-Schema (an object schema) for the tool's arguments.
-    parameters: dict[str, Any]
+    parameters: ClassVar[dict[str, object]]
     #: Whether this tool must be confirmed by the user before running. Phase 1
     #: tools are all safe; the confirmation gate is wired up in Phase 3.
     requires_approval: bool = False

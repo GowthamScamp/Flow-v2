@@ -24,7 +24,7 @@ def test_plain_text_is_read_as_is():
 
 
 def test_utf8_is_decoded_and_broken_bytes_do_not_crash():
-    assert "café" in _extract("café".encode("utf-8"))
+    assert "café" in _extract("café".encode())
 
 
 def test_a_few_bad_bytes_in_a_real_document_do_not_cost_the_whole_file():

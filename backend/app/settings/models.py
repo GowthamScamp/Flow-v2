@@ -10,8 +10,8 @@ from __future__ import annotations
 import ipaddress
 import re
 import uuid
-from datetime import UTC, datetime
-from enum import Enum
+from datetime import datetime
+from enum import Enum, StrEnum
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit, urlunsplit
@@ -25,6 +25,7 @@ from pydantic import (
     model_validator,
 )
 
+from ..clock import utc_now
 
 OLLAMA_DEFAULT_BASE_URL = "http://127.0.0.1:11434"
 ANTHROPIC_DEFAULT_BASE_URL = "https://api.anthropic.com"
@@ -48,17 +49,14 @@ _METADATA_HOSTS = {
 }
 
 
-def utc_now() -> datetime:
-    return datetime.now(UTC)
-
-
 class StrictModel(BaseModel):
     model_config = ConfigDict(
         extra="forbid", validate_assignment=True, str_strip_whitespace=True
     )
 
 
-class ProviderKind(str, Enum):
+class ProviderKind(StrEnum):
+    __str__ = Enum.__str__
     OLLAMA = "ollama"
     OPENROUTER = "openrouter"
     VLLM = "vllm"
@@ -79,7 +77,8 @@ ActiveProviderKind = Literal[
 ]
 
 
-class VllmMode(str, Enum):
+class VllmMode(StrEnum):
+    __str__ = Enum.__str__
     MANAGED = "managed"
     EXTERNAL = "external"
 
@@ -118,7 +117,7 @@ class VllmRuntimeConfig(StrictModel):
         return value.expanduser().resolve(strict=False)
 
     @model_validator(mode="after")
-    def isolate_runtime_mode(self) -> "VllmRuntimeConfig":
+    def isolate_runtime_mode(self) -> VllmRuntimeConfig:
         if self.mode is VllmMode.EXTERNAL:
             object.__setattr__(self, "model_path", None)
             object.__setattr__(self, "chat_template_path", None)
@@ -130,20 +129,23 @@ class VllmRuntimeConfig(StrictModel):
         return self
 
 
-class ProviderHealth(str, Enum):
+class ProviderHealth(StrEnum):
+    __str__ = Enum.__str__
     UNKNOWN = "unknown"
     HEALTHY = "healthy"
     UNHEALTHY = "unhealthy"
 
 
-class SearchProfileKind(str, Enum):
+class SearchProfileKind(StrEnum):
+    __str__ = Enum.__str__
     TAVILY = "tavily"
     SEARXNG = "searxng"
     PERPLEXICA = "perplexica"
     DUCKDUCKGO = "duckduckgo"
 
 
-class SearchProfileHealth(str, Enum):
+class SearchProfileHealth(StrEnum):
+    __str__ = Enum.__str__
     UNKNOWN = "unknown"
     HEALTHY = "healthy"
     UNHEALTHY = "unhealthy"
@@ -169,7 +171,7 @@ class ProviderCapabilities(StrictModel):
     @classmethod
     def from_names(
         cls, names: list[str] | set[str] | tuple[str, ...]
-    ) -> "ProviderCapabilities":
+    ) -> ProviderCapabilities:
         """Build from a provider's capability list, preserving the tri-state.
 
         An empty list means the provider told us nothing -- older Ollama daemons
@@ -477,7 +479,7 @@ class ProviderProfile(StrictModel):
         return value
 
     @model_validator(mode="after")
-    def normalize_and_validate(self) -> "ProviderProfile":
+    def normalize_and_validate(self) -> ProviderProfile:
         # Bypass assignment validation here to avoid recursively re-entering
         # this model validator while storing the canonical form.
         object.__setattr__(
@@ -516,7 +518,7 @@ class ProviderProfileCreate(StrictModel):
     enabled: bool = True
 
     @model_validator(mode="after")
-    def validate_active_kind(self) -> "ProviderProfileCreate":
+    def validate_active_kind(self) -> ProviderProfileCreate:
         if self.kind not in ACTIVE_PROVIDER_KINDS:
             raise ValueError("new providers must be OpenRouter, Ollama, or vLLM")
         if self.kind is ProviderKind.VLLM and self.runtime is None:
@@ -563,7 +565,7 @@ class ProviderProfilePublic(StrictModel):
     @classmethod
     def from_profile(
         cls, profile: ProviderProfile, *, credential_available: bool | None = None
-    ) -> "ProviderProfilePublic":
+    ) -> ProviderProfilePublic:
         configured = (
             bool(profile.secret_ref)
             if credential_available is None
@@ -664,7 +666,7 @@ class SearchProfile(StrictModel):
         return cleaned
 
     @model_validator(mode="after")
-    def normalize_and_validate(self) -> "SearchProfile":
+    def normalize_and_validate(self) -> SearchProfile:
         object.__setattr__(
             self, "base_url", normalize_search_base_url(self.kind, self.base_url)
         )
@@ -723,7 +725,7 @@ class SearchProfileUpdate(StrictModel):
     enabled: bool | None = None
 
     @model_validator(mode="after")
-    def validate_key_action(self) -> "SearchProfileUpdate":
+    def validate_key_action(self) -> SearchProfileUpdate:
         if self.api_key is not None and self.clear_api_key:
             raise ValueError("api_key and clear_api_key cannot be used together")
         return self
@@ -757,7 +759,7 @@ class SearchProfilePublic(StrictModel):
     @classmethod
     def from_profile(
         cls, profile: SearchProfile, *, credential_available: bool | None = None
-    ) -> "SearchProfilePublic":
+    ) -> SearchProfilePublic:
         configured = (
             bool(profile.secret_ref)
             if credential_available is None
@@ -769,19 +771,22 @@ class SearchProfilePublic(StrictModel):
         return cls.model_validate(data)
 
 
-class WorkspacePermissionMode(str, Enum):
+class WorkspacePermissionMode(StrEnum):
+    __str__ = Enum.__str__
     SUPERVISED = "supervised"
     STRICT = "strict"
     FULL = "full"
 
 
-class PermissionDecision(str, Enum):
+class PermissionDecision(StrEnum):
+    __str__ = Enum.__str__
     ALLOW = "allow"
     ASK = "ask"
     DENY = "deny"
 
 
-class PermissionCapability(str, Enum):
+class PermissionCapability(StrEnum):
+    __str__ = Enum.__str__
     FILESYSTEM_READ = "filesystem_read"
     FILESYSTEM_WRITE = "filesystem_write"
     FILESYSTEM_DELETE = "filesystem_delete"
@@ -855,7 +860,7 @@ class PermissionSettings(StrictModel):
     )
 
     @model_validator(mode="after")
-    def fill_missing_capabilities(self) -> "PermissionSettings":
+    def fill_missing_capabilities(self) -> PermissionSettings:
         object.__setattr__(
             self,
             "defaults",
@@ -867,7 +872,8 @@ class PermissionSettings(StrictModel):
         return self
 
 
-class ExecutionProfile(str, Enum):
+class ExecutionProfile(StrEnum):
+    __str__ = Enum.__str__
     NO_EXEC = "no_exec"
     DOCKER = "docker"
     TRUSTED_HOST = "trusted_host"
@@ -907,7 +913,7 @@ class WorkspaceProfile(StrictModel):
         return resolved
 
     @model_validator(mode="after")
-    def validate_trust(self) -> "WorkspaceProfile":
+    def validate_trust(self) -> WorkspaceProfile:
         if self.execution_profile is ExecutionProfile.TRUSTED_HOST and not self.trusted:
             raise ValueError("trusted_host execution requires trusted=true")
         return self
@@ -1085,7 +1091,7 @@ class MemorySecretUpdate(StrictModel):
     clear_api_key: bool = False
 
     @model_validator(mode="after")
-    def validate_action(self) -> "MemorySecretUpdate":
+    def validate_action(self) -> MemorySecretUpdate:
         if self.api_key is not None and self.clear_api_key:
             raise ValueError("api_key and clear_api_key cannot be used together")
         return self
@@ -1176,24 +1182,25 @@ class ProviderTestResult(StrictModel):
 
 __all__ = [
     "ACTIVE_PROVIDER_KINDS",
-    "ActiveProviderKind",
     "ANTHROPIC_DEFAULT_BASE_URL",
+    "DUCKDUCKGO_DEFAULT_BASE_URL",
     "OLLAMA_DEFAULT_BASE_URL",
     "OPENAI_DEFAULT_BASE_URL",
     "OPENROUTER_DEFAULT_BASE_URL",
+    "PERPLEXICA_DEFAULT_BASE_URL",
     "QDRANT_DEFAULT_URL",
     "SEARXNG_DEFAULT_BASE_URL",
     "TAVILY_DEFAULT_BASE_URL",
-    "PERPLEXICA_DEFAULT_BASE_URL",
-    "DUCKDUCKGO_DEFAULT_BASE_URL",
+    "VLLM_DEFAULT_BASE_URL",
+    "ActiveProviderKind",
     "AgentLimits",
-    "AppearanceSettings",
     "AppSettings",
+    "AppearanceSettings",
     "CodeGraphSettings",
     "DesktopSettings",
     "ExecutionProfile",
-    "ModelInfo",
     "MemorySecretUpdate",
+    "ModelInfo",
     "PermissionCapability",
     "PermissionDecision",
     "PermissionSettings",
@@ -1207,22 +1214,21 @@ __all__ = [
     "ProviderProfileUpdate",
     "ProviderTestResult",
     "ResearchSettings",
-    "VectorMemorySettings",
-    "VLLM_DEFAULT_BASE_URL",
-    "VllmMode",
-    "VllmRuntimeConfig",
     "SearchProfile",
     "SearchProfileCreate",
     "SearchProfileHealth",
     "SearchProfileKind",
     "SearchProfilePublic",
     "SearchProfileUpdate",
+    "VectorMemorySettings",
+    "VllmMode",
+    "VllmRuntimeConfig",
     "WorkspacePermissionMode",
     "WorkspaceProfile",
     "WorkspaceProfileCreate",
     "WorkspaceProfileUpdate",
-    "permission_preset",
     "normalize_provider_base_url",
     "normalize_search_base_url",
+    "permission_preset",
     "utc_now",
 ]

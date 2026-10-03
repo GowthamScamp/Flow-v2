@@ -62,7 +62,7 @@ def service(tmp_path):
 
 @pytest.mark.asyncio
 async def test_adding_a_document_indexes_its_chunks(service):
-    library, store, vectors = service
+    library, _store, vectors = service
 
     document = await library.add(b"The answer is 42. " * 200, filename="answers.txt")
 

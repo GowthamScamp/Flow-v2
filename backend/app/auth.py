@@ -129,7 +129,9 @@ async def require_desktop_control_auth(
             status_code=503,
             detail={
                 "code": "desktop_control_unavailable",
-                "message": "Desktop process control requires a configured launch token.",
+                "message": (
+                    "Desktop process control requires a configured launch token."
+                ),
             },
         )
     supplied = _bearer(authorization)

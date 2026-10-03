@@ -13,7 +13,7 @@ function readJson(relativePath) {
   try {
     return JSON.parse(readFileSync(absolutePath, "utf8"));
   } catch (error) {
-    throw new Error(`could not read ${relativePath}: ${error.message}`);
+    throw new Error(`could not read ${relativePath}: ${error.message}`, { cause: error });
   }
 }
 
@@ -22,7 +22,7 @@ function readText(relativePath) {
   try {
     return readFileSync(absolutePath, "utf8");
   } catch (error) {
-    throw new Error(`could not read ${relativePath}: ${error.message}`);
+    throw new Error(`could not read ${relativePath}: ${error.message}`, { cause: error });
   }
 }
 

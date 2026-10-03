@@ -38,7 +38,7 @@ class FakeWebSocket {
   onclose: ((event: CloseEvent) => unknown) | null = null;
   onerror: ((event: Event) => unknown) | null = null;
 
-  constructor(_url: string | URL, _protocols: string | string[] = []) {
+  constructor() {
     FakeWebSocket.instances.push(this);
   }
 

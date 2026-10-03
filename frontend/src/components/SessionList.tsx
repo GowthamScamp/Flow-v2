@@ -4,6 +4,7 @@ import type { SessionSummary } from "../api/types";
 import { backend } from "../api/client";
 import { useSession } from "../store/session";
 import { useSessionActions } from "./useSessionActions";
+import { useFocusOnMount } from "../hooks/useFocusOnMount";
 
 /** Searchable, resumable conversation history with safe inline actions. */
 export function SessionList({
@@ -27,6 +28,7 @@ export function SessionList({
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
   const [title, setTitle] = useState("");
+  const focusRename = useFocusOnMount<HTMLInputElement>();
   const [status, setStatus] = useState("");
   const [activeSessionIds, setActiveSessionIds] = useState<Set<string>>(new Set());
   const sessionId = useSession((state) => state.sessionId);
@@ -133,7 +135,7 @@ export function SessionList({
                     }}
                   >
                     <input
-                      autoFocus
+                      ref={focusRename}
                       maxLength={200}
                       value={title}
                       onChange={(event) => setTitle(event.target.value)}

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, ClassVar
 
 from ...sandbox.jail import JailError, resolve_in_jail
 from ..base import Tool, ToolContext, ToolResult
@@ -24,7 +24,7 @@ class EditFileTool(Tool):
         "stale edits. Use write_file for new files."
     )
     requires_approval = True
-    parameters = {
+    parameters: ClassVar[dict[str, object]] = {
         "type": "object",
         "properties": {
             "file_path": {"type": "string", "description": "Workspace-relative path."},
@@ -88,7 +88,8 @@ class EditFileTool(Tool):
             count = content.count(old)
             if count == 0:
                 return ToolResult.failure(
-                    f"old_string not found in {rel}. It must match the current content exactly."
+                    f"old_string not found in {rel}. It must match the current "
+                    f"content exactly."
                 )
             if count > 1 and not replace_all:
                 return ToolResult.failure(
@@ -107,7 +108,8 @@ class EditFileTool(Tool):
                 end = int(args["end_line"])
             except (KeyError, TypeError, ValueError):
                 return ToolResult.failure(
-                    "provide old_string, or valid integer start_line and end_line values."
+                    "provide old_string, or valid integer "
+                    "start_line and end_line values."
                 )
             lines = content.splitlines(keepends=True)
             if start < 1 or end < start or end > len(lines):
@@ -138,7 +140,8 @@ class EditFileTool(Tool):
             )
         except WriteConflictError as exc:
             return ToolResult.failure(
-                f"edit conflict for {rel}: {exc}. Re-read the file and prepare a new diff."
+                f"edit conflict for {rel}: {exc}. Re-read the file and "
+                f"prepare a new diff."
             )
         except OSError as exc:
             return ToolResult.failure(f"could not write file: {exc}")

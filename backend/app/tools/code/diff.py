@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import difflib
 import hashlib
 import os
@@ -65,10 +66,8 @@ def atomic_write_text(
             handle.flush()
             os.fsync(handle.fileno())
         if path.exists():
-            try:
+            with contextlib.suppress(OSError):
                 os.chmod(temp_path, path.stat().st_mode)
-            except OSError:
-                pass
 
         # Re-check immediately before replace. This catches changes made while
         # an approval dialog was open and prevents stale diffs from landing.
@@ -78,10 +77,8 @@ def atomic_write_text(
         os.replace(temp_path, path)
         return content_hash(content)
     finally:
-        try:
+        with contextlib.suppress(OSError):
             temp_path.unlink(missing_ok=True)
-        except OSError:
-            pass
 
 
 def atomic_delete_text(path: Path, *, expected_sha256: str) -> None:
@@ -147,7 +144,7 @@ def unified_diff(path: str, before: str, after: str) -> str:
 
 
 async def record_file_checkpoint(
-    ctx: "ToolContext",
+    ctx: ToolContext,
     *,
     path: str,
     before: FileSnapshot,

@@ -19,8 +19,8 @@ import json
 import pytest
 
 from app.agent.cancel import CancelToken
-from app.agent.factory import build_coding_loop
 from app.agent.events import ToolCall
+from app.agent.factory import build_coding_loop
 from app.llm.mock_client import MockLLMClient, MockTurn
 from app.sandbox.local_sandbox import LocalSandbox
 from app.tools.base import ApprovalDecision, ApprovalMode, ApprovalRequest, ToolContext

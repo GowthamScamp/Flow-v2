@@ -20,17 +20,17 @@ from .vector import (
 )
 
 __all__ = [
+    "DisabledVectorStore",
     "DocumentChunkRow",
     "DocumentRow",
+    "QdrantVectorStore",
+    "Recollection",
     "SessionRow",
     "SessionStore",
     "SessionStoreError",
-    "DisabledVectorStore",
-    "QdrantVectorStore",
-    "Recollection",
+    "UnavailableQdrantVectorStore",
     "VectorStore",
     "VectorStoreUnavailable",
-    "UnavailableQdrantVectorStore",
     "active_vector_name",
     "build_vector_store",
     "reset_vector_store_cache",

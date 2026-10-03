@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+
 import pytest
 
 from app.search.base import SearchError, SearchResponse, SearchResult
@@ -98,7 +99,7 @@ def test_success_resets_failure_count():
 
 def test_all_failed_raises_aggregate():
     chain = FallbackSearchProvider([_Fake("a", fail=True), _Fake("b", fail=True)])
-    with pytest.raises(SearchError, match="a: a down.*b: b down"):
+    with pytest.raises(SearchError, match=r"a: a down.*b: b down"):
         asyncio.run(chain.search("q"))
 
 

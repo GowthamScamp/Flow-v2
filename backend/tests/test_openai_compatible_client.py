@@ -8,11 +8,11 @@ import pytest
 
 from app.agent.events import ChatMessage, ToolCall
 from app.llm.base import CompletionRequest
-from app.llm.factory import build_provider_client
-from app.llm.openai_compatible_client import OpenAICompatibleClient
-from app.llm.http_utils import ProviderProtocolError, ToolCallAccumulator
-from app.settings import MemorySecretStore, ProviderProfile
 from app.llm.errors import ProviderConfigurationError
+from app.llm.factory import build_provider_client
+from app.llm.http_utils import ProviderProtocolError, ToolCallAccumulator
+from app.llm.openai_compatible_client import OpenAICompatibleClient
+from app.settings import MemorySecretStore, ProviderProfile
 
 
 async def _collect(client, request):
@@ -278,7 +278,9 @@ async def test_openai_compatible_retries_transient_http_failure():
         return httpx.Response(
             200,
             content=(
-                'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n'
+                "data: "
+                '{"choices":[{"delta":{"content":"ok"},"f'
+                'inish_reason":"stop"}]}\n\n'
                 "data: [DONE]\n\n"
             ),
         )
@@ -332,7 +334,9 @@ async def test_openai_compatible_active_stream_is_not_a_wall_clock_timeout():
         return httpx.Response(
             200,
             content=(
-                'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n'
+                "data: "
+                '{"choices":[{"delta":{"content":"ok"},"f'
+                'inish_reason":"stop"}]}\n\n'
                 "data: [DONE]\n\n"
             ),
         )

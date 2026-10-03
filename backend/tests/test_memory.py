@@ -645,7 +645,7 @@ async def test_research_source_and_session_deletes_cascade(store):
 
 
 @pytest.mark.asyncio
-async def test_run_start_refreshes_retention_activity_and_artifact_ids_are_session_owned(
+async def test_run_start_refreshes_retention_and_session_owned_artifacts(
     store,
 ):
     first = await store.create_session("research")
@@ -767,7 +767,7 @@ def test_recollection_carries_its_source():
 
 
 def test_build_vector_store_can_be_explicitly_disabled(monkeypatch):
-    """Vector memory is opt-in and disabled mode never initializes FastEmbed or Qdrant."""
+    """Disabled semantic memory never initializes FastEmbed or Qdrant."""
     import app.config as config_module
     from app.memory.vector import DisabledVectorStore as DVS
     from app.memory.vector import build_vector_store
@@ -925,7 +925,9 @@ def test_sessions_endpoint_lists_and_deletes(isolated_db):
         ws.send_json({"type": "prompt", "text": "a question"})
         _drain(ws)
 
-    listed = lambda: client.get("/api/v1/sessions").json()["sessions"]
+    def listed():
+        return client.get("/api/v1/sessions").json()["sessions"]
+
     assert any(s["id"] == session_id for s in listed())
 
     assert client.delete(f"/api/v1/sessions/{session_id}").status_code == 200
@@ -947,7 +949,11 @@ def test_sessions_endpoint_lists_and_deletes(isolated_db):
 def _stamp_version(path, version: int) -> None:
     with closing(sqlite3.connect(path)) as conn, conn:
         conn.execute(
-            "INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('schema_version', ?)",
+            (
+                "INSERT OR REPLACE INTO schema_meta "
+                "(key, value) VALUES ('schema_version', "
+                "?)"
+            ),
             (str(version),),
         )
 
@@ -998,7 +1004,9 @@ def test_v5_run_schema_migrates_with_retention_enabled(tmp_path):
         )
         conn.execute(
             "CREATE TABLE sessions (id TEXT PRIMARY KEY, mode TEXT NOT NULL, "
-            "title TEXT NOT NULL DEFAULT '', created_at REAL NOT NULL, updated_at REAL NOT NULL)"
+            "title TEXT NOT NULL DEFAULT '', "
+            "created_at REAL NOT NULL, updated_at "
+            "REAL NOT NULL)"
         )
         conn.execute(
             "CREATE TABLE runs (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, "
@@ -1011,8 +1019,12 @@ def test_v5_run_schema_migrates_with_retention_enabled(tmp_path):
             "VALUES ('session', 'coding', '', 1, 1)"
         )
         conn.execute(
-            "INSERT INTO runs (id, session_id, turn_id, status, started_at, snapshot_json) "
-            "VALUES ('existing-run', 'session', 'turn', 'completed', 1, '{\"mode\":\"coding\"}')"
+            "INSERT INTO runs (id, session_id, "
+            "turn_id, status, started_at, "
+            "snapshot_json) "
+            "VALUES ('existing-run', 'session', "
+            "'turn', 'completed', 1, "
+            '\'{"mode":"coding"}\')'
         )
 
     migrated = SessionStore(path)
@@ -1046,7 +1058,9 @@ def test_a_corrupt_version_stamp_does_not_wedge_the_app(tmp_path):
     SessionStore(path)
     with closing(sqlite3.connect(path)) as conn, conn:
         conn.execute(
-            "INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('schema_version', 'v5')"
+            "INSERT OR REPLACE INTO schema_meta "
+            "(key, value) VALUES ('schema_version', "
+            "'v5')"
         )
 
     SessionStore(path)

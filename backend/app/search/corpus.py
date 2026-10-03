@@ -47,7 +47,7 @@ class ResearchCorpus:
     _by_query: list[tuple[str, list[CorpusPage]]] = field(default_factory=list)
     _by_url: dict[str, CorpusPage] = field(default_factory=dict)
 
-    def add(self, query: str, pages: list[CorpusPage]) -> "ResearchCorpus":
+    def add(self, query: str, pages: list[CorpusPage]) -> ResearchCorpus:
         self._by_query.append((query.lower(), pages))
         for page in pages:
             self._by_url[page.url] = page
@@ -129,13 +129,16 @@ def mona_lisa_corpus() -> ResearchCorpus:
     painter = CorpusPage(
         title="Mona Lisa — the painter and the sitter",
         url="https://corpus.example/mona-lisa/painter",
-        snippet="The Mona Lisa was painted by Leonardo da Vinci in the early 16th century.",
+        snippet=(
+            "The Mona Lisa was painted by Leonardo da Vinci in the early 16th century."
+        ),
         html=(
             "<html><head><title>Mona Lisa: the painter</title></head><body>"
             "<nav>site menu</nav>"
             "<h1>The painter of the Mona Lisa</h1>"
             "<p>The Mona Lisa is a portrait painted by the Italian Renaissance artist "
-            "Leonardo da Vinci. Art historians date the work to between 1503 and 1519.</p>"
+            "Leonardo da Vinci. Art historians date "
+            "the work to between 1503 and 1519.</p>"
             "<p>The sitter is generally identified as Lisa Gherardini, the wife of a "
             "Florentine merchant, which is the source of the painting's name.</p>"
             "<footer>copyright</footer></body></html>"
@@ -151,7 +154,9 @@ def mona_lisa_corpus() -> ResearchCorpus:
             "<h1>Where to see the Mona Lisa</h1>"
             "<p>The Mona Lisa is on permanent display at the Louvre Museum in Paris, "
             "France, where it is protected behind bulletproof glass.</p>"
-            "<p>It is among the most visited artworks in the world, drawing millions of "
+            "<p>It is among the most visited "
+            "artworks in the world, drawing millions "
+            "of "
             "visitors to the Louvre each year.</p>"
             "</body></html>"
         ),

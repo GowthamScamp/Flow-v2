@@ -5,16 +5,16 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import datetime
-from typing import Any, AsyncIterator
+from typing import Any
 
 import httpx
 
 from ..agent.events import ChatMessage, Usage
 from ..settings.models import (
-    ModelInfo,
     OLLAMA_DEFAULT_BASE_URL,
+    ModelInfo,
     ProviderCapabilities,
     ProviderKind,
     normalize_provider_base_url,
@@ -24,12 +24,12 @@ from .base import (
     CompletionResult,
     StreamDone,
     StreamEvent,
-    StreamRetry,
     StreamReasoningDelta,
+    StreamRetry,
     StreamTextDelta,
 )
 from .errors import ProviderConnectionError
-from .reasoning import ReasoningSplitter
+from .http_limits import IDENTITY_ENCODING, iter_bounded_utf8_lines, read_bounded_body
 from .http_utils import (
     ProviderProtocolError,
     ToolCallAccumulator,
@@ -37,8 +37,7 @@ from .http_utils import (
     to_openai_messages,
     to_openai_tools,
 )
-from .http_limits import IDENTITY_ENCODING, iter_bounded_utf8_lines, read_bounded_body
-
+from .reasoning import ReasoningSplitter
 
 _MAX_JSON_RESPONSE_BYTES = 5_000_000
 _MAX_ERROR_RESPONSE_BYTES = 1_000_000
@@ -246,7 +245,8 @@ class OllamaClient:
     async def stream(self, request: CompletionRequest) -> AsyncIterator[StreamEvent]:
         if not self._model:
             yield _error_result(
-                "No Ollama model is selected. Install a model and select it in Settings."
+                "No Ollama model is selected. Install a "
+                "model and select it in Settings."
             )
             return
         if request.tools and self._supports_tools is None:
@@ -390,7 +390,8 @@ class OllamaClient:
                         reasoning_chars += len(thought)
                         if reasoning_chars > content_limit:
                             raise ProviderProtocolError(
-                                "Ollama reasoning exceeded the configured completion limit"
+                                "Ollama reasoning exceeded the "
+                                "configured completion limit"
                             )
                         reasoning_parts.append(thought)
                         yield StreamReasoningDelta(delta=thought)
@@ -403,7 +404,8 @@ class OllamaClient:
                                 reasoning_chars += len(delta)
                                 if reasoning_chars > content_limit:
                                     raise ProviderProtocolError(
-                                        "Ollama reasoning exceeded the configured completion limit"
+                                        "Ollama reasoning exceeded the "
+                                        "configured completion limit"
                                     )
                                 reasoning_parts.append(delta)
                                 yield StreamReasoningDelta(delta=delta)
@@ -411,7 +413,8 @@ class OllamaClient:
                             content_chars += len(delta)
                             if content_chars > content_limit:
                                 raise ProviderProtocolError(
-                                    "Ollama output exceeded the configured completion limit"
+                                    "Ollama output exceeded the configured "
+                                    "completion limit"
                                 )
                             content_parts.append(delta)
                             yield StreamTextDelta(delta=delta)
@@ -424,7 +427,8 @@ class OllamaClient:
                             reasoning_chars += len(delta)
                             if reasoning_chars > content_limit:
                                 raise ProviderProtocolError(
-                                    "Ollama reasoning exceeded the configured completion limit"
+                                    "Ollama reasoning exceeded the "
+                                    "configured completion limit"
                                 )
                             reasoning_parts.append(delta)
                             yield StreamReasoningDelta(delta=delta)
@@ -432,7 +436,8 @@ class OllamaClient:
                             content_chars += len(delta)
                             if content_chars > content_limit:
                                 raise ProviderProtocolError(
-                                    "Ollama output exceeded the configured completion limit"
+                                    "Ollama output exceeded the configured "
+                                    "completion limit"
                                 )
                             content_parts.append(delta)
                             yield StreamTextDelta(delta=delta)
@@ -517,7 +522,9 @@ class OllamaClient:
             return str(exc)
         if isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout)):
             return (
-                f"Ollama is not reachable at {self._base_url}. Install Ollama, start its daemon, "
+                f"Ollama is not reachable at {self._base_url}. "
+                "Install Ollama, start its "
+                f"daemon, "
                 "and verify the address in Settings."
             )
         if isinstance(exc, (TimeoutError, httpx.TimeoutException)):

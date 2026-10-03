@@ -132,7 +132,7 @@ def test_connection_error_names_endpoint(monkeypatch):
 
     _patch_client(monkeypatch, httpx.MockTransport(handler))
     with pytest.raises(
-        SearchError, match="is the\n?.*instance running|instance running"
+        SearchError, match=r"is the\n?.*instance running|instance running"
     ):
         asyncio.run(_provider().search("q"))
 

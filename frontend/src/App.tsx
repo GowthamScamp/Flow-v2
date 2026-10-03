@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef } from "react";
 import { useLocation, useNavigate } from "./app/navigation";
 import { ApprovalDialog } from "./components/ApprovalDialog";
 import { ConfirmProvider } from "./components/ConfirmDialog";
@@ -41,13 +41,17 @@ export default function App() {
   const initTheme = useTheme((state) => state.init);
   const adoptTheme = useTheme((state) => state.adopt);
 
+  const bootstrapRef = useRef(bootstrap);
+  bootstrapRef.current = bootstrap;
+
   useEffect(() => initTheme(), [initTheme]);
   useEffect(() => {
     void initialize();
   }, [initialize]);
   useEffect(() => {
-    if (!bootstrap) return;
-    const appearance = bootstrap.settings.appearance;
+    const snapshot = bootstrapRef.current;
+    if (!snapshot) return;
+    const appearance = snapshot.settings.appearance;
     adoptTheme(appearance);
     document.documentElement.style.fontSize = `${Math.round(appearance.font_scale * 100)}%`;
     document.documentElement.classList.toggle("reduced-motion", appearance.reduced_motion);
@@ -60,7 +64,7 @@ export default function App() {
     );
   }, [bootstrap?.settings.updated_at, adoptTheme]);
   useEffect(() => {
-    if (bootstrap && !loading && !error) {
+    if (bootstrapRef.current && !loading && !error) {
       window.openFridayDesktop?.rendererReady?.();
     }
   }, [bootstrap?.settings.updated_at, error, loading]);

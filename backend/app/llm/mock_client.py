@@ -17,8 +17,8 @@ too, mirroring how a real provider behaves.
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from typing import AsyncIterator
 
 from ..agent.events import ChatMessage, ToolCall, Usage
 from .base import (

@@ -1,0 +1,45 @@
+repos:
+  - repo: local
+    hooks:
+      - id: ruff
+        name: Python lint
+        entry: python scripts/run-python-check.py ruff
+        language: system
+        pass_filenames: false
+        always_run: true
+      - id: ruff-format
+        name: Python format
+        entry: python scripts/run-python-check.py ruff-format
+        language: system
+        pass_filenames: false
+        always_run: true
+      - id: mypy
+        name: Strict Python types
+        entry: python scripts/run-python-check.py mypy
+        language: system
+        pass_filenames: false
+        always_run: true
+      - id: eslint
+        name: JavaScript lint
+        entry: node scripts/run-js-check.mjs lint
+        language: system
+        pass_filenames: false
+        always_run: true
+      - id: prettier
+        name: JavaScript format
+        entry: node scripts/run-js-check.mjs format:check
+        language: system
+        pass_filenames: false
+        always_run: true
+      - id: secrets
+        name: Secret scan
+        entry: python scripts/run-python-check.py secrets
+        language: system
+        pass_filenames: false
+        always_run: true
+      - id: whitespace
+        name: LF and whitespace
+        entry: python scripts/check-worktree.py
+        language: system
+        pass_filenames: false
+        always_run: true

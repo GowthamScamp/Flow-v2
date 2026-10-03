@@ -7,11 +7,11 @@ import pytest
 from pydantic import ValidationError
 
 from app.settings import (
+    SCHEMA_VERSION,
     CompositeSecretStore,
     MemorySecretStore,
     ProviderKind,
     ProviderProfile,
-    SCHEMA_VERSION,
     SearchProfile,
     SearchProfileCreate,
     SearchProfileKind,
@@ -46,7 +46,9 @@ def test_schema_v1_database_migrates_search_profiles_without_losing_data(tmp_pat
             "SELECT version FROM settings_migrations WHERE version = 2"
         ).fetchone()
         table = connection.execute(
-            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'search_profiles'"
+            "SELECT name FROM sqlite_master WHERE "
+            "type = 'table' AND name = "
+            "'search_profiles'"
         ).fetchone()
     assert migration == (2,)
     assert table == ("search_profiles",)

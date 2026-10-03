@@ -10,7 +10,7 @@ from app.tools.research.synthesize import SynthesizeTool
 
 
 @pytest.mark.asyncio
-async def test_fetch_page_counts_only_current_run_sources_and_enforces_limit_before_io():
+async def test_fetch_page_limits_current_sources_before_io():
     notes = NotesStore()
     notes.register_source("https://example.com/prior", "prior evidence")
     notes.begin_run()

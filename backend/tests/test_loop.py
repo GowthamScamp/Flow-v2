@@ -13,14 +13,13 @@ from __future__ import annotations
 import pytest
 
 from app.agent.budget import Budget
-from app.agent.events import ChatMessage
+from app.agent.events import ChatMessage, ToolCall
 from app.agent.factory import build_loop
 from app.agent.loop import AgentLoop
 from app.llm.mock_client import MockLLMClient, MockTurn
 from app.tools.base import ToolContext
 from app.tools.echo import EchoTool
 from app.tools.registry import ToolRegistry
-from app.agent.events import ToolCall
 
 
 async def _collect(loop: AgentLoop, prompt: str):
@@ -143,6 +142,6 @@ async def test_unknown_tool_is_reported_not_raised():
     loop = AgentLoop(MockLLMClient(turns), registry, "sys")
 
     events = await _collect(loop, "go")
-    tr = [e for e in events if e.type == "tool_result"][0]
+    tr = next(e for e in events if e.type == "tool_result")
     assert not tr.ok
     assert "unknown tool" in tr.summary

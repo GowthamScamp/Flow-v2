@@ -11,7 +11,6 @@ swaps the prompt and the tool set — the loop itself never changes.
 from __future__ import annotations
 
 import os
-
 from typing import TYPE_CHECKING
 
 from ..llm.base import LLMClient
@@ -88,8 +87,8 @@ def build_general_loop(
     temperature: float | None = None,
     max_tokens: int | None = None,
     initial_history: list[ChatMessage] | None = None,
-    library: "LibraryService | None" = None,
-    memory: "VectorStore | None" = None,
+    library: LibraryService | None = None,
+    memory: VectorStore | None = None,
     session_id: str | None = None,
 ) -> AgentLoop:
     """General conversation, with retrieval when there is anything to retrieve.

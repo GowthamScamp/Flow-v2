@@ -170,7 +170,10 @@ export function GraphView({
 
   // -- viewport -----------------------------------------------------------
 
+  const positionsRef = useRef(positions);
+  positionsRef.current = positions;
   const fit = useCallback(() => {
+    const positions = positionsRef.current;
     const frame = frameRef.current;
     if (!frame || Object.keys(positions).length === 0) return;
     const bounds = boundsOf(positions);
@@ -188,14 +191,13 @@ export function GraphView({
       offsetX: width / 2 - ((bounds.minX + bounds.maxX) / 2) * scale,
       offsetY: height / 2 - ((bounds.minY + bounds.maxY) / 2) * scale,
     });
-  }, [positions]);
+  }, []);
 
   // Refit whenever a new map settles, but not on every progress frame -- the
   // viewport would then chase the simulation and never hold still.
   useEffect(() => {
     if (!settling) fit();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settling, map]);
+  }, [settling, map, fit]);
 
   // Wheel zoom needs a native listener. React registers `onWheel` as passive,
   // so it cannot cancel the default, and the same gesture zoomed the map *and*
@@ -210,7 +212,6 @@ export function GraphView({
     };
     frame.addEventListener("wheel", onWheel, { passive: false });
     return () => frame.removeEventListener("wheel", onWheel);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [map]);
 
   // -- drawing ------------------------------------------------------------

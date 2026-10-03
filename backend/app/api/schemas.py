@@ -253,9 +253,9 @@ __all__ = [
     "OllamaPullRequest",
     "ReportExport",
     "SearchProfileTestResult",
-    "WorkspaceEntryCreate",
-    "WorkspaceEntryRename",
     "SessionCreate",
     "SessionPatch",
     "StrictRequest",
+    "WorkspaceEntryCreate",
+    "WorkspaceEntryRename",
 ]

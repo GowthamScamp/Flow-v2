@@ -74,7 +74,11 @@ def fix_bank_overdraft_scenario() -> list[MockTurn]:
                     "c3",
                     "edit_file",
                     file_path="bank.py",
-                    old_string="        # BUG: no funds check — this lets the balance go negative.\n        self.balance -= amount",
+                    old_string=(
+                        "        # BUG: no funds check — this "
+                        "lets the balance go negative.\n        "
+                        "self.balance -= amount"
+                    ),
                     new_string=_GUARD_NEW,
                 ),
             ],
@@ -99,7 +103,8 @@ def fix_bank_overdraft_scenario() -> list[MockTurn]:
         MockTurn(
             text=(
                 "Fixed: `Account.withdraw` now raises `InsufficientFunds` when the "
-                "amount exceeds the balance, leaving the balance unchanged. All tests pass."
+                "amount exceeds the balance, leaving the "
+                "balance unchanged. All tests pass."
             )
         ),
     ]
@@ -137,7 +142,11 @@ def fix_bank_with_failed_edit_then_recovery() -> list[MockTurn]:
                     "c3",
                     "edit_file",
                     file_path="bank.py",
-                    old_string="        # BUG: no funds check — this lets the balance go negative.\n        self.balance -= amount",
+                    old_string=(
+                        "        # BUG: no funds check — this "
+                        "lets the balance go negative.\n        "
+                        "self.balance -= amount"
+                    ),
                     new_string=_GUARD_NEW,
                 )
             ],
@@ -180,7 +189,9 @@ def research_mona_lisa_scenario() -> list[MockTurn]:
                 _call(
                     "r3",
                     "save_note",
-                    text="The Mona Lisa was painted by Leonardo da Vinci (c. 1503–1519).",
+                    text=(
+                        "The Mona Lisa was painted by Leonardo da Vinci (c. 1503-1519)."
+                    ),
                     source=_PAINTER_URL,
                     excerpt="Art historians date the work to between 1503 and 1519.",
                 ),
@@ -205,9 +216,15 @@ def research_mona_lisa_scenario() -> list[MockTurn]:
                 _call(
                     "r7",
                     "save_note",
-                    text="The Mona Lisa is on permanent display at the Louvre Museum in Paris, France.",
+                    text=(
+                        "The Mona Lisa is on permanent display "
+                        "at the Louvre Museum in Paris, France."
+                    ),
                     source=_LOCATION_URL,
-                    excerpt="The Mona Lisa is on permanent display at the Louvre Museum in Paris",
+                    excerpt=(
+                        "The Mona Lisa is on permanent display "
+                        "at the Louvre Museum in Paris"
+                    ),
                 ),
                 _call(
                     "r8",
@@ -220,19 +237,29 @@ def research_mona_lisa_scenario() -> list[MockTurn]:
         ),
         # SYNTHESIZE.
         MockTurn(
-            text="I have enough to write the report; let me assemble the cited scaffolding.",
+            text=(
+                "I have enough to write the report; let "
+                "me assemble the cited scaffolding."
+            ),
             tool_calls=[_call("r9", "synthesize")],
         ),
         # REPORT — inline [n] citations mapping to the source list.
         MockTurn(
             text=(
                 "# Who painted the Mona Lisa, and where is it?\n\n"
-                "The Mona Lisa was painted by the Italian Renaissance artist Leonardo da Vinci, "
-                "with art historians dating the work to roughly 1503–1519 [1]. The sitter is "
-                "generally identified as Lisa Gherardini, which is the origin of the painting's "
+                "The Mona Lisa was painted by the "
+                "Italian Renaissance artist Leonardo da "
+                "Vinci, "
+                "with art historians dating the work to "
+                "roughly 1503-1519 [1]. The sitter is "
+                "generally identified as Lisa "
+                "Gherardini, which is the origin of the "
+                "painting's "
                 "name [1].\n\n"
-                "Today the painting is on permanent display at the Louvre Museum in Paris, "
-                "France [2], where it is one of the most visited artworks in the world [2].\n\n"
+                "Today the painting is on permanent "
+                "display at the Louvre Museum in Paris, "
+                "France [2], where it is one of the most "
+                "visited artworks in the world [2].\n\n"
                 "## Sources\n"
                 f"[1] {_PAINTER_URL}\n"
                 f"[2] {_LOCATION_URL}"

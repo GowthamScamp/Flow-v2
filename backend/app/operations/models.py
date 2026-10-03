@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from enum import Enum
+from enum import Enum, StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..settings.models import utc_now
+from ..clock import utc_now
 
 
-class OperationKind(str, Enum):
+class OperationKind(StrEnum):
+    __str__ = Enum.__str__
     OLLAMA_PULL = "ollama_pull"
     # Code-knowledge-graph build for a coding workspace. ``provider_id`` holds
     # the workspace profile id for these records; ``target`` is the workspace
@@ -19,7 +20,8 @@ class OperationKind(str, Enum):
     GRAPH_BUILD = "graph_build"
 
 
-class OperationStatus(str, Enum):
+class OperationStatus(StrEnum):
+    __str__ = Enum.__str__
     QUEUED = "queued"
     RUNNING = "running"
     SUCCEEDED = "succeeded"
@@ -60,8 +62,8 @@ class OperationRecord(BaseModel):
 
 
 __all__ = [
+    "TERMINAL_OPERATION_STATUSES",
     "OperationKind",
     "OperationRecord",
     "OperationStatus",
-    "TERMINAL_OPERATION_STATUSES",
 ]

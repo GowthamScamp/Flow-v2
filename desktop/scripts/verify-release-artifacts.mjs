@@ -99,7 +99,7 @@ if (lines.length !== artifacts.length) {
 
 const entries = new Map();
 for (const line of lines) {
-  const match = line.match(/^([0-9a-f]{64})  ([^/\\\r\n]+)$/);
+  const match = line.match(/^([0-9a-f]{64}) {2}([^/\\\r\n]+)$/);
   if (!match) {
     throw new Error(`malformed checksum line: ${JSON.stringify(line)}`);
   }

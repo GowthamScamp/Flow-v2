@@ -33,6 +33,7 @@ dev = [
     "mypy==2.4.0",
     "types-pywin32==312.0.0.20260928",
     "types-reportlab==5.0.0.20260911",
+    "pre-commit==4.6.2",
     # Dependency vulnerability scanning, matching the CI gate. Deliberately not
     # in requirements-dev.lock: that lock builds the environment PyInstaller
     # freezes from, and an audit tool has no business inside the shipped app.
@@ -72,3 +73,10 @@ cache_dir = ".mypy_cache"
 # Optional external package without stubs; application modules remain strict.
 module = ["keyring"]
 ignore_missing_imports = true
+
+[tool.ruff]
+target-version = "py311"
+line-length = 88
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "ASYNC", "UP", "I", "SIM", "RUF"]

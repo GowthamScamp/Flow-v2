@@ -27,12 +27,12 @@ from app.llm.base import (
     StreamReasoningDelta,
     StreamTextDelta,
 )
-from app.tools.base import ToolContext
-from app.tools.echo import EchoTool
-from app.tools.registry import ToolRegistry
 from app.llm.ollama_client import OllamaClient
 from app.llm.openai_compatible_client import OpenAICompatibleClient
 from app.settings.models import ProviderKind
+from app.tools.base import ToolContext
+from app.tools.echo import EchoTool
+from app.tools.registry import ToolRegistry
 
 
 def _sse(chunks: list[dict]) -> bytes:
@@ -398,8 +398,8 @@ async def test_agent_preserves_provider_reasoning_during_a_tool_round_trip():
     events = [event async for event in loop.run_turn("echo hello")]
 
     assert client.calls == 2
-    assert "done" == "".join(
-        event.delta for event in events if event.type == "text_delta"
+    assert (
+        "".join(event.delta for event in events if event.type == "text_delta") == "done"
     )
     assert all(message.provider_reasoning is None for message in loop.history)
     assert all(not message.provider_reasoning_details for message in loop.history)

@@ -8,7 +8,7 @@ or binary is a normal failure observation, never a crash.
 
 from __future__ import annotations
 
-from typing import Any, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from ..base import Tool, ToolContext, ToolResult
 
@@ -34,7 +34,7 @@ class CodeGraphTool(Tool):
     # schema the model reads stays legible in one place -- but
     # ``test_graph_action_contract.py`` asserts this enum equals that set, so the
     # two cannot drift.
-    parameters = {
+    parameters: ClassVar[dict[str, object]] = {
         "type": "object",
         "properties": {
             "action": {
@@ -50,20 +50,24 @@ class CodeGraphTool(Tool):
             "target": {"type": "string", "description": "path action: the end node."},
             "depth": {
                 "type": "integer",
-                "description": "affected action: reverse traversal depth (1-5, default 2).",
+                "description": (
+                    "affected action: reverse traversal depth (1-5, default 2)."
+                ),
             },
             "top": {
                 "type": "integer",
-                "description": "god-nodes action: how many hubs to list (1-50, default 15).",
+                "description": (
+                    "god-nodes action: how many hubs to list (1-50, default 15)."
+                ),
             },
         },
         "required": ["action"],
     }
 
-    def __init__(self, runtime: "GraphifyRuntime | None" = None) -> None:
+    def __init__(self, runtime: GraphifyRuntime | None = None) -> None:
         self._runtime = runtime
 
-    def _resolve_runtime(self) -> "GraphifyRuntime":
+    def _resolve_runtime(self) -> GraphifyRuntime:
         if self._runtime is not None:
             return self._runtime
         from ...services import get_graphify_runtime

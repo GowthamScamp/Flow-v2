@@ -455,6 +455,7 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
                 <label
                   className={`permission-card ${permission === id ? "selected" : ""}`}
                   key={id}
+                  aria-label={title}
                 >
                   <input
                     type="radio"

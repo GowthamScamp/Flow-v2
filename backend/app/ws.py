@@ -41,23 +41,23 @@ socket. Everything is wrapped so a disconnect mid-turn tears down cleanly.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 import re
 import time
 import uuid
 from collections.abc import Coroutine
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
 
-from .auth import auth_required, authorize_websocket, websocket_subprotocol
-from .agent.cancel import CancelToken
+from . import config as config_module
 from .agent.budget import Budget
+from .agent.cancel import CancelToken
 from .agent.events import AgentEvent, ChatMessage
-from .audit import AuditLog, get_audit_log
 from .agent.factory import (
     build_coding_loop,
     build_general_loop,
@@ -65,13 +65,12 @@ from .agent.factory import (
     build_research_loop,
 )
 from .agent.loop import AgentLoop
-from . import config as config_module
-from .llm.select import active_backend_name
-from .llm.factory import build_provider_client
-from .memory.db import ArtifactRow, ResearchSourceRow, RunRow, SessionStore
+from .audit import AuditLog, get_audit_log
+from .auth import auth_required, authorize_websocket, websocket_subprotocol
 from .llm.base import LLMClient
-from .rag.service import LibraryService
-from .sandbox.base import Sandbox
+from .llm.factory import build_provider_client
+from .llm.select import active_backend_name
+from .memory.db import ArtifactRow, ResearchSourceRow, RunRow, SessionStore
 from .memory.research_adapter import ResearchPersistence
 from .memory.vector import VectorStore, build_vector_store
 from .protocol import (
@@ -79,6 +78,7 @@ from .protocol import (
     RunIdentity,
     canonical_event_payloads,
 )
+from .rag.service import LibraryService
 from .realtime import (
     ApprovalMessage,
     ArtifactUpdateMessage,
@@ -91,8 +91,6 @@ from .realtime import (
 # Re-exported for the schema regression tests, which assert the strict client
 # contract through the module that actually serves it. Not used in this file.
 from .realtime.schemas import CLIENT_MESSAGE_ADAPTER
-
-_CLIENT_MESSAGE_ADAPTER = CLIENT_MESSAGE_ADAPTER
 from .run_registry import (
     active_session_run_id,
     active_session_task,
@@ -102,6 +100,7 @@ from .run_registry import (
     resolve_session_approval,
     workspace_mutation_active,
 )
+from .sandbox.base import Sandbox
 from .sandbox.select import active_sandbox_name, workspace_sandbox
 from .search.base import SearchError, SearchProvider
 from .search.select import (
@@ -127,6 +126,8 @@ from .tools.base import (
 from .tools.code.diff import content_hash
 from .tools.research.notes import NotesStore, Source
 from .tools.research.synthesize import invalid_citations
+
+_CLIENT_MESSAGE_ADAPTER = CLIENT_MESSAGE_ADAPTER
 
 # How long token text may buffer before being flushed as one frame. ~one animation
 # frame: short enough to still read as live typing, long enough to collapse a
@@ -187,7 +188,9 @@ def _selected_search_runtime(
         profile = settings_service.get_selected_search_profile(require_enabled=True)
     except SettingsValidationError as exc:
         raise SearchError(
-            f"{exc}. Enable it or choose another profile in Settings > Search & research."
+            f"{exc}. Enable it or choose another "
+            f"profile in Settings > Search "
+            f"& research."
         ) from exc
     except SettingsNotFoundError as exc:
         raise SearchError(
@@ -223,7 +226,7 @@ def _selected_search_runtime(
 
 def _optional_search_runtime(
     settings_service: SettingsService,
-    research: "ResearchSettings | None" = None,
+    research: ResearchSettings | None = None,
 ) -> tuple[SearchProvider | None, str | None, dict[str, Any] | None, str, str | None]:
     """Resolve web research when available, otherwise return a safe capability state.
 
@@ -514,7 +517,7 @@ class _Connection:
         research_notes: NotesStore | None = None,
         research_basis: str = "model_knowledge",
         research_web_available: bool = False,
-        search_provider: "SearchProvider | None" = None,
+        search_provider: SearchProvider | None = None,
     ) -> None:
         self._ws = ws
         self._loop = loop
@@ -629,7 +632,7 @@ class _Connection:
                 and self._identity.run_id is not None
                 and event_type not in {"prompt_ack"}
             ):
-                try:
+                with contextlib.suppress(Exception):
                     await self._store.append_run_event(
                         self._identity.run_id,
                         int(frame["sequence"]),
@@ -637,8 +640,6 @@ class _Connection:
                         frame,
                         float(frame["timestamp"]),
                     )
-                except Exception:
-                    pass
             if (
                 self._event_persistence_enabled
                 and self._store is not None
@@ -653,12 +654,10 @@ class _Connection:
                     "stopped": "cancelled",
                 }.get(str(payload.get("state")))
                 if runtime_state:
-                    try:
+                    with contextlib.suppress(Exception):
                         await self._store.update_run_status(
                             self._identity.run_id, runtime_state
                         )
-                    except Exception:
-                        pass
             if self._transport_attached:
                 try:
                     await self._ws.send_json(frame)
@@ -851,7 +850,7 @@ class _Connection:
                 and self._store is not None
                 and self._session_id is not None
             ):
-                try:
+                with contextlib.suppress(Exception):
                     await self._store.record_approval(
                         req_id,
                         self._session_id,
@@ -868,8 +867,6 @@ class _Connection:
                             else "rejected"
                         ),
                     )
-                except Exception:
-                    pass
             return decision
         finally:
             self._pending.pop(req_id, None)
@@ -986,7 +983,9 @@ class _Connection:
                             "error",
                             {
                                 "code": "run_persistence_unavailable",
-                                "message": "The run could not be recorded in local storage.",
+                                "message": (
+                                    "The run could not be recorded in local storage."
+                                ),
                                 "fatal": False,
                             },
                         )
@@ -997,7 +996,9 @@ class _Connection:
                                 "outcome": "persistence_error",
                                 "stopped": False,
                                 "error_code": "run_persistence_unavailable",
-                                "error": "The run could not be recorded in local storage.",
+                                "error": (
+                                    "The run could not be recorded in local storage."
+                                ),
                             },
                         )
                         return
@@ -1191,8 +1192,10 @@ class _Connection:
                                 {
                                     "code": "search_degraded",
                                     "message": (
-                                        "Web verification became unavailable during this run. "
-                                        "open Friday will continue with clearly labelled model knowledge "
+                                        "Web verification became unavailable "
+                                        "during this run. "
+                                        "open Friday will continue with clearly "
+                                        "labelled model knowledge "
                                         "where that remains useful."
                                     ),
                                     "fatal": False,
@@ -1388,7 +1391,10 @@ class _Connection:
                                 }
                             )
                     except (KeyError, ValueError):
-                        report_error = "The report citation map could not be linked to durable fetched evidence."
+                        report_error = (
+                            "The report citation map could not be "
+                            "linked to durable fetched evidence."
+                        )
                         report_error_code = "citation_persistence_failed"
                 try:
                     if report_error is None:
@@ -1435,10 +1441,8 @@ class _Connection:
                             )
                 except Exception:
                     if report_artifact is not None:
-                        try:
+                        with contextlib.suppress(Exception):
                             await self._store.delete_artifact(report_artifact.id)
-                        except Exception:
-                            pass
                         report_artifact = None
                     # Artifact persistence is part of successful synthesis.  Do
                     # not lose the terminal event (or claim success) if storage
@@ -1585,10 +1589,8 @@ class _Connection:
         client = getattr(self._loop, "_llm", None)
         closer = getattr(client, "aclose", None)
         if closer is not None:
-            try:
+            with contextlib.suppress(Exception):
                 await closer()
-            except Exception:
-                pass
 
     async def _audit_event(self, audit: AuditLog, event: AgentEvent) -> None:
         """Record the events that constitute *what the agent did* to the machine.
@@ -1727,7 +1729,7 @@ class _Connection:
                 "session_id": self._session_id,
                 "run_id": self._identity.run_id,
                 "turn_id": self._identity.turn_id,
-                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "timestamp": datetime.now(UTC).isoformat(),
                 "source_type": "conversation_turn",
                 "mode": self._mode,
             },
@@ -1735,7 +1737,7 @@ class _Connection:
 
     async def _report_memory_degraded(self, phase: str, exc: Exception) -> None:
         message = f"Qdrant memory is unavailable; continuing without {phase}."
-        try:
+        with contextlib.suppress(Exception):
             await self.send(
                 "error",
                 {
@@ -1744,8 +1746,6 @@ class _Connection:
                     "fatal": False,
                 },
             )
-        except Exception:
-            pass
         if self._audit_enabled:
             await get_audit_log().record(
                 "memory_degraded",
@@ -1758,13 +1758,12 @@ class _Connection:
             )
 
     async def _send_soft_error(self, message: str) -> None:
-        try:
+        # A detached socket cannot receive the advisory persistence failure.
+        with contextlib.suppress(Exception):
             await self.send(
                 "error",
                 {"code": "persistence_error", "message": message, "fatal": False},
             )
-        except Exception:
-            pass  # socket already gone; nothing useful left to do
 
 
 async def chat_socket(ws: WebSocket) -> None:
@@ -1931,7 +1930,8 @@ async def chat_socket(ws: WebSocket) -> None:
                 if not current_profile.enabled:
                     raise ValueError(
                         f"provider profile '{current_profile.name}' is disabled; "
-                        "enable it or bind a different provider before running this session"
+                        "enable it or bind a different provider "
+                        "before running this session"
                     )
                 public_snapshot = (
                     dict(session_row.provider_snapshot)
@@ -2110,12 +2110,9 @@ async def chat_socket(ws: WebSocket) -> None:
         if provider_client is not None:
             closer = getattr(provider_client, "aclose", None)
             if closer is not None:
-                try:
+                # Cleanup must not replace the original session startup failure.
+                with contextlib.suppress(Exception):
                     await closer()
-                except Exception:  # noqa: BLE001
-                    # A failure to clean up must never replace the error the
-                    # user actually needs to read.
-                    pass
         await ws.send_json(
             RunIdentity(
                 session_id=session_id,
@@ -2305,7 +2302,9 @@ async def chat_socket(ws: WebSocket) -> None:
                     "error",
                     {
                         "code": "invalid_message",
-                        "message": "Message does not match the strict WebSocket schema.",
+                        "message": (
+                            "Message does not match the strict WebSocket schema."
+                        ),
                     },
                 )
                 continue
@@ -2451,7 +2450,10 @@ async def chat_socket(ws: WebSocket) -> None:
                         "error",
                         {
                             "code": "invalid_artifact_update",
-                            "message": "Artifact updates require an id and at most 5 MiB of text.",
+                            "message": (
+                                "Artifact updates require an id and at "
+                                "most 5 MiB of text."
+                            ),
                         },
                     )
                     continue
@@ -2493,7 +2495,10 @@ async def chat_socket(ws: WebSocket) -> None:
                     message_text = (
                         "Grounded reports must retain at least one citation."
                         if not edited_numbers
-                        else "The edit cites source numbers that are not linked to this report: "
+                        else (
+                            "The edit cites source numbers that are "
+                            "not linked to this report: "
+                        )
                         + ", ".join(str(number) for number in invalid_numbers)
                         + "."
                     )
@@ -2553,7 +2558,10 @@ async def chat_socket(ws: WebSocket) -> None:
                     "error",
                     {
                         "code": "terminal_not_active",
-                        "message": "No approved interactive terminal is active for this session.",
+                        "message": (
+                            "No approved interactive terminal is "
+                            "active for this session."
+                        ),
                     },
                 )
             elif isinstance(message, CancelMessage):
@@ -2586,10 +2594,8 @@ async def _guarded_run(conn: _Connection, text: str) -> None:
     except asyncio.CancelledError:
         raise
     except Exception as exc:
-        try:
+        with contextlib.suppress(Exception):
             await conn.fail_run(f"turn failed: {exc}")
-        except Exception:
-            pass
     finally:
         if conn.detached:
             await conn.close()

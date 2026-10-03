@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ArrowRight, Check, Pencil, Trash2, X } from "lucide-react";
 import type { SessionSummary } from "../api/types";
 import { useSessionActions } from "./useSessionActions";
+import { useFocusOnMount } from "../hooks/useFocusOnMount";
 
 /**
  * One conversation in a list, with the actions that manage it.
@@ -34,6 +35,7 @@ export function SessionEntry({
   const { rename, remove, error } = useSessionActions(onChanged);
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState("");
+  const focusRename = useFocusOnMount<HTMLInputElement>();
 
   function beginRename() {
     setTitle(session.title === "(untitled)" ? "" : session.title);
@@ -53,7 +55,7 @@ export function SessionEntry({
           }}
         >
           <input
-            autoFocus
+            ref={focusRename}
             maxLength={200}
             value={title}
             onChange={(event) => setTitle(event.target.value)}

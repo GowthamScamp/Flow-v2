@@ -15,8 +15,8 @@ from __future__ import annotations
 
 import abc
 import io
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from typing import AsyncIterator
 
 DEFAULT_TIMEOUT_S = 60
 MAX_OUTPUT_CHARS = 40_000

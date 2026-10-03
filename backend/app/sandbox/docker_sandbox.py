@@ -8,10 +8,10 @@ import shutil
 import subprocess
 import time
 import uuid
+from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import AsyncIterator
 
-from .base import BoundedText, DEFAULT_TIMEOUT_S, ExecResult, OutputChunk, Sandbox
+from .base import DEFAULT_TIMEOUT_S, BoundedText, ExecResult, OutputChunk, Sandbox
 from .process import scrubbed_environment, stream_process, terminate_process_tree
 
 DEFAULT_IMAGE = "python:3.12-slim"

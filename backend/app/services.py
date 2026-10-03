@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-
 from typing import TYPE_CHECKING
 
 from . import config as config_module
@@ -66,7 +65,7 @@ def get_graphify_runtime() -> GraphifyRuntime:
     return _graphify_runtime
 
 
-def get_library_service(store: "SessionStore") -> "LibraryService | None":
+def get_library_service(store: SessionStore) -> LibraryService | None:
     """The document library, or None when semantic memory is switched off.
 
     Returning None rather than a disabled stub is what keeps the chat tools

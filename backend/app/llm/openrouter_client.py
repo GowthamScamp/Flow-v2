@@ -7,8 +7,8 @@ from typing import Any
 
 import httpx
 
-from ..settings.models import OPENROUTER_DEFAULT_BASE_URL, ProviderKind
 from ..agent.events import ChatMessage
+from ..settings.models import OPENROUTER_DEFAULT_BASE_URL, ProviderKind
 from .base import CompletionRequest
 from .errors import ProviderConnectionError
 from .http_utils import ProviderErrorDetails
@@ -85,7 +85,9 @@ class OpenRouterClient(OpenAICompatibleClient):
             tools=[
                 {
                     "name": "open_friday_health_check",
-                    "description": "A no-op tool used only to verify tool-schema support.",
+                    "description": (
+                        "A no-op tool used only to verify tool-schema support."
+                    ),
                     "parameters": {
                         "type": "object",
                         "properties": {},
@@ -140,7 +142,8 @@ class OpenRouterClient(OpenAICompatibleClient):
             "invalid_api_key",
         }:
             return (
-                f"OpenRouter rejected the API key ({http_label}){label}. Re-enter the key in "
+                f"OpenRouter rejected the API "
+                f"key ({http_label}){label}. Re-enter the key in "
                 "Settings and test the provider again."
             )
         if status_code == 402 or category in {
@@ -148,12 +151,14 @@ class OpenRouterClient(OpenAICompatibleClient):
             "payment_required",
         }:
             return (
-                f"OpenRouter has insufficient credits or free quota ({http_label}){label}. "
+                f"OpenRouter has insufficient "
+                f"credits or free quota ({http_label}){label}. "
                 "Check the OpenRouter account limits or select an available free model."
             )
         if status_code == 404 or category == "not_found":
             return (
-                f"OpenRouter could not find model '{self._model}' ({http_label}){label}. "
+                f"OpenRouter could not find "
+                f"model '{self._model}' ({http_label}){label}. "
                 "Refresh models in Settings and select a current tool-capable model."
             )
         if status_code == 429 or category in {"rate_limit_exceeded", "rate_limited"}:
@@ -174,7 +179,8 @@ class OpenRouterClient(OpenAICompatibleClient):
             detail = "" if generic else f" Provider message: {raw}"
             return (
                 f"OpenRouter's upstream provider is temporarily unable to serve model "
-                f"'{self._model}' ({http_label}){label}.{detail} The API key was accepted; "
+                f"'{self._model}' ({http_label}){label}.{detail} "
+                "The API key was accepted; "
                 "retry or select 'openrouter/free' for broader model fallback."
             )
         return f"OpenRouter request failed ({http_label}){label}: {raw}"

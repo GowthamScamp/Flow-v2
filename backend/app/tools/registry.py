@@ -102,7 +102,8 @@ class ToolRegistry:
         )
         if decision == "deny":
             return ToolResult.failure(
-                f"{name} refused: the '{capability}' capability is denied for this workspace."
+                f"{name} refused: the '{capability}' capability is denied for "
+                f"this workspace."
             )
         # Mutating/executing tools perform their contextual approval in the
         # shared gates, where diffs and command details are available. Reads and
@@ -164,7 +165,7 @@ def _approval_text(
 
 
 class _Parsed:
-    __slots__ = ("ok", "value", "error")
+    __slots__ = ("error", "ok", "value")
 
     def __init__(self, ok: bool, value: dict[str, Any], error: str | None) -> None:
         self.ok = ok

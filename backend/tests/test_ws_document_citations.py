@@ -101,19 +101,21 @@ def _drive(ws_module, monkeypatch, library, session_id, turns, prompts):
     from app.main import app
 
     collected = []
-    with TestClient(app) as client:
-        with client.websocket_connect(
+    with (
+        TestClient(app) as client,
+        client.websocket_connect(
             f"/api/v2/ws?session_id={session_id}",
             subprotocols=["friday.v2", "friday.auth.launch-token"],
-        ) as socket:
-            collected.append(socket.receive_json())
-            for prompt in prompts:
-                socket.send_json({"type": "prompt", "text": prompt})
-                while True:
-                    event = socket.receive_json()
-                    collected.append(event)
-                    if event["type"] == "run_completed":
-                        break
+        ) as socket,
+    ):
+        collected.append(socket.receive_json())
+        for prompt in prompts:
+            socket.send_json({"type": "prompt", "text": prompt})
+            while True:
+                event = socket.receive_json()
+                collected.append(event)
+                if event["type"] == "run_completed":
+                    break
     return collected
 
 

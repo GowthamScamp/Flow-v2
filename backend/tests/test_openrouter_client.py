@@ -53,7 +53,7 @@ def test_openrouter_profile_rejects_non_api_targets(url):
 
 
 @pytest.mark.asyncio
-async def test_openrouter_factory_sends_attribution_and_streams_from_official_endpoint():
+async def test_openrouter_factory_attributes_and_streams_from_official_endpoint():
     seen: dict[str, object] = {}
 
     async def handler(request: httpx.Request) -> httpx.Response:
@@ -66,7 +66,9 @@ async def test_openrouter_factory_sends_attribution_and_streams_from_official_en
         return httpx.Response(
             200,
             content=(
-                'data: {"choices":[{"delta":{"content":"ready"},"finish_reason":"stop"}]}\n\n'
+                "data: "
+                '{"choices":[{"delta":{"content":"ready"}'
+                ',"finish_reason":"stop"}]}\n\n'
                 "data: [DONE]\n\n"
             ),
         )
@@ -172,7 +174,9 @@ async def test_openrouter_retries_typed_http_provider_failure_with_actionable_me
         return httpx.Response(
             200,
             content=(
-                'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n'
+                "data: "
+                '{"choices":[{"delta":{"content":"ok"},"f'
+                'inish_reason":"stop"}]}\n\n'
                 "data: [DONE]\n\n"
             ),
         )
@@ -221,7 +225,9 @@ async def test_openrouter_retries_typed_midstream_error_before_content():
         return httpx.Response(
             200,
             content=(
-                'data: {"choices":[{"delta":{"content":"ready"},"finish_reason":"stop"}]}\n\n'
+                "data: "
+                '{"choices":[{"delta":{"content":"ready"}'
+                ',"finish_reason":"stop"}]}\n\n'
                 "data: [DONE]\n\n"
             ),
         )
@@ -289,7 +295,9 @@ async def test_openrouter_probe_verifies_streaming_and_requires_tool_parameters(
         return httpx.Response(
             200,
             content=(
-                'data: {"choices":[{"delta":{"content":"OK"},"finish_reason":"stop"}]}\n\n'
+                "data: "
+                '{"choices":[{"delta":{"content":"OK"},"f'
+                'inish_reason":"stop"}]}\n\n'
                 "data: [DONE]\n\n"
             ),
         )

@@ -5,7 +5,8 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING
 
-from ..config import Config, config as default_config
+from ..config import Config
+from ..config import config as default_config
 from ..settings import SearchProfile, SearchProfileKind
 from .base import SearchError, SearchProvider, UnavailableSearchProvider
 
@@ -128,7 +129,7 @@ def build_profile_search_provider(
 
 def wrap_with_fallback(
     primary: SearchProvider | None,
-    research: "ResearchSettings | None" = None,
+    research: ResearchSettings | None = None,
 ) -> SearchProvider | None:
     """Chain the built-in no-key DuckDuckGo fallback behind the selected provider.
 
@@ -156,7 +157,7 @@ def wrap_with_fallback(
 
 
 def build_persisted_search_provider(
-    service: "SettingsService",
+    service: SettingsService,
     profile_id: str | None = None,
 ) -> SearchProvider:
     """Resolve an explicit or selected profile and its credential from settings."""

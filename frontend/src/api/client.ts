@@ -88,7 +88,7 @@ export async function api<T>(
   if (token) headers.set("authorization", `Bearer ${token}`);
   const bounded = boundedSignal(init.signal, timeoutMs);
   let response: Response;
-  let body: unknown = null;
+  let body: unknown;
   try {
     response = await fetch(`/api/v1${path}`, {
       ...init,
@@ -108,7 +108,9 @@ export async function api<T>(
     }
   } catch (error) {
     if (bounded.signal.aborted && !init.signal?.aborted) {
-      throw new Error(`Request timed out after ${Math.ceil(timeoutMs / 1000)} seconds`);
+      throw new Error(`Request timed out after ${Math.ceil(timeoutMs / 1000)} seconds`, {
+        cause: error,
+      });
     }
     throw error;
   } finally {
@@ -454,7 +456,7 @@ export const backend = {
       if (!response.ok) throw new Error(`Report export failed (${response.status})`);
       payload = await response.blob();
     } catch (error) {
-      if (bounded.signal.aborted) throw new Error("Report export timed out");
+      if (bounded.signal.aborted) throw new Error("Report export timed out", { cause: error });
       throw error;
     } finally {
       bounded.cleanup();

@@ -2,4 +2,4 @@
 
 from .runtime import GraphifyRuntime, GraphStatus
 
-__all__ = ["GraphifyRuntime", "GraphStatus"]
+__all__ = ["GraphStatus", "GraphifyRuntime"]

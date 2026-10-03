@@ -19,23 +19,25 @@ Safety posture:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import shutil
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
-# Import the settings package before operations: settings.store and
-# operations.models import each other, and that pre-existing cycle only
-# resolves when app.settings finishes initializing first.
-from ..settings.models import CodeGraphSettings, utc_now
-from ..settings.service import SettingsService
 from ..operations.models import OperationKind, OperationRecord, OperationStatus
 from ..sandbox.process import (
     scrubbed_environment,
     subprocess_group_options,
     terminate_process_tree,
 )
+
+# Import the settings package before operations: settings.store and
+# operations.models import each other, and that pre-existing cycle only
+# resolves when app.settings finishes initializing first.
+from ..settings.models import CodeGraphSettings, utc_now
+from ..settings.service import SettingsService
 from .view import (
     DEFAULT_VIEW_NODES,
     GraphIndex,
@@ -169,7 +171,7 @@ class GraphifyRuntime:
             try:
                 stat = graph.stat()
                 graph_bytes = stat.st_size
-                built_at = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc)
+                built_at = datetime.fromtimestamp(stat.st_mtime, tz=UTC)
                 if stat.st_size <= _MAX_STATUS_PARSE_BYTES:
                     node_count, edge_count = self._counts(
                         graph, stat.st_mtime_ns, stat.st_size
@@ -386,7 +388,8 @@ class GraphifyRuntime:
             )
             if not _graph_json(workspace).is_file():
                 raise GraphifyError(
-                    f"graphify finished but wrote no graph.json. Output tail: {tail[-500:]}"
+                    f"graphify finished but wrote "
+                    f"no graph.json. Output tail: {tail[-500:]}"
                 )
             self._last_error.pop(key, None)
             operation = self._settings.store.get_operation(operation_id)
@@ -447,10 +450,8 @@ class GraphifyRuntime:
                     self._update_rearm.add(key)
                     task = self._build_tasks.get(key)
                     if task is not None:
-                        try:
+                        with contextlib.suppress(Exception):
                             await asyncio.wait_for(task, timeout=3_600)
-                        except Exception:
-                            pass
                     self._update_rearm.discard(key)
                 else:
                     return
@@ -571,7 +572,8 @@ class GraphifyRuntime:
             )
         if proc.returncode != 0:
             raise GraphifyError(
-                f"graphify exited with status {proc.returncode}: {output[-800:] or '(no output)'}"
+                f"graphify exited with status {proc.returncode}: "
+                f"{output[-800:] or '(no output)'}"
             )
         return output
 

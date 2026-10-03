@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 
 from ..memory.db import DocumentRow, SessionStore
@@ -151,10 +151,8 @@ class LibraryService:
             # Whatever was written before the failure must not stay
             # searchable; a failed document answering from its first pages is
             # a partial truth presented as the whole.
-            try:
+            with suppress(Exception):
                 await self._vectors.forget_document(document_id)
-            except Exception:  # noqa: S110 - the original error is the one to report
-                pass
             await self._store.set_document_status(
                 document_id, "failed", error=str(exc)[:2_000] or type(exc).__name__
             )

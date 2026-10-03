@@ -144,15 +144,18 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
     };
   }, [startingProviders]);
 
+  const pullId = pullOperation?.id;
+  const pullProviderId = pullOperation?.provider_id;
+  const pullStatus = pullOperation?.status;
   useEffect(() => {
-    if (!pullOperation || !["queued", "running"].includes(pullOperation.status)) return;
+    if (!pullId || !pullProviderId || !["queued", "running"].includes(pullStatus ?? "")) return;
     let active = true;
     let inFlight = false;
     const timer = window.setInterval(() => {
       if (inFlight) return;
       inFlight = true;
       void backend
-        .operation(pullOperation.id)
+        .operation(pullId)
         .then((next) => {
           if (!active) return;
           setPullOperation(next);
@@ -167,7 +170,7 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
           if (!active) return;
           setStatus((value) => ({
             ...value,
-            [pullOperation.provider_id]: error instanceof Error ? error.message : String(error),
+            [pullProviderId]: error instanceof Error ? error.message : String(error),
           }));
         })
         .finally(() => {
@@ -178,7 +181,7 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
       active = false;
       window.clearInterval(timer);
     };
-  }, [pullOperation?.id, pullOperation?.status]);
+  }, [pullId, pullProviderId, pullStatus]);
 
   function resetForm(nextKind: ProviderKind = "openrouter") {
     formGeneration.current += 1;

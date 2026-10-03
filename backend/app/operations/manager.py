@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import re
 from typing import Any, cast
 
@@ -11,10 +12,10 @@ from ..llm.ollama_client import OllamaClient
 from ..settings.models import ProviderKind, utc_now
 from ..settings.service import SettingsService, SettingsValidationError
 from .models import (
+    TERMINAL_OPERATION_STATUSES,
     OperationKind,
     OperationRecord,
     OperationStatus,
-    TERMINAL_OPERATION_STATUSES,
 )
 
 _OLLAMA_MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/+:-]{0,199}$")
@@ -35,7 +36,9 @@ class OperationManager:
             or "//" in selected
         ):
             raise SettingsValidationError(
-                "model must be a valid Ollama name using letters, numbers, '.', '_', '/', '+', ':' or '-'"
+                "model must be a valid Ollama name using "
+                "letters, numbers, '.', '_', '/', '+', "
+                "':' or '-'"
             )
         profile = self.settings.get_provider_profile(provider_id)
         if profile.kind is not ProviderKind.OLLAMA:
@@ -84,10 +87,8 @@ class OperationManager:
             operation.finished_at = utc_now()
             return self.settings.store.save_operation(operation)
         task.cancel()
-        try:
+        with contextlib.suppress(asyncio.CancelledError):
             await task
-        except asyncio.CancelledError:
-            pass
         return self.settings.store.get_operation(operation_id)
 
     def get(self, operation_id: str) -> OperationRecord:

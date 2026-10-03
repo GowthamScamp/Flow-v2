@@ -4,32 +4,32 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
-from typing import Any, AsyncIterator
+from typing import Any
 
 import httpx
 
 from ..agent.events import ChatMessage, Usage
 from ..settings.models import (
-    ModelInfo,
     OPENAI_DEFAULT_BASE_URL,
+    ModelInfo,
     ProviderCapabilities,
     ProviderKind,
     normalize_provider_base_url,
 )
-from .reasoning import ReasoningSplitter
 from .base import (
     CompletionRequest,
     CompletionResult,
     StreamDone,
     StreamEvent,
-    StreamRetry,
     StreamReasoningDelta,
+    StreamRetry,
     StreamTextDelta,
 )
 from .errors import ProviderConnectionError
+from .http_limits import IDENTITY_ENCODING, iter_bounded_utf8_lines, read_bounded_body
 from .http_utils import (
     ProviderErrorDetails,
     ProviderProtocolError,
@@ -38,8 +38,7 @@ from .http_utils import (
     to_openai_messages,
     to_openai_tools,
 )
-from .http_limits import IDENTITY_ENCODING, iter_bounded_utf8_lines, read_bounded_body
-
+from .reasoning import ReasoningSplitter
 
 _MAX_JSON_RESPONSE_BYTES = 5_000_000
 _MAX_ERROR_RESPONSE_BYTES = 1_000_000
@@ -142,7 +141,9 @@ class OpenAICompatibleClient:
             tools=[
                 {
                     "name": "open_friday_health_check",
-                    "description": "A no-op tool used only to verify tool-schema support.",
+                    "description": (
+                        "A no-op tool used only to verify tool-schema support."
+                    ),
                     "parameters": {
                         "type": "object",
                         "properties": {},
@@ -176,7 +177,8 @@ class OpenAICompatibleClient:
             return
         if request.tools and self._supports_tools is False:
             yield _error_result(
-                f"Model '{self._model}' is marked as not supporting native tool calling."
+                f"Model '{self._model}' is marked as not supporting "
+                f"native tool calling."
             )
             return
 
@@ -332,7 +334,8 @@ class OpenAICompatibleClient:
                                 reasoning_detail_chars += detail_size
                                 if reasoning_detail_chars > content_limit:
                                     raise ProviderProtocolError(
-                                        "provider reasoning details exceeded the configured completion limit"
+                                        "provider reasoning details exceeded the "
+                                        "configured completion limit"
                                     )
                                 # Retain signed/encrypted entries for the next
                                 # tool round, but only render human-readable
@@ -350,7 +353,8 @@ class OpenAICompatibleClient:
                             reasoning_chars += len(thought)
                             if reasoning_chars > content_limit:
                                 raise ProviderProtocolError(
-                                    "provider reasoning exceeded the configured completion limit"
+                                    "provider reasoning exceeded the "
+                                    "configured completion limit"
                                 )
                             reasoning_parts.append(thought)
                             yield StreamReasoningDelta(delta=thought)
@@ -358,7 +362,8 @@ class OpenAICompatibleClient:
                             reasoning_chars += len(detail_text)
                             if reasoning_chars > content_limit:
                                 raise ProviderProtocolError(
-                                    "provider reasoning exceeded the configured completion limit"
+                                    "provider reasoning exceeded the "
+                                    "configured completion limit"
                                 )
                             reasoning_parts.append(detail_text)
                             yield StreamReasoningDelta(delta=detail_text)
@@ -373,7 +378,8 @@ class OpenAICompatibleClient:
                                     reasoning_chars += len(part)
                                     if reasoning_chars > content_limit:
                                         raise ProviderProtocolError(
-                                            "provider reasoning exceeded the configured completion limit"
+                                            "provider reasoning exceeded the "
+                                            "configured completion limit"
                                         )
                                     reasoning_parts.append(part)
                                     yield StreamReasoningDelta(delta=part)
@@ -381,7 +387,8 @@ class OpenAICompatibleClient:
                                 content_chars += len(part)
                                 if content_chars > content_limit:
                                     raise ProviderProtocolError(
-                                        "provider output exceeded the configured completion limit"
+                                        "provider output exceeded the configured "
+                                        "completion limit"
                                     )
                                 content_parts.append(part)
                                 yield StreamTextDelta(delta=part)

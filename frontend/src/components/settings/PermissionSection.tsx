@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { backend } from "../../api/client";
 import type {
   Bootstrap,
@@ -21,8 +21,11 @@ export function PermissionSection({
   const [defaults, setDefaults] = useState<PermissionMap>(bootstrap.settings.permissions.defaults);
   const [saving, setSaving] = useState(false);
 
+  const settingsRef = useRef(bootstrap.settings);
+  settingsRef.current = bootstrap.settings;
+
   useEffect(() => {
-    setDefaults(bootstrap.settings.permissions.defaults);
+    setDefaults(settingsRef.current.permissions.defaults);
   }, [bootstrap.settings.updated_at]);
 
   async function saveDefaults() {

@@ -57,7 +57,8 @@ def validate_url(url: str) -> str:
     parsed = urlsplit(raw)
     if parsed.scheme.lower() not in {"http", "https"}:
         raise UrlError(
-            f"only http/https URLs are allowed (got scheme '{parsed.scheme or 'none'}')."
+            f"only http/https URLs are "
+            f"allowed (got scheme '{parsed.scheme or 'none'}')."
         )
     try:
         host = parsed.hostname

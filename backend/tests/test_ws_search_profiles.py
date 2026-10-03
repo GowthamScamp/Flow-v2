@@ -127,23 +127,25 @@ def test_v1_research_ready_and_run_snapshot_use_selected_profile(v1_runtime):
 
     from app.main import app
 
-    with TestClient(app) as client:
-        with client.websocket_connect(
+    with (
+        TestClient(app) as client,
+        client.websocket_connect(
             f"/api/v2/ws?session_id={session_id}",
             subprotocols=["friday.v2", "friday.auth.launch-token"],
-        ) as socket:
-            ready = socket.receive_json()
-            assert ready["type"] == "ready"
-            # The selected profile is the active head of the fallback chain.
-            assert ready["payload"]["adapters"]["search"] == "auto:tavily"
-            assert secret not in json.dumps(ready)
+        ) as socket,
+    ):
+        ready = socket.receive_json()
+        assert ready["type"] == "ready"
+        # The selected profile is the active head of the fallback chain.
+        assert ready["payload"]["adapters"]["search"] == "auto:tavily"
+        assert secret not in json.dumps(ready)
 
-            socket.send_json({"type": "prompt", "text": "Investigate the evidence."})
-            while True:
-                event = socket.receive_json()
-                if event["type"] == "run_completed":
-                    assert event["payload"]["status"] == "completed"
-                    break
+        socket.send_json({"type": "prompt", "text": "Investigate the evidence."})
+        while True:
+            event = socket.receive_json()
+            if event["type"] == "run_completed":
+                assert event["payload"]["status"] == "completed"
+                break
 
     runs = asyncio.run(SessionStore(cfg.db_path).runs(session_id))
     assert len(runs) == 1
@@ -168,12 +170,14 @@ def test_v1_research_without_profile_uses_builtin_fallback_not_environment_or_mo
 
     from app.main import app
 
-    with TestClient(app) as client:
-        with client.websocket_connect(
+    with (
+        TestClient(app) as client,
+        client.websocket_connect(
             f"/api/v2/ws?session_id={session_id}",
             subprotocols=["friday.v2", "friday.auth.launch-token"],
-        ) as socket:
-            event = socket.receive_json()
+        ) as socket,
+    ):
+        event = socket.receive_json()
 
     assert event["type"] == "ready"
     # Zero configuration now degrades to the built-in no-key DuckDuckGo chain —
@@ -200,12 +204,14 @@ def test_v1_research_without_profile_and_fallback_disabled_uses_model_knowledge(
 
     from app.main import app
 
-    with TestClient(app) as client:
-        with client.websocket_connect(
+    with (
+        TestClient(app) as client,
+        client.websocket_connect(
             f"/api/v2/ws?session_id={session_id}",
             subprotocols=["friday.v2", "friday.auth.launch-token"],
-        ) as socket:
-            event = socket.receive_json()
+        ) as socket,
+    ):
+        event = socket.receive_json()
 
     assert event["type"] == "ready"
     assert event["payload"]["adapters"]["search"] == "model-knowledge"

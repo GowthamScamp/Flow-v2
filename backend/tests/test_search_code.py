@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import ClassVar
+
 import pytest
 
 from app.tools.base import ToolContext
@@ -72,7 +74,7 @@ def test_ripgrep_subprocess_does_not_inherit_credentials(tmp_path, monkeypatch):
     captured: dict[str, object] = {}
 
     class FakeProcess:
-        stdout: list[str] = []
+        stdout: ClassVar[list[str]] = []
         returncode = 1
 
         def wait(self, timeout):

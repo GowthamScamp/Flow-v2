@@ -17,7 +17,6 @@ from app.tools.research.save_note import SaveNoteTool
 from app.tools.research.synthesize import SynthesizeTool
 from app.tools.research.web_search import WebSearchTool
 
-
 # ---- URL validation ---------------------------------------------------------
 
 
@@ -215,7 +214,9 @@ def fake_fetch_network(monkeypatch):
 async def test_fetch_page_extracts_html(fake_fetch_network):
     fp = fake_fetch_network
     _FakeAsyncClient._response = _FakeResponse(
-        "<html><title>Doc</title><body><script>x</script><p>Readable prose.</p></body></html>"
+        "<html><title>Doc</title><body><script>x<"
+        "/script><p>Readable "
+        "prose.</p></body></html>"
     )
 
     r = await fp.FetchPageTool().execute(
@@ -251,6 +252,7 @@ def test_pdf_extraction_reads_text_and_metadata():
     import io
 
     from reportlab.pdfgen import canvas
+
     from app.tools.research import fetch_page as fp
 
     output = io.BytesIO()

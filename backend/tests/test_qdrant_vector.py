@@ -6,14 +6,13 @@ import threading
 import pytest
 from qdrant_client import QdrantClient
 
+from app.memory.db import SessionStore
 from app.memory.vector import (
     QdrantVectorStore,
     UnavailableQdrantVectorStore,
     VectorStoreUnavailable,
     flush_vector_deletions,
 )
-from app.memory.db import SessionStore
-
 
 _OPEN_STORES: list[QdrantVectorStore] = []
 

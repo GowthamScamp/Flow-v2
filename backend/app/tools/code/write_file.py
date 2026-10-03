@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, ClassVar
 
 from ...sandbox.jail import JailError, resolve_in_jail
 from ..base import Tool, ToolContext, ToolResult
@@ -23,7 +23,7 @@ class WriteFileTool(Tool):
         "current SHA-256 to reject a stale write. Use edit_file for partial edits."
     )
     requires_approval = True
-    parameters = {
+    parameters: ClassVar[dict[str, object]] = {
         "type": "object",
         "properties": {
             "file_path": {"type": "string", "description": "Workspace-relative path."},
@@ -75,7 +75,8 @@ class WriteFileTool(Tool):
             )
         except WriteConflictError as exc:
             return ToolResult.failure(
-                f"write conflict for {rel}: {exc}. Re-read the file and prepare a new diff."
+                f"write conflict for {rel}: {exc}. Re-read the file and "
+                f"prepare a new diff."
             )
         except OSError as exc:
             return ToolResult.failure(f"could not write file: {exc}")

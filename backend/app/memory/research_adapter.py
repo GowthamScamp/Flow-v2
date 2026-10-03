@@ -5,8 +5,8 @@ from __future__ import annotations
 import hashlib
 import time
 
-from .db import ResearchNoteRow, ResearchSourceRow, SessionStore
 from ..tools.research.notes import Note, NotesStore, Source
+from .db import ResearchNoteRow, ResearchSourceRow, SessionStore
 
 
 def _stable_id(*parts: str) -> str:

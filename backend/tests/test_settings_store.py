@@ -2,26 +2,27 @@ from __future__ import annotations
 
 import sqlite3
 from contextlib import closing
+from typing import ClassVar
 
 import pytest
 from pydantic import ValidationError
 
 from app.settings import (
+    SCHEMA_VERSION,
     AppSettings,
     CompositeSecretStore,
     EnvironmentSecretStore,
     ExecutionProfile,
+    KeyringSecretStore,
     MemorySecretStore,
     ProviderKind,
     ProviderProfile,
     ProviderProfileCreate,
     ProviderProfileUpdate,
-    SCHEMA_VERSION,
+    SecretStoreError,
     SettingsConflictError,
     SettingsService,
     SettingsStore,
-    KeyringSecretStore,
-    SecretStoreError,
     WindowsCredentialSecretStore,
     WorkspaceProfileCreate,
 )
@@ -127,7 +128,7 @@ def test_environment_secret_is_explicit_and_read_only(monkeypatch):
 
 def test_keyring_secret_store_uses_opaque_account_reference():
     class FakeKeyring:
-        values = {}
+        values: ClassVar[dict[str, object]] = {}
 
         @classmethod
         def set_password(cls, service, account, value):

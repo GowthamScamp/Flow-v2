@@ -50,7 +50,7 @@ class _StreamingClient:
         self.response = response
         self.request: tuple[str, str, dict[str, Any]] | None = None
 
-    async def __aenter__(self) -> "_StreamingClient":
+    async def __aenter__(self) -> _StreamingClient:
         return self
 
     async def __aexit__(self, *_exc: Any) -> bool:
@@ -87,7 +87,7 @@ async def test_search_response_stream_is_capped_before_full_download(
 
 
 class _SlowClient:
-    async def __aenter__(self) -> "_SlowClient":
+    async def __aenter__(self) -> _SlowClient:
         return self
 
     async def __aexit__(self, *_exc: Any) -> bool:

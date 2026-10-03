@@ -315,7 +315,9 @@ async def test_ollama_does_not_retry_after_thinking_is_visible():
 
     class FailingBody(httpx.AsyncByteStream):
         async def __aiter__(self):
-            yield b'{"message":{"role":"assistant","thinking":"started"},"done":false}\n'
+            yield (
+                b'{"message":{"role":"assistant","thinking":"started"},"done":false}\n'
+            )
             raise httpx.ReadError("stream failed")
 
     async def handler(_request: httpx.Request) -> httpx.Response:

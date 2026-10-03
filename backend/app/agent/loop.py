@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import AsyncIterator
+from collections.abc import AsyncIterator
 
 from ..llm.base import CompletionRequest, LLMClient, StreamEvent
 from ..tools.base import (
@@ -44,9 +44,9 @@ from .events import (
     ChatMessage,
     ErrorEvent,
     PlanEvent,
+    ReasoningDeltaEvent,
     RetryEvent,
     StateEvent,
-    ReasoningDeltaEvent,
     TextDeltaEvent,
     ToolCallEvent,
     ToolResultEvent,
@@ -177,7 +177,9 @@ class AgentLoop:
                     self._history.append(
                         ChatMessage(
                             role="tool",
-                            content="ERROR: tool interrupted by an internal run failure",
+                            content=(
+                                "ERROR: tool interrupted by an internal run failure"
+                            ),
                             tool_call_id=call.id,
                             name=call.name,
                         )
@@ -483,7 +485,8 @@ class AgentLoop:
                 if consecutive_tool_errors >= self._max_consecutive_tool_errors:
                     yield ErrorEvent(
                         message=(
-                            f"Stopped after {consecutive_tool_errors} rounds of failing tool "
+                            f"Stopped after {consecutive_tool_errors} rounds "
+                            "of failing tool "
                             "calls — the model couldn't produce a valid call."
                         )
                     )

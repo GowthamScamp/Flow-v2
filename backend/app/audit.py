@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import re
 import time
+from collections.abc import Iterator
 from itertools import islice
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 from .file_security import ensure_private_directory, ensure_private_file
 
@@ -384,10 +386,8 @@ class AuditLog:
                 except OSError:
                     continue
         finally:
-            try:
+            with contextlib.suppress(OSError):
                 temp.unlink(missing_ok=True)
-            except OSError:
-                pass
         return {"kept": kept, "removed": removed}
 
     async def prune_older_than(self, cutoff: float) -> dict[str, int]:

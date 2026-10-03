@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Any, ClassVar
 
 from ..base import Tool, ToolContext, ToolResult
-
 
 #: The shape of a report someone can act on.
 #:
@@ -47,12 +46,14 @@ class SynthesizeTool(Tool):
         "Assemble fetched, source-grounded notes into numbered citation scaffolding. "
         "Optionally validate a draft_markdown's citation markers."
     )
-    parameters = {
+    parameters: ClassVar[dict[str, object]] = {
         "type": "object",
         "properties": {
             "draft_markdown": {
                 "type": "string",
-                "description": "Optional report draft whose [n] citations should be validated.",
+                "description": (
+                    "Optional report draft whose [n] citations should be validated."
+                ),
             }
         },
         "required": [],
@@ -70,7 +71,8 @@ class SynthesizeTool(Tool):
             ungrounded = [note.id for note in notes if note.source_id is None]
             if ungrounded:
                 return ToolResult.failure(
-                    f"notes {ungrounded} do not reference fetched sources and cannot be cited."
+                    f"notes {ungrounded} do not reference fetched "
+                    f"sources and cannot be cited."
                 )
 
         sources = ctx.notes.run_unique_sources()

@@ -238,7 +238,7 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
           .join("\n\n")}`
       : "";
     sendingRef.current = true;
-    let sent = false;
+    let sent: boolean;
     try {
       sent = await sendPrompt(expanded + attachmentBlock);
     } finally {
@@ -543,7 +543,7 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
 }
 
 function safeAttachmentName(name: string): string {
-  return name.replace(/[\r\n\[\]]/g, "_").slice(0, 180) || "attachment.txt";
+  return name.replace(/[\r\n[\]]/g, "_").slice(0, 180) || "attachment.txt";
 }
 
 /**

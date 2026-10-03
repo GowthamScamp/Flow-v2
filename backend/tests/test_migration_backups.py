@@ -7,7 +7,7 @@ from contextlib import closing
 
 import pytest
 
-from app.memory.db import SessionStore, SessionStoreError, _SCHEMA, _SCHEMA_VERSION
+from app.memory.db import _SCHEMA, _SCHEMA_VERSION, SessionStore, SessionStoreError
 from app.settings.store import SettingsStore, SettingsStoreError
 
 
@@ -16,10 +16,15 @@ def legacy_transcript(path):
         conn.executescript(_SCHEMA)
         conn.execute("INSERT INTO schema_meta VALUES ('schema_version', '7')")
         conn.execute(
-            "INSERT INTO sessions(id, mode, title, created_at, updated_at) VALUES ('kept', 'chat', 'Old title', 1, 1)"
+            "INSERT INTO sessions(id, mode, title, "
+            "created_at, updated_at) VALUES ('kept', "
+            "'chat', 'Old title', 1, 1)"
         )
         conn.execute(
-            "INSERT INTO messages(id, session_id, seq, role, content, created_at) VALUES (42, 'kept', 0, 'user', 'Keep my history', 1)"
+            "INSERT INTO messages(id, session_id, "
+            "seq, role, content, created_at) VALUES "
+            "(42, 'kept', 0, 'user', 'Keep my "
+            "history', 1)"
         )
 
 

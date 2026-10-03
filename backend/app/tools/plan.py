@@ -10,7 +10,7 @@ always safe to run and never needs approval.
 
 from __future__ import annotations
 
-from typing import Any, Literal, cast
+from typing import Any, ClassVar, Literal, cast
 
 from ..agent.events import PlanStep
 from .base import Tool, ToolContext, ToolResult
@@ -26,7 +26,7 @@ class PlanTool(Tool):
         "done and the next one active as you progress. Pass the FULL list every "
         "time (it replaces the previous plan)."
     )
-    parameters = {
+    parameters: ClassVar[dict[str, object]] = {
         "type": "object",
         "properties": {
             "steps": {

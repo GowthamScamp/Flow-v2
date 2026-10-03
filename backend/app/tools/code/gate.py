@@ -43,7 +43,9 @@ async def gate_write(
         capability_decision is None and ctx.approval_mode == ApprovalMode.READ_ONLY
     ):
         return ToolResult.failure(
-            "write refused: the agent is in read-only mode. Switch to auto/full to allow edits."
+            "write refused: the agent is in "
+            "read-only mode. Switch to auto/full to "
+            "allow edits."
         )
 
     # Only interactive review (confirm_writes) gates a write; otherwise permit it so
@@ -86,7 +88,9 @@ async def gate_command(
         capability_decision is None and ctx.approval_mode == ApprovalMode.READ_ONLY
     ):
         return ToolResult.failure(
-            "command refused: the agent is in read-only mode, which cannot execute commands."
+            "command refused: the agent is in "
+            "read-only mode, which cannot execute "
+            "commands."
         )
     if capability_decision == "allow":
         return None
@@ -161,7 +165,9 @@ async def gate_unrecognized_command(
         capability_decision is None and ctx.approval_mode == ApprovalMode.READ_ONLY
     ):
         return ToolResult.failure(
-            "command refused: the agent is in read-only mode, which cannot execute commands."
+            "command refused: the agent is in "
+            "read-only mode, which cannot execute "
+            "commands."
         )
     decision = await ctx.approve(
         ApprovalRequest(

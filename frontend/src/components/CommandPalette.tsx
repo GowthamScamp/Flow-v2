@@ -242,10 +242,7 @@ export function CommandPalette({
           <Command label="open Friday commands" loop>
             <div className="palette-search">
               <Search aria-hidden size={16} />
-              <Command.Input
-                autoFocus
-                placeholder="Search conversations, workspaces, and commands…"
-              />
+              <Command.Input placeholder="Search conversations, workspaces, and commands…" />
               <kbd>Esc</kbd>
             </div>
             <Command.List>

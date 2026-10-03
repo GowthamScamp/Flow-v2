@@ -152,12 +152,14 @@ async def test_compressed_content_length_is_not_trusted_as_a_decoded_budget():
             },
         )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
-        async with http.stream("GET", "https://provider.example/models") as response:
-            with pytest.raises(ProviderProtocolError, match="too large"):
-                await read_bounded_body(
-                    response, max_bytes=100_000, too_large_message="too large"
-                )
+    async with (
+        httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http,
+        http.stream("GET", "https://provider.example/models") as response,
+    ):
+        with pytest.raises(ProviderProtocolError, match="too large"):
+            await read_bounded_body(
+                response, max_bytes=100_000, too_large_message="too large"
+            )
 
 
 @pytest.mark.asyncio
@@ -178,12 +180,14 @@ async def test_identity_content_length_still_short_circuits_before_reading():
     async def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, stream=_Body(), headers={"Content-Length": "200"})
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
-        async with http.stream("GET", "https://provider.example/models") as response:
-            with pytest.raises(ProviderProtocolError, match="too large"):
-                await read_bounded_body(
-                    response, max_bytes=50, too_large_message="too large"
-                )
+    async with (
+        httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http,
+        http.stream("GET", "https://provider.example/models") as response,
+    ):
+        with pytest.raises(ProviderProtocolError, match="too large"):
+            await read_bounded_body(
+                response, max_bytes=50, too_large_message="too large"
+            )
 
     assert read is False
 

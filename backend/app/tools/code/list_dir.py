@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, ClassVar
 
 from ...sandbox.jail import JailError, resolve_in_jail
 from ..base import Tool, ToolContext, ToolResult
@@ -10,13 +10,20 @@ from ..base import Tool, ToolContext, ToolResult
 
 class ListDirTool(Tool):
     name = "list_dir"
-    description = "List the entries of a directory in the workspace (directories marked with a trailing /)."
-    parameters = {
+    description = (
+        "List the entries of a directory in the "
+        "workspace (directories marked with a "
+        "trailing /)."
+    )
+    parameters: ClassVar[dict[str, object]] = {
         "type": "object",
         "properties": {
             "path": {
                 "type": "string",
-                "description": "Directory path relative to the workspace root. Defaults to the root.",
+                "description": (
+                    "Directory path relative to the "
+                    "workspace root. Defaults to the root."
+                ),
             },
         },
         "required": [],

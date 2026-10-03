@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, ClassVar
 
 from ..base import Tool, ToolContext, ToolResult
 
@@ -18,7 +18,7 @@ class SaveNoteTool(Tool):
         "excerpt copied from that page; the excerpt is verified against the fetched "
         "document."
     )
-    parameters = {
+    parameters: ClassVar[dict[str, object]] = {
         "type": "object",
         "properties": {
             "text": {
@@ -31,7 +31,10 @@ class SaveNoteTool(Tool):
             },
             "excerpt": {
                 "type": "string",
-                "description": "The sentence(s) supporting the fact, copied verbatim from the fetched page.",
+                "description": (
+                    "The sentence(s) supporting the fact, "
+                    "copied verbatim from the fetched page."
+                ),
             },
         },
         "required": ["text", "source", "excerpt"],
@@ -58,7 +61,8 @@ class SaveNoteTool(Tool):
             fetched is None or not ctx.notes.source_fetched_this_run(fetched)
         ):
             return ToolResult.failure(
-                "source was not fetched in this research run. Call fetch_page first and "
+                "source was not fetched in this research "
+                "run. Call fetch_page first and "
                 "use the exact URL shown in its result."
             )
         if excerpt and fetched is not None:
@@ -66,12 +70,15 @@ class SaveNoteTool(Tool):
             normalized_content = " ".join(fetched.content.split())
             if normalized_excerpt not in normalized_content:
                 return ToolResult.failure(
-                    "supporting excerpt was not found in the fetched source; do not cite it."
+                    "supporting excerpt was not found in the "
+                    "fetched source; do not cite it."
                 )
         if ctx.persist_note is not None and not excerpt:
             return ToolResult.failure(
-                "a verbatim supporting excerpt is required for persistent research notes. "
-                "Call save_note again with `excerpt` copied exactly from the fetched page."
+                "a verbatim supporting excerpt is "
+                "required for persistent research notes. "
+                "Call save_note again with `excerpt` "
+                "copied exactly from the fetched page."
             )
 
         note = ctx.notes.add(text, source, excerpt=excerpt)

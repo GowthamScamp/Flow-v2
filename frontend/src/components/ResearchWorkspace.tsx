@@ -58,6 +58,9 @@ function ReportEditor({
   } | null>(null);
   const [status, setStatus] = useState("");
   const current = artifacts.find((item) => item.id === selected) ?? artifacts[0];
+  const currentRef = useRef(current);
+  currentRef.current = current;
+  const currentId = current?.id;
   const ephemeral = current?.metadata.ephemeral === true;
   const draftKey = current && sessionId ? `${sessionId}\u0000${current.id}` : null;
   const evidenceKey =
@@ -68,24 +71,25 @@ function ReportEditor({
   const sources = evidence?.key === evidenceKey ? evidence.sources : [];
 
   useEffect(() => {
+    const artifact = currentRef.current;
     setStatus("");
-    if (!current || !draftKey) {
+    if (!artifact || !draftKey) {
       setSelected(null);
       setDraft("");
       setDirty(false);
       return;
     }
     const cached = draftCache.current.get(draftKey);
-    setSelected(current.id);
+    setSelected(artifact.id);
     // A report with no body gets the analyst scaffold rather than an empty
     // box: it is the same five-section structure `synthesize` asks the model
     // for, so a hand-written report and a generated one agree. Only ever
     // applied to a genuinely blank report with no cached draft -- seeding over
     // either would destroy work.
     const seeded =
-      cached === undefined && isBlankReport(current.content)
+      cached === undefined && isBlankReport(artifact.content)
         ? ANALYST_OUTLINE
-        : (cached ?? current.content);
+        : (cached ?? artifact.content);
     setDraft(seeded);
     // Not dirty: a suggestion is not an edit, and marking it so would prompt
     // "discard unsaved changes?" on a report nobody has touched.
@@ -99,12 +103,12 @@ function ReportEditor({
   }, [current?.id, current?.updated_at, draftKey, ephemeral, sessionId]);
 
   useEffect(() => {
-    if (!sessionId || !current || !evidenceKey || ephemeral) {
+    if (!sessionId || !currentId || !evidenceKey || ephemeral) {
       setEvidence(null);
       return;
     }
     let active = true;
-    void Promise.all([backend.reportCitations(current.id), backend.sources(sessionId)])
+    void Promise.all([backend.reportCitations(currentId), backend.sources(sessionId)])
       .then(([nextCitations, nextSources]) => {
         if (!active) return;
         setEvidence({
@@ -119,7 +123,7 @@ function ReportEditor({
     return () => {
       active = false;
     };
-  }, [current?.id, current?.updated_at, evidenceKey, ephemeral, sessionId]);
+  }, [currentId, evidenceKey, ephemeral, sessionId]);
 
   if (!sessionId || !current) {
     return (
@@ -381,8 +385,14 @@ function SourceLibrary({
   const [documentId, setDocumentId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [error, setError] = useState("");
-  const sources = library?.sessionId === sessionId ? library.sources : [];
-  const notes = library?.sessionId === sessionId ? library.notes : [];
+  const sources = useMemo(
+    () => (library?.sessionId === sessionId ? library.sources : []),
+    [library, sessionId],
+  );
+  const notes = useMemo(
+    () => (library?.sessionId === sessionId ? library.notes : []),
+    [library, sessionId],
+  );
 
   useEffect(() => {
     if (!sessionId) {
@@ -418,6 +428,7 @@ function SourceLibrary({
   }, [selectedSourceId, sources]);
 
   const current = sources.find((item) => item.id === selected);
+  const sourceId = current?.id;
   const documentKey =
     sessionId && current
       ? `${sessionId}\u0000${current.id}\u0000${current.content_hash ?? current.retrieved_at ?? ""}`
@@ -425,14 +436,14 @@ function SourceLibrary({
   const documents = documentState?.key === documentKey ? documentState.documents : [];
 
   useEffect(() => {
-    if (!sessionId || !current || !documentKey) {
+    if (!sessionId || !sourceId || !documentKey) {
       setDocumentState(null);
       setDocumentId(null);
       return;
     }
     let active = true;
     void backend
-      .sourceDocuments(sessionId, current.id)
+      .sourceDocuments(sessionId, sourceId)
       .then((nextDocuments) => {
         if (!active) return;
         setDocumentState({ key: documentKey, documents: nextDocuments });
@@ -445,7 +456,7 @@ function SourceLibrary({
     return () => {
       active = false;
     };
-  }, [current?.id, documentKey, sessionId]);
+  }, [sourceId, documentKey, sessionId]);
 
   const document = documents.find((item) => item.id === documentId) ?? documents[0];
   const currentExternalUrl = safeHttpUrl(current?.url);

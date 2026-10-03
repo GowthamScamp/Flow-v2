@@ -7,16 +7,17 @@ works on a bare machine. Read-only: no approval needed.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import re
 import shutil
 import subprocess
 import threading
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
-from ...sandbox.process import scrubbed_environment
 from ...sandbox.jail import JailError, resolve_in_jail
+from ...sandbox.process import scrubbed_environment
 from ..base import Tool, ToolContext, ToolResult
 
 _MAX_MATCHES = 200
@@ -44,7 +45,7 @@ class SearchCodeTool(Tool):
         "Search the workspace for a regular expression and return matching lines "
         "with their file and line number. Read-only."
     )
-    parameters = {
+    parameters: ClassVar[dict[str, object]] = {
         "type": "object",
         "properties": {
             "pattern": {
@@ -61,7 +62,9 @@ class SearchCodeTool(Tool):
             "glob": {
                 "type": "string",
                 "maxLength": 500,
-                "description": "Only search files matching this glob, e.g. '*.py' (optional).",
+                "description": (
+                    "Only search files matching this glob, e.g. '*.py' (optional)."
+                ),
             },
         },
         "required": ["pattern"],
@@ -153,10 +156,8 @@ def _ripgrep(pattern: str, root: Path, glob: Any) -> ToolResult | None:
     except Exception:
         if "proc" in locals() and proc.poll() is None:
             proc.kill()
-            try:
+            with contextlib.suppress(Exception):
                 proc.wait(timeout=5)
-            except Exception:
-                pass
         return None  # fall through to the Python search
     if timed_out.is_set():
         return ToolResult.failure("code search timed out after 20 seconds")
@@ -180,7 +181,9 @@ def _ripgrep(pattern: str, root: Path, glob: Any) -> ToolResult | None:
 def _python_search(pattern: str, root: Path, workspace: Path, glob: Any) -> ToolResult:
     if _looks_pathological(pattern):
         return ToolResult.failure(
-            "regular expression is too complex for the fallback search engine; install ripgrep or simplify it"
+            "regular expression is too complex for "
+            "the fallback search engine; install "
+            "ripgrep or simplify it"
         )
     try:
         rx = re.compile(pattern)
@@ -223,7 +226,7 @@ def _walk_files(root: Path) -> Iterator[Path]:
 
 
 def _looks_pathological(pattern: str) -> bool:
-    """Reject common nested-quantifier forms that can cause catastrophic backtracking."""
+    """Reject nested quantifiers that can cause catastrophic backtracking."""
 
     return bool(
         re.search(r"\([^)]*(?:\*|\+|\{\d+(?:,\d*)?\})[^)]*\)(?:\*|\+|\{)", pattern)

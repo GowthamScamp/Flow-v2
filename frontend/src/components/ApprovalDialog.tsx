@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { AlertTriangle, FastForward, PencilLine, ShieldCheck, X } from "lucide-react";
 import { useSession } from "../store/session";
@@ -30,6 +30,7 @@ export function ApprovalDialog() {
 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
+  const rejectRef = useRef<HTMLButtonElement>(null);
 
   // Reset the editor whenever a new review opens.
   useEffect(() => {
@@ -77,6 +78,10 @@ export function ApprovalDialog() {
           aria-describedby="approval-risk"
           onEscapeKeyDown={(event) => event.preventDefault()}
           onPointerDownOutside={(event) => event.preventDefault()}
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            rejectRef.current?.focus();
+          }}
         >
           <header>
             <p className="approval-kind">
@@ -126,7 +131,7 @@ export function ApprovalDialog() {
                 ← Back to diff
               </button>
             )}
-            <button className="approval-reject" onClick={() => answer(false)} autoFocus>
+            <button className="approval-reject" onClick={() => answer(false)} ref={rejectRef}>
               <X aria-hidden size={14} />
               Reject
             </button>

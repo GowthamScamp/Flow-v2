@@ -63,7 +63,7 @@ def test_vllm_model_validation_accepts_a_safetensors_file_and_normalizes_parent(
 def test_vllm_model_validation_requires_config_weights_and_tokenizer(tmp_path):
     model = tmp_path / "incomplete"
     model.mkdir()
-    with pytest.raises(SettingsValidationError, match="config.json"):
+    with pytest.raises(SettingsValidationError, match=r"config\.json"):
         VllmRuntimeSupervisor.validate_model_path(model)
     (model / "config.json").write_text("{}", encoding="utf-8")
     with pytest.raises(SettingsValidationError, match="safetensors"):

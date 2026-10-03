@@ -228,10 +228,9 @@ def test_ws_session_mode_wins_over_the_query_string():
 def test_ws_plan_event_is_serialized_for_the_checklist(tmp_path):
     """A coding session's plan reaches the browser as a `plan` event whose steps
     carry text + status — what the UI renders as a ticking checklist."""
+    from app.agent.events import PlanEvent, PlanStep
     from app.agent.plan import PlanStore
-    from app.agent.events import PlanStep
     from app.agent.serialize import event_to_dict
-    from app.agent.events import PlanEvent
 
     store = PlanStore()
     store.set([PlanStep(text="Read the file", status="done"), PlanStep(text="Fix it")])

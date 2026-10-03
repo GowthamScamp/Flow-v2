@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 
 from app.config import Config
-from app.llm.mock_client import MockLLMClient
 from app.llm.errors import ProviderConfigurationError
+from app.llm.mock_client import MockLLMClient
 from app.llm.ollama_client import OllamaClient
 from app.llm.openai_compatible_client import OpenAICompatibleClient
 from app.llm.openrouter_client import OpenRouterClient
