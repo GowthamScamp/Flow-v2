@@ -33,8 +33,9 @@ from typing import Any
 
 from ..agent.events import ChatMessage, ToolCall
 from ..file_security import ensure_private_directory, ensure_private_file
+from ..migrations import backup_before_upgrade, execute_statements
 
-_SCHEMA_VERSION = 7
+_SCHEMA_VERSION = 8
 
 
 class SessionStoreError(RuntimeError):
@@ -404,22 +405,52 @@ class SessionStore:
 
     def _init_schema(self) -> None:
         with self._connect() as conn:
-            # WAL allows transcript reads while a streamed turn is being saved.
-            conn.execute("PRAGMA journal_mode = WAL")
             self._reject_newer_schema(conn)
-            conn.executescript(_SCHEMA)
-            self._migrate_legacy_sessions(conn)
-            self._migrate_run_retention(conn)
-            self._migrate_research_citations(conn)
-            self._repair_message_sequences(conn)
-            conn.execute(
-                "CREATE UNIQUE INDEX IF NOT EXISTS ux_messages_session_seq "
-                "ON messages(session_id, seq)"
-            )
-            conn.execute(
-                "INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('schema_version', ?)",
-                (str(_SCHEMA_VERSION),),
-            )
+            current = self._schema_version(conn)
+            if current < _SCHEMA_VERSION:
+                backup_before_upgrade(conn, self._path, current)
+            # Refuse future schemas before changing even their journal mode.
+            conn.execute("PRAGMA journal_mode = WAL")
+            if current == _SCHEMA_VERSION:
+                return
+            conn.execute("BEGIN IMMEDIATE")
+            # Versions before 7 used ad-hoc repairs. Consolidate them into one
+            # baseline migration; future upgrades append ordered steps here.
+            migrations = ((7, self._migrate_to_7), (8, self._migrate_to_8))
+            for version, apply in migrations:
+                if current < version:
+                    apply(conn)
+                    conn.execute(
+                        "INSERT OR REPLACE INTO schema_meta(key, value) VALUES ('schema_version', ?)",
+                        (str(version),),
+                    )
+                    current = version
+
+    @staticmethod
+    def _schema_version(conn: sqlite3.Connection) -> int:
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_meta'").fetchone() is None:
+            return 0
+        row = conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()
+        try:
+            return int(row[0]) if row else 0
+        except (TypeError, ValueError):
+            return 0
+
+    def _migrate_to_7(self, conn: sqlite3.Connection) -> None:
+        execute_statements(conn, _SCHEMA)
+        self._migrate_legacy_sessions(conn)
+        self._migrate_run_retention(conn)
+        self._migrate_research_citations(conn)
+        self._repair_message_sequences(conn)
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_messages_session_seq ON messages(session_id, seq)")
+
+    @staticmethod
+    def _migrate_to_8(conn: sqlite3.Connection) -> None:
+        conn.execute("CREATE TABLE IF NOT EXISTS session_migrations (version INTEGER PRIMARY KEY, applied_at REAL NOT NULL)")
+        conn.executemany(
+            "INSERT OR IGNORE INTO session_migrations(version, applied_at) VALUES (?, ?)",
+            [(version, time.time()) for version in (7, 8)],
+        )
 
     @staticmethod
     def _reject_newer_schema(conn: sqlite3.Connection) -> None:

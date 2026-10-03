@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from ..file_security import ensure_private_directory, ensure_private_file
+from ..migrations import backup_before_upgrade, execute_statements
 from ..operations.models import OperationRecord, OperationStatus
 from .models import AppSettings, ProviderProfile, SearchProfile, WorkspaceProfile, utc_now
 
@@ -82,14 +83,19 @@ class SettingsStore:
 
     def _migrate(self) -> None:
         with self._lock, self._connect() as conn:
-            conn.execute("PRAGMA journal_mode = WAL")
             current = int(conn.execute("PRAGMA user_version").fetchone()[0])
             if current > SCHEMA_VERSION:
                 raise SettingsStoreError(
                     f"settings database schema {current} is newer than supported {SCHEMA_VERSION}"
                 )
+            if current < SCHEMA_VERSION:
+                backup_before_upgrade(conn, self.path, current)
+            conn.execute("PRAGMA journal_mode = WAL")
+            if current == SCHEMA_VERSION:
+                return
+            conn.execute("BEGIN IMMEDIATE")
             if current < 1:
-                conn.executescript(
+                execute_statements(conn,
                     """
                     CREATE TABLE IF NOT EXISTS settings_migrations (
                         version INTEGER PRIMARY KEY,
@@ -153,7 +159,7 @@ class SettingsStore:
                 conn.execute("PRAGMA user_version = 1")
                 current = 1
             if current < 2:
-                conn.executescript(
+                execute_statements(conn,
                     """
                     CREATE TABLE IF NOT EXISTS search_profiles (
                         id TEXT PRIMARY KEY,
@@ -189,7 +195,7 @@ class SettingsStore:
                 conn.execute("PRAGMA user_version = 2")
                 current = 2
             if current < 3:
-                conn.executescript(
+                execute_statements(conn,
                     """
                     CREATE TABLE IF NOT EXISTS background_operations (
                         id TEXT PRIMARY KEY,
@@ -227,7 +233,7 @@ class SettingsStore:
                     conn.execute(
                         "ALTER TABLE provider_profiles ADD COLUMN archived INTEGER NOT NULL DEFAULT 0"
                     )
-                conn.executescript(
+                execute_statements(conn,
                     """
                     CREATE TABLE IF NOT EXISTS credential_refs (
                         name TEXT PRIMARY KEY,

@@ -58,4 +58,3 @@ testpaths = ["tests"]
 markers = [
     "live: explicitly enabled tests that contact user-supplied real services",
 ]
-

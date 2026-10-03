@@ -25,14 +25,20 @@ plan on 2026-10-03 and requested execution, with explicit cross-checks against r
   captures/report were copied to security-tailwind4/360-dark. Other original baseline groups remain.
 - 1.1 install path: implementation ready; three setup-helper regressions and PowerShell syntax pass;
   fresh-clone acceptance pending.
-- 1.10 migration backups: implemented, seven new recovery tests pass; full backend 803/4 existing skips.
-  Commit/gate and ledger cross-check pending; no product feature data added yet.
+- [x] 1.10 migration backups: nine new recovery tests pass; full backend **805 passed / 4 existing skips**.
+  Transcript v7 baseline now upgrades transactionally to v8 (migration ledger only), preserving IDs/content;
+  older schemas retain their repair path. Both stores back up pending upgrades through SQLite's backup API,
+  retain five copies per database, refuse future versions before writes and fail closed if backup creation fails.
+  New/reopened current databases create no redundant backup. Settings DDL no longer implicitly commits.
+  Frontend 463 tests, types/build/contracts and Ruff/compile/pip/secret/LF checks pass.
 - 1.2 strict typing: Vite/Vitest configuration check passes; initial strict mypy scan with the Pydantic
   plugin finds 154 errors in 36 modules. Fixes in progress; strict gate is not yet claimed green.
 - Approved addition: migrate Tailwind 3 to 4 to remove its unpatched build-chain advisory.
 - Verified preimplementation baseline: backend 796 passed / 4 existing Windows privilege skips;
   frontend 463 passed; typecheck/build/contracts/Electron smoke passed. Five audit reproductions confirm bugs.
 - No paid calls made; OpenRouter spend **US$0 / US$5**.
+
+Local task commits: 1.0 **7911758**. Task 1.10 commit is recorded by the next ledger update.
 
 ## Phase 0 checklist
 

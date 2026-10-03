@@ -7,6 +7,12 @@
 > checkpoint is satisfied. Tailwind 4 migration is approved as part of 1.0. License remains undecided;
 > no push is authorized; the US$5 total OpenRouter cap remains in force.
 
+Verified execution checkpoints (details and commands in PROGRESS.md):
+- [x] **1.0** — security patch, audits, Windows artifacts/fuses/smokes and renderer screenshot audit (7911758).
+- [x] **1.10** — migration ledger/backups, WAL recovery, retention, future-version refusal and failure rollback.
+- [ ] **1.1** — implementation ready; fresh clone with spaces is under verification.
+- [ ] **1.2** — strict typing in progress; remaining errors are tracked, not suppressed.
+
 This is the hand-off for the coding agent that finishes the production overhaul. It is self-contained: read it
 top to bottom once, then work task by task. Everything here is derived from the Phase 0 audit carried out on
 2026-10-02 and recorded in the repository.

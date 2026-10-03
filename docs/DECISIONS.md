@@ -107,3 +107,15 @@ Short ADR-style records of significant choices made during the production overha
   unpatched Tailwind 3 build dependency chain. Preserve themes, visual behavior and sanctioned breakpoints;
   verify with unit/build and screenshot checks. Pin new dependencies exactly after registry verification.
 - **Source:** https://tailwindcss.com/docs/upgrade-guide
+
+## ADR-011 — Backed-up transactional SQLite upgrades
+
+- **Status:** Accepted by the approved implementation plan; implemented in task 1.10 (2026-10-03).
+- **Decision:** Consolidate transcript schemas through v7 into one baseline migration and add v8's
+  migration ledger. Future features append ordered migration steps. Keep message IDs and content.
+  Before a pending upgrade of either database, publish a private SQLite backup-API copy under app-data
+  backups, including committed WAL state, and retain five per database. Fresh/current databases need no
+  backup. A failed backup aborts the upgrade; a failed migration rolls back schema and stamps together.
+- **Decision:** Execute migration statements without executescript's implicit commit, with one explicit
+  write transaction. Refuse newer schemas before journal-mode changes. A v7 binary must not open v8;
+  pre-upgrade backups remain independently readable for recovery.
