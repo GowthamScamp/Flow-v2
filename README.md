@@ -20,6 +20,9 @@ Only these providers can be configured for new runs:
 
 - **OpenRouter** — fixed official API endpoint, searchable model catalog, API
   key stored in the OS credential store.
+- **Anthropic** — native Claude streaming, signed thinking during tool loops,
+  image/PDF inputs, cache usage and paginated model discovery. Offline fixtures verified;
+  live Anthropic testing requires a configured key.
 - **Ollama** — loopback-only local daemon, model discovery/details/pull,
   streaming, native tool calls, and native thinking for reasoning models.
 - **vLLM** — external OpenAI-compatible endpoint or managed safetensors runtime
@@ -144,7 +147,7 @@ The first launch opens onboarding, then the Chat/Code/Research workflow chooser.
 No model provider is required to explore the app — see [Using
 open Friday](#using-open-friday) below. To connect a real model, open **Settings →
 Providers** inside the app once it's running (OpenRouter needs only an API
-key; Ollama/vLLM need the corresponding local service already running).
+key; Anthropic needs its API key; Ollama/vLLM need the corresponding local service already running).
 
 ### Everyday use after the first setup
 
@@ -369,7 +372,11 @@ The desktop uses persisted Settings profiles. Environment variables are only
 for source/headless development.
 
 ```text
-LLM_PROVIDER=openrouter | ollama | vllm
+LLM_PROVIDER=openrouter | ollama | vllm | anthropic
+
+ANTHROPIC_API_KEY=
+ANTHROPIC_BASE_URL=https://api.anthropic.com
+ANTHROPIC_MODEL=
 
 OPENROUTER_API_KEY=
 OPENROUTER_BASE_URL=https://openrouter.ai/api/v1

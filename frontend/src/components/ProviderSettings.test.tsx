@@ -65,9 +65,51 @@ function renderPanel(refresh = vi.fn(async () => {})) {
   return refresh;
 }
 
+it("edits Anthropic credentials and discovers its model catalog", async () => {
+  render(
+    <ProviderSettingsPanel
+      bootstrap={bootstrap({
+        providers: [
+          provider({
+            id: "anthropic",
+            kind: "anthropic",
+            name: "Anthropic",
+            base_url: "https://api.anthropic.com",
+            model: "claude-haiku-4-5",
+            api_key_configured: true,
+          }),
+        ],
+      })}
+      refresh={vi.fn(async () => {})}
+      onSelect={vi.fn(async () => {})}
+      onRuntimeChange={vi.fn()}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  expect(screen.getByLabelText("Anthropic API key")).toHaveAttribute("type", "password");
+  fireEvent.click(screen.getByRole("button", { name: "Discover" }));
+  await waitFor(() => expect(backend.models).toHaveBeenCalledWith("anthropic"));
+});
+
 describe("ProviderSettingsPanel connection test", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it("explains how to correct provider configuration failures", async () => {
+    vi.mocked(backend.testProvider).mockResolvedValue({
+      ok: false,
+      provider_id: "ollama",
+      checked_at: "2026-10-04T00:00:00Z",
+      message: "Invalid controls",
+      code: "provider_configuration_error",
+      models: [],
+    });
+    renderPanel();
+    fireEvent.click(screen.getByRole("button", { name: "Test" }));
+    expect(
+      await screen.findByText(/Check the model, endpoint and generation controls in Edit/),
+    ).toBeInTheDocument();
   });
 
   it("turns a failure code into an actionable next step", async () => {

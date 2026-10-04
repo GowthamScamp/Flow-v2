@@ -51,6 +51,13 @@ Verified execution checkpoints (details and commands in PROGRESS.md):
   verified. 124 new cases; full gate 1,060 backend/4 existing skips, 473 frontend,
   Windows/Linux typing and both browser scenarios pass. Retry-card UI remains 3.7.
 
+- [x] **2.2** — native Anthropic SSE, signed/redacted thinking tool continuation,
+  image/PDF input, cache usage/breakpoints, bounded model pagination and counting;
+  Settings/onboarding/credential/headless integration verified offline. Full gate:
+  1,104 backend/4 existing skips, 477 frontend, browser and real Electron acceptance
+  pass with zero recorded application console problems. Live Anthropic: not run,
+  no key. Model capability persistence/control gating remains 2.4.
+
 This is the hand-off for the coding agent that finishes the production overhaul. It is self-contained: read it
 top to bottom once, then work task by task. Everything here is derived from the Phase 0 audit carried out on
 2026-10-02 and recorded in the repository.
@@ -68,7 +75,7 @@ top to bottom once, then work task by task. Everything here is derived from the 
 | --- | --- | --- | --- |
 | 0 | Discovery & audit | **Done** (`712c441`) | — |
 | 1 | Foundations | Locally achievable work verified; 1.4 live OpenRouter prerequisite remains | 11 |
-| 2 | Shared core | 2.1 and 2.5 locally verified; Anthropic adapter (2.2) next | 9 |
+| 2 | Shared core | 2.1, 2.2 and 2.5 locally verified; generic provider (2.3) next | 9 |
 | 3 | App shell, design system, UI sweep | Pending | 8 |
 | 4 | Chat mode | Pending | 12 |
 | 5 | Code mode | Pending | 12 |

@@ -60,20 +60,25 @@ class ProviderKind(StrEnum):
     OLLAMA = "ollama"
     OPENROUTER = "openrouter"
     VLLM = "vllm"
-    # Kept solely so historical provider snapshots and archived rows remain
-    # readable. New profiles are restricted to ACTIVE_PROVIDER_KINDS.
     ANTHROPIC = "anthropic"
+    # Historical generic snapshots remain readable; active kinds are explicit.
     OPENAI_COMPATIBLE = "openai_compatible"
     LOCAL_OPENAI_COMPATIBLE = "local_openai_compatible"
 
 
 ACTIVE_PROVIDER_KINDS = frozenset(
-    {ProviderKind.OLLAMA, ProviderKind.OPENROUTER, ProviderKind.VLLM}
+    {
+        ProviderKind.OLLAMA,
+        ProviderKind.OPENROUTER,
+        ProviderKind.VLLM,
+        ProviderKind.ANTHROPIC,
+    }
 )
 ActiveProviderKind = Literal[
     ProviderKind.OLLAMA,
     ProviderKind.OPENROUTER,
     ProviderKind.VLLM,
+    ProviderKind.ANTHROPIC,
 ]
 
 

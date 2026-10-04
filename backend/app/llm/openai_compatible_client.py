@@ -28,7 +28,7 @@ from .base import (
     StreamTextDelta,
 )
 from .errors import ProviderConnectionError, ProviderError
-from .http_limits import IDENTITY_ENCODING, iter_bounded_utf8_lines, read_bounded_body
+from .http_limits import IDENTITY_ENCODING, read_bounded_body
 from .http_utils import (
     ProviderErrorDetails,
     ProviderProtocolError,
@@ -46,6 +46,7 @@ from .retry import (
     retryable_response,
     stream_with_retry,
 )
+from .sse import iter_stream_data
 
 _MAX_JSON_RESPONSE_BYTES = 5_000_000
 _MAX_ERROR_RESPONSE_BYTES = 1_000_000
@@ -535,58 +536,14 @@ class OpenAICompatibleClient:
 
 
 async def _iter_stream_data(response: httpx.Response) -> AsyncIterator[str]:
-    """Yield SSE data payloads, accepting NDJSON from looser compatible APIs."""
-
-    data_lines: list[str] = []
-    event_chars = 0
-    total_chars = 0
-    event_count = 0
-
-    def count_event() -> None:
-        nonlocal event_count
-        event_count += 1
-        if event_count > _MAX_STREAM_EVENTS:
-            raise ProviderProtocolError("provider stream exceeded the event limit")
-
-    async for raw_line in iter_bounded_utf8_lines(
+    async for event in iter_stream_data(
         response,
         max_line_bytes=_MAX_STREAM_LINE_BYTES,
-        line_too_large_message="provider stream line exceeded the 1 MB limit",
-        invalid_utf8_message="provider stream contained invalid UTF-8",
+        max_event_bytes=_MAX_STREAM_EVENT_BYTES,
         max_total_bytes=_MAX_STREAM_BYTES,
-        total_too_large_message="provider stream exceeded the 16 MB limit",
+        max_events=_MAX_STREAM_EVENTS,
     ):
-        total_chars += len(raw_line)
-        if total_chars > _MAX_STREAM_BYTES:
-            raise ProviderProtocolError("provider stream exceeded the 16 MB limit")
-        line = raw_line.rstrip("\r")
-        if not line:
-            if data_lines:
-                count_event()
-                yield "\n".join(data_lines)
-                data_lines = []
-                event_chars = 0
-            continue
-        if line.startswith(":") or line.startswith("event:") or line.startswith("id:"):
-            continue
-        if line.startswith("data:"):
-            fragment = line[5:].lstrip()
-            event_chars += len(fragment) + 1
-            if event_chars > _MAX_STREAM_EVENT_BYTES:
-                raise ProviderProtocolError(
-                    "provider stream event exceeded the 2 MB limit"
-                )
-            data_lines.append(fragment)
-        elif line.lstrip().startswith("{") or line.strip() == "[DONE]":
-            if data_lines:
-                count_event()
-                yield "\n".join(data_lines)
-                data_lines = []
-                event_chars = 0
-            count_event()
-            yield line.strip()
-    if data_lines:
-        yield "\n".join(data_lines)
+        yield event
 
 
 def _content_limit(max_tokens: int) -> int:

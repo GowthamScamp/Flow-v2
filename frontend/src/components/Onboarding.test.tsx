@@ -254,7 +254,9 @@ describe("Onboarding", () => {
     };
     render(<Onboarding bootstrap={emptyBootstrap} onComplete={onComplete} />);
 
-    expect(screen.getAllByRole("button", { name: /openrouter|ollama|vllm/i })).toHaveLength(3);
+    expect(
+      screen.getAllByRole("button", { name: /openrouter|ollama|vllm|anthropic/i }),
+    ).toHaveLength(4);
     fireEvent.click(screen.getByRole("button", { name: /configure later/i }));
     expect(
       await screen.findByRole("heading", { name: /open a project folder/i }),
@@ -277,4 +279,68 @@ describe("Onboarding", () => {
     expect(backend.testProvider).not.toHaveBeenCalled();
     expect(backend.createProvider).not.toHaveBeenCalled();
   });
+});
+
+it("offers Anthropic with a required credential", async () => {
+  render(
+    <Onboarding
+      bootstrap={{
+        ...bootstrap,
+        providers: [],
+        settings: { ...bootstrap.settings, selected_provider_id: null },
+      }}
+      onComplete={vi.fn()}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: /Anthropic/ }));
+  expect(screen.getByLabelText("Anthropic API key")).toHaveAttribute("type", "password");
+  expect(screen.getByRole("button", { name: /Save and continue/ })).toBeDisabled();
+});
+
+it("saves an Anthropic key before discovering its model picker options", async () => {
+  const anthropic = {
+    ...provider,
+    id: "anthropic",
+    kind: "anthropic" as const,
+    name: "Anthropic",
+    base_url: "https://api.anthropic.com",
+    model: "",
+  };
+  vi.spyOn(backend, "createProvider").mockResolvedValue(anthropic);
+  vi.spyOn(backend, "models").mockResolvedValue([
+    {
+      id: "claude-haiku-4-5",
+      name: "Haiku",
+      size: null,
+      modified_at: null,
+      context_window: 200000,
+      capabilities: provider.capabilities,
+      details: {},
+    },
+  ]);
+  render(
+    <Onboarding
+      bootstrap={{
+        ...bootstrap,
+        providers: [],
+        settings: { ...bootstrap.settings, selected_provider_id: null },
+      }}
+      onComplete={vi.fn()}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: /Anthropic/ }));
+  fireEvent.change(screen.getByLabelText("Anthropic API key"), {
+    target: { value: "fixture-anthropic-key" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Discover models" }));
+  await waitFor(() => expect(backend.models).toHaveBeenCalledWith("anthropic"));
+  expect(backend.createProvider).toHaveBeenCalledWith(
+    expect.objectContaining({ kind: "anthropic", api_key: "fixture-anthropic-key" }),
+  );
+  expect(await screen.findByText("Discovered 1 model(s).")).toBeInTheDocument();
+  const input = screen.getByLabelText("Model");
+  expect(document.getElementById(input.getAttribute("list") ?? "")).toContainHTML(
+    'value="claude-haiku-4-5"',
+  );
+  expect(screen.getByLabelText("Anthropic API key")).toHaveValue("");
 });

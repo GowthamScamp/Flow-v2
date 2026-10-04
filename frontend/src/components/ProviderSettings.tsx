@@ -39,6 +39,7 @@ const defaultRuntime: VllmRuntimeConfig = {
  * matched none of them and showed the raw text for every failure.
  */
 const TEST_FAILURE_HINTS: Record<string, string> = {
+  provider_configuration_error: "Check the model, endpoint and generation controls in Edit.",
   ollama_unavailable: "Start the Ollama daemon, then test again.",
   ollama_error: "Ollama answered with an error. Its own message is above.",
   model_missing: "Pull the model first - use Pull below, or `ollama pull <model>`.",
@@ -401,10 +402,10 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
   return (
     <div className="settings-stack">
       <div className="safety-callout">
-        <strong>Three supported runtimes</strong>
+        <strong>Model providers</strong>
         <p>
-          Save configuration independently from connection testing. OpenRouter keys are stored by
-          the operating system.
+          Save configuration independently from connection testing. API keys are stored by the
+          operating system.
         </p>
       </div>
       {bootstrap.providers.map((provider) => {
@@ -704,9 +705,13 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
             </p>
           )}
 
-          {(kind === "openrouter" || (kind === "vllm" && runtime.mode === "external")) && (
+          {(providerNeedsApiKey(kind) || (kind === "vllm" && runtime.mode === "external")) && (
             <label className="setting-row">
-              <span>{kind === "openrouter" ? "OpenRouter API key" : "API key (optional)"}</span>
+              <span>
+                {providerNeedsApiKey(kind)
+                  ? `${providerPresets[kind].label} API key`
+                  : "API key (optional)"}
+              </span>
               <input
                 type="password"
                 autoComplete="new-password"

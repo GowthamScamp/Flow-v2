@@ -31,6 +31,8 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
   const [baseUrl, setBaseUrl] = useState(initial?.base_url ?? providerPresets.openrouter.url);
   const [model, setModel] = useState(initial?.model ?? providerPresets.openrouter.model);
   const [apiKey, setApiKey] = useState("");
+  const [models, setModels] = useState<string[]>([]);
+  const modelOptionsId = useId();
   const [providerId, setProviderId] = useState<string | null>(initial?.id ?? null);
   const [runtime, setRuntime] = useState<VllmRuntimeConfig>(initial?.runtime ?? defaultVllmRuntime);
   const [workspacePath, setWorkspacePath] = useState("");
@@ -83,6 +85,7 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
         : null,
     );
     setApiKey("");
+    setModels([]);
     setMessage("");
   }
 
@@ -124,6 +127,22 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
     try {
       const result = await backend.testProvider(id);
       setMessage(result.message);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  async function discoverModels() {
+    const id = unsaved ? await saveProvider() : providerId;
+    if (!id) return;
+    setWorking(true);
+    setMessage("Discovering models…");
+    try {
+      const found = await backend.models(id);
+      setModels(found.map((item) => item.id));
+      setMessage(found.length ? `Discovered ${found.length} model(s).` : "No models returned.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
     } finally {
@@ -240,13 +259,13 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
             <p className="eyebrow">Step 1 · model provider</p>
             <h1 id="onboarding-title">Connect a model when you are ready</h1>
             <p className="muted">
-              Choose one of three supported runtimes. You can skip this and configure it later in
-              Settings.
+              Choose a model provider. You can skip this and configure it later in Settings.
             </p>
-            <div className="choice-grid three-provider-grid">
+            <div className="choice-grid">
               {providerTemplates.map((item) => (
                 <button
                   type="button"
+                  disabled={working}
                   aria-pressed={kind === item.kind}
                   key={item.id}
                   className={`choice-card ${kind === item.kind ? "selected" : ""}`}
@@ -345,10 +364,20 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
                 kind === "ollama" ? "Select later or enter an installed model" : "Model ID"
               }
               mono
+              list={modelOptionsId}
             />
-            {(kind === "openrouter" || (kind === "vllm" && runtime.mode === "external")) && (
+            <datalist id={modelOptionsId}>
+              {models.map((id) => (
+                <option key={id} value={id} />
+              ))}
+            </datalist>
+            {(providerNeedsApiKey(kind) || (kind === "vllm" && runtime.mode === "external")) && (
               <Field
-                label={kind === "openrouter" ? "OpenRouter API key" : "API key (optional)"}
+                label={
+                  providerNeedsApiKey(kind)
+                    ? `${providerPresets[kind].label} API key`
+                    : "API key (optional)"
+                }
                 value={apiKey}
                 onChange={setApiKey}
                 secret
@@ -356,6 +385,13 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
             )}
             {message && <Status text={message} />}
             <div className="button-row">
+              <button
+                className="quiet-action"
+                disabled={working || (unsaved ? !canSaveProvider : !providerId)}
+                onClick={() => void discoverModels()}
+              >
+                Discover models
+              </button>
               <button
                 className="quiet-action"
                 onClick={() => {
@@ -523,6 +559,7 @@ function Field({
   placeholder,
   mono,
   secret,
+  list,
 }: {
   label: string;
   value: string;
@@ -530,6 +567,7 @@ function Field({
   placeholder?: string;
   mono?: boolean;
   secret?: boolean;
+  list?: string;
 }) {
   const id = useId();
   return (
@@ -537,6 +575,7 @@ function Field({
       <label htmlFor={id}>{label}</label>
       <input
         id={id}
+        list={list}
         autoComplete={secret ? "new-password" : undefined}
         className={mono ? "mono" : ""}
         type={secret ? "password" : "text"}

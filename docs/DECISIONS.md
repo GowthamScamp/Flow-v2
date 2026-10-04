@@ -320,3 +320,25 @@ Short ADR-style records of significant choices made during the production overha
   through both HTTP and sleep. Explicitly closing an outer partial stream closes the
   nested generator immediately. Retry notification presentation remains task 3.7.
 - **Source:** [HTTPX timeout controls](https://www.python-httpx.org/advanced/timeouts/).
+
+## ADR-021 — Native Anthropic messages and signed continuation blocks
+
+- **Status:** Implemented and locally verified for task 2.2 (2026-10-04).
+- **Decision:** Use direct HTTPX with the existing byte limits and shared retry policy.
+  Extract bounded SSE framing for reuse by Anthropic and OpenAI-compatible adapters.
+  Keep wire translation, stream state and transport in separate modules.
+- **Decision:** Preserve the full ordered native response block sequence in transient
+  provider_reasoning_details, including thinking signatures and redacted blocks. Copy
+  this sequence into the next tool-round request unchanged; AgentLoop clears it when
+  the user turn ends. Display reasoning stays separate from assistant text. No new
+  database columns or archival-profile reactivation is required.
+- **Decision:** Model discovery follows bounded cursor pagination. Cache input classes
+  are summed once, cumulative output usage replaces earlier values, and missing counts
+  remain unknown. Three optional cache breakpoints use system/last tool/last user blocks.
+  Token counting reuses the exact input translation. Capability persistence and UI
+  control gating remain task 2.4. Tests use documentation-derived offline fixtures;
+  live Anthropic verification is explicitly unperformed without a configured key.
+- **Sources:** [Messages streaming](https://platform.claude.com/docs/en/build-with-claude/streaming),
+  [Thinking](https://platform.claude.com/docs/en/build-with-claude/thinking),
+  [Models API](https://platform.claude.com/docs/en/api/models),
+  [Prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching).

@@ -15,6 +15,7 @@ def test_registry_covers_every_provider_kind():
         "ollama",
         "openrouter",
         "vllm",
+        "anthropic",
     }
 
 

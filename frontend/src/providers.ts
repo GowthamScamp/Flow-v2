@@ -15,9 +15,17 @@ export interface ProviderTemplate extends ProviderPreset {
   kind: ProviderKind;
 }
 
-export const providerOrder: ProviderKind[] = ["openrouter", "ollama", "vllm"];
+export const providerOrder: ProviderKind[] = ["openrouter", "anthropic", "ollama", "vllm"];
 
 export const providerPresets: Record<ProviderKind, ProviderPreset> = {
+  anthropic: {
+    label: "Anthropic",
+    name: "Anthropic",
+    url: "https://api.anthropic.com",
+    model: "",
+    description: "Cloud · Claude thinking and documents",
+    badge: "AN",
+  },
   openrouter: {
     label: "OpenRouter",
     name: "OpenRouter",
@@ -46,7 +54,7 @@ export const providerPresets: Record<ProviderKind, ProviderPreset> = {
 };
 
 export function providerNeedsApiKey(kind: ProviderKind): boolean {
-  return kind === "openrouter";
+  return kind === "openrouter" || kind === "anthropic";
 }
 
 export const providerTemplates: ProviderTemplate[] = providerOrder.map((kind) => ({

@@ -1,4 +1,4 @@
-"""Headless development selection for the three supported provider kinds."""
+"""Headless development selection for explicitly supported provider kinds."""
 
 from __future__ import annotations
 
@@ -20,6 +20,25 @@ def build_llm_client(cfg: Config | None = None) -> LLMClient:
     cfg = cfg or default_config
     selected = (cfg.llm_provider or "").strip().lower()
     if selected:
+        if selected == "anthropic":
+            if not cfg.anthropic_api_key:
+                raise ProviderConfigurationError(
+                    "ANTHROPIC_API_KEY is required when LLM_PROVIDER=anthropic",
+                    code="provider_secret_missing",
+                )
+            if not cfg.anthropic_model:
+                raise ProviderConfigurationError(
+                    "ANTHROPIC_MODEL is required when LLM_PROVIDER=anthropic",
+                    code="model_missing",
+                )
+            from .anthropic_client import AnthropicClient
+
+            return AnthropicClient(
+                api_key=cfg.anthropic_api_key,
+                model=cfg.anthropic_model,
+                base_url=cfg.anthropic_base_url,
+                temperature=cfg.llm_temperature,
+            )
         if selected == "ollama":
             if not cfg.ollama_model:
                 raise ProviderConfigurationError(

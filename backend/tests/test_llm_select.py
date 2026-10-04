@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from app.config import Config
+from app.llm.anthropic_client import AnthropicClient
 from app.llm.errors import ProviderConfigurationError
 from app.llm.ollama_client import OllamaClient
 from app.llm.openai_compatible_client import OpenAICompatibleClient
@@ -71,3 +72,28 @@ def test_explicit_vllm_selection_uses_openai_compatible_wire_adapter():
     assert isinstance(client, OpenAICompatibleClient)
     asyncio.run(client.aclose())
     assert active_backend_name(configured) == "vllm"
+
+
+def test_explicit_anthropic_selection_uses_native_messages_adapter():
+    configured = Config(
+        llm_provider="anthropic",
+        anthropic_api_key="fixture-key",
+        anthropic_model="claude-haiku-4-5",
+    )
+    client = build_llm_client(configured)
+    assert isinstance(client, AnthropicClient)
+    asyncio.run(client.aclose())
+    assert active_backend_name(configured) == "anthropic"
+
+
+@pytest.mark.parametrize(
+    "values, code",
+    [
+        ({}, "provider_secret_missing"),
+        ({"anthropic_api_key": "fixture-key"}, "model_missing"),
+    ],
+)
+def test_anthropic_headless_inputs_are_required(values, code):
+    with pytest.raises(ProviderConfigurationError) as raised:
+        build_llm_client(Config(llm_provider="anthropic", **values))
+    assert raised.value.code == code

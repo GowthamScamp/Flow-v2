@@ -36,6 +36,7 @@ from app.llm.select import active_backend_name, build_llm_client
             (name, "ftp://example.test")
             for name in (
                 "OLLAMA_BASE_URL",
+                "ANTHROPIC_BASE_URL",
                 "OPENROUTER_BASE_URL",
                 "VLLM_BASE_URL",
                 "SEARXNG_URL",
@@ -144,6 +145,7 @@ def test_configured_frontend_must_have_a_built_entry(tmp_path):
         ("ollama", "OLLAMA_MODEL"),
         ("vllm", "VLLM_MODEL"),
         ("openrouter", "OPENROUTER_API_KEY"),
+        ("anthropic", "ANTHROPIC_API_KEY"),
     ],
 )
 def test_explicit_headless_provider_requires_its_startup_inputs(provider, missing):

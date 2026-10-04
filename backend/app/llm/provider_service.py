@@ -127,6 +127,7 @@ class ProviderRuntimeService:
                 if profile.kind in {
                     ProviderKind.OLLAMA,
                     ProviderKind.OPENROUTER,
+                    ProviderKind.ANTHROPIC,
                     ProviderKind.VLLM,
                 }:
                     client = build_provider_client(

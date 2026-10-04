@@ -56,6 +56,7 @@ Task 1.7: **42d39f4**; all seven hooks passed. No push or tag.
 Task 1.8: **a6877f9**; all seven hooks passed. No push or tag.
 Task 1.9: **54cae2e**; all seven hooks passed. No push or tag.
 Task 2.1: **2338bc5**; all seven hooks passed. No push or tag.
+Task 2.5: **111a8f1**; all seven hooks passed. No push or tag.
 
 Task 1.4 locally achievable implementation verified (live OpenRouter capture still pending):
 - Local implementation commit: **1524314**; all seven commit hooks passed.
@@ -90,7 +91,7 @@ runs the hooks again; lint compatibility probes also pass from the npm workspace
 
 ## Current todo checklist
 
-**12 of 81 implementation tasks locally complete; 69 tasks pending.** Discovery and the
+**13 of 81 implementation tasks locally complete; 68 tasks pending.** Discovery and the
 approved plan are complete and are separate from these 81 implementation tasks.
 
 - [x] 1.0 Dependency security patches and Tailwind 4 migration.
@@ -188,6 +189,21 @@ approved plan are complete and are separate from these 81 implementation tasks.
   both browser scenarios (21.5 s) pass. Durable evidence:
   qa-artifacts/shared-provider-retry/verification.log. Retry-card UI remains 3.7.
   Next: 2.2/2.3 adapters, then 2.4 capabilities.
+- [x] 2.2 Anthropic adapter — implemented and locally verified.
+  Native Messages SSE, signed/redacted thinking within tool loops, image/PDF inputs,
+  cache usage, prompt breakpoints, model pagination and token counting are implemented.
+  Active provider kind, credential references, headless selection, Settings and onboarding
+  model discovery are wired. 39 native fixture cases cover a real agent tool loop,
+  cancellation/explicit close, duplicates and total pagination bounds; five config/selection
+  cases and four frontend cases extend integration coverage. Full gate: **1,104 backend
+  tests / 4 existing skips**, **477 frontend tests**, 18 native helpers, Windows/Linux types
+  on 133 modules, lint/format/build/contracts/secrets and browser acceptance (21.4 s) pass.
+  Real Electron onboarding/chat/diagnostics/shutdown passes (24.7 s); problems=[] and the
+  four-provider onboarding capture was visually checked. Entry 156.8 KiB, largest lazy
+  622.6 KiB. A missing configuration-remediation hint caught by the full gate was corrected
+  with a failing UI regression before acceptance. Durable evidence:
+  qa-artifacts/anthropic-adapter/verification.log and electron-verification.log.
+  No live Anthropic call/key; capability persistence/UI gating retains task 2.4.
 - [ ] Phase 2 (2.2–2.4, 2.6–2.9): provider adapters/capabilities,
   streaming outcomes, tools, context and usage accounting.
 - [ ] Phase 3 (3.1–3.8): navigation, settings autosave, shortcuts, accessible controls and responsive UI.

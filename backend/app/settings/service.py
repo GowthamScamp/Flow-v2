@@ -117,8 +117,7 @@ class SettingsService:
         profile = self.store.get_provider(provider_id)
         if profile.archived or profile.kind not in ACTIVE_PROVIDER_KINDS:
             raise SettingsValidationError(
-                "provider is archived; rebind the "
-                "session to OpenRouter, Ollama, or vLLM"
+                "provider is archived; rebind the session to an active provider"
             )
         return profile
 
@@ -129,9 +128,7 @@ class SettingsService:
             **({"id": request.id} if request.id else {}),
         )
         if profile.kind not in ACTIVE_PROVIDER_KINDS:
-            raise SettingsValidationError(
-                "only OpenRouter, Ollama, and vLLM are supported"
-            )
+            raise SettingsValidationError("choose a supported provider type")
         api_key = request.api_key.get_secret_value() if request.api_key else None
         if (
             profile.kind

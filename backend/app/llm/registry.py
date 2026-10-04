@@ -9,12 +9,14 @@ from types import MappingProxyType
 import httpx
 
 from ..settings.models import (
+    ANTHROPIC_DEFAULT_BASE_URL,
     OLLAMA_DEFAULT_BASE_URL,
     OPENROUTER_DEFAULT_BASE_URL,
     VLLM_DEFAULT_BASE_URL,
     ProviderKind,
     ProviderProfile,
 )
+from .anthropic_client import AnthropicClient
 from .base import LLMClient
 from .errors import ProviderConfigurationError
 from .ollama_client import OllamaClient
@@ -134,8 +136,31 @@ def _openrouter(context: ProviderBuildContext) -> LLMClient:
     )
 
 
+def _anthropic(context: ProviderBuildContext) -> LLMClient:
+    assert context.api_key is not None
+    profile = context.profile
+    assert profile.base_url is not None
+    return AnthropicClient(
+        api_key=context.api_key,
+        model=profile.model,
+        base_url=profile.base_url,
+        default_max_tokens=profile.max_output_tokens,
+        temperature=profile.temperature,
+        max_retries=1 if context.max_retries is None else context.max_retries,
+        client=context.http_client,
+    )
+
+
 provider_registry = ProviderRegistry()
 for _registration in (
+    ProviderRegistration(
+        ProviderKind.ANTHROPIC,
+        "Anthropic",
+        ANTHROPIC_DEFAULT_BASE_URL,
+        True,
+        False,
+        _anthropic,
+    ),
     ProviderRegistration(
         ProviderKind.OLLAMA,
         "Ollama",
@@ -165,6 +190,13 @@ for _registration in (
 
 
 PROVIDER_PRESETS: tuple[ProviderPreset, ...] = (
+    ProviderPreset(
+        "anthropic",
+        "Anthropic",
+        ProviderKind.ANTHROPIC,
+        ANTHROPIC_DEFAULT_BASE_URL,
+        description="Claude with native thinking and document inputs.",
+    ),
     ProviderPreset(
         "ollama",
         "Local Ollama",
