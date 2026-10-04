@@ -362,20 +362,15 @@ async function verifyAuthenticatedTransport(origin) {
       const timer = setTimeout(() => {
         finish(new Error("authenticated WebSocket check timed out"));
       }, 5_000);
-      socket.addEventListener("message", (event) => {
-        try {
-          if (JSON.parse(String(event.data)).type === "ready") {
-            finish();
-          }
-        } catch (err) {
-          finish(err);
-        }
-      });
+      // Authorization runs before upgrade. The successful upgrade proves
+      // transport access independently of model setup, which may fail before
+      // onboarding. Closing here also avoids depending on provider frames.
+      socket.addEventListener("open", () => finish());
       socket.addEventListener("error", () => {
         finish(new Error("authenticated WebSocket check failed"));
       });
       socket.addEventListener("close", () => {
-        if (!settled) finish(new Error("authenticated WebSocket check closed before ready"));
+        if (!settled) finish(new Error("authenticated WebSocket check closed before response"));
       });
     });
   } finally {
@@ -426,6 +421,7 @@ function startBackend() {
   return new Promise((resolve, reject) => {
     let settled = false;
     let buffer = "";
+    let startupStderr = "";
 
     const timer = setTimeout(() => {
       if (!settled) {
@@ -458,7 +454,11 @@ function startBackend() {
       }
     });
 
-    backend.stderr.on("data", (chunk) => log("backend:", chunk.toString().trimEnd()));
+    backend.stderr.on("data", (chunk) => {
+      const text = chunk.toString();
+      if (!settled) startupStderr = (startupStderr + text).slice(-16_384);
+      log("backend:", text.trimEnd());
+    });
 
     backend.on("error", (err) => {
       if (settled) return;
@@ -472,7 +472,14 @@ function startBackend() {
       if (!settled) {
         settled = true;
         clearTimeout(timer);
-        reject(new Error(`backend exited during startup (code ${code})`));
+        const configurationError = startupStderr
+          .split(/\r?\n/)
+          .find((line) => line.startsWith("Invalid configuration:"));
+        reject(
+          new Error(
+            configurationError?.slice(0, 2000) || `backend exited during startup (code ${code})`,
+          ),
+        );
       } else if (!shuttingDown) {
         // Died while we were using it — say so rather than leaving a dead window.
         dialog.showErrorBox(

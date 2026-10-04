@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from dataclasses import replace
-
 import pytest
 from fastapi.testclient import TestClient
 
@@ -21,7 +19,9 @@ def production_api(tmp_path, monkeypatch):
     monkeypatch.setattr(
         config_module,
         "config",
-        replace(config_module.config, workspace_dir=workspace, data_dir=data_dir),
+        config_module.config.model_copy(
+            update={"workspace_dir": workspace, "data_dir": data_dir}
+        ),
     )
     secrets = MemorySecretStore()
     monkeypatch.setattr(services, "build_secret_store", lambda: secrets)

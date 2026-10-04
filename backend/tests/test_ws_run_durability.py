@@ -91,6 +91,7 @@ async def test_prompt_is_persisted_before_a_degraded_recall_error(tmp_path) -> N
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("scripted_headless")
 async def test_reconnected_loop_rehydrates_retained_run_before_follow_up(
     tmp_path,
 ) -> None:
@@ -163,6 +164,7 @@ async def test_reconnected_loop_rehydrates_retained_run_before_follow_up(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("scripted_headless")
 async def test_reconnected_loop_does_not_import_private_run_history(tmp_path) -> None:
     store = SessionStore(tmp_path / "private-reconnect.db")
     session_id = await store.create_session("skeleton", title="existing")

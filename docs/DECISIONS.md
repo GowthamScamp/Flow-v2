@@ -183,3 +183,26 @@ Short ADR-style records of significant choices made during the production overha
   [upload-artifact](https://github.com/actions/upload-artifact/releases/tag/v7.0.1),
   [download-artifact](https://github.com/actions/download-artifact/releases/tag/v8.0.1),
   [attest-build-provenance](https://github.com/actions/attest-build-provenance/releases/tag/v4.2.2).
+
+## ADR-015 — Typed environment configuration and honest provider availability
+
+- **Status:** Implemented and locally verified, task 1.6 (2026-10-04).
+- **Decision:** Use one frozen Pydantic model for the known backend environment
+  variables, including auth, sandbox, frontend/cache paths and explicit live gates.
+  Empty values retain existing defaults. Validate numeric bounds, booleans, URL/origin
+  structure and directory targets before standalone startup opens services or emits
+  READY. Errors identify the variable and correction without echoing input values;
+  credential fields are omitted from repr. Keep existing storage paths and filenames.
+- **Decision:** Preserve literal 1 as the sole environment opt-in for no-auth and live
+  calls. Preserve existing sandbox execution access and permission policy. Explicitly
+  selected headless clients require their model/key prerequisites; an absent provider
+  reports unconfigured and raises an actionable error. Tests and demos inject clients.
+- **Compatibility:** Programmatic partial Config objects remain useful for testing
+  adapter configuration guards. The environment loader enforces headless startup
+  prerequisites. Consumers that previously read changing environment values retain
+  that behavior through the same typed loader, including auth and temporary test caches.
+  Environment credentials remain plain strings for adapter compatibility, excluded from
+  diagnostic representations; end-to-end transport/log redaction follows in task 1.7.
+- **Scope:** Frontend VITE variables, packaging variables, OS/library integration and
+  dynamic credential-store references keep their existing dedicated readers. The
+  template regression accounts for every declared backend runtime variable.

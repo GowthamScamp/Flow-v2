@@ -1,4 +1,4 @@
-"""Adapter auto-selection: real client with a key, mock without."""
+"""Provider selection requires explicit configuration; missing stays unavailable."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ import pytest
 
 from app.config import Config
 from app.llm.errors import ProviderConfigurationError
-from app.llm.mock_client import MockLLMClient
 from app.llm.ollama_client import OllamaClient
 from app.llm.openai_compatible_client import OpenAICompatibleClient
 from app.llm.openrouter_client import OpenRouterClient
@@ -20,10 +19,10 @@ def _cfg() -> Config:
     return Config(tavily_api_key=None, workspace_dir=Path("."))
 
 
-def test_no_key_selects_mock():
-    client = build_llm_client(_cfg())
-    assert isinstance(client, MockLLMClient)
-    assert active_backend_name(_cfg()) == "mock"
+def test_missing_provider_reports_unconfigured():
+    with pytest.raises(ProviderConfigurationError, match="provider"):
+        build_llm_client(_cfg())
+    assert active_backend_name(_cfg()) == "unconfigured"
 
 
 def test_explicit_ollama_selection_never_falls_back_to_mock():

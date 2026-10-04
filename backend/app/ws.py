@@ -43,7 +43,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-import os
 import re
 import time
 import uuid
@@ -1786,11 +1785,7 @@ async def chat_socket(ws: WebSocket) -> None:
         if auth_required()
         else ws.query_params.get("approval", ApprovalMode.AUTO.value)
     )
-    demo_enabled = os.getenv("OPEN_FRIDAY_ENABLE_DEMOS", "").lower() in {
-        "1",
-        "true",
-        "yes",
-    }
+    demo_enabled = config_module.load_config().enable_demos
     demo = ws.query_params.get("demo", "").lower() in ("1", "true", "yes") and (
         demo_enabled or not auth_required()
     )

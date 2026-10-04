@@ -583,11 +583,11 @@ def model_cache_dir() -> Path:
     override, still wins for anyone who shares one cache between tools.
     """
 
-    explicit = os.environ.get("FASTEMBED_CACHE_PATH", "").strip()
+    from ..config import config, load_config
+
+    explicit = load_config().fastembed_cache_path
     if explicit:
         return Path(explicit)
-    from ..config import config
-
     return Path(config.data_dir) / "models" / "fastembed"
 
 

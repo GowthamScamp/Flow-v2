@@ -7,6 +7,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import pytest
+
 _BACKEND = Path(__file__).resolve().parents[1]
 if str(_BACKEND) not in sys.path:
     sys.path.insert(0, str(_BACKEND))
@@ -33,3 +35,14 @@ if not os.getenv("DATA_DIR") or not os.getenv("WORKSPACE_DIR"):
 # unauthenticated mode used by local development. Auth-specific tests override
 # this with a launch token.
 os.environ.setdefault("OPEN_FRIDAY_ALLOW_NO_AUTH", "1")
+
+
+@pytest.fixture
+def scripted_headless(monkeypatch):
+    """Explicit opt-in for loop/transport tests that need the echo test client.
+
+    Production selection and the missing-provider regression remain untouched.
+    """
+    from app.llm.mock_client import MockLLMClient
+
+    monkeypatch.setattr("app.agent.factory.build_llm_client", MockLLMClient)

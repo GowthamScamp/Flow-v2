@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from ..config import config as default_config
+from ..config import load_config
 from .base import Sandbox
 from .docker_sandbox import (
     DockerSandbox,
@@ -28,7 +29,8 @@ from .local_sandbox import LocalSandbox
 
 def build_sandbox(workspace_dir: str | os.PathLike[str] | None = None) -> Sandbox:
     ws = Path(workspace_dir) if workspace_dir else default_config.workspace_dir
-    forced = (os.getenv("SANDBOX") or "").strip().lower()
+    cfg = load_config()
+    forced = cfg.sandbox
     if forced == "local":
         # Explicitly forcing local is an operator trust decision (and preserves
         # the existing test/development contract). Automatic production fallback
@@ -36,13 +38,7 @@ def build_sandbox(workspace_dir: str | os.PathLike[str] | None = None) -> Sandbo
         return LocalSandbox(ws, allow_host_execution=True)
     if forced == "docker" or docker_available():
         return DockerSandbox(ws)
-    trusted = (os.getenv("ALLOW_HOST_EXECUTION") or "").strip().lower() in {
-        "1",
-        "true",
-        "yes",
-        "on",
-    }
-    return LocalSandbox(ws, allow_host_execution=trusted)
+    return LocalSandbox(ws, allow_host_execution=cfg.allow_host_execution)
 
 
 def workspace_sandbox(
@@ -88,7 +84,7 @@ def workspace_sandbox(
 
 
 def active_sandbox_name(workspace_dir: str | os.PathLike[str] | None = None) -> str:
-    forced = (os.getenv("SANDBOX") or "").strip().lower()
+    forced = load_config().sandbox
     if forced == "local":
         return "local"
     if forced == "docker" or docker_available():

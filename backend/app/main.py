@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import os
 import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -142,7 +141,7 @@ def _frontend_dir() -> Path | None:
          frontend copied in beside the bundled backend binary.
       2. ``../frontend/dist`` — a local `npm run build` during development.
     """
-    configured = os.getenv("FRONTEND_DIR", "").strip()
+    configured = config_module.load_config().frontend_dir
     if configured:
         path = Path(configured)
         return path if (path / "index.html").is_file() else None

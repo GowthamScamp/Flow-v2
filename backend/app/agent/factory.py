@@ -64,8 +64,8 @@ def build_loop(
     """Build the skeleton loop: echo tool + the auto-selected LLM client.
 
     ``llm`` overrides selection (tests pass a scripted mock); otherwise the client
-    is chosen by the explicit headless configuration; the scripted mock remains
-    available only when no provider is selected for development.
+    is chosen by the explicit headless configuration; missing configuration
+    fails explicitly. Demo clients are supplied by the demo harness.
     """
     registry = ToolRegistry(ToolContext())
     registry.register(EchoTool())

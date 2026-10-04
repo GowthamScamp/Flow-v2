@@ -73,11 +73,17 @@ def main(argv: list[str] | None = None) -> int:
             "open Friday is a single-user local application and only binds to loopback"
         )
 
+    # Validate before binding, READY, or importing services that open user data.
+    try:
+        from .config import load_config
+
+        runtime_config = load_config()
+    except ValueError as error:
+        print(str(error), file=sys.stderr)
+        return 2
+
     generated_token: str | None = None
-    if (
-        not os.getenv("OPEN_FRIDAY_AUTH_TOKEN")
-        and os.getenv("OPEN_FRIDAY_ALLOW_NO_AUTH") != "1"
-    ):
+    if not runtime_config.auth_token and not runtime_config.allow_no_auth:
         generated_token = secrets.token_urlsafe(32)
         os.environ["OPEN_FRIDAY_AUTH_TOKEN"] = generated_token
 

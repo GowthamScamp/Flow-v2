@@ -7,15 +7,13 @@ from ..config import config as default_config
 from .base import LLMClient
 from .errors import ProviderConfigurationError
 from .factory import build_provider_client
-from .mock_client import MockLLMClient
 
 
 def build_llm_client(cfg: Config | None = None) -> LLMClient:
-    """Build from environment configuration while preserving legacy demos.
+    """Build from explicitly selected environment configuration.
 
-    No explicit ``LLM_PROVIDER`` retains the deterministic development mock.
-    Once a provider is explicitly selected, configuration errors are surfaced
-    and never silently downgraded to a fake model.
+    Missing configuration remains unavailable; tests/demos inject their own
+    scripted clients. Configuration errors never select a fake model.
     Persisted profiles use :func:`build_provider_client`.
     """
 
@@ -76,7 +74,11 @@ def build_llm_client(cfg: Config | None = None) -> LLMClient:
             code="provider_kind_invalid",
         )
 
-    return MockLLMClient()
+    raise ProviderConfigurationError(
+        "No headless provider is configured. "
+        "Set LLM_PROVIDER and its model/credentials; "
+        "desktop users select a provider in Settings."
+    )
 
 
 def active_backend_name(cfg: Config | None = None) -> str:
@@ -84,7 +86,7 @@ def active_backend_name(cfg: Config | None = None) -> str:
 
     cfg = cfg or default_config
     selected = (cfg.llm_provider or "").strip().lower()
-    return selected or "mock"
+    return selected or "unconfigured"
 
 
 __all__ = ["active_backend_name", "build_llm_client", "build_provider_client"]

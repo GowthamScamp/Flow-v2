@@ -25,13 +25,24 @@ from app.settings.models import ProviderKind  # noqa: E402
 pytestmark = pytest.mark.live
 
 
+def configuration() -> dict[str, object]:
+    from app.config import load_config
+
+    return load_config().model_dump(by_alias=True)
+
+
 def enabled(service: str) -> None:
-    if os.getenv(f"CODECHAT_RUN_LIVE_{service}", "").strip() != "1":
+    if configuration().get(f"CODECHAT_RUN_LIVE_{service}") is not True:
         pytest.skip(f"set CODECHAT_RUN_LIVE_{service}=1 to contact the real service")
 
 
+def optional(name: str) -> str | None:
+    value = configuration().get(name)
+    return value.strip() or None if isinstance(value, str) else None
+
+
 def required(name: str) -> str:
-    value = os.getenv(name, "").strip()
+    value = optional(name)
     if not value:
         pytest.fail(f"{name} is required when its live-service gate is enabled")
     return value
@@ -42,7 +53,7 @@ async def test_live_openrouter_streaming_and_credentials():
     enabled("OPENROUTER")
     client = OpenRouterClient(
         api_key=required("OPENROUTER_API_KEY"),
-        base_url=os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
+        base_url=required("OPENROUTER_BASE_URL"),
         model=required("OPENROUTER_MODEL"),
         default_max_tokens=8,
         temperature=0,
@@ -61,7 +72,7 @@ async def test_live_ollama_discovery_and_streaming():
     enabled("OLLAMA")
     model = required("OLLAMA_MODEL")
     client = OllamaClient(
-        base_url=os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434"),
+        base_url=required("OLLAMA_BASE_URL"),
         model=model,
         default_max_tokens=8,
         temperature=0,
@@ -81,8 +92,8 @@ async def test_live_vllm_discovery_and_streaming():
     enabled("VLLM")
     model = required("VLLM_MODEL")
     client = OpenAICompatibleClient(
-        api_key=os.getenv("VLLM_API_KEY") or None,
-        base_url=os.getenv("VLLM_BASE_URL", "http://127.0.0.1:8000/v1"),
+        api_key=optional("VLLM_API_KEY"),
+        base_url=required("VLLM_BASE_URL"),
         model=model,
         default_max_tokens=8,
         temperature=0,
@@ -117,12 +128,10 @@ async def test_live_qdrant_round_trip_and_cleanup():
     session_id = f"live-test-{uuid.uuid4()}"
     text = f"open Friday live vector check {uuid.uuid4()}"
     store = QdrantVectorStore(
-        url=os.getenv("QDRANT_URL", "http://127.0.0.1:6333"),
-        api_key=os.getenv("QDRANT_API_KEY") or None,
-        collection_prefix=os.getenv(
-            "QDRANT_COLLECTION_PREFIX", "open_friday_live_test"
-        ),
-        embedding_model=os.getenv("QDRANT_EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5"),
+        url=required("QDRANT_URL"),
+        api_key=optional("QDRANT_API_KEY"),
+        collection_prefix=required("QDRANT_COLLECTION_PREFIX"),
+        embedding_model=required("QDRANT_EMBEDDING_MODEL"),
         timeout_seconds=30,
     )
     try:
@@ -166,9 +175,7 @@ async def test_live_fastembed_local_qdrant_round_trip_and_cleanup():
                 url="http://127.0.0.1:6333",
                 api_key=None,
                 collection_prefix="open_friday_fastembed_live_test",
-                embedding_model=os.getenv(
-                    "QDRANT_EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5"
-                ),
+                embedding_model=required("QDRANT_EMBEDDING_MODEL"),
                 timeout_seconds=30,
                 local_path=root / "vectors",
             )

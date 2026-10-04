@@ -49,6 +49,7 @@ plan on 2026-10-03 and requested execution, with explicit cross-checks against r
 Local task commits: 1.0 **7911758**, 1.10 **65fc73c**, 1.1 **2e95958**.
 Task 1.2: **e0d90a7**. Its updated Python dev-lock audit reports no known vulnerabilities.
 Task 1.3: **38b9bb1**; all seven hooks ran successfully during the commit.
+Task 1.5: **f023098**; all seven hooks passed. No push or tag.
 
 Task 1.4 locally achievable implementation verified (live OpenRouter capture still pending):
 - Local implementation commit: **1524314**; all seven commit hooks passed.
@@ -83,7 +84,7 @@ runs the hooks again; lint compatibility probes also pass from the npm workspace
 
 ## Current todo checklist
 
-**6 of 81 implementation tasks locally complete; 75 tasks pending.** Discovery and the
+**7 of 81 implementation tasks locally complete; 74 tasks pending.** Discovery and the
 approved plan are complete and are separate from these 81 implementation tasks.
 
 - [x] 1.0 Dependency security patches and Tailwind 4 migration.
@@ -103,7 +104,14 @@ approved plan are complete and are separate from these 81 implementation tasks.
   first failed on the old guard, then passed. Full actionlint 1.7.12 validation passes.
   Hosted CI execution/uploads/attestations and native Linux checks remain unverified
   prerequisites; neither Linux nor public distribution is marked passed. Version stays 2.1.3.
-- [ ] 1.6 Validated configuration and honest unconfigured-provider state.
+- [x] 1.6 Validated configuration and honest unconfigured-provider state.
+  Frozen Pydantic model and all environment consumers integrated; 42 new Python and
+  three native regressions pass. Invalid startup settings name the variable and fix
+  without exposing its input. Existing headless tests opt into explicit scripted clients.
+  Full gate: backend 861/4 existing privilege skips, frontend 463, eight native helper
+  tests, lint/format/types/build/contracts/secret checks and two browser scenarios (18.5 s).
+  Real Electron onboarding/chat/diagnostics/shutdown passes (26.5 s). Its authenticated
+  transport probe checks upgrade independently of model setup so Settings stays reachable.
 - [ ] 1.7 End-to-end secret redaction.
 - [ ] 1.8 Consistent typed errors and security headers.
 - [ ] 1.9 Structured logs and diagnostics export.
@@ -160,8 +168,8 @@ and the defect register.
 
 ## Next
 
-Implement validated configuration (1.6), then redaction,
-redaction, errors and diagnostics. Migration backups (1.10) already precede all further schema work.
+Implement end-to-end redaction (1.7), then errors and diagnostics.
+Migration backups (1.10) already precede all further schema work.
 
 ## Decisions
 

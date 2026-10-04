@@ -15,19 +15,15 @@ Unauthenticated development must be explicitly enabled with
 from __future__ import annotations
 
 import hmac
-import os
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
 from fastapi import Header, HTTPException, WebSocket
 
+from .config import load_config
+
 _WS_AUTH_PREFIX = "friday.auth."
 _WS_PROTOCOLS = ("friday.v2",)
-
-
-def _clean(value: str | None) -> str | None:
-    value = (value or "").strip()
-    return value or None
 
 
 @dataclass(frozen=True)
@@ -42,19 +38,11 @@ class LocalAuthConfig:
 
 
 def load_local_auth() -> LocalAuthConfig:
-    configured = {
-        value.strip().rstrip("/")
-        for value in (os.getenv("OPEN_FRIDAY_ALLOWED_ORIGINS") or "").split(",")
-        if value.strip()
-    }
-    token = _clean(os.getenv("OPEN_FRIDAY_AUTH_TOKEN"))
-    allow_no_auth = (
-        token is None and _clean(os.getenv("OPEN_FRIDAY_ALLOW_NO_AUTH")) == "1"
-    )
+    cfg = load_config()
     return LocalAuthConfig(
-        token=token,
-        allowed_origins=frozenset(configured),
-        allow_no_auth=allow_no_auth,
+        token=cfg.auth_token,
+        allowed_origins=cfg.allowed_origins,
+        allow_no_auth=cfg.auth_token is None and cfg.allow_no_auth,
     )
 
 

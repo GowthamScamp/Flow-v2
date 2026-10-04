@@ -27,6 +27,7 @@ async def _collect(loop: AgentLoop, prompt: str):
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("scripted_headless")
 async def test_echo_round_trip_reaches_final_answer():
     loop = build_loop()
     events = await _collect(loop, "please echo")
@@ -50,6 +51,7 @@ async def test_echo_round_trip_reaches_final_answer():
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("scripted_headless")
 async def test_streaming_deltas_reconstruct_the_answer():
     loop = build_loop()
     events = await _collect(loop, "please echo")
@@ -60,6 +62,7 @@ async def test_streaming_deltas_reconstruct_the_answer():
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("scripted_headless")
 async def test_max_turns_stops_gracefully():
     # max_turns=0 means the very first turn check trips the budget.
     loop = build_loop(budget=Budget(max_turns=0))
@@ -95,6 +98,7 @@ async def test_max_tokens_stops_gracefully():
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("scripted_headless")
 async def test_tool_messages_are_paired_with_their_assistant():
     """Every tool message must immediately follow the assistant that requested it."""
     loop = build_loop()

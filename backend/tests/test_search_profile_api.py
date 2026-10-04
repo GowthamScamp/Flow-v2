@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from dataclasses import replace
-
 import pytest
 from fastapi.testclient import TestClient
 
@@ -21,7 +19,9 @@ def search_api(tmp_path, monkeypatch):
     monkeypatch.setattr(
         config_module,
         "config",
-        replace(config_module.config, data_dir=data_dir, workspace_dir=workspace),
+        config_module.config.model_copy(
+            update={"workspace_dir": workspace, "data_dir": data_dir}
+        ),
     )
     monkeypatch.setenv("OPEN_FRIDAY_AUTH_TOKEN", "search-launch-token")
     secrets = MemorySecretStore()

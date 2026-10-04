@@ -49,6 +49,7 @@ def _payloads(events: list[dict], type_: str) -> list[dict]:
     return [e["payload"] for e in events if e["type"] == type_]
 
 
+@pytest.mark.usefixtures("scripted_headless")
 def test_ws_skeleton_streams_a_full_turn():
     client = TestClient(app)
     session_id = _session(client)
@@ -86,6 +87,7 @@ def test_ws_skeleton_streams_a_full_turn():
         assert "hello from the loop" in answer
 
 
+@pytest.mark.usefixtures("scripted_headless")
 def test_ws_envelopes_carry_a_monotonic_sequence_for_replay():
     """The client drops frames it has already seen by (run_id, sequence).
 
@@ -104,6 +106,7 @@ def test_ws_envelopes_carry_a_monotonic_sequence_for_replay():
     assert len(set(sequences)) == len(sequences)
 
 
+@pytest.mark.usefixtures("scripted_headless")
 def test_ws_usage_event_is_serialized_with_nested_usage():
     client = TestClient(app)
     session_id = _session(client)
@@ -117,6 +120,7 @@ def test_ws_usage_event_is_serialized_with_nested_usage():
     assert usage["context_budget"] > 0
 
 
+@pytest.mark.usefixtures("scripted_headless")
 def test_ws_history_persists_across_prompts():
     """Same socket == same conversation: the loop keeps its history, so a second
     prompt sees the first (the mock holds on its last scripted turn)."""
@@ -206,6 +210,7 @@ async def test_reasoning_deltas_are_batched_ordered_and_replayable(
     assert replayed[0].payload == streamed[0]
 
 
+@pytest.mark.usefixtures("scripted_headless")
 def test_ws_session_mode_wins_over_the_query_string():
     """The stored session decides its own mode.
 
@@ -359,6 +364,7 @@ def test_ws_demo_mode_runs_the_real_coding_workflow(tmp_path, monkeypatch):
         services.reset_services()
 
 
+@pytest.mark.usefixtures("scripted_headless")
 def test_ws_stop_message_is_accepted_while_idle():
     """A Stop with no turn in flight is a harmless no-op — the socket stays usable."""
     client = TestClient(app)
@@ -372,6 +378,7 @@ def test_ws_stop_message_is_accepted_while_idle():
         assert events[-1]["type"] == "run_completed"
 
 
+@pytest.mark.usefixtures("scripted_headless")
 def test_ws_run_completed_carries_the_stopped_flag():
     """Every terminal event says whether the run completed or was cancelled, so
     the UI can label a stopped run differently from a finished one."""
@@ -388,6 +395,7 @@ def test_ws_run_completed_carries_the_stopped_flag():
     assert terminal["outcome"] == "success"
 
 
+@pytest.mark.usefixtures("scripted_headless")
 def test_ws_malformed_message_is_rejected_without_wedging_the_socket():
     """Forward-compatibility plus input hygiene.
 

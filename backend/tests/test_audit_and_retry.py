@@ -110,6 +110,7 @@ def test_audit_tail_of_a_missing_file_is_empty(tmp_path):
     assert AuditLog(tmp_path / "nope.log").tail() == []
 
 
+@pytest.mark.usefixtures("scripted_headless")
 def test_full_run_writes_an_audit_trail(isolated_data):
     """The Phase 10 headline: a complete run is fully audited end-to-end."""
     from app.main import app

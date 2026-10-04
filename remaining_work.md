@@ -21,6 +21,9 @@ Verified execution checkpoints (details and commands in PROGRESS.md):
   shared source/isolated-release gates, scripted Chat/Code browser tests, separate Electron
   project, audits and Windows package rebuild/checksums/fuses/boot smokes pass. Hosted
   CI execution and native Linux remain explicit unverified prerequisites; no push or tag.
+- [x] **1.6** — frozen typed configuration, startup validation and complete environment template;
+  implicit mock fallback removed. 42 new Python and three native regressions pass; full
+  gate 861 backend/4 existing skips, 463 frontend, browser and real Electron acceptance pass.
 
 This is the hand-off for the coding agent that finishes the production overhaul. It is self-contained: read it
 top to bottom once, then work task by task. Everything here is derived from the Phase 0 audit carried out on
@@ -38,7 +41,7 @@ top to bottom once, then work task by task. Everything here is derived from the 
 | Phase | Name | State | Tasks |
 | --- | --- | --- | --- |
 | 0 | Discovery & audit | **Done** (`712c441`) | — |
-| 1 | Foundations | In progress (1.0, 1.1, 1.2, 1.3, 1.10 verified) | 11 |
+| 1 | Foundations | In progress (1.0, 1.1, 1.2, 1.3, 1.5, 1.6, 1.10 verified) | 11 |
 | 2 | Shared core | Pending | 9 |
 | 3 | App shell, design system, UI sweep | Pending | 8 |
 | 4 | Chat mode | Pending | 12 |
@@ -48,7 +51,7 @@ top to bottom once, then work task by task. Everything here is derived from the 
 | 8 | Hardening | Pending | 5 |
 | 9 | Final verification | Pending | 6 |
 
-**81 tasks in scope; 5 verified, 76 remaining.** Use the approved ordering in PLAN.md, retaining every
+**81 tasks in scope; 7 locally verified, 74 remaining.** Use the approved ordering in PLAN.md, retaining every
 acceptance criterion in section 7 below.
 
 ### Read these first (all in the repo)

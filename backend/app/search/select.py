@@ -2,32 +2,15 @@
 
 from __future__ import annotations
 
-import os
 from typing import TYPE_CHECKING
 
-from ..config import Config
-from ..config import config as default_config
+from ..config import Config, load_config
 from ..settings import SearchProfile, SearchProfileKind
 from .base import SearchError, SearchProvider, UnavailableSearchProvider
 
 if TYPE_CHECKING:
     from ..settings import SettingsService
     from ..settings.models import ResearchSettings
-
-
-def _searxng_url() -> str | None:
-    return (os.getenv("SEARXNG_URL") or "").strip() or None
-
-
-def _mock_explicitly_enabled() -> bool:
-    # Retained for test/demo harnesses, never selected merely because a real
-    # provider is missing.
-    return (os.getenv("OPEN_FRIDAY_ENABLE_MOCK_SEARCH") or "").strip().lower() in {
-        "1",
-        "true",
-        "yes",
-        "on",
-    }
 
 
 def build_search_provider(cfg: Config | None = None) -> SearchProvider:
@@ -42,16 +25,16 @@ def build_search_provider(cfg: Config | None = None) -> SearchProvider:
     none.
     """
 
-    cfg = cfg or default_config
+    cfg = cfg or load_config()
     if cfg.tavily_api_key:
         from .tavily import TavilySearchProvider
 
         return TavilySearchProvider(api_key=cfg.tavily_api_key)
-    if _searxng_url():
+    if cfg.searxng_url:
         from .searxng import SearXNGSearchProvider
 
-        return SearXNGSearchProvider(_searxng_url() or "")
-    if _mock_explicitly_enabled():
+        return SearXNGSearchProvider(cfg.searxng_url)
+    if cfg.enable_mock_search:
         from .mock import MockSearchProvider
 
         return MockSearchProvider()
@@ -180,11 +163,11 @@ def build_persisted_search_provider(
 
 
 def active_search_name(cfg: Config | None = None) -> str:
-    cfg = cfg or default_config
+    cfg = cfg or load_config()
     if cfg.has_tavily_key:
         return "tavily"
-    if _searxng_url():
+    if cfg.searxng_url:
         return "searxng"
-    if _mock_explicitly_enabled():
+    if cfg.enable_mock_search:
         return "mock"
     return "unconfigured"

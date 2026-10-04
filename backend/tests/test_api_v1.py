@@ -62,6 +62,7 @@ def test_v1_requires_launch_token_and_returns_stable_auth_error(api_client):
     assert valid.json()["api_version"] == "v1"
 
 
+@pytest.mark.usefixtures("scripted_headless")
 def test_v2_websocket_uses_subprotocol_auth_and_v2_envelope(api_client):
     client, _ = api_client
     created = client.post(
@@ -521,6 +522,7 @@ def test_file_checkpoint_rejects_rebind_and_tampered_preimage(api_client, tmp_pa
     assert (second_root / "same.txt").read_text(encoding="utf-8") == "after"
 
 
+@pytest.mark.usefixtures("scripted_headless")
 def test_websocket_file_checkpoint_artifacts_are_immutable(api_client):
     client, cfg = api_client
     store = SessionStore(cfg.db_path)

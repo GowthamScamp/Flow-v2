@@ -46,6 +46,7 @@ async def _research_connection(tmp_path, report: str):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("report", ["Claim without citation", "Claim [2]"])
+@pytest.mark.usefixtures("scripted_headless")
 async def test_invalid_final_report_fails_once_without_artifact(tmp_path, report):
     connection, socket, store, session_id = await _research_connection(tmp_path, report)
 
@@ -70,6 +71,7 @@ async def test_invalid_final_report_fails_once_without_artifact(tmp_path, report
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("scripted_headless")
 async def test_valid_cited_report_persists_artifact_before_single_terminal(tmp_path):
     report = "# Findings\n\nThe evidence supports the claim [1]."
     connection, socket, store, session_id = await _research_connection(tmp_path, report)
@@ -94,6 +96,7 @@ async def test_valid_cited_report_persists_artifact_before_single_terminal(tmp_p
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("scripted_headless")
 async def test_valid_report_persists_structured_citations_to_fetched_evidence(tmp_path):
     report = (
         "# Findings\n\nThe fetched evidence "
@@ -150,6 +153,7 @@ async def test_valid_report_persists_structured_citations_to_fetched_evidence(tm
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("scripted_headless")
 async def test_report_persistence_failure_still_emits_one_terminal(
     tmp_path, monkeypatch
 ):

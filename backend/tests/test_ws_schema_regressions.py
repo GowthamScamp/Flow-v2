@@ -41,6 +41,7 @@ def test_client_messages_are_strict_and_discriminated(message):
         _CLIENT_MESSAGE_ADAPTER.validate_python(message, strict=True)
 
 
+@pytest.mark.usefixtures("scripted_headless")
 def test_failed_turn_sealing_completes_dangling_tool_calls_once():
     loop = build_loop()
     loop.history.extend(

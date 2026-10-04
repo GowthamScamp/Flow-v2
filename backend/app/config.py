@@ -1,65 +1,223 @@
-"""
-Legacy/headless configuration loaded from the repository ``.env`` file.
-
-The authenticated production API uses persisted provider, search, workspace,
-and application profiles instead. These values remain for development harnesses
-and compatibility routes; production runs never silently replace an unavailable
-selected profile with a mock.
-"""
+"""Validated environment configuration; desktop profiles remain in Settings."""
 
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+import re
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Literal
+from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-# Load a .env sitting at the repo root (one level above backend/) if present.
-# Absence is fine; a headless caller must still explicitly select a usable path.
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(_REPO_ROOT / ".env")
+_PREFIXED_FIELDS = {
+    "auth_token",
+    "allowed_origins",
+    "allow_no_auth",
+    "enable_demos",
+    "enable_mock_search",
+}
 
 
-def _clean(value: str | None) -> str | None:
-    """Treat empty/placeholder env values as unset."""
-    if value is None:
-        return None
-    v = value.strip()
-    return v or None
+def _environment_name(field: str) -> str:
+    return ("OPEN_FRIDAY_" if field in _PREFIXED_FIELDS else "") + field.upper()
 
 
-def _flag(value: str | None) -> bool:
-    """Parse a boolean env var. Absent/empty is False."""
-    return (value or "").strip().lower() in ("1", "true", "yes", "on")
-
-
-def _float(value: str | None, default: float) -> float:
+def _http_url(value: str, *, origin: bool = False) -> str:
     try:
-        return float(value) if value and value.strip() else default
+        parsed = urlsplit(value)
+        port = parsed.port
+        valid = (
+            parsed.scheme in {"http", "https"}
+            and bool(parsed.hostname)
+            and parsed.username is None
+            and parsed.password is None
+            and not parsed.fragment
+            and not parsed.query
+            and (port is None or port > 0)
+            and not any(char.isspace() or ord(char) < 32 for char in value)
+            and (not origin or parsed.path in {"", "/"})
+        )
     except ValueError:
-        return default
+        valid = False
+    if not valid:
+        raise ValueError(
+            "use an HTTP(S) origin"
+            if origin
+            else "use an HTTP(S) URL without credentials, query or fragment"
+        )
+    return value.rstrip("/") if origin else value
 
 
-@dataclass(frozen=True)
-class Config:
-    tavily_api_key: str | None
-    # Where sandboxed tools operate. Defaults to a workspace/ dir under the repo
-    # root; created lazily by the selected headless sandbox.
-    workspace_dir: Path
-    # Where persistent state lives (SQLite file + vector index + audit log).
-    # Defaulted so a partially-specified Config (tests, embedding uses) still builds.
+class Config(BaseModel):
+    model_config = ConfigDict(
+        frozen=True,
+        extra="forbid",
+        populate_by_name=True,
+        alias_generator=_environment_name,
+        hide_input_in_errors=True,
+        validate_default=True,
+        allow_inf_nan=False,
+    )
+    tavily_api_key: str | None = Field(default=None, repr=False)
+    workspace_dir: Path = _REPO_ROOT / "workspace"
     data_dir: Path = _REPO_ROOT / "data"
-    llm_provider: str | None = None
+    llm_provider: Literal["ollama", "openrouter", "vllm"] | None = None
     ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_model: str = ""
-    openrouter_api_key: str | None = None
+    openrouter_api_key: str | None = Field(default=None, repr=False)
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
     openrouter_model: str = "openrouter/free"
-    vllm_api_key: str | None = None
+    vllm_api_key: str | None = Field(default=None, repr=False)
     vllm_base_url: str = "http://127.0.0.1:8000/v1"
     vllm_model: str = ""
-    llm_temperature: float = 0.2
+    llm_temperature: float = Field(default=0.2, ge=0, le=2)
+    frontend_dir: Path | None = None
+    sandbox: Literal["auto", "local", "docker"] = "auto"
+    allow_host_execution: bool = False
+    searxng_url: str | None = None
+    fastembed_cache_path: Path | None = None
+    auth_token: str | None = Field(default=None, repr=False)
+    allowed_origins: frozenset[str] = frozenset()
+    allow_no_auth: bool = False
+    enable_demos: bool = False
+    enable_mock_search: bool = False
+    qdrant_url: str = "http://127.0.0.1:6333"
+    qdrant_api_key: str | None = Field(default=None, repr=False)
+    qdrant_collection_prefix: str = "open_friday_live_test"
+    qdrant_embedding_model: str = "BAAI/bge-small-en-v1.5"
+    codechat_run_live_openrouter: bool = False
+    codechat_run_live_ollama: bool = False
+    codechat_run_live_vllm: bool = False
+    codechat_run_live_tavily: bool = False
+    codechat_run_live_qdrant: bool = False
+    codechat_run_live_fastembed: bool = False
+
+    @field_validator("llm_provider", "sandbox", mode="before")
+    @classmethod
+    def normalize_selection(cls, value: object) -> object:
+        return value.strip().lower() if isinstance(value, str) else value
+
+    @field_validator(
+        "allow_host_execution",
+        "enable_demos",
+        "enable_mock_search",
+        mode="before",
+    )
+    @classmethod
+    def validate_boolean(cls, value: object) -> object:
+        if isinstance(value, str):
+            normalized = value.strip().lower()
+            if normalized not in {"0", "1", "true", "false", "yes", "no", "on", "off"}:
+                raise ValueError("use 0/1, true/false, yes/no or on/off")
+            return normalized in {"1", "true", "yes", "on"}
+        return value
+
+    @field_validator(
+        "allow_no_auth",
+        "codechat_run_live_openrouter",
+        "codechat_run_live_ollama",
+        "codechat_run_live_vllm",
+        "codechat_run_live_tavily",
+        "codechat_run_live_qdrant",
+        "codechat_run_live_fastembed",
+        mode="before",
+    )
+    @classmethod
+    def validate_auth_flag(cls, value: object) -> object:
+        # Preserve the existing security boundary: only literal 1 opts out.
+        if isinstance(value, str):
+            if value not in {"0", "1"}:
+                raise ValueError(
+                    "use 0 or 1; set 1 only to explicitly enable the feature"
+                )
+            return value == "1"
+        return value
+
+    @field_validator("auth_token")
+    @classmethod
+    def validate_token(cls, value: str | None) -> str | None:
+        if value and any(
+            char.isspace() or not 33 <= ord(char) <= 126 for char in value
+        ):
+            raise ValueError("use a printable ASCII token without whitespace")
+        return value
+
+    @field_validator(
+        "ollama_base_url",
+        "openrouter_base_url",
+        "vllm_base_url",
+        "searxng_url",
+        "qdrant_url",
+    )
+    @classmethod
+    def validate_url(cls, value: str | None) -> str | None:
+        return _http_url(value) if value is not None else None
+
+    @field_validator("allowed_origins", mode="before")
+    @classmethod
+    def parse_origins(cls, value: object) -> object:
+        return (
+            frozenset(item.strip() for item in value.split(",") if item.strip())
+            if isinstance(value, str)
+            else value
+        )
+
+    @field_validator("allowed_origins")
+    @classmethod
+    def validate_origins(cls, value: frozenset[str]) -> frozenset[str]:
+        return frozenset(_http_url(item, origin=True) for item in value)
+
+    @field_validator(
+        "workspace_dir",
+        "data_dir",
+        "frontend_dir",
+        "fastembed_cache_path",
+        mode="before",
+    )
+    @classmethod
+    def validate_path(cls, value: object) -> object:
+        if isinstance(value, (str, Path)) and any(
+            ord(char) < 32 for char in str(value)
+        ):
+            raise ValueError("use a filesystem path without control characters")
+        return value
+
+    @field_validator(
+        "workspace_dir", "data_dir", "frontend_dir", "fastembed_cache_path"
+    )
+    @classmethod
+    def validate_directory(cls, value: Path | None) -> Path | None:
+        if value is not None and value.exists() and not value.is_dir():
+            raise ValueError("set a directory path, not an existing file")
+        return value
+
+    @field_validator("frontend_dir")
+    @classmethod
+    def validate_frontend(cls, value: Path | None) -> Path | None:
+        if value is not None and not (value / "index.html").is_file():
+            raise ValueError("set a built frontend directory containing index.html")
+        return value
+
+    @field_validator("qdrant_collection_prefix")
+    @classmethod
+    def validate_collection(cls, value: str) -> str:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value):
+            raise ValueError("use 1-128 letters, digits, underscores or hyphens")
+        return value
+
+    @field_validator("qdrant_embedding_model")
+    @classmethod
+    def validate_embedding_model(cls, value: str) -> str:
+        if not value.strip() or any(ord(char) < 32 for char in value):
+            raise ValueError(
+                "set a nonempty embedding model ID without control characters"
+            )
+        return value
 
     @property
     def has_tavily_key(self) -> bool:
@@ -71,9 +229,7 @@ class Config:
 
     @property
     def db_path(self) -> Path:
-        # STORAGE ANCHOR — do not rename to match the product. This filename
-        # holds every persisted session, message, run, and research source.
-        # See desktop/electron/main.cjs for the matching userData anchor.
+        # Storage anchor: preserve existing databases and user data.
         return self.data_dir / "code_chat.db"
 
     @property
@@ -85,29 +241,57 @@ class Config:
         return self.data_dir / "settings.db"
 
 
-def load_config() -> Config:
-    workspace = _clean(os.getenv("WORKSPACE_DIR"))
-    data = _clean(os.getenv("DATA_DIR"))
-    return Config(
-        tavily_api_key=_clean(os.getenv("TAVILY_API_KEY")),
-        workspace_dir=Path(workspace) if workspace else _REPO_ROOT / "workspace",
-        data_dir=Path(data) if data else _REPO_ROOT / "data",
-        llm_provider=_clean(os.getenv("LLM_PROVIDER")),
-        ollama_base_url=_clean(os.getenv("OLLAMA_BASE_URL"))
-        or "http://127.0.0.1:11434",
-        ollama_model=_clean(os.getenv("OLLAMA_MODEL")) or "",
-        openrouter_api_key=_clean(os.getenv("OPENROUTER_API_KEY")),
-        openrouter_base_url=(
-            _clean(os.getenv("OPENROUTER_BASE_URL")) or "https://openrouter.ai/api/v1"
-        ),
-        openrouter_model=_clean(os.getenv("OPENROUTER_MODEL")) or "openrouter/free",
-        vllm_api_key=_clean(os.getenv("VLLM_API_KEY")),
-        vllm_base_url=_clean(os.getenv("VLLM_BASE_URL")) or "http://127.0.0.1:8000/v1",
-        vllm_model=_clean(os.getenv("VLLM_MODEL")) or "",
-        llm_temperature=_float(os.getenv("LLM_TEMPERATURE"), 0.2),
-    )
+ENVIRONMENT_VARIABLES = frozenset(
+    _environment_name(name) for name in Config.model_fields
+)
 
 
-# A module-level instance is convenient for simple call sites; tests that need
-# to vary the environment call load_config() themselves.
+def load_config(environment: Mapping[str, str] | None = None) -> Config:
+    """Validate known variables; empty values retain documented defaults."""
+    source = os.environ if environment is None else environment
+    values = {
+        name: source[name].strip()
+        for name in ENVIRONMENT_VARIABLES
+        if source.get(name, "").strip()
+    }
+    try:
+        cfg = Config.model_validate(values)
+    except ValidationError as error:
+        problems = []
+        for detail in error.errors(include_input=False, include_url=False):
+            variable = str(detail["loc"][0])
+            variable = (
+                _environment_name(variable)
+                if variable in Config.model_fields
+                else variable
+            )
+            problems.append(
+                f"{variable}: {detail['msg']}; "
+                "set a valid value or leave it empty to use the default"
+            )
+        raise ValueError("Invalid configuration: " + "; ".join(problems)) from None
+
+    # Programmatic partial Config objects remain useful for adapter unit tests.
+    # Environment startup requires every input for an explicitly selected client.
+    required: list[tuple[str, str | None]] = []
+    if cfg.llm_provider == "ollama":
+        required.append(("OLLAMA_MODEL", cfg.ollama_model))
+    elif cfg.llm_provider == "vllm":
+        required.append(("VLLM_MODEL", cfg.vllm_model))
+    elif cfg.llm_provider == "openrouter":
+        required.extend(
+            [
+                ("OPENROUTER_API_KEY", cfg.openrouter_api_key),
+                ("OPENROUTER_MODEL", cfg.openrouter_model),
+            ]
+        )
+    for variable, value in required:
+        if not value:
+            raise ValueError(
+                f"Invalid configuration: {variable}: "
+                "set a value for the selected LLM_PROVIDER"
+            )
+    return cfg
+
+
 config = load_config()

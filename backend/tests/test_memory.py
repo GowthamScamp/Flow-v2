@@ -815,6 +815,7 @@ def _drain(ws) -> None:
         pass
 
 
+@pytest.mark.usefixtures("scripted_headless")
 def test_ws_creates_a_session_and_persists_the_turn(isolated_db):
     from app.main import app
 
@@ -835,6 +836,7 @@ def test_ws_creates_a_session_and_persists_the_turn(isolated_db):
     assert row["title"] == "remember this", "the first prompt titles the session"
 
 
+@pytest.mark.usefixtures("scripted_headless")
 def test_ws_resumes_a_session_and_replays_its_history(isolated_db):
     from app.main import app
 
@@ -915,6 +917,7 @@ def test_ws_unknown_session_id_is_refused(isolated_db):
         assert event["payload"]["code"] == "session_not_found"
 
 
+@pytest.mark.usefixtures("scripted_headless")
 def test_sessions_endpoint_lists_and_deletes(isolated_db):
     from app.main import app
 
