@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "../app/navigation";
+import { ErrorBoundary } from "../app/ErrorBoundary";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import type { Bootstrap, SessionSummary } from "../api/types";
 import { backend } from "../api/client";
@@ -302,33 +303,35 @@ export function Workbench({
   }
 
   const sidebar = (
-    <SessionSidebar
-      onNewConversation={newConversation}
-      mode={requestedMode}
-      // A conversation's mode is fixed at creation, so switching modes starts a
-      // new one in that workspace rather than converting this one.
-      onSelectMode={(next) => {
-        if (next === requestedMode) return;
-        startConversation(next);
-        goto(`/${next}/new`);
-      }}
-      onOpenSession={(id) => goto(`/${requestedMode}/${id}`)}
-      // Both open the drawer over this screen. Audit used to navigate to
-      // `/audit`, which matches no workbench route — so opening the activity log
-      // from inside a conversation tore the workbench down, dropped the socket,
-      // and closing it landed on the workspace chooser instead of the
-      // conversation you were reading.
-      onOpenSettings={() => onOpenSettings("providers")}
-      onOpenAudit={() => onOpenSettings("audit")}
-      settingsActive={settingsSection !== null && settingsSection !== "audit"}
-      auditActive={settingsSection === "audit"}
-      // The route still names the deleted session, so stay only if something
-      // else was deleted.
-      onSessionDeleted={(id) => {
-        if (id === requestedSessionId || id === sessionId) newConversation();
-      }}
-      newSessionShortcut={formatShortcut(shortcuts, "new_session")}
-    />
+    <ErrorBoundary panel name="Conversations">
+      <SessionSidebar
+        onNewConversation={newConversation}
+        mode={requestedMode}
+        // A conversation's mode is fixed at creation, so switching modes starts a
+        // new one in that workspace rather than converting this one.
+        onSelectMode={(next) => {
+          if (next === requestedMode) return;
+          startConversation(next);
+          goto(`/${next}/new`);
+        }}
+        onOpenSession={(id) => goto(`/${requestedMode}/${id}`)}
+        // Both open the drawer over this screen. Audit used to navigate to
+        // `/audit`, which matches no workbench route — so opening the activity log
+        // from inside a conversation tore the workbench down, dropped the socket,
+        // and closing it landed on the workspace chooser instead of the
+        // conversation you were reading.
+        onOpenSettings={() => onOpenSettings("providers")}
+        onOpenAudit={() => onOpenSettings("audit")}
+        settingsActive={settingsSection !== null && settingsSection !== "audit"}
+        auditActive={settingsSection === "audit"}
+        // The route still names the deleted session, so stay only if something
+        // else was deleted.
+        onSessionDeleted={(id) => {
+          if (id === requestedSessionId || id === sessionId) newConversation();
+        }}
+        newSessionShortcut={formatShortcut(shortcuts, "new_session")}
+      />
+    </ErrorBoundary>
   );
 
   // Chat has no workspace and runs no commands, so it gets no runtime panel. It
@@ -341,7 +344,9 @@ export function Workbench({
   const workArea = compact ? (
     <div className="work-area">
       <section className="center-surface">
-        <Conversation workspaceId={conversationWorkspaceId} />
+        <ErrorBoundary panel name="Conversation">
+          <Conversation workspaceId={conversationWorkspaceId} />
+        </ErrorBoundary>
       </section>
       {artifactOpen && (
         <>
@@ -350,12 +355,14 @@ export function Workbench({
             aria-label="Close artifact panel"
             onClick={() => setArtifactOpen(false)}
           />
-          <ArtifactPanel
-            workspace={workspace}
-            mode={mode}
-            onClose={() => setArtifactOpen(false)}
-            onOpenSettings={onOpenSettings}
-          />
+          <ErrorBoundary panel name="Artifacts">
+            <ArtifactPanel
+              workspace={workspace}
+              mode={mode}
+              onClose={() => setArtifactOpen(false)}
+              onOpenSettings={onOpenSettings}
+            />
+          </ErrorBoundary>
         </>
       )}
     </div>
@@ -364,14 +371,18 @@ export function Workbench({
       {/* Complements the 38 the artifacts panel takes when it is open. */}
       <Panel id="conversation" order={1} defaultSize={62} minSize={30}>
         <section className="center-surface">
-          <Conversation workspaceId={conversationWorkspaceId} />
+          <ErrorBoundary panel name="Conversation">
+            <Conversation workspaceId={conversationWorkspaceId} />
+          </ErrorBoundary>
         </section>
       </Panel>
       {artifactOpen && (
         <>
           <ResizeHandle />
           <Panel id="artifacts" order={2} defaultSize={38} minSize={22} maxSize={70}>
-            <ArtifactPanel workspace={workspace} mode={mode} onOpenSettings={onOpenSettings} />
+            <ErrorBoundary panel name="Artifacts">
+              <ArtifactPanel workspace={workspace} mode={mode} onOpenSettings={onOpenSettings} />
+            </ErrorBoundary>
           </Panel>
         </>
       )}
@@ -445,7 +456,9 @@ export function Workbench({
                 onClick={() => setRuntimeOpen(false)}
               />
               <div className="runtime-drawer">
-                <RuntimePanel onClose={() => setRuntimeOpen(false)} />
+                <ErrorBoundary panel name="Runtime">
+                  <RuntimePanel onClose={() => setRuntimeOpen(false)} />
+                </ErrorBoundary>
               </div>
             </>
           )}
@@ -464,7 +477,9 @@ export function Workbench({
             <>
               <ResizeHandle axis="horizontal" />
               <Panel id="runtime" order={2} defaultSize={28} minSize={15} maxSize={55}>
-                <RuntimePanel onClose={() => setRuntimeOpen(false)} />
+                <ErrorBoundary panel name="Runtime">
+                  <RuntimePanel onClose={() => setRuntimeOpen(false)} />
+                </ErrorBoundary>
               </Panel>
             </>
           )}

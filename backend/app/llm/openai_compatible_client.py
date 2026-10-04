@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from collections.abc import AsyncIterator, Mapping
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -215,7 +216,10 @@ class OpenAICompatibleClient:
                     )
                     await asyncio.sleep(delay)
                     continue
-                yield _error_result(self._friendly_error(exc))
+                yield _error_result(
+                    self._friendly_error(exc),
+                    code=getattr(exc, "code", "provider_connection_error"),
+                )
                 return
 
     async def _stream_once(
@@ -641,7 +645,9 @@ def _retry_after_seconds(value: str | None) -> float | None:
     try:
         return max(0.0, min(float(raw), 60.0))
     except ValueError:
-        pass
+        logging.getLogger(__name__).debug(
+            "Handled failure in _retry_after_seconds", exc_info=True
+        )
     try:
         target = parsedate_to_datetime(raw)
     except (TypeError, ValueError, OverflowError):
@@ -698,12 +704,13 @@ def _model_capabilities(raw: dict[str, Any]) -> ProviderCapabilities:
     )
 
 
-def _error_result(message: str) -> StreamDone:
+def _error_result(message: str, *, code: str = "provider_error") -> StreamDone:
     return StreamDone(
         result=CompletionResult(
             message=ChatMessage(role="assistant", content=None),
             stop_reason="error",
             error=message,
+            error_code=code,
         )
     )
 

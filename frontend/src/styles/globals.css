@@ -288,3 +288,13 @@ kbd {
   color: var(--text-faint);
   font-size: var(--text-sm);
 }
+.panel-error {
+  padding: 1.5rem;
+  overflow: auto;
+  color: var(--text);
+  background: var(--ground);
+}
+
+.panel-error button {
+  margin: 0.5rem 0.5rem 0 0;
+}

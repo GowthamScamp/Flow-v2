@@ -230,3 +230,28 @@ Short ADR-style records of significant choices made during the production overha
 - **Verification boundary:** Planted credentials cover current logging, REST/WS,
   provider/vector/operation health and legacy audit exports. Task 1.9 must repeat
   these protections through the new diagnostics ZIP and native save action.
+
+## ADR-017 — Consistent public failures and isolated renderer recovery
+
+- **Status:** Implemented in task 1.8 (2026-10-04); final verification recorded in PROGRESS.md.
+- **Decision:** Keep legacy REST detail fields alongside canonical code, message, hint
+  and server-generated request ID. Publish the error-code enum through OpenAPI and
+  generated TypeScript. Apply security headers to every HTTP response, including
+  errors handled outside Starlette's user middleware. Unexpected failures return
+  friendly JSON while their redacted tracebacks stay in backend logs.
+- **Decision:** Carry provider error codes through completion results and agent events.
+  Normalize WebSocket errors at the envelope boundary so errors before connection
+  creation also have recovery hints. Reliable failed/cancelled run outcomes remain
+  task 2.6; this change does not claim those defects are fixed.
+- **Decision:** Give route, settings, conversation, artifact, runtime and sidebar
+  surfaces independent error boundaries. Retry remounts a failed panel; chunk imports
+  retry once and offer reload after a persistent failure. Retain React 18 compatibility.
+  Global failures notify the user and report only bounded error-class/surface metadata,
+  excluding messages, stacks, URLs and application state. Reports are deduplicated
+  in the renderer and capped at 30 per minute in the authenticated backend.
+- **Decision:** Replace silent exception bodies and broad silent suppression with
+  observed failures. Concrete filesystem, subprocess and SQLite contracts use narrow
+  exception tuples. Provider/plugin cleanup and advisory callbacks may raise arbitrary
+  Exceptions; their best-effort boundary logs them without replacing a primary failure.
+  Cancellation and other BaseExceptions always propagate. An AST regression prevents
+  reintroducing bare pass exception handlers.

@@ -6,6 +6,7 @@ import { AppProviders } from "./app/AppProviders";
 import { BrowserNavigationProvider } from "./app/navigation";
 import App from "./App";
 import { migrateLegacyStorage } from "./lib/storage/migrateLegacyStorage";
+import { installRendererErrorHandlers } from "./app/recovery";
 // Order matters: tokens and themes define the custom properties everything else
 // resolves against; styles.css carries the Tailwind directives plus the semantic
 // colour layer; the per-area sheets follow so they win over Tailwind utilities.
@@ -21,6 +22,8 @@ import "./styles/onboarding.css";
 import "./styles/hub.css";
 
 migrateLegacyStorage();
+const removeErrorHandlers = installRendererErrorHandlers();
+import.meta.hot?.dispose(removeErrorHandlers);
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

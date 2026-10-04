@@ -1,4 +1,6 @@
-import { lazy, Suspense, useEffect, useMemo, useRef } from "react";
+import { Suspense, useEffect, useMemo, useRef } from "react";
+import { lazyWithRetry } from "./app/recovery";
+import { ErrorBoundary } from "./app/ErrorBoundary";
 import { useLocation, useNavigate } from "./app/navigation";
 import { ApprovalDialog } from "./components/ApprovalDialog";
 import { ConfirmProvider } from "./components/ConfirmDialog";
@@ -9,23 +11,23 @@ import { FridayLogo } from "./components/brand/FridayLogo";
 import { useApp } from "./store/app";
 import { useTheme } from "./store/theme";
 
-const ModeHome = lazy(async () => {
+const ModeHome = lazyWithRetry(async () => {
   const module = await import("./components/ModeHome");
   return { default: module.ModeHome };
 });
-const Onboarding = lazy(async () => {
+const Onboarding = lazyWithRetry(async () => {
   const module = await import("./components/Onboarding");
   return { default: module.Onboarding };
 });
-const SettingsDrawer = lazy(async () => {
+const SettingsDrawer = lazyWithRetry(async () => {
   const module = await import("./components/SettingsDrawer");
   return { default: module.SettingsDrawer };
 });
-const Workbench = lazy(async () => {
+const Workbench = lazyWithRetry(async () => {
   const module = await import("./components/Workbench");
   return { default: module.Workbench };
 });
-const WorkflowLanding = lazy(async () => {
+const WorkflowLanding = lazyWithRetry(async () => {
   const module = await import("./components/WorkflowLanding");
   return { default: module.WorkflowLanding };
 });
@@ -203,17 +205,21 @@ export default function App() {
 
   return (
     <ConfirmProvider>
-      <Suspense fallback={<RouteFallback />}>{screen}</Suspense>
+      <ErrorBoundary panel name="Workspace" key={location.pathname.split("/")[1]}>
+        <Suspense fallback={<RouteFallback />}>{screen}</Suspense>
+      </ErrorBoundary>
       {settingsOpen && (
-        <Suspense fallback={null}>
-          <SettingsDrawer
-            bootstrap={bootstrap}
-            open
-            section={section}
-            onClose={closeSettings}
-            onSectionChange={syncSettingsSection}
-          />
-        </Suspense>
+        <ErrorBoundary panel name="Settings">
+          <Suspense fallback={null}>
+            <SettingsDrawer
+              bootstrap={bootstrap}
+              open
+              section={section}
+              onClose={closeSettings}
+              onSectionChange={syncSettingsSection}
+            />
+          </Suspense>
+        </ErrorBoundary>
       )}
       {/* A conversation mounts its own, in its top bar: this corner is where
           the composer's Send button sits. */}

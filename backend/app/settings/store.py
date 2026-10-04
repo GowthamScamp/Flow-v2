@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import threading
 from collections.abc import Iterator
@@ -329,7 +330,9 @@ class SettingsStore:
                             (json.dumps(payload), utc_now().isoformat()),
                         )
                     except (TypeError, ValueError):
-                        pass
+                        logging.getLogger(__name__).debug(
+                            "Handled failure in _migrate", exc_info=True
+                        )
                 conn.execute(
                     (
                         "INSERT OR REPLACE INTO "

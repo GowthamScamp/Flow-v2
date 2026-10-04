@@ -7,7 +7,6 @@ works on a bare machine. Read-only: no approval needed.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import re
 import shutil
 import subprocess
@@ -16,6 +15,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, ClassVar
 
+from ...logging_security import reported_failure
 from ...sandbox.jail import JailError, resolve_in_jail
 from ...sandbox.process import scrubbed_environment
 from ..base import Tool, ToolContext, ToolResult
@@ -156,7 +156,9 @@ def _ripgrep(pattern: str, root: Path, glob: Any) -> ToolResult | None:
     except Exception:
         if "proc" in locals() and proc.poll() is None:
             proc.kill()
-            with contextlib.suppress(Exception):
+            with reported_failure(
+                "ripgrep shutdown", expected=(OSError, subprocess.SubprocessError)
+            ):
                 proc.wait(timeout=5)
         return None  # fall through to the Python search
     if timed_out.is_set():

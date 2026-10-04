@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import logging
 import socket
 from html.parser import HTMLParser
 from urllib.parse import urlsplit, urlunsplit
@@ -79,7 +80,9 @@ def validate_url(url: str) -> str:
     try:
         ipaddress.ip_address(host.split("%", 1)[0])
     except ValueError:
-        pass
+        logging.getLogger(__name__).debug(
+            "Handled failure in validate_url", exc_info=True
+        )
     else:
         _assert_public_ip(host)
 

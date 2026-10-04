@@ -33,10 +33,13 @@ from . import config as config_module
 from .api_v1 import router as api_v1_router
 from .auth import auth_required
 from .desktop_control import router as desktop_control_router
+from .errors import ErrorResponse
 from .http_security import (
     RequestBodyLimitMiddleware,
+    RequestSecurityMiddleware,
     safe_http_error,
     safe_validation_error,
+    unexpected_error,
 )
 from .llm.select import active_backend_name
 from .memory.db import SessionStore
@@ -76,6 +79,10 @@ app = FastAPI(
     version="2.1.3",
     description="Local-first AI coding and research workspace.",
     lifespan=_lifespan,
+    responses={
+        status: {"model": ErrorResponse}
+        for status in (400, 401, 403, 404, 409, 413, 422, 500, 502, 503)
+    },
 )
 # A library document arrives as base64 in a JSON body and may be up to 20 MB,
 # which is far past the app-wide limit. Only its two upload routes get the
@@ -89,6 +96,7 @@ app.add_middleware(
 )
 app.add_exception_handler(RequestValidationError, safe_validation_error)
 app.add_exception_handler(StarletteHTTPException, safe_http_error)
+app.add_exception_handler(Exception, unexpected_error)
 
 # The packaged app is same-origin — the backend serves the very page that calls
 # it — so it needs no CORS at all. Only the Vite dev server, on a different
@@ -274,3 +282,20 @@ if _FRONTEND is not None:
 def frontend_is_bundled() -> bool:
     """Whether this process is also serving the UI (used by /health and tests)."""
     return _FRONTEND is not None
+
+
+app.add_middleware(
+    RequestSecurityMiddleware,
+    headers={
+        **_SPA_HEADERS,
+        "Content-Security-Policy": _SPA_HEADERS.get(
+            "Content-Security-Policy",
+            "default-src 'none'; object-src 'none'; "
+            "base-uri 'none'; frame-ancestors 'none'",
+        ),
+        "X-Frame-Options": "DENY",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+        "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+    },
+)

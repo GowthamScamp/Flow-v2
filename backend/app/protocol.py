@@ -17,6 +17,7 @@ from typing import Any
 
 from .agent.events import AgentEvent
 from .agent.serialize import usage_to_dict
+from .errors import error_fields
 
 PROTOCOL_VERSION = "1.0"
 PROTOCOL_VERSION_V2 = "2.0"
@@ -31,6 +32,13 @@ class RunIdentity:
     protocol_version: str = PROTOCOL_VERSION
 
     def envelope(self, event_type: str, payload: dict[str, Any]) -> dict[str, Any]:
+        if event_type == "error":
+            # Startup errors precede _Connection, so normalize at the shared
+            # envelope boundary as well as before durable run-event writes.
+            payload = {
+                **payload,
+                **error_fields(payload.get("code"), payload.get("message")),
+            }
         self.sequence += 1
         return {
             "version": self.protocol_version,
@@ -146,7 +154,7 @@ def canonical_event_payloads(event: AgentEvent) -> list[tuple[str, dict[str, Any
             )
         ]
     if event.type == "error":
-        return [("error", {"code": "run_error", "message": event.message})]
+        return [("error", error_fields(event.code, event.message))]
     # ``turn_end`` is emitted centrally by the connection as exactly one
     # ``run_completed`` after persistence has had a chance to finish.
     return []

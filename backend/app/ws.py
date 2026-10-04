@@ -41,9 +41,9 @@ socket. Everything is wrapped so a disconnect mid-turn tears down cleanly.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 import re
+import sqlite3
 import time
 import uuid
 from collections.abc import Coroutine
@@ -66,11 +66,19 @@ from .agent.factory import (
 from .agent.loop import AgentLoop
 from .audit import AuditLog, get_audit_log, redact_sensitive
 from .auth import auth_required, authorize_websocket, websocket_subprotocol
+from .errors import ErrorCode, error_fields, resolve_error_code
 from .llm.base import LLMClient
 from .llm.errors import ProviderError
 from .llm.factory import build_provider_client
 from .llm.select import active_backend_name
-from .memory.db import ArtifactRow, ResearchSourceRow, RunRow, SessionStore
+from .logging_security import reported_failure
+from .memory.db import (
+    ArtifactRow,
+    ResearchSourceRow,
+    RunRow,
+    SessionStore,
+    SessionStoreError,
+)
 from .memory.research_adapter import ResearchPersistence
 from .memory.vector import VectorStore, build_vector_store
 from .protocol import (
@@ -626,6 +634,11 @@ class _Connection:
         """Send one event in the stable v2 envelope, persisting it first."""
         if event_type in {"error", "run_completed", "notification", "retry"}:
             payload = redact_sensitive(payload)
+        if event_type == "error":
+            payload = {
+                **payload,
+                **error_fields(payload.get("code"), payload.get("message")),
+            }
         async with self._send_lock:
             frame = self._identity.envelope(event_type, payload)
             if (
@@ -634,7 +647,10 @@ class _Connection:
                 and self._identity.run_id is not None
                 and event_type not in {"prompt_ack"}
             ):
-                with contextlib.suppress(Exception):
+                with reported_failure(
+                    "run event persistence",
+                    expected=(OSError, sqlite3.Error, SessionStoreError),
+                ):
                     await self._store.append_run_event(
                         self._identity.run_id,
                         int(frame["sequence"]),
@@ -656,7 +672,10 @@ class _Connection:
                     "stopped": "cancelled",
                 }.get(str(payload.get("state")))
                 if runtime_state:
-                    with contextlib.suppress(Exception):
+                    with reported_failure(
+                        "run status persistence",
+                        expected=(OSError, sqlite3.Error, SessionStoreError),
+                    ):
                         await self._store.update_run_status(
                             self._identity.run_id, runtime_state
                         )
@@ -852,7 +871,10 @@ class _Connection:
                 and self._store is not None
                 and self._session_id is not None
             ):
-                with contextlib.suppress(Exception):
+                with reported_failure(
+                    "approval persistence",
+                    expected=(OSError, sqlite3.Error, SessionStoreError),
+                ):
                     await self._store.record_approval(
                         req_id,
                         self._session_id,
@@ -1443,7 +1465,10 @@ class _Connection:
                             )
                 except Exception:
                     if report_artifact is not None:
-                        with contextlib.suppress(Exception):
+                        with reported_failure(
+                            "failed report cleanup",
+                            expected=(OSError, sqlite3.Error, SessionStoreError),
+                        ):
                             await self._store.delete_artifact(report_artifact.id)
                         report_artifact = None
                     # Artifact persistence is part of successful synthesis.  Do
@@ -1592,7 +1617,7 @@ class _Connection:
         client = getattr(self._loop, "_llm", None)
         closer = getattr(client, "aclose", None)
         if closer is not None:
-            with contextlib.suppress(Exception):
+            with reported_failure("close"):
                 await closer()
 
     async def _audit_event(self, audit: AuditLog, event: AgentEvent) -> None:
@@ -1715,7 +1740,9 @@ class _Connection:
                 await self._store.set_title(self._session_id, title)
         except Exception:
             # Cosmetic; the end-of-turn write retries it.
-            pass
+            logging.getLogger(__name__).warning(
+                "Handled failure in _title_untitled_session", exc_info=True
+            )
 
     async def _index_turn(self, tail: list[ChatMessage]) -> None:
         """Summarize the turn as one memory: what was asked, what was answered."""
@@ -1741,7 +1768,7 @@ class _Connection:
 
     async def _report_memory_degraded(self, phase: str, exc: Exception) -> None:
         message = f"Qdrant memory is unavailable; continuing without {phase}."
-        with contextlib.suppress(Exception):
+        with reported_failure("_report_memory_degraded"):
             await self.send(
                 "error",
                 {
@@ -1763,7 +1790,7 @@ class _Connection:
 
     async def _send_soft_error(self) -> None:
         # A detached socket cannot receive the advisory persistence failure.
-        with contextlib.suppress(Exception):
+        with reported_failure("_send_soft_error"):
             await self.send(
                 "error",
                 {
@@ -2127,7 +2154,7 @@ async def chat_socket(ws: WebSocket) -> None:
             closer = getattr(provider_client, "aclose", None)
             if closer is not None:
                 # Cleanup must not replace the original session startup failure.
-                with contextlib.suppress(Exception):
+                with reported_failure("chat_socket"):
                     await closer()
         await ws.send_json(
             RunIdentity(
@@ -2588,7 +2615,9 @@ async def chat_socket(ws: WebSocket) -> None:
                 if conn.session_id is None or not cancel_session_run(conn.session_id):
                     conn.stop()
     except WebSocketDisconnect:
-        pass
+        logging.getLogger(__name__).debug(
+            "Handled failure in chat_socket", exc_info=True
+        )
     finally:
         if relay_task is not None:
             relay_task.cancel()
@@ -2606,13 +2635,23 @@ async def _guarded_run(conn: _Connection, text: str) -> None:
     try:
         await conn.run_prompt(text)
     except WebSocketDisconnect:
-        pass
+        logging.getLogger(__name__).debug(
+            "Handled failure in _guarded_run", exc_info=True
+        )
     except asyncio.CancelledError:
         raise
-    except Exception:
+    except Exception as exc:
         _log.exception("Unexpected turn failure")
-        with contextlib.suppress(Exception):
-            await conn.fail_run("The turn could not finish. Please try again.")
+        with reported_failure("_guarded_run"):
+            if isinstance(exc, ProviderError):
+                await conn.fail_run(
+                    str(redact_sensitive(str(exc))),
+                    code=resolve_error_code(
+                        exc.code, fallback=ErrorCode.PROVIDER_ERROR
+                    ),
+                )
+            else:
+                await conn.fail_run("The turn could not finish. Please try again.")
     finally:
         if conn.detached:
             await conn.close()

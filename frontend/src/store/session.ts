@@ -71,6 +71,7 @@ export interface ErrorItem {
   id: string;
   message: string;
   code?: string;
+  hint?: string;
 }
 /** A transient provider failure being retried — a warning, not a failure. */
 export interface RetryItem {
@@ -1049,7 +1050,7 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
         ...terminal,
         timeline: [
           ...s.timeline,
-          { kind: "error", id: nextId(), message: ev.message, code: ev.code },
+          { kind: "error", id: nextId(), message: ev.message, code: ev.code, hint: ev.hint },
         ],
       };
     }

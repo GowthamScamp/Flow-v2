@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import shutil
 import subprocess
@@ -206,8 +207,10 @@ async def _kill_container(name: str) -> None:
             env=scrubbed_environment(),
         )
         await asyncio.wait_for(proc.wait(), timeout=8)
-    except Exception:
-        pass
+    except (OSError, TimeoutError):
+        logging.getLogger(__name__).warning(
+            "Handled failure in _kill_container", exc_info=True
+        )
 
 
 def _cap(text: str) -> str:

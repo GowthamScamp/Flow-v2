@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+import logging
 import os
 import tempfile
 from collections.abc import AsyncIterator, Sequence
@@ -87,7 +88,9 @@ def _clean(value: JsonValue, secrets: Sequence[str]) -> JsonValue:
             try:
                 parsed = json.loads(value)
             except ValueError:
-                pass  # Malformed tool arguments must remain reproducible.
+                logging.getLogger(__name__).debug(
+                    "Handled failure in _clean", exc_info=True
+                )
             else:
                 cleaned_json = _clean(parsed, secrets)
                 if cleaned_json != parsed:

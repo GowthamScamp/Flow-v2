@@ -323,7 +323,12 @@ const ConversationItem = memo(function ConversationItem({ item }: { item: Timeli
   } else if (item.code === "stopped") {
     content = <div className="conversation-notice">{item.message}</div>;
   } else {
-    content = <div className="conversation-error">{item.message}</div>;
+    content = (
+      <div className="conversation-error">
+        {item.message}
+        {item.hint && <p>{item.hint}</p>}
+      </div>
+    );
   }
   return <div className={`transcript-item transcript-${item.kind}`}>{content}</div>;
 });

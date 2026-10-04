@@ -8,9 +8,9 @@ the question, from documents that persist across conversations.
 
 from __future__ import annotations
 
-import contextlib
 from typing import Any, ClassVar
 
+from ...logging_security import reported_failure
 from ..base import Tool, ToolContext, ToolResult
 
 _MIN_LIMIT = 1
@@ -90,7 +90,7 @@ class SearchDocumentsTool(Tool):
                 announced.add(hit.document_id)
                 # A failed announcement must not lose the answer: the chip is a
                 # convenience, the passages are the result.
-                with contextlib.suppress(Exception):
+                with reported_failure("execute"):
                     await ctx.cite_document(hit.document_id, hit.title)
         lines.append(
             "Cite the document by its title. If none of these actually answer the "

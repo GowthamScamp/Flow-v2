@@ -5,24 +5,27 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
-import contextlib
+import logging
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import threading
 import time
 import weakref
+from collections import deque
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi import Path as ApiPath
 from fastapi.responses import Response, StreamingResponse
 
 from . import config as config_module
 from .api.schemas import (
+    ClientErrorReport,
     DocumentCreate,
     DocumentReindex,
     FileWrite,
@@ -43,6 +46,7 @@ from .auth import auth_required, require_http_auth
 from .graph.view import DEFAULT_VIEW_NODES, MAX_FOCUS_DEPTH, MAX_VIEW_NODES
 from .llm.errors import ProviderError
 from .llm.registry import provider_catalog
+from .logging_security import reported_failure
 from .memory.db import SessionRow, SessionStore
 from .memory.vector import build_vector_store, flush_vector_deletions
 from .rag.ingest import IngestError
@@ -97,6 +101,29 @@ from .tools.code.diff import (
 
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_http_auth)])
 _last_retention_maintenance: tuple[str, float] | None = None
+_client_error_times: deque[float] = deque()
+
+
+@router.post("/diagnostics/client-error")
+async def report_client_error(
+    report: ClientErrorReport, request: Request
+) -> dict[str, bool]:
+    now = time.monotonic()
+    while _client_error_times and _client_error_times[0] < now - 60:
+        _client_error_times.popleft()
+    if len(_client_error_times) >= 30:
+        return {"accepted": False}
+    _client_error_times.append(now)
+    logging.getLogger("open_friday.renderer").warning(
+        "Renderer failure: kind=%s name=%s surface=%s request_id=%s",
+        report.kind,
+        report.name,
+        report.surface,
+        request.state.request_id,
+    )
+    return {"accepted": True}
+
+
 _checkpoint_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = (
     weakref.WeakValueDictionary()
 )
@@ -202,7 +229,7 @@ async def bootstrap() -> dict[str, Any]:
                     pending=cleanup["pending"],
                     error=cleanup["error"],
                 )
-        with contextlib.suppress(Exception):
+        with reported_failure("audit retention", expected=(OSError, UnicodeError)):
             await get_audit_log().prune_older_than(audit_cutoff)
         # Mark success only after session maintenance completes. Keying by the
         # data directory prevents one embedded/test instance from throttling a
@@ -559,7 +586,10 @@ async def test_search_profile(profile_id: str) -> SearchProfileTestResult:
             if isinstance(failure, SearchError)
             else "search provider test failed"
         )
-        with contextlib.suppress(Exception):
+        with reported_failure(
+            "search health persistence",
+            expected=(OSError, sqlite3.Error, SettingsStoreError),
+        ):
             await asyncio.to_thread(
                 service.record_search_health,
                 profile_id,

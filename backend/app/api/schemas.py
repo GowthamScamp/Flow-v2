@@ -15,6 +15,12 @@ class StrictRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
+class ClientErrorReport(StrictRequest):
+    kind: Literal["error", "unhandledrejection", "component", "chunk"]
+    name: str = Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9_.-]+$")
+    surface: str = Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9 _.-]+$")
+
+
 class SearchProfileTestResult(StrictRequest):
     ok: bool
     search_profile_id: str = Field(min_length=1, max_length=64)

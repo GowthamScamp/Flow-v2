@@ -2,22 +2,81 @@
 
 from __future__ import annotations
 
+import logging
 import re
+import uuid
 from collections.abc import Iterable
 
 from fastapi import Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .audit import redact_sensitive
+from .errors import ErrorCode, error_fields
 
 MAX_MUTATION_BODY = 8 * 1024 * 1024
 
 #: ``(method, full-match path pattern, byte limit)``. A route listed here gets
 #: its own ceiling instead of the app-wide one; every other route is unchanged.
 RouteBodyLimit = tuple[str, "re.Pattern[str]", int]
+
+
+class RequestSecurityMiddleware:
+    """Protect every HTTP response and correlate failures without trusting input."""
+
+    def __init__(self, app: ASGIApp, headers: dict[str, str]) -> None:
+        self.app = app
+        self.headers = headers
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        state = scope.setdefault("state", {})
+        state["request_id"] = uuid.uuid4().hex
+        state["security_headers"] = self.headers
+
+        async def secured_send(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                for name, value in self.headers.items():
+                    headers[name] = value
+                headers["X-Request-ID"] = state["request_id"]
+                if str(scope.get("path", "")).startswith(("/api/", "/health")):
+                    headers["Cache-Control"] = "no-store"
+            await send(message)
+
+        await self.app(scope, receive, secured_send)
+
+
+def _error_response(
+    request: Request,
+    *,
+    status: int,
+    code: object,
+    message: str | None = None,
+    detail: object = None,
+    headers: dict[str, str] | None = None,
+) -> JSONResponse:
+    request_id = getattr(request.state, "request_id", None) or uuid.uuid4().hex
+    response_headers = {
+        **(headers or {}),
+        **getattr(request.state, "security_headers", {}),
+        "X-Request-ID": request_id,
+        "Cache-Control": "no-store",
+    }
+    return JSONResponse(
+        status_code=status,
+        content={
+            **error_fields(code, message),
+            "request_id": request_id,
+            "detail": redact_sensitive(detail),
+        },
+        headers=response_headers,
+    )
 
 
 class RequestBodyLimitMiddleware:
@@ -111,23 +170,22 @@ class RequestBodyLimitMiddleware:
         code: str = "request_too_large",
         status: int = 413,
     ) -> None:
-        response = JSONResponse(
-            status_code=status,
-            content={
-                "detail": {
-                    "code": code,
-                    "message": (
-                        f"Request body exceeds the {limit}-byte limit."
-                        if status == 413
-                        else "Content-Length is invalid."
-                    ),
-                }
-            },
+        message = (
+            f"Request body exceeds the {limit}-byte limit."
+            if status == 413
+            else "Content-Length is invalid."
+        )
+        response = _error_response(
+            Request(scope, receive),
+            status=status,
+            code=code,
+            message=message,
+            detail={"code": code, "message": message},
         )
         await response(scope, receive, send)
 
 
-async def safe_validation_error(_request: Request, exc: Exception) -> JSONResponse:
+async def safe_validation_error(request: Request, exc: Exception) -> JSONResponse:
     """Exclude Pydantic's echoed input value, which may contain an API key."""
     if not isinstance(exc, RequestValidationError):
         raise exc
@@ -139,21 +197,32 @@ async def safe_validation_error(_request: Request, exc: Exception) -> JSONRespon
         }
         for error in exc.errors()
     ]
-    return JSONResponse(
-        status_code=422,
-        content={
-            "detail": {"code": "validation_error", "errors": redact_sensitive(errors)}
-        },
+    return _error_response(
+        request,
+        status=422,
+        code=ErrorCode.VALIDATION_ERROR,
+        detail={"code": "validation_error", "errors": errors},
     )
 
 
-async def safe_http_error(_request: Request, exc: Exception) -> JSONResponse:
+async def safe_http_error(request: Request, exc: Exception) -> JSONResponse:
     """Keep current REST error shapes while sanitizing details and headers."""
     if not isinstance(exc, HTTPException):
         raise exc
-    return JSONResponse(
-        status_code=exc.status_code,
-        content={"detail": redact_sensitive(exc.detail)},
+    detail = exc.detail
+    default_code = (
+        ErrorCode.NOT_FOUND if exc.status_code == 404 else ErrorCode.INTERNAL_ERROR
+    )
+    code = (
+        detail.get("code", default_code) if isinstance(detail, dict) else default_code
+    )
+    message = detail.get("message") if isinstance(detail, dict) else detail
+    return _error_response(
+        request,
+        status=exc.status_code,
+        code=code,
+        message=message if isinstance(message, str) else None,
+        detail=detail,
         headers={
             name: str(redact_sensitive(value, key=name))
             for name, value in (exc.headers or {}).items()
@@ -161,10 +230,20 @@ async def safe_http_error(_request: Request, exc: Exception) -> JSONResponse:
     )
 
 
+async def unexpected_error(request: Request, exc: Exception) -> JSONResponse:
+    logging.getLogger("open_friday.http").error(
+        "Unexpected REST failure",
+        exc_info=(type(exc), exc, exc.__traceback__),
+    )
+    return _error_response(request, status=500, code=ErrorCode.INTERNAL_ERROR)
+
+
 __all__ = [
     "MAX_MUTATION_BODY",
     "RequestBodyLimitMiddleware",
+    "RequestSecurityMiddleware",
     "RouteBodyLimit",
     "safe_http_error",
     "safe_validation_error",
+    "unexpected_error",
 ]

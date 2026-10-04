@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import io
 import json
+import logging
 import math
 import multiprocessing
 import os
@@ -18,6 +19,7 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import httpx
 
+from ...logging_security import reported_failure
 from ..base import Tool, ToolContext, ToolResult
 from .extract import UrlError, html_to_text, validate_public_destination, validate_url
 
@@ -419,7 +421,9 @@ async def _read_limited_body(response: Any) -> bytes:
             if int(content_length) > _MAX_BYTES:
                 raise ResponseTooLarge
         except ValueError:
-            pass
+            logging.getLogger(__name__).debug(
+                "Handled failure in _read_limited_body", exc_info=True
+            )
     if response.status_code in _REDIRECT_CODES or _is_unsupported_binary(
         response.headers.get("content-type", "").lower()
     ):
@@ -798,7 +802,7 @@ def _assign_windows_job(
         return None
     finally:
         if process_handle is not None:
-            with contextlib.suppress(Exception):
+            with reported_failure("_assign_windows_job"):
                 win32api.CloseHandle(process_handle)
 
 
@@ -806,11 +810,19 @@ def _close_windows_job(job: Any | None) -> None:
     if job is None:
         return
     try:
+        import pywintypes
         import win32api
-
+    except ImportError:
+        logging.getLogger(__name__).debug(
+            "Windows job support unavailable", exc_info=True
+        )
+        return
+    try:
         win32api.CloseHandle(job)
-    except Exception:
-        pass
+    except (OSError, pywintypes.error):
+        logging.getLogger(__name__).warning(
+            "Handled failure in _close_windows_job", exc_info=True
+        )
 
 
 async def _terminate_pdf_process(process: Any) -> None:

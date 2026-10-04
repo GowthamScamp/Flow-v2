@@ -246,6 +246,32 @@ describe("timeout versus cancellation", () => {
 });
 
 describe("error reporting", () => {
+  it("preserves structured error codes, recovery hints and request IDs", async () => {
+    const { api, ApiError } = await freshClient();
+    fetchMock.mockResolvedValue(
+      jsonResponse(
+        {
+          code: "provider_rate_limited",
+          message: "Provider is busy.",
+          hint: "Wait before retrying.",
+          request_id: "request-123",
+          detail: { message: "legacy provider detail" },
+        },
+        429,
+      ),
+    );
+    const error = await api("/providers/x/test").catch((failure: unknown) => failure);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({
+      status: 429,
+      code: "provider_rate_limited",
+      hint: "Wait before retrying.",
+      requestId: "request-123",
+    });
+    expect(String(error)).toContain("Wait before retrying.");
+    expect(String(error)).not.toContain("legacy provider detail");
+  });
+
   it("surfaces the message FastAPI put in detail", async () => {
     const { api } = await freshClient();
     fetchMock.mockResolvedValue(

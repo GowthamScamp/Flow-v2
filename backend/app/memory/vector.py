@@ -9,7 +9,6 @@ as an explicit degraded store rather than a silent fallback database.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import hashlib
 import math
 import os
@@ -21,6 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from ..audit import redact_sensitive
+from ..logging_security import reported_failure
 
 if TYPE_CHECKING:
     from fastembed import TextEmbedding
@@ -675,7 +675,7 @@ def _close_vector_store(store: VectorStore | None) -> None:
     if store is None:
         return
     # Cache invalidation/shutdown must still permit replacing a broken transport.
-    with contextlib.suppress(Exception):
+    with reported_failure("_close_vector_store"):
         store.close()
 
 

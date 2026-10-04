@@ -61,6 +61,7 @@ class CompletionResult:
     usage: Usage | None = None
     # Set only when stop_reason == "error".
     error: str | None = None
+    error_code: str | None = None
 
 
 @dataclass

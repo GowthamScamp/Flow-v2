@@ -11,6 +11,7 @@ import asyncio
 import codecs
 import contextlib
 import json
+import logging
 import os
 import shutil
 import socket
@@ -731,7 +732,9 @@ async def _terminate_posix_process_group(
             await asyncio.wait_for(process.wait(), timeout=graceful_timeout)
             return None
         except TimeoutError:
-            pass
+            logging.getLogger(__name__).debug(
+                "Handled failure in _terminate_posix_process_group", exc_info=True
+            )
 
     if not signal_group(9):
         try:

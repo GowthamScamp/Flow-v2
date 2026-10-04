@@ -149,6 +149,7 @@ class RetryEvent:
 @dataclass
 class ErrorEvent:
     message: str
+    code: str = "run_error"
     type: Literal["error"] = "error"
 
 

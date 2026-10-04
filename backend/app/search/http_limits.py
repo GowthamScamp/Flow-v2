@@ -17,6 +17,7 @@ depth for a server that ignores the request header.
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass
 from typing import Any
 
@@ -92,7 +93,9 @@ async def _read_stream(response: Any, *, max_bytes: int) -> bytes:
             if int(declared) > max_bytes:
                 raise SearchResponseTooLarge
         except ValueError:
-            pass
+            logging.getLogger(__name__).debug(
+                "Handled failure in _read_stream", exc_info=True
+            )
 
     chunks: list[bytes] = []
     size = 0

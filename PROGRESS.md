@@ -51,6 +51,7 @@ Task 1.2: **e0d90a7**. Its updated Python dev-lock audit reports no known vulner
 Task 1.3: **38b9bb1**; all seven hooks ran successfully during the commit.
 Task 1.5: **f023098**; all seven hooks passed. No push or tag.
 Task 1.6: **be1ecf3**; all seven hooks passed. No push or tag.
+Task 1.7: **42d39f4**; all seven hooks passed. No push or tag.
 
 Task 1.4 locally achievable implementation verified (live OpenRouter capture still pending):
 - Local implementation commit: **1524314**; all seven commit hooks passed.
@@ -85,7 +86,7 @@ runs the hooks again; lint compatibility probes also pass from the npm workspace
 
 ## Current todo checklist
 
-**8 of 81 implementation tasks locally complete; 73 tasks pending.** Discovery and the
+**9 of 81 implementation tasks locally complete; 72 tasks pending.** Discovery and the
 approved plan are complete and are separate from these 81 implementation tasks.
 
 - [x] 1.0 Dependency security patches and Tailwind 4 migration.
@@ -123,7 +124,22 @@ approved plan are complete and are separate from these 81 implementation tasks.
   Real Electron onboarding/chat/diagnostics/shutdown passes (27.4 s).
   Task 1.9 must additionally verify the new diagnostics ZIP/native save surface;
   that future export is not implemented or marked passed here.
-- [ ] 1.8 Consistent typed errors and security headers.
+- [x] 1.8 Consistent typed errors, security headers and renderer recovery.
+  Canonical REST code/message/hint/request_id retains legacy detail fields; the typed
+  registry is generated into the frontend contract. Every HTTP response is protected.
+  Provider codes survive completion/agent/wire conversion; startup wire errors have hints.
+  Panels recover independently; lazy imports retry once, then offer reload. Global errors
+  notify and report bounded metadata, excluding private messages/stacks/URLs/state.
+  Silent exception bodies are gone; narrow storage/subprocess failures are logged and
+  arbitrary plugin cleanup remains observable without masking primary failures/cancellation.
+  Ten new backend regressions pass; backend **886 passed / 4 existing privilege skips**.
+  Frontend **470 tests**, strict Windows/Linux types, lint/format/build/contracts/secrets,
+  13 native helpers and both browser persistence scenarios (20.0 s) pass. Real Electron
+  onboarding/chat/diagnostics/shutdown passes (24.8 s). Entry 156.7 KiB, largest lazy 622.6 KiB.
+  Acceptance caught a pathname-key remount on draft-to-session navigation: fixed with
+  a stable mode key and a dedicated lifecycle regression before successful reruns.
+  An early overlapping Electron attempt also collided with browser ports/artifact output;
+  final acceptance runs were sequential. The known Proactor reset remains task 1.9.
 - [ ] 1.9 Structured logs and diagnostics export.
 - [ ] Phase 2 (2.1–2.9): providers, retries, streaming outcomes, tools, context and usage accounting.
 - [ ] Phase 3 (3.1–3.8): navigation, settings autosave, shortcuts, accessible controls and responsive UI.

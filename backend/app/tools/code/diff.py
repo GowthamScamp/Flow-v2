@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import difflib
 import hashlib
+import logging
 import os
 import tempfile
 import uuid
@@ -108,7 +109,9 @@ def atomic_delete_text(path: Path, *, expected_sha256: str) -> None:
                 os.link(recovery, path)
                 recovery.unlink()
             except OSError:
-                pass
+                logging.getLogger(__name__).debug(
+                    "Handled failure in atomic_delete_text", exc_info=True
+                )
             raise WriteConflictError(
                 "file changed during delete; conflicting content was preserved "
                 f"as {recovery.name}"
@@ -120,7 +123,9 @@ def atomic_delete_text(path: Path, *, expected_sha256: str) -> None:
                 os.link(recovery, path)
                 recovery.unlink()
             except OSError:
-                pass
+                logging.getLogger(__name__).debug(
+                    "Handled failure in atomic_delete_text", exc_info=True
+                )
         raise
 
 

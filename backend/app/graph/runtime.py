@@ -19,13 +19,13 @@ Safety posture:
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import json
 import shutil
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from ..logging_security import reported_failure
 from ..operations.models import OperationKind, OperationRecord, OperationStatus
 from ..sandbox.process import (
     scrubbed_environment,
@@ -450,7 +450,7 @@ class GraphifyRuntime:
                     self._update_rearm.add(key)
                     task = self._build_tasks.get(key)
                     if task is not None:
-                        with contextlib.suppress(Exception):
+                        with reported_failure("_debounced_update"):
                             await asyncio.wait_for(task, timeout=3_600)
                     self._update_rearm.discard(key)
                 else:

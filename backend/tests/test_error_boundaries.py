@@ -1,0 +1,120 @@
+"""Consistent, actionable and secret-safe failures at the public boundary."""
+
+from __future__ import annotations
+
+import ast
+import asyncio
+from pathlib import Path
+
+import pytest
+from starlette.testclient import TestClient
+
+from app import api_v1
+from app.main import app
+
+
+def test_unexpected_rest_failure_is_structured_and_has_security_headers(monkeypatch):
+    def fail():
+        raise RuntimeError("private internal detail")
+
+    monkeypatch.setattr(api_v1, "get_settings_service", fail)
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.get("/api/v1/bootstrap")
+    assert response.status_code == 500
+    body = response.json()
+    assert body["code"] == "internal_error"
+    assert body["message"] and body["hint"]
+    assert "private internal detail" not in response.text
+    assert body["request_id"] == response.headers["X-Request-ID"]
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
+    assert "frame-ancestors 'none'" in response.headers["Content-Security-Policy"]
+
+
+@pytest.mark.parametrize("path", ["/health", "/api/v1/does-not-exist", "/"])
+def test_every_response_has_security_and_request_headers(path):
+    with TestClient(app) as client:
+        response = client.get(path)
+    assert response.headers["X-Frame-Options"] == "DENY"
+    assert response.headers["Referrer-Policy"] == "no-referrer"
+    assert len(response.headers["X-Request-ID"]) == 32
+    assert "object-src 'none'" in response.headers["Content-Security-Policy"]
+
+
+def test_error_code_registry_is_in_the_generated_contract():
+    from app.errors import ERROR_DEFINITIONS, ErrorCode
+
+    assert set(ERROR_DEFINITIONS) == set(ErrorCode)
+    schema = app.openapi()["components"]["schemas"]["ErrorCode"]
+    assert set(schema["enum"]) == {code.value for code in ErrorCode}
+    assert "provider_rate_limited" in schema["enum"]
+    assert all(item.message and item.hint for item in ERROR_DEFINITIONS.values())
+
+
+def test_wire_errors_preserve_the_provider_failure_code():
+    from app.agent.events import ErrorEvent
+    from app.protocol import canonical_event_payloads
+
+    events = canonical_event_payloads(
+        ErrorEvent(message="Provider is busy", code="provider_rate_limited")
+    )
+    assert events[0][1]["code"] == "provider_rate_limited"
+    assert events[0][1]["hint"]
+
+
+def test_no_backend_exception_is_silently_discarded():
+    failures = []
+    for path in (Path(__file__).parents[1] / "app").rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ExceptHandler) and any(
+                isinstance(statement, ast.Pass) for statement in node.body
+            ):
+                failures.append(f"{path.name}:{node.lineno}")
+    assert not failures, failures
+
+
+def test_startup_errors_have_recovery_hints_before_a_connection_exists():
+    from app.protocol import RunIdentity
+
+    frame = RunIdentity(session_id=None).envelope(
+        "error", {"code": "session_required", "message": "Create a session."}
+    )
+    assert frame["payload"]["code"] == "session_required"
+    assert frame["payload"]["hint"]
+    assert frame["sequence"] == 1
+
+
+def test_reported_cleanup_failure_logs_but_does_not_swallow_cancellation(caplog):
+    from app.logging_security import reported_failure
+
+    with reported_failure("test cleanup", expected=(OSError,)):
+        raise OSError("cleanup unavailable")
+    assert "test cleanup" in caplog.text
+    with pytest.raises(asyncio.CancelledError), reported_failure("cancelled cleanup"):
+        raise asyncio.CancelledError
+    with (
+        pytest.raises(ValueError),
+        reported_failure("narrow cleanup", expected=(OSError,)),
+    ):
+        raise ValueError("unexpected contract failure")
+
+
+def test_renderer_reports_reject_private_content_and_rate_limit(monkeypatch, caplog):
+    monkeypatch.setattr(api_v1, "_client_error_times", api_v1.deque())
+    payload = {"kind": "component", "name": "Error", "surface": "Artifacts"}
+    with TestClient(app) as client:
+        rejected = client.post(
+            "/api/v1/diagnostics/client-error",
+            json={**payload, "message": "private conversation"},
+        )
+        assert rejected.status_code == 422
+        assert "private conversation" not in rejected.text
+        for _ in range(30):
+            assert client.post(
+                "/api/v1/diagnostics/client-error", json=payload
+            ).json() == {"accepted": True}
+        assert client.post("/api/v1/diagnostics/client-error", json=payload).json() == {
+            "accepted": False
+        }
+    assert "private conversation" not in caplog.text
+    assert len(api_v1._client_error_times) == 30

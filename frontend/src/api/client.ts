@@ -33,6 +33,20 @@ import type {
   SearchProfileTestResult,
   SearchProfileUpdateInput,
 } from "./types";
+import type { components } from "./generated";
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code: components["schemas"]["ErrorCode"] | null,
+    readonly hint: string | null,
+    readonly requestId: string | null,
+  ) {
+    super(hint ? `${message} ${hint}` : message);
+    this.name = "ApiError";
+  }
+}
 
 let tokenPromise: Promise<string | null> | null = null;
 
@@ -124,13 +138,28 @@ export async function api<T>(
         ? (detail as Record<string, unknown>).message
         : undefined;
     const message =
-      detailMessage ?? detail ?? record?.message ?? `Request failed (${response.status})`;
-    throw new Error(typeof message === "string" ? message : JSON.stringify(message));
+      record?.message ?? detailMessage ?? detail ?? `Request failed (${response.status})`;
+    throw new ApiError(
+      typeof message === "string" ? message : JSON.stringify(message),
+      response.status,
+      typeof record?.code === "string" ? (record.code as components["schemas"]["ErrorCode"]) : null,
+      typeof record?.hint === "string" ? record.hint : null,
+      typeof record?.request_id === "string" ? record.request_id : null,
+    );
   }
   return body as T;
 }
 
 export const backend = {
+  reportClientError: (report: {
+    kind: "error" | "unhandledrejection" | "component" | "chunk";
+    name: string;
+    surface: string;
+  }) =>
+    api<{ accepted: boolean }>("/diagnostics/client-error", {
+      method: "POST",
+      body: JSON.stringify(report),
+    }),
   bootstrap: () => api<Bootstrap>("/bootstrap"),
   saveSettings: (settings: AppSettings) =>
     api<AppSettings>("/settings", { method: "PUT", body: JSON.stringify(settings) }),

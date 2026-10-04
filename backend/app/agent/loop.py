@@ -350,7 +350,10 @@ class AgentLoop:
                 return
 
             if result.stop_reason == "error":
-                yield ErrorEvent(message=result.error or "model request failed")
+                yield ErrorEvent(
+                    message=result.error or "model request failed",
+                    code=result.error_code or "run_error",
+                )
                 yield StateEvent(state="done")
                 yield TurnEndEvent()
                 return

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 
 from .audit import redact_sensitive
 
@@ -55,3 +56,23 @@ def install_logging_redaction() -> None:
 
         _installed_factory = factory
         logging.setLogRecordFactory(factory)
+
+
+@contextmanager
+def reported_failure(
+    operation: str,
+    *,
+    expected: tuple[type[Exception], ...] = (Exception,),
+) -> Iterator[None]:
+    """Report best-effort failures without replacing an existing primary error.
+
+    Callers narrow expected failures when the operation has a concrete contract.
+    Plugin/provider cleanup may raise arbitrary Exceptions; cancellation still
+    propagates because it derives from BaseException.
+    """
+    try:
+        yield
+    except expected:
+        logging.getLogger("open_friday.cleanup").warning(
+            "Best-effort operation failed: %s", operation, exc_info=True
+        )

@@ -254,7 +254,10 @@ class OllamaClient:
                 inspected = await self.show_model()
                 self._supports_tools = inspected.capabilities.tool_calling
             except Exception as exc:
-                yield _error_result(self._friendly_error(exc))
+                yield _error_result(
+                    self._friendly_error(exc),
+                    code=getattr(exc, "code", "provider_connection_error"),
+                )
                 return
         if request.tools and self._supports_tools is False:
             yield _error_result(
@@ -291,7 +294,10 @@ class OllamaClient:
                     )
                     await asyncio.sleep(delay)
                     continue
-                yield _error_result(self._friendly_error(exc))
+                yield _error_result(
+                    self._friendly_error(exc),
+                    code=getattr(exc, "code", "provider_connection_error"),
+                )
                 return
 
     async def _stream_once(
@@ -579,12 +585,13 @@ def _parse_datetime(value: Any) -> datetime | None:
         return None
 
 
-def _error_result(message: str) -> StreamDone:
+def _error_result(message: str, *, code: str = "provider_error") -> StreamDone:
     return StreamDone(
         result=CompletionResult(
             message=ChatMessage(role="assistant", content=None),
             stop_reason="error",
             error=message,
+            error_code=code,
         )
     )
 

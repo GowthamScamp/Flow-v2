@@ -103,6 +103,7 @@ export interface ErrorEvent {
   type: "error";
   message: string;
   code?: string;
+  hint?: string;
   retryable?: boolean;
 }
 export interface TurnEndEvent {
@@ -527,6 +528,7 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
           .object({
             message: z.string(),
             code: z.string().optional(),
+            hint: z.string().optional(),
             retryable: z.boolean().optional(),
           })
           .passthrough(),
@@ -537,6 +539,7 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
             type: "error",
             message: payload.message,
             code: payload.code,
+            hint: payload.hint,
             retryable: payload.retryable,
           }
         : null;
