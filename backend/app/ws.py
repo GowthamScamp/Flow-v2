@@ -64,9 +64,10 @@ from .agent.factory import (
     build_research_loop,
 )
 from .agent.loop import AgentLoop
-from .audit import AuditLog, get_audit_log
+from .audit import AuditLog, get_audit_log, redact_sensitive
 from .auth import auth_required, authorize_websocket, websocket_subprotocol
 from .llm.base import LLMClient
+from .llm.errors import ProviderError
 from .llm.factory import build_provider_client
 from .llm.select import active_backend_name
 from .memory.db import ArtifactRow, ResearchSourceRow, RunRow, SessionStore
@@ -623,6 +624,8 @@ class _Connection:
 
     async def send(self, event_type: str, payload: dict[str, Any]) -> None:
         """Send one event in the stable v2 envelope, persisting it first."""
+        if event_type in {"error", "run_completed", "notification", "retry"}:
+            payload = redact_sensitive(payload)
         async with self._send_lock:
             frame = self._identity.envelope(event_type, payload)
             if (
@@ -1562,6 +1565,7 @@ class _Connection:
         self._terminal_sent = True
 
     async def fail_run(self, message: str, code: str = "run_failed") -> None:
+        message = str(redact_sensitive(message))
         self._loop.seal_failed_turn()
         await asyncio.shield(self._persist_tail())
         await self.send(
@@ -1680,8 +1684,9 @@ class _Connection:
                         self._session_id, _title_from_prompt(first_user.content)
                     )
 
-        except Exception as exc:
-            await self._send_soft_error(f"could not save session: {exc}")
+        except Exception:
+            _log.exception("Could not persist session history")
+            await self._send_soft_error()
             return
 
         # Vector memory is intentionally isolated from relational persistence.
@@ -1756,12 +1761,19 @@ class _Connection:
                 error=str(exc),
             )
 
-    async def _send_soft_error(self, message: str) -> None:
+    async def _send_soft_error(self) -> None:
         # A detached socket cannot receive the advisory persistence failure.
         with contextlib.suppress(Exception):
             await self.send(
                 "error",
-                {"code": "persistence_error", "message": message, "fatal": False},
+                {
+                    "code": "persistence_error",
+                    "message": (
+                        "Could not save this conversation. "
+                        "Check available disk space and try again."
+                    ),
+                    "fatal": False,
+                },
             )
 
 
@@ -2095,6 +2107,15 @@ async def chat_socket(ws: WebSocket) -> None:
     except (
         Exception
     ) as exc:  # bad workspace, etc. — tell the client, don't 500 silently
+        _log.exception("Session startup failed")
+        startup_message = (
+            str(redact_sensitive(f"could not start {mode} mode: {exc}"))
+            if isinstance(exc, (ValueError, ProviderError))
+            else (
+                f"Could not start {mode} mode. "
+                "Check your provider and workspace in Settings and try again."
+            )
+        )
         # The provider client is built well before the loop that owns it, and
         # everything between can raise. Nothing else will ever close it on this
         # path: no `_Connection` was constructed, so `close()` -- which reaches
@@ -2116,7 +2137,7 @@ async def chat_socket(ws: WebSocket) -> None:
                 "error",
                 {
                     "code": "session_start_failed",
-                    "message": f"could not start {mode} mode: {exc}",
+                    "message": startup_message,
                 },
             )
         )
@@ -2588,9 +2609,10 @@ async def _guarded_run(conn: _Connection, text: str) -> None:
         pass
     except asyncio.CancelledError:
         raise
-    except Exception as exc:
+    except Exception:
+        _log.exception("Unexpected turn failure")
         with contextlib.suppress(Exception):
-            await conn.fail_run(f"turn failed: {exc}")
+            await conn.fail_run("The turn could not finish. Please try again.")
     finally:
         if conn.detached:
             await conn.close()

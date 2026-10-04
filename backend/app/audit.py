@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import re
+import threading
 import time
 from collections.abc import Iterator
 from itertools import islice
@@ -15,15 +16,36 @@ from typing import Any
 from .file_security import ensure_private_directory, ensure_private_file
 
 _REDACTED = "[REDACTED]"
+_KNOWN_SECRETS: set[str] = set()
+_SECRET_SNAPSHOT: tuple[str, ...] = ()
+_SECRET_LOCK = threading.RLock()
 _TOKEN_PATTERNS = [
     re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+"),
     re.compile(r"(?i)\b(?:sk|tvly|ghp|github_pat|xox[baprs])[-_][A-Za-z0-9_-]{8,}"),
     re.compile(
-        r"(?i)(\b(?:api[_-]?key|token|access[_-]?token|refresh[_-]?token|password|passwd|client[_-]?secret)\b\s*[:=]\s*)"
+        r"(?i)(\b(?:api[_-]?key|token|access[_-]?token|refresh[_-]?token|password|passwd|client[_-]?secret)\b['\"]?\s*[:=]\s*)"
         r"(?:['\"]?)[^\s,'\"}]+"
     ),
     re.compile(r"(?i)(https?://)[^/@:\s]+:[^/@\s]+@"),
+    re.compile(
+        r"(?im)(\b(?:authorization|proxy-authorization|cookie|set-cookie)['\"]?\s*[:=]\s*)"
+        r"[^\r\n]+"
+    ),
 ]
+
+
+def register_secret(value: str | None) -> None:
+    """Remember credential values only in memory, including retired credentials.
+
+    Short values are handled by key/header patterns to avoid replacing ordinary
+    words throughout logs. Never persist or expose this registry in diagnostics.
+    """
+    global _SECRET_SNAPSHOT
+    if value and len(value) >= 8:
+        with _SECRET_LOCK:
+            if value not in _KNOWN_SECRETS:
+                _KNOWN_SECRETS.add(value)
+                _SECRET_SNAPSHOT = tuple(sorted(_KNOWN_SECRETS, key=len, reverse=True))
 
 
 def _sensitive_key(key: object) -> bool:
@@ -54,6 +76,10 @@ def _sensitive_key(key: object) -> bool:
 
 def _redact_string(value: str) -> str:
     output = value
+    with _SECRET_LOCK:
+        secrets = _SECRET_SNAPSHOT
+    for secret in secrets:
+        output = output.replace(secret, _REDACTED)
     for index, pattern in enumerate(_TOKEN_PATTERNS):
         if index == 0:
             output = pattern.sub(f"Bearer {_REDACTED}", output)
@@ -61,6 +87,8 @@ def _redact_string(value: str) -> str:
             output = pattern.sub(lambda match: match.group(1) + _REDACTED, output)
         elif index == 3:
             output = pattern.sub(lambda match: match.group(1) + _REDACTED + "@", output)
+        elif index == 4:
+            output = pattern.sub(lambda match: match.group(1) + _REDACTED, output)
         else:
             output = pattern.sub(_REDACTED, output)
     return output

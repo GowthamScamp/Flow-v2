@@ -38,7 +38,7 @@ from .api.schemas import (
     WorkspaceEntryCreate,
     WorkspaceEntryRename,
 )
-from .audit import get_audit_log
+from .audit import get_audit_log, redact_sensitive
 from .auth import auth_required, require_http_auth
 from .graph.view import DEFAULT_VIEW_NODES, MAX_FOCUS_DEPTH, MAX_VIEW_NODES
 from .llm.errors import ProviderError
@@ -1169,7 +1169,7 @@ def _bounded_git_status(root: Path) -> dict[str, Any]:
             "available": False,
             "branch": None,
             "status": [],
-            "error": str(exc)[:500],
+            "error": str(redact_sensitive(str(exc), limit=500))[:500],
         }
 
     if timed_out.is_set():
@@ -1184,7 +1184,8 @@ def _bounded_git_status(root: Path) -> dict[str, Any]:
             "available": False,
             "branch": None,
             "status": [],
-            "error": "\n".join(lines)[:500] or "git status failed",
+            "error": str(redact_sensitive("\n".join(lines), limit=500))[:500]
+            or "git status failed",
         }
     branch = (
         lines[0].removeprefix("## ") if lines and lines[0].startswith("## ") else None
@@ -1284,7 +1285,7 @@ def _graph_status_payload(status: Any) -> dict[str, Any]:
         "edge_count": status.edge_count,
         "built_at": status.built_at.isoformat() if status.built_at else None,
         "graph_bytes": status.graph_bytes,
-        "last_error": status.last_error,
+        "last_error": redact_sensitive(status.last_error),
     }
 
 
@@ -1495,7 +1496,7 @@ def _document_payload(document: Any) -> dict[str, Any]:
         "media_type": document.media_type,
         "byte_size": document.byte_size,
         "status": document.status,
-        "error": document.error,
+        "error": redact_sensitive(document.error),
         "chunk_count": document.chunk_count,
         "created_at": document.created_at,
         "updated_at": document.updated_at,

@@ -6,6 +6,10 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const { redactText, createRedactedLineWriter } = require("../electron/log-security.cjs");
 
 const source = readFileSync(new URL("../electron/main.cjs", import.meta.url), "utf8");
 function shellFunction(name, endMarker, globals) {
@@ -90,6 +94,9 @@ test("startup configuration errors survive split stderr chunks", async () => {
     shuttingDown: false,
     authToken: "",
     log: () => {},
+    redactText,
+    createRedactedLineWriter,
+    nativeLogSecrets: () => [],
     stopBackend: async () => {},
     STARTUP_TIMEOUT_MS: 30_000,
     READY_PREFIX: "OPEN_FRIDAY_READY",

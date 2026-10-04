@@ -24,6 +24,7 @@ from typing import Any
 
 import httpx
 
+from ..audit import redact_sensitive
 from ..settings.models import ProviderKind, VllmMode, utc_now
 from ..settings.service import SettingsService, SettingsValidationError
 from .http_limits import IDENTITY_ENCODING, read_bounded_body
@@ -98,7 +99,7 @@ class _Runtime:
             "base_url": self.base_url,
             "pid": self.pid,
             "started_at": self.started_at,
-            "last_error": self.last_error,
+            "last_error": redact_sensitive(self.last_error),
         }
 
 
@@ -205,7 +206,12 @@ class VllmRuntimeSupervisor:
     async def logs(self, provider_id: str, limit: int = 300) -> dict[str, Any]:
         await self.status(provider_id)
         lines = list(self._runtime(provider_id).logs)[-max(1, min(limit, 1_000)) :]
-        return {"provider_id": provider_id, "lines": lines}
+        return {
+            "provider_id": provider_id,
+            "lines": [
+                redact_sensitive(line, limit=_LOG_MAX_LINE_CHARS) for line in lines
+            ],
+        }
 
     async def shutdown(self) -> None:
         """Stop every managed runtime owned by this supervisor."""
@@ -485,6 +491,7 @@ class VllmRuntimeSupervisor:
         # non-ASCII character unlucky enough to straddle one.
         decoder = codecs.getincrementaldecoder("utf-8")("replace")
         pending = ""
+        oversized = False
         while True:
             try:
                 chunk = await stream.read(_LOG_READ_CHUNK_BYTES)
@@ -494,21 +501,37 @@ class VllmRuntimeSupervisor:
                 continue
             if not chunk:
                 break
-            pending += decoder.decode(chunk)
-            pending = pending.replace("\r\n", "\n").replace("\r", "\n")
-            while "\n" in pending:
-                line, pending = pending.split("\n", 1)
-                self._append_log(runtime, label, line)
-            while len(pending) > _LOG_MAX_LINE_CHARS:
-                self._append_log(runtime, label, pending[:_LOG_MAX_LINE_CHARS])
-                pending = pending[_LOG_MAX_LINE_CHARS:]
+            segments = decoder.decode(chunk).replace("\r", "\n").split("\n")
+            for index, segment in enumerate(segments):
+                if not oversized:
+                    if len(pending) + len(segment) > _LOG_MAX_LINE_CHARS:
+                        pending = ""
+                        oversized = True
+                    else:
+                        pending += segment
+                if index < len(segments) - 1:
+                    self._append_log(
+                        runtime,
+                        label,
+                        (
+                            "[discarded oversized backend log line]"
+                            if oversized
+                            else pending
+                        ),
+                    )
+                    pending = ""
+                    oversized = False
         pending += decoder.decode(b"", final=True)
-        if pending:
+        if oversized:
+            self._append_log(runtime, label, "[discarded oversized backend log line]")
+        elif pending:
             self._append_log(runtime, label, pending)
 
     @staticmethod
     def _append_log(runtime: _Runtime, label: str, line: str) -> None:
-        text = line.rstrip()[:_LOG_MAX_LINE_CHARS]
+        text = str(redact_sensitive(line.rstrip(), limit=_LOG_MAX_LINE_CHARS))[
+            :_LOG_MAX_LINE_CHARS
+        ]
         if text:
             runtime.logs.append(f"[{label}] {text}")
 

@@ -31,6 +31,7 @@ const crypto = require("node:crypto");
 const path = require("node:path");
 const fs = require("node:fs");
 const http = require("node:http");
+const { redactText, createRedactedLineWriter } = require("./log-security.cjs");
 
 // STORAGE ANCHOR — do not rename to match the product.
 //
@@ -119,7 +120,7 @@ function applyDesktopPreferences(value) {
 }
 
 function log(...parts) {
-  const message = parts.join(" ");
+  const message = redactText(parts.join(" "), nativeLogSecrets());
   const boundedMessage =
     message.length > DESKTOP_LOG_ENTRY_MAX_CHARS
       ? `${message.slice(0, DESKTOP_LOG_ENTRY_MAX_CHARS)}… [truncated]`
@@ -146,6 +147,17 @@ function log(...parts) {
     /* logging must never break startup */
   }
   process.stdout.write(line);
+}
+
+function nativeLogSecrets() {
+  return [
+    authToken,
+    process.env.OPEN_FRIDAY_AUTH_TOKEN,
+    process.env.OPENROUTER_API_KEY,
+    process.env.TAVILY_API_KEY,
+    process.env.VLLM_API_KEY,
+    process.env.QDRANT_API_KEY,
+  ];
 }
 
 /** The default dark ground from styles.css. Shared by the window and the splash. */
@@ -422,6 +434,9 @@ function startBackend() {
     let settled = false;
     let buffer = "";
     let startupStderr = "";
+    const stderrLines = createRedactedLineWriter((line) => log("backend:", line), {
+      knownSecrets: nativeLogSecrets,
+    });
 
     const timer = setTimeout(() => {
       if (!settled) {
@@ -457,8 +472,9 @@ function startBackend() {
     backend.stderr.on("data", (chunk) => {
       const text = chunk.toString();
       if (!settled) startupStderr = (startupStderr + text).slice(-16_384);
-      log("backend:", text.trimEnd());
+      stderrLines.write(chunk);
     });
+    backend.stderr.on("end", () => stderrLines.end());
 
     backend.on("error", (err) => {
       if (settled) return;
@@ -477,7 +493,9 @@ function startBackend() {
           .find((line) => line.startsWith("Invalid configuration:"));
         reject(
           new Error(
-            configurationError?.slice(0, 2000) || `backend exited during startup (code ${code})`,
+            configurationError
+              ? redactText(configurationError, nativeLogSecrets()).slice(0, 2000)
+              : `backend exited during startup (code ${code})`,
           ),
         );
       } else if (!shuttingDown) {

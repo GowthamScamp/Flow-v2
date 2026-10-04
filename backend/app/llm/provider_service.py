@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import contextlib
+import logging
 from typing import Protocol, cast, runtime_checkable
 
+from ..audit import redact_sensitive
 from ..settings.models import (
     ModelInfo,
     ProviderKind,
@@ -170,11 +172,13 @@ class ProviderRuntimeService:
                 inference_verified=inference_verified,
             )
         except Exception as exc:
-            self._record_health(provider_id, healthy=False, error=str(exc))
+            logging.getLogger(__name__).exception("Provider connection test failed")
+            message = str(redact_sensitive(str(exc))) or type(exc).__name__
+            self._record_health(provider_id, healthy=False, error=message)
             return ProviderTestResult(
                 ok=False,
                 provider_id=provider_id,
-                message=str(exc)[:2_000] or type(exc).__name__,
+                message=message,
                 # Carried so the UI can distinguish "daemon down" from "model not
                 # pulled" from "key rejected" without substring-matching prose.
                 code=getattr(exc, "code", None),

@@ -8,7 +8,10 @@ from collections.abc import Iterable
 from fastapi import Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from .audit import redact_sensitive
 
 MAX_MUTATION_BODY = 8 * 1024 * 1024
 
@@ -138,7 +141,23 @@ async def safe_validation_error(_request: Request, exc: Exception) -> JSONRespon
     ]
     return JSONResponse(
         status_code=422,
-        content={"detail": {"code": "validation_error", "errors": errors}},
+        content={
+            "detail": {"code": "validation_error", "errors": redact_sensitive(errors)}
+        },
+    )
+
+
+async def safe_http_error(_request: Request, exc: Exception) -> JSONResponse:
+    """Keep current REST error shapes while sanitizing details and headers."""
+    if not isinstance(exc, HTTPException):
+        raise exc
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"detail": redact_sensitive(exc.detail)},
+        headers={
+            name: str(redact_sensitive(value, key=name))
+            for name, value in (exc.headers or {}).items()
+        },
     )
 
 
@@ -146,5 +165,6 @@ __all__ = [
     "MAX_MUTATION_BODY",
     "RequestBodyLimitMiddleware",
     "RouteBodyLimit",
+    "safe_http_error",
     "safe_validation_error",
 ]

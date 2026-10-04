@@ -15,6 +15,8 @@ import threading
 import uuid
 from typing import Protocol, runtime_checkable
 
+from ..audit import register_secret
+
 _ENV_NAME = re.compile(r"^[A-Z][A-Z0-9_]{0,127}$")
 
 
@@ -107,7 +109,9 @@ class EnvironmentSecretStore:
         if not _ENV_NAME.fullmatch(name):
             return None
         value = os.getenv(name)
-        return value.strip() if value and value.strip() else None
+        resolved = value.strip() if value and value.strip() else None
+        register_secret(resolved)
+        return resolved
 
     def delete(self, reference: str) -> None:
         # The application must never mutate the parent's environment.
@@ -179,9 +183,11 @@ class KeyringSecretStore:
         if not reference.startswith("keyring:"):
             return None
         try:
-            return self._backend.get_password(
+            value = self._backend.get_password(
                 self._service_name, reference.removeprefix("keyring:")
             )
+            register_secret(value)
+            return value
         except (
             Exception
         ) as exc:  # pragma: no cover - depends on host credential manager
@@ -407,7 +413,9 @@ class WindowsCredentialSecretStore:
             return None
         account = reference.removeprefix("keyring:")
         try:
-            return self._api.read(self._target(account))
+            value = self._api.read(self._target(account))
+            register_secret(value)
+            return value
         except SecretStoreError:
             raise
         except Exception as exc:
@@ -530,7 +538,9 @@ def _validate_secret(value: str) -> str:
         raise ValueError("secret value must not be empty")
     if len(value) > 16_384:
         raise ValueError("secret value is too large")
-    return value.strip()
+    secret = value.strip()
+    register_secret(secret)
+    return secret
 
 
 __all__ = [

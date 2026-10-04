@@ -20,6 +20,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
+from ..audit import redact_sensitive
+
 if TYPE_CHECKING:
     from fastembed import TextEmbedding
     from qdrant_client.models import Filter, PointStruct, ScoredPoint
@@ -122,7 +124,7 @@ class DisabledVectorStore:
 
 class UnavailableQdrantVectorStore:
     def __init__(self, error: str) -> None:
-        self.error = error[:2_000]
+        self.error = str(redact_sensitive(error))
 
     @property
     def name(self) -> str:
@@ -541,7 +543,7 @@ class QdrantVectorStore:
                 "adapter": self.name,
                 "healthy": False,
                 "url": self._url,
-                "error": str(exc)[:2_000],
+                "error": redact_sensitive(str(exc)),
             }
 
     def close(self) -> None:
@@ -694,7 +696,7 @@ async def flush_vector_deletions(
         try:
             await vectors.delete_session(session_id)
         except Exception as exc:
-            last_error = str(exc)[:2_000] or type(exc).__name__
+            last_error = str(redact_sensitive(str(exc))) or type(exc).__name__
             await sessions.fail_vector_deletion(session_id, last_error)
             continue
         await sessions.complete_vector_deletion(session_id)

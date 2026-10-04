@@ -21,6 +21,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 
+from ..audit import redact_sensitive
 from ..memory.db import DocumentRow, SessionStore
 from ..memory.vector import VectorStore
 from .chunker import chunk_text
@@ -154,7 +155,9 @@ class LibraryService:
             with suppress(Exception):
                 await self._vectors.forget_document(document_id)
             await self._store.set_document_status(
-                document_id, "failed", error=str(exc)[:2_000] or type(exc).__name__
+                document_id,
+                "failed",
+                error=str(redact_sensitive(str(exc))) or type(exc).__name__,
             )
             raise
         await self._store.set_document_status(document_id, "ready")

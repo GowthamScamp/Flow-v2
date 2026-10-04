@@ -291,6 +291,16 @@ def load_config(environment: Mapping[str, str] | None = None) -> Config:
                 f"Invalid configuration: {variable}: "
                 "set a value for the selected LLM_PROVIDER"
             )
+    from .audit import register_secret
+
+    for secret in (
+        cfg.tavily_api_key,
+        cfg.openrouter_api_key,
+        cfg.vllm_api_key,
+        cfg.qdrant_api_key,
+        cfg.auth_token,
+    ):
+        register_secret(secret)
     return cfg
 
 

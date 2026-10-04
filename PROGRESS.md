@@ -50,6 +50,7 @@ Local task commits: 1.0 **7911758**, 1.10 **65fc73c**, 1.1 **2e95958**.
 Task 1.2: **e0d90a7**. Its updated Python dev-lock audit reports no known vulnerabilities.
 Task 1.3: **38b9bb1**; all seven hooks ran successfully during the commit.
 Task 1.5: **f023098**; all seven hooks passed. No push or tag.
+Task 1.6: **be1ecf3**; all seven hooks passed. No push or tag.
 
 Task 1.4 locally achievable implementation verified (live OpenRouter capture still pending):
 - Local implementation commit: **1524314**; all seven commit hooks passed.
@@ -84,7 +85,7 @@ runs the hooks again; lint compatibility probes also pass from the npm workspace
 
 ## Current todo checklist
 
-**7 of 81 implementation tasks locally complete; 74 tasks pending.** Discovery and the
+**8 of 81 implementation tasks locally complete; 73 tasks pending.** Discovery and the
 approved plan are complete and are separate from these 81 implementation tasks.
 
 - [x] 1.0 Dependency security patches and Tailwind 4 migration.
@@ -112,7 +113,16 @@ approved plan are complete and are separate from these 81 implementation tasks.
   tests, lint/format/types/build/contracts/secret checks and two browser scenarios (18.5 s).
   Real Electron onboarding/chat/diagnostics/shutdown passes (26.5 s). Its authenticated
   transport probe checks upgrade independently of model setup so Settings stays reachable.
-- [ ] 1.7 End-to-end secret redaction.
+- [x] 1.7 Secret redaction in existing surfaces — 15 new backend regressions and
+  five native regressions pass. Backend records/tracebacks, credential values,
+  REST details/headers, WS failures and native split-chunk stderr are protected.
+  Health/operation/document/graph errors are redacted; legacy audit exports
+  re-redact on read. Oversized native/vLLM log lines are discarded while pipes drain.
+  Final backend 876/4 existing skips; frontend 463, 13 native helper tests,
+  lint/format/Windows/Linux types/build/contracts/secrets and browser acceptance pass.
+  Real Electron onboarding/chat/diagnostics/shutdown passes (27.4 s).
+  Task 1.9 must additionally verify the new diagnostics ZIP/native save surface;
+  that future export is not implemented or marked passed here.
 - [ ] 1.8 Consistent typed errors and security headers.
 - [ ] 1.9 Structured logs and diagnostics export.
 - [ ] Phase 2 (2.1–2.9): providers, retries, streaming outcomes, tools, context and usage accounting.

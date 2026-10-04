@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from ..audit import redact_sensitive
 from .models import (
     ACTIVE_PROVIDER_KINDS,
     AppSettings,
@@ -241,7 +242,9 @@ class SettingsService:
             ProviderHealth.HEALTHY if healthy else ProviderHealth.UNHEALTHY
         )
         profile.last_error = (
-            None if healthy else (error or "provider health check failed")[:2_000]
+            None
+            if healthy
+            else str(redact_sensitive(error or "provider health check failed"))[:2_000]
         )
         profile.last_checked_at = utc_now()
         return self._public(self.store.save_provider(profile))
@@ -390,7 +393,9 @@ class SettingsService:
             SearchProfileHealth.HEALTHY if healthy else SearchProfileHealth.UNHEALTHY
         )
         profile.last_error = (
-            None if healthy else (error or "search health check failed")[:2_000]
+            None
+            if healthy
+            else str(redact_sensitive(error or "search health check failed"))[:2_000]
         )
         profile.last_checked_at = utc_now()
         return self._search_public(self.store.save_search_profile(profile))
@@ -435,8 +440,11 @@ class SettingsService:
                 available = self.secrets.get(profile.secret_ref) is not None
             except SecretStoreError:
                 available = False
-        return ProviderProfilePublic.from_profile(
+        public = ProviderProfilePublic.from_profile(
             profile, credential_available=available
+        )
+        return public.model_copy(
+            update={"last_error": redact_sensitive(public.last_error)}
         )
 
     def _search_public(self, profile: SearchProfile) -> SearchProfilePublic:
@@ -446,7 +454,12 @@ class SettingsService:
                 available = self.secrets.get(profile.secret_ref) is not None
             except SecretStoreError:
                 available = False
-        return SearchProfilePublic.from_profile(profile, credential_available=available)
+        public = SearchProfilePublic.from_profile(
+            profile, credential_available=available
+        )
+        return public.model_copy(
+            update={"last_error": redact_sensitive(public.last_error)}
+        )
 
     @staticmethod
     def _validate_workspace_path(path: Path) -> None:

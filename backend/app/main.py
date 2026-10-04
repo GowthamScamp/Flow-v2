@@ -27,12 +27,17 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import config as config_module
 from .api_v1 import router as api_v1_router
 from .auth import auth_required
 from .desktop_control import router as desktop_control_router
-from .http_security import RequestBodyLimitMiddleware, safe_validation_error
+from .http_security import (
+    RequestBodyLimitMiddleware,
+    safe_http_error,
+    safe_validation_error,
+)
 from .llm.select import active_backend_name
 from .memory.db import SessionStore
 from .memory.vector import active_vector_name
@@ -83,6 +88,7 @@ app.add_middleware(
     ),
 )
 app.add_exception_handler(RequestValidationError, safe_validation_error)
+app.add_exception_handler(StarletteHTTPException, safe_http_error)
 
 # The packaged app is same-origin — the backend serves the very page that calls
 # it — so it needs no CORS at all. Only the Vite dev server, on a different

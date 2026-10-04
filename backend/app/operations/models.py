@@ -6,8 +6,9 @@ import uuid
 from datetime import datetime
 from enum import Enum, StrEnum
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from ..audit import redact_sensitive
 from ..clock import utc_now
 
 
@@ -59,6 +60,11 @@ class OperationRecord(BaseModel):
     updated_at: datetime = Field(default_factory=utc_now)
     started_at: datetime | None = None
     finished_at: datetime | None = None
+
+    @field_validator("error", "message")
+    @classmethod
+    def redact_diagnostic_text(cls, value: str | None) -> str | None:
+        return str(redact_sensitive(value))[:2_000] if value is not None else None
 
 
 __all__ = [

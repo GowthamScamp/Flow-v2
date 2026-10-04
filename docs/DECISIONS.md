@@ -206,3 +206,27 @@ Short ADR-style records of significant choices made during the production overha
 - **Scope:** Frontend VITE variables, packaging variables, OS/library integration and
   dynamic credential-store references keep their existing dedicated readers. The
   template regression accounts for every declared backend runtime variable.
+
+## ADR-016 — Secret-safe diagnostics and error boundaries
+
+- **Status:** Implemented and locally verified, task 1.7 (2026-10-04).
+- **Decision:** Apply the audit redaction filter at LogRecord creation so every
+  backend logger, including later Uvicorn handlers, receives sanitized printf
+  arguments and traceback text. Preserve useful traceback frames while preventing
+  a downstream formatter from regenerating the original exception text.
+- **Decision:** Register configured and resolved credential values only in process
+  memory. This also protects credentials without a recognizable provider prefix;
+  retain retired values until restart so delayed failures remain protected. Keep
+  credential references and OS storage names unchanged.
+- **Decision:** Redact HTTP error details/headers and WS error events before they
+  are sent or persisted. Unexpected turn/startup and persistence failures use
+  friendly messages and log their tracebacks. Preserve redacted actionable
+  configuration errors. Provider/search health, operation errors, document errors,
+  graph status and vector health also redact stored or returned error text.
+- **Decision:** Buffer complete native stderr lines with a UTF-8 decoder. Discard
+  oversized lines while continuing to drain the pipe: truncating arbitrary chunks
+  can expose a credential whose prefix crosses the boundary. Apply the same policy
+  to managed vLLM logs. Native file/stdout logging redacts before truncation.
+- **Verification boundary:** Planted credentials cover current logging, REST/WS,
+  provider/vector/operation health and legacy audit exports. Task 1.9 must repeat
+  these protections through the new diagnostics ZIP and native save action.

@@ -211,9 +211,9 @@ async def test_runtime_logs_survive_a_newline_free_stream():
         len(entry) <= runtime_module._LOG_MAX_LINE_CHARS + len("[stdout] ")
         for entry in runtime.logs
     )
-    assert "".join(entry.removeprefix("[stdout] ") for entry in runtime.logs) == (
-        oversized.decode()
-    )
+    # Splitting an oversized line can expose credentials across fragment
+    # boundaries. Keep draining the pipe, but discard the entire unsafe line.
+    assert list(runtime.logs) == ["[stdout] [discarded oversized backend log line]"]
 
 
 @pytest.mark.asyncio
