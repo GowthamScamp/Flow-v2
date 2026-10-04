@@ -33,6 +33,14 @@ Only these providers can be configured for new runs:
 Unsupported historical profiles are archived and hidden. Existing conversations
 and provider snapshots remain readable and can be explicitly rebound.
 
+In Settings → Providers, use Discover or Test to save the selected model's reported
+capabilities and context/output limits. Reasoning selectors show only reported effort
+levels; a token budget appears when the model supports one. These defaults are saved
+with the profile and apply to later model calls. Changing the endpoint or model clears
+incompatible reasoning defaults. For vLLM and custom servers that report only model
+names, set capability flags from the model's documentation. Unknown stays unknown;
+known unsupported image, PDF, tool and reasoning inputs are rejected before inference.
+
 ## Core behavior
 
 - Onboarding can be completed with no provider and no workspace.
@@ -287,7 +295,7 @@ Every shortcut shown in the interface reflects the configured binding.
 Default keys:
 
 | Action | Default |
-| --- | --- |
+| --------------------------- | -------------- |
 | Command palette | `Ctrl K` |
 | New conversation | `Ctrl N` |
 | Toggle conversation sidebar | `Ctrl B` |
@@ -306,7 +314,7 @@ controls.
 acts on, all off or conservative by default:
 
 | Preference | Effect |
-| --- | --- |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | Launch on startup | Registers open Friday as a login item. |
 | Restore window and panels | Reopens at the last size, position, and maximised state, clamped to a currently-connected display. On by default. |
 | Open logs when startup fails | Reveals the log file in the file manager if the backend cannot start. |
@@ -541,7 +549,7 @@ package and writes `SHA256SUMS-linux.txt`.
 ### Status of the last full run (2026-09-26, Windows 11 x64, v2.1.3)
 
 | Gate | Result |
-|---|---|
+| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
 | Release toolchains | Node.js 24.18.1 and Python 3.14.6 (Windows); Python 3.12 (Linux) |
 | Backend `pytest -q` (clean checkout `.venv`) | 785 passed, 4 platform-capability skips; warning-clean |
 | Backend `pytest -q` (clean `.release-venv`) | 785 passed, 4 platform-capability skips; warning-clean |

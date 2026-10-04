@@ -94,6 +94,8 @@ def _ollama(context: ProviderBuildContext) -> LLMClient:
         context_window=profile.context_window,
         default_max_tokens=profile.max_output_tokens,
         temperature=profile.temperature,
+        capabilities=profile.capabilities,
+        reasoning=profile.reasoning,
         supports_tools=profile.capabilities.tool_calling,
         # Ollama returns thinking in its own field, but only when the request
         # asks for it -- and rejects the flag on models that cannot reason, so
@@ -113,6 +115,8 @@ def _openai_compatible(context: ProviderBuildContext) -> LLMClient:
         base_url=profile.base_url,
         default_max_tokens=profile.max_output_tokens,
         temperature=profile.temperature,
+        capabilities=profile.capabilities,
+        reasoning=profile.reasoning,
         supports_tools=profile.capabilities.tool_calling,
         max_retries=1 if context.max_retries is None else context.max_retries,
         client=context.http_client,
@@ -131,6 +135,8 @@ def _openrouter(context: ProviderBuildContext) -> LLMClient:
         base_url=profile.base_url,
         default_max_tokens=profile.max_output_tokens,
         temperature=profile.temperature,
+        capabilities=profile.capabilities,
+        reasoning=profile.reasoning,
         supports_tools=profile.capabilities.tool_calling,
         max_retries=1 if context.max_retries is None else context.max_retries,
         client=context.http_client,
@@ -147,6 +153,8 @@ def _anthropic(context: ProviderBuildContext) -> LLMClient:
         base_url=profile.base_url,
         default_max_tokens=profile.max_output_tokens,
         temperature=profile.temperature,
+        capabilities=profile.capabilities,
+        reasoning=profile.reasoning,
         max_retries=1 if context.max_retries is None else context.max_retries,
         client=context.http_client,
     )

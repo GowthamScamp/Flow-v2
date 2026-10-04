@@ -20,9 +20,12 @@ from ..settings.models import (
 from .anthropic_content import anthropic_payload
 from .anthropic_stream import AnthropicStream
 from .base import CompletionRequest, StreamDone, StreamEvent
+from .controls import ReasoningOptions
 from .errors import ProviderConnectionError
 from .http_limits import IDENTITY_ENCODING, read_bounded_body
 from .http_utils import ProviderProtocolError, provider_error_details, token_count
+from .model_controls import prepare_request
+from .model_metadata import anthropic_capabilities, token_limit
 from .retry import (
     RetryPolicy,
     failure_kind,
@@ -46,6 +49,8 @@ class AnthropicClient:
         base_url: str = ANTHROPIC_DEFAULT_BASE_URL,
         default_max_tokens: int = 4096,
         temperature: float = 0.2,
+        capabilities: ProviderCapabilities | None = None,
+        reasoning: ReasoningOptions | None = None,
         max_retries: int = 1,
         base_backoff: float = 0.5,
         timeout: float = 90.0,
@@ -58,6 +63,8 @@ class AnthropicClient:
         self._base_url = normalize_provider_base_url(ProviderKind.ANTHROPIC, base_url)
         self._default_max_tokens = default_max_tokens
         self._temperature = temperature
+        self._capabilities = capabilities or ProviderCapabilities()
+        self._reasoning = reasoning
         self._retry_policy = RetryPolicy(max_retries, base_backoff)
         self._owns_client = client is None
         self._timeout = timeout
@@ -105,6 +112,9 @@ class AnthropicClient:
     async def _stream_once(
         self, request: CompletionRequest
     ) -> AsyncGenerator[StreamEvent, None]:
+        request = prepare_request(
+            request, self._capabilities, self._reasoning, self._default_max_tokens
+        )
         payload = self._payload(request)
         state = AnthropicStream(payload["max_tokens"])
         async with self._client.stream(
@@ -241,30 +251,15 @@ class AnthropicClient:
                         raise ProviderProtocolError(
                             "Anthropic model list has an invalid model"
                         )
-                    capabilities = raw.get("capabilities")
-                    capabilities = (
-                        capabilities if isinstance(capabilities, dict) else {}
-                    )
-
-                    def supported(
-                        key: str, values: dict[str, Any] = capabilities
-                    ) -> bool | None:
-                        field = values.get(key)
-                        value = (
-                            field.get("supported") if isinstance(field, dict) else None
-                        )
-                        return value if isinstance(value, bool) else None
-
                     models.append(
                         ModelInfo(
                             id=raw["id"],
                             name=raw.get("display_name") or raw["id"],
-                            context_window=token_count(raw.get("max_input_tokens")),
-                            capabilities=ProviderCapabilities(
-                                vision=supported("image_input"),
-                                reasoning=supported("thinking"),
-                                json_mode=supported("structured_outputs"),
+                            context_window=token_limit(
+                                raw.get("max_input_tokens"), context=True
                             ),
+                            max_output_tokens=token_limit(raw.get("max_tokens")),
+                            capabilities=anthropic_capabilities(raw),
                             details={k: v for k, v in raw.items() if k != "id"},
                         )
                     )
@@ -308,6 +303,7 @@ class AnthropicClient:
 
         request = CompletionRequest(
             messages=[ChatMessage(role="user", content="Reply with OK.")],
+            reasoning=ReasoningOptions(),
             max_tokens=8,
             tools=[
                 {
@@ -317,6 +313,8 @@ class AnthropicClient:
                 }
             ],
         )
+        if self._capabilities.tool_calling is False:
+            request.tools = []
         async for event in self.stream(request):
             if event.type == "done" and event.result.stop_reason == "error":
                 raise ProviderConnectionError(

@@ -2,14 +2,18 @@ import { useEffect, useRef, useState } from "react";
 import { backend } from "../api/client";
 import type {
   Bootstrap,
+  ModelInfo,
+  ProviderCapabilities,
   OperationRecord,
   ProviderKind,
   ProviderProfile,
   ProviderRuntimeStatus,
+  ReasoningOptions,
   VllmRuntimeConfig,
 } from "../api/types";
 import { providerNeedsApiKey, providerPresets, providerTemplates } from "../providers";
 import { useConfirm } from "./ConfirmDialog";
+import { ModelControls, unknownCapabilities } from "./ModelControls";
 
 interface Props {
   bootstrap: Bootstrap;
@@ -81,11 +85,21 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
   const [status, setStatus] = useState<Record<string, string>>({});
   const confirm = useConfirm();
   const [models, setModels] = useState<string[]>([]);
+  const [modelMetadata, setModelMetadata] = useState<ModelInfo[]>([]);
+  const [capabilities, setCapabilities] = useState<ProviderCapabilities>(unknownCapabilities);
+  const [reasoning, setReasoning] = useState<ReasoningOptions | null>(null);
+  const [contextWindow, setContextWindow] = useState(32768);
+  const [maxOutputTokens, setMaxOutputTokens] = useState(4096);
   const [runtimeStatus, setRuntimeStatus] = useState<Record<string, ProviderRuntimeStatus>>({});
   const [runtimeLogs, setRuntimeLogs] = useState<Record<string, string[]>>({});
   const [pullModel, setPullModel] = useState("");
   const [pullOperation, setPullOperation] = useState<OperationRecord | null>(null);
   const formGeneration = useRef(0);
+  const discoverRef = useRef(discover);
+  // Keep the pull timer stable while using the current form and endpoint.
+  useEffect(() => {
+    discoverRef.current = discover;
+  });
 
   useEffect(() => {
     let active = true;
@@ -164,7 +178,7 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
           setStatus((value) => ({ ...value, [next.provider_id]: `${next.message}${progress}` }));
           if (next.status === "succeeded") {
             setModel(next.target);
-            void discover(next.provider_id);
+            void discoverRef.current(next.provider_id);
           }
         })
         .catch((error) => {
@@ -195,6 +209,11 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
     setRuntime(defaultRuntime);
     setEnabled(true);
     setModels([]);
+    setModelMetadata([]);
+    setCapabilities(unknownCapabilities);
+    setReasoning(null);
+    setContextWindow(32768);
+    setMaxOutputTokens(4096);
     setPullModel("");
     setPullOperation(null);
   }
@@ -215,6 +234,11 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
     setRuntime(provider.runtime ?? defaultRuntime);
     setEnabled(provider.enabled);
     setModels([]);
+    setModelMetadata([]);
+    setCapabilities(provider.capabilities);
+    setReasoning(provider.reasoning ?? null);
+    setContextWindow(provider.context_window);
+    setMaxOutputTokens(provider.max_output_tokens);
     setPullModel(provider.model);
     setPullOperation(null);
   }
@@ -228,6 +252,10 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
         base_url: kind === "openrouter" ? providerPresets.openrouter.url : url,
         model,
         enabled,
+        capabilities,
+        reasoning,
+        context_window: contextWindow,
+        max_output_tokens: maxOutputTokens,
         ...(kind === "vllm" ? { runtime } : {}),
         ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
       };
@@ -278,12 +306,23 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
   }
 
   async function discover(providerId: string) {
+    const stored = bootstrap.providers.find((item) => item.id === providerId);
+    if (editing === providerId && stored && url !== stored.base_url) {
+      setStatus((value) => ({
+        ...value,
+        [providerId]: "Save the endpoint before discovering models.",
+      }));
+      return;
+    }
     const generation = formGeneration.current;
     setStatus((value) => ({ ...value, [providerId]: "Discovering models…" }));
     try {
       const found = await backend.models(providerId);
       if (generation === formGeneration.current) {
         setModels(found.map((item) => item.id));
+        setModelMetadata(found);
+        const selected = found.find((item) => item.id === model);
+        if (selected) applyMetadata(selected, true);
       }
       setStatus((value) => ({
         ...value,
@@ -297,6 +336,26 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
         [providerId]: error instanceof Error ? error.message : String(error),
       }));
     }
+  }
+
+  function applyMetadata(selected: ModelInfo | undefined, preserve = false) {
+    if (preserve && (kind === "vllm" || kind === "openai_compatible") && selected) {
+      setCapabilities((value) => ({
+        ...value,
+        ...Object.fromEntries(
+          Object.entries(selected.capabilities).filter(
+            ([key, item]) =>
+              item != null && (key !== "raw" || selected.capabilities.raw.length > 0),
+          ),
+        ),
+      }));
+    } else {
+      setCapabilities(selected?.capabilities ?? unknownCapabilities);
+    }
+    if (!preserve) setReasoning(null);
+    if (selected?.context_window) setContextWindow(selected.context_window);
+    if (selected?.max_output_tokens)
+      setMaxOutputTokens((value) => Math.min(value, selected.max_output_tokens!));
   }
 
   async function controlRuntime(providerId: string, action: "start" | "stop" | "restart") {
@@ -396,6 +455,14 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
       : false;
   const valid =
     name.trim() &&
+    Number.isInteger(contextWindow) &&
+    contextWindow >= 1024 &&
+    contextWindow <= 10_000_000 &&
+    Number.isInteger(maxOutputTokens) &&
+    maxOutputTokens >= 1 &&
+    maxOutputTokens <= 1_000_000 &&
+    (!reasoning?.thinking_budget ||
+      (reasoning.thinking_budget >= 1024 && reasoning.thinking_budget < maxOutputTokens)) &&
     (!providerNeedsApiKey(kind) || storedKey || apiKey.trim()) &&
     (kind !== "vllm" || runtime.mode === "external" || runtime.model_path);
 
@@ -519,7 +586,13 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
               <input
                 className="mono"
                 value={url}
-                onChange={(event) => setUrl(event.target.value)}
+                onChange={(event) => {
+                  formGeneration.current += 1;
+                  setUrl(event.target.value);
+                  setModelMetadata([]);
+                  setCapabilities(unknownCapabilities);
+                  setReasoning(null);
+                }}
               />
             </label>
           )}
@@ -568,7 +641,9 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
                 list="provider-model-options"
                 value={model}
                 onChange={(event) => {
+                  formGeneration.current += 1;
                   setModel(event.target.value);
+                  applyMetadata(modelMetadata.find((item) => item.id === event.target.value));
                   if (kind === "vllm") {
                     setRuntime({ ...runtime, served_model_name: event.target.value });
                   }
@@ -584,6 +659,36 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
               ))}
             </datalist>
           </label>
+
+          <label className="setting-row">
+            <span>Context window</span>
+            <input
+              type="number"
+              min={1024}
+              max={10_000_000}
+              step={1}
+              value={contextWindow}
+              onChange={(event) => setContextWindow(Number(event.target.value))}
+            />
+          </label>
+          <label className="setting-row">
+            <span>Maximum output tokens</span>
+            <input
+              type="number"
+              min={1}
+              max={1_000_000}
+              step={1}
+              value={maxOutputTokens}
+              onChange={(event) => setMaxOutputTokens(Number(event.target.value))}
+            />
+          </label>
+          <ModelControls
+            capabilities={capabilities}
+            onCapabilities={setCapabilities}
+            reasoning={reasoning}
+            onReasoning={setReasoning}
+            editable={kind === "vllm" || kind === "openai_compatible"}
+          />
 
           {kind === "ollama" && editing !== "new" && (
             <label className="setting-row">

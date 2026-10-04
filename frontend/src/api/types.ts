@@ -31,6 +31,25 @@ export type ThemeFamily = "friday" | "aurora" | "forest" | "sand" | "mono";
 /** Interactive hue. "default" defers to whatever the family sets. */
 export type ThemeAccent = "default" | "blue" | "violet" | "teal" | "amber" | "rose";
 
+export type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+export interface ReasoningOptions {
+  effort?: ReasoningEffort | null;
+  thinking_budget?: number | null;
+}
+export interface ProviderCapabilities {
+  tool_calling: boolean | null;
+  vision: boolean | null;
+  json_mode: boolean | null;
+  reasoning?: boolean | null;
+  reasoning_mandatory?: boolean | null;
+  pdf?: boolean | null;
+  reasoning_efforts?: ReasoningEffort[] | null;
+  thinking_budget?: boolean | null;
+  context_window?: number | null;
+  max_output_tokens?: number | null;
+  raw: string[];
+}
+
 export interface ProviderProfile {
   id: string;
   name: string;
@@ -40,12 +59,8 @@ export interface ProviderProfile {
   context_window: number;
   max_output_tokens: number;
   temperature: number;
-  capabilities: {
-    tool_calling: boolean | null;
-    vision: boolean | null;
-    json_mode: boolean | null;
-    raw: string[];
-  };
+  capabilities: ProviderCapabilities;
+  reasoning?: ReasoningOptions | null;
   runtime: VllmRuntimeConfig | null;
   enabled: boolean;
   last_health: "unknown" | "healthy" | "unhealthy";
@@ -79,6 +94,8 @@ export interface ProviderProfileCreateInput {
   context_window?: number;
   max_output_tokens?: number;
   temperature?: number;
+  capabilities?: ProviderCapabilities;
+  reasoning?: ReasoningOptions | null;
   runtime?: VllmRuntimeConfig;
   enabled?: boolean;
 }
@@ -92,6 +109,8 @@ export interface ProviderProfileUpdateInput {
   context_window?: number;
   max_output_tokens?: number;
   temperature?: number;
+  capabilities?: ProviderCapabilities;
+  reasoning?: ReasoningOptions | null;
   runtime?: VllmRuntimeConfig;
   enabled?: boolean;
 }
@@ -356,15 +375,12 @@ export interface ModelInfo {
   id: string;
   name: string;
   context_window: number | null;
-  capabilities: {
-    tool_calling: boolean | null;
-    vision: boolean | null;
-    json_mode: boolean | null;
-    raw: string[];
-  };
+  max_output_tokens?: number | null;
+  capabilities: ProviderCapabilities;
   size: number | null;
   modified_at: string | null;
   details: Record<string, unknown>;
+  pricing?: Record<string, string>;
 }
 
 export interface ProviderCatalogPreset {

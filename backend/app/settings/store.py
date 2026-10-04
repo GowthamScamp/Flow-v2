@@ -8,6 +8,7 @@ import sqlite3
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 
 from ..file_security import ensure_private_directory, ensure_private_file
@@ -15,13 +16,14 @@ from ..migrations import backup_before_upgrade, execute_statements
 from ..operations.models import OperationRecord, OperationStatus
 from .models import (
     AppSettings,
+    ModelInfo,
     ProviderProfile,
     SearchProfile,
     WorkspaceProfile,
     utc_now,
 )
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 #: Columns added in v7 for the Perplexica model overrides. `optimization_mode`
 #: is non-nullable in the model, so existing rows need a value rather than NULL.
@@ -525,6 +527,32 @@ class SettingsStore:
                     (10, utc_now().isoformat()),
                 )
                 conn.execute("PRAGMA user_version = 10")
+                current = 10
+            if current < 11:
+                columns = {
+                    row["name"]
+                    for row in conn.execute("PRAGMA table_info(provider_profiles)")
+                }
+                if "reasoning_json" not in columns:
+                    conn.execute(
+                        "ALTER TABLE provider_profiles ADD COLUMN reasoning_json TEXT"
+                    )
+                conn.execute("""
+                    CREATE TABLE IF NOT EXISTS provider_models (
+                        provider_id TEXT NOT NULL
+                            REFERENCES provider_profiles(id) ON DELETE CASCADE,
+                        base_url TEXT NOT NULL,
+                        model_id TEXT NOT NULL,
+                        payload_json TEXT NOT NULL,
+                        updated_at TEXT NOT NULL,
+                        PRIMARY KEY(provider_id, base_url, model_id)
+                    )
+                """)
+                conn.execute(
+                    "INSERT OR REPLACE INTO settings_migrations VALUES (?, ?)",
+                    (11, utc_now().isoformat()),
+                )
+                conn.execute("PRAGMA user_version = 11")
 
     # -- global application settings -------------------------------------
 
@@ -577,7 +605,9 @@ class SettingsStore:
             )
         return self._provider_from_row(row)
 
-    def save_provider(self, profile: ProviderProfile) -> ProviderProfile:
+    def save_provider(
+        self, profile: ProviderProfile, *, expected_updated_at: datetime | None = None
+    ) -> ProviderProfile:
         saved = ProviderProfile.model_validate(profile.model_dump())
         saved.updated_at = utc_now()
         values = (
@@ -591,6 +621,7 @@ class SettingsStore:
             saved.max_output_tokens,
             saved.temperature,
             saved.capabilities.model_dump_json(),
+            saved.reasoning.model_dump_json() if saved.reasoning else None,
             saved.runtime.model_dump_json() if saved.runtime else None,
             int(saved.enabled),
             int(saved.archived),
@@ -602,6 +633,19 @@ class SettingsStore:
         )
         try:
             with self._lock, self._connect() as conn:
+                if expected_updated_at is not None:
+                    conn.execute("BEGIN IMMEDIATE")
+                    previous = conn.execute(
+                        "SELECT updated_at FROM provider_profiles WHERE id=?",
+                        (saved.id,),
+                    ).fetchone()
+                    if (
+                        previous is None
+                        or previous["updated_at"] != expected_updated_at.isoformat()
+                    ):
+                        raise SettingsConflictError(
+                            "provider changed during model discovery"
+                        )
                 conn.execute(
                     (
                         "\n"
@@ -610,13 +654,13 @@ class SettingsStore:
                         "model, secret_ref,\n"
                         "                        context_window, "
                         "max_output_tokens, temperature,\n"
-                        "                        capabilities_json, "
+                        "                        capabilities_json, reasoning_json, "
                         "runtime_config_json, enabled, archived, last_health, "
                         "last_error,\n"
                         "                        last_checked_at, created_at, "
                         "updated_at\n"
                         "                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, "
-                        "?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\n"
+                        "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\n"
                         "                    ON CONFLICT(id) DO UPDATE SET\n"
                         "                        name=excluded.name,\n"
                         "                        kind=excluded.kind,\n"
@@ -632,6 +676,7 @@ class SettingsStore:
                         "temperature=excluded.temperature,\n"
                         "                        "
                         "capabilities_json=excluded.capabilities_json,\n"
+                        "reasoning_json=excluded.reasoning_json,\n"
                         "                        "
                         "runtime_config_json=excluded.runtime_config_json,\n"
                         "                        enabled=excluded.enabled,\n"
@@ -658,6 +703,58 @@ class SettingsStore:
         with self._lock, self._connect() as conn:
             conn.execute("DELETE FROM provider_profiles WHERE id = ?", (provider_id,))
         return profile
+
+    def save_models(
+        self, provider_id: str, base_url: str, models: list[ModelInfo]
+    ) -> None:
+        """Persist bounded metadata, never raw responses or transport credentials."""
+        if len(models) > 10_000:
+            raise SettingsStoreError("model catalog exceeds the storage limit")
+        values = []
+        total = 0
+        for model in models:
+            safe = model.model_copy(update={"details": {}})
+            payload = safe.model_dump_json()
+            if len(payload.encode("utf-8")) > 16_384:
+                raise SettingsStoreError("model metadata exceeds the storage limit")
+            total += len(payload.encode("utf-8"))
+            if total > 8_000_000:
+                raise SettingsStoreError("model catalog exceeds the storage limit")
+            values.append(
+                (provider_id, base_url, model.id, payload, utc_now().isoformat())
+            )
+        with self._lock, self._connect() as conn:
+            conn.executemany(
+                """
+                INSERT INTO provider_models VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(provider_id, base_url, model_id) DO UPDATE SET
+                    payload_json=excluded.payload_json, updated_at=excluded.updated_at
+            """,
+                values,
+            )
+
+            conn.execute(
+                """
+                DELETE FROM provider_models WHERE provider_id=? AND rowid NOT IN (
+                    SELECT rowid FROM provider_models WHERE provider_id=?
+                    ORDER BY updated_at DESC LIMIT 10000
+                )
+            """,
+                (provider_id, provider_id),
+            )
+
+    def get_model(
+        self, provider_id: str, base_url: str, model_id: str
+    ) -> ModelInfo | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT payload_json FROM provider_models
+                WHERE provider_id=? AND base_url=? AND model_id=?
+            """,
+                (provider_id, base_url, model_id),
+            ).fetchone()
+        return ModelInfo.model_validate_json(row["payload_json"]) if row else None
 
     # -- opaque non-provider credential references ----------------------
 
@@ -975,6 +1072,9 @@ class SettingsStore:
                     "max_output_tokens": row["max_output_tokens"],
                     "temperature": row["temperature"],
                     "capabilities": json.loads(row["capabilities_json"]),
+                    "reasoning": json.loads(row["reasoning_json"])
+                    if row["reasoning_json"]
+                    else None,
                     "runtime": (
                         json.loads(row["runtime_config_json"])
                         if row["runtime_config_json"]

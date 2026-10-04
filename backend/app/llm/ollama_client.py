@@ -28,6 +28,7 @@ from .base import (
     StreamReasoningDelta,
     StreamTextDelta,
 )
+from .controls import ReasoningOptions
 from .errors import ProviderConnectionError, ProviderError
 from .http_limits import IDENTITY_ENCODING, iter_bounded_utf8_lines, read_bounded_body
 from .http_utils import (
@@ -38,6 +39,8 @@ from .http_utils import (
     to_openai_tools,
     token_count,
 )
+from .model_controls import prepare_request
+from .model_metadata import ollama_capabilities, token_limit
 from .reasoning import ReasoningSplitter
 from .retry import (
     RetryPolicy,
@@ -62,6 +65,8 @@ class OllamaClient:
         context_window: int | None = None,
         default_max_tokens: int = 4_096,
         temperature: float = 0.2,
+        capabilities: ProviderCapabilities | None = None,
+        reasoning: ReasoningOptions | None = None,
         supports_tools: bool | None = None,
         supports_reasoning: bool | None = None,
         max_retries: int = 1,
@@ -74,6 +79,8 @@ class OllamaClient:
         self._context_window = context_window
         self._default_max_tokens = default_max_tokens
         self._temperature = temperature
+        self._capabilities = capabilities or ProviderCapabilities()
+        self._reasoning = reasoning
         self._supports_tools = supports_tools
         self._supports_reasoning = supports_reasoning
         self._retry_policy = RetryPolicy(
@@ -137,8 +144,10 @@ class OllamaClient:
         return ModelInfo(
             id=selected,
             name=selected,
-            context_window=_find_context_window(payload.get("model_info")),
-            capabilities=ProviderCapabilities.from_names(capability_names),
+            context_window=token_limit(
+                _find_context_window(payload.get("model_info")), context=True
+            ),
+            capabilities=ollama_capabilities(payload),
             details=details,
         )
 
@@ -161,6 +170,7 @@ class OllamaClient:
             messages=[ChatMessage(role="user", content="Reply with OK.")],
             temperature=0.0,
             max_tokens=8,
+            reasoning=ReasoningOptions(),
         )
         async for event in self.stream(request):
             if event.type != "done":
@@ -290,6 +300,9 @@ class OllamaClient:
     async def _stream_once(
         self, request: CompletionRequest
     ) -> AsyncGenerator[StreamEvent, None]:
+        request = prepare_request(
+            request, self._capabilities, self._reasoning, self._default_max_tokens
+        )
         options: dict[str, Any] = {
             "temperature": request.temperature
             if request.temperature is not None
@@ -313,16 +326,20 @@ class OllamaClient:
             )
         if request.tools and request.tool_choice != "none":
             payload["tools"] = to_openai_tools(request.tools)
-        if self._supports_reasoning:
+        if self._supports_reasoning and not self._capabilities.reasoning_efforts:
             # Opt in explicitly: Ollama returns thinking in its own field rather
             # than inline, but only when asked, and it rejects the flag outright
             # on models without the capability -- so this is gated on /api/show
             # having reported it, never sent speculatively.
             payload["think"] = True
         if request.reasoning is not None:
-            if (
-                request.reasoning.thinking_budget is not None
-                or request.reasoning.effort not in {None, "none"}
+            if request.reasoning.thinking_budget is not None or (
+                request.reasoning.effort not in {None, "none"}
+                and (
+                    self._capabilities.reasoning_efforts is None
+                    or request.reasoning.effort
+                    not in self._capabilities.reasoning_efforts
+                )
             ):
                 raise ProviderError(
                     "Discover this model's supported thinking controls "
@@ -331,6 +348,8 @@ class OllamaClient:
                 )
             if request.reasoning.effort == "none":
                 payload["think"] = False
+            elif request.reasoning.effort is not None:
+                payload["think"] = request.reasoning.effort
 
         content_parts: list[str] = []
         reasoning_parts: list[str] = []

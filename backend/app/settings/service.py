@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 from ..audit import redact_sensitive
@@ -9,6 +10,7 @@ from .models import (
     ACTIVE_PROVIDER_KINDS,
     AppSettings,
     MemorySecretUpdate,
+    ModelInfo,
     ProviderHealth,
     ProviderKind,
     ProviderProfile,
@@ -24,10 +26,11 @@ from .models import (
     WorkspaceProfile,
     WorkspaceProfileCreate,
     WorkspaceProfileUpdate,
+    normalize_provider_base_url,
     utc_now,
 )
 from .secrets import EnvironmentSecretStore, SecretStore, SecretStoreError
-from .store import SettingsNotFoundError, SettingsStore
+from .store import SettingsConflictError, SettingsNotFoundError, SettingsStore
 
 
 class SettingsValidationError(ValueError):
@@ -160,6 +163,34 @@ class SettingsService:
         candidate_data.update(update)
         candidate_data["updated_at"] = utc_now()
         # Validate non-secret changes before mutating the credential store.
+        target_url = normalize_provider_base_url(
+            current.kind, candidate_data["base_url"]
+        )
+        candidate_data["base_url"] = target_url
+        if (target_url, candidate_data["model"]) != (current.base_url, current.model):
+            cached = self.store.get_model(
+                provider_id, target_url, candidate_data["model"]
+            )
+            candidate_data["capabilities"] = (
+                (cached.capabilities.model_dump() if cached else {})
+                if "capabilities" not in update
+                else update["capabilities"]
+            )
+            if cached and current.kind not in {
+                ProviderKind.VLLM,
+                ProviderKind.OPENAI_COMPATIBLE,
+            }:
+                candidate_data["capabilities"] = cached.capabilities.model_dump()
+            if "reasoning" not in request.model_fields_set:
+                candidate_data["reasoning"] = None
+            if cached and cached.context_window and "context_window" not in update:
+                candidate_data["context_window"] = cached.context_window
+            if cached and cached.max_output_tokens:
+                candidate_data["max_output_tokens"] = min(
+                    candidate_data["max_output_tokens"], cached.max_output_tokens
+                )
+        if "reasoning" in request.model_fields_set:
+            candidate_data["reasoning"] = request.reasoning
         ProviderProfile.model_validate(candidate_data)
 
         old_ref = current.secret_ref
@@ -188,6 +219,45 @@ class SettingsService:
         if old_ref and old_ref != new_ref:
             self.secrets.delete(old_ref)
         return self._public(saved)
+
+    def record_model_metadata(
+        self, provider_id: str, base_url: str, models: list[ModelInfo]
+    ) -> None:
+        self.store.save_models(provider_id, base_url, models)
+        current = self.get_provider_profile(provider_id)
+        if current.base_url != base_url:
+            return
+        selected = next((model for model in models if model.id == current.model), None)
+        if selected is None:
+            return
+        # Generic servers often return IDs only. Preserve the user's explicit
+        # flags there instead of erasing them with an all-unknown catalog row.
+        caps = selected.capabilities.model_dump(exclude_none=True, exclude={"raw"})
+        next_caps = (
+            current.capabilities.model_copy(update=caps)
+            if current.kind in {ProviderKind.VLLM, ProviderKind.OPENAI_COMPATIBLE}
+            else selected.capabilities.model_copy(deep=True)
+        )
+        next_caps.raw |= selected.capabilities.raw
+        try:
+            next_caps.validate_reasoning(current.reasoning)
+        except ValueError:
+            current.reasoning = None
+        current.capabilities = next_caps
+        if selected.context_window is not None:
+            current.context_window = selected.context_window
+            current.capabilities.context_window = selected.context_window
+        if selected.max_output_tokens is not None:
+            current.max_output_tokens = min(
+                current.max_output_tokens, selected.max_output_tokens
+            )
+            current.capabilities.max_output_tokens = selected.max_output_tokens
+        try:
+            self.store.save_provider(current, expected_updated_at=current.updated_at)
+        except SettingsConflictError:
+            logging.getLogger(__name__).debug(
+                "Discarded stale model discovery metadata"
+            )
 
     def delete_provider(self, provider_id: str) -> ProviderProfilePublic:
         deleted = self.store.delete_provider(provider_id)

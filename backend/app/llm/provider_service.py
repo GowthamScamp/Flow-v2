@@ -26,6 +26,11 @@ class ModelDiscoveryClient(Protocol):
     async def list_models(self) -> list[ModelInfo]: ...
 
 
+@runtime_checkable
+class ModelInspectionClient(Protocol):
+    async def show_model(self, model: str | None = None) -> ModelInfo: ...
+
+
 class ProviderRuntimeService:
     def __init__(
         self,
@@ -54,7 +59,22 @@ class ProviderRuntimeService:
         try:
             if not isinstance(client, ModelDiscoveryClient):
                 return []
-            return await client.list_models()
+            models = await client.list_models()
+            if (
+                profile.kind is ProviderKind.OLLAMA
+                and profile.model
+                and any(profile.model in {item.id, item.name} for item in models)
+                and isinstance(client, ModelInspectionClient)
+            ):
+                inspected = await client.show_model(profile.model)
+                models = [
+                    inspected if profile.model in {item.id, item.name} else item
+                    for item in models
+                ]
+            self.settings.record_model_metadata(
+                provider_id, profile.base_url or "", models
+            )
+            return models
         finally:
             await _close(client)
 
@@ -75,7 +95,11 @@ class ProviderRuntimeService:
             ),
         )
         try:
-            return await client.show_model(model)
+            inspected = await client.show_model(model)
+            self.settings.record_model_metadata(
+                provider_id, profile.base_url or "", [inspected]
+            )
+            return inspected
         finally:
             await _close(client)
 
@@ -115,11 +139,15 @@ class ProviderRuntimeService:
                         f"before running the agent.",
                         code="model_missing",
                     )
-                if profile.kind is ProviderKind.OLLAMA:
+                if profile.kind is ProviderKind.OLLAMA and (
+                    selected is None or selected.capabilities.pdf is None
+                ):
                     selected = await self.inspect_model(provider_id, profile.model)
                 if selected is not None:
-                    profile.capabilities = selected.capabilities
-                    self.settings.store.save_provider(profile)
+                    self.settings.record_model_metadata(
+                        provider_id, profile.base_url or "", [selected]
+                    )
+                    profile = self.settings.get_provider_profile(provider_id)
                 # Ollama is in this set now. Discovery proves the daemon answers
                 # and /api/show proves the model is installed, but neither loads
                 # weights or runs the model, so an Ollama profile used to pass a
@@ -153,7 +181,10 @@ class ProviderRuntimeService:
                         # models, so probing with one there would fail a healthy
                         # profile -- and claiming tool support was verified when
                         # it was not would be worse than saying nothing.
-                        tools_verified = profile.kind is not ProviderKind.OLLAMA
+                        tools_verified = (
+                            profile.kind is not ProviderKind.OLLAMA
+                            and profile.capabilities.tool_calling is not False
+                        )
                     finally:
                         await _close(client)
             self._record_health(provider_id, healthy=True)

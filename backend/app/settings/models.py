@@ -11,6 +11,7 @@ import ipaddress
 import re
 import uuid
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 from enum import Enum, StrEnum
 from pathlib import Path
 from typing import Any, Literal
@@ -26,6 +27,7 @@ from pydantic import (
 )
 
 from ..clock import utc_now
+from ..llm.controls import ReasoningEffort, ReasoningOptions
 
 OLLAMA_DEFAULT_BASE_URL = "http://127.0.0.1:11434"
 ANTHROPIC_DEFAULT_BASE_URL = "https://api.anthropic.com"
@@ -169,7 +171,42 @@ class ProviderCapabilities(StrictModel):
     vision: bool | None = None
     json_mode: bool | None = None
     reasoning: bool | None = None
+    reasoning_mandatory: bool | None = None
+    pdf: bool | None = None
+    reasoning_efforts: list[ReasoningEffort] | None = Field(default=None, max_length=7)
+    thinking_budget: bool | None = None
+    context_window: int | None = Field(
+        default=None, strict=True, ge=1024, le=10_000_000
+    )
+    max_output_tokens: int | None = Field(default=None, strict=True, ge=1, le=1_000_000)
     raw: set[str] = Field(default_factory=set, max_length=64)
+
+    @field_validator("reasoning_efforts")
+    @classmethod
+    def unique_efforts(
+        cls, value: list[ReasoningEffort] | None
+    ) -> list[ReasoningEffort] | None:
+        return list(dict.fromkeys(value)) if value is not None else None
+
+    def validate_reasoning(self, value: ReasoningOptions | None) -> None:
+        if value is None:
+            return
+        if self.reasoning_mandatory is True and value.effort == "none":
+            raise ValueError("This model requires reasoning")
+        if self.reasoning is False and (
+            value.effort not in {None, "none"} or value.thinking_budget is not None
+        ):
+            raise ValueError("This model does not support reasoning")
+        if value.thinking_budget is not None and self.thinking_budget is False:
+            raise ValueError("This model does not support a thinking budget")
+        if (
+            value.effort is not None
+            and self.reasoning_efforts is not None
+            and value.effort not in self.reasoning_efforts
+        ):
+            raise ValueError(
+                "This model does not support the selected reasoning effort"
+            )
 
     @field_validator("raw")
     @classmethod
@@ -482,6 +519,7 @@ class ProviderProfile(StrictModel):
     max_output_tokens: int = Field(default=4_096, ge=1, le=1_000_000)
     temperature: float = Field(default=0.2, ge=0.0, le=2.0)
     capabilities: ProviderCapabilities = Field(default_factory=ProviderCapabilities)
+    reasoning: ReasoningOptions | None = None
     runtime: VllmRuntimeConfig | None = None
     enabled: bool = True
     archived: bool = False
@@ -509,6 +547,7 @@ class ProviderProfile(StrictModel):
 
     @model_validator(mode="after")
     def normalize_and_validate(self) -> ProviderProfile:
+        self.capabilities.validate_reasoning(self.reasoning)
         # Bypass assignment validation here to avoid recursively re-entering
         # this model validator while storing the canonical form.
         object.__setattr__(
@@ -543,6 +582,7 @@ class ProviderProfileCreate(StrictModel):
     max_output_tokens: int = Field(default=4_096, ge=1, le=1_000_000)
     temperature: float = Field(default=0.2, ge=0.0, le=2.0)
     capabilities: ProviderCapabilities = Field(default_factory=ProviderCapabilities)
+    reasoning: ReasoningOptions | None = None
     runtime: VllmRuntimeConfig | None = None
     enabled: bool = True
 
@@ -570,6 +610,7 @@ class ProviderProfileUpdate(StrictModel):
     max_output_tokens: int | None = Field(default=None, ge=1, le=1_000_000)
     temperature: float | None = Field(default=None, ge=0.0, le=2.0)
     capabilities: ProviderCapabilities | None = None
+    reasoning: ReasoningOptions | None = None
     runtime: VllmRuntimeConfig | None = None
     enabled: bool | None = None
 
@@ -584,6 +625,7 @@ class ProviderProfilePublic(StrictModel):
     max_output_tokens: int
     temperature: float
     capabilities: ProviderCapabilities
+    reasoning: ReasoningOptions | None = None
     runtime: VllmRuntimeConfig | None
     enabled: bool
     last_health: ProviderHealth
@@ -1188,13 +1230,53 @@ class AppSettings(StrictModel):
 
 
 class ModelInfo(StrictModel):
-    id: str
-    name: str
-    context_window: int | None = None
+    id: str = Field(min_length=1, max_length=200)
+    name: str = Field(min_length=1, max_length=500)
+    context_window: int | None = Field(
+        default=None, strict=True, ge=1024, le=10_000_000
+    )
+    max_output_tokens: int | None = Field(default=None, strict=True, ge=1, le=1_000_000)
     capabilities: ProviderCapabilities = Field(default_factory=ProviderCapabilities)
     size: int | None = None
     modified_at: datetime | None = None
     details: dict[str, Any] = Field(default_factory=dict)
+    pricing: dict[str, str] = Field(default_factory=dict, max_length=16)
+
+    @model_validator(mode="after")
+    def apply_limits(self) -> ModelInfo:
+        limits = {}
+        if self.context_window is not None:
+            limits["context_window"] = self.context_window
+        if self.max_output_tokens is not None:
+            limits["max_output_tokens"] = self.max_output_tokens
+        object.__setattr__(
+            self, "capabilities", self.capabilities.model_copy(update=limits)
+        )
+        return self
+
+    @field_validator("pricing", mode="before")
+    @classmethod
+    def safe_pricing(cls, value: object) -> dict[str, str]:
+        if not isinstance(value, dict):
+            return {}
+        result = {}
+        for key in (
+            "prompt",
+            "completion",
+            "image",
+            "input_cache_read",
+            "input_cache_write",
+        ):
+            price = value.get(key)
+            if not isinstance(price, str) or len(price) > 32:
+                continue
+            try:
+                number = Decimal(price)
+            except InvalidOperation:
+                continue
+            if number.is_finite() and 0 <= number <= 1000:
+                result[key] = price
+        return result
 
 
 class ProviderTestResult(StrictModel):
@@ -1210,6 +1292,10 @@ class ProviderTestResult(StrictModel):
     # True only when a real streamed completion was performed. Discovering a
     # model list proves the endpoint answers, not that inference works.
     inference_verified: bool = False
+
+
+class ModelCatalog(StrictModel):
+    models: list[ModelInfo]
 
 
 __all__ = [

@@ -28,6 +28,7 @@ from .base import (
     StreamReasoningDelta,
     StreamTextDelta,
 )
+from .controls import ReasoningOptions
 from .errors import ProviderConnectionError, ProviderError
 from .http_limits import IDENTITY_ENCODING, read_bounded_body
 from .http_utils import (
@@ -39,6 +40,8 @@ from .http_utils import (
     to_openai_tools,
     token_count,
 )
+from .model_controls import prepare_request
+from .model_metadata import reasoning_metadata, token_limit
 from .reasoning import ReasoningSplitter
 from .retry import (
     RetryPolicy,
@@ -69,6 +72,8 @@ class OpenAICompatibleClient:
         base_url: str = OPENAI_DEFAULT_BASE_URL,
         default_max_tokens: int = 4_096,
         temperature: float = 0.2,
+        capabilities: ProviderCapabilities | None = None,
+        reasoning: ReasoningOptions | None = None,
         supports_tools: bool | None = None,
         max_retries: int = 1,
         base_backoff: float = 0.5,
@@ -95,6 +100,8 @@ class OpenAICompatibleClient:
         self._model = model.strip()
         self._default_max_tokens = default_max_tokens
         self._temperature = temperature
+        self._capabilities = capabilities or ProviderCapabilities()
+        self._reasoning = reasoning
         self._supports_tools = supports_tools
         self._retry_policy = RetryPolicy(
             max_retries=max_retries, base_backoff=base_backoff
@@ -137,8 +144,14 @@ class OpenAICompatibleClient:
                 ModelInfo(
                     id=model_id,
                     name=str(raw.get("name") or model_id),
-                    context_window=_as_int(raw.get("context_length")),
+                    context_window=token_limit(raw.get("context_length"), context=True),
+                    max_output_tokens=token_limit(
+                        raw.get("top_provider", {}).get("max_completion_tokens")
+                        if isinstance(raw.get("top_provider"), dict)
+                        else None
+                    ),
                     capabilities=capabilities,
+                    pricing=raw.get("pricing", {}),
                     details={k: v for k, v in raw.items() if k not in {"id"}},
                 )
             )
@@ -164,7 +177,10 @@ class OpenAICompatibleClient:
             ],
             temperature=0.0,
             max_tokens=8,
+            reasoning=ReasoningOptions(),
         )
+        if self._supports_tools is False:
+            request.tools = []
         async for event in self.stream(request):
             if event.type != "done":
                 continue
@@ -206,6 +222,9 @@ class OpenAICompatibleClient:
     async def _stream_once(
         self, request: CompletionRequest
     ) -> AsyncGenerator[StreamEvent, None]:
+        request = prepare_request(
+            request, self._capabilities, self._reasoning, self._default_max_tokens
+        )
         payload: dict[str, Any] = {
             "model": self._model,
             "messages": to_openai_messages(request.messages),
@@ -611,9 +630,10 @@ def _model_capabilities(raw: dict[str, Any]) -> ProviderCapabilities:
         raw_names.update(supported)
     if modalities is not None:
         raw_names.update(f"input:{value}" for value in modalities)
-    return ProviderCapabilities(
+    capabilities = ProviderCapabilities(
         tool_calling=None if supported is None else "tools" in supported,
         vision=None if modalities is None else bool({"image", "video"} & modalities),
+        pdf=None if modalities is None else "file" in modalities,
         json_mode=(
             None
             if supported is None
@@ -627,6 +647,9 @@ def _model_capabilities(raw: dict[str, Any]) -> ProviderCapabilities:
             )
         ),
         raw=raw_names,
+    )
+    return ProviderCapabilities.model_validate(
+        {**capabilities.model_dump(), **reasoning_metadata(raw)}
     )
 
 

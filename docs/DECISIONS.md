@@ -358,3 +358,24 @@ Short ADR-style records of significant choices made during the production overha
   never clears archived flags; factories reject archived profiles even if a damaged
   row says enabled. New profiles, Settings and headless selection share the adapter.
 - **Source:** [OpenAI output token limits](https://developers.openai.com/api/docs/guides/token-counting).
+
+## ADR-023 — Keep model metadata scoped to endpoint and model
+
+- **Status:** Implemented and locally verified for task 2.4 (2026-10-04).
+- **Decision:** Backed-up settings migration v11 adds a bounded model catalog and
+  profile reasoning preferences. Catalog keys include provider ID, canonical endpoint
+  and model ID; switching identity clears incompatible defaults. Store selected model
+  context/output limits and safe decimal pricing separately from untrusted raw responses.
+- **Decision:** Use reported Anthropic effort/type flags, OpenRouter reasoning options
+  and Ollama thinking.values. Omitted effort metadata hides the selector; mandatory
+  reasoning excludes disable. Unknown capabilities remain unknown. Generic/vLLM
+  settings allow explicit flags when discovery only supplies model IDs.
+- **Decision:** Validate controls and known image/PDF/tool restrictions before network
+  access and cap output at discovered limits. Connection probes bypass selected thinking
+  defaults and omit unsupported tool schemas. Direct attachment UI remains task 4.4;
+  library ingestion is separate from native image/PDF model input.
+- **Decision:** Guard metadata writes with endpoint/model identity and an optimistic
+  timestamp checked inside a write transaction; stale discoveries remain advisory.
+- **Sources:** [Claude model metadata](https://platform.claude.com/docs/en/api/http/models/retrieve),
+  [OpenRouter reasoning discovery](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens),
+  [Ollama thinking controls](https://docs.ollama.com/capabilities/thinking).

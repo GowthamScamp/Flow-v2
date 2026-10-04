@@ -8,8 +8,13 @@ from typing import Any
 import httpx
 
 from ..agent.events import ChatMessage
-from ..settings.models import OPENROUTER_DEFAULT_BASE_URL, ProviderKind
+from ..settings.models import (
+    OPENROUTER_DEFAULT_BASE_URL,
+    ProviderCapabilities,
+    ProviderKind,
+)
 from .base import CompletionRequest
+from .controls import ReasoningOptions
 from .errors import ProviderConnectionError
 from .http_utils import ProviderErrorDetails
 from .openai_compatible_client import OpenAICompatibleClient
@@ -26,6 +31,8 @@ class OpenRouterClient(OpenAICompatibleClient):
         base_url: str = OPENROUTER_DEFAULT_BASE_URL,
         default_max_tokens: int = 4_096,
         temperature: float = 0.2,
+        capabilities: ProviderCapabilities | None = None,
+        reasoning: ReasoningOptions | None = None,
         supports_tools: bool | None = None,
         max_retries: int = 1,
         base_backoff: float = 0.5,
@@ -38,6 +45,8 @@ class OpenRouterClient(OpenAICompatibleClient):
             base_url=base_url,
             default_max_tokens=default_max_tokens,
             temperature=temperature,
+            capabilities=capabilities,
+            reasoning=reasoning,
             supports_tools=supports_tools,
             max_retries=max_retries,
             base_backoff=base_backoff,
@@ -97,7 +106,10 @@ class OpenRouterClient(OpenAICompatibleClient):
             ],
             temperature=0.0,
             max_tokens=8,
+            reasoning=ReasoningOptions(),
         )
+        if self._supports_tools is False:
+            request.tools = []
         async for event in self.stream(request):
             if event.type != "done":
                 continue

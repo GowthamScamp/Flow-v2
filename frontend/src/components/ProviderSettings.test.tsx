@@ -16,8 +16,51 @@ vi.mock("../api/client", () => ({
     providerRuntime: vi.fn(async () => ({ state: "stopped" })),
     providerCatalog: vi.fn(async () => []),
     models: vi.fn(async () => []),
+    updateProvider: vi.fn(),
   },
 }));
+
+it("shows only discovered reasoning efforts and saves the selected default", async () => {
+  const reasoningProvider = provider({
+    capabilities: {
+      tool_calling: true,
+      vision: false,
+      json_mode: false,
+      reasoning: true,
+      reasoning_efforts: ["low", "high"],
+      thinking_budget: false,
+      raw: [],
+    },
+  });
+  vi.mocked(backend.updateProvider).mockResolvedValue(reasoningProvider);
+  render(
+    <ProviderSettingsPanel
+      bootstrap={bootstrap({ providers: [reasoningProvider] })}
+      refresh={vi.fn(async () => {})}
+      onSelect={vi.fn(async () => {})}
+      onRuntimeChange={vi.fn()}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const control = screen.getByLabelText("Reasoning effort");
+  expect(screen.queryByRole("option", { name: "medium" })).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("Thinking budget")).not.toBeInTheDocument();
+  fireEvent.change(control, { target: { value: "high" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save provider" }));
+  await waitFor(() =>
+    expect(backend.updateProvider).toHaveBeenCalledWith(
+      "ollama",
+      expect.objectContaining({ reasoning: { effort: "high" } }),
+    ),
+  );
+});
+
+it("hides reasoning controls on a model without thinking", () => {
+  renderPanel();
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  expect(screen.queryByLabelText("Reasoning effort")).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("Thinking budget")).not.toBeInTheDocument();
+});
 
 vi.mock("./ConfirmDialog", () => ({
   useConfirm: () => vi.fn(async () => true),

@@ -8,6 +8,7 @@
 > no push is authorized; the US$5 total OpenRouter cap remains in force.
 
 Verified execution checkpoints (details and commands in PROGRESS.md):
+
 - [x] **1.0** — security patch, audits, Windows artifacts/fuses/smokes and renderer screenshot audit (7911758).
 - [x] **1.10** — migration ledger/backups, WAL recovery, retention, future-version refusal and failure rollback.
 - [x] **1.1** — fresh setup with spaces, automatic missing-renderer build and real Electron flow verified.
@@ -58,6 +59,13 @@ Verified execution checkpoints (details and commands in PROGRESS.md):
   pass with zero recorded application console problems. Live Anthropic: not run,
   no key. Model capability persistence/control gating remains 2.4.
 
+- [ ] **2.3** — generic compatible endpoints locally verified; required live OpenRouter
+      check remains unavailable. Archived profiles retain their state. Details in PROGRESS.md.
+- [x] **2.4** — endpoint/model-scoped capabilities, discovered limits, safe pricing and
+      reasoning defaults persist through backed-up settings v11. Unknown controls remain hidden;
+      known unsupported inputs fail before inference. Final source gate: 1,163 backend tests / four
+      existing skips, 481 frontend tests and browser acceptance pass; details in PROGRESS.md.
+
 This is the hand-off for the coding agent that finishes the production overhaul. It is self-contained: read it
 top to bottom once, then work task by task. Everything here is derived from the Phase 0 audit carried out on
 2026-10-02 and recorded in the repository.
@@ -72,10 +80,10 @@ top to bottom once, then work task by task. Everything here is derived from the 
 ## 1. Status
 
 | Phase | Name | State | Tasks |
-| --- | --- | --- | --- |
+| ----- | ---------------------------------- | -------------------------------------------------------------------------- | ----- |
 | 0 | Discovery & audit | **Done** (`712c441`) | — |
 | 1 | Foundations | Locally achievable work verified; 1.4 live OpenRouter prerequisite remains | 11 |
-| 2 | Shared core | 2.1–2.3 and 2.5 locally verified; 2.3 live prerequisite pending; 2.4 next | 9 |
+| 2     | Shared core                        | 2.1–2.5 locally verified; 2.3 live prerequisite pending; 2.6 next          | 9     |
 | 3 | App shell, design system, UI sweep | Pending | 8 |
 | 4 | Chat mode | Pending | 12 |
 | 5 | Code mode | Pending | 12 |
@@ -84,13 +92,13 @@ top to bottom once, then work task by task. Everything here is derived from the 
 | 8 | Hardening | Pending | 5 |
 | 9 | Final verification | Pending | 6 |
 
-**81 tasks in scope; 11 locally verified, 70 remaining.** Use the approved ordering in PLAN.md, retaining every
+**81 tasks in scope; 14 complete, 67 pending (including live prerequisites).** Use the approved ordering in PLAN.md, retaining every
 acceptance criterion in section 7 below.
 
 ### Read these first (all in the repo)
 
 | File | What it gives you |
-| --- | --- |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | `docs/OVERHAUL_SPEC.md` | The full product spec (the source of truth for every requirement). |
 | `AUDIT.md` | Architecture map, check results, 47 defects with repro and evidence, 81-row spec gap list, graphify measurements. |
 | `PLAN.md` | The same task list as below with sizes, risks and the three architecture recommendations. |
@@ -106,7 +114,7 @@ acceptance criterion in section 7 below.
 ## 2. Open decisions — ask the owner, use the safe default until answered
 
 | # | Question | Safe default until answered |
-| --- | --- | --- |
+| --- | ----------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | D1 | Proposed ADRs (ADR-001 desktop only, ADR-003 hybrid graph engine, ADR-004 Sigma renderer, ADR-007 Anthropic defaults) | Proceed with them as written; record any owner objection as a superseding ADR. |
 | D2 | May the branch be pushed to GitHub so the CI workflows actually run? | **Do not push.** Validate workflows locally (actionlint, plus running the same commands locally). |
 | D3 | Project LICENSE (MIT / Apache-2.0 / proprietary)? The repo has none (B-029) and the packaged app will bundle graphify (Apache-2.0). | **Do not choose a license.** Prepare THIRD_PARTY_NOTICES anyway; leave B-029 open. |
@@ -231,7 +239,7 @@ npm --prefix desktop run smoke:local-rag:packaged
     → `qa-artifacts/<AUDIT_LABEL>/<width>-<scheme>/*.png` + `report.json` (gitignored). **Run it alone**: it
     captures onboarding first and needs a fresh backend; the repro spec seeds settings.
     `$env:AUDIT_LABEL="after-phase3"; npx playwright test specs/audit-screens.spec.ts`
-  - `specs/audit-repros.spec.ts` — **characterization tests** that assert today's *defective* behaviour for
+  - `specs/audit-repros.spec.ts` — **characterization tests** that assert today's _defective_ behaviour for
     B-009, B-010, B-011, B-012, B-019. When you fix one of those bugs, first rewrite its test to assert the
     correct behaviour (it then fails), fix, and move it into the suite that guards that area.
   - `specs/electron-shell.spec.ts` — boots the real Electron shell (isolated user data), onboards against the
@@ -287,7 +295,7 @@ npm --prefix desktop run smoke:local-rag:packaged
 ### Anthropic (checked on platform.claude.com, 2026-10-02 — re-check before implementing 2.2)
 
 | Model | API ID | Price per MTok in/out | Thinking | Default effort | Context / max out |
-| --- | --- | --- | --- | --- | --- |
+| ----------------- | --------------------------- | --------------------- | ----------------------------------------------------------------------------- | -------------- | ----------------- |
 | Claude Fable 5.1 | `claude-fable-5-1` | $10 / $50 | adaptive, always on | high | 1M / 128K |
 | Claude Opus 5.5 | `claude-opus-5-5` | $4 / $20 | adaptive, always on (`thinking:{type:"disabled"}` → 400) | **medium** | 1M / 128K |
 | Claude Sonnet 5.5 | `claude-sonnet-5-5` | $2 / $10 | adaptive; lowest setting `thinking:{type:"between_tools"}` (not at xhigh/max) | high | 1M / 128K |
@@ -360,6 +368,7 @@ Format: **What** to build · **Where** · **Notes** · **Done when** (acceptance
 ### Phase 1 — Foundations
 
 **1.0 Security patch first (S) — closes B-005, B-006, B-007, B-008**
+
 - Electron → latest 43.x ≥ 43.5.0 (exact pin) in `desktop/package.json` + lock. pypdf ≥ 6.19.0 and urllib3 ≥
   2.8.0 in `backend/requirements.lock`, `requirements-dev.lock`, `requirements-ubuntu.txt`. Build-tool advisories:
   raise the `brace-expansion` override in `frontend/package.json` (≥ 2.1.7) and add/raise overrides for
@@ -368,6 +377,7 @@ Format: **What** to build · **Where** · **Notes** · **Done when** (acceptance
   `e2e/specs/electron-shell.spec.ts` passes; `dist:win` + `verify:fuses:win` + both smoke tests pass.
 
 **1.1 Install path that works from the README (S) — closes B-001, B-002, B-013, B-014; G-1.1**
+
 - Fix the clone URL to `https://github.com/GowthamScamp/Orion-Studio.git` (and the `cd` folder). Make
   `desktop/scripts/dev.mjs` build the frontend when `frontend/dist/index.html` is missing (or document the step
   and make the window show a clear "run npm --prefix frontend run build" message instead of a JSON 404). Rename
@@ -378,6 +388,7 @@ Format: **What** to build · **Where** · **Notes** · **Done when** (acceptance
   working window showing onboarding (verify with the Electron spec pattern or a screenshot).
 
 **1.2 Strict typing (L) — closes G-1.2**
+
 - TS: add `tsconfig.node.json` (or include) so `vite.config.ts` and `vitest.config.ts` are type-checked; keep
   `strict`. Python: add pinned `mypy` (+ `pydantic.mypy` plugin) to `requirements-dev.lock`; `[tool.mypy]` in
   `backend/pyproject.toml` with `strict = true` over `app/`; per-module `ignore_missing_imports` only for
@@ -386,6 +397,7 @@ Format: **What** to build · **Where** · **Notes** · **Done when** (acceptance
 - Done when: `mypy` clean on `backend/app`; `tsc -b` clean including configs; gate green. Add mypy to the gate.
 
 **1.3 Lint, format, pre-commit (M) — closes G-1.3**
+
 - ESLint 10 flat config (typescript-eslint, eslint-plugin-react-hooks, eslint-plugin-jsx-a11y) + Prettier for
   `frontend/`, `desktop/`, `e2e/`; remove the three dead `eslint-disable` comments. `[tool.ruff]` in
   `backend/pyproject.toml` (lint: E, F, W, B, ASYNC, UP, I, SIM, RUF; plus `ruff format`). One mechanical
@@ -394,6 +406,7 @@ Format: **What** to build · **Where** · **Notes** · **Done when** (acceptance
 - Done when: all linters/formatters clean; pre-commit runs on a sample commit; documented in CONTRIBUTING (8.5).
 
 **1.4 Test harness completion (M) — closes G-1.4**
+
 - Wire `npm run e2e` (root script or documented `npm --prefix e2e test`). Extend `backend/app/llm/mock_client.py`
   with **record/replay**: a recorder wrapping a real adapter that saves the provider-neutral stream events to
   `backend/tests/fixtures/llm/<name>.json` (strip/redact keys, auth headers, account ids), and a replay client.
@@ -402,6 +415,7 @@ Format: **What** to build · **Where** · **Notes** · **Done when** (acceptance
 - Done when: agent-loop tests run deterministically on recordings with no network; coverage reports generated.
 
 **1.5 CI (M) — closes G-1.5**
+
 - Update the restored `.github/workflows/build-windows.yml` and `build-ubuntu.yml`; add `ci.yml` (matrix
   windows-2025 + ubuntu-24.04): install, lint, format check, mypy, tsc, pytest, vitest, contract freshness,
   frontend build, e2e on the scripted model (Electron spec only on Windows, as a separate Playwright project —
@@ -409,10 +423,11 @@ Format: **What** to build · **Where** · **Notes** · **Done when** (acceptance
 - Done when: actionlint clean; every CI command has been run locally and passes.
 
 **1.6 One typed config with startup validation (M) — closes G-1.6**
+
 - Single typed config (pydantic, already a dependency) in `backend/app/config.py` that reads **every** env var:
-  WORKSPACE_DIR, DATA_DIR, LLM_PROVIDER, OLLAMA_*, OPENROUTER_*, VLLM_*, LLM_TEMPERATURE, TAVILY_API_KEY,
+  WORKSPACE_DIR, DATA_DIR, LLM_PROVIDER, OLLAMA__, OPENROUTER__, VLLM__, LLM_TEMPERATURE, TAVILY_API_KEY,
   FRONTEND_DIR, SANDBOX, ALLOW_HOST_EXECUTION, SEARXNG_URL, FASTEMBED_CACHE_PATH, OPEN_FRIDAY_AUTH_TOKEN,
-  OPEN_FRIDAY_ALLOW_NO_AUTH, QDRANT_*, CODECHAT_RUN_LIVE_* (live tests). Replace the scattered `os.getenv` in
+  OPEN_FRIDAY_ALLOW_NO_AUTH, QDRANT__, CODECHAT_RUN_LIVE_* (live tests). Replace the scattered `os.getenv` in
   `auth.py`, `main.py`, `ws.py`, `sandbox/select.py`, `search/select.py`, `memory/vector.py`. Invalid values fail
   at startup with a message naming the variable and the fix (server.py prints it; Electron shows it). Remove the
   silent `MockLLMClient` fallback in `llm/select.py` when `LLM_PROVIDER` is unset. Rewrite `.env.example` and add a
@@ -420,6 +435,7 @@ Format: **What** to build · **Where** · **Notes** · **Done when** (acceptance
 - Done when: tests cover each invalid value; `.env.example` test passes; app boots unchanged.
 
 **1.7 Redaction everywhere (S) — closes B-022; G-1.7**
+
 - A logging filter applying `audit.redact_sensitive` patterns to every backend log record; redact backend stderr
   lines in `desktop/electron/main.cjs` `log()` (Bearer tokens, `sk-or-…`, `sk-ant-…`, `api_key=…`,
   Authorization headers). Replace raw exception text sent to users (`ws.py` `fail_run(f"turn failed: {exc}")`,
@@ -427,6 +443,7 @@ Format: **What** to build · **Where** · **Notes** · **Done when** (acceptance
 - Done when: tests prove a planted key never appears in logs, diagnostics export, WS errors or REST errors.
 
 **1.8 Errors (M) — closes B-015, B-020, B-021; G-1.8**
+
 - FastAPI catch-all `@app.exception_handler(Exception)` → JSON `{code, message, hint, request_id}`; normalize
   `HTTPException` details. One error-code registry (`backend/app/errors.py`: code → default message + hint)
   exposed in OpenAPI so the generated TS has a union type. Keep specific WS error codes (rate_limited, auth_failed,
@@ -439,6 +456,7 @@ Format: **What** to build · **Where** · **Notes** · **Done when** (acceptance
   blank app; no `except …: pass` remains (grep gate).
 
 **1.9 Structured logging + Export diagnostics (M) — closes B-030; G-1.9**
+
 - `backend/app/logging_setup.py`: JSON formatter, `RotatingFileHandler` at `<DATA_DIR>/logs/backend.log`
   (10 MB × 5), level from config, contextvars for request/run/session ids, uvicorn loggers routed through it.
   Filter the Windows Proactor `ConnectionResetError [WinError 10054]` "Exception in callback
@@ -448,6 +466,7 @@ Format: **What** to build · **Where** · **Notes** · **Done when** (acceptance
 - Done when: log rotation test; export zip contains no secrets (test); button works in the Electron spec.
 
 **1.10 Versioned migrations with automatic backup (M) — closes G-1.10**
+
 - `code_chat.db` (`memory/db.py`, `_SCHEMA_VERSION = 7`, ad-hoc column checks today): ordered migration list + a
   ledger table; treat the current schema as the v7 baseline. Before applying any pending migration to
   `code_chat.db` **or** `settings.db` (`settings/store.py` already has ordered migrations 1→10 + ledger), take a
@@ -459,6 +478,7 @@ Format: **What** to build · **Where** · **Notes** · **Done when** (acceptance
 ### Phase 2 — Shared core
 
 **2.1 Provider interface v2 (M) — closes G-2.1**
+
 - `llm/base.py` `CompletionRequest`: message content as text or a list of parts (text, image {media_type,
   data/path}, document/PDF); `reasoning` (effort or thinking budget); `tool_choice`; `stop`; cache hints. `Usage`
   gains cache_read/cache_write tokens; keep `reasoning_tokens` (None = unknown). Typed `ProviderError(kind=
@@ -467,6 +487,7 @@ Format: **What** to build · **Where** · **Notes** · **Done when** (acceptance
 - Done when: all existing adapters compile against v2 and their tests pass; new unit tests for parts and errors.
 
 **2.2 Anthropic adapter (L) — closes G-2.2**
+
 - `llm/anthropic_client.py` on httpx SSE inside `http_limits` (no SDK, consistent with the existing adapters):
   `POST https://api.anthropic.com/v1/messages` with `x-api-key`, `anthropic-version: 2023-06-01`, `stream: true`.
   Parse `message_start`, `content_block_start` (text / tool_use / thinking / redacted_thinking),
@@ -483,6 +504,7 @@ Format: **What** to build · **Where** · **Notes** · **Done when** (acceptance
   signatures, caching usage, image + PDF input, errors 429/529/401/400; reported "not run live" (no key).
 
 **2.3 OpenAI-compatible provider kind (M) — closes G-2.3**
+
 - Local verification (2026-10-04): 38 new fixtures; full source gate 1,142 backend / four existing
   skips and 478 frontend tests, browser acceptance and actual Electron smoke pass. Live OpenRouter
   remains unavailable and unpassed (US$0 / US$5); this task stays unchecked until that prerequisite.
@@ -492,6 +514,7 @@ Format: **What** to build · **Where** · **Notes** · **Done when** (acceptance
 - Done when: fixture tests; OpenRouter live check with a cheap model (OpenRouter keeps its own kind).
 
 **2.4 Capability flags per model drive the UI (M) — closes G-2.4**
+
 - Per-model flags (tools, vision, pdf, thinking + effort levels, context window, max output) from: Anthropic
   Models API, OpenRouter `/models` (supported parameters, input modalities, context length, pricing), Ollama
   `/api/show` capabilities, vLLM = user-set. Persist with the profile/model; expose to the frontend; hide
@@ -499,6 +522,7 @@ Format: **What** to build · **Where** · **Notes** · **Done when** (acceptance
 - Done when: UI tests show controls hidden/shown per flags; discovered context window stored (today discarded).
 
 **2.5 One retry policy (S) — closes G-2.5 (with B-045 UI part in 3.7)**
+
 - `llm/retry.py` used by every adapter: exponential backoff with full jitter (base ~0.5 s, cap 30 s), honour
   `retry-after` / `retry-after-ms` (cap 60 s), retry 408/425/429/500/502/503/504/529 + connection errors **before
   the first token only**; connect 10 s / idle read 90 s timeouts; cancellation aborts the HTTP request. Ollama
@@ -506,6 +530,7 @@ Format: **What** to build · **Where** · **Notes** · **Done when** (acceptance
 - Done when: fake-server tests for each status, jitter bounds, retry-after, cancel mid-backoff.
 
 **2.6 Streaming pipeline: partial answers, run status, smooth rendering (M) — closes B-009, B-010, B-024; G-2.6**
+
 - Backend: on Stop or provider failure, persist the streamed text as an assistant message marked incomplete
   (migration adds the flag) and keep it in the next model context; save the run as `failed` with the specific
   `error_code` (from `ProviderError.kind`) — never `completed/success`. Frontend: split the streaming message into
@@ -514,6 +539,7 @@ Format: **What** to build · **Where** · **Notes** · **Done when** (acceptance
 - Done when: flipped B-009/B-010 repros pass; a 20k-token streamed answer keeps a steady frame rate (measure).
 
 **2.7 Tool runtime (L) — closes G-0.2, G-2.7**
+
 - Per-tool allow/ask/deny overrides layered over the capability presets (global → workspace → session); a tool
   table in Settings → Permissions. Approvals: "Allow for this session" (per session + tool, + command pattern for
   `run_command`); approval timeout (default 10 min → auto-reject with a message). Default per-tool timeout at
@@ -524,6 +550,7 @@ Format: **What** to build · **Where** · **Notes** · **Done when** (acceptance
 - Done when: unit tests per decision path; e2e: a denied tool is never executed; "remember" skips the second prompt.
 
 **2.8 Context management (L) — closes B-018; G-2.8**
+
 - Token counting: Anthropic `count_tokens`; tiktoken (`o200k_base`) for OpenAI-compatible models — **vendor the
   encoding file** so it works offline and inside PyInstaller; a calibrated heuristic for Ollama/others. Count
   system prompt + tool schemas + output reserve (`agent/budget.py estimate_tokens` is chars/4 today). Fix B-018:
@@ -533,6 +560,7 @@ Format: **What** to build · **Where** · **Notes** · **Done when** (acceptance
 - Done when: tests for counting and both compaction paths; the summary is visible after reload.
 
 **2.9 Usage and cost ledger (M) — closes B-023; G-2.9**
+
 - Ledger table per model call (run, model, prompt, completion, reasoning, cache read/write, cost); totals per
   message, run, session. Price sources: Anthropic table dated 2026-10-02 (section 6), OpenRouter `/models`
   pricing, local providers $0, user overrides in Settings. Stop overwriting `_last_usage` in `ws.py`; the renderer
@@ -542,6 +570,7 @@ Format: **What** to build · **Where** · **Notes** · **Done when** (acceptance
 ### Phase 3 — App shell, design system, UI sweep
 
 **3.1 Global navigation and per-mode state (M) — closes B-040; G-0.5, G-3.1, G-3.2**
+
 - A Home + Chat/Code/Research switcher visible on every screen (landing, mode homes, workbench, settings
   overlay), not only in the workbench sidebar (`SessionSidebar.tsx`). Switching modes returns to that mode's last
   open conversation, scroll position and panels (today `Workbench.onSelectMode` → `startConversation()` wipes the
@@ -549,12 +578,14 @@ Format: **What** to build · **Where** · **Notes** · **Done when** (acceptance
 - Done when: e2e moves home ↔ each mode ↔ settings in every direction with state preserved.
 
 **3.2 Settings save on change (M) — closes B-016, B-037; G-0.6, G-3.3**
+
 - Every section auto-saves (debounced) with Saving…/Saved/error state; remove "Save changes"/"Save defaults";
   inline validation. X and Esc keep returning to the previous view. Below 820 px the section nav becomes a usable
   vertical list or a select (today a clipped horizontal row).
 - Done when: a changed value survives close and an app restart (e2e).
 
 **3.3 Keyboard layer and palette (M) — closes B-012, B-047; G-3.4**
+
 - One global shortcut layer at the app root: Mod+K palette (on every screen), Mod+N new conversation in the current
   mode — **also while typing**, Mod+/ shortcut reference dialog, Esc stops a running reply when no dialog is open,
   Up edits the last user message when the composer is empty, Mod+Shift+C copies the last response. Palette gains
@@ -562,22 +593,26 @@ Format: **What** to build · **Where** · **Notes** · **Done when** (acceptance
 - Done when: flipped B-012 repro passes; e2e for every shortcut.
 
 **3.4 Design tokens (M) — closes G-3.5**
+
 - Add shadow, z-index (base, dropdown, sticky, overlay, modal, toast, tooltip) and motion scales to
   `styles/tokens.css`; replace the 763 raw `px` values, 10 ad-hoc hex colours and 19 distinct `z-index` literals in
   component CSS; a guard test like `breakpoints.test.ts` that rejects new raw hex/z-index values outside the token
   files.
 
 **3.5 Shared primitives (L) — closes G-3.7**
+
 - `components/ui/`: Button, IconButton (label required), Dialog (Radix: focus trap, Esc, focus return, scroll
   lock), Menu (role=menu, arrow keys), Toast API with actions (for Undo), Tooltip (portal, collision-aware), Tabs,
   Skeleton, EmptyState, ErrorState. Migrate existing components onto them.
 
 **3.6 Explicit async states (M) — closes G-3.8**
+
 - Idle/loading/streaming/success/empty/error (with Retry)/cancelled on every async surface: session lists, mode
   home recents, library, file tree, graph, sources, report, provider model lists, audit log, task center.
 
 **3.7 UI bug sweep (L) — closes B-017 (UI), B-027, B-028, B-033 – B-036, B-038, B-039, B-042, B-045 (UI), B-046;
 G-3.6, G-3.9**
+
 - Below 820 px the context panel must never cover the composer or Stop: open it as a dismissible sheet, do not
   auto-open on narrow screens, close it when switching conversations (B-033, B-034). Top bar fits 360 px (overflow
   menu) (B-035). Task Center button doesn't cover content (B-036). Approval footer wraps cleanly (B-038). Mode homes
@@ -591,12 +626,14 @@ G-3.6, G-3.9**
 - Done when: every listed bug fixed with tests/screenshots; dev-mode console clean.
 
 **3.8 Re-run the screenshot audit (S)**
+
 - `AUDIT_LABEL=after-phase3` audit; compare with `qa-artifacts/before`; record differences and the console result
   in AUDIT.md.
 
 ### Phase 4 — Chat mode
 
 **4.1 Message tree: regenerate, edit → branch, ‹ n/m › (L) — closes G-4.1**
+
 - Migration: `messages.parent_id`, `sessions.active_leaf_id`; backfill existing conversations as single chains by
   `seq`. History for the model = path from active leaf to root. New WS client messages `regenerate`,
   `edit_and_resend`, `select_branch` (`realtime/schemas.py`, `protocol.py`, `frontend/src/ws/events.ts`). UI:
@@ -604,6 +641,7 @@ G-3.6, G-3.9**
 - Done when: e2e edits an early message, gets a branch, navigates both ways, reload keeps the active branch.
 
 **4.2 Markdown completeness (M) — closes B-011; G-4.2**
+
 - Any `pre > code` renders as a CodeBlock (language "text" when untagged) with Copy and a wrap toggle. KaTeX via
   remark-math + rehype-katex (lazy; extend the rehype-sanitize schema for KaTeX output; no innerHTML). Mermaid:
   lazy `mermaid.render` with `securityLevel: "strict"`, show the SVG as `<img src="data:image/svg+xml,...">` so no
@@ -611,11 +649,13 @@ G-3.6, G-3.9**
 - Done when: flipped B-011 repro passes; tests for math, diagrams, tables, sanitization (no script executes).
 
 **4.3 Thinking persisted (S) — closes B-041; G-4.3**
+
 - Store reasoning with its message (column or side table; never replayed to the model except Anthropic signed
   thinking blocks inside the same tool loop). Collapsed thinking card after reload. Verify with OpenRouter
   reasoning (live) and Anthropic fixtures.
 
 **4.4 Attachments (L) — closes G-4.4**
+
 - Picker (accept filters), drag-and-drop, paste (images and files); previews (thumbnail, PDF page count, text
   snippet); size/type limits with clear errors (e.g. images ≤ 5 MB for Anthropic; PDFs ≤ 32 MB / 100 pages);
   `POST /api/v1/attachments` (stored under `<DATA_DIR>/attachments/<session>/`, hashed); prompts reference
@@ -625,12 +665,14 @@ G-3.6, G-3.9**
 - Done when: e2e attaches a PDF and an image and the model receives them (fixture/OpenRouter vision model live).
 
 **4.5 Conversation list (M) — closes G-4.5**
+
 - Model-written titles (cheap model, background, fallback = first line); pin (`sessions.pinned_at`); soft delete
   (`sessions.deleted_at`) with an Undo toast and a later purge; full-text search with SQLite **FTS5** over titles
   and message content (virtual table + triggers + backfill), `GET /api/v1/search?q=` returning snippets; the
   sidebar uses it. Date groups exist.
 
 **4.6 Per-conversation settings, presets, custom instructions (M) — closes G-4.6**
+
 - Per-conversation model (provider + model), effort/thinking and system prompt; presets table (CRUD UI); global
   custom instructions in AppSettings appended to every mode's system prompt.
 
@@ -668,6 +710,7 @@ worked on, size-capped (~16 KB total); stop auto-injecting README (up to 128k ch
 `prompts/coding.py discover_workspace_guidance`).
 
 **5.4 Tools (L) — closes G-5.6**
+
 - New `glob`; `grep` (rename of `search_code`, alias kept) using a **bundled ripgrep** with the Python fallback;
   `git` (status, diff, log, branch, commit — branch/commit ask by default); `run_command` on a **real PTY**
   (pywinpty/ConPTY on Windows, stdlib `pty` on Linux) with streaming, timeout, cancel (kill the tree), cwd =
@@ -832,6 +875,7 @@ Propose the version bump (D5); `desktop/scripts/verify-release-version.mjs` list
 warnings on the main flows (production and dev mode).
 **9.3** Every AUDIT.md item `Fixed` or `Deferred` with a written reason.
 **9.4** Acceptance scenarios, recorded with evidence in PROGRESS.md / a final report:
+
 - **Chat:** a 200-message conversation scrolls and streams smoothly; editing an early message creates a navigable
   branch; a PDF and an image attach and work; search finds an old message; export works.
 - **Code:** select a real repo, ask for a small feature with a test (strong model via OpenRouter within D4): it
@@ -858,7 +902,7 @@ Severity: P0 crash/data loss/security · P1 broken feature · P2 degraded UX · 
 each are in AUDIT.md §5.
 
 | ID | Sev | Defect | Task |
-| --- | --- | --- | --- |
+| ----- | --- | -------------------------------------------------------------------------------------- | ------------------- |
 | B-001 | P1 | README clone URL wrong (`open Friday-Studio.git`; repo is Orion-Studio) | 1.1 |
 | B-002 | P1 | README-only install: `npm start` shows `{"detail":"Not Found"}` (frontend never built) | 1.1 |
 | B-003 | P1 | Packaged app has no code graph unless graphify is on PATH (not bundled/pinned) | 6.1, 8.4 |

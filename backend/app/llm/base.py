@@ -15,28 +15,17 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol, runtime_checkable
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field
 
 from ..agent.content import DocumentPart, ImagePart, TextPart
 from ..agent.events import ChatMessage, ToolCall, Usage
+from .controls import ReasoningOptions
 
 # Why the model stopped generating:
 #   "end_turn"   — a normal final answer, no tool call
 #   "tool_calls" — the assistant wants to run one or more tools
 #   "error"      — transport/provider failure; ``error`` is set on the message
 StopReason = Literal["end_turn", "tool_calls", "error"]
-
-
-class ReasoningOptions(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-    effort: Literal["none", "minimal", "low", "medium", "high", "xhigh"] | None = None
-    thinking_budget: int | None = Field(default=None, gt=0)
-
-    @model_validator(mode="after")
-    def exclusive_controls(self) -> ReasoningOptions:
-        if self.effort is not None and self.thinking_budget is not None:
-            raise ValueError("Choose reasoning effort or thinking budget, not both")
-        return self
 
 
 class CacheHints(BaseModel):

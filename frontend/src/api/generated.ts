@@ -1490,6 +1490,11 @@ export interface components {
              */
             clear_api_key: boolean;
         };
+        /** ModelCatalog */
+        ModelCatalog: {
+            /** Models */
+            models: components["schemas"]["ModelInfo"][];
+        };
         /** ModelInfo */
         ModelInfo: {
             /** Id */
@@ -1498,6 +1503,8 @@ export interface components {
             name: string;
             /** Context Window */
             context_window?: number | null;
+            /** Max Output Tokens */
+            max_output_tokens?: number | null;
             capabilities?: components["schemas"]["ProviderCapabilities"];
             /** Size */
             size?: number | null;
@@ -1506,6 +1513,10 @@ export interface components {
             /** Details */
             details?: {
                 [key: string]: unknown;
+            };
+            /** Pricing */
+            pricing?: {
+                [key: string]: string;
             };
         };
         /** OllamaPullRequest */
@@ -1571,6 +1582,18 @@ export interface components {
             json_mode?: boolean | null;
             /** Reasoning */
             reasoning?: boolean | null;
+            /** Reasoning Mandatory */
+            reasoning_mandatory?: boolean | null;
+            /** Pdf */
+            pdf?: boolean | null;
+            /** Reasoning Efforts */
+            reasoning_efforts?: ("none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max")[] | null;
+            /** Thinking Budget */
+            thinking_budget?: boolean | null;
+            /** Context Window */
+            context_window?: number | null;
+            /** Max Output Tokens */
+            max_output_tokens?: number | null;
             /** Raw */
             raw?: string[];
         };
@@ -1610,6 +1633,7 @@ export interface components {
              */
             temperature: number;
             capabilities?: components["schemas"]["ProviderCapabilities"];
+            reasoning?: components["schemas"]["ReasoningOptions"] | null;
             runtime?: components["schemas"]["VllmRuntimeConfig"] | null;
             /**
              * Enabled
@@ -1639,6 +1663,7 @@ export interface components {
             /** Temperature */
             temperature?: number | null;
             capabilities?: components["schemas"]["ProviderCapabilities"] | null;
+            reasoning?: components["schemas"]["ReasoningOptions"] | null;
             runtime?: components["schemas"]["VllmRuntimeConfig"] | null;
             /** Enabled */
             enabled?: boolean | null;
@@ -1665,6 +1690,13 @@ export interface components {
              * @default false
              */
             inference_verified: boolean;
+        };
+        /** ReasoningOptions */
+        ReasoningOptions: {
+            /** Effort */
+            effort?: ("none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max") | null;
+            /** Thinking Budget */
+            thinking_budget?: number | null;
         };
         /** ReportExport */
         ReportExport: {
@@ -3916,9 +3948,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["ModelCatalog"];
                 };
             };
             /** @description Bad Request */

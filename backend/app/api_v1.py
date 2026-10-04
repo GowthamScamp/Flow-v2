@@ -93,6 +93,7 @@ from .settings import (
     WorkspaceProfileUpdate,
     permission_preset,
 )
+from .settings.models import ModelCatalog
 from .tools.code.diff import (
     WriteConflictError,
     atomic_delete_text,
@@ -407,10 +408,12 @@ async def test_provider(provider_id: str) -> ProviderTestResult:
         raise _http_error(exc) from exc
 
 
-@router.get("/providers/{provider_id}/models")
-async def provider_models(provider_id: str) -> dict[str, Any]:
+@router.get("/providers/{provider_id}/models", response_model=ModelCatalog)
+async def provider_models(provider_id: str) -> ModelCatalog:
     try:
-        return {"models": await get_provider_runtime().list_models(provider_id)}
+        return ModelCatalog(
+            models=await get_provider_runtime().list_models(provider_id)
+        )
     except Exception as exc:
         raise _http_error(exc) from exc
 

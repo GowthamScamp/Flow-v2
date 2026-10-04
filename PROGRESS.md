@@ -58,8 +58,10 @@ Task 1.9: **54cae2e**; all seven hooks passed. No push or tag.
 Task 2.1: **2338bc5**; all seven hooks passed. No push or tag.
 Task 2.5: **111a8f1**; all seven hooks passed. No push or tag.
 Task 2.2: **568db25**; all seven hooks passed. No push or tag.
+Task 2.3 local implementation: **a083235**; all seven hooks passed. Live prerequisite pending.
 
 Task 1.4 locally achievable implementation verified (live OpenRouter capture still pending):
+
 - Local implementation commit: **1524314**; all seven commit hooks passed.
 - Versioned, bounded, atomic record/replay exported through mock_client; request bodies and
   transport credentials are omitted, with structured/exact/split-chunk redaction. Unknown usage,
@@ -92,7 +94,7 @@ runs the hooks again; lint compatibility probes also pass from the npm workspace
 
 ## Current todo checklist
 
-**13 of 81 implementation tasks locally complete; 68 tasks pending.** Discovery and the
+**14 of 81 implementation tasks locally complete; 67 tasks pending.** Discovery and the
 approved plan are complete and are separate from these 81 implementation tasks.
 
 - [x] 1.0 Dependency security patches and Tailwind 4 migration.
@@ -216,8 +218,23 @@ approved plan are complete and are separate from these 81 implementation tasks.
   (31.4 s), with zero recorded application console problems. Evidence:
   qa-artifacts/generic-provider/verification.log and electron-verification.log.
   The live OpenRouter prerequisite remains unavailable at US$0 spent. Completed task
-  count remains 13; task 2.4 capability discovery/persistence is next.
-- [ ] Phase 2 (2.3–2.4, 2.6–2.9): provider adapters/capabilities,
+      live prerequisite remains pending; no paid calls were made.
+- [x] 2.4 Model capabilities — implemented and source/browser verified (2026-10-04).
+      Settings schema v11 backs up upgrades, preserves profiles and stores bounded metadata
+      by provider/endpoint/model. Discovered context/output limits and safe pricing are saved;
+      stale discovery cannot overwrite a newer endpoint. Anthropic capability details,
+      OpenRouter per-model reasoning metadata and Ollama thinking.values drive controls.
+      Generic/vLLM flags remain user-set; unknown remains unknown. Saved reasoning defaults
+      reach adapters; known unsupported inputs/efforts fail before network access.
+      Focused gate: 260 backend and 18 frontend tests pass. Final repository gate: 1,163 backend
+      tests / four existing Windows privilege skips, 481 frontend tests, 18 native helpers,
+      Windows/Linux typing (136 modules), lint/format/build/contracts/secret scan and browser
+      acceptance (16.6 s) pass. Entry 156.8 KiB; largest lazy chunk 622.6 KiB.
+      Mandatory reasoning cannot offer disable, including manually editable metadata.
+      Durable evidence: qa-artifacts/model-capabilities/verification.log.
+  Separate real Electron onboarding/chat/diagnostics/shutdown passes (22.8 s), with
+  zero recorded application console problems; electron-verification.log and electron/report.json.
+- [ ] Phase 2 (2.3 live prerequisite, 2.6–2.9):
   streaming outcomes, tools, context and usage accounting.
 - [ ] Phase 3 (3.1–3.8): navigation, settings autosave, shortcuts, accessible controls and responsive UI.
 - [ ] Phase 4 (4.1–4.12): branches, Markdown, reasoning, attachments, search, presets, exports, Canvas and Projects.
@@ -284,7 +301,7 @@ Full records in [docs/DECISIONS.md](docs/DECISIONS.md):
 - ADR-004 Sigma.js + graphology renderer — accepted (dagre default)
 - ADR-005 should-haves in scope (chat web tools, canvas, projects; MCP deferred) — accepted
 - ADR-006 live verification on Ollama + OpenRouter, fixtures for the rest — accepted
-- ADR-007 Anthropic model defaults — *proposed*
+- ADR-007 Anthropic model defaults — _proposed_
 - ADR-008 version control during the overhaul — accepted
 - ADR-009 e2e harness — accepted
 
