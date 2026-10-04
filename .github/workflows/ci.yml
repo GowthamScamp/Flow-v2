@@ -1,0 +1,87 @@
+name: Verify source
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main, overhaul/production]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            python: "3.14.6"
+          - os: ubuntu-24.04
+            python: "3.12"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "24.18.1"
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            desktop/package-lock.json
+            e2e/package-lock.json
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.lock
+            backend/requirements-dev.lock
+            backend/requirements-ubuntu.txt
+            backend/pyproject.toml
+      - name: Windows setup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/setup.ps1 -InstallBrowser -PythonExecutable (Get-Command python).Source
+      - name: Linux setup
+        if: runner.os == 'Linux'
+        run: bash scripts/setup.sh --install-browser
+      - name: Browser runtime dependencies
+        run: node e2e/node_modules/@playwright/test/cli.js install --with-deps chromium
+      - name: Windows quality gate
+        if: runner.os == 'Windows'
+        run: python scripts/verify.py --coverage --browser
+      - name: Linux quality gate
+        if: runner.os == 'Linux'
+        run: python3 scripts/verify.py --coverage --browser
+      - name: Windows Electron acceptance
+        if: runner.os == 'Windows'
+        env:
+          AUDIT_LABEL: ci-electron
+        run: npm --prefix e2e test -- --project=electron
+      - name: Audit frontend dependencies
+        run: npm --prefix frontend audit --audit-level=moderate
+      - name: Audit desktop dependencies
+        run: npm --prefix desktop audit --audit-level=moderate
+      - name: Audit acceptance dependencies
+        run: npm --prefix e2e audit --audit-level=moderate
+      - name: Audit Python locks in an isolated environment
+        run: python scripts/audit-python.py
+      - name: Upload verification evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: verification-${{ matrix.os }}
+          path: |
+            qa-artifacts/coverage
+            qa-artifacts/ci-electron
+            e2e/test-results
+          retention-days: 7
+          if-no-files-found: warn

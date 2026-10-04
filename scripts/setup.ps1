@@ -1,6 +1,6 @@
 <# Reproducible Windows source setup, including checkouts at paths with spaces. #>
 [CmdletBinding()]
-param([switch]$InstallBrowser)
+param([switch]$InstallBrowser, [string]$PythonExecutable)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 
@@ -14,7 +14,9 @@ Push-Location -LiteralPath $projectRoot
 try {
     Invoke-SetupStep node @('desktop/scripts/require-node.mjs')
     if (-not (Test-Path -LiteralPath 'backend/.venv/Scripts/python.exe')) {
-        if (Get-Command py -ErrorAction SilentlyContinue) {
+        if ($PythonExecutable) {
+            Invoke-SetupStep $PythonExecutable @('-m', 'venv', 'backend/.venv')
+        } elseif (Get-Command py -ErrorAction SilentlyContinue) {
             Invoke-SetupStep py @('-3', '-m', 'venv', 'backend/.venv')
         } else {
             Invoke-SetupStep python @('-m', 'venv', 'backend/.venv')

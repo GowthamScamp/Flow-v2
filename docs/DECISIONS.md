@@ -154,3 +154,32 @@ Short ADR-style records of significant choices made during the production overha
 - **Decision:** Publish Python branch coverage and frontend V8 coverage as ignored local
   artifacts. Bound frontend workers to two; run coverage separately from local inference.
   Record initial coverage honestly without inventing a production-readiness threshold.
+
+## ADR-014 — Shared local and CI verification
+
+- **Status:** Implemented in task 1.5 (2026-10-04); hosted runners remain unverified.
+- **Decision:** One sequential Python runner executes the source and isolated-release
+  gates. Build the renderer before backend/Electron tests so assets and CSP hashes
+  form one completed snapshot. Keep Python vulnerability auditing outside the frozen
+  environment. Both source platforms run scripted Chat/Code browser acceptance;
+  Electron lifecycle acceptance is a separate Windows-only Playwright project.
+  Known-defect reproductions remain outside the green CI acceptance suite until fixed.
+- **Decision:** Pin official GitHub actions to verified release commits and use minimal
+  permissions with checkout credentials disabled. Source CI retains Python 3.12 on
+  Linux and pins the locally verified Python 3.14.6 on Windows, with Node 24.18.1.
+  Reject Node 22.12 because ESLint 10 requires a newer supported runtime. Explicitly
+  select the setup-python interpreter when creating a Windows environment.
+- **Decision:** Release PowerShell steps stop on native command failures. A local probe
+  confirmed that the old shell allowed a successful later command to mask failure;
+  the corrected wrapper stops immediately. Keep signing checks and tag attestations
+  behind their existing tag conditions. No push, tag, signature or attestation was made.
+- **Verification boundary:** Local actionlint 1.7.12, Windows gates and script syntax
+  are evidence for the definitions. Native Linux installation/packaging and hosted
+  action execution, uploads and OIDC attestations require their actual runners.
+- **Sources:** [actionlint](https://github.com/rhysd/actionlint/releases/tag/v1.7.12),
+  [checkout](https://github.com/actions/checkout/releases/tag/v7.0.1),
+  [setup-node](https://github.com/actions/setup-node/releases/tag/v7.0.0),
+  [setup-python](https://github.com/actions/setup-python/releases/tag/v7.0.0),
+  [upload-artifact](https://github.com/actions/upload-artifact/releases/tag/v7.0.1),
+  [download-artifact](https://github.com/actions/download-artifact/releases/tag/v8.0.1),
+  [attest-build-provenance](https://github.com/actions/attest-build-provenance/releases/tag/v4.2.2).

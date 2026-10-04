@@ -19,7 +19,9 @@ jobs:
 
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install Ubuntu build and runtime prerequisites
         run: |
@@ -29,14 +31,15 @@ jobs:
             libgtk-3-0 libnotify4 libnss3 libxss1 libxtst6 \
             libatspi2.0-0 libuuid1 xvfb
 
-      - name: Use Node.js 22.16
-        uses: actions/setup-node@v4
+      - name: Use Node.js 24.18.1
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 22.16.0
+          node-version: "24.18.1"
           cache: npm
           cache-dependency-path: |
             frontend/package-lock.json
             desktop/package-lock.json
+            e2e/package-lock.json
 
       - name: Verify release metadata and tag
         id: release
@@ -57,7 +60,7 @@ jobs:
       # backend's `requires-python = ">=3.11"`. The divergence is deliberate —
       # see the matching note in build-windows.yml.
       - name: Use Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.12"
           cache: pip
@@ -81,13 +84,8 @@ jobs:
           fi
           echo "OPEN_FRIDAY_BUILD_PYTHON=${release_python}" >>"${GITHUB_ENV}"
 
-      # Mirrors the Windows pipeline's Python audit, plus the Linux-only
-      # keyring layer that only this pipeline installs.
-      - name: Audit locked Python dependencies
-        working-directory: backend
-        run: |
-          python -m pip install pip-audit==2.10.1
-          python -m pip_audit --skip-editable -r requirements-ubuntu.txt
+      - name: Audit Python locks outside the frozen app environment
+        run: python scripts/audit-python.py
 
       - name: Build and smoke-test Ubuntu packages
         env:
@@ -99,7 +97,7 @@ jobs:
         run: npm --prefix desktop run verify:artifacts:linux
 
       - name: Upload DEB and AppImage
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: open-friday-${{ steps.release.outputs.version }}-ubuntu-x64
           if-no-files-found: error
@@ -118,12 +116,12 @@ jobs:
       attestations: write
     steps:
       - name: Download the exact verified Ubuntu artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: open-friday-${{ needs.ubuntu-x64.outputs.version }}-ubuntu-x64
           path: release-artifacts
 
       - name: Attest Ubuntu release provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: release-artifacts/**

@@ -70,7 +70,7 @@ further down.
 Install these first:
 
 - **[Python 3.11+](https://www.python.org/downloads/)** — check with `python --version`
-- **[Node.js 22.12+](https://nodejs.org/)** — check with `node --version`
+- **[Node.js 22.13+ (22.x) or 24+](https://nodejs.org/)** — check with `node --version`
 - **Windows build tools** — needed by Electron/PyInstaller. If `npm install`
   fails on a native dependency, install the
   [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
@@ -322,7 +322,7 @@ in an in-app dialog. Focus lands on the safe choice, and Escape always means no.
 Prerequisites:
 
 - Python 3.11 or later;
-- Node.js 22.12 or later;
+- Node.js 22.13+ (22.x) or 24+;
 - Windows build tools required by Electron/PyInstaller;
 - optional Ollama, Qdrant, WSL/vLLM, and GPU drivers.
 
@@ -529,7 +529,7 @@ package and writes `SHA256SUMS-linux.txt`.
 
 | Gate | Result |
 |---|---|
-| Release toolchains | Node.js 22.16.0 and Python 3.14.6 |
+| Release toolchains | Node.js 24.18.1 and Python 3.14.6 (Windows); Python 3.12 (Linux) |
 | Backend `pytest -q` (clean checkout `.venv`) | 785 passed, 4 platform-capability skips; warning-clean |
 | Backend `pytest -q` (clean `.release-venv`) | 785 passed, 4 platform-capability skips; warning-clean |
 | Frontend Vitest | 441 passed (53 files), stable across two consecutive runs |

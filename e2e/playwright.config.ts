@@ -5,9 +5,10 @@ import { BACKEND_PORT, LLM_PORT, SEARCH_PORT, TOKEN } from "./support/ports";
 
 const root = path.resolve(__dirname, "..");
 const python =
-  process.platform === "win32"
+  process.env.E2E_BACKEND_PYTHON ??
+  (process.platform === "win32"
     ? path.join(root, "backend", ".venv", "Scripts", "python.exe")
-    : path.join(root, "backend", ".venv", "bin", "python");
+    : path.join(root, "backend", ".venv", "bin", "python"));
 
 if (!existsSync(path.join(root, "frontend", "dist", "index.html"))) {
   throw new Error(
@@ -80,5 +81,10 @@ export default defineConfig({
       },
     },
   ],
-  projects: [{ name: "chromium", use: { browserName: "chromium" } }],
+  projects: [
+    { name: "browser", testIgnore: "**/electron-shell.spec.ts", use: { browserName: "chromium" } },
+    ...(process.platform === "win32"
+      ? [{ name: "electron", testMatch: "**/electron-shell.spec.ts" }]
+      : []),
+  ],
 });

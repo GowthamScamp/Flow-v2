@@ -1,7 +1,7 @@
 # Contributing
 
 Run `scripts/setup.ps1` on Windows or `scripts/setup.sh` on Linux to install the
-pinned development environments. Use Node 22.12 or newer. Work on a local branch;
+pinned development environments. Use Node 22.13+ (22.x) or 24+. Work on a local branch;
 the production overhaul currently has no authorization to push or tag releases.
 
 ## Quality checks
@@ -41,6 +41,33 @@ Run the repository gate documented in [remaining_work.md](remaining_work.md),
 including backend and frontend tests, type checks, production build, generated
 API freshness and the secret scan. End-to-end tests run with
 `npm --prefix e2e test`; Electron coverage requires Windows.
+
+The sequential CI gate also runs locally:
+
+```powershell
+backend/.venv/Scripts/python.exe scripts/verify.py --coverage --browser
+npm --prefix e2e test -- --project=electron
+backend/.venv/Scripts/python.exe scripts/audit-python.py
+npm --prefix frontend audit --audit-level=moderate
+npm --prefix desktop audit --audit-level=moderate
+npm --prefix e2e audit --audit-level=moderate
+```
+
+On Linux, use `backend/.venv/bin/python` and omit the Electron command. The
+browser project runs Chat and Code against the local scripted provider and
+checks persisted answers after reload. The separate Electron project checks
+the Windows application lifecycle. Audit reproductions and the full screenshot
+matrix remain separate acceptance suites; several reproduce still-open defects.
+
+Release workflows prepare the isolated backend environment, then use
+`scripts/verify.py --release` before packaging. CI pins Node 24.18.1 and Windows
+Python 3.14.6; Linux retains its deliberate Python 3.12 target. Windows setup
+accepts `-PythonExecutable` to use CI's selected interpreter rather than another
+installed launcher. Python audits use a separate environment outside the app.
+
+Validate all workflows from the repository root with `actionlint` (reviewed version
+1.7.12). Actionlint and local Windows checks do not verify hosted action execution,
+Linux installation or native Linux packaging. Those require their actual runners.
 
 Generate coverage from the repository root with:
 

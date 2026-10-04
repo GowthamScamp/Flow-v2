@@ -51,6 +51,7 @@ Task 1.2: **e0d90a7**. Its updated Python dev-lock audit reports no known vulner
 Task 1.3: **38b9bb1**; all seven hooks ran successfully during the commit.
 
 Task 1.4 locally achievable implementation verified (live OpenRouter capture still pending):
+- Local implementation commit: **1524314**; all seven commit hooks passed.
 - Versioned, bounded, atomic record/replay exported through mock_client; request bodies and
   transport credentials are omitted, with structured/exact/split-chunk redaction. Unknown usage,
   reasoning, retry events, provider failures, interruption and tool pairing survive replay.
@@ -82,7 +83,7 @@ runs the hooks again; lint compatibility probes also pass from the npm workspace
 
 ## Current todo checklist
 
-**5 of 81 implementation tasks complete; 76 tasks pending.** Discovery and the
+**6 of 81 implementation tasks locally complete; 75 tasks pending.** Discovery and the
 approved plan are complete and are separate from these 81 implementation tasks.
 
 - [x] 1.0 Dependency security patches and Tailwind 4 migration.
@@ -92,7 +93,16 @@ approved plan are complete and are separate from these 81 implementation tasks.
 - [x] 1.3 Linting, formatting and pre-commit checks.
 - [ ] 1.4 Deterministic provider fixtures and test harness completion — local record/replay
   and coverage verified; live OpenRouter capture remains unavailable.
-- [ ] 1.5 CI definitions and local validation.
+- [x] 1.5 CI definitions and local Windows validation — YAML, Bash/PowerShell
+  syntax and five desktop helper regressions pass. Source coverage gate and isolated
+  Python 3.14.6 release gate pass (backend 819/4 existing skips; frontend 463).
+  Chat/Code browser acceptance passes (14.6 s); separate Electron lifecycle passes (23.7 s).
+  Three npm audits, Python lock audit and dependency trees pass. Windows NSIS and portable
+  rebuild, metadata, checksums, seven fuses and both packaged boot smoke tests pass.
+  PowerShell failure probe confirms immediate failure; Node minimum-version regressions
+  first failed on the old guard, then passed. Full actionlint 1.7.12 validation passes.
+  Hosted CI execution/uploads/attestations and native Linux checks remain unverified
+  prerequisites; neither Linux nor public distribution is marked passed. Version stays 2.1.3.
 - [ ] 1.6 Validated configuration and honest unconfigured-provider state.
 - [ ] 1.7 End-to-end secret redaction.
 - [ ] 1.8 Consistent typed errors and security headers.
@@ -108,6 +118,13 @@ approved plan are complete and are separate from these 81 implementation tasks.
 
 Every unchecked range retains its individual acceptance criteria in remaining_work.md. Early packaging
 and screenshot checks verify the security snapshot; final packaging and UI acceptance remain pending.
+
+Follow-up from task 1.5 browser verification: a Windows asyncio Proactor connection-reset
+callback appeared on backend teardown. Browser application console checks were clean and
+both persistence scenarios passed. Investigate this backend lifecycle error in tasks 1.8/1.9;
+do not suppress it or claim the complete final zero-error gate has passed.
+PyInstaller also reported its optional missing `tzdata` hidden import during the Windows
+rebuild; packaged startup passed. Review the final frozen dependency set in task 8.4.
 
 ## Phase 0 checklist
 
@@ -143,7 +160,7 @@ and the defect register.
 
 ## Next
 
-Implement and validate CI definitions (1.5), then config,
+Implement validated configuration (1.6), then redaction,
 redaction, errors and diagnostics. Migration backups (1.10) already precede all further schema work.
 
 ## Decisions

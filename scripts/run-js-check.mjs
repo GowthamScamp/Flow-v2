@@ -10,6 +10,7 @@ const formatArguments = [
   "--config",
   ".prettierrc.json",
   ".pre-commit-config.yaml",
+  ".github/workflows",
   "frontend",
   "desktop",
   "e2e",

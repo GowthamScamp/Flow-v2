@@ -37,60 +37,20 @@ fi
 echo "[ubuntu-build] installing locked Node dependencies"
 npm --prefix "${PROJECT_DIR}/frontend" ci
 npm --prefix "${PROJECT_DIR}/desktop" ci
+npm --prefix "${PROJECT_DIR}/e2e" ci
 
 echo "[ubuntu-build] preparing verified isolated Python environment"
 npm --prefix "${PROJECT_DIR}/desktop" run prepare:backend
 RELEASE_PYTHON="${BACKEND_DIR}/.release-venv/bin/python"
 
-echo "[ubuntu-build] running release verification gates"
-(
-  cd "${BACKEND_DIR}"
-  "${RELEASE_PYTHON}" -m ruff check --select E9,F,B,ASYNC,RUF006 app tests live_tests
-  "${RELEASE_PYTHON}" -m compileall -q app scripts tests live_tests
-  "${RELEASE_PYTHON}" -m pip check
-  "${RELEASE_PYTHON}" -m pytest -q
-)
-"${RELEASE_PYTHON}" "${BACKEND_DIR}/scripts/check-secrets.py"
+echo "[ubuntu-build] running the shared release verification gate"
+"${RELEASE_PYTHON}" "${PROJECT_DIR}/scripts/verify.py" --release
 npm --prefix "${PROJECT_DIR}/frontend" ls --all
 npm --prefix "${PROJECT_DIR}/desktop" ls --all
-
-CONTRACT_FILES=(
-  "frontend/src/api/openapi.generated.json"
-  "frontend/src/api/generated.ts"
-)
-for contract_file in "${CONTRACT_FILES[@]}"; do
-  if [[ ! -f "${PROJECT_DIR}/${contract_file}" ]]; then
-    echo "[ubuntu-build] generated contract missing: ${contract_file}" >&2
-    exit 1
-  fi
-done
-CONTRACT_HASHES="$(mktemp)"
-trap 'rm -f -- "${CONTRACT_HASHES}"' EXIT
-(
-  cd "${PROJECT_DIR}"
-  sha256sum "${CONTRACT_FILES[@]}" >"${CONTRACT_HASHES}"
-)
-npm --prefix "${PROJECT_DIR}/frontend" run generate:api
-(
-  cd "${PROJECT_DIR}"
-  sha256sum --check "${CONTRACT_HASHES}"
-)
-npm --prefix "${PROJECT_DIR}/frontend" test
-npm --prefix "${PROJECT_DIR}/frontend" test
-npm --prefix "${PROJECT_DIR}/frontend" run typecheck
-npm --prefix "${PROJECT_DIR}/frontend" run build
+npm --prefix "${PROJECT_DIR}/e2e" ls --all
 npm --prefix "${PROJECT_DIR}/frontend" audit --audit-level=moderate
 npm --prefix "${PROJECT_DIR}/desktop" audit --audit-level=moderate
-while IFS= read -r -d '' script; do
-  node --check "${script}"
-done < <(
-  find \
-    "${PROJECT_DIR}/desktop/electron" \
-    "${PROJECT_DIR}/desktop/scripts" \
-    "${PROJECT_DIR}/frontend/scripts" \
-    -type f \( -name '*.cjs' -o -name '*.mjs' -o -name '*.js' \) -print0
-)
-node --check "${PROJECT_DIR}/frontend/tailwind.config.js"
+npm --prefix "${PROJECT_DIR}/e2e" audit --audit-level=moderate
 
 echo "[ubuntu-build] building DEB and AppImage packages"
 npm --prefix "${PROJECT_DIR}/desktop" run dist:linux

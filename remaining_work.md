@@ -17,6 +17,10 @@ Verified execution checkpoints (details and commands in PROGRESS.md):
 - [ ] **1.4** — local record/replay, five live Ollama/five synthetic OpenRouter fixtures,
   network-denied replay and coverage reports verified; live OpenRouter capture remains pending.
   Latest full gate: backend 819/4 existing privilege skips; frontend 463; details in PROGRESS.md.
+- [x] **1.5** — CI definitions and local Windows verification (2026-10-04): actionlint,
+  shared source/isolated-release gates, scripted Chat/Code browser tests, separate Electron
+  project, audits and Windows package rebuild/checksums/fuses/boot smokes pass. Hosted
+  CI execution and native Linux remain explicit unverified prerequisites; no push or tag.
 
 This is the hand-off for the coding agent that finishes the production overhaul. It is self-contained: read it
 top to bottom once, then work task by task. Everything here is derived from the Phase 0 audit carried out on
