@@ -705,7 +705,9 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
             </p>
           )}
 
-          {(providerNeedsApiKey(kind) || (kind === "vllm" && runtime.mode === "external")) && (
+          {(providerNeedsApiKey(kind) ||
+            kind === "openai_compatible" ||
+            (kind === "vllm" && runtime.mode === "external")) && (
             <label className="setting-row">
               <span>
                 {providerNeedsApiKey(kind)

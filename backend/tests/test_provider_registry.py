@@ -16,6 +16,7 @@ def test_registry_covers_every_provider_kind():
         "openrouter",
         "vllm",
         "anthropic",
+        "openai_compatible",
     }
 
 

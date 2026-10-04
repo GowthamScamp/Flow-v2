@@ -1584,7 +1584,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "ollama" | "openrouter" | "vllm" | "anthropic";
+            kind: "ollama" | "openrouter" | "vllm" | "anthropic" | "openai_compatible";
             /** Base Url */
             base_url?: string | null;
             /**

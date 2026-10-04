@@ -371,7 +371,9 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
                 <option key={id} value={id} />
               ))}
             </datalist>
-            {(providerNeedsApiKey(kind) || (kind === "vllm" && runtime.mode === "external")) && (
+            {(providerNeedsApiKey(kind) ||
+              kind === "openai_compatible" ||
+              (kind === "vllm" && runtime.mode === "external")) && (
               <Field
                 label={
                   providerNeedsApiKey(kind)

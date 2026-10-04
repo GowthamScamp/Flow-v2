@@ -76,7 +76,12 @@ class Config(BaseModel):
     data_dir: Path = _REPO_ROOT / "data"
     log_level: Literal["debug", "info", "warning", "error", "critical"] = "info"
     desktop_log_path: Path | None = None
-    llm_provider: Literal["ollama", "openrouter", "vllm", "anthropic"] | None = None
+    llm_provider: (
+        Literal["ollama", "openrouter", "vllm", "anthropic", "openai_compatible"] | None
+    ) = None
+    openai_api_key: str | None = Field(default=None, repr=False)
+    openai_base_url: str = "https://api.openai.com/v1"
+    openai_model: str = ""
     anthropic_api_key: str | None = Field(default=None, repr=False)
     anthropic_base_url: str = "https://api.anthropic.com"
     anthropic_model: str = ""
@@ -181,6 +186,7 @@ class Config(BaseModel):
     @field_validator(
         "ollama_base_url",
         "anthropic_base_url",
+        "openai_base_url",
         "openrouter_base_url",
         "vllm_base_url",
         "searxng_url",
@@ -310,6 +316,8 @@ def load_config(environment: Mapping[str, str] | None = None) -> Config:
         required.append(("OLLAMA_MODEL", cfg.ollama_model))
     elif cfg.llm_provider == "vllm":
         required.append(("VLLM_MODEL", cfg.vllm_model))
+    elif cfg.llm_provider == "openai_compatible":
+        required.append(("OPENAI_MODEL", cfg.openai_model))
     elif cfg.llm_provider == "anthropic":
         required.extend(
             [
@@ -336,6 +344,7 @@ def load_config(environment: Mapping[str, str] | None = None) -> Config:
         cfg.tavily_api_key,
         cfg.openrouter_api_key,
         cfg.anthropic_api_key,
+        cfg.openai_api_key,
         cfg.vllm_api_key,
         cfg.qdrant_api_key,
         cfg.auth_token,

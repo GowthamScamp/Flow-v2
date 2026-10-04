@@ -15,9 +15,23 @@ export interface ProviderTemplate extends ProviderPreset {
   kind: ProviderKind;
 }
 
-export const providerOrder: ProviderKind[] = ["openrouter", "anthropic", "ollama", "vllm"];
+export const providerOrder: ProviderKind[] = [
+  "openrouter",
+  "anthropic",
+  "ollama",
+  "vllm",
+  "openai_compatible",
+];
 
 export const providerPresets: Record<ProviderKind, ProviderPreset> = {
+  openai_compatible: {
+    label: "OpenAI-compatible",
+    name: "Custom provider",
+    url: "https://api.openai.com/v1",
+    model: "",
+    description: "OpenAI, LM Studio or a custom endpoint",
+    badge: "AI",
+  },
   anthropic: {
     label: "Anthropic",
     name: "Anthropic",

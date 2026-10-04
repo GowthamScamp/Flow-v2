@@ -75,7 +75,7 @@ top to bottom once, then work task by task. Everything here is derived from the 
 | --- | --- | --- | --- |
 | 0 | Discovery & audit | **Done** (`712c441`) | — |
 | 1 | Foundations | Locally achievable work verified; 1.4 live OpenRouter prerequisite remains | 11 |
-| 2 | Shared core | 2.1, 2.2 and 2.5 locally verified; generic provider (2.3) next | 9 |
+| 2 | Shared core | 2.1–2.3 and 2.5 locally verified; 2.3 live prerequisite pending; 2.4 next | 9 |
 | 3 | App shell, design system, UI sweep | Pending | 8 |
 | 4 | Chat mode | Pending | 12 |
 | 5 | Code mode | Pending | 12 |
@@ -483,6 +483,9 @@ Format: **What** to build · **Where** · **Notes** · **Done when** (acceptance
   signatures, caching usage, image + PDF input, errors 429/529/401/400; reported "not run live" (no key).
 
 **2.3 OpenAI-compatible provider kind (M) — closes G-2.3**
+- Local verification (2026-10-04): 38 new fixtures; full source gate 1,142 backend / four existing
+  skips and 478 frontend tests, browser acceptance and actual Electron smoke pass. Live OpenRouter
+  remains unavailable and unpassed (US$0 / US$5); this task stays unchecked until that prerequisite.
 - Make `openai_compatible` an active kind (careful: archived rows may use it): custom base URL (https anywhere;
   http only for loopback/private), optional key, `max_completion_tokens` where the endpoint requires it (official
   OpenAI) vs `max_tokens`, `GET /models`. Reuse `llm/openai_compatible_client.py` (today registered only as vLLM).

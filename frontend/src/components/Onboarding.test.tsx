@@ -281,6 +281,25 @@ describe("Onboarding", () => {
   });
 });
 
+it("offers a custom compatible endpoint with an optional key", () => {
+  render(
+    <Onboarding
+      bootstrap={{
+        ...bootstrap,
+        providers: [],
+        settings: { ...bootstrap.settings, selected_provider_id: null },
+      }}
+      onComplete={vi.fn()}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: /OpenAI-compatible/ }));
+  expect(screen.getByLabelText("API key (optional)")).toHaveAttribute("type", "password");
+  fireEvent.change(screen.getByLabelText("Base URL"), {
+    target: { value: "http://localhost:1234/v1" },
+  });
+  expect(screen.getByRole("button", { name: /Save and continue/ })).toBeEnabled();
+});
+
 it("offers Anthropic with a required credential", async () => {
   render(
     <Onboarding

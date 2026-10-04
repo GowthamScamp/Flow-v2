@@ -23,6 +23,8 @@ Only these providers can be configured for new runs:
 - **Anthropic** — native Claude streaming, signed thinking during tool loops,
   image/PDF inputs, cache usage and paginated model discovery. Offline fixtures verified;
   live Anthropic testing requires a configured key.
+- **OpenAI-compatible** — custom HTTPS or local/private HTTP endpoints, optional
+  API key, model discovery and streaming; includes OpenAI and LM Studio.
 - **Ollama** — loopback-only local daemon, model discovery/details/pull,
   streaming, native tool calls, and native thinking for reasoning models.
 - **vLLM** — external OpenAI-compatible endpoint or managed safetensors runtime
@@ -372,7 +374,11 @@ The desktop uses persisted Settings profiles. Environment variables are only
 for source/headless development.
 
 ```text
-LLM_PROVIDER=openrouter | ollama | vllm | anthropic
+LLM_PROVIDER=openrouter | ollama | vllm | anthropic | openai_compatible
+
+OPENAI_API_KEY=
+OPENAI_BASE_URL=https://api.openai.com/v1
+OPENAI_MODEL=
 
 ANTHROPIC_API_KEY=
 ANTHROPIC_BASE_URL=https://api.anthropic.com

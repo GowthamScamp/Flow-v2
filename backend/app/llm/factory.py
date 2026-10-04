@@ -26,7 +26,7 @@ def build_provider_client(
     to a mock: choosing a production profile is an explicit user decision.
     """
 
-    if not profile.enabled:
+    if not profile.enabled or profile.archived:
         raise ProviderConfigurationError(
             f"Provider profile '{profile.name}' is disabled.", code="provider_disabled"
         )

@@ -7,6 +7,7 @@ import json
 from collections.abc import AsyncGenerator, AsyncIterator, Mapping
 from contextlib import aclosing
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -83,6 +84,7 @@ class OpenAICompatibleClient:
             not in {
                 ProviderKind.LOCAL_OPENAI_COMPATIBLE,
                 ProviderKind.VLLM,
+                ProviderKind.OPENAI_COMPATIBLE,
             }
             and not self._api_key
         ):
@@ -212,7 +214,11 @@ class OpenAICompatibleClient:
             "temperature": request.temperature
             if request.temperature is not None
             else self._temperature,
-            "max_tokens": request.max_tokens or self._default_max_tokens,
+            (
+                "max_completion_tokens"
+                if urlsplit(self._base_url).hostname == "api.openai.com"
+                else "max_tokens"
+            ): request.max_tokens or self._default_max_tokens,
         }
         if request.tools:
             payload["tools"] = to_openai_tools(request.tools)

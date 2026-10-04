@@ -1,4 +1,4 @@
-export type ProviderKind = "ollama" | "openrouter" | "vllm" | "anthropic";
+export type ProviderKind = "ollama" | "openrouter" | "vllm" | "anthropic" | "openai_compatible";
 export type SearchProfileKind = "tavily" | "searxng" | "perplexica" | "duckduckgo";
 
 /** Which corpora Perplexica searches. Other providers have no corpus concept. */

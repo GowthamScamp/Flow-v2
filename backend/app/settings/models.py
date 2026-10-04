@@ -47,6 +47,10 @@ _METADATA_HOSTS = {
     "metadata.azure.internal",
     "metadata.google.internal",
 }
+_PRIVATE_PROVIDER_NETWORKS = tuple(
+    ipaddress.ip_network(value)
+    for value in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")
+)
 
 
 class StrictModel(BaseModel):
@@ -72,6 +76,7 @@ ACTIVE_PROVIDER_KINDS = frozenset(
         ProviderKind.OPENROUTER,
         ProviderKind.VLLM,
         ProviderKind.ANTHROPIC,
+        ProviderKind.OPENAI_COMPATIBLE,
     }
 )
 ActiveProviderKind = Literal[
@@ -79,6 +84,7 @@ ActiveProviderKind = Literal[
     ProviderKind.OPENROUTER,
     ProviderKind.VLLM,
     ProviderKind.ANTHROPIC,
+    ProviderKind.OPENAI_COMPATIBLE,
 ]
 
 
@@ -246,25 +252,43 @@ def normalize_provider_base_url(kind: ProviderKind | str, value: str | None) -> 
         address = None
     path = parts.path.rstrip("/")
 
-    if provider_kind is ProviderKind.VLLM:
+    if provider_kind in {ProviderKind.VLLM, ProviderKind.OPENAI_COMPATIBLE}:
         if hostname in _METADATA_HOSTS:
-            raise ValueError("vLLM base_url must not target a metadata service")
+            raise ValueError("provider base_url must not target a metadata service")
         if address is not None and (
             address.is_link_local
             or address.is_multicast
             or address.is_unspecified
-            or address.is_reserved
+            or (address.is_reserved and not address.is_loopback)
         ):
-            raise ValueError("vLLM base_url targets an unsafe address")
+            raise ValueError("provider base_url targets an unsafe address")
+        if (
+            provider_kind is ProviderKind.OPENAI_COMPATIBLE
+            and address is None
+            and re.fullmatch(r"(?:0x[0-9a-f]+|[0-9.]+)", hostname, flags=re.IGNORECASE)
+        ):
+            raise ValueError(
+                "provider base_url must not use an ambiguous numeric hostname"
+            )
         local_target = bool(
             hostname == "localhost"
             or (address is not None and (address.is_loopback or address.is_private))
         )
+        if provider_kind is ProviderKind.OPENAI_COMPATIBLE:
+            # is_private also includes documentation/reserved networks. Permit
+            # cleartext only on loopback, RFC1918 and IPv6 unique-local addresses.
+            local_target = hostname == "localhost" or bool(
+                address
+                and (
+                    address.is_loopback
+                    or any(address in network for network in _PRIVATE_PROVIDER_NETWORKS)
+                )
+            )
         if parts.scheme == "http" and not local_target:
-            raise ValueError("non-local vLLM endpoints must use HTTPS")
+            raise ValueError("non-local provider endpoints must use HTTPS")
         if path in {"", "/"}:
             path = "/v1"
-        elif path != "/v1":
+        elif provider_kind is ProviderKind.VLLM and path != "/v1":
             raise ValueError("vLLM base_url must end with /v1")
     elif provider_kind in {
         ProviderKind.OLLAMA,
@@ -525,7 +549,10 @@ class ProviderProfileCreate(StrictModel):
     @model_validator(mode="after")
     def validate_active_kind(self) -> ProviderProfileCreate:
         if self.kind not in ACTIVE_PROVIDER_KINDS:
-            raise ValueError("new providers must be OpenRouter, Ollama, or vLLM")
+            raise ValueError("choose a supported provider type")
+        object.__setattr__(
+            self, "base_url", normalize_provider_base_url(self.kind, self.base_url)
+        )
         if self.kind is ProviderKind.VLLM and self.runtime is None:
             object.__setattr__(self, "runtime", VllmRuntimeConfig())
         if self.kind is not ProviderKind.VLLM and self.runtime is not None:

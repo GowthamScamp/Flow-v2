@@ -291,7 +291,7 @@ def test_local_openai_compatible_is_loopback_only_and_needs_no_secret():
         ("ollama", "http://192.168.1.20:11434"),
         ("ollama", "http://localhost:11434/api"),
         ("anthropic", "http://api.anthropic.com"),
-        ("openai_compatible", "https://127.0.0.1/v1"),
+        ("openai_compatible", "https://169.254.169.254/v1"),
         ("openai_compatible", "https://2130706433/v1"),
         ("openai_compatible", "https://127.1/v1"),
         ("openai_compatible", "https://user:password@example.com/v1"),

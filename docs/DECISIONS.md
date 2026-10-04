@@ -342,3 +342,19 @@ Short ADR-style records of significant choices made during the production overha
   [Thinking](https://platform.claude.com/docs/en/build-with-claude/thinking),
   [Models API](https://platform.claude.com/docs/en/api/models),
   [Prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching).
+
+## ADR-022 — Activate generic compatible endpoints without reviving archives
+
+- **Status:** Implemented and locally verified (2026-10-04); live OpenRouter prerequisite unpassed.
+- **Decision:** Reuse OpenAICompatibleClient for the active openai_compatible kind,
+  allowing an omitted credential. Use max_completion_tokens on api.openai.com and
+  max_tokens elsewhere; provider-specific model capabilities remain task 2.4.
+- **Decision:** Allow custom HTTPS endpoints and HTTP only on localhost, loopback,
+  RFC1918 or IPv6 unique-local addresses. Reject metadata services, unsafe special
+  addresses, ambiguous numeric hosts, embedded credentials, query strings and fragments.
+  Normalize creation URLs before storing credentials. Provider endpoint permission
+  does not alter the separate SSRF policy for web/Research tools.
+- **Decision:** Preserve archived profiles and IDs. Activating their historical kind
+  never clears archived flags; factories reject archived profiles even if a damaged
+  row says enabled. New profiles, Settings and headless selection share the adapter.
+- **Source:** [OpenAI output token limits](https://developers.openai.com/api/docs/guides/token-counting).

@@ -57,6 +57,7 @@ Task 1.8: **a6877f9**; all seven hooks passed. No push or tag.
 Task 1.9: **54cae2e**; all seven hooks passed. No push or tag.
 Task 2.1: **2338bc5**; all seven hooks passed. No push or tag.
 Task 2.5: **111a8f1**; all seven hooks passed. No push or tag.
+Task 2.2: **568db25**; all seven hooks passed. No push or tag.
 
 Task 1.4 locally achievable implementation verified (live OpenRouter capture still pending):
 - Local implementation commit: **1524314**; all seven commit hooks passed.
@@ -204,7 +205,19 @@ approved plan are complete and are separate from these 81 implementation tasks.
   with a failing UI regression before acceptance. Durable evidence:
   qa-artifacts/anthropic-adapter/verification.log and electron-verification.log.
   No live Anthropic call/key; capability persistence/UI gating retains task 2.4.
-- [ ] Phase 2 (2.2–2.4, 2.6–2.9): provider adapters/capabilities,
+- [ ] 2.3 Generic OpenAI-compatible provider — locally verified; live prerequisite pending.
+  Optional keys, custom HTTPS/local-private HTTP endpoints, canonical URL validation
+  before credential writes, model discovery and official OpenAI completion limits
+  reuse the existing adapter. Archived profiles remain archived and cannot build a client.
+  38 new backend cases; focused safety/retry/runtime group 177 passed. Frontend custom
+  onboarding regression passes. Full gate: 1,142 backend tests / four existing skips,
+  478 frontend tests, 18 native helpers, Windows/Linux types, lint/format/build/contracts,
+  secret scan and browser acceptance (24.7 s) pass. Actual Electron acceptance passes
+  (31.4 s), with zero recorded application console problems. Evidence:
+  qa-artifacts/generic-provider/verification.log and electron-verification.log.
+  The live OpenRouter prerequisite remains unavailable at US$0 spent. Completed task
+  count remains 13; task 2.4 capability discovery/persistence is next.
+- [ ] Phase 2 (2.3–2.4, 2.6–2.9): provider adapters/capabilities,
   streaming outcomes, tools, context and usage accounting.
 - [ ] Phase 3 (3.1–3.8): navigation, settings autosave, shortcuts, accessible controls and responsive UI.
 - [ ] Phase 4 (4.1–4.12): branches, Markdown, reasoning, attachments, search, presets, exports, Canvas and Projects.

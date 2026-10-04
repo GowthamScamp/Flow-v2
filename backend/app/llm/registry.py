@@ -11,6 +11,7 @@ import httpx
 from ..settings.models import (
     ANTHROPIC_DEFAULT_BASE_URL,
     OLLAMA_DEFAULT_BASE_URL,
+    OPENAI_DEFAULT_BASE_URL,
     OPENROUTER_DEFAULT_BASE_URL,
     VLLM_DEFAULT_BASE_URL,
     ProviderKind,
@@ -154,6 +155,14 @@ def _anthropic(context: ProviderBuildContext) -> LLMClient:
 provider_registry = ProviderRegistry()
 for _registration in (
     ProviderRegistration(
+        ProviderKind.OPENAI_COMPATIBLE,
+        "OpenAI-compatible",
+        OPENAI_DEFAULT_BASE_URL,
+        False,
+        False,
+        _openai_compatible,
+    ),
+    ProviderRegistration(
         ProviderKind.ANTHROPIC,
         "Anthropic",
         ANTHROPIC_DEFAULT_BASE_URL,
@@ -190,6 +199,13 @@ for _registration in (
 
 
 PROVIDER_PRESETS: tuple[ProviderPreset, ...] = (
+    ProviderPreset(
+        "openai_compatible",
+        "OpenAI-compatible",
+        ProviderKind.OPENAI_COMPATIBLE,
+        OPENAI_DEFAULT_BASE_URL,
+        description="OpenAI, LM Studio or a custom compatible endpoint.",
+    ),
     ProviderPreset(
         "anthropic",
         "Anthropic",

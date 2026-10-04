@@ -20,6 +20,20 @@ def build_llm_client(cfg: Config | None = None) -> LLMClient:
     cfg = cfg or default_config
     selected = (cfg.llm_provider or "").strip().lower()
     if selected:
+        if selected == "openai_compatible":
+            if not cfg.openai_model:
+                raise ProviderConfigurationError(
+                    "OPENAI_MODEL is required when LLM_PROVIDER=openai_compatible",
+                    code="model_missing",
+                )
+            from .openai_compatible_client import OpenAICompatibleClient
+
+            return OpenAICompatibleClient(
+                api_key=cfg.openai_api_key,
+                model=cfg.openai_model,
+                base_url=cfg.openai_base_url,
+                temperature=cfg.llm_temperature,
+            )
         if selected == "anthropic":
             if not cfg.anthropic_api_key:
                 raise ProviderConfigurationError(

@@ -128,6 +128,7 @@ class ProviderRuntimeService:
                     ProviderKind.OLLAMA,
                     ProviderKind.OPENROUTER,
                     ProviderKind.ANTHROPIC,
+                    ProviderKind.OPENAI_COMPATIBLE,
                     ProviderKind.VLLM,
                 }:
                     client = build_provider_client(
