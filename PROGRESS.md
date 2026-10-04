@@ -55,6 +55,7 @@ Task 1.6: **be1ecf3**; all seven hooks passed. No push or tag.
 Task 1.7: **42d39f4**; all seven hooks passed. No push or tag.
 Task 1.8: **a6877f9**; all seven hooks passed. No push or tag.
 Task 1.9: **54cae2e**; all seven hooks passed. No push or tag.
+Task 2.1: **2338bc5**; all seven hooks passed. No push or tag.
 
 Task 1.4 locally achievable implementation verified (live OpenRouter capture still pending):
 - Local implementation commit: **1524314**; all seven commit hooks passed.
@@ -89,7 +90,7 @@ runs the hooks again; lint compatibility probes also pass from the npm workspace
 
 ## Current todo checklist
 
-**11 of 81 implementation tasks locally complete; 70 tasks pending.** Discovery and the
+**12 of 81 implementation tasks locally complete; 69 tasks pending.** Discovery and the
 approved plan are complete and are separate from these 81 implementation tasks.
 
 - [x] 1.0 Dependency security patches and Tailwind 4 migration.
@@ -176,7 +177,18 @@ approved plan are complete and are separate from these 81 implementation tasks.
   An interrupted earlier gate supplied no final result; the first complete gate
   caught duplicate-column repair, corrected before the settled successful run.
   Verification logs: qa-artifacts/provider-contract-v2/verification-final.log.
-- [ ] Phase 2 (2.2–2.9): provider adapters/capabilities, shared retries (next),
+- [x] 2.5 Shared retry policy — implemented and locally verified.
+  One policy serves Ollama, OpenRouter and generic OpenAI/vLLM streams. Full
+  jitter, exact retry statuses, capped seconds/date/millisecond headers and
+  permanent typed-error guards are covered. Cancellation propagates and explicit
+  partial-stream closure now releases the HTTP response immediately.
+  124 new regression cases and the 230-case focused provider suite pass. Full gate:
+  **1,060 backend tests / 4 existing skips**, **473 frontend tests**, 18 native helpers,
+  strict Windows/Linux types on 129 modules, lint/format/build/contracts/secrets and
+  both browser scenarios (21.5 s) pass. Durable evidence:
+  qa-artifacts/shared-provider-retry/verification.log. Retry-card UI remains 3.7.
+  Next: 2.2/2.3 adapters, then 2.4 capabilities.
+- [ ] Phase 2 (2.2–2.4, 2.6–2.9): provider adapters/capabilities,
   streaming outcomes, tools, context and usage accounting.
 - [ ] Phase 3 (3.1–3.8): navigation, settings autosave, shortcuts, accessible controls and responsive UI.
 - [ ] Phase 4 (4.1–4.12): branches, Markdown, reasoning, attachments, search, presets, exports, Canvas and Projects.

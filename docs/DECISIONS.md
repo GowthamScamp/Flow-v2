@@ -307,3 +307,16 @@ Short ADR-style records of significant choices made during the production overha
   [Ollama chat](https://docs.ollama.com/api/chat),
   [OpenRouter reasoning](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens),
   [OpenRouter cache usage](https://openrouter.ai/docs/guides/best-practices/prompt-caching).
+
+## ADR-020 — One bounded pre-output retry policy
+
+- **Status:** Implemented and locally verified for task 2.5 (2026-10-04).
+- **Decision:** Every streaming adapter uses the same exact transient HTTP statuses,
+  typed permanent-error exclusions, full exponential jitter and capped server retry
+  headers. Preserve 10-second connect and 90-second idle read defaults. Retry only
+  before visible text or thinking; close each HTTP attempt before its backoff.
+- **Decision:** HTTP dates and millisecond headers share a 60-second ceiling;
+  server hints set a floor on the jitter delay. Cooperative cancellation propagates
+  through both HTTP and sleep. Explicitly closing an outer partial stream closes the
+  nested generator immediately. Retry notification presentation remains task 3.7.
+- **Source:** [HTTPX timeout controls](https://www.python-httpx.org/advanced/timeouts/).

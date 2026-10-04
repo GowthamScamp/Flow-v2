@@ -28,7 +28,7 @@ class OpenRouterClient(OpenAICompatibleClient):
         temperature: float = 0.2,
         supports_tools: bool | None = None,
         max_retries: int = 1,
-        base_backoff: float = 1.0,
+        base_backoff: float = 0.5,
         timeout: float = 90.0,
         client: httpx.AsyncClient | None = None,
     ) -> None:

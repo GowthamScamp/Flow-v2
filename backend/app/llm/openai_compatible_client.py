@@ -4,10 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
-from collections.abc import AsyncIterator, Mapping
-from datetime import UTC, datetime
-from email.utils import parsedate_to_datetime
+from collections.abc import AsyncGenerator, AsyncIterator, Mapping
+from contextlib import aclosing
 from typing import Any
 
 import httpx
@@ -27,7 +25,6 @@ from .base import (
     StreamDone,
     StreamEvent,
     StreamReasoningDelta,
-    StreamRetry,
     StreamTextDelta,
 )
 from .errors import ProviderConnectionError, ProviderError
@@ -42,6 +39,13 @@ from .http_utils import (
     token_count,
 )
 from .reasoning import ReasoningSplitter
+from .retry import (
+    RetryPolicy,
+    failure_kind,
+    retry_after_seconds,
+    retryable_response,
+    stream_with_retry,
+)
 
 _MAX_JSON_RESPONSE_BYTES = 5_000_000
 _MAX_ERROR_RESPONSE_BYTES = 1_000_000
@@ -65,7 +69,7 @@ class OpenAICompatibleClient:
         temperature: float = 0.2,
         supports_tools: bool | None = None,
         max_retries: int = 1,
-        base_backoff: float = 0.25,
+        base_backoff: float = 0.5,
         timeout: float = 90.0,
         client: httpx.AsyncClient | None = None,
         provider_kind: ProviderKind = ProviderKind.OPENAI_COMPATIBLE,
@@ -89,8 +93,9 @@ class OpenAICompatibleClient:
         self._default_max_tokens = default_max_tokens
         self._temperature = temperature
         self._supports_tools = supports_tools
-        self._max_retries = max_retries
-        self._base_backoff = base_backoff
+        self._retry_policy = RetryPolicy(
+            max_retries=max_retries, base_backoff=base_backoff
+        )
         self._total_timeout = max(1.0, float(timeout))
         self._owns_client = client is None
         self._client = client or httpx.AsyncClient(
@@ -185,48 +190,19 @@ class OpenAICompatibleClient:
             )
             return
 
-        attempt = 0
-        while True:
-            emitted_visible_delta = False
-            try:
-                # httpx enforces connect/read inactivity deadlines. A wall-clock
-                # deadline around the whole iterator would kill a healthy local
-                # model that keeps streaming for longer than 90 seconds.
-                async for event in self._stream_once(request):
-                    if isinstance(event, (StreamTextDelta, StreamReasoningDelta)):
-                        emitted_visible_delta = True
-                    yield event
-                return
-            except Exception as exc:
-                retryable = isinstance(
-                    exc, (TimeoutError, httpx.TimeoutException, httpx.TransportError)
-                ) or bool(getattr(exc, "retryable", False))
-                if (
-                    retryable
-                    and not emitted_visible_delta
-                    and attempt < self._max_retries
-                ):
-                    attempt += 1
-                    exponential_delay = self._base_backoff * (2 ** (attempt - 1))
-                    retry_after = getattr(exc, "retry_after_s", None)
-                    delay = min(60.0, max(exponential_delay, retry_after or 0.0))
-                    yield StreamRetry(
-                        attempt=attempt,
-                        max_attempts=self._max_retries,
-                        delay_s=delay,
-                        reason=self._friendly_error(exc),
-                    )
-                    await asyncio.sleep(delay)
-                    continue
-                yield _error_result(
-                    self._friendly_error(exc),
-                    code=getattr(exc, "code", "provider_connection_error"),
-                )
-                return
+        async with aclosing(
+            stream_with_retry(
+                lambda: self._stream_once(request),
+                policy=self._retry_policy,
+                format_error=self._friendly_error,
+            )
+        ) as stream:
+            async for event in stream:
+                yield event
 
     async def _stream_once(
         self, request: CompletionRequest
-    ) -> AsyncIterator[StreamEvent]:
+    ) -> AsyncGenerator[StreamEvent, None]:
         payload: dict[str, Any] = {
             "model": self._model,
             "messages": to_openai_messages(request.messages),
@@ -273,9 +249,7 @@ class OpenAICompatibleClient:
                     body,
                     fallback=f"provider returned HTTP {response.status_code}",
                     status_code=response.status_code,
-                    retry_after_s=_retry_after_seconds(
-                        response.headers.get("retry-after")
-                    ),
+                    retry_after_s=retry_after_seconds(response.headers),
                 )
             async for data in _iter_stream_data(response):
                 if data == "[DONE]":
@@ -472,7 +446,7 @@ class OpenAICompatibleClient:
                 body,
                 fallback=f"provider returned HTTP {response.status_code}",
                 status_code=response.status_code,
-                retry_after_s=_retry_after_seconds(response.headers.get("retry-after")),
+                retry_after_s=retry_after_seconds(response.headers),
             )
         content = await read_bounded_body(
             response,
@@ -527,8 +501,12 @@ class OpenAICompatibleClient:
         message = self._format_provider_error(details, effective_status)
         return ProviderConnectionError(
             self._safe_error(message),
+            kind=failure_kind(
+                effective_status, details.error_type, details.provider_code
+            ),
+            provider_message=self._safe_error(details.message),
             code=_status_code(effective_status),
-            retryable=_is_transient_error(
+            retryable=retryable_response(
                 effective_status, details.error_type, details.provider_code
             ),
             retry_after_s=retry_after_s,
@@ -640,53 +618,6 @@ def _status_code(status: int | None) -> str:
     if status == 429:
         return "provider_rate_limited"
     return "provider_http_error" if status is not None else "provider_error"
-
-
-_TRANSIENT_ERROR_TYPES = {
-    "rate_limit_exceeded",
-    "rate_limited",
-    "provider_overloaded",
-    "provider_unavailable",
-    "server",
-    "server_error",
-    "timeout",
-    "temporarily_unavailable",
-    "unmapped",
-}
-
-
-def _is_transient_error(
-    status_code: int | None, error_type: str | None, provider_code: str | None
-) -> bool:
-    if status_code in {408, 425, 429} or (
-        status_code is not None and status_code >= 500
-    ):
-        return True
-    labels = {
-        value.strip().lower()
-        for value in (error_type, provider_code)
-        if value and value.strip()
-    }
-    return bool(labels & _TRANSIENT_ERROR_TYPES)
-
-
-def _retry_after_seconds(value: str | None) -> float | None:
-    if not value or not value.strip():
-        return None
-    raw = value.strip()
-    try:
-        return max(0.0, min(float(raw), 60.0))
-    except ValueError:
-        logging.getLogger(__name__).debug(
-            "Handled failure in _retry_after_seconds", exc_info=True
-        )
-    try:
-        target = parsedate_to_datetime(raw)
-    except (TypeError, ValueError, OverflowError):
-        return None
-    if target.tzinfo is None:
-        target = target.replace(tzinfo=UTC)
-    return max(0.0, min((target - datetime.now(UTC)).total_seconds(), 60.0))
 
 
 def _as_int(value: Any) -> int | None:

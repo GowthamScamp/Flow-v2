@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
+from contextlib import aclosing
 from datetime import datetime
 from typing import Any
 
@@ -25,7 +26,6 @@ from .base import (
     StreamDone,
     StreamEvent,
     StreamReasoningDelta,
-    StreamRetry,
     StreamTextDelta,
 )
 from .errors import ProviderConnectionError, ProviderError
@@ -39,6 +39,13 @@ from .http_utils import (
     token_count,
 )
 from .reasoning import ReasoningSplitter
+from .retry import (
+    RetryPolicy,
+    failure_kind,
+    retry_after_seconds,
+    retryable_response,
+    stream_with_retry,
+)
 
 _MAX_JSON_RESPONSE_BYTES = 5_000_000
 _MAX_ERROR_RESPONSE_BYTES = 1_000_000
@@ -58,7 +65,7 @@ class OllamaClient:
         supports_tools: bool | None = None,
         supports_reasoning: bool | None = None,
         max_retries: int = 1,
-        base_backoff: float = 0.25,
+        base_backoff: float = 0.5,
         timeout: float = 90.0,
         client: httpx.AsyncClient | None = None,
     ) -> None:
@@ -69,8 +76,9 @@ class OllamaClient:
         self._temperature = temperature
         self._supports_tools = supports_tools
         self._supports_reasoning = supports_reasoning
-        self._max_retries = max_retries
-        self._base_backoff = base_backoff
+        self._retry_policy = RetryPolicy(
+            max_retries=max_retries, base_backoff=base_backoff
+        )
         self._total_timeout = max(1.0, float(timeout))
         self._owns_client = client is None
         self._client = client or httpx.AsyncClient(
@@ -199,8 +207,9 @@ class OllamaClient:
                             fallback=f"Ollama returned HTTP {response.status_code}",
                         ),
                         code="ollama_error",
-                        retryable=response.status_code == 429
-                        or response.status_code >= 500,
+                        kind=failure_kind(response.status_code),
+                        retryable=retryable_response(response.status_code),
+                        retry_after=retry_after_seconds(response.headers),
                     )
                 saw_event = False
                 async for line in iter_bounded_utf8_lines(
@@ -268,43 +277,19 @@ class OllamaClient:
             )
             return
 
-        attempt = 0
-        while True:
-            emitted_visible_delta = False
-            try:
-                async for event in self._stream_once(request):
-                    if isinstance(event, (StreamTextDelta, StreamReasoningDelta)):
-                        emitted_visible_delta = True
-                    yield event
-                return
-            except Exception as exc:
-                retryable = isinstance(
-                    exc, (TimeoutError, httpx.TimeoutException, httpx.TransportError)
-                ) or bool(getattr(exc, "retryable", False))
-                if (
-                    retryable
-                    and not emitted_visible_delta
-                    and attempt < self._max_retries
-                ):
-                    attempt += 1
-                    delay = self._base_backoff * (2 ** (attempt - 1))
-                    yield StreamRetry(
-                        attempt=attempt,
-                        max_attempts=self._max_retries,
-                        delay_s=delay,
-                        reason=f"{type(exc).__name__}: {exc}",
-                    )
-                    await asyncio.sleep(delay)
-                    continue
-                yield _error_result(
-                    self._friendly_error(exc),
-                    code=getattr(exc, "code", "provider_connection_error"),
-                )
-                return
+        async with aclosing(
+            stream_with_retry(
+                lambda: self._stream_once(request),
+                policy=self._retry_policy,
+                format_error=self._friendly_error,
+            )
+        ) as stream:
+            async for event in stream:
+                yield event
 
     async def _stream_once(
         self, request: CompletionRequest
-    ) -> AsyncIterator[StreamEvent]:
+    ) -> AsyncGenerator[StreamEvent, None]:
         options: dict[str, Any] = {
             "temperature": request.temperature
             if request.temperature is not None
@@ -372,9 +357,11 @@ class OllamaClient:
                 )
                 raise ProviderConnectionError(
                     error_message,
+                    kind=failure_kind(response.status_code),
+                    provider_message=error_message,
                     code=code,
-                    retryable=response.status_code == 429
-                    or response.status_code >= 500,
+                    retryable=retryable_response(response.status_code),
+                    retry_after=retry_after_seconds(response.headers),
                 )
             stream_chars = 0
             event_count = 0
@@ -523,6 +510,9 @@ class OllamaClient:
                                 fallback=f"Ollama returned HTTP {response.status_code}",
                             ),
                             code=code,
+                            kind=failure_kind(response.status_code),
+                            retryable=retryable_response(response.status_code),
+                            retry_after=retry_after_seconds(response.headers),
                         )
                     content = await read_bounded_body(
                         response,

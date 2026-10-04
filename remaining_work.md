@@ -46,6 +46,11 @@ Verified execution checkpoints (details and commands in PROGRESS.md):
   Public attachment resolution/UI, capability gating and cumulative accounting
   retain their own 4.4/2.4/2.9 acceptance gates.
 
+- [x] **2.5** — shared full-jitter retry policy, exact status classification,
+  capped seconds/date/millisecond headers, permanent-error guards and cancellation
+  verified. 124 new cases; full gate 1,060 backend/4 existing skips, 473 frontend,
+  Windows/Linux typing and both browser scenarios pass. Retry-card UI remains 3.7.
+
 This is the hand-off for the coding agent that finishes the production overhaul. It is self-contained: read it
 top to bottom once, then work task by task. Everything here is derived from the Phase 0 audit carried out on
 2026-10-02 and recorded in the repository.
@@ -63,7 +68,7 @@ top to bottom once, then work task by task. Everything here is derived from the 
 | --- | --- | --- | --- |
 | 0 | Discovery & audit | **Done** (`712c441`) | — |
 | 1 | Foundations | Locally achievable work verified; 1.4 live OpenRouter prerequisite remains | 11 |
-| 2 | Shared core | 2.1 locally verified; shared retry policy (2.5) next | 9 |
+| 2 | Shared core | 2.1 and 2.5 locally verified; Anthropic adapter (2.2) next | 9 |
 | 3 | App shell, design system, UI sweep | Pending | 8 |
 | 4 | Chat mode | Pending | 12 |
 | 5 | Code mode | Pending | 12 |
