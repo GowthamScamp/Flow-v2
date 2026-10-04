@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 
+from .content import TextPart, content_text
 from .events import ChatMessage
 
 # ~4 chars per token is the standard rough English approximation. Good enough to
@@ -30,7 +31,15 @@ def estimate_tokens(text: str | None) -> int:
 def estimate_history_tokens(messages: list[ChatMessage]) -> int:
     total = 0
     for m in messages:
-        total += estimate_tokens(m.content)
+        total += estimate_tokens(content_text(m.content))
+        if isinstance(m.content, list):
+            # Conservative backstop until capability-aware image/PDF counting
+            # (2.8/4.4). Never treat a binary attachment as zero context cost.
+            total += sum(
+                max(2_048, len(part.data or "") // _CHARS_PER_TOKEN)
+                for part in m.content
+                if not isinstance(part, TextPart)
+            )
         if m.provider_reasoning_details:
             total += estimate_tokens(
                 json.dumps(

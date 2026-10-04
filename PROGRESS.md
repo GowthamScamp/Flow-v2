@@ -54,6 +54,7 @@ Task 1.5: **f023098**; all seven hooks passed. No push or tag.
 Task 1.6: **be1ecf3**; all seven hooks passed. No push or tag.
 Task 1.7: **42d39f4**; all seven hooks passed. No push or tag.
 Task 1.8: **a6877f9**; all seven hooks passed. No push or tag.
+Task 1.9: **54cae2e**; all seven hooks passed. No push or tag.
 
 Task 1.4 locally achievable implementation verified (live OpenRouter capture still pending):
 - Local implementation commit: **1524314**; all seven commit hooks passed.
@@ -88,7 +89,7 @@ runs the hooks again; lint compatibility probes also pass from the npm workspace
 
 ## Current todo checklist
 
-**10 of 81 implementation tasks locally complete; 71 tasks pending.** Discovery and the
+**11 of 81 implementation tasks locally complete; 70 tasks pending.** Discovery and the
 approved plan are complete and are separate from these 81 implementation tasks.
 
 - [x] 1.0 Dependency security patches and Tailwind 4 migration.
@@ -159,7 +160,24 @@ approved plan are complete and are separate from these 81 implementation tasks.
   application console problems. Its ZIP contains six entries and 70 valid JSON log
   records (62 request-correlated; one run/session-correlated), and omits the planted key.
   Source acceptance is verified; final frozen packages remain task 8.4.
-- [ ] Phase 2 (2.1–2.9): providers, retries, streaming outcomes, tools, context and usage accounting.
+- [x] 2.1 Provider interface v2 — implemented and locally verified.
+  Typed parts and controls, bounded error metadata, optional cache counts and
+  backed-up schema v9 preserve old IDs/text and multipart content. Existing
+  signed reasoning continuation remains separate from display text. Provider
+  serializers reject unresolved paths; attachment resolution/UI remain 4.4.
+  42 new backend cases and one frontend cache-decoding case; the earlier full
+  run caught downgraded/corrupt-stamp migration repair, now fixed and covered
+  with existing multipart rows. Focused memory/provider suite: 89 passed.
+  Final gate: **936 backend tests / 4 existing skips**, **473 frontend tests**,
+  18 native helpers, strict Windows/Linux types on 128 modules, lint/format/build/
+  contracts/secrets and both browser persistence scenarios (20.5 s) pass.
+  Entry 156.8 KiB; largest lazy chunk 622.6 KiB. Cache write metadata follows
+  OpenRouter's documented nested field, and replay retains typed error attributes.
+  An interrupted earlier gate supplied no final result; the first complete gate
+  caught duplicate-column repair, corrected before the settled successful run.
+  Verification logs: qa-artifacts/provider-contract-v2/verification-final.log.
+- [ ] Phase 2 (2.2–2.9): provider adapters/capabilities, shared retries (next),
+  streaming outcomes, tools, context and usage accounting.
 - [ ] Phase 3 (3.1–3.8): navigation, settings autosave, shortcuts, accessible controls and responsive UI.
 - [ ] Phase 4 (4.1–4.12): branches, Markdown, reasoning, attachments, search, presets, exports, Canvas and Projects.
 - [ ] Phase 5 (5.1–5.12): workspace confinement, permissions, tools, PTYs, checkpoints, review and resumable work.

@@ -325,7 +325,7 @@ Status against each spec requirement: **Present** (meets it), **Partial** (exist
 
 | ID | Requirement | Status | Evidence and gap | Task |
 | --- | --- | --- | --- | --- |
-| G-2.1 | One provider interface: streaming, tools, vision, thinking, cancellation, usage | Partial | `llm/base.py`: streaming, tools, cancellation, usage present; messages are text-only (no image/PDF parts); reasoning is captured but cannot be requested or tuned. | 2.1 |
+| G-2.1 | One provider interface: streaming, tools, vision, thinking, cancellation, usage | Locally fixed | Typed text/image/PDF parts, reasoning effort/budget, tool choice, stop/cache hints and typed redacted ProviderError metadata extend the existing seam. Schema v9 preserves IDs/text/parts through backed-up upgrades and stamp repair; adapters never open unresolved paths. Missing/malformed primary usage is unknown, optional cache counts preserve reported zero, replay retains typed errors. 42 new backend cases and one frontend case; 936 backend/4 existing skips, 473 frontend, source gate and browser persistence pass. Public attachments/model gating/ledger UI remain 4.4/2.4/2.9. | 2.1 |
 | G-2.2 | Anthropic first-class (streaming, tools, effort/thinking, caching, vision, PDF, model list) | Missing | `anthropic` survives only as a legacy enum value for archived rows. | 2.2 |
 | G-2.3 | OpenAI-compatible adapter with custom base URL (OpenAI, LM Studio, …) | Partial | `llm/openai_compatible_client.py` exists but is registered only as vLLM; sends `max_tokens` only. | 2.3 |
 | G-2.4 | Capability flags per model drive the UI | Partial | Tool/vision/JSON/reasoning flags exist; vision is never used; context size is a per-profile number, not discovered; vLLM flags stay unknown. | 2.4 |

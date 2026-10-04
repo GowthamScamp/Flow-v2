@@ -12,6 +12,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from .content import MessageContent
+
 Role = Literal["system", "user", "assistant", "tool"]
 
 
@@ -38,7 +40,7 @@ class ChatMessage:
     """
 
     role: Role
-    content: str | None = None
+    content: MessageContent = None
     tool_calls: list[ToolCall] = field(default_factory=list)
     # Set only on role == "tool": which tool_call this observation answers.
     tool_call_id: str | None = None
@@ -63,6 +65,9 @@ class Usage:
     # for zero tokens" -- the UI shows an approximation for the former and says
     # so. Ollama folds thinking into eval_count and reports no split.
     reasoning_tokens: int | None = None
+    # None is unknown, distinct from a provider-reported zero cache hit.
+    cache_read_tokens: int | None = None
+    cache_write_tokens: int | None = None
 
 
 # ---- Events the loop yields -------------------------------------------------

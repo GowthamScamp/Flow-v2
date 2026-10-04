@@ -37,6 +37,14 @@ Verified execution checkpoints (details and commands in PROGRESS.md):
   frontend 472, 18 native helpers, browser and actual Electron export pass. ZIP records
   remain valid JSON; the planted native-log credential is absent. Source acceptance
   passes; final frozen package integration remains task 8.4.
+- [x] **2.1** — typed text/image/PDF parts, reasoning/tool/stop/cache controls,
+  typed redacted failures and backed-up schema v9 verified. Old IDs/literal text
+  and multipart content survive upgrades and corrupt/downgraded stamp repair.
+  Missing/malformed usage stays unknown at the adapter seam; cache counts retain
+  reported zero. 936 backend/4 existing skips, 473 frontend, 18 native helpers,
+  Windows/Linux typing, full source gate and browser persistence (20.5 s) pass.
+  Public attachment resolution/UI, capability gating and cumulative accounting
+  retain their own 4.4/2.4/2.9 acceptance gates.
 
 This is the hand-off for the coding agent that finishes the production overhaul. It is self-contained: read it
 top to bottom once, then work task by task. Everything here is derived from the Phase 0 audit carried out on
@@ -55,7 +63,7 @@ top to bottom once, then work task by task. Everything here is derived from the 
 | --- | --- | --- | --- |
 | 0 | Discovery & audit | **Done** (`712c441`) | — |
 | 1 | Foundations | Locally achievable work verified; 1.4 live OpenRouter prerequisite remains | 11 |
-| 2 | Shared core | In progress (2.1 provider contract next) | 9 |
+| 2 | Shared core | 2.1 locally verified; shared retry policy (2.5) next | 9 |
 | 3 | App shell, design system, UI sweep | Pending | 8 |
 | 4 | Chat mode | Pending | 12 |
 | 5 | Code mode | Pending | 12 |
@@ -64,7 +72,7 @@ top to bottom once, then work task by task. Everything here is derived from the 
 | 8 | Hardening | Pending | 5 |
 | 9 | Final verification | Pending | 6 |
 
-**81 tasks in scope; 10 locally verified, 71 remaining.** Use the approved ordering in PLAN.md, retaining every
+**81 tasks in scope; 11 locally verified, 70 remaining.** Use the approved ordering in PLAN.md, retaining every
 acceptance criterion in section 7 below.
 
 ### Read these first (all in the repo)

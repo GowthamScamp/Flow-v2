@@ -115,6 +115,11 @@ class OpenRouterClient(OpenAICompatibleClient):
     def _customize_payload(
         self, payload: dict[str, Any], request: CompletionRequest
     ) -> None:
+        if request.reasoning is not None:
+            if request.reasoning.thinking_budget is not None:
+                payload["reasoning"] = {"max_tokens": request.reasoning.thinking_budget}
+            elif request.reasoning.effort is not None:
+                payload["reasoning"] = {"effort": request.reasoning.effort}
         # Do not route a coding/research request to an endpoint that silently
         # ignores tools. Provider failover remains enabled for model uptime.
         payload["provider"] = {

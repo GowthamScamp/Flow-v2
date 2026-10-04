@@ -66,6 +66,28 @@ describe("normalizeServerEvent", () => {
     ).toBeUndefined();
   });
 
+  it("retains reported cache counts, including zero, without inventing missing counts", () => {
+    const event = normalizeServerEvent(
+      envelope("usage", {
+        usage: {
+          prompt_tokens: 10,
+          completion_tokens: 2,
+          total_tokens: 12,
+          cache_read_tokens: 0,
+          cache_write_tokens: 4,
+        },
+        context_tokens: 12,
+        context_budget: 8000,
+      }),
+    );
+    expect(event?.type).toBe("usage");
+    if (event?.type === "usage") {
+      expect(event.usage.cache_read_tokens).toBe(0);
+      expect(event.usage.cache_write_tokens).toBe(4);
+      expect(event.usage.reasoning_tokens).toBeUndefined();
+    }
+  });
+
   it("preserves tool call identity across start and completion frames", () => {
     expect(
       normalizeServerEvent(

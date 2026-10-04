@@ -15,6 +15,9 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol, runtime_checkable
 
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from ..agent.content import DocumentPart, ImagePart, TextPart
 from ..agent.events import ChatMessage, ToolCall, Usage
 
 # Why the model stopped generating:
@@ -24,12 +27,45 @@ from ..agent.events import ChatMessage, ToolCall, Usage
 StopReason = Literal["end_turn", "tool_calls", "error"]
 
 
+class ReasoningOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    effort: Literal["none", "minimal", "low", "medium", "high", "xhigh"] | None = None
+    thinking_budget: int | None = Field(default=None, gt=0)
+
+    @model_validator(mode="after")
+    def exclusive_controls(self) -> ReasoningOptions:
+        if self.effort is not None and self.thinking_budget is not None:
+            raise ValueError("Choose reasoning effort or thinking budget, not both")
+        return self
+
+
+class CacheHints(BaseModel):
+    """Provider-neutral cache breakpoints; unsupported hints may be ignored."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    system: bool = False
+    tools: bool = False
+    last_user: bool = False
+
+
+class NamedToolChoice(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    name: str = Field(min_length=1, max_length=128)
+
+
+ToolChoice = Literal["auto", "none", "required"] | NamedToolChoice
+
+
 @dataclass
 class CompletionRequest:
     messages: list[ChatMessage]
     tools: list[dict[str, Any]] = field(default_factory=list)
     temperature: float | None = None
     max_tokens: int | None = None
+    reasoning: ReasoningOptions | None = None
+    tool_choice: ToolChoice | None = None
+    stop: list[str] = field(default_factory=list)
+    cache_hints: CacheHints = field(default_factory=CacheHints)
 
 
 @dataclass
@@ -97,16 +133,23 @@ class LLMClient(Protocol):
 
 
 __all__ = [
+    "CacheHints",
     "ChatMessage",
     "CompletionRequest",
     "CompletionResult",
+    "DocumentPart",
+    "ImagePart",
     "LLMClient",
+    "NamedToolChoice",
+    "ReasoningOptions",
     "StopReason",
     "StreamDone",
     "StreamEvent",
     "StreamReasoningDelta",
     "StreamRetry",
     "StreamTextDelta",
+    "TextPart",
     "ToolCall",
+    "ToolChoice",
     "Usage",
 ]

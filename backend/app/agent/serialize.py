@@ -35,6 +35,10 @@ def usage_to_dict(usage: Usage) -> dict[str, int]:
     }
     if usage.reasoning_tokens is not None:
         payload["reasoning_tokens"] = usage.reasoning_tokens
+    if usage.cache_read_tokens is not None:
+        payload["cache_read_tokens"] = usage.cache_read_tokens
+    if usage.cache_write_tokens is not None:
+        payload["cache_write_tokens"] = usage.cache_write_tokens
     return payload
 
 

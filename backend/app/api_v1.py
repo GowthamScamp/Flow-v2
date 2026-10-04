@@ -24,6 +24,7 @@ from fastapi import Path as ApiPath
 from fastapi.responses import Response, StreamingResponse
 
 from . import config as config_module
+from .agent.content import content_text
 from .api.schemas import (
     ClientErrorReport,
     DocumentCreate,
@@ -1792,7 +1793,9 @@ async def get_session(session_id: str) -> dict[str, Any]:
     result["history"] = [
         {
             "role": message.role,
-            "content": message.content,
+            "content": content_text(message.content)
+            if message.content is not None
+            else None,
             "name": message.name,
             "tool_call_id": message.tool_call_id,
             "tool_calls": [call.__dict__ for call in message.tool_calls],

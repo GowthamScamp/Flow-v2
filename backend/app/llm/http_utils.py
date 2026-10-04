@@ -6,11 +6,18 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..agent.content import DocumentPart, ImagePart, TextPart, content_text
 from ..agent.events import ChatMessage, ToolCall
+from .errors import ProviderError
 
 
 class ProviderProtocolError(RuntimeError):
     pass
+
+
+def token_count(value: object) -> int | None:
+    """Accept exact nonnegative JSON integers, never coercing bools/fractions."""
+    return value if type(value) is int and 0 <= value <= 2**53 - 1 else None
 
 
 @dataclass(frozen=True)
@@ -39,6 +46,50 @@ def to_openai_messages(
     out: list[dict[str, Any]] = []
     for message in messages:
         item: dict[str, Any] = {"role": message.role, "content": message.content or ""}
+        if isinstance(message.content, list):
+            parts: list[dict[str, Any]] = []
+            images: list[str] = []
+            for part in message.content:
+                if isinstance(part, TextPart):
+                    parts.append({"type": "text", "text": part.text})
+                    continue
+                if part.data is None:
+                    raise ProviderError(
+                        "Attachment sources must be resolved before inference.",
+                        kind="invalid_request",
+                    )
+                if isinstance(part, ImagePart):
+                    images.append(part.data)
+                    parts.append(
+                        {
+                            "type": "image_url",
+                            "image_url": {
+                                "url": f"data:{part.media_type};base64,{part.data}",
+                                "detail": part.detail,
+                            },
+                        }
+                    )
+                elif isinstance(part, DocumentPart):
+                    if ollama:
+                        raise ProviderError(
+                            "Ollama does not accept PDF inputs; "
+                            "extract document text first.",
+                            kind="invalid_request",
+                        )
+                    parts.append(
+                        {
+                            "type": "file",
+                            "file": {
+                                "filename": part.filename,
+                                "file_data": (
+                                    f"data:{part.media_type};base64,{part.data}"
+                                ),
+                            },
+                        }
+                    )
+            item["content"] = content_text(message.content) if ollama else parts
+            if ollama and images:
+                item["images"] = images
         if message.role == "assistant" and message.tool_calls:
             calls: list[dict[str, Any]] = []
             for index, call in enumerate(message.tool_calls):

@@ -20,6 +20,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 
+from ..agent.content import content_text
 from ..agent.events import ChatMessage, ToolCall, Usage
 from .base import (
     CompletionRequest,
@@ -111,7 +112,7 @@ def _word_chunks(text: str) -> list[str]:
 
 
 def _estimate_usage(request: CompletionRequest, completion: str) -> Usage:
-    prompt = sum(len(m.content or "") for m in request.messages) // 4
+    prompt = sum(len(content_text(m.content)) for m in request.messages) // 4
     comp = max(1, len(completion) // 4) if completion else 0
     return Usage(
         prompt_tokens=prompt, completion_tokens=comp, total_tokens=prompt + comp

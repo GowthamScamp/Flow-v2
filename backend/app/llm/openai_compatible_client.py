@@ -23,13 +23,14 @@ from ..settings.models import (
 from .base import (
     CompletionRequest,
     CompletionResult,
+    NamedToolChoice,
     StreamDone,
     StreamEvent,
     StreamReasoningDelta,
     StreamRetry,
     StreamTextDelta,
 )
-from .errors import ProviderConnectionError
+from .errors import ProviderConnectionError, ProviderError
 from .http_limits import IDENTITY_ENCODING, iter_bounded_utf8_lines, read_bounded_body
 from .http_utils import (
     ProviderErrorDetails,
@@ -38,6 +39,7 @@ from .http_utils import (
     provider_error_details,
     to_openai_messages,
     to_openai_tools,
+    token_count,
 )
 from .reasoning import ReasoningSplitter
 
@@ -237,6 +239,14 @@ class OpenAICompatibleClient:
         }
         if request.tools:
             payload["tools"] = to_openai_tools(request.tools)
+        if request.stop:
+            payload["stop"] = request.stop
+        if request.tool_choice is not None:
+            payload["tool_choice"] = (
+                {"type": "function", "function": {"name": request.tool_choice.name}}
+                if isinstance(request.tool_choice, NamedToolChoice)
+                else request.tool_choice
+            )
         self._customize_payload(payload, request)
 
         content_parts: list[str] = []
@@ -248,7 +258,7 @@ class OpenAICompatibleClient:
         splitter = ReasoningSplitter()
         content_limit = _content_limit(request.max_tokens or self._default_max_tokens)
         tool_calls = ToolCallAccumulator(id_prefix="openai_call")
-        usage = Usage()
+        usage: Usage | None = None
         saw_data = False
         saw_terminal = False
         async with self._client.stream(
@@ -289,23 +299,36 @@ class OpenAICompatibleClient:
                 saw_data = True
                 raw_usage = chunk.get("usage")
                 if isinstance(raw_usage, dict):
-                    prompt = _as_int(raw_usage.get("prompt_tokens")) or 0
-                    completion = _as_int(raw_usage.get("completion_tokens")) or 0
-                    total = _as_int(raw_usage.get("total_tokens"))
+                    prompt = token_count(raw_usage.get("prompt_tokens"))
+                    completion = token_count(raw_usage.get("completion_tokens"))
+                    total = token_count(raw_usage.get("total_tokens"))
                     details = raw_usage.get("completion_tokens_details")
                     reasoning_tokens = (
-                        _as_int(details.get("reasoning_tokens"))
+                        token_count(details.get("reasoning_tokens"))
                         if isinstance(details, dict)
                         else None
                     )
-                    usage = Usage(
-                        prompt_tokens=prompt,
-                        completion_tokens=completion,
-                        total_tokens=total
-                        if total is not None
-                        else prompt + completion,
-                        reasoning_tokens=reasoning_tokens,
-                    )
+                    prompt_details = raw_usage.get("prompt_tokens_details")
+                    if prompt is not None and completion is not None:
+                        usage = Usage(
+                            prompt_tokens=prompt,
+                            completion_tokens=completion,
+                            total_tokens=total
+                            if total is not None
+                            else prompt + completion,
+                            reasoning_tokens=reasoning_tokens,
+                            cache_read_tokens=(
+                                token_count(prompt_details.get("cached_tokens"))
+                                if isinstance(prompt_details, dict)
+                                else None
+                            ),
+                            cache_write_tokens=token_count(
+                                prompt_details.get("cache_write_tokens")
+                                if isinstance(prompt_details, dict)
+                                and "cache_write_tokens" in prompt_details
+                                else raw_usage.get("cache_creation_input_tokens")
+                            ),
+                        )
                 choices = chunk.get("choices", [])
                 if not isinstance(choices, list):
                     raise ProviderProtocolError(
@@ -480,7 +503,16 @@ class OpenAICompatibleClient:
     def _customize_payload(
         self, payload: dict[str, Any], request: CompletionRequest
     ) -> None:
-        """Provider-specific request additions; generic adapters need none."""
+        """Translate controls explicitly; capability gating follows in 2.4."""
+        if request.reasoning is not None:
+            if request.reasoning.thinking_budget is not None:
+                raise ProviderError(
+                    "This endpoint accepts reasoning effort, "
+                    "not a thinking token budget.",
+                    kind="invalid_request",
+                )
+            if request.reasoning.effort is not None:
+                payload["reasoning_effort"] = request.reasoning.effort
 
     def _provider_failure(
         self,

@@ -56,6 +56,7 @@ from pydantic import ValidationError
 from . import config as config_module
 from .agent.budget import Budget
 from .agent.cancel import CancelToken
+from .agent.content import content_text
 from .agent.events import AgentEvent, ChatMessage
 from .agent.factory import (
     build_coding_loop,
@@ -64,6 +65,7 @@ from .agent.factory import (
     build_research_loop,
 )
 from .agent.loop import AgentLoop
+from .agent.serialize import usage_to_dict
 from .audit import AuditLog, get_audit_log, redact_sensitive
 from .auth import auth_required, authorize_websocket, websocket_subprotocol
 from .errors import ErrorCode, error_fields, resolve_error_code
@@ -451,7 +453,7 @@ def _message_to_wire(m: ChatMessage) -> dict[str, Any]:
     """
     return {
         "role": m.role,
-        "content": m.content,
+        "content": content_text(m.content) if m.content is not None else None,
         "name": m.name,
         "tool_call_id": m.tool_call_id,
         "tool_calls": [
@@ -1154,11 +1156,7 @@ class _Connection:
                         for event_type, payload in canonical_event_payloads(event):
                             await self.send(event_type, payload)
                     if event.type == "usage":
-                        self._last_usage = {
-                            "prompt_tokens": event.usage.prompt_tokens,
-                            "completion_tokens": event.usage.completion_tokens,
-                            "total_tokens": event.usage.total_tokens,
-                        }
+                        self._last_usage = dict(usage_to_dict(event.usage))
                     elif (
                         event.type == "plan"
                         and self._retain_history
@@ -1322,7 +1320,7 @@ class _Connection:
         if self._mode == "research" and self._synthesis_used and not stopped:
             report_text = next(
                 (
-                    message.content or ""
+                    content_text(message.content)
                     for message in reversed(self._loop.history)
                     if message.role == "assistant" and message.content
                 ),
@@ -1707,7 +1705,8 @@ class _Connection:
                 first_user = next((m for m in history if m.role == "user"), None)
                 if first_user and first_user.content:
                     await self._store.set_title(
-                        self._session_id, _title_from_prompt(first_user.content)
+                        self._session_id,
+                        _title_from_prompt(content_text(first_user.content)),
                     )
 
         except Exception:

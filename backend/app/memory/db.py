@@ -32,11 +32,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..agent.content import content_text, parts_from_json, parts_json
 from ..agent.events import ChatMessage, ToolCall
 from ..file_security import ensure_private_directory, ensure_private_file
 from ..migrations import backup_before_upgrade, execute_statements
 
-_SCHEMA_VERSION = 8
+_SCHEMA_VERSION = 9
 
 
 class SessionStoreError(RuntimeError):
@@ -454,7 +455,11 @@ class SessionStore:
             conn.execute("BEGIN IMMEDIATE")
             # Versions before 7 used ad-hoc repairs. Consolidate them into one
             # baseline migration; future upgrades append ordered steps here.
-            migrations = ((7, self._migrate_to_7), (8, self._migrate_to_8))
+            migrations = (
+                (7, self._migrate_to_7),
+                (8, self._migrate_to_8),
+                (9, self._migrate_to_9),
+            )
             for version, apply in migrations:
                 if current < version:
                     apply(conn)
@@ -510,6 +515,17 @@ class SessionStore:
                 "VALUES (?, ?)"
             ),
             [(version, time.time()) for version in (7, 8)],
+        )
+
+    @staticmethod
+    def _migrate_to_9(conn: sqlite3.Connection) -> None:
+        existing = {row["name"] for row in conn.execute("PRAGMA table_info(messages)")}
+        if "content_parts" not in existing:
+            conn.execute("ALTER TABLE messages ADD COLUMN content_parts TEXT")
+        conn.execute(
+            "INSERT OR IGNORE INTO session_migrations(version, applied_at) "
+            "VALUES (9, ?)",
+            (time.time(),),
         )
 
     @staticmethod
@@ -682,13 +698,16 @@ class SessionStore:
             session_id,
             seq,
             message.role,
-            message.content,
+            content_text(message.content)
+            if isinstance(message.content, list)
+            else message.content,
             json.dumps([tc.__dict__ for tc in message.tool_calls])
             if message.tool_calls
             else None,
             message.tool_call_id,
             message.name,
             now,
+            parts_json(message.content) if isinstance(message.content, list) else None,
         )
 
     def _append_many_sync(self, session_id: str, messages: list[ChatMessage]) -> None:
@@ -717,8 +736,8 @@ class SessionStore:
                 "INSERT INTO messages "
                 "(session_id, seq, role, content, "
                 "tool_calls, tool_call_id, name, "
-                "created_at) "
-                "VALUES (?,?,?,?,?,?,?,?)",
+                "created_at, content_parts) "
+                "VALUES (?,?,?,?,?,?,?,?,?)",
                 [
                     self._row_values(session_id, start + i, m, now)
                     for i, m in enumerate(messages)
@@ -734,14 +753,16 @@ class SessionStore:
     def _messages_sync(self, session_id: str) -> list[ChatMessage]:
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT role, content, tool_calls, tool_call_id, name "
+                "SELECT role, content, content_parts, tool_calls, tool_call_id, name "
                 "FROM messages WHERE session_id = ? ORDER BY seq",
                 (session_id,),
             ).fetchall()
         return [
             ChatMessage(
                 role=r["role"],
-                content=r["content"],
+                content=parts_from_json(r["content_parts"])
+                if r["content_parts"] is not None
+                else r["content"],
                 tool_calls=[ToolCall(**tc) for tc in json.loads(r["tool_calls"])]
                 if r["tool_calls"]
                 else [],

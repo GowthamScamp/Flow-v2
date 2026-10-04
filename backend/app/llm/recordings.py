@@ -23,7 +23,7 @@ from ..agent.events import Role
 from ..audit import redact_sensitive
 from ..file_security import ensure_private_directory, ensure_private_file
 from .base import CompletionRequest, LLMClient, StreamEvent
-from .errors import ProviderError
+from .errors import ProviderError, ProviderErrorKind
 
 MAX_FIXTURE_BYTES = 8 * 1024 * 1024
 MAX_EVENTS = 20_000
@@ -52,6 +52,8 @@ class RequestShape(FixtureModel):
 
 class RecordedFailure(FixtureModel):
     message: str
+    kind: ProviderErrorKind | None = None
+    provider_message: str | None = None
     code: str = "recorded_stream_exception"
     retryable: bool = False
     retry_after_s: float | None = None
@@ -217,6 +219,10 @@ class RecordingLLMClient:
             call.outcome = "raised"
             call.failure = RecordedFailure(
                 message=str(exc),
+                kind=exc.kind if isinstance(exc, ProviderError) else None,
+                provider_message=exc.provider_message
+                if isinstance(exc, ProviderError)
+                else None,
                 code=exc.code
                 if isinstance(exc, ProviderError)
                 else "recorded_stream_exception",
@@ -264,6 +270,8 @@ class ReplayLLMClient:
             failure = call.failure
             raise ProviderError(
                 failure.message,
+                kind=failure.kind,
+                provider_message=failure.provider_message,
                 code=failure.code,
                 retryable=failure.retryable,
                 retry_after_s=failure.retry_after_s,

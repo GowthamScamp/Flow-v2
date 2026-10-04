@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .budget import estimate_history_tokens
+from .content import content_text
 from .events import ChatMessage
 
 
@@ -85,7 +86,7 @@ def _summarize(messages: list[ChatMessage], *, max_chars: int) -> str:
     for message in messages:
         if message.role == "tool":
             label = f"tool:{message.name or 'unknown'}"
-            content = message.content or ""
+            content = content_text(message.content)
             # Tool bodies can be huge; outcomes and the leading diagnostic are
             # enough for older context.
             content = content[:240]
@@ -93,10 +94,10 @@ def _summarize(messages: list[ChatMessage], *, max_chars: int) -> str:
             label = "assistant tools"
             content = ", ".join(call.name for call in message.tool_calls)
             if message.content:
-                content = f"{message.content[:300]} | {content}"
+                content = f"{content_text(message.content)[:300]} | {content}"
         else:
             label = message.role
-            content = (message.content or "")[:600]
+            content = content_text(message.content)[:600]
         line = f"- {label}: {' '.join(content.split())}\n"
         if used + len(line) > max_chars:
             break

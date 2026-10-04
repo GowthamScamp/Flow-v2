@@ -276,3 +276,34 @@ Short ADR-style records of significant choices made during the production overha
   with redirects denied, a deadline and a streamed byte limit. A native save dialog
   selects the destination; write a private temporary file then replace the selected file.
   Cancellation performs no download or filesystem write.
+
+## ADR-019 — Provider-neutral parts and backward-compatible conversation storage
+
+- **Status:** Implemented and locally verified for task 2.1 (2026-10-04).
+- **Decision:** Extend the existing streaming seam with typed text, image and PDF
+  parts, reasoning effort or budget, tool choice, stop sequences and cache hints.
+  Binary parts require exactly one base64-data or unresolved-path source. Adapters
+  never open paths; public attachment IDs, page/type/model limits and confined
+  resolution belong to task 4.4. Invalid binary inputs are hidden in validation prose.
+- **Decision:** Translate resolved images/PDFs to Chat Completions content parts;
+  Ollama uses its images array and rejects direct PDF inputs. Reject unsupported
+  explicit reasoning/tool controls rather than silently dropping them; model-specific
+  discovery and UI gating remain 2.4. Preserve transient signed reasoning metadata
+  independently of display text throughout the existing tool loop.
+- **Decision:** Add schema v9's separate content_parts column through the ordered,
+  backed-up migration path. Preserve message IDs and literal old text, including text
+  that happens to look like JSON. Keep a text projection for existing REST/WS display
+  consumers; do not put attachment bytes or paths into summaries, titles or replay UI.
+- **Decision:** Cache counts are optional; missing counts differ from reported zero.
+  Missing/incomplete/malformed primary usage remains unknown at the adapter seam.
+  Require exact nonnegative JSON integers. Cumulative ledgers and explicit labeling of
+  the loop's existing estimates remain 2.9. Binary context estimates use a conservative
+  backstop until capability-aware counting in 2.8/4.4.
+- **Decision:** Extend ProviderError with a typed kind, bounded redacted provider
+  message and finite capped retry delay, retaining existing codes and delay aliases.
+  Optional recording fields preserve this metadata while old version-1 fixtures stay
+  readable. Status classification and shared retry behavior follow in 2.5.
+- **Sources:** [OpenAI file inputs](https://developers.openai.com/api/docs/guides/file-inputs),
+  [Ollama chat](https://docs.ollama.com/api/chat),
+  [OpenRouter reasoning](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens),
+  [OpenRouter cache usage](https://openrouter.ai/docs/guides/best-practices/prompt-caching).

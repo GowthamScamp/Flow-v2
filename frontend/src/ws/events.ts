@@ -21,6 +21,8 @@ export interface Usage {
   total_tokens: number;
   /** Exact reasoning tokens, present only when the provider reports a split. */
   reasoning_tokens?: number;
+  cache_read_tokens?: number;
+  cache_write_tokens?: number;
 }
 
 /** One message replayed from a restored session (not a live event). */
@@ -293,6 +295,8 @@ const usageSchema = z
     // key here, a reasoning model's usage event would fail to decode and be
     // dropped entirely, taking the context-budget reading down with it.
     reasoning_tokens: z.number().optional(),
+    cache_read_tokens: z.number().optional(),
+    cache_write_tokens: z.number().optional(),
   })
   .strict();
 

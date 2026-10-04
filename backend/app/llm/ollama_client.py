@@ -28,7 +28,7 @@ from .base import (
     StreamRetry,
     StreamTextDelta,
 )
-from .errors import ProviderConnectionError
+from .errors import ProviderConnectionError, ProviderError
 from .http_limits import IDENTITY_ENCODING, iter_bounded_utf8_lines, read_bounded_body
 from .http_utils import (
     ProviderProtocolError,
@@ -36,6 +36,7 @@ from .http_utils import (
     provider_error_message,
     to_openai_messages,
     to_openai_tools,
+    token_count,
 )
 from .reasoning import ReasoningSplitter
 
@@ -249,7 +250,8 @@ class OllamaClient:
                 "model and select it in Settings."
             )
             return
-        if request.tools and self._supports_tools is None:
+        tools_enabled = bool(request.tools) and request.tool_choice != "none"
+        if tools_enabled and self._supports_tools is None:
             try:
                 inspected = await self.show_model()
                 self._supports_tools = inspected.capabilities.tool_calling
@@ -259,7 +261,7 @@ class OllamaClient:
                     code=getattr(exc, "code", "provider_connection_error"),
                 )
                 return
-        if request.tools and self._supports_tools is False:
+        if tools_enabled and self._supports_tools is False:
             yield _error_result(
                 f"Ollama model '{self._model}' does not support native tool calling; "
                 "select a tool-capable model."
@@ -311,13 +313,20 @@ class OllamaClient:
         }
         if self._context_window is not None:
             options["num_ctx"] = self._context_window
+        if request.stop:
+            options["stop"] = request.stop
         payload: dict[str, Any] = {
             "model": self._model,
             "messages": to_openai_messages(request.messages, ollama=True),
             "stream": True,
             "options": options,
         }
-        if request.tools:
+        if request.tool_choice not in {None, "auto", "none"}:
+            raise ProviderError(
+                "Ollama cannot force a specific tool choice on this interface.",
+                kind="invalid_request",
+            )
+        if request.tools and request.tool_choice != "none":
             payload["tools"] = to_openai_tools(request.tools)
         if self._supports_reasoning:
             # Opt in explicitly: Ollama returns thinking in its own field rather
@@ -325,6 +334,18 @@ class OllamaClient:
             # on models without the capability -- so this is gated on /api/show
             # having reported it, never sent speculatively.
             payload["think"] = True
+        if request.reasoning is not None:
+            if (
+                request.reasoning.thinking_budget is not None
+                or request.reasoning.effort not in {None, "none"}
+            ):
+                raise ProviderError(
+                    "Discover this model's supported thinking controls "
+                    "before selecting an effort.",
+                    kind="invalid_request",
+                )
+            if request.reasoning.effort == "none":
+                payload["think"] = False
 
         content_parts: list[str] = []
         reasoning_parts: list[str] = []
@@ -333,7 +354,7 @@ class OllamaClient:
         splitter = ReasoningSplitter()
         content_limit = _content_limit(request.max_tokens or self._default_max_tokens)
         tool_calls = ToolCallAccumulator(id_prefix="ollama_call")
-        usage = Usage()
+        usage: Usage | None = None
         saw_done = False
         async with self._client.stream(
             "POST",
@@ -448,13 +469,17 @@ class OllamaClient:
                             content_parts.append(delta)
                             yield StreamTextDelta(delta=delta)
                     saw_done = True
-                    prompt = _as_int(chunk.get("prompt_eval_count")) or 0
-                    completion = _as_int(chunk.get("eval_count")) or 0
-                    usage = Usage(
-                        prompt_tokens=prompt,
-                        completion_tokens=completion,
-                        total_tokens=prompt + completion,
-                    )
+                    prompt = token_count(chunk.get("prompt_eval_count"))
+                    completion = token_count(chunk.get("eval_count"))
+                    if prompt is not None and completion is not None:
+                        usage = Usage(
+                            prompt_tokens=prompt,
+                            completion_tokens=completion,
+                            total_tokens=prompt + completion,
+                            cache_read_tokens=token_count(
+                                chunk.get("prompt_eval_cached_count")
+                            ),
+                        )
                     break
         if not saw_done:
             raise ProviderProtocolError("Ollama stream ended without a terminal event")
