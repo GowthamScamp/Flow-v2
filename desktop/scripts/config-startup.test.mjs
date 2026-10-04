@@ -93,6 +93,7 @@ test("startup configuration errors survive split stderr chunks", async () => {
     backend: null,
     shuttingDown: false,
     authToken: "",
+    logFile: path.resolve("desktop.log"),
     log: () => {},
     redactText,
     createRedactedLineWriter,

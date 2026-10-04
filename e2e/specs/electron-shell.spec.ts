@@ -7,7 +7,7 @@
  */
 import { _electron as electron, expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { watchProblems } from "../support/app";
 import { LLM_BASE_URL } from "../support/ports";
@@ -143,6 +143,25 @@ test("the desktop shell boots, onboards, chats, reports diagnostics, and stops i
   await win.getByRole("button", { name: "Collect diagnostics" }).click();
   await win.locator(".diagnostics-report").waitFor({ timeout: 15_000 });
   await shot("04-diagnostics");
+  appendFileSync(
+    path.join(userData, "desktop.log"),
+    "\nAuthorization: Bearer diagnostics-secret-fixture\n",
+  );
+  const exportPath = path.join(userData, "diagnostics-export.zip");
+  await app.evaluate(({ dialog }, destination) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: destination });
+  }, exportPath);
+  await win.getByRole("button", { name: "Export diagnostics" }).click();
+  await win.getByText("Diagnostics saved.", { exact: true }).waitFor();
+  expect(readFileSync(exportPath).subarray(0, 4)).toEqual(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
+  const python =
+    process.env.E2E_BACKEND_PYTHON ??
+    path.resolve(DESKTOP, "..", "backend", ".venv", "Scripts", "python.exe");
+  execFileSync(python, [
+    "-c",
+    "import sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); assert {'versions.json','settings.json','health.json','runs.json','logs/desktop.log'} <= set(z.namelist()); assert not any(n.endswith('.db') for n in z.namelist()); assert all(b'diagnostics-secret-fixture' not in z.read(n) for n in z.namelist())",
+    exportPath,
+  ]);
   const diagnostics = await win.evaluate(async () => {
     const desktop = (
       window as unknown as {

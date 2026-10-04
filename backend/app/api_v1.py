@@ -43,6 +43,7 @@ from .api.schemas import (
 )
 from .audit import get_audit_log, redact_sensitive
 from .auth import auth_required, require_http_auth
+from .diagnostics import export_diagnostics
 from .graph.view import DEFAULT_VIEW_NODES, MAX_FOCUS_DEPTH, MAX_VIEW_NODES
 from .llm.errors import ProviderError
 from .llm.registry import provider_catalog
@@ -122,6 +123,30 @@ async def report_client_error(
         request.state.request_id,
     )
     return {"accepted": True}
+
+
+@router.get(
+    "/diagnostics/export",
+    response_class=Response,
+    responses={
+        200: {
+            "content": {
+                "application/zip": {"schema": {"type": "string", "format": "binary"}}
+            }
+        }
+    },
+)
+async def diagnostics_export() -> Response:
+    content = await export_diagnostics(
+        config_module.config.data_dir, get_settings_service(), _store()
+    )
+    return Response(
+        content,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": 'attachment; filename="open-friday-diagnostics.zip"'
+        },
+    )
 
 
 _checkpoint_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = (

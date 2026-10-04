@@ -10,7 +10,14 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    ValidationInfo,
+    field_validator,
+)
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(_REPO_ROOT / ".env")
@@ -20,6 +27,7 @@ _PREFIXED_FIELDS = {
     "allow_no_auth",
     "enable_demos",
     "enable_mock_search",
+    "desktop_log_path",
 }
 
 
@@ -66,6 +74,8 @@ class Config(BaseModel):
     tavily_api_key: str | None = Field(default=None, repr=False)
     workspace_dir: Path = _REPO_ROOT / "workspace"
     data_dir: Path = _REPO_ROOT / "data"
+    log_level: Literal["debug", "info", "warning", "error", "critical"] = "info"
+    desktop_log_path: Path | None = None
     llm_provider: Literal["ollama", "openrouter", "vllm"] | None = None
     ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_model: str = ""
@@ -97,10 +107,28 @@ class Config(BaseModel):
     codechat_run_live_qdrant: bool = False
     codechat_run_live_fastembed: bool = False
 
-    @field_validator("llm_provider", "sandbox", mode="before")
+    @field_validator("llm_provider", "sandbox", "log_level", mode="before")
     @classmethod
     def normalize_selection(cls, value: object) -> object:
         return value.strip().lower() if isinstance(value, str) else value
+
+    @field_validator("desktop_log_path")
+    @classmethod
+    def validate_desktop_log_path(
+        cls, value: Path | None, info: ValidationInfo
+    ) -> Path | None:
+        if value is None:
+            return None
+        data_dir = info.data.get("data_dir")
+        if (
+            not isinstance(data_dir, Path)
+            or value.name != "desktop.log"
+            or value.resolve().parent != data_dir.resolve().parent
+        ):
+            raise ValueError(
+                "use only desktop.log beside the application data directory"
+            )
+        return value
 
     @field_validator(
         "allow_host_execution",

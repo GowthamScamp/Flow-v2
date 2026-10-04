@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld("openFridayDesktop", {
   restartBackend: () => ipcRenderer.invoke("open-friday:restart-backend"),
   openLogs: () => ipcRenderer.invoke("open-friday:open-logs"),
   getDiagnostics: () => ipcRenderer.invoke("open-friday:diagnostics"),
+  exportDiagnostics: () => ipcRenderer.invoke("open-friday:export-diagnostics"),
   applyDesktopSettings: (value) => ipcRenderer.invoke("open-friday:apply-desktop-settings", value),
   notify: (title, body) => ipcRenderer.invoke("open-friday:notify", { title, body }),
   /**

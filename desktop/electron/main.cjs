@@ -32,6 +32,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const http = require("node:http");
 const { redactText, createRedactedLineWriter } = require("./log-security.cjs");
+const { saveDiagnostics } = require("./diagnostics.cjs");
 
 // STORAGE ANCHOR — do not rename to match the product.
 //
@@ -409,6 +410,7 @@ function startBackend() {
     ...process.env,
     FRONTEND_DIR: frontendDir(),
     OPEN_FRIDAY_AUTH_TOKEN: authToken,
+    OPEN_FRIDAY_DESKTOP_LOG_PATH: logFile,
   };
   // Persist user data (sessions DB, audit log) beside the app's other state
   // rather than next to the binary, which may sit in Program Files.
@@ -894,6 +896,11 @@ ipcMain.handle("open-friday:diagnostics", (event) => {
     logFile,
     desktopPreferences,
   };
+});
+
+ipcMain.handle("open-friday:export-diagnostics", async (event) => {
+  if (!trustedRenderer(event)) throw new Error("untrusted renderer");
+  return saveDiagnostics({ origin: backendOrigin, token: authToken, window: win, dialog, log });
 });
 
 ipcMain.handle("open-friday:apply-desktop-settings", (event, value) => {

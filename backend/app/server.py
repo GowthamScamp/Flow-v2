@@ -113,6 +113,7 @@ def main(argv: list[str] | None = None) -> int:
         host=args.host,
         port=port,
         log_level="warning",
+        log_config=None,
         access_log=False,
         ws_max_size=8 * 1024 * 1024,
     )

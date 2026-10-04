@@ -255,3 +255,24 @@ Short ADR-style records of significant choices made during the production overha
   Exceptions; their best-effort boundary logs them without replacing a primary failure.
   Cancellation and other BaseExceptions always propagate. An AST regression prevents
   reintroducing bare pass exception handlers.
+
+## ADR-018 — Bounded support diagnostics with a fixed native save action
+
+- **Status:** Implemented in task 1.9 (2026-10-04); verification recorded in PROGRESS.md.
+- **Decision:** Route backend and Uvicorn logs through a JSON formatter and rotating
+  app-data file, retaining five 10 MiB backups. Contextvars correlate concurrent HTTP
+  requests and agent runs without leaking identifiers into other tasks. Redact again
+  when serializing structured extras, which arrive after LogRecord creation.
+- **Decision:** Filter only ConnectionResetError/WinError 10054 from the named Windows
+  Proactor connection-lost callback. All other event-loop exceptions reach the previous
+  handler or asyncio's default handler. Restore handlers when an embedded lifespan exits.
+- **Decision:** Export versions, public settings, stored health and recent run metadata
+  with bounded, re-redacted log tails. Do not contact providers, export databases,
+  transcripts, run snapshots or tool output. Preserve the native storage split: Electron
+  passes only desktop.log beside DATA_DIR through validated environment configuration.
+  Fixed log names, resolved containment and symlink rejection bound eligible files.
+- **Decision:** The preload save action accepts no renderer arguments. Main validates
+  the trusted frame and downloads only the authenticated backend diagnostics endpoint,
+  with redirects denied, a deadline and a streamed byte limit. A native save dialog
+  selects the destination; write a private temporary file then replace the selected file.
+  Cancellation performs no download or filesystem write.

@@ -16,6 +16,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .audit import redact_sensitive
 from .errors import ErrorCode, error_fields
+from .logging_setup import log_context
 
 MAX_MUTATION_BODY = 8 * 1024 * 1024
 
@@ -49,7 +50,8 @@ class RequestSecurityMiddleware:
                     headers["Cache-Control"] = "no-store"
             await send(message)
 
-        await self.app(scope, receive, secured_send)
+        with log_context(request_id=state["request_id"]):
+            await self.app(scope, receive, secured_send)
 
 
 def _error_response(
@@ -234,6 +236,7 @@ async def unexpected_error(request: Request, exc: Exception) -> JSONResponse:
     logging.getLogger("open_friday.http").error(
         "Unexpected REST failure",
         exc_info=(type(exc), exc, exc.__traceback__),
+        extra={"request_id": getattr(request.state, "request_id", None)},
     )
     return _error_response(request, status=500, code=ErrorCode.INTERNAL_ERROR)
 

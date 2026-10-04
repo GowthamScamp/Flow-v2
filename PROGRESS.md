@@ -7,7 +7,8 @@ Read this file first after any break or context compaction.
 
 ## Current phase
 
-**Phase 1 — Foundations: in progress.** The owner approved the complete Windows production-readiness
+**Phase 2 — Shared core: in progress.** Phase 1's locally achievable work is verified;
+task 1.4 still lacks live OpenRouter recordings. The owner approved the complete Windows production-readiness
 plan on 2026-10-03 and requested execution, with explicit cross-checks against remaining_work.md.
 
 ## Execution ledger
@@ -52,6 +53,7 @@ Task 1.3: **38b9bb1**; all seven hooks ran successfully during the commit.
 Task 1.5: **f023098**; all seven hooks passed. No push or tag.
 Task 1.6: **be1ecf3**; all seven hooks passed. No push or tag.
 Task 1.7: **42d39f4**; all seven hooks passed. No push or tag.
+Task 1.8: **a6877f9**; all seven hooks passed. No push or tag.
 
 Task 1.4 locally achievable implementation verified (live OpenRouter capture still pending):
 - Local implementation commit: **1524314**; all seven commit hooks passed.
@@ -86,7 +88,7 @@ runs the hooks again; lint compatibility probes also pass from the npm workspace
 
 ## Current todo checklist
 
-**9 of 81 implementation tasks locally complete; 72 tasks pending.** Discovery and the
+**10 of 81 implementation tasks locally complete; 71 tasks pending.** Discovery and the
 approved plan are complete and are separate from these 81 implementation tasks.
 
 - [x] 1.0 Dependency security patches and Tailwind 4 migration.
@@ -122,8 +124,8 @@ approved plan are complete and are separate from these 81 implementation tasks.
   Final backend 876/4 existing skips; frontend 463, 13 native helper tests,
   lint/format/Windows/Linux types/build/contracts/secrets and browser acceptance pass.
   Real Electron onboarding/chat/diagnostics/shutdown passes (27.4 s).
-  Task 1.9 must additionally verify the new diagnostics ZIP/native save surface;
-  that future export is not implemented or marked passed here.
+  The ZIP/native save surface was not implemented at this checkpoint; its subsequent
+  redaction verification is recorded under task 1.9 below.
 - [x] 1.8 Consistent typed errors, security headers and renderer recovery.
   Canonical REST code/message/hint/request_id retains legacy detail fields; the typed
   registry is generated into the frontend contract. Every HTTP response is protected.
@@ -140,7 +142,23 @@ approved plan are complete and are separate from these 81 implementation tasks.
   a stable mode key and a dedicated lifecycle regression before successful reruns.
   An early overlapping Electron attempt also collided with browser ports/artifact output;
   final acceptance runs were sequential. The known Proactor reset remains task 1.9.
-- [ ] 1.9 Structured logs and diagnostics export.
+- [x] 1.9 Structured logs and diagnostics export.
+  JSON formatter and 10 MiB/five-backup rotation route backend/Uvicorn logs with
+  request/run/session context. Only the known Proactor callback/WinError 10054 is
+  filtered; unrelated exceptions still reach the previous/default loop handler.
+  ZIP contains versions, public settings, stored health, recent run metadata and
+  bounded, re-redacted logs; excludes databases/transcripts/run snapshots/tool output.
+  Structured log JSON remains parseable after redaction. Explicit native log location
+  preserves existing userData/data and desktop.log layout and rejects other paths.
+  Native save accepts no renderer URL/path/bytes, rejects redirects/oversized streams
+  and writes only a dialog-selected destination. Cancellation downloads/writes nothing.
+  Eight backend, five native and two frontend regressions pass. Final backend **894
+  passed / 4 existing skips**; frontend **472 tests**, 18 native helpers, full source
+  gate/types/build/contracts/secrets and both browser scenarios (18.1 s) pass.
+  Real Electron export/onboarding/chat/shutdown passes (24.2 s), with zero recorded
+  application console problems. Its ZIP contains six entries and 70 valid JSON log
+  records (62 request-correlated; one run/session-correlated), and omits the planted key.
+  Source acceptance is verified; final frozen packages remain task 8.4.
 - [ ] Phase 2 (2.1–2.9): providers, retries, streaming outcomes, tools, context and usage accounting.
 - [ ] Phase 3 (3.1–3.8): navigation, settings autosave, shortcuts, accessible controls and responsive UI.
 - [ ] Phase 4 (4.1–4.12): branches, Markdown, reasoning, attachments, search, presets, exports, Canvas and Projects.

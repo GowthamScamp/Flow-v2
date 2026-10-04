@@ -72,6 +72,7 @@ from .llm.errors import ProviderError
 from .llm.factory import build_provider_client
 from .llm.select import active_backend_name
 from .logging_security import reported_failure
+from .logging_setup import log_context
 from .memory.db import (
     ArtifactRow,
     ResearchSourceRow,
@@ -2632,29 +2633,34 @@ async def chat_socket(ws: WebSocket) -> None:
 
 async def _guarded_run(conn: _Connection, text: str) -> None:
     """Run a prompt, converting any unexpected error into a wire error event."""
-    try:
-        await conn.run_prompt(text)
-    except WebSocketDisconnect:
-        logging.getLogger(__name__).debug(
-            "Handled failure in _guarded_run", exc_info=True
-        )
-    except asyncio.CancelledError:
-        raise
-    except Exception as exc:
-        _log.exception("Unexpected turn failure")
-        with reported_failure("_guarded_run"):
-            if isinstance(exc, ProviderError):
-                await conn.fail_run(
-                    str(redact_sensitive(str(exc))),
-                    code=resolve_error_code(
-                        exc.code, fallback=ErrorCode.PROVIDER_ERROR
-                    ),
-                )
-            else:
-                await conn.fail_run("The turn could not finish. Please try again.")
-    finally:
-        if conn.detached:
-            await conn.close()
+    identity = getattr(conn, "_identity", None)
+    with log_context(
+        run_id=identity.run_id if isinstance(identity, RunIdentity) else None,
+        session_id=identity.session_id if isinstance(identity, RunIdentity) else None,
+    ):
+        try:
+            await conn.run_prompt(text)
+        except WebSocketDisconnect:
+            logging.getLogger(__name__).debug(
+                "Handled failure in _guarded_run", exc_info=True
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            _log.exception("Unexpected turn failure")
+            with reported_failure("_guarded_run"):
+                if isinstance(exc, ProviderError):
+                    await conn.fail_run(
+                        str(redact_sensitive(str(exc))),
+                        code=resolve_error_code(
+                            exc.code, fallback=ErrorCode.PROVIDER_ERROR
+                        ),
+                    )
+                else:
+                    await conn.fail_run("The turn could not finish. Please try again.")
+        finally:
+            if conn.detached:
+                await conn.close()
 
 
 async def _replay_persisted_run(

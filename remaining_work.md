@@ -27,11 +27,16 @@ Verified execution checkpoints (details and commands in PROGRESS.md):
 - [x] **1.7** — existing logging, REST/WS errors, health/operation failures and audit
   exports redact planted credentials; native/vLLM chunk boundaries are covered.
   Backend 876/4 existing skips, frontend 463, types/build/contracts/browser/Electron pass.
-  The new diagnostics ZIP/native save integration is still required under 1.9.
+  Additional ZIP/native save redaction is verified under 1.9 below.
 - [x] **1.8** — structured REST errors/request IDs/security headers, generated error-code
   registry, specific provider wire codes, observed cleanup failures and isolated renderer
   recovery verified. Backend 886/4 existing skips, frontend 470, browser and Electron pass.
   A draft-to-session remount regression was caught and fixed before final acceptance.
+- [x] **1.9** — correlated rotating JSON logs, exact Proactor reset filtering and
+  bounded redacted diagnostics ZIP/native save verified. Backend 894/4 existing skips,
+  frontend 472, 18 native helpers, browser and actual Electron export pass. ZIP records
+  remain valid JSON; the planted native-log credential is absent. Source acceptance
+  passes; final frozen package integration remains task 8.4.
 
 This is the hand-off for the coding agent that finishes the production overhaul. It is self-contained: read it
 top to bottom once, then work task by task. Everything here is derived from the Phase 0 audit carried out on
@@ -49,8 +54,8 @@ top to bottom once, then work task by task. Everything here is derived from the 
 | Phase | Name | State | Tasks |
 | --- | --- | --- | --- |
 | 0 | Discovery & audit | **Done** (`712c441`) | — |
-| 1 | Foundations | In progress (1.0, 1.1, 1.2, 1.3, 1.5, 1.6, 1.7, 1.8, 1.10 locally verified) | 11 |
-| 2 | Shared core | Pending | 9 |
+| 1 | Foundations | Locally achievable work verified; 1.4 live OpenRouter prerequisite remains | 11 |
+| 2 | Shared core | In progress (2.1 provider contract next) | 9 |
 | 3 | App shell, design system, UI sweep | Pending | 8 |
 | 4 | Chat mode | Pending | 12 |
 | 5 | Code mode | Pending | 12 |
@@ -59,7 +64,7 @@ top to bottom once, then work task by task. Everything here is derived from the 
 | 8 | Hardening | Pending | 5 |
 | 9 | Final verification | Pending | 6 |
 
-**81 tasks in scope; 9 locally verified, 72 remaining.** Use the approved ordering in PLAN.md, retaining every
+**81 tasks in scope; 10 locally verified, 71 remaining.** Use the approved ordering in PLAN.md, retaining every
 acceptance criterion in section 7 below.
 
 ### Read these first (all in the repo)

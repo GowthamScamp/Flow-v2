@@ -15,6 +15,7 @@ Run:  uvicorn app.main:app --reload
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import re
@@ -42,6 +43,7 @@ from .http_security import (
     unexpected_error,
 )
 from .llm.select import active_backend_name
+from .logging_setup import configure_logging, install_loop_exception_handler
 from .memory.db import SessionStore
 from .memory.vector import active_vector_name
 from .rag.limits import LIBRARY_UPLOAD_BODY
@@ -57,21 +59,24 @@ async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
     # A process-local run registry cannot survive a backend crash. Reconcile
     # durable non-terminal rows once, before accepting work, so Task Center never
     # reports ghost runs as active forever.
-    store = SessionStore(config_module.config.db_path)
-    await store.interrupt_incomplete_runs()
-    # Library indexing is owned by this process too; a document it was halfway
-    # through when the last one exited will never finish on its own.
-    await store.interrupt_incomplete_documents()
-    # A first prompt that failed to send left an empty "(untitled)" session;
-    # clear any old enough that no send can still be under way.
-    await store.prune_empty_sessions()
+    close_logging = configure_logging(
+        config_module.config.data_dir, config_module.config.log_level
+    )
+    restore_loop = install_loop_exception_handler(asyncio.get_running_loop())
     try:
-        yield
+        store = SessionStore(config_module.config.db_path)
+        await store.interrupt_incomplete_runs()
+        await store.interrupt_incomplete_documents()
+        await store.prune_empty_sessions()
+        try:
+            yield
+        finally:
+            # Reap process-owned work before closing its diagnostic handlers.
+            await shutdown_session_runs()
+            await shutdown_services()
     finally:
-        # Managed model runtimes and provider operations are child processes or
-        # tasks owned by this backend. Reap them before the desktop shell exits.
-        await shutdown_session_runs()
-        await shutdown_services()
+        restore_loop()
+        close_logging()
 
 
 app = FastAPI(

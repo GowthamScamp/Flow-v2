@@ -11,6 +11,7 @@ interface FridayDesktopBridge {
   restartBackend: () => Promise<{ ok: boolean; origin: string }>;
   openLogs: () => Promise<boolean>;
   getDiagnostics: () => Promise<FridayDesktopDiagnostics>;
+  exportDiagnostics: () => Promise<{ saved: boolean }>;
   applyDesktopSettings: (value: FridayDesktopPreferences) => Promise<FridayDesktopPreferences>;
   notify: (title: string, body: string) => Promise<boolean>;
   /** Report the resolved --ground so the shell can match it before first paint. */

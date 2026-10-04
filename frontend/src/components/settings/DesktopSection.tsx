@@ -50,6 +50,20 @@ export function DesktopSection({
     }
   }
 
+  async function exportDiagnostics() {
+    if (!bridge) return;
+    setBusy(true);
+    setStatus("Exporting redacted diagnostics…");
+    try {
+      const result = await bridge.exportDiagnostics();
+      setStatus(result.saved ? "Diagnostics saved." : "Diagnostics export cancelled.");
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Diagnostics export failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function restartBackend() {
     if (!bridge) return;
     setBusy(true);
@@ -123,6 +137,9 @@ export function DesktopSection({
             </button>
             <button disabled={!bridge || busy} onClick={() => void collectDiagnostics()}>
               Collect diagnostics
+            </button>
+            <button disabled={!bridge || busy} onClick={() => void exportDiagnostics()}>
+              Export diagnostics
             </button>
           </div>
 
