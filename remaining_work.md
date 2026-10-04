@@ -66,6 +66,12 @@ Verified execution checkpoints (details and commands in PROGRESS.md):
       known unsupported inputs fail before inference. Final source gate: 1,163 backend tests / four
       existing skips, 481 frontend tests and browser acceptance pass; details in PROGRESS.md.
 
+- [x] **2.6** — partial text survives Stop/failure/reload and remains in follow-up context;
+  typed failures stay failed. Backed-up transcript v10, memoized Markdown blocks, debounced
+  highlighting and ID subscriptions verified. Final gate: 1,179 backend / four existing skips,
+  488 frontend, five browser scenarios and real Windows Electron acceptance pass. Synthetic
+  provider-reported 20k-token final measurement: 39.3 FPS average, p95 33.4 ms. Details in PROGRESS.md.
+
 This is the hand-off for the coding agent that finishes the production overhaul. It is self-contained: read it
 top to bottom once, then work task by task. Everything here is derived from the Phase 0 audit carried out on
 2026-10-02 and recorded in the repository.
@@ -83,7 +89,7 @@ top to bottom once, then work task by task. Everything here is derived from the 
 | ----- | ---------------------------------- | -------------------------------------------------------------------------- | ----- |
 | 0 | Discovery & audit | **Done** (`712c441`) | — |
 | 1 | Foundations | Locally achievable work verified; 1.4 live OpenRouter prerequisite remains | 11 |
-| 2     | Shared core                        | 2.1–2.5 locally verified; 2.3 live prerequisite pending; 2.6 next          | 9     |
+| 2     | Shared core                        | 2.1–2.6 locally verified; 2.3 live prerequisite pending; 2.7 next          | 9     |
 | 3 | App shell, design system, UI sweep | Pending | 8 |
 | 4 | Chat mode | Pending | 12 |
 | 5 | Code mode | Pending | 12 |
@@ -92,7 +98,7 @@ top to bottom once, then work task by task. Everything here is derived from the 
 | 8 | Hardening | Pending | 5 |
 | 9 | Final verification | Pending | 6 |
 
-**81 tasks in scope; 14 complete, 67 pending (including live prerequisites).** Use the approved ordering in PLAN.md, retaining every
+**81 tasks in scope; 15 complete, 66 pending (including live prerequisites).** Use the approved ordering in PLAN.md, retaining every
 acceptance criterion in section 7 below.
 
 ### Read these first (all in the repo)

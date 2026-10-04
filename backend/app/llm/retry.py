@@ -178,6 +178,15 @@ async def stream_with_retry(
                     error_code=code
                     if isinstance(code, str)
                     else "provider_connection_error",
+                    error_kind=error.kind
+                    if isinstance(error, ProviderError)
+                    else "timeout"
+                    if isinstance(error, httpx.TimeoutException)
+                    else "network"
+                    if isinstance(
+                        error, (httpx.NetworkError, httpx.RemoteProtocolError)
+                    )
+                    else "server",
                 )
             )
             return

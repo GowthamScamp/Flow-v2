@@ -455,6 +455,8 @@ def _message_to_wire(m: ChatMessage) -> dict[str, Any]:
         "role": m.role,
         "content": content_text(m.content) if m.content is not None else None,
         "name": m.name,
+        "incomplete": m.incomplete,
+        "error_code": m.error_code,
         "tool_call_id": m.tool_call_id,
         "tool_calls": [
             {"id": tc.id, "name": tc.name, "arguments": tc.arguments}
@@ -990,6 +992,7 @@ class _Connection:
             if self._research_notes is not None:
                 self._research_notes.begin_run()
             stopped = False
+            turn_error: tuple[str, str] | None = None
             try:
                 if self._store is not None and self._session_id is not None:
                     try:
@@ -1155,6 +1158,8 @@ class _Connection:
                     else:
                         for event_type, payload in canonical_event_payloads(event):
                             await self.send(event_type, payload)
+                    if event.type == "error" and turn_error is None:
+                        turn_error = (event.code, event.message)
                     if event.type == "usage":
                         self._last_usage = dict(usage_to_dict(event.usage))
                     elif (
@@ -1268,9 +1273,19 @@ class _Connection:
                 # the save covers the cancel-during-save case.
                 await asyncio.shield(self._persist_tail())
                 await self._complete_run(
-                    status="cancelled" if stopped else "completed",
-                    outcome="cancelled" if stopped else "success",
+                    status="cancelled"
+                    if stopped
+                    else "failed"
+                    if turn_error
+                    else "completed",
+                    outcome="cancelled"
+                    if stopped
+                    else "error"
+                    if turn_error
+                    else "success",
                     stopped=stopped,
+                    error_code=turn_error[0] if turn_error and not stopped else None,
+                    error_message=turn_error[1] if turn_error and not stopped else None,
                 )
             except asyncio.CancelledError:
                 # Torn down mid-turn: still try to save, shielded so the write can
@@ -1317,7 +1332,7 @@ class _Connection:
         report_error: str | None = None
         report_error_code: str | None = None
         report_text = ""
-        if self._mode == "research" and self._synthesis_used and not stopped:
+        if self._mode == "research" and self._synthesis_used and status == "completed":
             report_text = next(
                 (
                     content_text(message.content)

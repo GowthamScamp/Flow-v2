@@ -379,3 +379,21 @@ Short ADR-style records of significant choices made during the production overha
 - **Sources:** [Claude model metadata](https://platform.claude.com/docs/en/api/http/models/retrieve),
   [OpenRouter reasoning discovery](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens),
   [Ollama thinking controls](https://docs.ollama.com/capabilities/thinking).
+
+## ADR-024 — Retain interrupted output and isolate streaming render work
+
+- **Status:** Implemented and fully locally verified for task 2.6 (2026-10-04).
+- **Decision:** Own each pending provider read and close the nested async generators
+  explicitly. Seal displayed text once on interruption, without unfinished tool calls
+  or provider-private reasoning. Backed-up transcript v10 stores incomplete/error fields
+  separately from model content; retain the partial answer in subsequent context.
+- **Decision:** Preserve typed failure categories through retry and record terminal
+  failed outcomes for loop errors. Connection-level degraded-service notices remain
+  advisory. Only successfully completed Research can enter report delivery.
+- **Decision:** Parse stable top-level Markdown blocks once and debounce highlighting
+  of the live fence. Keep ambiguous lists/quotes/code together and use a complete parse
+  when generation finishes; document-wide references use the complete parser throughout.
+  Subscribe the conversation shell to item IDs, with separate live-row and scroll observers.
+- **Decision:** Measure frame intervals against a clearly labeled synthetic provider
+  reporting 20,000 completion tokens. This measures renderer behavior, not real-provider
+  tokenization, latency or paid-provider quality.

@@ -52,6 +52,9 @@ class ChatMessage:
     # store deliberately has no columns for either field.
     provider_reasoning: str | None = None
     provider_reasoning_details: list[dict[str, Any]] = field(default_factory=list)
+    # Durable answer outcome; never sent as provider-native request fields.
+    incomplete: bool = False
+    error_code: str | None = None
 
 
 @dataclass

@@ -189,6 +189,17 @@ async def completions(request: Request):  # noqa: ANN201 - returns either respon
 
         body = ANSWER
         delay = 0.01
+        if "benchmark20k" in lower:
+            # A deterministic 20,000-token fixture, with the count reported by
+            # this synthetic provider. Real-provider tokenization is not tested.
+            body = "\n\n".join(" ".join(["token"] * 100) for _ in range(200))
+            for offset in range(0, len(body), 256):
+                yield _chunk({"role": "assistant", "content": body[offset:offset + 256]})
+                await asyncio.sleep(0.015)
+            yield _chunk({}, "stop")
+            yield _usage(prompt_tokens, 20_000)
+            yield "data: [DONE]\n\n"
+            return
         if "slow" in lower:
             body = " ".join(f"word{i}" for i in range(600))
             delay = 0.05

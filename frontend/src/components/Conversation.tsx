@@ -1,4 +1,5 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDown, Check, Copy, RefreshCw, WifiOff } from "lucide-react";
 import { useSession, type TimelineItem } from "../store/session";
@@ -28,7 +29,7 @@ const STARTERS: Record<"chat" | "coding" | "research", string[]> = {
 
 /** Interleaved message/tool timeline with reconnect-safe composition. */
 export function Conversation({ workspaceId }: { workspaceId?: string }) {
-  const timeline = useSession((state) => state.timeline);
+  const itemIds = useSession(useShallow((state) => state.timeline.map((item) => item.id)));
   const connected = useSession((state) => state.connected);
   const reconnectAttempt = useSession((state) => state.reconnectAttempt);
   const connectionHalted = useSession((state) => state.connectionHalted);
@@ -44,11 +45,11 @@ export function Conversation({ workspaceId }: { workspaceId?: string }) {
   const [following, setFollowing] = useState(true);
   const contextRatio = usage?.budget ? usage.context / usage.budget : 0;
   const rows = useVirtualizer({
-    count: timeline.length,
+    count: itemIds.length,
     getScrollElement: () => scrollerRef.current,
-    getItemKey: (index) => timeline[index]?.id ?? index,
+    getItemKey: (index) => itemIds[index] ?? index,
     estimateSize: (index) => {
-      const item = timeline[index];
+      const item = useSession.getState().timeline[index];
       if (item?.kind === "tool") return 112;
       if (item?.kind === "assistant") return 150;
       // A header row. A live card is expanded and much taller, but that is one
@@ -66,39 +67,14 @@ export function Conversation({ workspaceId }: { workspaceId?: string }) {
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
 
-  // Streaming appends to the last item's text instead of pushing a new row, so
-  // following the tail needs a signal that changes while that row grows.
-  const tail = timeline[timeline.length - 1];
-  const tailLength =
-    tail && (tail.kind === "user" || tail.kind === "assistant") ? tail.text.length : 0;
-
-  // The transcript cannot carry `aria-live` itself: it is virtualized, so rows
-  // mount and unmount as the reader scrolls and every scroll would re-announce
-  // them. Mirror the assistant turn into a small live region instead — and only
-  // for a turn this view actually watched stream, so opening an existing
-  // conversation does not read its last answer aloud unprompted.
-  const announced = useRef(new Set<string>());
-  const reply = tail?.kind === "assistant" ? tail : null;
-  if (reply?.streaming) announced.current.add(reply.id);
-  const announcement =
-    reply && announced.current.has(reply.id)
-      ? reply.streaming
-        ? "open Friday is responding…"
-        : reply.text
-      : "";
-
   useEffect(() => {
     setFollowing(true);
   }, [sessionId]);
 
-  useEffect(() => {
-    if (!following || !timeline.length) return;
-    rowsRef.current.scrollToIndex(timeline.length - 1, { align: "end" });
-    // `rows.measure()` is deliberately not called here. It resets the whole
-    // measurement cache, dropping every row back to `estimateSize` — an order of
-    // magnitude short for a long answer — which collapses the scroll height and
-    // throws the viewport. Per-row `measureElement` already keeps sizes current.
-  }, [following, timeline.length, tailLength]);
+  const followTail = useCallback(() => {
+    const count = useSession.getState().timeline.length;
+    if (count) rowsRef.current.scrollToIndex(count - 1, { align: "end" });
+  }, []);
 
   function onScroll() {
     const element = scrollerRef.current;
@@ -111,8 +87,8 @@ export function Conversation({ workspaceId }: { workspaceId?: string }) {
 
   function jumpToLatest() {
     setFollowing(true);
-    if (timeline.length) {
-      rows.scrollToIndex(timeline.length - 1, {
+    if (itemIds.length) {
+      rows.scrollToIndex(itemIds.length - 1, {
         align: "end",
         behavior: "smooth",
       });
@@ -154,15 +130,13 @@ export function Conversation({ workspaceId }: { workspaceId?: string }) {
           recent turns, and referenced artifacts while compacting older completed rounds.
         </div>
       )}
-      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
-        {announcement}
-      </div>
+      <TailObserver following={following} count={itemIds.length} followTail={followTail} />
       <div className="conversation-scroll" ref={scrollerRef} onScroll={onScroll}>
         <div
-          className={`transcript ${timeline.length ? "virtual-transcript" : ""}`}
-          style={timeline.length ? { height: rows.getTotalSize() } : undefined}
+          className={`transcript ${itemIds.length ? "virtual-transcript" : ""}`}
+          style={itemIds.length ? { height: rows.getTotalSize() } : undefined}
         >
-          {timeline.length === 0 &&
+          {itemIds.length === 0 &&
             // Reopening a conversation resets the store to FRESH -- empty
             // timeline, not yet connected -- with the session id already set.
             // That used to fall through to the empty state, which announced
@@ -174,22 +148,22 @@ export function Conversation({ workspaceId }: { workspaceId?: string }) {
               <EmptyState ready={connected || (transportEnabled && !sessionId)} />
             ))}
           {rows.getVirtualItems().map((virtualRow) => {
-            const item = timeline[virtualRow.index];
+            const id = itemIds[virtualRow.index];
             return (
               <div
-                key={item.id}
+                key={id}
                 ref={rows.measureElement}
                 data-index={virtualRow.index}
                 className="virtual-transcript-row"
                 style={{ transform: `translateY(${virtualRow.start}px)` }}
               >
-                <ConversationItem item={item} />
+                <ConversationItemById id={id} />
               </div>
             );
           })}
         </div>
       </div>
-      {!following && timeline.length > 0 && (
+      {!following && itemIds.length > 0 && (
         // Anchored to the composer's top edge rather than offset from the
         // bottom of the view: the composer's height varies (hint row,
         // attachments, a grown prompt), and a fixed offset parked the button
@@ -205,6 +179,44 @@ export function Conversation({ workspaceId }: { workspaceId?: string }) {
     </div>
   );
 }
+
+/** Token updates affect this small observer and the live row, not the shell. */
+function TailObserver({
+  following,
+  count,
+  followTail,
+}: {
+  following: boolean;
+  count: number;
+  followTail: () => void;
+}) {
+  const tail = useSession((state) => state.timeline[state.timeline.length - 1]);
+  const tailLength =
+    tail && (tail.kind === "assistant" || tail.kind === "user") ? tail.text.length : 0;
+  const announced = useRef(new Set<string>());
+  const reply = tail?.kind === "assistant" ? tail : null;
+  if (reply?.streaming) announced.current.add(reply.id);
+  const announcement =
+    reply && announced.current.has(reply.id)
+      ? reply.streaming
+        ? "open Friday is responding…"
+        : reply.text
+      : "";
+  useEffect(() => {
+    if (following && count) followTail();
+    // Per-row measureElement preserves the virtualizer's measurement cache.
+  }, [following, count, tailLength, followTail]);
+  return (
+    <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+      {announcement}
+    </div>
+  );
+}
+
+const ConversationItemById = memo(function ConversationItemById({ id }: { id: string }) {
+  const item = useSession((state) => state.timeline.find((entry) => entry.id === id));
+  return item ? <ConversationItem item={item} /> : null;
+});
 
 /** Shown while a reopened conversation's transcript is still being restored. */
 function RestoringTranscript() {
@@ -294,7 +306,8 @@ const ConversationItem = memo(function ConversationItem({ item }: { item: Timeli
   } else if (item.kind === "assistant") {
     content = (
       <div className="assistant-message">
-        <MarkdownMessage text={item.text} />
+        <MarkdownMessage text={item.text} streaming={item.streaming} />
+        {item.incomplete && <div className="conversation-notice">Incomplete answer</div>}
         {item.streaming ? (
           // Decorative: the live region above carries the streaming state, so
           // without this a screen reader reads the glyph itself as content.

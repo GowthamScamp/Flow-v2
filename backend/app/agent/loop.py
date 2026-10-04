@@ -25,9 +25,10 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import aclosing
 
-from ..llm.base import CompletionRequest, LLMClient, StreamEvent
+from ..llm.base import CompletionRequest, CompletionResult, LLMClient, StreamEvent
 from ..tools.base import (
     CiteDocumentCallback,
     FileChangeCallback,
@@ -83,6 +84,7 @@ class AgentLoop:
         self._plan_version_seen = 0
         self._memory_context: list[str] = []
         self._context_summary: str | None = None
+        self._pending_text: list[str] = []
 
         # The durable, complete record. Compaction (a later phase) only affects
         # what we *send*, never this list.
@@ -184,6 +186,12 @@ class AgentLoop:
                             name=call.name,
                         )
                     )
+        if (
+            self._history
+            and self._history[-1].role == "assistant"
+            and self._history[-1].incomplete
+        ):
+            return
         marker = "Turn ended because an internal run error occurred."
         if not (
             self._history
@@ -241,17 +249,107 @@ class AgentLoop:
         early because the user stopped the run or the WebSocket disconnected.
         """
 
+        self._pending_text.clear()
         try:
-            async for event in self._run_turn(user_message, cancel=cancel):
-                yield event
+            async with aclosing(self._run_turn(user_message, cancel=cancel)) as turn:
+                async for event in turn:
+                    yield event
+        except asyncio.CancelledError:
+            self._record_partial("run_cancelled")
+            raise
+        except Exception:
+            self._record_partial("run_failed")
+            raise
         finally:
+            self._record_partial("run_cancelled")
             for message in self._history:
                 message.provider_reasoning = None
                 message.provider_reasoning_details.clear()
 
+    def _record_partial(self, code: str) -> bool:
+        """Seal only displayed text, never unfinished tool calls or reasoning."""
+        text = "".join(self._pending_text)
+        self._pending_text.clear()
+        if not text:
+            return False
+        self._history.append(
+            ChatMessage(
+                role="assistant",
+                content=text,
+                incomplete=True,
+                error_code=code,
+            )
+        )
+        return True
+
+    @staticmethod
+    def _failure_code(result: CompletionResult) -> str:
+        # Preserve actionable status/configuration codes; refine broad transport
+        # codes using the adapter's typed category rather than matching prose.
+        if result.error_code and result.error_code not in {
+            "provider_error",
+            "provider_http_error",
+            "provider_connection_error",
+            "run_error",
+        }:
+            return result.error_code
+        codes = {
+            "auth": "provider_authentication_failed",
+            "rate_limited": "provider_rate_limited",
+            "overloaded": "provider_overloaded",
+            "context_length": "provider_context_length",
+            "timeout": "provider_timeout",
+            "network": "provider_connection_error",
+            "server": "provider_server_error",
+            "invalid_request": "provider_configuration_error",
+            "cancelled": "provider_cancelled",
+        }
+        return codes.get(result.error_kind or "", result.error_code or "provider_error")
+
+    async def _provider_events(
+        self,
+        request: CompletionRequest,
+        cancel: CancelToken | None,
+    ) -> AsyncGenerator[StreamEvent, None]:
+        """Own the pending read and transport across Stop, exceptions and close."""
+        stream = self._llm.stream(request).__aiter__()
+        pending: asyncio.Future[StreamEvent] | None = None
+        cancel_wait: asyncio.Task[None] | None = None
+        try:
+            while cancel is None or not cancel.cancelled:
+                pending = asyncio.ensure_future(anext(stream))
+                cancel_wait = asyncio.create_task(cancel.wait()) if cancel else None
+                waiters: set[asyncio.Future[StreamEvent] | asyncio.Task[None]] = {
+                    pending
+                }
+                if cancel_wait is not None:
+                    waiters.add(cancel_wait)
+                done, _ = await asyncio.wait(
+                    waiters, return_when=asyncio.FIRST_COMPLETED
+                )
+                if cancel_wait is not None and cancel_wait in done:
+                    return
+                if cancel_wait is not None:
+                    cancel_wait.cancel()
+                    await asyncio.gather(cancel_wait, return_exceptions=True)
+                    cancel_wait = None
+                try:
+                    yield pending.result()
+                except StopAsyncIteration:
+                    return
+        finally:
+            tasks = [task for task in (pending, cancel_wait) if task is not None]
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            close = getattr(stream, "aclose", None)
+            if close is not None:
+                await close()
+
     async def _run_turn(
         self, user_message: str, *, cancel: CancelToken | None = None
-    ) -> AsyncIterator[AgentEvent]:
+    ) -> AsyncGenerator[AgentEvent, None]:
         self._history.append(ChatMessage(role="user", content=user_message))
 
         consecutive_tool_errors = 0
@@ -289,70 +387,51 @@ class AgentLoop:
                 max_tokens=self._max_tokens,
             )
 
-            text_buffer = ""
+            self._pending_text.clear()
             result = None
-            stream = self._llm.stream(request).__aiter__()
-            while True:
-                next_event = asyncio.ensure_future(anext(stream))
-                cancel_wait = (
-                    asyncio.create_task(cancel.wait()) if cancel is not None else None
-                )
-                waiters: set[
-                    asyncio.Task[StreamEvent]
-                    | asyncio.Task[ToolResult]
-                    | asyncio.Task[None]
-                ] = {next_event}
-                if cancel_wait is not None:
-                    waiters.add(cancel_wait)
-                done, _ = await asyncio.wait(
-                    waiters, return_when=asyncio.FIRST_COMPLETED
-                )
-                if cancel_wait is not None and cancel_wait in done:
-                    next_event.cancel()
-                    await asyncio.gather(next_event, return_exceptions=True)
-                    close = getattr(stream, "aclose", None)
-                    if close is not None:
-                        await close()
-                    async for stopped_event in self._stopped_by_user():
-                        yield stopped_event
-                    return
-                if cancel_wait is not None:
-                    cancel_wait.cancel()
-                    await asyncio.gather(cancel_wait, return_exceptions=True)
-                try:
-                    event = next_event.result()
-                except StopAsyncIteration:
-                    break
-                if event.type == "text_delta":
-                    text_buffer += event.delta
-                    yield TextDeltaEvent(delta=event.delta)
-                elif event.type == "reasoning_delta":
-                    # Forwarded to the UI but deliberately kept out of
-                    # text_buffer: that buffer becomes the assistant message and
-                    # is replayed to the model next turn. Reasoning belongs to
-                    # the turn that produced it, not to the conversation.
-                    yield ReasoningDeltaEvent(delta=event.delta)
-                elif event.type == "retry":
-                    # Pass the provider's backoff straight through to the UI.
-                    yield RetryEvent(
-                        attempt=event.attempt,
-                        max_attempts=event.max_attempts,
-                        delay_s=event.delay_s,
-                        reason=event.reason,
-                    )
-                elif event.type == "done":
-                    result = event.result
+            async with aclosing(self._provider_events(request, cancel)) as stream:
+                async for event in stream:
+                    if event.type == "text_delta":
+                        self._pending_text.append(event.delta)
+                        yield TextDeltaEvent(delta=event.delta)
+                    elif event.type == "reasoning_delta":
+                        # Forwarded to the UI but deliberately kept out of
+                        # text_buffer: that buffer becomes the assistant message and
+                        # is replayed to the model next turn. Reasoning belongs to
+                        # the turn that produced it, not to the conversation.
+                        yield ReasoningDeltaEvent(delta=event.delta)
+                    elif event.type == "retry":
+                        # Pass the provider's backoff straight through to the UI.
+                        yield RetryEvent(
+                            attempt=event.attempt,
+                            max_attempts=event.max_attempts,
+                            delay_s=event.delay_s,
+                            reason=event.reason,
+                        )
+                    elif event.type == "done":
+                        result = event.result
+
+            if cancel is not None and cancel.cancelled:
+                async for stopped_event in self._stopped_by_user():
+                    yield stopped_event
+                return
 
             if result is None:
-                # A client that yielded nothing final: treat as a clean end.
+                self._record_partial("provider_stream_incomplete")
+                yield ErrorEvent(
+                    message="The provider stream ended without a final response.",
+                    code="provider_stream_incomplete",
+                )
                 yield StateEvent(state="done")
                 yield TurnEndEvent()
                 return
 
             if result.stop_reason == "error":
+                code = self._failure_code(result)
+                self._record_partial(code)
                 yield ErrorEvent(
                     message=result.error or "model request failed",
-                    code=result.error_code or "run_error",
+                    code=code,
                 )
                 yield StateEvent(state="done")
                 yield TurnEndEvent()
@@ -376,6 +455,8 @@ class AgentLoop:
             )
 
             assistant = result.message
+            text_buffer = "".join(self._pending_text)
+            self._pending_text.clear()
             # Fall back to the streamed text if the client didn't set content.
             if assistant.content is None and text_buffer:
                 assistant.content = text_buffer
@@ -411,7 +492,7 @@ class AgentLoop:
                 cancel_wait = (
                     asyncio.create_task(cancel.wait()) if cancel is not None else None
                 )
-                waiters = {dispatch}
+                waiters: set[asyncio.Task[ToolResult] | asyncio.Task[None]] = {dispatch}
                 if cancel_wait is not None:
                     waiters.add(cancel_wait)
                 done, _ = await asyncio.wait(
@@ -515,7 +596,8 @@ class AgentLoop:
         """End the turn because the user hit Stop. History is left wire-valid, so
         the conversation can continue with the next prompt."""
         note = "Turn stopped by the user."
-        self._history.append(ChatMessage(role="assistant", content=note))
+        if not self._record_partial("run_cancelled"):
+            self._history.append(ChatMessage(role="assistant", content=note))
         yield StateEvent(state="stopped")
         yield TurnEndEvent(stopped=True)
 

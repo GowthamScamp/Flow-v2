@@ -1,9 +1,45 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { MarkdownMessage } from "./MarkdownMessage";
 import { useTheme } from "../store/theme";
+import * as syntax from "../lib/syntaxHighlight";
 
 describe("MarkdownMessage", () => {
+  it("keeps multi-paragraph lists, tables and fenced code intact while streaming", () => {
+    const { container } = render(
+      <MarkdownMessage
+        streaming
+        text={
+          "Intro.\n\n- First\n\n  continued\n- Second\n\nAfter.\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n```unknown\nline\n\nnext\n```\n\nTail"
+        }
+      />,
+    );
+    expect(container.querySelectorAll("ul")).toHaveLength(1);
+    expect(container.querySelectorAll("li")).toHaveLength(2);
+    expect(container.querySelectorAll("table")).toHaveLength(1);
+    expect(container.querySelector(".code-block code")?.textContent).toBe("line\n\nnext");
+  });
+
+  it("debounces highlighting the live fence without losing arriving text", async () => {
+    vi.useFakeTimers();
+    const highlight = vi.spyOn(syntax, "highlightCode").mockResolvedValue(null);
+    try {
+      const { container, rerender } = render(
+        <MarkdownMessage streaming text={"```python\nx = 1"} />,
+      );
+      rerender(<MarkdownMessage streaming text={"```python\nx = 1\ny = 2"} />);
+      expect(highlight).not.toHaveBeenCalled();
+      expect(container.querySelector("code")?.textContent).toBe("x = 1\ny = 2");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(120);
+      });
+      expect(highlight).toHaveBeenCalledTimes(1);
+      expect(highlight).toHaveBeenCalledWith("x = 1\ny = 2", "python", true);
+    } finally {
+      highlight.mockRestore();
+      vi.useRealTimers();
+    }
+  });
   it("routes numbered citations through the provenance callback", () => {
     const onCitation = vi.fn();
     render(<MarkdownMessage text="A grounded statement [2]." onCitation={onCitation} />);

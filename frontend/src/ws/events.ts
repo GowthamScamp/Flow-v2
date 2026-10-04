@@ -29,6 +29,8 @@ export interface Usage {
 export interface RestoredMessage {
   role: "system" | "user" | "assistant" | "tool";
   content: string | null;
+  incomplete?: boolean;
+  error_code?: string | null;
   name: string | null;
   /** On `role: "tool"` — which call this result answers. Pair by this, not name. */
   tool_call_id: string | null;
@@ -112,6 +114,8 @@ export interface TurnEndEvent {
   type: "turn_end";
   // True when the turn ended because the user hit Stop, rather than completing.
   stopped: boolean;
+  status?: "completed" | "failed" | "cancelled";
+  error_code?: string | null;
 }
 export interface PlanEvent {
   type: "plan";
@@ -255,6 +259,8 @@ const restoredMessageSchema = z
   .object({
     role: z.enum(["system", "user", "assistant", "tool"]),
     content: z.string().nullable(),
+    incomplete: z.boolean().optional(),
+    error_code: z.string().nullable().optional(),
     name: z.string().nullable(),
     tool_call_id: z.string().nullable(),
     tool_calls: z.array(
@@ -553,11 +559,20 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
         z
           .object({
             stopped: z.boolean().optional(),
+            status: z.enum(["completed", "failed", "cancelled"]).optional(),
+            error_code: z.string().nullable().optional(),
           })
           .passthrough(),
         rawPayload,
       );
-      return payload ? { type: "turn_end", stopped: payload.stopped ?? false } : null;
+      return payload
+        ? {
+            type: "turn_end",
+            stopped: payload.stopped ?? false,
+            ...(payload.status ? { status: payload.status } : {}),
+            ...(payload.error_code !== undefined ? { error_code: payload.error_code } : {}),
+          }
+        : null;
     }
     case "artifact_upserted": {
       const payload = decodePayload(

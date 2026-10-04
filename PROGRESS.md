@@ -59,6 +59,7 @@ Task 2.1: **2338bc5**; all seven hooks passed. No push or tag.
 Task 2.5: **111a8f1**; all seven hooks passed. No push or tag.
 Task 2.2: **568db25**; all seven hooks passed. No push or tag.
 Task 2.3 local implementation: **a083235**; all seven hooks passed. Live prerequisite pending.
+Task 2.4: **df13753**; all seven hooks passed. No push or tag.
 
 Task 1.4 locally achievable implementation verified (live OpenRouter capture still pending):
 
@@ -94,7 +95,7 @@ runs the hooks again; lint compatibility probes also pass from the npm workspace
 
 ## Current todo checklist
 
-**14 of 81 implementation tasks locally complete; 67 tasks pending.** Discovery and the
+**15 of 81 implementation tasks locally complete; 66 tasks pending.** Discovery and the
 approved plan are complete and are separate from these 81 implementation tasks.
 
 - [x] 1.0 Dependency security patches and Tailwind 4 migration.
@@ -234,7 +235,29 @@ approved plan are complete and are separate from these 81 implementation tasks.
       Durable evidence: qa-artifacts/model-capabilities/verification.log.
   Separate real Electron onboarding/chat/diagnostics/shutdown passes (22.8 s), with
   zero recorded application console problems; electron-verification.log and electron/report.json.
-- [ ] Phase 2 (2.3 live prerequisite, 2.6–2.9):
+- [x] 2.6 Streaming reliability — implemented and fully locally verified (2026-10-04).
+  Seven regressions first confirmed partial-text loss, false completed/success outcomes,
+  missing persistence metadata and leaked cancellation reads. Backed-up transcript v10
+  preserves old IDs and stores incomplete/error metadata. Stop, provider failure, truncated
+  streams, unexpected exceptions and generator close retain displayed text as future context.
+  Typed provider categories survive retry and produce specific failed run codes. Degraded
+  memory/search notices remain nonfatal; failed Research cannot deliver a completed report.
+  Completed Markdown blocks are memoized, live-fence highlighting is debounced, and the
+  conversation shell subscribes to IDs. Multi-paragraph list preservation is regression-tested.
+  Focused backend group: 175 passed. Corrected B-009/B-010 acceptance and a provider-reported
+  synthetic 20k-token frame measurement are now included in the shared browser gate.
+  Final gate: 1,179 backend tests / four existing Windows privilege skips, 488 frontend
+  tests, 18 native helpers, Windows/Linux typing (136 modules), lint/format/contracts/
+  build/secret checks and five browser scenarios (38.9 s) pass. Separate actual Electron
+  onboarding/chat/diagnostics/shutdown passes (23.0 s), with zero application console problems.
+  Final measured 20k-token fixture: 467 frames / 11.89 s, average 39.3 FPS, p95 33.4 ms,
+  p99 50 ms, maximum 233.3 ms across startup through completion; p95 gate is below 50 ms.
+  The earlier isolated run measured 59.2 FPS/p95 16.8 ms; timing varies across runs.
+  Benchmark setup needed both agent/provider output budgets and complete settings preservation;
+  failed setup runs are not counted as passed. Production output limits remain enforced.
+  Entry 157.2 KiB; largest lazy chunk 622.6 KiB. Evidence: qa-artifacts/streaming-reliability/
+  verification.log, frame-rate.json and electron-verification.log. No paid calls.
+- [ ] Phase 2 (2.3 live prerequisite, 2.7–2.9):
   streaming outcomes, tools, context and usage accounting.
 - [ ] Phase 3 (3.1–3.8): navigation, settings autosave, shortcuts, accessible controls and responsive UI.
 - [ ] Phase 4 (4.1–4.12): branches, Markdown, reasoning, attachments, search, presets, exports, Canvas and Projects.

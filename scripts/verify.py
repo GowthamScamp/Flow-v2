@@ -123,6 +123,7 @@ def verify(*, release: bool, coverage: bool, browser: bool) -> None:
                 "e2e/playwright.config.ts",
                 "--project=browser",
                 "smoke.spec.ts",
+                "streaming-reliability.spec.ts",
             ],
         )
     print("[verify] All requested checks passed.", flush=True)

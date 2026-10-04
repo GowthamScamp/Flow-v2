@@ -5,24 +5,28 @@ import { useSession, type TimelineItem } from "../store/session";
 // Spy on the virtualizer rather than the DOM: jsdom does no layout, so the real
 // scroll behaviour is only observable through the calls the component makes.
 const virtual = vi.hoisted(() => ({
+  render: vi.fn(),
   measure: vi.fn(),
   scrollToIndex: vi.fn(),
 }));
 
 vi.mock("@tanstack/react-virtual", () => ({
-  useVirtualizer: (options: { count: number }) => ({
-    getTotalSize: () => options.count * 120,
-    getVirtualItems: () =>
-      Array.from({ length: options.count }, (_, index) => ({
-        index,
-        key: index,
-        start: index * 120,
-        size: 120,
-      })),
-    measureElement: () => undefined,
-    measure: virtual.measure,
-    scrollToIndex: virtual.scrollToIndex,
-  }),
+  useVirtualizer: (options: { count: number }) => {
+    virtual.render();
+    return {
+      getTotalSize: () => options.count * 120,
+      getVirtualItems: () =>
+        Array.from({ length: options.count }, (_, index) => ({
+          index,
+          key: index,
+          start: index * 120,
+          size: 120,
+        })),
+      measureElement: () => undefined,
+      measure: virtual.measure,
+      scrollToIndex: virtual.scrollToIndex,
+    };
+  },
 }));
 
 import { Conversation } from "./Conversation";
@@ -75,6 +79,14 @@ describe("Conversation scrolling", () => {
     stream("General relativity");
 
     expect(virtual.measure).not.toHaveBeenCalled();
+  });
+
+  it("keeps the conversation shell unchanged when only the existing answer grows", () => {
+    render(<Conversation />);
+    stream("General");
+    virtual.render.mockClear();
+    stream("General relativity");
+    expect(virtual.render).not.toHaveBeenCalled();
   });
 
   it("releases the tail once the reader scrolls up", () => {

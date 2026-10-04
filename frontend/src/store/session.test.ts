@@ -21,6 +21,56 @@ function seedConversation() {
   });
 }
 
+describe("incomplete answers", () => {
+  it.each(["failed", "cancelled"] as const)("retains and marks partial text after %s", (status) => {
+    const state = {
+      ...useSession.getState(),
+      busy: true,
+      timeline: [
+        { kind: "assistant" as const, id: "partial", text: "Keep this.", streaming: true },
+      ],
+    };
+    const next = reduce(state, {
+      type: "turn_end",
+      stopped: status === "cancelled",
+      status,
+      error_code: status === "failed" ? "provider_timeout" : null,
+    });
+    expect(next.timeline?.[0]).toMatchObject({
+      text: "Keep this.",
+      streaming: false,
+      incomplete: true,
+    });
+  });
+
+  it("restores the incomplete flag separately from assistant content", () => {
+    const next = reduce(useSession.getState(), {
+      type: "ready",
+      mode: "chat",
+      demo: false,
+      session_id: "restored",
+      history: [
+        {
+          role: "assistant",
+          content: "Partial answer",
+          name: null,
+          tool_call_id: null,
+          tool_calls: [],
+          incomplete: true,
+          error_code: "provider_timeout",
+        },
+      ],
+      adapters: { llm: "fixture", search: "none", sandbox: "none", memory: "sqlite" },
+    });
+    expect(next.timeline?.[0]).toMatchObject({
+      text: "Partial answer",
+      incomplete: true,
+      errorCode: "provider_timeout",
+      streaming: false,
+    });
+  });
+});
+
 describe("tool boundaries", () => {
   it("finishes the text before a tool call instead of leaving it streaming", () => {
     // Left streaming until turn_end, the lead-in sentence kept a blinking caret

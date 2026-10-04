@@ -37,6 +37,8 @@ export interface AssistantMessage {
   id: string;
   text: string;
   streaming: boolean;
+  incomplete?: boolean;
+  errorCode?: string | null;
 }
 /**
  * A reasoning model's chain of thought for one turn.
@@ -311,7 +313,14 @@ function rebuildTimeline(history: RestoredMessage[]): TimelineItem[] {
 
     if (m.role === "assistant") {
       if (m.content) {
-        items.push({ kind: "assistant", id: nextId(), text: m.content, streaming: false });
+        items.push({
+          kind: "assistant",
+          id: nextId(),
+          text: m.content,
+          streaming: false,
+          incomplete: m.incomplete,
+          errorCode: m.error_code,
+        });
       }
       for (const tc of m.tool_calls) {
         const card: ToolCard = {
@@ -1071,7 +1080,14 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
       );
       if (!s.busy && !s.stopping && !hasStreamingContent)
         return { approval: null, autoApproveWrites: false, autoApproveWeb: false };
-      const timeline = finalizeStreaming(s);
+      const timeline = finalizeStreaming(
+        s,
+        ev.stopped
+          ? "run_cancelled"
+          : ev.status === "failed"
+            ? (ev.error_code ?? "run_failed")
+            : undefined,
+      );
       if (ev.stopped) {
         // Coded so the transcript can show it as the user's own action rather
         // than in the red of a failure.
@@ -1119,9 +1135,14 @@ function progressUpdate(state: RunProgressState, message: string): Partial<Sessi
 
 // Mark any still-streaming assistant message as complete when the turn ends.
 // Returns a fresh array (safe for the caller to push onto).
-function finalizeStreaming(s: SessionState): TimelineItem[] {
+function finalizeStreaming(s: SessionState, incompleteCode?: string): TimelineItem[] {
   return s.timeline.map((item) => {
-    if (item.kind === "assistant" && item.streaming) return { ...item, streaming: false };
+    if (item.kind === "assistant" && item.streaming)
+      return {
+        ...item,
+        streaming: false,
+        ...(incompleteCode ? { incomplete: true, errorCode: incompleteCode } : {}),
+      };
     // A turn that ends without ever producing an answer -- stopped, or an error
     // mid-thought -- still has to stop the thinking card's timer.
     if (item.kind === "thinking" && item.streaming) {

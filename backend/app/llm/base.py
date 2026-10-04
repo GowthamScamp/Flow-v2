@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ..agent.content import DocumentPart, ImagePart, TextPart
 from ..agent.events import ChatMessage, ToolCall, Usage
 from .controls import ReasoningOptions
+from .errors import ProviderErrorKind
 
 # Why the model stopped generating:
 #   "end_turn"   — a normal final answer, no tool call
@@ -87,6 +88,7 @@ class CompletionResult:
     # Set only when stop_reason == "error".
     error: str | None = None
     error_code: str | None = None
+    error_kind: ProviderErrorKind | None = None
 
 
 @dataclass

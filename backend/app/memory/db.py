@@ -37,7 +37,7 @@ from ..agent.events import ChatMessage, ToolCall
 from ..file_security import ensure_private_directory, ensure_private_file
 from ..migrations import backup_before_upgrade, execute_statements
 
-_SCHEMA_VERSION = 9
+_SCHEMA_VERSION = 10
 
 
 class SessionStoreError(RuntimeError):
@@ -459,6 +459,7 @@ class SessionStore:
                 (7, self._migrate_to_7),
                 (8, self._migrate_to_8),
                 (9, self._migrate_to_9),
+                (10, self._migrate_to_10),
             )
             for version, apply in migrations:
                 if current < version:
@@ -525,6 +526,21 @@ class SessionStore:
         conn.execute(
             "INSERT OR IGNORE INTO session_migrations(version, applied_at) "
             "VALUES (9, ?)",
+            (time.time(),),
+        )
+
+    @staticmethod
+    def _migrate_to_10(conn: sqlite3.Connection) -> None:
+        existing = {row["name"] for row in conn.execute("PRAGMA table_info(messages)")}
+        if "incomplete" not in existing:
+            conn.execute(
+                "ALTER TABLE messages ADD COLUMN incomplete INTEGER NOT NULL DEFAULT 0"
+            )
+        if "error_code" not in existing:
+            conn.execute("ALTER TABLE messages ADD COLUMN error_code TEXT")
+        conn.execute(
+            "INSERT OR IGNORE INTO session_migrations(version, applied_at) "
+            "VALUES (10, ?)",
             (time.time(),),
         )
 
@@ -708,6 +724,8 @@ class SessionStore:
             message.name,
             now,
             parts_json(message.content) if isinstance(message.content, list) else None,
+            int(message.incomplete),
+            message.error_code,
         )
 
     def _append_many_sync(self, session_id: str, messages: list[ChatMessage]) -> None:
@@ -736,8 +754,8 @@ class SessionStore:
                 "INSERT INTO messages "
                 "(session_id, seq, role, content, "
                 "tool_calls, tool_call_id, name, "
-                "created_at, content_parts) "
-                "VALUES (?,?,?,?,?,?,?,?,?)",
+                "created_at, content_parts, incomplete, error_code) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 [
                     self._row_values(session_id, start + i, m, now)
                     for i, m in enumerate(messages)
@@ -753,7 +771,8 @@ class SessionStore:
     def _messages_sync(self, session_id: str) -> list[ChatMessage]:
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT role, content, content_parts, tool_calls, tool_call_id, name "
+                "SELECT role, content, content_parts, tool_calls, tool_call_id, name, "
+                "incomplete, error_code "
                 "FROM messages WHERE session_id = ? ORDER BY seq",
                 (session_id,),
             ).fetchall()
@@ -768,6 +787,8 @@ class SessionStore:
                 else [],
                 tool_call_id=r["tool_call_id"],
                 name=r["name"],
+                incomplete=bool(r["incomplete"]),
+                error_code=r["error_code"],
             )
             for r in rows
         ]

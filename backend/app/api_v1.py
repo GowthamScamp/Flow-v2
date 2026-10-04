@@ -1800,6 +1800,8 @@ async def get_session(session_id: str) -> dict[str, Any]:
             if message.content is not None
             else None,
             "name": message.name,
+            "incomplete": message.incomplete,
+            "error_code": message.error_code,
             "tool_call_id": message.tool_call_id,
             "tool_calls": [call.__dict__ for call in message.tool_calls],
         }

@@ -135,7 +135,7 @@ describe("normalizeServerEvent", () => {
           stopped: true,
         }),
       ),
-    ).toEqual({ type: "turn_end", stopped: true });
+    ).toEqual({ type: "turn_end", stopped: true, status: "cancelled" });
   });
 
   it("rejects malformed values without throwing", () => {
