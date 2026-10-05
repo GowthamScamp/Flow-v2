@@ -23,6 +23,14 @@ export type PermissionCapability =
   | "external_apis"
   | "local_models";
 export type PermissionMap = Record<PermissionCapability, PermissionDecision>;
+export type ToolPermissionMap = Record<string, PermissionDecision>;
+export interface PermissionSettings {
+  defaults: PermissionMap;
+  tool_overrides?: ToolPermissionMap;
+  workspace_tools?: Record<string, ToolPermissionMap>;
+  tool_timeout_seconds?: number;
+  approval_timeout_seconds?: number;
+}
 export type ResearchBasis =
   "model_knowledge" | "externally_verified" | "mixed" | "verification_unavailable";
 export type ThemeMode = "light" | "dark" | "system";
@@ -227,7 +235,7 @@ export interface AppSettings {
   selected_provider_id: string | null;
   selected_workspace_id: string | null;
   default_permission_mode: PermissionMode;
-  permissions: { defaults: PermissionMap };
+  permissions: PermissionSettings;
   agent: {
     max_turns: number;
     context_window: number;
@@ -257,6 +265,7 @@ export interface AppSettings {
     audit_enabled: boolean;
     audit_retention_days: number;
     vector_memory_enabled: boolean;
+    tool_output_retention_days?: number;
   };
   memory: {
     enabled: boolean;
@@ -300,6 +309,8 @@ export interface SessionSummary {
   permission?: {
     mode?: "strict" | "supervised" | "full";
     capabilities?: Partial<PermissionMap>;
+    tool_permissions?: ToolPermissionMap;
+    session_tools?: ToolPermissionMap;
   } | null;
   context_summary?: string | null;
   requires_rebind: boolean;

@@ -130,9 +130,27 @@ class AgentLoop:
         """Install the transport used for live stdout/stderr tool events."""
         self._tools.set_output_callback(callback)
 
+    def configure_tool_runtime(
+        self,
+        *,
+        session_id: str | None,
+        tool_permissions: dict[str, str],
+        timeout_seconds: float = 60.0,
+        approval_timeout_seconds: float = 600.0,
+    ) -> None:
+        self._tools.configure_runtime(
+            session_id=session_id,
+            tool_permissions=tool_permissions,
+            timeout_seconds=timeout_seconds,
+            approval_timeout_seconds=approval_timeout_seconds,
+        )
+
     def set_file_change_callback(self, callback: FileChangeCallback | None) -> None:
         """Install the durable checkpoint sink used by coding write tools."""
         self._tools.set_file_change_callback(callback)
+
+    def set_retained_output_callback(self, callback: ToolOutputCallback | None) -> None:
+        self._tools.set_retained_output_callback(callback)
 
     def set_persist_source_callback(
         self, callback: PersistSourceCallback | None
@@ -324,9 +342,17 @@ class AgentLoop:
                 }
                 if cancel_wait is not None:
                     waiters.add(cancel_wait)
-                done, _ = await asyncio.wait(
-                    waiters, return_when=asyncio.FIRST_COMPLETED
-                )
+                try:
+                    done, _ = await asyncio.wait(
+                        waiters, return_when=asyncio.FIRST_COMPLETED
+                    )
+                except BaseException:
+                    # External task cancellation owns and reaps both tasks;
+                    # otherwise a command can outlive the cancelled agent turn.
+                    for waiter in waiters:
+                        waiter.cancel()
+                    await asyncio.gather(*waiters, return_exceptions=True)
+                    raise
                 if cancel_wait is not None and cancel_wait in done:
                     return
                 if cancel_wait is not None:
@@ -542,6 +568,9 @@ class AgentLoop:
                     ok=tool_result.ok,
                     summary=summary,
                     tool_call_id=call.id,
+                    duration_ms=tool_result.duration_ms,
+                    decision=tool_result.decision,
+                    decided_by=tool_result.decided_by,
                 )
 
                 # Pairing invariant: this tool message immediately follows the

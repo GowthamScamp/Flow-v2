@@ -397,3 +397,21 @@ Short ADR-style records of significant choices made during the production overha
 - **Decision:** Measure frame intervals against a clearly labeled synthetic provider
   reporting 20,000 completion tokens. This measures renderer behavior, not real-provider
   tokenization, latency or paid-provider quality.
+
+## ADR-025 — Scoped tool runtime and bounded retained output
+
+- **Status:** Implemented for 2.7 (2026-10-05); behavioral verification deferred by the owner.
+- **Decision:** Store bounded tool maps in existing settings/session JSON. Resolve global → workspace →
+  session, while capability denials, confinement, structural command policy and secondary command
+  capabilities remain enforced. Session grants are runtime-owned, tool/kind scoped, and match exact
+  raw command arguments; edited approvals are never remembered. Closing the runtime clears grants.
+- **Decision:** Separate execution deadlines from approval deadlines. Pause the execution clock while
+  awaiting a human decision; expire approval after ten minutes by default. Reap owned dispatch tasks
+  when the agent itself is cancelled, including detached runs.
+- **Decision:** Collect process output before live-preview truncation, redact combined text before disk,
+  retain 2 MiB per call / 20 MiB per run / 256 MiB total, and prune by configurable privacy retention.
+  Hash untrusted provider call IDs for file names. Serve output through authenticated typed REST only
+  for a retained, existing run. History-disabled runs retain no output. This is bounded retained output;
+  the UI explicitly labels truncation and expiry rather than promising unlimited process logs.
+- **Verification:** Syntax/strict Windows and Linux typing, Ruff, targeted ESLint, TypeScript, generated
+  contracts and secret scan pass. Decision, safety, retention, replay and UI tests remain pending.

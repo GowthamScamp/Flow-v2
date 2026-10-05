@@ -33,6 +33,13 @@ async def execute_command(
             stderr.append(chunk.text)
         else:
             continue
+        if ctx.retain_output is not None:
+            await ctx.retain_output(
+                ctx.current_tool_call_id or "",
+                ctx.current_tool_name or "command",
+                chunk.stream,
+                chunk.text,
+            )
         remaining = _MAX_LIVE_OUTPUT_CHARS - live_emitted
         text = chunk.text[: max(0, remaining)]
         for start in range(0, len(text), _MAX_EVENT_CHARS):

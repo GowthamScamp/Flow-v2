@@ -114,6 +114,9 @@ def canonical_event_payloads(event: AgentEvent) -> list[tuple[str, dict[str, Any
                     "name": event.name,
                     "ok": event.ok,
                     "summary": event.summary,
+                    "duration_ms": event.duration_ms,
+                    "decision": event.decision,
+                    "decided_by": event.decided_by,
                 },
             ),
         ]

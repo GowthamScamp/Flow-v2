@@ -131,6 +131,9 @@ class ToolResultEvent:
     ok: bool
     summary: str
     tool_call_id: str = ""
+    duration_ms: int = 0
+    decision: str = "policy_allow"
+    decided_by: str = "policy"
     type: Literal["tool_result"] = "tool_result"
 
 

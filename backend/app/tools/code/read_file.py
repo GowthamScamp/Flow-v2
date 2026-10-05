@@ -12,7 +12,7 @@ from ..base import Tool, ToolContext, ToolResult
 
 _MAX_READABLE_BYTES = 16 * 1024 * 1024
 _MAX_LINES = 2_000
-_MAX_OUTPUT_CHARS = 400_000
+_MAX_OUTPUT_BYTES = 200 * 1024 - 128
 
 
 class ReadFileTool(Tool):
@@ -80,7 +80,9 @@ class ReadFileTool(Tool):
 
         numbered = "\n".join(window)
         if truncated:
-            numbered += "\n[output truncated at 400,000 characters]"
+            numbered += (
+                "\n[output truncated at 200 KB; use offset/limit for another range]"
+            )
         body = numbered or "(empty file)"
         return ToolResult.success(f"{body}\n[sha256: {digest}]")
 
@@ -92,7 +94,7 @@ def _read_window(path: Path, offset: int, limit: int) -> tuple[list[str], str, b
             hasher.update(chunk)
 
     output: list[str] = []
-    output_chars = 0
+    output_bytes = 0
     truncated = False
     if limit:
         with path.open("r", encoding="utf-8", errors="replace") as handle:
@@ -102,14 +104,17 @@ def _read_window(path: Path, offset: int, limit: int) -> tuple[list[str], str, b
                 if number >= offset + limit:
                     break
                 rendered = f"{number}\t{line.rstrip(chr(10)).rstrip(chr(13))}"
-                remaining = _MAX_OUTPUT_CHARS - output_chars
-                if len(rendered) > remaining:
+                remaining = _MAX_OUTPUT_BYTES - output_bytes
+                encoded = rendered.encode("utf-8")
+                if len(encoded) > remaining:
                     if remaining > 0:
-                        output.append(rendered[:remaining])
+                        output.append(
+                            encoded[:remaining].decode("utf-8", errors="ignore")
+                        )
                     truncated = True
                     break
                 output.append(rendered)
-                output_chars += len(rendered) + 1
+                output_bytes += len(encoded) + 1
     return output, hasher.hexdigest(), truncated
 
 

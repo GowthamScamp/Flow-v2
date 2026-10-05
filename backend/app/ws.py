@@ -135,6 +135,7 @@ from .tools.base import (
     ApprovalRequest,
 )
 from .tools.code.diff import content_hash
+from .tools.output import MAX_OUTPUT_BYTES, ToolOutputStore
 from .tools.research.notes import NotesStore, Source
 from .tools.research.synthesize import invalid_citations
 
@@ -562,6 +563,9 @@ class _Connection:
         self._research_persistence = research_persistence
         self._retain_history = retain_history
         self._audit_enabled = audit_enabled
+        self._output_buffers: dict[str, list[str]] = {}
+        self._output_sizes: dict[str, int] = {}
+        self._output_truncated: set[str] = set()
         self._settings_service = settings_service
         self._research_notes = research_notes
         self._synthesis_used = False
@@ -709,6 +713,40 @@ class _Connection:
             },
         )
 
+    async def retain_tool_output(
+        self, call_id: str, name: str, stream: str, delta: str
+    ) -> None:
+        if not self._retain_history or not call_id:
+            return
+        size = self._output_sizes.get(call_id, 0)
+        encoded = delta.encode("utf-8")
+        remaining = max(0, MAX_OUTPUT_BYTES - size)
+        kept = encoded[:remaining].decode("utf-8", errors="ignore")
+        if kept:
+            self._output_buffers.setdefault(call_id, []).append(kept)
+        self._output_sizes[call_id] = size + len(kept.encode("utf-8"))
+        if len(encoded) > remaining:
+            self._output_truncated.add(call_id)
+
+    async def persist_tool_output(self, call_id: str, summary: str) -> bool:
+        chunks = self._output_buffers.pop(call_id, [])
+        self._output_sizes.pop(call_id, None)
+        truncated = call_id in self._output_truncated
+        self._output_truncated.discard(call_id)
+        if not self._retain_history or self._identity.run_id is None:
+            return False
+        with reported_failure(
+            "tool output persistence", expected=(OSError, ValueError)
+        ):
+            return await asyncio.to_thread(
+                ToolOutputStore(config_module.config.data_dir).save,
+                self._identity.run_id,
+                call_id,
+                "".join(chunks) if chunks else summary,
+                truncated,
+            )
+        return False
+
     async def persist_and_announce_source(
         self, source: Source, content_type: str
     ) -> ResearchSourceRow | None:
@@ -844,6 +882,7 @@ class _Connection:
         Reject / Edit. An "Edit" comes back as an approval with replacement text.
         """
         req_id = uuid.uuid4().hex
+        approval_started = time.monotonic()
         fut: asyncio.Future[ApprovalDecision] = asyncio.get_event_loop().create_future()
         self._pending[req_id] = fut
         await self.send(
@@ -855,10 +894,20 @@ class _Connection:
                 "detail": req.detail,
                 "proposed_content": req.proposed_content,
                 "tool_call_id": req.tool_call_id,
+                "tool_name": req.tool_name,
+                "scope_description": req.scope_description,
+                "expires_at": time.time() + req.timeout_seconds,
             },
         )
         try:
-            decision = await fut
+            try:
+                decision = await asyncio.wait_for(fut, timeout=req.timeout_seconds)
+            except TimeoutError:
+                decision = ApprovalDecision(approved=False, timed_out=True)
+                await self.send(
+                    "approval_expired",
+                    {"id": req_id, "message": "Approval timed out and was rejected."},
+                )
             # The accountability record: what was proposed, and what the human said.
             if self._audit_enabled:
                 await get_audit_log().approval(
@@ -867,6 +916,14 @@ class _Connection:
                     summary=req.summary,
                     approved=decision.approved,
                     edited=decision.edited_content is not None,
+                    decision="timed_out"
+                    if decision.timed_out
+                    else "approved"
+                    if decision.approved
+                    else "rejected",
+                    actor="timeout" if decision.timed_out else "local_user",
+                    duration_ms=round((time.monotonic() - approval_started) * 1000),
+                    remember_session=decision.remember_session,
                     tool_call_id=req.tool_call_id,
                     run_id=self._identity.run_id,
                     turn_id=self._identity.turn_id,
@@ -891,8 +948,12 @@ class _Connection:
                         decision=(
                             "edited"
                             if decision.approved and decision.edited_content is not None
+                            else "approved_session"
+                            if decision.approved and decision.remember_session
                             else "approved"
                             if decision.approved
+                            else "timed_out"
+                            if decision.timed_out
                             else "rejected"
                         ),
                     )
@@ -901,11 +962,21 @@ class _Connection:
             self._pending.pop(req_id, None)
 
     def resolve_approval(
-        self, req_id: str, approved: bool, edited: str | None = None
+        self,
+        req_id: str,
+        approved: bool,
+        edited: str | None = None,
+        remember_session: bool = False,
     ) -> None:
         fut = self._pending.get(req_id)
         if fut is not None and not fut.done():
-            fut.set_result(ApprovalDecision(approved=approved, edited_content=edited))
+            fut.set_result(
+                ApprovalDecision(
+                    approved=approved,
+                    edited_content=edited,
+                    remember_session=remember_session,
+                )
+            )
 
     def stop(self) -> None:
         """Trip the current turn's cancel token (the UI's Stop button).
@@ -1156,7 +1227,18 @@ class _Connection:
                     if event.type == "turn_end":
                         stopped = event.stopped
                     else:
+                        output_saved = (
+                            await self.persist_tool_output(
+                                event.tool_call_id, event.summary
+                            )
+                            if event.type == "tool_result"
+                            else False
+                        )
                         for event_type, payload in canonical_event_payloads(event):
+                            if event.type == "tool_result":
+                                payload["output_run_id"] = (
+                                    self._identity.run_id if output_saved else None
+                                )
                             await self.send(event_type, payload)
                     if event.type == "error" and turn_error is None:
                         turn_error = (event.code, event.message)
@@ -1660,6 +1742,9 @@ class _Connection:
                 tool=event.name,
                 ok=event.ok,
                 summary=event.summary,
+                duration_ms=event.duration_ms,
+                decision=event.decision,
+                decided_by=event.decided_by,
             )
         elif event.type == "retry":
             await audit.record(
@@ -2131,6 +2216,30 @@ async def chat_socket(ws: WebSocket) -> None:
             memory=vectors if mode == "chat" else None,
             session_id=session_id,
         )
+        permissions = app_settings.permissions if app_settings else None
+        snapshot = (
+            (session_row.permission_snapshot or {}) if session_row is not None else {}
+        )
+        tool_permissions = snapshot.get("tool_permissions", {})
+        if not isinstance(tool_permissions, dict):
+            tool_permissions = {}
+        if "tool_permissions" not in snapshot and permissions is not None:
+            tool_permissions = {
+                **permissions.tool_overrides,
+                **permissions.workspace_tools.get(
+                    (session_row.workspace_profile_id or "") if session_row else "", {}
+                ),
+            }
+        loop.configure_tool_runtime(
+            session_id=session_id,
+            tool_permissions={
+                str(key): str(value) for key, value in tool_permissions.items()
+            },
+            timeout_seconds=permissions.tool_timeout_seconds if permissions else 60.0,
+            approval_timeout_seconds=permissions.approval_timeout_seconds
+            if permissions
+            else 600.0,
+        )
         # Session/provider setup can take long enough for a detached run to
         # finish and persist after the first history read above. If no run is
         # active at the last point before `ready`, reconcile now so its complete
@@ -2221,6 +2330,7 @@ async def chat_socket(ws: WebSocket) -> None:
         search_provider=selected_search_provider,
     )
     loop.set_tool_output_callback(conn.send_tool_output)
+    loop.set_retained_output_callback(conn.retain_tool_output)
     if graph_runtime is not None and workspace:
         graph_workspace = workspace
 
@@ -2490,11 +2600,13 @@ async def chat_socket(ws: WebSocket) -> None:
                     message.id,
                     message.approved,
                     edited,
+                    message.remember_session,
                 ):
                     conn.resolve_approval(
                         message.id,
                         message.approved,
                         edited,
+                        message.remember_session,
                     )
             elif isinstance(message, ArtifactUpdateMessage):
                 artifact_id = message.artifact_id

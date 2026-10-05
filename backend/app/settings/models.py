@@ -14,7 +14,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from enum import Enum, StrEnum
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit, urlunsplit
 
 from pydantic import (
@@ -928,7 +928,20 @@ def permission_preset(
     return policy
 
 
+ToolPermissionMap = dict[
+    Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[a-z][a-z0-9_]*$")],
+    PermissionDecision,
+]
+
+
 class PermissionSettings(StrictModel):
+    tool_overrides: ToolPermissionMap = Field(default_factory=dict, max_length=64)
+    workspace_tools: dict[
+        Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")],
+        Annotated[ToolPermissionMap, Field(max_length=64)],
+    ] = Field(default_factory=dict, max_length=1_000)
+    tool_timeout_seconds: float = Field(default=60.0, ge=1.0, le=600.0)
+    approval_timeout_seconds: float = Field(default=600.0, ge=10.0, le=3_600.0)
     defaults: dict[PermissionCapability, PermissionDecision] = Field(
         default_factory=lambda: permission_preset(WorkspacePermissionMode.SUPERVISED)
     )
@@ -1077,6 +1090,7 @@ class PrivacySettings(StrictModel):
     audit_enabled: bool = True
     audit_retention_days: int = Field(default=30, ge=1, le=3_650)
     vector_memory_enabled: bool = False
+    tool_output_retention_days: int = Field(default=7, ge=1, le=90)
 
 
 class VectorMemorySettings(StrictModel):

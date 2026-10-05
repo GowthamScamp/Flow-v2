@@ -898,6 +898,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/runs/{run_id}/tool-calls/{call_id}/output": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Tool Call Output */
+        get: operations["tool_call_output_api_v1_runs__run_id__tool_calls__call_id__output_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/runs/{run_id}/events": {
         parameters: {
             query?: never;
@@ -1330,7 +1347,7 @@ export interface components {
          * ErrorCode
          * @enum {string}
          */
-        ErrorCode: "approval_edit_too_large" | "artifact_not_found" | "artifact_read_only" | "artifact_persistence_failed" | "authentication_required" | "checkpoint_conflict" | "checkpoint_invalid" | "checkpoint_not_found" | "checkpoint_revert_failed" | "checkpoint_workspace_mismatch" | "citation_validation_failed" | "conflict" | "desktop_control_unavailable" | "document_index_failed" | "document_not_found" | "document_unreadable" | "empty_prompt" | "entry_exists" | "entry_not_found" | "entry_unavailable" | "file_changed" | "file_not_found" | "file_not_utf8" | "file_too_large" | "file_unavailable" | "graceful_shutdown_unavailable" | "graph_build_unavailable" | "graph_data_unavailable" | "graph_disabled" | "graph_query_failed" | "graph_query_invalid" | "graph_view_ambiguous" | "graphify_missing" | "internal_error" | "invalid_artifact_update" | "invalid_content_length" | "invalid_message" | "invalid_run_status" | "library_unavailable" | "loopback_required" | "memory_degraded" | "memory_unavailable" | "model_inspection_unsupported" | "model_missing" | "not_found" | "ollama_error" | "ollama_unavailable" | "path_is_symlink" | "path_is_workspace_root" | "path_outside_workspace" | "persistence_error" | "privacy_cleanup_failed" | "privacy_settings_unavailable" | "prompt_too_large" | "provider_authentication_failed" | "provider_configuration_error" | "provider_connection_error" | "provider_context_length" | "provider_cancelled" | "provider_disabled" | "provider_endpoint_or_model_missing" | "provider_error" | "provider_http_error" | "provider_inference_probe_failed" | "provider_inference_probe_unsupported" | "provider_kind_invalid" | "provider_kind_unsupported" | "provider_payment_required" | "provider_rate_limited" | "provider_overloaded" | "provider_server_error" | "provider_stream_incomplete" | "provider_timeout" | "provider_secret_missing" | "provider_unavailable" | "report_failed" | "report_not_found" | "report_too_large" | "request_too_large" | "run_error" | "run_cancelled" | "run_failed" | "run_finalization_failed" | "run_not_found" | "run_persistence_unavailable" | "search_degraded" | "search_provider_error" | "session_busy" | "session_not_found" | "session_required" | "session_start_failed" | "session_sync_failed" | "session_sync_pending" | "settings_storage_error" | "source_not_found" | "terminal_not_active" | "validation_error" | "workspace_busy" | "workspace_unavailable";
+        ErrorCode: "approval_edit_too_large" | "artifact_not_found" | "artifact_read_only" | "artifact_persistence_failed" | "authentication_required" | "checkpoint_conflict" | "checkpoint_invalid" | "checkpoint_not_found" | "checkpoint_revert_failed" | "checkpoint_workspace_mismatch" | "citation_validation_failed" | "conflict" | "desktop_control_unavailable" | "document_index_failed" | "document_not_found" | "document_unreadable" | "empty_prompt" | "entry_exists" | "entry_not_found" | "entry_unavailable" | "file_changed" | "file_not_found" | "file_not_utf8" | "file_too_large" | "file_unavailable" | "graceful_shutdown_unavailable" | "graph_build_unavailable" | "graph_data_unavailable" | "graph_disabled" | "graph_query_failed" | "graph_query_invalid" | "graph_view_ambiguous" | "graphify_missing" | "internal_error" | "invalid_artifact_update" | "invalid_content_length" | "invalid_message" | "invalid_run_status" | "library_unavailable" | "loopback_required" | "memory_degraded" | "memory_unavailable" | "model_inspection_unsupported" | "model_missing" | "not_found" | "ollama_error" | "ollama_unavailable" | "path_is_symlink" | "path_is_workspace_root" | "path_outside_workspace" | "persistence_error" | "privacy_cleanup_failed" | "privacy_settings_unavailable" | "prompt_too_large" | "provider_authentication_failed" | "provider_configuration_error" | "provider_connection_error" | "provider_context_length" | "provider_cancelled" | "provider_disabled" | "provider_endpoint_or_model_missing" | "provider_error" | "provider_http_error" | "provider_inference_probe_failed" | "provider_inference_probe_unsupported" | "provider_kind_invalid" | "provider_kind_unsupported" | "provider_payment_required" | "provider_rate_limited" | "provider_overloaded" | "provider_server_error" | "provider_stream_incomplete" | "provider_timeout" | "provider_secret_missing" | "provider_unavailable" | "report_failed" | "report_not_found" | "report_too_large" | "request_too_large" | "run_error" | "run_cancelled" | "run_failed" | "run_finalization_failed" | "run_not_found" | "tool_output_not_found" | "run_persistence_unavailable" | "search_degraded" | "search_provider_error" | "session_busy" | "session_not_found" | "session_required" | "session_start_failed" | "session_sync_failed" | "session_sync_pending" | "settings_storage_error" | "source_not_found" | "terminal_not_active" | "validation_error" | "workspace_busy" | "workspace_unavailable";
         /** ErrorResponse */
         ErrorResponse: {
             code: components["schemas"]["ErrorCode"];
@@ -1536,6 +1553,26 @@ export interface components {
         PermissionDecision: "allow" | "ask" | "deny";
         /** PermissionSettings */
         PermissionSettings: {
+            /** Tool Overrides */
+            tool_overrides?: {
+                [key: string]: components["schemas"]["PermissionDecision"];
+            };
+            /** Workspace Tools */
+            workspace_tools?: {
+                [key: string]: {
+                    [key: string]: components["schemas"]["PermissionDecision"];
+                };
+            };
+            /**
+             * Tool Timeout Seconds
+             * @default 60
+             */
+            tool_timeout_seconds: number;
+            /**
+             * Approval Timeout Seconds
+             * @default 600
+             */
+            approval_timeout_seconds: number;
             /** Defaults */
             defaults?: {
                 [key: string]: components["schemas"]["PermissionDecision"];
@@ -1568,6 +1605,11 @@ export interface components {
              * @default false
              */
             vector_memory_enabled: boolean;
+            /**
+             * Tool Output Retention Days
+             * @default 7
+             */
+            tool_output_retention_days: number;
         };
         /**
          * ProviderCapabilities
@@ -1920,6 +1962,10 @@ export interface components {
             /** Workspace Id */
             workspace_id?: string | null;
             permission_mode?: components["schemas"]["WorkspacePermissionMode"] | null;
+            /** Tool Permissions */
+            tool_permissions?: {
+                [key: string]: components["schemas"]["PermissionDecision"];
+            };
         };
         /** SessionPatch */
         SessionPatch: {
@@ -1930,6 +1976,19 @@ export interface components {
             /** Workspace Id */
             workspace_id?: string | null;
             permission_mode?: components["schemas"]["WorkspacePermissionMode"] | null;
+            /** Tool Permissions */
+            tool_permissions?: {
+                [key: string]: components["schemas"]["PermissionDecision"];
+            } | null;
+        };
+        /** ToolOutputResponse */
+        ToolOutputResponse: {
+            /** Content */
+            content: string;
+            /** Truncated */
+            truncated: boolean;
+            /** Byte Size */
+            byte_size: number;
         };
         /** VectorMemorySettings */
         VectorMemorySettings: {
@@ -9785,6 +9844,121 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Content Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    tool_call_output_api_v1_runs__run_id__tool_calls__call_id__output_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                run_id: string;
+                call_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolOutputResponse"];
                 };
             };
             /** @description Bad Request */

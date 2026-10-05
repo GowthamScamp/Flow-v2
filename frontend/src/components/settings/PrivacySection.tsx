@@ -78,6 +78,13 @@ export function PrivacySection({
             onChange={(audit_enabled) => patchPrivacy({ audit_enabled })}
           />
           <NumberRow
+            label="Tool output retention (days)"
+            value={draft.privacy.tool_output_retention_days ?? 7}
+            min={1}
+            max={90}
+            onChange={(tool_output_retention_days) => patchPrivacy({ tool_output_retention_days })}
+          />
+          <NumberRow
             label="Audit retention (days)"
             value={draft.privacy.audit_retention_days}
             min={1}

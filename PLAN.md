@@ -2,6 +2,15 @@
 
 ## Approved execution plan (2026-10-03)
 
+### Owner strategy update (2026-10-05)
+
+Apply implementation-first execution across **all nine phases**. Complete remaining implementation in
+dependency order before the consolidated feature, integration, browser, performance, packaging and
+acceptance testing phase. Retain lightweight syntax, typing, formatting, contract and secret checks
+while coding. Necessary feasibility spikes and baseline measurements remain design inputs. This
+supersedes the earlier failing-test-first and full per-task test gates; it does not remove acceptance
+criteria. Record implemented work separately from verified completion and preserve existing evidence.
+
 The owner approved **Complete CODE_CHAT for Windows production readiness** and requested implementation.
 All 81 tasks and their acceptance criteria in [remaining_work.md](remaining_work.md) remain in scope;
 cross-check that file before implementing and before marking each task complete. The phase/task inventory

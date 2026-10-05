@@ -82,6 +82,10 @@ export interface ToolResultEvent {
   name: string;
   ok: boolean;
   summary: string;
+  duration_ms?: number;
+  decision?: string;
+  decided_by?: string;
+  output_run_id?: string | null;
 }
 export interface ToolOutputDeltaEvent {
   type: "tool_output_delta";
@@ -130,6 +134,14 @@ export interface ApprovalRequestEvent {
   detail: string;
   // The full proposed file content, so the user can hand-edit before approving.
   proposed_content: string | null;
+  tool_name?: string | null;
+  scope_description?: string | null;
+  expires_at?: number;
+}
+export interface ApprovalExpiredEvent {
+  type: "approval_expired";
+  id: string;
+  message: string;
 }
 export interface ArtifactUpsertedEvent {
   type: "artifact_upserted";
@@ -237,6 +249,7 @@ export type ServerEvent =
   | ErrorEvent
   | TurnEndEvent
   | ApprovalRequestEvent
+  | ApprovalExpiredEvent
   | ArtifactUpsertedEvent
   | ResearchBasisEvent
   | RunSnapshotEvent
@@ -250,7 +263,13 @@ export type ServerEvent =
 export type ClientMessage =
   | { type: "prompt"; text: string }
   // `edited_content` set => the "Edit" path: apply this instead of the proposal.
-  | { type: "approval"; id: string; approved: boolean; edited_content?: string }
+  | {
+      type: "approval";
+      id: string;
+      approved: boolean;
+      edited_content?: string;
+      remember_session?: boolean;
+    }
   | { type: "cancel" }
   | { type: "artifact_update"; artifact_id: string; content: string }
   | { type: "terminal_input"; data: string };
@@ -445,6 +464,10 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
             name: z.string().min(1),
             ok: z.boolean(),
             summary: z.string(),
+            duration_ms: z.number().nonnegative().optional(),
+            decision: z.string().optional(),
+            decided_by: z.string().optional(),
+            output_run_id: z.string().nullable().optional(),
           })
           .passthrough(),
         rawPayload,
@@ -456,6 +479,10 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
         name: payload.name,
         ok: payload.ok,
         summary: payload.summary,
+        duration_ms: payload.duration_ms,
+        decision: payload.decision,
+        decided_by: payload.decided_by,
+        output_run_id: payload.output_run_id,
       };
     }
     case "tool_output_delta": {
@@ -499,6 +526,9 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
             summary: z.string(),
             detail: z.string(),
             proposed_content: z.string().nullable().optional(),
+            tool_name: z.string().nullable().optional(),
+            scope_description: z.string().nullable().optional(),
+            expires_at: z.number().optional(),
           })
           .passthrough(),
         rawPayload,
@@ -511,7 +541,19 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
         summary: payload.summary,
         detail: payload.detail,
         proposed_content: payload.proposed_content ?? null,
+        tool_name: payload.tool_name,
+        scope_description: payload.scope_description,
+        expires_at: payload.expires_at,
       };
+    }
+    case "approval_expired": {
+      const payload = decodePayload(
+        z.object({ id: z.string(), message: z.string() }).passthrough(),
+        rawPayload,
+      );
+      return payload
+        ? { type: "approval_expired", id: payload.id, message: payload.message }
+        : null;
     }
     case "usage": {
       const payload = decodePayload(

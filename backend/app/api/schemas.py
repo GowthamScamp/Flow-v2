@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ..rag.limits import MAX_DOCUMENT_BASE64_CHARS
 from ..settings import SearchProfilePublic, WorkspacePermissionMode
+from ..settings.models import ToolPermissionMap
 
 
 class StrictRequest(BaseModel):
@@ -36,6 +37,7 @@ class SessionCreate(StrictRequest):
     provider_id: str | None = Field(default=None, max_length=64)
     workspace_id: str | None = Field(default=None, max_length=64)
     permission_mode: WorkspacePermissionMode | None = None
+    tool_permissions: ToolPermissionMap = Field(default_factory=dict, max_length=64)
 
 
 class SessionPatch(StrictRequest):
@@ -43,6 +45,7 @@ class SessionPatch(StrictRequest):
     provider_id: str | None = Field(default=None, max_length=64)
     workspace_id: str | None = Field(default=None, max_length=64)
     permission_mode: WorkspacePermissionMode | None = None
+    tool_permissions: ToolPermissionMap | None = Field(default=None, max_length=64)
 
 
 class ReportExport(StrictRequest):

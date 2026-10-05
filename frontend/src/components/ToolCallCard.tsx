@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, TerminalSquare } from "lucide-react";
 import type { DocumentCitation, LiveSource, ToolCard } from "../store/session";
 import { SourceChipRow } from "./SourceCard";
+import { backend } from "../api/client";
 
 /**
  * The single most useful argument to show in the collapsed header.
@@ -44,8 +45,10 @@ export function ToolCallCard({
   documents?: DocumentCitation[];
 }) {
   const [open, setOpen] = useState(card.status === "error");
+  const [fullOutput, setFullOutput] = useState<string | null>(null);
+  const [outputStatus, setOutputStatus] = useState("");
   const argKeys = Object.keys(card.args);
-  const output = card.liveOutput ?? card.result;
+  const output = fullOutput ?? card.liveOutput ?? card.result;
   const summary = summarize(card.args);
 
   // Timed on the client rather than over the wire: the protocol carries no
@@ -75,7 +78,7 @@ export function ToolCallCard({
         <span className="tool-card-name">{card.name}</span>
         <span className="tool-card-args">{summary}</span>
         {elapsed !== null && elapsed >= 100 && (
-          <span className="tool-card-elapsed">{formatElapsed(elapsed)}</span>
+          <span className="tool-card-elapsed">{formatElapsed(card.durationMs ?? elapsed)}</span>
         )}
         <span className="tool-card-status">{card.status}</span>
         {open ? <ChevronDown aria-hidden size={14} /> : <ChevronRight aria-hidden size={14} />}
@@ -83,6 +86,35 @@ export function ToolCallCard({
 
       {open && (
         <div className="tool-card-body">
+          {card.decision && (
+            <p>
+              {card.decision.replaceAll("_", " ")} · {card.decidedBy ?? "policy"}
+            </p>
+          )}
+          {card.outputRunId && (
+            <button
+              disabled={outputStatus === "Loading…"}
+              onClick={() => {
+                setOutputStatus("Loading…");
+                void backend
+                  .toolOutput(card.outputRunId!, card.toolCallId)
+                  .then((result) => {
+                    setFullOutput(result.content);
+                    setOutputStatus(
+                      result.truncated
+                        ? "Retained output reached its size limit."
+                        : "Full retained output loaded.",
+                    );
+                  })
+                  .catch((error: unknown) =>
+                    setOutputStatus(error instanceof Error ? error.message : String(error)),
+                  );
+              }}
+            >
+              View full output
+            </button>
+          )}
+          {outputStatus && <p role="status">{outputStatus}</p>}
           {argKeys.length > 0 && (
             <div>
               <div className="tool-card-label">input</div>

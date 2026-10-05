@@ -101,6 +101,7 @@ from .tools.code.diff import (
     content_hash,
     read_snapshot,
 )
+from .tools.output import ToolOutputResponse, ToolOutputStore
 
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_http_auth)])
 _last_retention_maintenance: tuple[str, float] | None = None
@@ -258,6 +259,13 @@ async def bootstrap() -> dict[str, Any]:
                 )
         with reported_failure("audit retention", expected=(OSError, UnicodeError)):
             await get_audit_log().prune_older_than(audit_cutoff)
+        with reported_failure(
+            "tool output retention", expected=(OSError, UnicodeError)
+        ):
+            await asyncio.to_thread(
+                ToolOutputStore(config_module.config.data_dir).prune,
+                now - settings.privacy.tool_output_retention_days * 86_400,
+            )
         # Mark success only after session maintenance completes. Keying by the
         # data directory prevents one embedded/test instance from throttling a
         # different database, and monotonic time is immune to wall-clock jumps.
@@ -1742,6 +1750,12 @@ def _session_snapshots(request: SessionCreate | SessionPatch) -> dict[str, Any]:
         "workspace_snapshot": workspace.model_dump(mode="json") if workspace else None,
         "permission_snapshot": {
             "mode": permission.value,
+            "tool_permissions": {
+                **app_settings.permissions.tool_overrides,
+                **app_settings.permissions.workspace_tools.get(workspace_id or "", {}),
+                **(request.tool_permissions or {}),
+            },
+            "session_tools": request.tool_permissions or {},
             "capabilities": {
                 capability.value: decision.value
                 for capability, decision in resolved.items()
@@ -1816,7 +1830,12 @@ async def patch_session(session_id: str, request: SessionPatch) -> dict[str, Any
     current = await store.get_session(session_id)
     if current is None:
         raise HTTPException(status_code=404, detail={"code": "session_not_found"})
-    runtime_fields = {"provider_id", "workspace_id", "permission_mode"}
+    runtime_fields = {
+        "provider_id",
+        "workspace_id",
+        "permission_mode",
+        "tool_permissions",
+    }
     if request.model_fields_set.intersection(runtime_fields) and session_run_active(
         session_id
     ):
@@ -1902,6 +1921,27 @@ async def patch_session(session_id: str, request: SessionPatch) -> dict[str, Any
                     for capability, decision in resolved.items()
                 },
             }
+        if "permission_snapshot" in updates or "tool_permissions" in provided:
+            snapshot = dict(
+                updates.get("permission_snapshot", current.permission_snapshot) or {}
+            )
+            settings = await asyncio.to_thread(service.get_settings)
+            session_tools = (
+                request.tool_permissions
+                if "tool_permissions" in provided
+                else (current.permission_snapshot or {}).get("session_tools", {})
+            )
+            if not isinstance(session_tools, dict):
+                session_tools = {}
+            snapshot["tool_permissions"] = {
+                **settings.permissions.tool_overrides,
+                **settings.permissions.workspace_tools.get(
+                    effective_workspace_id or "", {}
+                ),
+                **session_tools,
+            }
+            snapshot["session_tools"] = session_tools
+            updates["permission_snapshot"] = snapshot
         provider_id = updates.get("provider_profile_id", current.provider_profile_id)
         updates["requires_rebind"] = bool(
             current.mode in {"coding", "research"} and not provider_id
@@ -2002,6 +2042,23 @@ async def get_run(run_id: str) -> dict[str, Any]:
     if row is None:
         raise HTTPException(status_code=404, detail={"code": "run_not_found"})
     return row.__dict__
+
+
+@router.get("/runs/{run_id}/tool-calls/{call_id}/output")
+async def tool_call_output(run_id: str, call_id: str) -> ToolOutputResponse:
+    run = await _store().get_run(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail={"code": "run_not_found"})
+    if not run.retain_history:
+        raise HTTPException(status_code=404, detail={"code": "tool_output_not_found"})
+    try:
+        return await asyncio.to_thread(
+            ToolOutputStore(config_module.config.data_dir).read, run_id, call_id
+        )
+    except (FileNotFoundError, ValueError) as exc:
+        raise HTTPException(
+            status_code=404, detail={"code": "tool_output_not_found"}
+        ) from exc
 
 
 @router.get("/runs/{run_id}/events")

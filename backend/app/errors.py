@@ -96,6 +96,7 @@ class ErrorCode(StrEnum):
     RUN_FAILED = "run_failed"
     RUN_FINALIZATION_FAILED = "run_finalization_failed"
     RUN_NOT_FOUND = "run_not_found"
+    TOOL_OUTPUT_NOT_FOUND = "tool_output_not_found"
     RUN_PERSISTENCE_UNAVAILABLE = "run_persistence_unavailable"
     SEARCH_DEGRADED = "search_degraded"
     SEARCH_PROVIDER_ERROR = "search_provider_error"

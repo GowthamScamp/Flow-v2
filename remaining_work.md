@@ -1,5 +1,10 @@
 # Remaining work — CODE_CHAT (open Friday) production overhaul
 
+> **Strategy update (2026-10-05):** The owner requests implementation first across all nine phases,
+> followed by consolidated testing. Keep incremental syntax/types/contracts/formatting/secret checks
+> and required design measurements. All 81 task criteria remain authoritative. PROGRESS.md separates
+> implemented work awaiting verification from checked, evidence-backed completion.
+
 > **Execution update (2026-10-03):** The owner approved the complete Windows production-readiness plan
 > and requested implementation with per-task cross-checks against this file. PLAN.md's approved execution
 > section controls dependency ordering; the 81 task IDs and acceptance criteria below remain authoritative.
@@ -8,6 +13,9 @@
 > no push is authorized; the US$5 total OpenRouter cap remains in force.
 
 Verified execution checkpoints (details and commands in PROGRESS.md):
+
+Implementation awaiting final verification: **2.7 tool runtime**. Its acceptance checkbox remains
+unchecked until the decision, safety, persistence and UI scenarios pass in the consolidated test phase.
 
 - [x] **1.0** — security patch, audits, Windows artifacts/fuses/smokes and renderer screenshot audit (7911758).
 - [x] **1.10** — migration ledger/backups, WAL recovery, retention, future-version refusal and failure rollback.

@@ -7,11 +7,37 @@ Read this file first after any break or context compaction.
 
 ## Current phase
 
+**Owner strategy update (2026-10-05): implementation first across all nine phases, then consolidated
+testing.** Continue in dependency order. Syntax/types/contracts/formatting/secrets remain incremental;
+feature tests, browser checks, performance, packages and acceptance are deferred to the final phase.
+Feasibility spikes and baseline measurements remain required design inputs. Untested implementation
+is recorded separately and is not counted as verified completion. Verified baseline: **15/81 complete,
+66 pending**. Current implementation: task **2.7 tool runtime**.
+
 **Phase 2 — Shared core: in progress.** Phase 1's locally achievable work is verified;
 task 1.4 still lacks live OpenRouter recordings. The owner approved the complete Windows production-readiness
 plan on 2026-10-03 and requested execution, with explicit cross-checks against remaining_work.md.
 
 ## Execution ledger
+
+### Implemented, awaiting consolidated verification
+
+- **2.7 tool runtime (2026-10-05):** Global/workspace/session tool overrides, Permissions tables,
+  exact-command session grants, automatic approval expiry, dispatch timeouts that exclude approval
+  waiting, durable bounded redacted output and authenticated retrieval, trace output viewer,
+  2,000-line/200 KiB reads and duration/decision/actor audit fields. External turn cancellation
+  reaps owned tool tasks. Existing settings/session JSON stores carry the additional fields;
+  no new SQL migration is needed. Runtime grants expire on runtime closure and do not survive restart.
+  Output bounds: 2 MiB/call, 20 MiB/run, 256 MiB/store, configurable default seven-day retention;
+  history-disabled runs retain no output. Provider call IDs are hashed into safe file names.
+- **Deferred 2.7 verification:** Every approval/policy/timeout decision, denied-tool nonexecution,
+  remembered grant scope/expiry, command secondary restrictions, streamed full-output redaction,
+  size/retention/privacy bounds, REST output retrieval, reload/replay, Permissions UI and native flow.
+  Existing fixtures expecting old output bounds/protocol fields need review in the final test phase.
+- **Remaining implementation order:** 2.8 context, 2.9 accounting; all Phase 3 shell tasks;
+  Phase 4 Chat; Phase 5 Code (checkpoints before automatic verification); Phase 6 graph spike/engine/UI;
+  Phase 7 baseline/evidence/orchestration; Phase 8 hardening/release preparation; Phase 9 consolidated
+  acceptance and final evidence report. Acceptance criteria remain in remaining_work.md.
 
 - Plan approved and saved to PLAN.md; all 81 task IDs and acceptance criteria retained.
 - [x] 1.0 security patch: verified 2026-10-03. Electron 43.7.7 (manifest/lock/builder), pypdf 6.19.0,
@@ -60,6 +86,7 @@ Task 2.5: **111a8f1**; all seven hooks passed. No push or tag.
 Task 2.2: **568db25**; all seven hooks passed. No push or tag.
 Task 2.3 local implementation: **a083235**; all seven hooks passed. Live prerequisite pending.
 Task 2.4: **df13753**; all seven hooks passed. No push or tag.
+Task 2.6: **92525ee**; all seven hooks passed. No push or tag.
 
 Task 1.4 locally achievable implementation verified (live OpenRouter capture still pending):
 
@@ -311,7 +338,8 @@ and the defect register.
 
 ## Next
 
-Implement end-to-end redaction (1.7), then errors and diagnostics.
+Implement context management (2.8), then usage/cost accounting (2.9), followed by Phases 3–9.
+The owner requests implementation first across all phases, with consolidated testing afterward.
 Migration backups (1.10) already precede all further schema work.
 
 ## Decisions

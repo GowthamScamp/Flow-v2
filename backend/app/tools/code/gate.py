@@ -36,9 +36,7 @@ async def gate_write(
       rejecting refuses the write, and choosing "Edit" returns the edited content
       (a ``str``) for the tool to write instead.
     """
-    capability_decision = (
-        ctx.permission_policy.get("filesystem_write") if ctx.permission_policy else None
-    )
+    capability_decision = ctx.permission("filesystem_write")
     if capability_decision == "deny" or (
         capability_decision is None and ctx.approval_mode == ApprovalMode.READ_ONLY
     ):
@@ -81,9 +79,7 @@ async def gate_command(
     capability: str = "shell_commands",
 ) -> ToolResult | None:
     """Gate a command execution against the approval mode + policy verdict."""
-    capability_decision = (
-        ctx.permission_policy.get(capability) if ctx.permission_policy else None
-    )
+    capability_decision = ctx.permission(capability)
     if capability_decision == "deny" or (
         capability_decision is None and ctx.approval_mode == ApprovalMode.READ_ONLY
     ):
@@ -118,9 +114,7 @@ async def gate_network(ctx: ToolContext, *, command: str) -> ToolResult | None:
     Network permission applies even in full mode: autonomy over a trusted
     workspace is not implicit permission to transmit its data externally.
     """
-    capability_decision = (
-        ctx.permission_policy.get("external_apis") if ctx.permission_policy else None
-    )
+    capability_decision = ctx.permission("external_apis")
     if capability_decision == "deny" or (
         capability_decision is None and ctx.approval_mode == ApprovalMode.READ_ONLY
     ):
@@ -158,9 +152,7 @@ async def gate_unrecognized_command(
     capability: str = "code_execution",
 ) -> ToolResult | None:
     """Always confirm opaque/unrecognized shell input, including in full mode."""
-    capability_decision = (
-        ctx.permission_policy.get(capability) if ctx.permission_policy else None
-    )
+    capability_decision = ctx.permission(capability)
     if capability_decision == "deny" or (
         capability_decision is None and ctx.approval_mode == ApprovalMode.READ_ONLY
     ):

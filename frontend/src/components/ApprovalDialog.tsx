@@ -94,6 +94,18 @@ export function ApprovalDialog() {
             <p className="approval-risk" id="approval-risk">
               {risk}
             </p>
+            {approval.scopeDescription && (
+              <p>
+                {approval.scopeDescription}. Session approvals expire when this session runtime
+                closes.
+              </p>
+            )}
+            {approval.expiresAt && (
+              <p>
+                Automatically rejected at {new Date(approval.expiresAt * 1000).toLocaleTimeString()}
+                .
+              </p>
+            )}
           </header>
 
           <div className="approval-body">
@@ -162,6 +174,11 @@ export function ApprovalDialog() {
               <ShieldCheck aria-hidden size={14} />
               {editing ? "Apply my version" : "Approve"}
             </button>
+            {!editing && approval.toolName && (
+              <button className="approval-secondary" onClick={() => answer(true, undefined, true)}>
+                Allow for this session
+              </button>
+            )}
           </footer>
         </Dialog.Content>
       </Dialog.Portal>

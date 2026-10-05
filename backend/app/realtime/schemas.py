@@ -25,6 +25,7 @@ class ApprovalMessage(ClientMessageBase):
     type: Literal["approval"]
     id: str = Field(min_length=1, max_length=128)
     approved: bool
+    remember_session: bool = False
     edited_content: str | None = Field(default=None, max_length=2 * 1024 * 1024)
 
 

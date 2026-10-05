@@ -66,6 +66,7 @@ class RunCommandTool(Tool):
 
         policy = evaluate_command(command)
         if policy.verdict == Verdict.DENY:
+            ctx.current_decision = "denied"
             return ToolResult.failure(f"command refused by policy — {policy.reason}.")
 
         gate = await gate_command(

@@ -73,6 +73,7 @@ class RunTestsTool(Tool):
 
         policy = evaluate_command(command)
         if policy.verdict == Verdict.DENY:
+            ctx.current_decision = "denied"
             return ToolResult.failure(
                 f"test command refused by policy — {policy.reason}."
             )

@@ -15,6 +15,8 @@ import type {
   SessionSummary,
   WorkspaceProfile,
   PermissionMap,
+  PermissionSettings,
+  ToolPermissionMap,
   ArtifactRecord,
   DocumentCreateInput,
   GraphBuildResponse,
@@ -163,11 +165,14 @@ export const backend = {
   bootstrap: () => api<Bootstrap>("/bootstrap"),
   saveSettings: (settings: AppSettings) =>
     api<AppSettings>("/settings", { method: "PUT", body: JSON.stringify(settings) }),
-  permissionSettings: () => api<{ defaults: PermissionMap }>("/settings/permissions"),
-  savePermissionSettings: (defaults: PermissionMap) =>
-    api<{ defaults: PermissionMap }>("/settings/permissions", {
+  permissionSettings: () => api<PermissionSettings>("/settings/permissions"),
+  savePermissionSettings: (
+    defaults: PermissionMap,
+    options: Omit<PermissionSettings, "defaults"> = {},
+  ) =>
+    api<PermissionSettings>("/settings/permissions", {
       method: "PUT",
-      body: JSON.stringify({ defaults }),
+      body: JSON.stringify({ ...options, defaults }),
     }),
   saveMemorySecret: (apiKey: string, clearApiKey = false) =>
     api<AppSettings>("/settings/memory-secret", {
@@ -419,6 +424,7 @@ export const backend = {
       provider_id?: string | null;
       workspace_id?: string | null;
       permission_mode?: "strict" | "supervised" | "full";
+      tool_permissions?: ToolPermissionMap;
     },
   ) =>
     api<SessionSummary>(`/sessions/${encodeURIComponent(id)}`, {
@@ -427,6 +433,10 @@ export const backend = {
     }),
   deleteSession: (id: string) =>
     api<{ status: string }>(`/sessions/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  toolOutput: (runId: string, callId: string) =>
+    api<components["schemas"]["ToolOutputResponse"]>(
+      `/runs/${encodeURIComponent(runId)}/tool-calls/${encodeURIComponent(callId)}/output`,
+    ),
   artifacts: async (sessionId: string) =>
     (
       await api<{ artifacts: ArtifactRecord[] }>(

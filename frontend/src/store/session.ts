@@ -67,6 +67,10 @@ export interface ToolCard {
   status: "running" | "ok" | "error";
   result?: string;
   liveOutput?: string;
+  durationMs?: number;
+  decision?: string;
+  decidedBy?: string;
+  outputRunId?: string | null;
 }
 export interface ErrorItem {
   kind: "error";
@@ -104,6 +108,9 @@ export interface PendingApproval {
   detail: string;
   /** The proposed file content, present only for write/edit requests. */
   proposedContent: string | null;
+  toolName?: string | null;
+  scopeDescription?: string | null;
+  expiresAt?: number;
 }
 
 export interface Adapters {
@@ -241,7 +248,7 @@ export interface SessionState {
   /** Send immediately; false means the caller must preserve the draft. */
   sendPrompt: (text: string) => Promise<boolean>;
   /** Approve (optionally with hand-edited content) or reject the pending review. */
-  answerApproval: (approved: boolean, editedContent?: string) => void;
+  answerApproval: (approved: boolean, editedContent?: string, rememberSession?: boolean) => void;
   /** Approve this write and every later write in the same turn. */
   approveRemainingWrites: () => void;
   /** Allow this web request and every later one in the same turn. */
@@ -744,13 +751,14 @@ export const useSession = create<SessionState>((set, get) => {
       get().answerApproval(true);
     },
 
-    answerApproval: (approved, editedContent) => {
+    answerApproval: (approved, editedContent, rememberSession) => {
       const pending = get().approval;
       if (!pending) return;
       const sent = socket?.send({
         type: "approval",
         id: pending.id,
         approved,
+        ...(rememberSession ? { remember_session: true } : {}),
         ...(editedContent !== undefined ? { edited_content: editedContent } : {}),
       });
       if (sent) set({ approval: null });
@@ -965,7 +973,15 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
           item.toolCallId === ev.tool_call_id &&
           item.status === "running"
         ) {
-          tl[i] = { ...item, status: ev.ok ? "ok" : "error", result: ev.summary };
+          tl[i] = {
+            ...item,
+            status: ev.ok ? "ok" : "error",
+            result: ev.summary,
+            durationMs: ev.duration_ms,
+            decision: ev.decision,
+            decidedBy: ev.decided_by,
+            outputRunId: ev.output_run_id,
+          };
           break;
         }
       }
@@ -1025,8 +1041,17 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
           summary: ev.summary,
           detail: ev.detail,
           proposedContent: ev.proposed_content,
+          toolName: ev.tool_name,
+          scopeDescription: ev.scope_description,
+          expiresAt: ev.expires_at,
         },
         agentState: "awaiting_approval",
+      };
+
+    case "approval_expired":
+      return {
+        approval: s.approval?.id === ev.id ? null : s.approval,
+        timeline: [...s.timeline, { kind: "error", id: nextId(), message: ev.message }],
       };
 
     case "retry":

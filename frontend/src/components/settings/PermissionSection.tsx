@@ -5,9 +5,12 @@ import type {
   PermissionCapability,
   PermissionDecision,
   PermissionMap,
+  ToolPermissionMap,
+  PermissionSettings,
 } from "../../api/types";
 import { useConfirm } from "../ConfirmDialog";
-import { SelectRow, ToggleRow } from "./rows";
+import { NumberRow, SelectRow, ToggleRow } from "./rows";
+import { useSession } from "../../store/session";
 
 export function PermissionSection({
   bootstrap,
@@ -20,18 +23,42 @@ export function PermissionSection({
   const confirm = useConfirm();
   const [defaults, setDefaults] = useState<PermissionMap>(bootstrap.settings.permissions.defaults);
   const [saving, setSaving] = useState(false);
+  const [tools, setTools] = useState<Omit<PermissionSettings, "defaults">>(
+    bootstrap.settings.permissions,
+  );
+  const sessionId = useSession((state) => state.sessionId);
+  const busy = useSession((state) => state.busy);
+  const [sessionTools, setSessionTools] = useState<ToolPermissionMap>({});
 
   const settingsRef = useRef(bootstrap.settings);
   settingsRef.current = bootstrap.settings;
 
   useEffect(() => {
     setDefaults(settingsRef.current.permissions.defaults);
+    setTools(settingsRef.current.permissions);
   }, [bootstrap.settings.updated_at]);
+
+  useEffect(() => {
+    let active = true;
+    if (sessionId) {
+      void backend
+        .session(sessionId)
+        .then((session) => {
+          if (active) setSessionTools(session.permission?.session_tools ?? {});
+        })
+        .catch((error: unknown) => {
+          if (active) setStatus(error instanceof Error ? error.message : String(error));
+        });
+    }
+    return () => {
+      active = false;
+    };
+  }, [sessionId]);
 
   async function saveDefaults() {
     setSaving(true);
     try {
-      await backend.savePermissionSettings(defaults);
+      await backend.savePermissionSettings(defaults, tools);
       setStatus("Global permission defaults saved. Active runs keep their existing snapshot.");
       await refresh();
     } catch (error) {
@@ -131,6 +158,63 @@ export function PermissionSection({
         </div>
       </article>
 
+      <article className="settings-card vertical">
+        <strong>Tool permissions</strong>
+        <p>
+          Global → workspace → session. Denied capabilities and command policy remain enforced. Save
+          defaults applies these edits.
+        </p>
+        <ToolPermissionRows
+          values={tools.tool_overrides ?? {}}
+          onChange={(tool_overrides) => setTools({ ...tools, tool_overrides })}
+        />
+        <NumberRow
+          label="Tool execution timeout (seconds)"
+          value={tools.tool_timeout_seconds ?? 60}
+          min={1}
+          max={600}
+          onChange={(tool_timeout_seconds) => setTools({ ...tools, tool_timeout_seconds })}
+        />
+        <NumberRow
+          label="Approval timeout (seconds)"
+          value={tools.approval_timeout_seconds ?? 600}
+          min={10}
+          max={3600}
+          onChange={(approval_timeout_seconds) => setTools({ ...tools, approval_timeout_seconds })}
+        />
+      </article>
+
+      {sessionId && (
+        <article className="settings-card vertical">
+          <strong>Current session tool overrides</strong>
+          <ToolPermissionRows
+            disabled={busy || saving}
+            values={sessionTools}
+            onChange={setSessionTools}
+          />
+          <button
+            disabled={busy || saving}
+            onClick={() => {
+              setSaving(true);
+              void backend
+                .updateSession(sessionId, { tool_permissions: sessionTools })
+                .then(async () => {
+                  setStatus("Session overrides saved.");
+                  useSession.getState().resumeSession(sessionId);
+                  await refresh();
+                })
+                .catch((error: unknown) =>
+                  setStatus(error instanceof Error ? error.message : String(error)),
+                )
+                .finally(() => setSaving(false));
+            }}
+          >
+            Save session overrides
+          </button>
+          {busy && <p>Stop the active run before changing its permissions.</p>}
+        </article>
+      )}
+
       {bootstrap.workspaces.map((workspace) => (
         <article className="settings-card vertical" key={workspace.id}>
           <header className="permission-card-head">
@@ -156,6 +240,18 @@ export function PermissionSection({
             checked={workspace.research_enabled}
             onChange={(research_enabled) => void update(workspace.id, { research_enabled })}
           />
+          <details className="permission-overrides">
+            <summary>Per-tool workspace overrides</summary>
+            <ToolPermissionRows
+              values={tools.workspace_tools?.[workspace.id] ?? {}}
+              onChange={(overrides) =>
+                setTools({
+                  ...tools,
+                  workspace_tools: { ...tools.workspace_tools, [workspace.id]: overrides },
+                })
+              }
+            />
+          </details>
           <details className="permission-overrides">
             <summary>Advanced capability overrides</summary>
             <p>Inherit uses the global default shown above.</p>
@@ -262,3 +358,56 @@ const UNAVAILABLE_CAPABILITIES = new Set<PermissionCapability>([
   "browser_automation",
   "mcp_servers",
 ]);
+
+const TOOL_NAMES = [
+  "list_dir",
+  "read_file",
+  "search_code",
+  "write_file",
+  "edit_file",
+  "run_command",
+  "run_tests",
+  "code_graph",
+  "web_search",
+  "fetch_page",
+  "save_note",
+  "synthesize",
+  "search_documents",
+  "recall_memory",
+  "plan",
+];
+
+function ToolPermissionRows({
+  values,
+  onChange,
+  disabled = false,
+}: {
+  values: ToolPermissionMap;
+  onChange: (value: ToolPermissionMap) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <div className="permission-grid">
+      {TOOL_NAMES.map((name) => (
+        <label className="permission-row" key={name}>
+          <span>{name.replaceAll("_", " ")}</span>
+          <select
+            disabled={disabled}
+            value={values[name] ?? "inherit"}
+            onChange={(event) => {
+              const next = { ...values };
+              if (event.target.value === "inherit") delete next[name];
+              else next[name] = event.target.value as PermissionDecision;
+              onChange(next);
+            }}
+          >
+            <option value="inherit">Inherit</option>
+            <option value="allow">Allow</option>
+            <option value="ask">Ask</option>
+            <option value="deny">Deny</option>
+          </select>
+        </label>
+      ))}
+    </div>
+  );
+}

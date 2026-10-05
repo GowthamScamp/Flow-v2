@@ -11,10 +11,14 @@ hallucinated call therefore becomes a correctable observation, never a crash.
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import json
+import time
 from typing import Any
 
 from .base import (
+    ApprovalDecision,
     ApprovalRequest,
     CiteDocumentCallback,
     FileChangeCallback,
@@ -33,6 +37,26 @@ class ToolRegistry:
     def __init__(self, ctx: ToolContext | None = None) -> None:
         self._tools: dict[str, Tool] = {}
         self._ctx = ctx or ToolContext()
+        self._remembered: set[tuple[str, str, str, str]] = set()
+        self._dispatch_lock = asyncio.Lock()
+
+    def configure_runtime(
+        self,
+        *,
+        session_id: str | None,
+        tool_permissions: dict[str, str],
+        timeout_seconds: float = 60.0,
+        approval_timeout_seconds: float = 600.0,
+    ) -> None:
+        if (
+            self._ctx.session_id != session_id
+            or self._ctx.tool_permissions != tool_permissions
+        ):
+            self._remembered.clear()
+        self._ctx.session_id = session_id
+        self._ctx.tool_permissions = dict(tool_permissions)
+        self._ctx.tool_timeout_seconds = timeout_seconds
+        self._ctx.approval_timeout_seconds = approval_timeout_seconds
 
     def register(self, tool: Tool) -> None:
         if tool.name in self._tools:
@@ -48,6 +72,9 @@ class ToolRegistry:
 
     def set_output_callback(self, callback: ToolOutputCallback | None) -> None:
         self._ctx.emit_output = callback
+
+    def set_retained_output_callback(self, callback: ToolOutputCallback | None) -> None:
+        self._ctx.retain_output = callback
 
     def set_file_change_callback(self, callback: FileChangeCallback | None) -> None:
         self._ctx.record_file_change = callback
@@ -66,6 +93,102 @@ class ToolRegistry:
         return self._ctx.current_tool_call_id
 
     async def dispatch(
+        self, name: str, raw_arguments: str, *, tool_call_id: str | None = None
+    ) -> ToolResult:
+        # Context fields belong to exactly one invocation. Serialize even if a
+        # future worker tries to dispatch concurrently through this registry.
+        async with self._dispatch_lock:
+            started = time.monotonic()
+            ctx = self._ctx
+            original_approve = ctx.approve
+            previous_call_id, previous_name = (
+                ctx.current_tool_call_id,
+                ctx.current_tool_name,
+            )
+            ctx.current_tool_call_id, ctx.current_tool_name = tool_call_id, name
+            ctx.current_decision, ctx.current_decided_by = "policy_allow", "policy"
+            timeout = asyncio.timeout(ctx.tool_timeout_seconds)
+
+            async def approve(request: ApprovalRequest) -> ApprovalDecision:
+                # Exact JSON command arguments are the command pattern: changing
+                # cwd, timeout, flags or command invalidates the remembered grant.
+                command_scope = name in {"run_command", "run_tests"}
+                scope = (
+                    hashlib.sha256(raw_arguments.encode()).hexdigest()
+                    if command_scope
+                    else "tool"
+                )
+                key = (ctx.session_id or "", name, request.kind, scope)
+                if ctx.session_id and key in self._remembered:
+                    ctx.current_decision, ctx.current_decided_by = (
+                        "approved_session",
+                        "session",
+                    )
+                    return ApprovalDecision(approved=True)
+                request.tool_name = name
+                request.timeout_seconds = ctx.approval_timeout_seconds
+                request.scope_description = (
+                    "This exact command and its arguments"
+                    if command_scope
+                    else f"{name} requests"
+                )
+                deadline = timeout.when()
+                remaining = (
+                    max(0.0, deadline - asyncio.get_running_loop().time())
+                    if deadline
+                    else ctx.tool_timeout_seconds
+                )
+                timeout.reschedule(None)
+                try:
+                    async with asyncio.timeout(ctx.approval_timeout_seconds + 1.0):
+                        answer = await original_approve(request)
+                except TimeoutError:
+                    answer = ApprovalDecision(approved=False, timed_out=True)
+                finally:
+                    timeout.reschedule(asyncio.get_running_loop().time() + remaining)
+                ctx.current_decision = (
+                    "timed_out"
+                    if answer.timed_out
+                    else "approved"
+                    if answer.approved
+                    else "rejected"
+                )
+                ctx.current_decided_by = "timeout" if answer.timed_out else "user"
+                if (
+                    answer.approved
+                    and answer.remember_session
+                    and answer.edited_content is None
+                    and ctx.session_id
+                ):
+                    self._remembered.add(key)
+                return answer
+
+            ctx.approve = approve
+            try:
+                async with timeout:
+                    result = await self._dispatch(
+                        name, raw_arguments, tool_call_id=tool_call_id
+                    )
+            except TimeoutError:
+                ctx.current_decision, ctx.current_decided_by = "timed_out", "timeout"
+                result = ToolResult.failure(
+                    f"{name} exceeded its {ctx.tool_timeout_seconds:g}-second "
+                    "execution timeout"
+                )
+            finally:
+                ctx.approve = original_approve
+                ctx.current_tool_call_id, ctx.current_tool_name = (
+                    previous_call_id,
+                    previous_name,
+                )
+            result.duration_ms = round((time.monotonic() - started) * 1000)
+            result.decision, result.decided_by = (
+                ctx.current_decision,
+                ctx.current_decided_by,
+            )
+            return result
+
+    async def _dispatch(
         self, name: str, raw_arguments: str, *, tool_call_id: str | None = None
     ) -> ToolResult:
         """Run the named tool with raw (string) JSON arguments.
@@ -100,7 +223,9 @@ class ToolRegistry:
             if capability and self._ctx.permission_policy
             else None
         )
-        if decision == "deny":
+        override = self._ctx.tool_permissions.get(name)
+        if decision == "deny" or override == "deny":
+            self._ctx.current_decision = "denied"
             return ToolResult.failure(
                 f"{name} refused: the '{capability}' capability is denied for "
                 f"this workspace."
@@ -108,6 +233,7 @@ class ToolRegistry:
         # Mutating/executing tools perform their contextual approval in the
         # shared gates, where diffs and command details are available. Reads and
         # integrations without a later gate are confirmed here.
+        decision = override or decision
         if decision == "ask" and name not in _GATED_TOOLS:
             summary, detail = _approval_text(name, capability, parsed.value)
             approval = await self._ctx.approve(
@@ -120,7 +246,9 @@ class ToolRegistry:
             )
             if not approval.approved:
                 return ToolResult.failure(
-                    f"{name} was not approved for the '{capability}' capability."
+                    f"{name} approval timed out."
+                    if approval.timed_out
+                    else f"{name} was not approved for the '{capability}' capability."
                 )
 
         previous_call_id = self._ctx.current_tool_call_id

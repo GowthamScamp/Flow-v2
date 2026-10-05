@@ -13,9 +13,9 @@ from __future__ import annotations
 
 import abc
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum, StrEnum
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 if TYPE_CHECKING:
     from ..agent.plan import PlanStore
@@ -29,6 +29,11 @@ if TYPE_CHECKING:
     MemoryRecall = VectorStore
 
 
+ToolDecision = Literal[
+    "policy_allow", "approved", "approved_session", "rejected", "timed_out", "denied"
+]
+
+
 @dataclass
 class ToolResult:
     ok: bool
@@ -36,6 +41,9 @@ class ToolResult:
     output: str | None = None
     # Present when not ok: a message describing what went wrong.
     error: str | None = None
+    duration_ms: int = 0
+    decision: ToolDecision = "policy_allow"
+    decided_by: Literal["policy", "user", "session", "timeout"] = "policy"
 
     @classmethod
     def success(cls, output: str) -> ToolResult:
@@ -73,6 +81,9 @@ class ApprovalRequest:
     # Correlates the approval with the exact model tool invocation. This is
     # populated by the registry at dispatch time and is never model-controlled.
     tool_call_id: str | None = None
+    tool_name: str | None = None
+    scope_description: str | None = None
+    timeout_seconds: float = 600.0
 
 
 @dataclass
@@ -86,6 +97,8 @@ class ApprovalDecision:
 
     approved: bool
     edited_content: str | None = None
+    remember_session: bool = False
+    timed_out: bool = False
 
     @classmethod
     def approve(cls, edited_content: str | None = None) -> ApprovalDecision:
@@ -140,6 +153,11 @@ class ToolContext:
     # Resolved, immutable capability policy captured when the session starts.
     # Keys use PermissionCapability values and values are allow/ask/deny.
     permission_policy: dict[str, str] | None = None
+    tool_permissions: dict[str, str] = field(default_factory=dict)
+    tool_timeout_seconds: float = 60.0
+    approval_timeout_seconds: float = 600.0
+    current_decision: ToolDecision = "policy_allow"
+    current_decided_by: Literal["policy", "user", "session", "timeout"] = "policy"
     # Research mode: the web-search provider and the shared notes store.
     search_provider: SearchProvider | None = None
     notes: NotesStore | None = None
@@ -157,6 +175,7 @@ class ToolContext:
     # Live process output bridge: (tool_call_id, tool_name, stream, text).
     # It is installed by the WebSocket connection and absent in headless tests.
     emit_output: ToolOutputCallback | None = None
+    retain_output: ToolOutputCallback | None = None
     persist_source: PersistSourceCallback | None = None
     persist_note: PersistNoteCallback | None = None
     # Coding mode: persist a durable, session-owned pre-change checkpoint after
@@ -174,6 +193,26 @@ class ToolContext:
     # Announce a cited library document so the transcript can show which of the
     # user's own files an answer rests on. Absent in headless runs.
     cite_document: CiteDocumentCallback | None = None
+
+    def permission(self, capability: str) -> str | None:
+        """Tool overrides can restrict a capability, never revive a denied one."""
+        base = (
+            self.permission_policy.get(capability) if self.permission_policy else None
+        )
+        if base == "deny":
+            self.current_decision = "denied"
+            return base
+        # A command's secondary capabilities (network, packages, Git) retain
+        # their independent gates even when the command tool is allowed.
+        primary = {
+            "write_file": "filesystem_write",
+            "edit_file": "filesystem_write",
+            "run_command": "shell_commands",
+            "run_tests": "code_execution",
+        }.get(self.current_tool_name or "")
+        if capability == primary:
+            return self.tool_permissions.get(self.current_tool_name or "", base)
+        return base
 
 
 class Tool(abc.ABC):
