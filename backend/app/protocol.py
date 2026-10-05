@@ -143,6 +143,20 @@ def canonical_event_payloads(event: AgentEvent) -> list[tuple[str, dict[str, Any
                 },
             )
         ]
+    if event.type == "context":
+        return [
+            (
+                "context",
+                {
+                    "input_tokens": event.input_tokens,
+                    "output_reserve": event.output_reserve,
+                    "context_budget": event.context_budget,
+                    "estimated": event.estimated,
+                },
+            )
+        ]
+    if event.type == "context_summary":
+        return [("context_summary", {"summary": event.summary, "source": event.source})]
     if event.type == "retry":
         return [
             (

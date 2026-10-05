@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from .budget import estimate_history_tokens
 from .content import content_text
 from .events import ChatMessage
 
 
 def compact_context(
-    messages: list[ChatMessage], max_tokens: int
+    messages: list[ChatMessage], max_tokens: int, *, force: bool = False
 ) -> tuple[list[ChatMessage], str | None]:
     """Return a bounded model view without mutating durable history.
 
@@ -16,8 +18,8 @@ def compact_context(
     Older complete turns become a compact summary. Very small test/safety limits
     intentionally bypass compaction and continue to trigger the hard backstop.
     """
-    if max_tokens < 1_024 or estimate_history_tokens(messages) <= int(
-        max_tokens * 0.85
+    if max_tokens < 1_024 or (
+        not force and estimate_history_tokens(messages) <= int(max_tokens * 0.80)
     ):
         return list(messages), None
 
@@ -106,4 +108,34 @@ def _summarize(messages: list[ChatMessage], *, max_chars: int) -> str:
     return "".join(lines).strip() or "Older turns omitted."
 
 
-__all__ = ["compact_context"]
+def compact_tool_outputs(
+    messages: list[ChatMessage],
+) -> tuple[list[ChatMessage], str | None]:
+    """Shorten older observations without splitting any assistant/tool pairing.
+
+    The latest observation and provider continuation blocks remain intact.
+    This also works when one user turn has consumed many tool rounds.
+    """
+    tools = [index for index, message in enumerate(messages) if message.role == "tool"]
+    older = [
+        index
+        for index in tools[:-1]
+        if len(content_text(messages[index].content)) > 1000
+    ]
+    if not older:
+        return list(messages), None
+    digest = _summarize([messages[index] for index in older], max_chars=12_000)
+    compacted = list(messages)
+    for index in older:
+        message = messages[index]
+        compacted[index] = replace(
+            message,
+            content=(
+                "Earlier tool output summarized; retrieve the file/source again "
+                "if exact details are required:\n" + content_text(message.content)[:600]
+            ),
+        )
+    return compacted, digest
+
+
+__all__ = ["compact_context", "compact_tool_outputs"]

@@ -35,6 +35,8 @@ fastembed_data = collect_data_files("fastembed")
 # a document is indexed -- the one path that only runs on a user's machine.
 onnxruntime_data = collect_data_files("onnxruntime")
 onnxruntime_binaries = collect_dynamic_libs("onnxruntime")
+tokenizer_data = [("app/assets/tokenizer", "app/assets/tokenizer")]
+tiktoken_binaries = collect_dynamic_libs("tiktoken")
 # `tokenizers` is a compiled Rust extension, same reasoning.
 tokenizers_binaries = collect_dynamic_libs("tokenizers")
 # FastEmbed selects a model implementation from a registry, so its submodules
@@ -50,8 +52,8 @@ a = Analysis(
     # matters (a direct entry runs as __main__ and breaks package imports).
     ["run_server.py"],
     pathex=["."],
-    binaries=onnxruntime_binaries + tokenizers_binaries,
-    datas=reportlab_data + fastembed_data + onnxruntime_data,
+    binaries=onnxruntime_binaries + tokenizers_binaries + tiktoken_binaries,
+    datas=reportlab_data + fastembed_data + onnxruntime_data + tokenizer_data,
     hiddenimports=[
         # Reached only through our own entry point.
         "app.main",
@@ -93,6 +95,8 @@ a = Analysis(
         "onnxruntime.capi._pybind_state",
         "onnxruntime.capi.onnxruntime_validation",
         "tokenizers",
+        "tiktoken",
+        "tiktoken._tiktoken",
     ] + fastembed_hiddenimports + linux_keyring_hiddenimports,
     hookspath=[],
     hooksconfig={},

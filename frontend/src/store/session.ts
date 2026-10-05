@@ -177,7 +177,9 @@ export interface SessionState {
   submitting: boolean;
   adapters: Adapters | null;
   timeline: TimelineItem[];
-  usage: { context: number; budget: number } | null;
+  usage: { context: number; budget: number; estimated?: boolean; reserve?: number } | null;
+  contextSummary?: string | null;
+  contextSummarySource?: "model" | "fallback";
   approval: PendingApproval | null;
   /**
    * Approve the rest of this turn's file writes without a dialog each time.
@@ -583,6 +585,8 @@ export const useSession = create<SessionState>((set, get) => {
     adapters: null,
     timeline: [],
     usage: null,
+    contextSummary: null,
+    contextSummarySource: undefined,
     approval: null,
     autoApproveWrites: false,
     autoApproveWeb: false,
@@ -787,6 +791,8 @@ const FRESH = {
   adapters: null as Adapters | null,
   timeline: [] as TimelineItem[],
   usage: null,
+  contextSummary: null as string | null,
+  contextSummarySource: undefined,
   approval: null,
   // Opening another conversation must not inherit a grant made in this one.
   autoApproveWrites: false,
@@ -824,6 +830,8 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
       }
       return {
         adapters: ev.adapters,
+        contextSummary: ev.context_summary ?? null,
+        contextSummarySource: undefined,
         mode: ev.mode as Mode,
         sessionId: ev.session_id,
         // A resumed session arrives with its history; redraw it as a timeline.
@@ -1007,8 +1015,23 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
       return { timeline: tl };
     }
 
+    case "context":
+      return {
+        usage: {
+          context: ev.input_tokens + ev.output_reserve,
+          budget: ev.context_budget,
+          reserve: ev.output_reserve,
+          estimated: ev.estimated,
+        },
+      };
+    case "context_summary":
+      return { contextSummary: ev.summary, contextSummarySource: ev.source };
     case "usage": {
-      const usage = { context: ev.context_tokens, budget: ev.context_budget };
+      const usage = {
+        context: ev.context_tokens,
+        budget: ev.context_budget,
+        estimated: ev.usage.estimated ?? false,
+      };
       // Providers that report a split let the card show an exact number instead
       // of the character-derived approximation it starts with.
       if (ev.usage.reasoning_tokens == null) return { usage };

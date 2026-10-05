@@ -1,13 +1,35 @@
 import { NumberRow, type DraftProps } from "./rows";
+import { useApp } from "../../store/app";
 
 /** Agent turn, context, output, and retry ceilings. */
 export function LimitSection({ draft, setDraft }: DraftProps) {
   const agent = draft.agent;
+  const providers = useApp((state) => state.bootstrap?.providers);
   const patch = (next: Partial<typeof agent>) =>
     setDraft({ ...draft, agent: { ...agent, ...next } });
 
   return (
     <div className="settings-stack">
+      <label className="permission-row">
+        <span>Conversation summary model</span>
+        <select
+          value={agent.compaction_provider_id ?? ""}
+          onChange={(event) => patch({ compaction_provider_id: event.target.value || null })}
+        >
+          <option value="">Use the conversation model</option>
+          {providers
+            ?.filter((provider) => provider.enabled)
+            .map((provider) => (
+              <option key={provider.id} value={provider.id}>
+                {provider.name} · {provider.model}
+              </option>
+            ))}
+        </select>
+      </label>
+      <p>
+        Select a cheaper configured model for summaries. Each summary reserves at most 512 output
+        tokens and is included in usage accounting.
+      </p>
       <NumberRow
         label="Maximum agent turns"
         value={agent.max_turns}

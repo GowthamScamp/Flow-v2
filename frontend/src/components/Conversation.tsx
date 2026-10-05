@@ -41,6 +41,8 @@ export function Conversation({ workspaceId }: { workspaceId?: string }) {
   const researchWebAvailable = useSession((state) => state.researchWebAvailable);
   const researchWarning = useSession((state) => state.researchWarning);
   const usage = useSession((state) => state.usage);
+  const contextSummary = useSession((state) => state.contextSummary);
+  const contextSummarySource = useSession((state) => state.contextSummarySource);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const [following, setFollowing] = useState(true);
   const contextRatio = usage?.budget ? usage.context / usage.budget : 0;
@@ -131,6 +133,14 @@ export function Conversation({ workspaceId }: { workspaceId?: string }) {
         </div>
       )}
       <TailObserver following={following} count={itemIds.length} followTail={followTail} />
+      {contextSummary && (
+        <details className="context-warning">
+          <summary>
+            Earlier messages summarized{contextSummarySource === "fallback" ? " · fallback" : ""}
+          </summary>
+          <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{contextSummary}</pre>
+        </details>
+      )}
       <div className="conversation-scroll" ref={scrollerRef} onScroll={onScroll}>
         <div
           className={`transcript ${itemIds.length ? "virtual-transcript" : ""}`}

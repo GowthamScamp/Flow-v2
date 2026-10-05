@@ -1242,6 +1242,15 @@ class _Connection:
                             await self.send(event_type, payload)
                     if event.type == "error" and turn_error is None:
                         turn_error = (event.code, event.message)
+                    if (
+                        event.type == "context_summary"
+                        and self._retain_history
+                        and self._store is not None
+                        and self._session_id is not None
+                    ):
+                        await self._store.update_session(
+                            self._session_id, context_summary=event.summary
+                        )
                     if event.type == "usage":
                         self._last_usage = dict(usage_to_dict(event.usage))
                     elif (
@@ -1710,11 +1719,11 @@ class _Connection:
         if task is not None and task is not current and not task.done():
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
-        client = getattr(self._loop, "_llm", None)
-        closer = getattr(client, "aclose", None)
-        if closer is not None:
-            with reported_failure("close"):
-                await closer()
+        for client in self._loop.model_clients:
+            closer = getattr(client, "aclose", None)
+            if closer is not None:
+                with reported_failure("close"):
+                    await closer()
 
     async def _audit_event(self, audit: AuditLog, event: AgentEvent) -> None:
         """Record the events that constitute *what the agent did* to the machine.
@@ -2034,6 +2043,7 @@ async def chat_socket(ws: WebSocket) -> None:
         return
 
     provider_client = None
+    compaction_client = None
     selected_profile: ProviderProfile | None = None
     provider_name = active_backend_name()
     selected_search_provider: SearchProvider | None = None
@@ -2217,6 +2227,31 @@ async def chat_socket(ws: WebSocket) -> None:
             session_id=session_id,
         )
         permissions = app_settings.permissions if app_settings else None
+        compaction_client = provider_client if not demo else None
+        compaction_profile = selected_profile
+        compaction_id = (
+            app_settings.agent.compaction_provider_id if app_settings else None
+        )
+        if compaction_id and settings_service is not None and not demo:
+            compaction_client = None
+            with reported_failure(
+                "compaction provider selection",
+                expected=(SettingsNotFoundError, ProviderError, SecretStoreError),
+            ):
+                compaction_profile = settings_service.get_provider_profile(
+                    compaction_id
+                )
+                compaction_client = build_provider_client(
+                    compaction_profile, secrets=settings_service.secrets, max_retries=1
+                )
+        loop.configure_context(
+            selected_profile.kind.value if selected_profile else "unknown",
+            compaction_llm=compaction_client,
+            restored_summary=session_row.context_summary if session_row else None,
+            compaction_context_window=compaction_profile.context_window
+            if compaction_profile
+            else 32_768,
+        )
         snapshot = (
             (session_row.permission_snapshot or {}) if session_row is not None else {}
         )
@@ -2274,8 +2309,12 @@ async def chat_socket(ws: WebSocket) -> None:
         # pooled `httpx.AsyncClient` per failed start, and the triggers are the
         # ordinary misconfigurations a user hits repeatedly while getting their
         # workspace and Docker settings right.
-        if provider_client is not None:
-            closer = getattr(provider_client, "aclose", None)
+        for client in {
+            id(item): item
+            for item in (provider_client, compaction_client)
+            if item is not None
+        }.values():
+            closer = getattr(client, "aclose", None)
             if closer is not None:
                 # Cleanup must not replace the original session startup failure.
                 with reported_failure("chat_socket"):
@@ -2364,6 +2403,7 @@ async def chat_socket(ws: WebSocket) -> None:
             "session_id": session_id,
             # Replay the restored conversation so a reloaded page redraws it.
             "history": [_message_to_wire(m) for m in restored],
+            "context_summary": loop.context_summary,
             "adapters": {
                 # In demo mode the scripted scenario drives the turn, whatever the
                 # configured client would have been.

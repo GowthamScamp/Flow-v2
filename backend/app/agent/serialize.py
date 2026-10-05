@@ -18,7 +18,7 @@ from typing import Any
 from .events import AgentEvent, Usage
 
 
-def usage_to_dict(usage: Usage) -> dict[str, int]:
+def usage_to_dict(usage: Usage) -> dict[str, int | bool]:
     """Serialize usage, including reasoning tokens only when they are real.
 
     The key is omitted rather than sent as 0 when the provider does not report
@@ -28,7 +28,7 @@ def usage_to_dict(usage: Usage) -> dict[str, int]:
     report it, so existing consumers see no change at all.
     """
 
-    payload = {
+    payload: dict[str, int | bool] = {
         "prompt_tokens": usage.prompt_tokens,
         "completion_tokens": usage.completion_tokens,
         "total_tokens": usage.total_tokens,
@@ -39,6 +39,8 @@ def usage_to_dict(usage: Usage) -> dict[str, int]:
         payload["cache_read_tokens"] = usage.cache_read_tokens
     if usage.cache_write_tokens is not None:
         payload["cache_write_tokens"] = usage.cache_write_tokens
+    if usage.estimated:
+        payload["estimated"] = True
     return payload
 
 

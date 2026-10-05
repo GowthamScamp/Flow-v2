@@ -237,6 +237,7 @@ export interface AppSettings {
   default_permission_mode: PermissionMode;
   permissions: PermissionSettings;
   agent: {
+    compaction_provider_id?: string | null;
     max_turns: number;
     context_window: number;
     max_output_tokens: number;

@@ -1035,6 +1035,7 @@ class WorkspacePermissionSettings(StrictModel):
 
 
 class AgentLimits(StrictModel):
+    compaction_provider_id: str | None = Field(default=None, max_length=64)
     max_turns: int = Field(default=20, ge=1, le=200)
     context_window: int = Field(default=32_768, ge=1_024, le=10_000_000)
     max_output_tokens: int = Field(default=4_096, ge=1, le=1_000_000)

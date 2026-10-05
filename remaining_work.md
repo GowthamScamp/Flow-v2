@@ -14,7 +14,7 @@
 
 Verified execution checkpoints (details and commands in PROGRESS.md):
 
-Implementation awaiting final verification: **2.7 tool runtime**. Its acceptance checkbox remains
+Implementation awaiting final verification: **2.7 tool runtime** and **2.8 context management**. Each acceptance checkbox remains
 unchecked until the decision, safety, persistence and UI scenarios pass in the consolidated test phase.
 
 - [x] **1.0** — security patch, audits, Windows artifacts/fuses/smokes and renderer screenshot audit (7911758).

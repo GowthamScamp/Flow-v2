@@ -415,3 +415,21 @@ Short ADR-style records of significant choices made during the production overha
   the UI explicitly labels truncation and expiry rather than promising unlimited process logs.
 - **Verification:** Syntax/strict Windows and Linux typing, Ruff, targeted ESLint, TypeScript, generated
   contracts and secret scan pass. Decision, safety, retention, replay and UI tests remain pending.
+
+## ADR-026 — Offline counting and bounded model-written context summaries
+
+- **Status:** Implemented for 2.8 (2026-10-05); behavioral and packaged verification deferred.
+- **Decision:** Ship the reviewed o200k BPE asset and its MIT license, verify the published SHA-256 before
+  constructing tiktoken, and include assets in both source packages and PyInstaller. No runtime download
+  or cache setup is needed. The tokenizer initializes lazily on a worker thread. Anthropic's native count
+  has a five-second bound and falls back visibly; other models calibrate a UTF-8 estimate against usage.
+- **Decision:** Budget instructions, tool schemas and output reserve. Missing or all-zero usage is
+  estimated and labeled; provider-reported reasoning/cache fields remain separate. Compact complete
+  older turns or older observations inside a long turn without splitting call/result pairs or removing
+  signed provider continuation blocks. A bounded digest explicitly requires retrieval of exact details.
+- **Decision:** A user-selected summary profile can reduce cost; otherwise use the conversation model.
+  An unavailable selected profile uses a labeled deterministic extract. Limit summary output to 512
+  tokens and at most three attempts per turn, cache repeated digests, persist the result independently
+  of display text, and close independently allocated clients. Accounting integration is task 2.9.
+- **Sources:** [Official encoding definition](https://github.com/openai/tiktoken/blob/main/tiktoken_ext/openai_public.py),
+  [tiktoken 0.14.0 package](https://pypi.org/project/tiktoken/0.14.0/).

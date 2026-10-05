@@ -1155,6 +1155,8 @@ export interface components {
     schemas: {
         /** AgentLimits */
         AgentLimits: {
+            /** Compaction Provider Id */
+            compaction_provider_id?: string | null;
             /**
              * Max Turns
              * @default 20

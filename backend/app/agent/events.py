@@ -71,6 +71,7 @@ class Usage:
     # None is unknown, distinct from a provider-reported zero cache hit.
     cache_read_tokens: int | None = None
     cache_write_tokens: int | None = None
+    estimated: bool = False
 
 
 # ---- Events the loop yields -------------------------------------------------
@@ -146,6 +147,22 @@ class UsageEvent:
 
 
 @dataclass
+class ContextEvent:
+    input_tokens: int
+    output_reserve: int
+    context_budget: int
+    estimated: bool
+    type: Literal["context"] = "context"
+
+
+@dataclass
+class ContextSummaryEvent:
+    summary: str
+    source: Literal["model", "fallback"]
+    type: Literal["context_summary"] = "context_summary"
+
+
+@dataclass
 class RetryEvent:
     """A transient provider failure is being retried — surfaced, never swallowed,
     so a backing-off run is visibly *retrying* rather than apparently frozen."""
@@ -188,6 +205,8 @@ AgentEvent = (
     | ToolCallEvent
     | ToolResultEvent
     | UsageEvent
+    | ContextEvent
+    | ContextSummaryEvent
     | PlanEvent
     | RetryEvent
     | ErrorEvent

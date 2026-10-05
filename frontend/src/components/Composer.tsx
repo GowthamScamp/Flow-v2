@@ -95,6 +95,7 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const busy = useSession((s) => s.busy);
+  const usage = useSession((s) => s.usage);
   const submitting = useSession((s) => s.submitting);
   const stopping = useSession((s) => s.stopping);
   const connected = useSession((s) => s.connected);
@@ -538,6 +539,16 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
       <p className="composer-hint" aria-hidden>
         <kbd>Enter</kbd> to send · <kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line
       </p>
+      {usage && (
+        <p className="composer-context" role="status">
+          Context {usage.estimated || text.length ? "≈ " : ""}
+          {(
+            usage.context + Math.ceil(new TextEncoder().encode(text).length / 3.5)
+          ).toLocaleString()}{" "}
+          / {usage.budget.toLocaleString()} tokens
+          {usage.reserve ? ` · ${usage.reserve.toLocaleString()} reserved for the answer` : ""}
+        </p>
+      )}
     </div>
   );
 }

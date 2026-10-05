@@ -22,6 +22,20 @@ plan on 2026-10-03 and requested execution, with explicit cross-checks against r
 
 ### Implemented, awaiting consolidated verification
 
+- **2.8 context management (2026-10-05):** Offline checksum-verified o200k encoding, MIT notice,
+  exact-pinned tiktoken/regex and source/frozen package data; bounded native Anthropic counting,
+  per-model usage-calibrated UTF-8 fallback, system/tool/output-reserve budgeting and honest empty-usage
+  fallback. Compaction at approximately 80% supports complete earlier turns and old observations within
+  one long tool turn. A selectable configured summary provider generates bounded 512-token summaries;
+  failures retain a clearly labeled extract. Durable summaries are expanded in the transcript after reload;
+  the composer shows context and answer reserve. Separate summary clients are closed with the run owner.
+  **Deferred verification:** multilingual counting/offline/frozen assets, empty-usage regression, both
+  compaction paths, tool pairing and signed reasoning, Stop, provider failure fallback, cheap-model limits,
+  summary persistence/reload, composer meter, and per-call accounting integration under 2.9.
+  Lightweight checks pass: strict Windows/Linux mypy (138 modules), Ruff, TypeScript, targeted ESLint,
+  regenerated contracts, tokenizer checksum, spec/script syntax, secret scan and whitespace. No
+  feature, browser or package tests were run under the revised strategy.
+
 - **2.7 tool runtime (2026-10-05):** Global/workspace/session tool overrides, Permissions tables,
   exact-command session grants, automatic approval expiry, dispatch timeouts that exclude approval
   waiting, durable bounded redacted output and authenticated retrieval, trace output viewer,
@@ -87,6 +101,7 @@ Task 2.2: **568db25**; all seven hooks passed. No push or tag.
 Task 2.3 local implementation: **a083235**; all seven hooks passed. Live prerequisite pending.
 Task 2.4: **df13753**; all seven hooks passed. No push or tag.
 Task 2.6: **92525ee**; all seven hooks passed. No push or tag.
+Task 2.7 implementation: **0cf6697**; all seven local hooks passed. Behavioral tests deferred.
 
 Task 1.4 locally achievable implementation verified (live OpenRouter capture still pending):
 

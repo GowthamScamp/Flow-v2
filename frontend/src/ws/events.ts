@@ -23,6 +23,7 @@ export interface Usage {
   reasoning_tokens?: number;
   cache_read_tokens?: number;
   cache_write_tokens?: number;
+  estimated?: boolean;
 }
 
 /** One message replayed from a restored session (not a live event). */
@@ -46,6 +47,7 @@ export interface ReadyEvent {
   session_id: string | null;
   /** Prior messages to redraw when resuming a session; empty for a new one. */
   history: RestoredMessage[];
+  context_summary?: string | null;
   adapters: { llm: string; search: string; sandbox: string; memory: string };
   research?: {
     basis: ResearchBasis;
@@ -99,6 +101,18 @@ export interface UsageEvent {
   usage: Usage;
   context_tokens: number;
   context_budget: number;
+}
+export interface ContextEvent {
+  type: "context";
+  input_tokens: number;
+  output_reserve: number;
+  context_budget: number;
+  estimated: boolean;
+}
+export interface ContextSummaryEvent {
+  type: "context_summary";
+  summary: string;
+  source: "model" | "fallback";
 }
 export interface RetryEvent {
   type: "retry";
@@ -244,6 +258,8 @@ export type ServerEvent =
   | ToolResultEvent
   | ToolOutputDeltaEvent
   | UsageEvent
+  | ContextEvent
+  | ContextSummaryEvent
   | PlanEvent
   | RetryEvent
   | ErrorEvent
@@ -322,6 +338,7 @@ const usageSchema = z
     reasoning_tokens: z.number().optional(),
     cache_read_tokens: z.number().optional(),
     cache_write_tokens: z.number().optional(),
+    estimated: z.boolean().optional(),
   })
   .strict();
 
@@ -375,6 +392,7 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
             mode: z.string(),
             demo: z.boolean(),
             history: z.array(restoredMessageSchema),
+            context_summary: z.string().nullable().optional(),
             adapters: adaptersSchema,
           })
           .passthrough(),
@@ -387,6 +405,7 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
         demo: payload.demo,
         session_id: envelope.session_id,
         history: payload.history,
+        context_summary: payload.context_summary,
         adapters: payload.adapters,
         research: readResearchPayload(rawPayload),
       };
@@ -554,6 +573,27 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
       return payload
         ? { type: "approval_expired", id: payload.id, message: payload.message }
         : null;
+    }
+    case "context": {
+      const payload = decodePayload(
+        z
+          .object({
+            input_tokens: z.number().nonnegative(),
+            output_reserve: z.number().nonnegative(),
+            context_budget: z.number().positive(),
+            estimated: z.boolean(),
+          })
+          .strict(),
+        rawPayload,
+      );
+      return payload ? { type: "context", ...payload } : null;
+    }
+    case "context_summary": {
+      const payload = decodePayload(
+        z.object({ summary: z.string(), source: z.enum(["model", "fallback"]) }).strict(),
+        rawPayload,
+      );
+      return payload ? { type: "context_summary", ...payload } : null;
     }
     case "usage": {
       const payload = decodePayload(
