@@ -48,6 +48,7 @@ import time
 import uuid
 from collections.abc import Coroutine
 from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from fastapi import WebSocket, WebSocketDisconnect
@@ -65,7 +66,6 @@ from .agent.factory import (
     build_research_loop,
 )
 from .agent.loop import AgentLoop
-from .agent.serialize import usage_to_dict
 from .audit import AuditLog, get_audit_log, redact_sensitive
 from .auth import auth_required, authorize_websocket, websocket_subprotocol
 from .errors import ErrorCode, error_fields, resolve_error_code
@@ -121,6 +121,7 @@ from .search.select import (
 )
 from .services import get_graphify_runtime, get_library_service, get_settings_service
 from .settings import (
+    AppSettings,
     ProviderProfile,
     ResearchSettings,
     SecretStoreError,
@@ -138,6 +139,14 @@ from .tools.code.diff import content_hash
 from .tools.output import MAX_OUTPUT_BYTES, ToolOutputStore
 from .tools.research.notes import NotesStore, Source
 from .tools.research.synthesize import invalid_citations
+from .usage import (
+    ANTHROPIC_PRICES,
+    ANTHROPIC_PRICES_DATE,
+    CallModel,
+    ModelCallRecord,
+    PriceRates,
+    usage_totals,
+)
 
 _CLIENT_MESSAGE_ADAPTER = CLIENT_MESSAGE_ADAPTER
 
@@ -440,6 +449,73 @@ def _build_for_mode(
     )
 
 
+def _call_model(
+    profile: ProviderProfile | None,
+    service: SettingsService | None,
+    settings: AppSettings | None,
+    *,
+    demo: bool = False,
+) -> CallModel:
+    if demo:
+        return CallModel(
+            model="demo-script",
+            prices=PriceRates(
+                input=Decimal(0),
+                output=Decimal(0),
+                cache_read=Decimal(0),
+                cache_write=Decimal(0),
+            ),
+            price_source="fixture",
+        )
+    if profile is None:
+        return CallModel()
+    prices = (
+        settings.agent.pricing_overrides.get(f"{profile.id}:{profile.model}")
+        if settings
+        else None
+    )
+    source = "override" if prices is not None else "unknown"
+    if prices is None and profile.kind.value in {"ollama", "vllm"}:
+        prices = PriceRates(
+            input=Decimal(0),
+            output=Decimal(0),
+            cache_read=Decimal(0),
+            cache_write=Decimal(0),
+        )
+        source = "local"
+    if prices is None and profile.kind.value == "anthropic":
+        prices = ANTHROPIC_PRICES.get(profile.model)
+        if prices is not None:
+            source = "anthropic-" + ANTHROPIC_PRICES_DATE
+    if prices is None and service is not None:
+        model = service.store.get_model(
+            profile.id, profile.base_url or "", profile.model
+        )
+        pricing = model.pricing if model is not None else {}
+        if pricing and "prompt" in pricing and "completion" in pricing:
+            with reported_failure(
+                "model price metadata", expected=(ValueError, InvalidOperation)
+            ):
+                prices = PriceRates(
+                    input=Decimal(pricing["prompt"]) * 1_000_000,
+                    output=Decimal(pricing["completion"]) * 1_000_000,
+                    cache_read=Decimal(pricing["input_cache_read"]) * 1_000_000
+                    if "input_cache_read" in pricing
+                    else None,
+                    cache_write=Decimal(pricing["input_cache_write"]) * 1_000_000
+                    if "input_cache_write" in pricing
+                    else None,
+                )
+                source = "catalog"
+    return CallModel(
+        provider_id=profile.id,
+        model=profile.model,
+        token_kind=profile.kind.value,
+        prices=prices,
+        price_source=source,
+    )
+
+
 def _message_to_wire(m: ChatMessage) -> dict[str, Any]:
     """A restored message in the shape the UI rebuilds its timeline from.
 
@@ -559,6 +635,8 @@ class _Connection:
         self._history_refresh_run_id: str | None = None
         self._message_text: list[str] = []
         self._last_usage: dict[str, object] | None = None
+        self._model_calls: list[ModelCallRecord] = []
+        self._usage_lock = asyncio.Lock()
         self._run_snapshot = run_snapshot or {"mode": mode}
         self._research_persistence = research_persistence
         self._retain_history = retain_history
@@ -699,6 +777,21 @@ class _Connection:
 
     async def send_ready(self, payload: dict[str, Any]) -> None:
         await self.send("ready", payload)
+
+    async def record_model_call(self, record: ModelCallRecord) -> None:
+        if self._identity.run_id is None or self._session_id is None:
+            return
+        async with self._usage_lock:
+            record.run_id, record.session_id = self._identity.run_id, self._session_id
+            self._model_calls.append(record)
+            totals = usage_totals(self._model_calls)
+            self._last_usage = totals.model_dump()
+            if self._store is not None:
+                await self._store.record_model_call(record)
+            await self.send(
+                "usage_cumulative",
+                {"call_id": record.id, "totals": totals.model_dump(mode="json")},
+            )
 
     async def send_tool_output(
         self, tool_call_id: str, name: str, stream: str, delta: str
@@ -1056,6 +1149,7 @@ class _Connection:
             self._event_persistence_enabled = True
             self._message_text = []
             self._last_usage = None
+            self._model_calls.clear()
             self._synthesis_used = False
             self._research_degraded_sent = False
             self._research_failure_count = 0
@@ -1251,9 +1345,7 @@ class _Connection:
                         await self._store.update_session(
                             self._session_id, context_summary=event.summary
                         )
-                    if event.type == "usage":
-                        self._last_usage = dict(usage_to_dict(event.usage))
-                    elif (
+                    if (
                         event.type == "plan"
                         and self._retain_history
                         and self._store is not None
@@ -2369,6 +2461,11 @@ async def chat_socket(ws: WebSocket) -> None:
         search_provider=selected_search_provider,
     )
     loop.set_tool_output_callback(conn.send_tool_output)
+    loop.configure_accounting(
+        _call_model(selected_profile, settings_service, app_settings, demo=demo),
+        _call_model(compaction_profile, settings_service, app_settings, demo=demo),
+        conn.record_model_call,
+    )
     loop.set_retained_output_callback(conn.retain_tool_output)
     if graph_runtime is not None and workspace:
         graph_workspace = workspace
@@ -2396,6 +2493,13 @@ async def chat_socket(ws: WebSocket) -> None:
     # they used to compute this separately and disagreed in demo research.
     reported_search_name = "corpus" if (demo and mode == "research") else search_name
     ready_history_count = len(restored)
+    restored_usage = None
+    if store is not None and session_id:
+        latest_runs = await store.runs(session_id=session_id, limit=1)
+        if latest_runs:
+            restored_usage = (
+                await store.usage_report(run_id=latest_runs[0].id)
+            ).totals.model_dump(mode="json")
     await conn.send_ready(
         {
             "mode": mode,
@@ -2404,6 +2508,7 @@ async def chat_socket(ws: WebSocket) -> None:
             # Replay the restored conversation so a reloaded page redraws it.
             "history": [_message_to_wire(m) for m in restored],
             "context_summary": loop.context_summary,
+            "usage_totals": restored_usage,
             "adapters": {
                 # In demo mode the scripted scenario drives the turn, whatever the
                 # configured client would have been.

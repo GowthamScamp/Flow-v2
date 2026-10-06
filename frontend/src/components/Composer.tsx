@@ -4,6 +4,7 @@ import { toBase64 } from "../api/base64";
 import { backend } from "../api/client";
 import { useSession } from "../store/session";
 import { useComposer } from "../store/composer";
+import { usageLabel } from "./UsageDetails";
 import {
   applyMention,
   flattenTree,
@@ -96,6 +97,7 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const busy = useSession((s) => s.busy);
   const usage = useSession((s) => s.usage);
+  const usageTotals = useSession((s) => s.usageTotals);
   const submitting = useSession((s) => s.submitting);
   const stopping = useSession((s) => s.stopping);
   const connected = useSession((s) => s.connected);
@@ -539,6 +541,9 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
       <p className="composer-hint" aria-hidden>
         <kbd>Enter</kbd> to send · <kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line
       </p>
+      {usageTotals && usageTotals.calls > 0 && (
+        <p className="composer-context">Run: {usageLabel(usageTotals)}</p>
+      )}
       {usage && (
         <p className="composer-context" role="status">
           Context {usage.estimated || text.length ? "≈ " : ""}

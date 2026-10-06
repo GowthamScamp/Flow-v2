@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "../app/navigation";
 import { backend } from "../api/client";
 import type { RunRecord, SessionSummary } from "../api/types";
+import { UsageDetails } from "./UsageDetails";
 
 const ACTIVE = new Set([
   "queued",
@@ -226,6 +227,7 @@ export function TaskCenter({
                       <CircleStop aria-hidden size={14} />
                     </button>
                   )}
+                  <UsageDetails runId={run.id} />
                 </article>
               );
             })}

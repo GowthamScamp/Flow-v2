@@ -28,6 +28,7 @@ from pydantic import (
 
 from ..clock import utc_now
 from ..llm.controls import ReasoningEffort, ReasoningOptions
+from ..usage import PriceRates
 
 OLLAMA_DEFAULT_BASE_URL = "http://127.0.0.1:11434"
 ANTHROPIC_DEFAULT_BASE_URL = "https://api.anthropic.com"
@@ -1036,6 +1037,9 @@ class WorkspacePermissionSettings(StrictModel):
 
 class AgentLimits(StrictModel):
     compaction_provider_id: str | None = Field(default=None, max_length=64)
+    pricing_overrides: dict[
+        Annotated[str, Field(min_length=1, max_length=266)], PriceRates
+    ] = Field(default_factory=dict, max_length=256)
     max_turns: int = Field(default=20, ge=1, le=200)
     context_window: int = Field(default=32_768, ge=1_024, le=10_000_000)
     max_output_tokens: int = Field(default=4_096, ge=1, le=1_000_000)

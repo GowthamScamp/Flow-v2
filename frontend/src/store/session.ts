@@ -4,7 +4,7 @@
 
 import { create } from "zustand";
 import { backend } from "../api/client";
-import type { ArtifactRecord } from "../api/types";
+import type { ArtifactRecord, UsageTotals } from "../api/types";
 import type { ResearchBasis } from "../api/types";
 import { ChatSocket, type Mode } from "../ws/client";
 import type {
@@ -14,6 +14,7 @@ import type {
   RestoredMessage,
   RunProgressState,
   ServerEvent,
+  Usage,
 } from "../ws/events";
 
 // Every value the `Mode` union admits. Omitting "chat" made isMode("chat") false, which
@@ -178,6 +179,8 @@ export interface SessionState {
   adapters: Adapters | null;
   timeline: TimelineItem[];
   usage: { context: number; budget: number; estimated?: boolean; reserve?: number } | null;
+  usageTotals: UsageTotals | null;
+  lastCallUsage: Usage | null;
   contextSummary?: string | null;
   contextSummarySource?: "model" | "fallback";
   approval: PendingApproval | null;
@@ -585,6 +588,8 @@ export const useSession = create<SessionState>((set, get) => {
     adapters: null,
     timeline: [],
     usage: null,
+    usageTotals: null,
+    lastCallUsage: null,
     contextSummary: null,
     contextSummarySource: undefined,
     approval: null,
@@ -791,6 +796,8 @@ const FRESH = {
   adapters: null as Adapters | null,
   timeline: [] as TimelineItem[],
   usage: null,
+  usageTotals: null,
+  lastCallUsage: null,
   contextSummary: null as string | null,
   contextSummarySource: undefined,
   approval: null,
@@ -831,6 +838,7 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
       return {
         adapters: ev.adapters,
         contextSummary: ev.context_summary ?? null,
+        usageTotals: ev.usage_totals ?? null,
         contextSummarySource: undefined,
         mode: ev.mode as Mode,
         sessionId: ev.session_id,
@@ -851,6 +859,8 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
       return {
         busy: true,
         stopping: false,
+        usageTotals: null,
+        lastCallUsage: null,
         timeline: alreadyVisible
           ? s.timeline
           : [...s.timeline, { kind: "user", id: nextId(), text: ev.text }],
@@ -1026,6 +1036,8 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
       };
     case "context_summary":
       return { contextSummary: ev.summary, contextSummarySource: ev.source };
+    case "usage_cumulative":
+      return { usageTotals: ev.totals };
     case "usage": {
       const usage = {
         context: ev.context_tokens,
@@ -1034,16 +1046,16 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
       };
       // Providers that report a split let the card show an exact number instead
       // of the character-derived approximation it starts with.
-      if (ev.usage.reasoning_tokens == null) return { usage };
+      if (ev.usage.reasoning_tokens == null) return { usage, lastCallUsage: ev.usage };
       const tl = [...s.timeline];
       for (let i = tl.length - 1; i >= 0; i -= 1) {
         const item = tl[i];
         if (item.kind === "thinking") {
           tl[i] = { ...item, tokens: ev.usage.reasoning_tokens };
-          return { usage, timeline: tl };
+          return { usage, timeline: tl, lastCallUsage: ev.usage };
         }
       }
-      return { usage };
+      return { usage, lastCallUsage: ev.usage };
     }
 
     case "plan":

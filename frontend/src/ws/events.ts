@@ -3,7 +3,7 @@
 // `type`. Keep this file in lockstep with the backend serializer.
 
 import { z } from "zod";
-import type { ResearchBasis } from "../api/types";
+import type { ResearchBasis, UsageTotals } from "../api/types";
 
 export type AgentState =
   "idle" | "calling_model" | "awaiting_approval" | "running_tool" | "stopped" | "done";
@@ -48,6 +48,7 @@ export interface ReadyEvent {
   /** Prior messages to redraw when resuming a session; empty for a new one. */
   history: RestoredMessage[];
   context_summary?: string | null;
+  usage_totals?: UsageTotals | null;
   adapters: { llm: string; search: string; sandbox: string; memory: string };
   research?: {
     basis: ResearchBasis;
@@ -108,6 +109,11 @@ export interface ContextEvent {
   output_reserve: number;
   context_budget: number;
   estimated: boolean;
+}
+export interface UsageCumulativeEvent {
+  type: "usage_cumulative";
+  call_id: string;
+  totals: UsageTotals;
 }
 export interface ContextSummaryEvent {
   type: "context_summary";
@@ -258,6 +264,7 @@ export type ServerEvent =
   | ToolResultEvent
   | ToolOutputDeltaEvent
   | UsageEvent
+  | UsageCumulativeEvent
   | ContextEvent
   | ContextSummaryEvent
   | PlanEvent
@@ -323,6 +330,23 @@ const planStepSchema = z
   .object({
     text: z.string(),
     status: z.enum(["pending", "active", "done"]),
+  })
+  .strict();
+
+const usageTotalsSchema = z
+  .object({
+    calls: z.number().int().nonnegative(),
+    prompt_tokens: z.number().int().nonnegative(),
+    completion_tokens: z.number().int().nonnegative(),
+    total_tokens: z.number().int().nonnegative(),
+    reasoning_tokens: z.number().int().nonnegative().nullable(),
+    cache_read_tokens: z.number().int().nonnegative().nullable(),
+    cache_write_tokens: z.number().int().nonnegative().nullable(),
+    estimated_tokens: z.number().int().nonnegative(),
+    unknown_usage_calls: z.number().int().nonnegative(),
+    cost_usd: z.string().regex(/^\d+(?:\.\d+)?(?:E[+-]?\d+)?$/i),
+    unknown_cost_calls: z.number().int().nonnegative(),
+    cost_estimated: z.boolean(),
   })
   .strict();
 
@@ -393,6 +417,7 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
             demo: z.boolean(),
             history: z.array(restoredMessageSchema),
             context_summary: z.string().nullable().optional(),
+            usage_totals: usageTotalsSchema.nullable().optional(),
             adapters: adaptersSchema,
           })
           .passthrough(),
@@ -406,6 +431,7 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
         session_id: envelope.session_id,
         history: payload.history,
         context_summary: payload.context_summary,
+        usage_totals: payload.usage_totals,
         adapters: payload.adapters,
         research: readResearchPayload(rawPayload),
       };
@@ -594,6 +620,13 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
         rawPayload,
       );
       return payload ? { type: "context_summary", ...payload } : null;
+    }
+    case "usage_cumulative": {
+      const payload = decodePayload(
+        z.object({ call_id: z.string(), totals: usageTotalsSchema }).strict(),
+        rawPayload,
+      );
+      return payload ? { type: "usage_cumulative", ...payload } : null;
     }
     case "usage": {
       const payload = decodePayload(

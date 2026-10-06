@@ -813,11 +813,33 @@
 }
 
 .task-center-list article {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   border-radius: var(--friday-radius-sm);
   /* Row wrapper rather than a control, so the shared rule does not reach it. */
   transition: background-color var(--motion-fast) var(--ease-standard);
+}
+
+.usage-details {
+  grid-column: 1 / -1;
+  margin: var(--friday-space-2);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.usage-details summary {
+  cursor: pointer;
+}
+
+.usage-details p,
+.usage-call {
+  margin-block: var(--friday-space-2);
+}
+
+.usage-call small {
+  display: block;
+  color: var(--text-faint);
 }
 
 .task-center-list article:hover {

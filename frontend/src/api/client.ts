@@ -29,6 +29,7 @@ import type {
   ResearchNote,
   ResearchSource,
   RunRecord,
+  UsageReport,
   ReportCitation,
   SearchProfile,
   SearchProfileCreateInput,
@@ -412,6 +413,11 @@ export const backend = {
         `/runs/${encodeURIComponent(runId)}/events?after_sequence=${afterSequence}`,
       )
     ).events,
+  runUsage: (runId: string) => api<UsageReport>(`/runs/${encodeURIComponent(runId)}/usage`),
+  sessionUsage: (sessionId: string) =>
+    api<UsageReport>(`/sessions/${encodeURIComponent(sessionId)}/usage`),
+  messageUsage: (sessionId: string, messageSeq: number) =>
+    api<UsageReport>(`/sessions/${encodeURIComponent(sessionId)}/messages/${messageSeq}/usage`),
   cancelRun: (runId: string) =>
     api<{ accepted: boolean; status: string; run_id: string }>(
       `/runs/${encodeURIComponent(runId)}/cancel`,

@@ -26,7 +26,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import AsyncGenerator, AsyncIterator
+import time
+import uuid
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from contextlib import aclosing
 
 from ..llm.base import (
@@ -45,6 +47,7 @@ from ..tools.base import (
     ToolResult,
 )
 from ..tools.registry import ToolRegistry
+from ..usage import CallModel, ModelCallRecord, price_call
 from .budget import Budget
 from .cancel import CancelToken
 from .content import content_text
@@ -103,6 +106,8 @@ class AgentLoop:
         self._compactions_this_turn = 0
         self._summary_output_tokens = 512
         self._summary_input_bytes = 12_000
+        self._call_models: dict[int, CallModel] = {}
+        self._record_call: Callable[[ModelCallRecord], Awaitable[None]] | None = None
 
         # The durable, complete record. Compaction (a later phase) only affects
         # what we *send*, never this list.
@@ -170,6 +175,17 @@ class AgentLoop:
         if self._compaction_llm is None or self._compaction_llm is self._llm:
             return (self._llm,)
         return self._llm, self._compaction_llm
+
+    def configure_accounting(
+        self,
+        primary: CallModel,
+        compaction: CallModel | None,
+        record_call: Callable[[ModelCallRecord], Awaitable[None]],
+    ) -> None:
+        self._call_models = {id(self._llm): primary}
+        if self._compaction_llm is not None:
+            self._call_models[id(self._compaction_llm)] = compaction or primary
+        self._record_call = record_call
 
     def configure_tool_runtime(
         self,
@@ -525,7 +541,22 @@ class AgentLoop:
         client: LLMClient | None = None,
     ) -> AsyncGenerator[StreamEvent, None]:
         """Own the pending read and transport across Stop, exceptions and close."""
-        stream = (client or self._llm).stream(request).__aiter__()
+        selected_client = client or self._llm
+        stream = selected_client.stream(request).__aiter__()
+        started = time.time()
+        started_clock = time.monotonic()
+        externally_cancelled = False
+        result: CompletionResult | None = None
+        generated_bytes = 0
+        usage_record = ModelCallRecord(
+            id=uuid.uuid4().hex,
+            model=self._call_models.get(id(selected_client), CallModel()).model,
+            purpose="compaction" if client is not None else "conversation",
+            started_at=started,
+            duration_ms=0,
+            outcome="failed",
+            message_seq=sum(message.role != "system" for message in self._history),
+        )
         pending: asyncio.Future[StreamEvent] | None = None
         cancel_wait: asyncio.Task[None] | None = None
         try:
@@ -555,9 +586,17 @@ class AgentLoop:
                     await asyncio.gather(cancel_wait, return_exceptions=True)
                     cancel_wait = None
                 try:
-                    yield pending.result()
+                    event = pending.result()
+                    if event.type == "done":
+                        result = event.result
+                    elif event.type in {"text_delta", "reasoning_delta"}:
+                        generated_bytes += len(event.delta.encode("utf-8"))
+                    yield event
                 except StopAsyncIteration:
                     return
+        except asyncio.CancelledError:
+            externally_cancelled = True
+            raise
         finally:
             tasks = [task for task in (pending, cancel_wait) if task is not None]
             for task in tasks:
@@ -565,8 +604,75 @@ class AgentLoop:
                     task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             close = getattr(stream, "aclose", None)
-            if close is not None:
-                await close()
+            try:
+                if close is not None:
+                    await close()
+            finally:
+                await self._account_call(
+                    selected_client,
+                    usage_record,
+                    request,
+                    result,
+                    time.monotonic() - started_clock,
+                    generated_bytes,
+                    externally_cancelled or (cancel is not None and cancel.cancelled),
+                )
+
+    async def _account_call(
+        self,
+        client: LLMClient,
+        record: ModelCallRecord,
+        request: CompletionRequest,
+        result: CompletionResult | None,
+        duration: float,
+        generated_bytes: int,
+        cancelled: bool,
+    ) -> None:
+        """Account through transport failure, without retaining transcript content."""
+        if self._record_call is not None:
+            metadata = self._call_models.get(id(client), CallModel())
+            record.provider_id = metadata.provider_id
+            record.duration_ms = max(0, round(duration * 1000))
+            record.outcome = (
+                "cancelled"
+                if cancelled
+                else "completed"
+                if result is not None and result.stop_reason != "error"
+                else "failed"
+            )
+            usage = result.usage if result is not None else None
+            if usage is not None and (
+                usage.prompt_tokens > 0
+                or usage.completion_tokens > 0
+                or usage.total_tokens > 0
+            ):
+                record.prompt_tokens = usage.prompt_tokens
+                record.completion_tokens = usage.completion_tokens
+                record.reasoning_tokens = usage.reasoning_tokens
+                record.cache_read_tokens = usage.cache_read_tokens
+                record.cache_write_tokens = usage.cache_write_tokens
+            counter = (
+                self._token_counter
+                if client is self._llm
+                else TokenCounter(metadata.token_kind)
+            )
+            if record.prompt_tokens is None:
+                record.estimated_prompt_tokens = await asyncio.to_thread(
+                    counter.estimate, request
+                )
+            if record.completion_tokens is None:
+                record.estimated_completion_tokens = max(
+                    0, round(generated_bytes / counter.bytes_per_token)
+                )
+            price_call(record, metadata.prices, metadata.price_source)
+            write = asyncio.ensure_future(self._record_call(record))
+            try:
+                await asyncio.shield(write)
+            except asyncio.CancelledError:
+                # Reap the owned write before run completion/disconnect;
+                # SQLite metadata must not race finishing the run.
+                await write
+                raise
 
     async def _run_turn(
         self, user_message: str, *, cancel: CancelToken | None = None
@@ -745,9 +851,15 @@ class AgentLoop:
                 waiters: set[asyncio.Task[ToolResult] | asyncio.Task[None]] = {dispatch}
                 if cancel_wait is not None:
                     waiters.add(cancel_wait)
-                done, _ = await asyncio.wait(
-                    waiters, return_when=asyncio.FIRST_COMPLETED
-                )
+                try:
+                    done, _ = await asyncio.wait(
+                        waiters, return_when=asyncio.FIRST_COMPLETED
+                    )
+                except BaseException:
+                    for waiter in waiters:
+                        waiter.cancel()
+                    await asyncio.gather(*waiters, return_exceptions=True)
+                    raise
                 if cancel_wait is not None and cancel_wait in done:
                     dispatch.cancel()
                     await asyncio.gather(dispatch, return_exceptions=True)
@@ -760,6 +872,8 @@ class AgentLoop:
                             ok=False,
                             summary=summary,
                             tool_call_id=pending_call.id,
+                            decision="rejected",
+                            decided_by="user",
                         )
                         self._history.append(
                             ChatMessage(

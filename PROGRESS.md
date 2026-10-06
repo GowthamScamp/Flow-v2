@@ -22,6 +22,15 @@ plan on 2026-10-03 and requested execution, with explicit cross-checks against r
 
 ### Implemented, awaiting consolidated verification
 
+- **2.9 usage and cost ledger (2026-10-06):** content-free per-call ledger (`model_calls`, transcript
+  schema v11 behind the migration backup), Decimal pricing from the dated Anthropic table, OpenRouter catalog
+  metadata, local providers at $0 and per-model user overrides (Settings → Agent → Custom pricing). Every
+  provider call — conversation and compaction, completed/failed/cancelled — is recorded with measured or
+  estimated tokens; `usage_cumulative` events stream run totals; REST run/session/message usage reports;
+  composer run total and Task Center usage details. **Deferred verification:** multi-round summation,
+  estimate fallback, cache-token pricing, cancellation accounting, override precedence, reload totals.
+  Lightweight checks pass: Ruff, format, strict mypy (139 modules), TypeScript, ESLint, Prettier, contracts.
+
 - **2.8 context management (2026-10-05):** Offline checksum-verified o200k encoding, MIT notice,
   exact-pinned tiktoken/regex and source/frozen package data; bounded native Anthropic counting,
   per-model usage-calibrated UTF-8 fallback, system/tool/output-reserve budgeting and honest empty-usage

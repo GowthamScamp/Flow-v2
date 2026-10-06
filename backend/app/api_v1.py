@@ -102,6 +102,7 @@ from .tools.code.diff import (
     read_snapshot,
 )
 from .tools.output import ToolOutputResponse, ToolOutputStore
+from .usage import UsageReport
 
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_http_auth)])
 _last_retention_maintenance: tuple[str, float] | None = None
@@ -2059,6 +2060,37 @@ async def tool_call_output(run_id: str, call_id: str) -> ToolOutputResponse:
         raise HTTPException(
             status_code=404, detail={"code": "tool_output_not_found"}
         ) from exc
+
+
+@router.get("/runs/{run_id}/usage")
+async def run_usage(
+    run_id: str, limit: int = Query(default=500, ge=1, le=1000)
+) -> UsageReport:
+    if await _store().get_run(run_id) is None:
+        raise HTTPException(status_code=404, detail={"code": "run_not_found"})
+    return await _store().usage_report(run_id=run_id, limit=limit)
+
+
+@router.get("/sessions/{session_id}/usage")
+async def session_usage(
+    session_id: str, limit: int = Query(default=500, ge=1, le=1000)
+) -> UsageReport:
+    if await _store().get_session(session_id) is None:
+        raise HTTPException(status_code=404, detail={"code": "session_not_found"})
+    return await _store().usage_report(session_id=session_id, limit=limit)
+
+
+@router.get("/sessions/{session_id}/messages/{message_seq}/usage")
+async def message_usage(
+    session_id: str,
+    message_seq: int = ApiPath(ge=0),
+    limit: int = Query(default=500, ge=1, le=1000),
+) -> UsageReport:
+    if await _store().get_session(session_id) is None:
+        raise HTTPException(status_code=404, detail={"code": "session_not_found"})
+    return await _store().usage_report(
+        session_id=session_id, message_seq=message_seq, limit=limit
+    )
 
 
 @router.get("/runs/{run_id}/events")

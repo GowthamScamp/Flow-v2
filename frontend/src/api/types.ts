@@ -24,6 +24,55 @@ export type PermissionCapability =
   | "local_models";
 export type PermissionMap = Record<PermissionCapability, PermissionDecision>;
 export type ToolPermissionMap = Record<string, PermissionDecision>;
+/** USD per million tokens. Decimal strings preserve the backend price snapshot. */
+export interface PriceRates {
+  input: number | string;
+  output: number | string;
+  cache_read?: number | string | null;
+  cache_write?: number | string | null;
+}
+export interface UsageTotals {
+  calls: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  reasoning_tokens: number | null;
+  cache_read_tokens: number | null;
+  cache_write_tokens: number | null;
+  estimated_tokens: number;
+  unknown_usage_calls: number;
+  cost_usd: string;
+  unknown_cost_calls: number;
+  cost_estimated: boolean;
+}
+export interface ModelCallRecord {
+  id: string;
+  run_id: string | null;
+  session_id: string | null;
+  message_seq: number | null;
+  provider_id: string | null;
+  model: string;
+  purpose: "conversation" | "compaction" | "title" | "worker" | "evaluation";
+  started_at: number;
+  duration_ms: number;
+  outcome: "completed" | "failed" | "cancelled";
+  prompt_tokens: number | null;
+  completion_tokens: number | null;
+  reasoning_tokens: number | null;
+  cache_read_tokens: number | null;
+  cache_write_tokens: number | null;
+  estimated_prompt_tokens: number;
+  estimated_completion_tokens: number;
+  cost_usd: string | null;
+  cost_estimated: boolean;
+  price_source: string;
+  prices: PriceRates | null;
+}
+export interface UsageReport {
+  totals: UsageTotals;
+  calls: ModelCallRecord[];
+  has_more: boolean;
+}
 export interface PermissionSettings {
   defaults: PermissionMap;
   tool_overrides?: ToolPermissionMap;
@@ -238,6 +287,7 @@ export interface AppSettings {
   permissions: PermissionSettings;
   agent: {
     compaction_provider_id?: string | null;
+    pricing_overrides?: Record<string, PriceRates>;
     max_turns: number;
     context_window: number;
     max_output_tokens: number;
@@ -335,7 +385,7 @@ export interface RunRecord {
   completed_at: number | null;
   outcome: string | null;
   error_code: string | null;
-  usage: Record<string, number> | null;
+  usage: Record<string, number | string | boolean | null> | null;
   snapshot: Record<string, unknown> | null;
 }
 

@@ -36,8 +36,9 @@ from ..agent.content import content_text, parts_from_json, parts_json
 from ..agent.events import ChatMessage, ToolCall
 from ..file_security import ensure_private_directory, ensure_private_file
 from ..migrations import backup_before_upgrade, execute_statements
+from ..usage import ModelCallRecord, UsageReport, usage_totals
 
-_SCHEMA_VERSION = 10
+_SCHEMA_VERSION = 11
 
 
 class SessionStoreError(RuntimeError):
@@ -460,6 +461,7 @@ class SessionStore:
                 (8, self._migrate_to_8),
                 (9, self._migrate_to_9),
                 (10, self._migrate_to_10),
+                (11, self._migrate_to_11),
             )
             for version, apply in migrations:
                 if current < version:
@@ -541,6 +543,28 @@ class SessionStore:
         conn.execute(
             "INSERT OR IGNORE INTO session_migrations(version, applied_at) "
             "VALUES (10, ?)",
+            (time.time(),),
+        )
+
+    @staticmethod
+    def _migrate_to_11(conn: sqlite3.Connection) -> None:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS model_calls (id TEXT PRIMARY KEY, "
+            "run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, "
+            "session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, "
+            "message_seq INTEGER, started_at REAL NOT NULL, payload_json TEXT NOT NULL)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_model_calls_run "
+            "ON model_calls(run_id, started_at)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_model_calls_message "
+            "ON model_calls(session_id, message_seq, started_at)"
+        )
+        conn.execute(
+            "INSERT OR IGNORE INTO session_migrations(version, applied_at) "
+            "VALUES (11, ?)",
             (time.time(),),
         )
 
@@ -1814,6 +1838,86 @@ class SessionStore:
 
     async def get_session(self, session_id: str) -> SessionRow | None:
         return await asyncio.to_thread(self._get_session_sync, session_id)
+
+    def _record_model_call_sync(self, record: ModelCallRecord) -> None:
+        with self._connect() as conn:
+            run = conn.execute(
+                "SELECT session_id FROM runs WHERE id=?", (record.run_id,)
+            ).fetchone()
+            if run is None or run["session_id"] != record.session_id:
+                raise SessionStoreError("model call does not belong to its run/session")
+            conn.execute(
+                "INSERT OR IGNORE INTO model_calls(id, run_id, session_id, "
+                "message_seq, started_at, payload_json) VALUES (?,?,?,?,?,?)",
+                (
+                    record.id,
+                    record.run_id,
+                    record.session_id,
+                    record.message_seq,
+                    record.started_at,
+                    record.model_dump_json(),
+                ),
+            )
+
+    async def record_model_call(self, record: ModelCallRecord) -> None:
+        await asyncio.to_thread(self._record_model_call_sync, record)
+
+    def _usage_report_sync(
+        self,
+        run_id: str | None,
+        session_id: str | None,
+        message_seq: int | None,
+        limit: int,
+    ) -> UsageReport:
+        clauses: list[str] = []
+        parameters: list[str | int] = []
+        if run_id is not None:
+            clauses.append("run_id=?")
+            parameters.append(run_id)
+        if session_id is not None:
+            clauses.append("session_id=?")
+            parameters.append(session_id)
+        if message_seq is not None:
+            clauses.append("message_seq=?")
+            parameters.append(message_seq)
+        if not clauses:
+            raise ValueError("usage reports must be scoped")
+        calls: list[ModelCallRecord] = []
+        with self._connect() as conn:
+            cursor = conn.execute(
+                "SELECT payload_json FROM model_calls WHERE "
+                + " AND ".join(clauses)
+                + " ORDER BY started_at, id",
+                parameters,
+            )
+
+            def records() -> Iterator[ModelCallRecord]:
+                for row in cursor:
+                    record = ModelCallRecord.model_validate_json(row["payload_json"])
+                    if len(calls) < limit:
+                        calls.append(record)
+                    yield record
+
+            totals = usage_totals(records())
+        return UsageReport(
+            totals=totals, calls=calls, has_more=totals.calls > len(calls)
+        )
+
+    async def usage_report(
+        self,
+        *,
+        run_id: str | None = None,
+        session_id: str | None = None,
+        message_seq: int | None = None,
+        limit: int = 500,
+    ) -> UsageReport:
+        return await asyncio.to_thread(
+            self._usage_report_sync,
+            run_id,
+            session_id,
+            message_seq,
+            max(1, min(1000, limit)),
+        )
 
     async def set_title(self, session_id: str, title: str) -> None:
         await asyncio.to_thread(self._set_title_sync, session_id, title)

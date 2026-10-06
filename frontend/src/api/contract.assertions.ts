@@ -43,9 +43,18 @@ import type {
   SearchProfileTestResult,
   SearchProfileUpdateInput,
   VllmRuntimeConfig,
+  UsageTotals,
+  UsageReport,
+  ModelCallRecord,
 } from "./types";
 
 type Schemas = components["schemas"];
+
+export type _UsageTotals = Assert<ConformsAsResponse<Schemas["UsageTotals"], UsageTotals>>;
+export type _UsageReport = Assert<ConformsAsResponse<Schemas["UsageReport"], UsageReport>>;
+export type _ModelCallRecord = Assert<
+  ConformsAsResponse<Schemas["ModelCallRecord"], ModelCallRecord>
+>;
 
 /** Fails to resolve unless `T` is exactly `true`, which is what makes this a test. */
 export type Assert<T extends true> = T;
@@ -162,7 +171,7 @@ export type _SearchProfileTestResult = Assert<
  * cannot carry it. The decision *values* are still checked, immediately below.
  */
 export type _AppSettings = Assert<
-  ConformsAsResponse<Schemas["AppSettings"], AppSettings, "permissions">
+  ConformsAsResponse<Schemas["AppSettings-Output"], AppSettings, "permissions">
 >;
 
 /** Recovers the part of `permissions` the contract *can* express: the decisions. */

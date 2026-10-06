@@ -1,5 +1,6 @@
 import { NumberRow, type DraftProps } from "./rows";
 import { useApp } from "../../store/app";
+import { PricingOverrides } from "./PricingOverrides";
 
 /** Agent turn, context, output, and retry ceilings. */
 export function LimitSection({ draft, setDraft }: DraftProps) {
@@ -58,6 +59,7 @@ export function LimitSection({ draft, setDraft }: DraftProps) {
         max={10}
         onChange={(retry_count) => patch({ retry_count })}
       />
+      <PricingOverrides draft={draft} setDraft={setDraft} providers={providers ?? []} />
     </div>
   );
 }
