@@ -2,11 +2,14 @@ import { useEffect, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { Command } from "cmdk";
 import {
+  Braces,
   Code2,
   FileCode2,
   Files,
   FlaskConical,
   FolderKanban,
+  Home,
+  Keyboard,
   LayoutPanelLeft,
   ListChecks,
   MessageCircle,
@@ -23,6 +26,8 @@ import {
 import type { Bootstrap, SessionSummary } from "../api/types";
 import { backend } from "../api/client";
 import { formatShortcut, type ShortcutAction } from "../lib/shortcuts";
+import { modeRoute, type AppMode } from "../lib/modeMemory";
+import { plural } from "../lib/time";
 import type { ArtifactTab } from "../store/app";
 import { useSession } from "../store/session";
 
@@ -46,16 +51,20 @@ interface Props {
   selectedWorkspaceId: string | null;
   onSelectWorkspace: (id: string) => void;
   onNavigate: (route: string) => void;
-  onArtifactTab: (tab: ArtifactTab) => void;
-  onStartConversation: (mode: "chat" | "coding" | "research") => void;
-  onToggleSidebar: () => void;
-  onToggleArtifact: () => void;
-  onToggleRuntime: () => void;
+  onStartConversation: (mode: AppMode) => void;
+  /** The mode Ctrl+N starts a conversation in (its hint sits on that entry). */
+  currentMode?: AppMode;
+  onShowShortcuts?: () => void;
+  /** Workbench-only actions: omitted on the landing and mode-home screens. */
+  onArtifactTab?: (tab: ArtifactTab) => void;
+  onToggleSidebar?: () => void;
+  onToggleArtifact?: () => void;
+  onToggleRuntime?: () => void;
 }
 
 /**
- * With the activity rail gone, this is the fast path to everything: past
- * conversations by name, workspaces, artifact tabs, and settings.
+ * The fast path to everything, on every screen: past conversations by name,
+ * modes, workspaces, settings sections and, inside a conversation, its panels.
  */
 export function CommandPalette({
   open,
@@ -65,8 +74,10 @@ export function CommandPalette({
   selectedWorkspaceId,
   onSelectWorkspace,
   onNavigate,
-  onArtifactTab,
   onStartConversation,
+  currentMode = "chat",
+  onShowShortcuts,
+  onArtifactTab,
   onToggleSidebar,
   onToggleArtifact,
   onToggleRuntime,
@@ -92,35 +103,41 @@ export function CommandPalette({
     };
   }, [open]);
 
+  const starts: { mode: AppMode; label: string; keywords: string[]; icon: LucideIcon }[] = [
+    {
+      mode: "chat",
+      label: "New chat conversation",
+      keywords: ["think", "draft"],
+      icon: MessageCircle,
+    },
+    { mode: "coding", label: "New code conversation", keywords: ["code", "repo"], icon: Code2 },
+    {
+      mode: "research",
+      label: "New research conversation",
+      keywords: ["sources", "cite"],
+      icon: FlaskConical,
+    },
+  ];
+  // The current mode's entry comes first and carries the Ctrl+N hint: that is
+  // the conversation the shortcut actually starts.
+  starts.sort((a, b) => Number(b.mode === currentMode) - Number(a.mode === currentMode));
+
   const groups: { heading: string; actions: PaletteAction[] }[] = [
     {
       heading: "Start",
-      actions: [
-        {
-          id: "new-coding",
-          label: "New code conversation",
-          keywords: ["chat", "session"],
-          shortcut: "new_session",
-          icon: Code2,
-          run: () => onStartConversation("coding"),
-        },
-        {
-          id: "new-research",
-          label: "New research conversation",
-          keywords: ["sources", "cite"],
-          icon: FlaskConical,
-          run: () => onStartConversation("research"),
-        },
-        {
-          id: "new-chat",
-          label: "New chat conversation",
-          keywords: ["think", "draft", "ideas"],
-          icon: MessageCircle,
-          run: () => onStartConversation("chat"),
-        },
-      ],
+      actions: starts.map((item) => ({
+        id: `new-${item.mode}`,
+        label: item.label,
+        keywords: ["new", "conversation", ...item.keywords],
+        shortcut: item.mode === currentMode ? ("new_session" as const) : undefined,
+        icon: item.icon,
+        run: () => onStartConversation(item.mode),
+      })),
     },
-    {
+  ];
+
+  if (onArtifactTab) {
+    groups.push({
       heading: "Artifacts",
       actions: (
         [
@@ -138,55 +155,103 @@ export function CommandPalette({
         icon,
         run: () => onArtifactTab(tab),
       })),
-    },
-    {
-      heading: "Go to",
-      actions: [
-        {
-          id: "settings",
-          label: "Open settings",
-          icon: Settings,
-          run: () => onNavigate("/settings"),
-        },
-        {
-          id: "audit",
-          label: "Open audit log",
-          keywords: ["history", "approvals"],
-          icon: ShieldCheck,
-          // A settings section, not `/audit`: the bare route matches no screen,
-          // so it replaced the conversation you were in instead of opening over
-          // it. This goes through the same drawer as every other section.
-          run: () => onNavigate("/settings/audit"),
-        },
-      ],
-    },
-    {
-      heading: "View",
-      actions: [
-        {
-          id: "sidebar",
-          label: "Toggle conversation sidebar",
-          shortcut: "toggle_sidebar",
-          icon: LayoutPanelLeft,
-          run: onToggleSidebar,
-        },
-        {
-          id: "artifacts",
-          label: "Toggle artifact panel",
-          shortcut: "toggle_inspector",
-          icon: PanelRight,
-          run: onToggleArtifact,
-        },
-        {
-          id: "runtime",
-          label: "Toggle terminal and problems",
-          shortcut: "toggle_bottom",
-          icon: TerminalSquare,
-          run: onToggleRuntime,
-        },
-      ],
-    },
+    });
+  }
+
+  const sections: [string, string][] = [
+    ["providers", "Providers & models"],
+    ["workspaces", "Workspaces"],
+    ["permissions", "Permissions & sandbox"],
+    ["research", "Search & research"],
+    ["agent", "Agent limits and pricing"],
+    ["appearance", "Appearance"],
+    ["shortcuts", "Keyboard shortcuts settings"],
+    ["privacy", "Privacy & retention"],
+    ["diagnostics", "Diagnostics"],
   ];
+  groups.push({
+    heading: "Go to",
+    actions: [
+      {
+        id: "go-home",
+        label: "Home",
+        keywords: ["landing", "modes"],
+        icon: Home,
+        run: () => onNavigate("/"),
+      },
+      {
+        id: "go-chat",
+        label: "Chat",
+        icon: MessageCircle,
+        run: () => onNavigate(modeRoute("chat")),
+      },
+      {
+        id: "go-research",
+        label: "Research",
+        icon: FlaskConical,
+        run: () => onNavigate(modeRoute("research")),
+      },
+      { id: "go-code", label: "Code", icon: Braces, run: () => onNavigate(modeRoute("coding")) },
+      ...sections.map(([section, label]) => ({
+        id: `settings-${section}`,
+        label: `Settings: ${label}`,
+        keywords: ["settings", "preferences", section],
+        icon: Settings,
+        run: () => onNavigate(`/settings/${section}`),
+      })),
+      {
+        id: "audit",
+        label: "Open audit log",
+        keywords: ["history", "approvals"],
+        icon: ShieldCheck,
+        // A settings section, not `/audit`: the bare route matches no screen,
+        // so it replaced the conversation you were in instead of opening over
+        // it. This goes through the same drawer as every other section.
+        run: () => onNavigate("/settings/audit"),
+      },
+      ...(onShowShortcuts
+        ? [
+            {
+              id: "shortcuts",
+              label: "Keyboard shortcuts",
+              keywords: ["keys", "help", "hotkeys"],
+              icon: Keyboard,
+              run: onShowShortcuts,
+            },
+          ]
+        : []),
+    ],
+  });
+
+  const view: PaletteAction[] = [];
+  if (onToggleSidebar) {
+    view.push({
+      id: "sidebar",
+      label: "Toggle conversation sidebar",
+      shortcut: "toggle_sidebar",
+      icon: LayoutPanelLeft,
+      run: onToggleSidebar,
+    });
+  }
+  if (onToggleArtifact) {
+    view.push({
+      id: "artifacts",
+      label: "Toggle artifact panel",
+      shortcut: "toggle_inspector",
+      icon: PanelRight,
+      run: onToggleArtifact,
+    });
+  }
+  if (onToggleRuntime) {
+    view.push({
+      id: "runtime",
+      label: "Toggle terminal and problems",
+      shortcut: "toggle_bottom",
+      icon: TerminalSquare,
+      run: onToggleRuntime,
+    });
+  }
+  if (view.length) groups.push({ heading: "View", actions: view });
 
   if (workspaces.length) {
     groups.splice(2, 0, {
@@ -220,7 +285,7 @@ export function CommandPalette({
       actions: recent.map((row) => ({
         id: `session-${row.id}`,
         label: row.title,
-        detail: `${row.mode} · ${row.message_count} msg`,
+        detail: `${row.mode} · ${plural(row.message_count, "message")}`,
         keywords: [row.mode],
         icon: MessageSquare,
         run: () => onNavigate(`/${row.mode}/${row.id}`),

@@ -474,6 +474,27 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
               void submit();
+              return;
+            }
+            // Up in an empty composer brings back your last message to edit,
+            // the way chat apps do. Anything typed is never replaced.
+            if (
+              e.key === "ArrowUp" &&
+              !e.shiftKey &&
+              !e.altKey &&
+              !e.ctrlKey &&
+              !e.metaKey &&
+              !text.trim()
+            ) {
+              const timeline = useSession.getState().timeline;
+              for (let index = timeline.length - 1; index >= 0; index -= 1) {
+                const item = timeline[index];
+                if (item.kind === "user") {
+                  e.preventDefault();
+                  setText(item.text);
+                  break;
+                }
+              }
             }
           }}
           rows={1}

@@ -12,15 +12,50 @@ testing.** Continue in dependency order. Syntax/types/contracts/formatting/secre
 feature tests, browser checks, performance, packages and acceptance are deferred to the final phase.
 Feasibility spikes and baseline measurements remain required design inputs. Untested implementation
 is recorded separately and is not counted as verified completion. Verified baseline: **15/81 complete,
-66 pending**. Current implementation: task **2.7 tool runtime**.
+66 pending**. Implemented through **Phase 3 (3.1–3.7)**; current implementation: **Phase 4 Chat**.
 
-**Phase 2 — Shared core: in progress.** Phase 1's locally achievable work is verified;
+**Phase 2 — Shared core: implemented.** Phase 1's locally achievable work is verified;
 task 1.4 still lacks live OpenRouter recordings. The owner approved the complete Windows production-readiness
 plan on 2026-10-03 and requested execution, with explicit cross-checks against remaining_work.md.
 
 ## Execution ledger
 
 ### Implemented, awaiting consolidated verification
+
+- **Phase 3 app shell, design system, UI sweep (2026-10-06), tasks 3.1–3.7:**
+  - **3.1 Navigation.** A Home/Chat/Research/Code `ModeSwitcher` appears in the hub, the mode homes, the sidebar
+    and the top bar. `lib/modeMemory` remembers each mode's last conversation and each conversation's scroll
+    position, and deleting a conversation forgets both. "Workspaces" is no longer used as a name for the
+    modes (B-040).
+  - **3.2 Settings.** Settings autosave after a 600 ms debounce and flush on unmount. Edits made during an
+    in-flight save are kept. A live Saved/Saving/Error status offers retry. Below 820 px a section picker
+    replaces the clipped nav row (B-037).
+  - **3.3 Keyboard.** An app-level shortcut layer handles routes outside the workbench: Mod+K, Mod+N and a
+    Mod+/ reference dialog. In the workbench, Ctrl+N works while typing (B-012), Esc stops a run,
+    Ctrl+Shift+C copies the last answer, and ↑ in an empty composer recalls the last prompt. The palette has
+    a "Go to" group (modes, settings sections), and its Ctrl+N hint follows the current mode (B-047).
+  - **3.4 Tokens.** Every component stylesheet uses the z-index scale and colour/shadow tokens.
+    `design-values.test.ts` rejects numeric z-index values and hex literals.
+  - **3.5 / 3.6 Shared components and async states.** Button/IconButton; Skeleton, EmptyState and
+    ErrorState; a client toast API with action buttons (errors stay until dismissed). The session list uses
+    them for its loading, empty and error states.
+  - **3.7 Sweep:**
+    - One `Intl` time helper (`lib/time`) and pluralisation.
+    - The compact theme toggle cycles light/dark/system (B-027).
+    - React Query is removed.
+    - One shared `/runs` poller (`store/runs`) that slows down when idle and stops while the window is hidden.
+    - Retries collapse into one card with a friendly title and hint (B-045).
+    - The narrow artifact sheet has Back/Stop.
+    - B-036 and B-039 layout fixes at 360 px.
+    - A search profile records its health from real use (`search/observed.py`, written only on change), and
+      card descriptions wrap (B-046).
+  - **Checks run:**
+    - Static and contract checks: Ruff, format, strict mypy (140), TypeScript, ESLint, Prettier and the secret
+      scan pass.
+    - Test suites: frontend 498/498 and backend 1,185 with 4 existing skips, after 5 backend tests and 3
+      frontend tests were brought in line with the 2.7–2.9 behaviour (context event, remembered approvals,
+      v10/v11 migrations, count_tokens, `estimated` usage).
+  - **Deferred:** 3.8, the screenshot re-run and before/after comparison, moves to Phase 9.
 
 - **2.9 usage and cost ledger (2026-10-06):** content-free per-call ledger (`model_calls`, transcript
   schema v11 behind the migration backup), Decimal pricing from the dated Anthropic table, OpenRouter catalog
@@ -362,7 +397,7 @@ and the defect register.
 
 ## Next
 
-Implement context management (2.8), then usage/cost accounting (2.9), followed by Phases 3–9.
+Implement Phase 4 (Chat), then Phases 5–8; Phase 9 runs the consolidated tests, including the deferred 3.8.
 The owner requests implementation first across all phases, with consolidated testing afterward.
 Migration backups (1.10) already precede all further schema work.
 

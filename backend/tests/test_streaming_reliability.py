@@ -148,6 +148,8 @@ async def test_unexpected_interruption_seals_partial_and_closes_transport(ending
     client = InterruptedClient(ending)
     loop = build_loop(llm=client)
     stream = loop.run_turn("interrupt")
+    # The context-meter event (2.8) precedes the model's first output.
+    assert (await anext(stream)).type == "context"
     assert (await anext(stream)).type == "state"
     assert (await anext(stream)).type == "text_delta"
     if ending == "exception":

@@ -144,6 +144,9 @@ async def test_signed_thinking_and_redacted_blocks_survive_real_agent_tool_loop(
     redacted = {"type": "redacted_thinking", "data": "opaque-encrypted-data"}
 
     def handler(req):
+        # The loop sizes each request with count_tokens (2.8) before sending it.
+        if req.url.path.endswith("count_tokens"):
+            return httpx.Response(200, json={"input_tokens": 50})
         bodies.append(json.loads(req.content))
         if len(bodies) == 2:
             return httpx.Response(200, content=sse(text_events()))

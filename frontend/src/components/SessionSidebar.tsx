@@ -1,15 +1,10 @@
-import { Braces, FlaskConical, MessageCircle, Plus, Settings, ShieldCheck } from "lucide-react";
+import { Plus, Settings, ShieldCheck } from "lucide-react";
 import { FridayLogo } from "./brand/FridayLogo";
+import { ModeSwitcher } from "./ModeSwitcher";
 import { SessionList } from "./SessionList";
 import { ThemeToggle } from "./ThemeToggle";
 
 export type SidebarMode = "coding" | "research" | "chat";
-
-const MODES: { id: SidebarMode; label: string; icon: typeof Braces }[] = [
-  { id: "chat", label: "Chat", icon: MessageCircle },
-  { id: "research", label: "Research", icon: FlaskConical },
-  { id: "coding", label: "Code", icon: Braces },
-];
 
 /**
  * The left column: the mode switcher, what you have worked on, and the two
@@ -20,7 +15,6 @@ const MODES: { id: SidebarMode; label: string; icon: typeof Braces }[] = [
 export function SessionSidebar({
   onNewConversation,
   mode,
-  onSelectMode,
   onOpenSession,
   onOpenSettings,
   onOpenAudit,
@@ -31,8 +25,6 @@ export function SessionSidebar({
 }: {
   onNewConversation: () => void;
   mode: SidebarMode;
-  /** Switch workspaces. A mode is fixed per conversation, so this starts a new one. */
-  onSelectMode?: (mode: SidebarMode) => void;
   onOpenSession: (id: string) => void;
   onOpenSettings: () => void;
   onOpenAudit: () => void;
@@ -51,24 +43,7 @@ export function SessionSidebar({
         <ThemeToggle compact />
       </div>
 
-      {onSelectMode && (
-        <nav className="sidebar-modes" aria-label="Workspace mode">
-          {MODES.map((item) => {
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.id}
-                className={mode === item.id ? "active" : ""}
-                aria-current={mode === item.id ? "page" : undefined}
-                onClick={() => onSelectMode(item.id)}
-              >
-                <Icon aria-hidden size={14} />
-                {item.label}
-              </button>
-            );
-          })}
-        </nav>
-      )}
+      <ModeSwitcher current={mode} variant="sidebar" />
 
       <button className="sidebar-new" onClick={onNewConversation}>
         <Plus aria-hidden size={14} />

@@ -402,7 +402,7 @@
 
 .jump-latest-anchor {
   position: relative;
-  z-index: 12;
+  z-index: var(--z-transcript-overlay);
   height: 0;
 }
 
@@ -628,8 +628,8 @@
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: var(--friday-radius-sm);
-  background: #121419;
-  color: #e4e6eb;
+  background: var(--code-ground);
+  color: var(--code-ink);
 }
 
 .code-block header {
@@ -638,8 +638,8 @@
   align-items: center;
   justify-content: space-between;
   padding: 0 var(--friday-space-2) 0 var(--friday-space-3);
-  border-bottom: 1px solid #292c33;
-  color: #9297a3;
+  border-bottom: 1px solid var(--code-rule);
+  color: var(--code-label);
   font-family: var(--friday-font-code);
   font-size: var(--text-xs);
 }
@@ -651,14 +651,14 @@
   border: 0;
   border-radius: var(--friday-radius-xs);
   padding: 3px 7px;
-  background: #242730;
-  color: #bec1ca;
+  background: var(--code-chip);
+  color: var(--code-chip-ink);
   font-size: var(--text-xs);
 }
 
 .code-block button:hover {
-  background: #2f333e;
-  color: #e4e6eb;
+  background: var(--code-chip-hover);
+  color: var(--code-ink);
 }
 
 .code-block pre {
@@ -826,7 +826,7 @@
 
 .slash-menu {
   position: absolute;
-  z-index: 15;
+  z-index: var(--z-transcript-float);
   bottom: calc(100% - 2px);
   left: 50%;
   width: min(var(--chat-measure), calc(100% - 30px));
@@ -867,7 +867,7 @@
    the same affordance in the same spot, and only one can be open at a time. */
 .mention-menu {
   position: absolute;
-  z-index: 15;
+  z-index: var(--z-transcript-float);
   bottom: calc(100% - 2px);
   left: 50%;
   width: min(var(--chat-measure), calc(100% - 30px));
@@ -1187,8 +1187,8 @@
 }
 
 .tool-card-body pre.output {
-  background: #121419;
-  color: #d7dae2;
+  background: var(--code-ground);
+  color: var(--code-ink-soft);
 }
 
 /* Research sources, rendered inline as they are discovered.

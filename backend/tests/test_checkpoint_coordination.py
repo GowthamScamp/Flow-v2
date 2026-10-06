@@ -131,15 +131,15 @@ async def test_reconnected_controls_reach_the_registered_run():
         "reattach-session",
         task,
         cancel=cancel,
-        approval=lambda approval_id, approved, edited: approvals.append(
-            (approval_id, approved, edited)
+        approval=lambda approval_id, approved, edited, remember: approvals.append(
+            (approval_id, approved, edited, remember)
         ),
         run_id="reserved-run",
     )
 
     assert active_session_run_id("reattach-session") == "reserved-run"
     assert resolve_session_approval("reattach-session", "approval-1", True, "edited")
-    assert approvals == [("approval-1", True, "edited")]
+    assert approvals == [("approval-1", True, "edited", False)]
     assert cancel_session_run("reattach-session")
     await task
     assert cancelled

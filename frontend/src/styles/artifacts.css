@@ -148,7 +148,7 @@
 .explorer-search {
   position: sticky;
   top: 0;
-  z-index: 1;
+  z-index: var(--z-raised);
   display: flex;
   gap: var(--friday-space-1);
   border-bottom: 1px solid var(--line);
@@ -1168,7 +1168,7 @@
 .source-list-dock {
   position: sticky;
   top: 0;
-  z-index: 1;
+  z-index: var(--z-raised);
   background: var(--surface);
 }
 

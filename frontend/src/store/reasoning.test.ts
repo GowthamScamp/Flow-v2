@@ -87,7 +87,7 @@ describe("reasoning timeline", () => {
     );
 
     expect(thinking(state)?.tokens).toBe(33);
-    expect(state.usage).toEqual({ context: 45, budget: 8_000 });
+    expect(state.usage).toEqual({ context: 45, budget: 8_000, estimated: false });
   });
 
   it("leaves the count approximate when no split is reported", () => {
@@ -105,7 +105,7 @@ describe("reasoning timeline", () => {
     );
 
     expect(thinking(state)?.tokens).toBeNull();
-    expect(state.usage).toEqual({ context: 45, budget: 8_000 });
+    expect(state.usage).toEqual({ context: 45, budget: 8_000, estimated: false });
   });
 
   it("starts a second card for a later thinking phase in the same turn", () => {

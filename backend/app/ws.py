@@ -114,6 +114,7 @@ from .run_registry import (
 from .sandbox.base import Sandbox
 from .sandbox.select import active_sandbox_name, workspace_sandbox
 from .search.base import SearchError, SearchProvider
+from .search.observed import HealthObserver, observe_search_health
 from .search.select import (
     active_search_name,
     build_profile_search_provider,
@@ -124,9 +125,12 @@ from .settings import (
     AppSettings,
     ProviderProfile,
     ResearchSettings,
+    SearchProfile,
+    SearchProfileHealth,
     SecretStoreError,
     SettingsNotFoundError,
     SettingsService,
+    SettingsStoreError,
     SettingsValidationError,
 )
 from .tools.base import (
@@ -245,6 +249,45 @@ def _selected_search_runtime(
     return provider, profile.id, snapshot
 
 
+def _search_health_observer(
+    settings_service: SettingsService, profile: SearchProfile
+) -> HealthObserver:
+    """Persist a search profile's health when real use changes it (B-046).
+
+    Only a change is written: a research run makes dozens of queries and the
+    settings database need not hear about each one. A failure here is logged,
+    never allowed to fail the search that triggered it.
+    """
+
+    last = profile.last_health
+
+    async def observe(healthy: bool, error: str | None) -> None:
+        nonlocal last
+        state = (
+            SearchProfileHealth.HEALTHY if healthy else SearchProfileHealth.UNHEALTHY
+        )
+        if state is last:
+            return
+        last = state
+        with reported_failure(
+            "search health persistence",
+            expected=(
+                OSError,
+                sqlite3.Error,
+                SettingsStoreError,
+                SettingsNotFoundError,
+            ),
+        ):
+            await asyncio.to_thread(
+                settings_service.record_search_health,
+                profile.id,
+                healthy=healthy,
+                error=error,
+            )
+
+    return observe
+
+
 def _optional_search_runtime(
     settings_service: SettingsService,
     research: ResearchSettings | None = None,
@@ -294,8 +337,11 @@ def _optional_search_runtime(
         provider = build_profile_search_provider(profile, api_key=api_key)
     except (SearchError, SecretStoreError, OSError) as exc:
         return _degraded(profile.id, snapshot, str(exc))
+    observed = observe_search_health(
+        provider, _search_health_observer(settings_service, profile)
+    )
     return (
-        wrap_with_fallback(provider, research),
+        wrap_with_fallback(observed, research),
         profile.id,
         snapshot,
         "model_knowledge",

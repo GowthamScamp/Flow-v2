@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowLeft, Square } from "lucide-react";
 import { useNavigate } from "../app/navigation";
 import { ErrorBoundary } from "../app/ErrorBoundary";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import type { Bootstrap, SessionSummary } from "../api/types";
 import { backend } from "../api/client";
 import { useMediaQuery } from "../hooks/useMediaQuery";
+import { forgetSession, rememberModeSession } from "../lib/modeMemory";
 import { formatShortcut, matchesShortcut, modalIsOpen } from "../lib/shortcuts";
 import { useApp } from "../store/app";
 import { isProblem, useSession } from "../store/session";
+import { toast } from "../store/toasts";
 import { ArtifactPanel } from "./ArtifactPanel";
 import { CapabilityChips } from "./CapabilityChips";
 import { CommandPalette } from "./CommandPalette";
@@ -74,6 +77,9 @@ export function Workbench({
   const setArtifactOpen = useApp((state) => state.setArtifactOpen);
   const setRuntimeOpen = useApp((state) => state.setRuntimeOpen);
   const setArtifactTab = useApp((state) => state.setArtifactTab);
+  const setShortcutsOpen = useApp((state) => state.setShortcutsOpen);
+  const busy = useSession((state) => state.busy);
+  const stop = useSession((state) => state.stop);
 
   const compact = useMediaQuery("(max-width: 1100px)");
   // Below the compact width the sidebar is a drawer over the conversation. It
@@ -160,6 +166,21 @@ export function Workbench({
     navigate(`/${requestedMode}/${sessionId}`, { replace: true });
   }, [draft, navigate, requestedMode, sessionId]);
 
+  // Remember which conversation this mode shows, so switching modes and back
+  // returns here instead of to an empty draft.
+  useEffect(() => {
+    if (sessionId) rememberModeSession(requestedMode, sessionId);
+  }, [requestedMode, sessionId]);
+
+  // Below the compact width the artifact panel covers the conversation. It must
+  // never be what a newly opened conversation shows, so close it whenever the
+  // conversation changes; the wide layout keeps its saved preference.
+  const compactRef = useRef(compact);
+  compactRef.current = compact;
+  useEffect(() => {
+    if (compactRef.current) useApp.getState().setArtifactOpen(false);
+  }, [sessionId]);
+
   useEffect(() => {
     setTransportEnabled(providerReady);
     return () => setTransportEnabled(false);
@@ -201,19 +222,37 @@ export function Workbench({
         setPalette(true);
         return;
       }
-      if (isEditableTarget(event.target) || modalIsOpen()) {
+      if (modalIsOpen()) return;
+      // These three work while typing: the composer has focus almost all the
+      // time, and a "new conversation" key that ignores it does nothing (B-012).
+      if (matchesShortcut(event, shortcuts, "new_session")) {
+        event.preventDefault();
+        startConversation(requestedMode);
+        navigate(`/${requestedMode}/new`);
         return;
       }
+      if (event.key === "Escape" && useSession.getState().busy) {
+        event.preventDefault();
+        useSession.getState().stop();
+        return;
+      }
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        event.shiftKey &&
+        !event.altKey &&
+        event.key.toLowerCase() === "c"
+      ) {
+        event.preventDefault();
+        void copyLastResponse();
+        return;
+      }
+      if (isEditableTarget(event.target)) return;
       if (matchesShortcut(event, shortcuts, "toggle_sidebar")) {
         event.preventDefault();
         toggleSidebarForLayout();
       } else if (matchesShortcut(event, shortcuts, "toggle_bottom")) {
         event.preventDefault();
         toggleRuntime();
-      } else if (matchesShortcut(event, shortcuts, "new_session")) {
-        event.preventDefault();
-        startConversation(requestedMode);
-        navigate(`/${requestedMode}/new`);
       } else if (matchesShortcut(event, shortcuts, "toggle_inspector")) {
         event.preventDefault();
         toggleArtifact();
@@ -307,13 +346,6 @@ export function Workbench({
       <SessionSidebar
         onNewConversation={newConversation}
         mode={requestedMode}
-        // A conversation's mode is fixed at creation, so switching modes starts a
-        // new one in that workspace rather than converting this one.
-        onSelectMode={(next) => {
-          if (next === requestedMode) return;
-          startConversation(next);
-          goto(`/${next}/new`);
-        }}
         onOpenSession={(id) => goto(`/${requestedMode}/${id}`)}
         // Both open the drawer over this screen. Audit used to navigate to
         // `/audit`, which matches no workbench route — so opening the activity log
@@ -327,6 +359,7 @@ export function Workbench({
         // The route still names the deleted session, so stay only if something
         // else was deleted.
         onSessionDeleted={(id) => {
+          forgetSession(id);
           if (id === requestedSessionId || id === sessionId) newConversation();
         }}
         newSessionShortcut={formatShortcut(shortcuts, "new_session")}
@@ -355,14 +388,30 @@ export function Workbench({
             aria-label="Close artifact panel"
             onClick={() => setArtifactOpen(false)}
           />
-          <ErrorBoundary panel name="Artifacts">
-            <ArtifactPanel
-              workspace={workspace}
-              mode={mode}
-              onClose={() => setArtifactOpen(false)}
-              onOpenSettings={onOpenSettings}
-            />
-          </ErrorBoundary>
+          {/* The sheet covers the composer at these widths, so it carries its
+              own way back and, while a reply runs, its own Stop (B-034). */}
+          <div className="artifact-sheet">
+            <div className="artifact-sheet-bar">
+              <button className="quiet-action" onClick={() => setArtifactOpen(false)}>
+                <ArrowLeft aria-hidden size={14} />
+                Back to conversation
+              </button>
+              {busy && (
+                <button className="secondary-action" onClick={stop}>
+                  <Square aria-hidden size={12} />
+                  Stop
+                </button>
+              )}
+            </div>
+            <ErrorBoundary panel name="Artifacts">
+              <ArtifactPanel
+                workspace={workspace}
+                mode={mode}
+                onClose={() => setArtifactOpen(false)}
+                onOpenSettings={onOpenSettings}
+              />
+            </ErrorBoundary>
+          </div>
         </>
       )}
     </div>
@@ -534,6 +583,8 @@ export function Workbench({
         onSelectWorkspace={(id) => void selectWorkspace(id)}
         onNavigate={goto}
         onArtifactTab={setArtifactTab}
+        currentMode={requestedMode}
+        onShowShortcuts={() => setShortcutsOpen(true)}
         onStartConversation={(next) => {
           startConversation(next);
           goto(`/${next}/new`);
@@ -544,6 +595,27 @@ export function Workbench({
       />
     </div>
   );
+}
+
+async function copyLastResponse(): Promise<void> {
+  const timeline = useSession.getState().timeline;
+  for (let index = timeline.length - 1; index >= 0; index -= 1) {
+    const item = timeline[index];
+    if (item.kind === "assistant" && item.text.trim()) {
+      try {
+        await navigator.clipboard.writeText(item.text);
+        toast({ level: "success", title: "Copied the last response", timeoutMs: 2_500 });
+      } catch {
+        toast({
+          level: "warning",
+          title: "Could not copy",
+          message: "Clipboard access was refused.",
+        });
+      }
+      return;
+    }
+  }
+  toast({ level: "info", title: "Nothing to copy yet", timeoutMs: 2_500 });
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {

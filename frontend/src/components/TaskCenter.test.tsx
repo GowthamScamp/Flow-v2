@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryNavigationProvider, useLocation } from "../app/navigation";
 import { backend } from "../api/client";
 import type { RunRecord } from "../api/types";
+import { useRuns } from "../store/runs";
 import { TaskCenter } from "./TaskCenter";
 
 vi.mock("../api/client", () => ({
@@ -26,6 +27,11 @@ function mount() {
   );
 }
 
+/** Run state is one shared store; start each test from an empty poll. */
+function resetRuns() {
+  useRuns.setState({ runs: [], error: null, loaded: false, revision: 0 });
+}
+
 /** Let the in-flight poll settle, then advance the scheduled wait. */
 async function advance(ms: number) {
   await act(async () => {
@@ -35,6 +41,7 @@ async function advance(ms: number) {
 
 describe("TaskCenter polling", () => {
   beforeEach(() => {
+    resetRuns();
     vi.useFakeTimers();
     vi.mocked(backend.sessions).mockResolvedValue([]);
     vi.mocked(backend.runs).mockReset();
@@ -122,6 +129,8 @@ describe("TaskCenter polling", () => {
   });
 });
 describe("TaskCenter routes a run to its own mode", () => {
+  beforeEach(resetRuns);
+
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();

@@ -44,6 +44,9 @@ interface AppState {
   setRuntimeOpen: (open: boolean) => void;
   toggleSidebar: () => void;
   setSidebarOpen: (open: boolean) => void;
+  /** The Ctrl+/ keyboard shortcut reference, openable from any screen. */
+  shortcutsOpen: boolean;
+  setShortcutsOpen: (open: boolean) => void;
 }
 
 const uiKey = "friday:workbench-ui";
@@ -164,4 +167,6 @@ export const useApp = create<AppState>((set, get) => ({
     set({ sidebarOpen });
     remember(get());
   },
+  shortcutsOpen: false,
+  setShortcutsOpen: (shortcutsOpen) => set({ shortcutsOpen }),
 }));

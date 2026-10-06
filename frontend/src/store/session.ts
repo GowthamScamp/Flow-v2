@@ -1089,19 +1089,22 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
         timeline: [...s.timeline, { kind: "error", id: nextId(), message: ev.message }],
       };
 
-    case "retry":
-      return {
-        timeline: [
-          ...s.timeline,
-          {
-            kind: "retry",
-            id: nextId(),
-            attempt: ev.attempt,
-            maxAttempts: ev.max_attempts,
-            reason: ev.reason,
-          },
-        ],
+    case "retry": {
+      // One status line per burst of retries, updated in place: a card per
+      // attempt ("retry 1/3 … 3/3") read as three separate failures (B-045).
+      const last = s.timeline[s.timeline.length - 1];
+      const entry = {
+        kind: "retry" as const,
+        id: last?.kind === "retry" ? last.id : nextId(),
+        attempt: ev.attempt,
+        maxAttempts: ev.max_attempts,
+        reason: ev.reason,
       };
+      return {
+        timeline:
+          last?.kind === "retry" ? [...s.timeline.slice(0, -1), entry] : [...s.timeline, entry],
+      };
+    }
 
     case "error": {
       const terminal =

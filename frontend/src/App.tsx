@@ -1,15 +1,28 @@
-import { Suspense, useEffect, useMemo, useRef } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { lazyWithRetry } from "./app/recovery";
 import { ErrorBoundary } from "./app/ErrorBoundary";
 import { useLocation, useNavigate } from "./app/navigation";
+import { backend } from "./api/client";
 import { ApprovalDialog } from "./components/ApprovalDialog";
 import { ConfirmProvider } from "./components/ConfirmDialog";
 import { TaskCenter } from "./components/TaskCenter";
 import { Toasts } from "./components/Toasts";
 import { SETTINGS_SECTION_IDS, type Section } from "./components/settingsSections";
 import { FridayLogo } from "./components/brand/FridayLogo";
+import { modeFromPath } from "./lib/modeMemory";
+import { matchesShortcut, modalIsOpen } from "./lib/shortcuts";
 import { useApp } from "./store/app";
+import { useSession } from "./store/session";
 import { useTheme } from "./store/theme";
+
+const CommandPalette = lazyWithRetry(async () => {
+  const module = await import("./components/CommandPalette");
+  return { default: module.CommandPalette };
+});
+const ShortcutHelp = lazyWithRetry(async () => {
+  const module = await import("./components/ShortcutHelp");
+  return { default: module.ShortcutHelp };
+});
 
 const ModeHome = lazyWithRetry(async () => {
   const module = await import("./components/ModeHome");
@@ -45,6 +58,40 @@ export default function App() {
 
   const bootstrapRef = useRef(bootstrap);
   bootstrapRef.current = bootstrap;
+  const shortcutsOpen = useApp((state) => state.shortcutsOpen);
+  const setShortcutsOpen = useApp((state) => state.setShortcutsOpen);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const routeMode = modeFromPath(location.pathname);
+  const workbenchRoute = /^\/(coding|research|chat)\/[^/]+$/.test(location.pathname);
+
+  // App-wide keys. Inside a conversation the workbench owns Ctrl+K and Ctrl+N
+  // (it knows the conversation); everywhere else they are handled here, so the
+  // palette and "new conversation" work on the landing and mode homes too.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return;
+      const snapshot = bootstrapRef.current;
+      if (!snapshot || snapshot.onboarding_required) return;
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key === "/") {
+        event.preventDefault();
+        setShortcutsOpen(!useApp.getState().shortcutsOpen);
+        return;
+      }
+      if (workbenchRoute || modalIsOpen()) return;
+      const shortcuts = snapshot.settings.keyboard_shortcuts;
+      if (matchesShortcut(event, shortcuts, "command_palette")) {
+        event.preventDefault();
+        setPaletteOpen(true);
+      } else if (matchesShortcut(event, shortcuts, "new_session")) {
+        event.preventDefault();
+        const mode = routeMode ?? "chat";
+        useSession.getState().startConversation(mode);
+        navigate(`/${mode}/new`);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [navigate, routeMode, setShortcutsOpen, workbenchRoute]);
 
   useEffect(() => initTheme(), [initTheme]);
   useEffect(() => {
@@ -224,6 +271,42 @@ export default function App() {
       {/* A conversation mounts its own, in its top bar: this corner is where
           the composer's Send button sits. */}
       {!(codingMatch || researchMatch || chatMatch) && <TaskCenter sessions={bootstrap.sessions} />}
+      {!workbenchRoute && paletteOpen && (
+        <Suspense fallback={null}>
+          <CommandPalette
+            open
+            onOpenChange={setPaletteOpen}
+            shortcuts={bootstrap.settings.keyboard_shortcuts}
+            workspaces={bootstrap.workspaces}
+            selectedWorkspaceId={bootstrap.settings.selected_workspace_id}
+            onSelectWorkspace={(id) => {
+              void backend
+                .saveSettings({ ...bootstrap.settings, selected_workspace_id: id })
+                .then(refresh)
+                .catch(() => openSettings("workspaces"));
+            }}
+            onNavigate={(route) => {
+              if (route.startsWith("/settings")) openSettings(route.split("/")[2] || "providers");
+              else navigate(route);
+            }}
+            onStartConversation={(mode) => {
+              useSession.getState().startConversation(mode);
+              navigate(`/${mode}/new`);
+            }}
+            currentMode={routeMode ?? "chat"}
+            onShowShortcuts={() => setShortcutsOpen(true)}
+          />
+        </Suspense>
+      )}
+      {shortcutsOpen && (
+        <Suspense fallback={null}>
+          <ShortcutHelp
+            open
+            onOpenChange={setShortcutsOpen}
+            shortcuts={bootstrap.settings.keyboard_shortcuts}
+          />
+        </Suspense>
+      )}
       <ApprovalDialog />
       {/* Above the route switch, not inside the workbench: a notification
           raised from the hub, Onboarding, or Settings had no surface before

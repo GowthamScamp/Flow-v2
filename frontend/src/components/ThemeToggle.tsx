@@ -24,15 +24,15 @@ export function ThemeToggle({ compact = false }: { compact?: boolean }) {
   }
 
   if (compact) {
-    const next: Theme = theme === "dark" ? "light" : "dark";
-    const Icon = theme === "dark" ? Sun : Moon;
+    // Cycles light → dark → system, so System is reachable from here too (B-027).
+    const order: Theme[] = ["light", "dark", "system"];
+    const next = order[(order.indexOf(theme) + 1) % order.length];
+    const current = OPTIONS.find((option) => option.id === theme) ?? OPTIONS[2];
+    const Icon = current.icon;
+    const label = `Theme: ${current.label}. Switch to ${next}`;
     return (
-      <Tip label={`Switch to ${next} theme`}>
-        <button
-          className="icon-button"
-          onClick={() => setTheme(next)}
-          aria-label={`Switch to ${next} theme`}
-        >
+      <Tip label={label}>
+        <button className="icon-button" onClick={() => setTheme(next)} aria-label={label}>
           <Icon aria-hidden size={15} />
         </button>
       </Tip>

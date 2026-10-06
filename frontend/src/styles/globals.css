@@ -62,7 +62,7 @@ a,
    controls -- that one is drawn by the OS, waits about a second, and ignores
    the theme. Radix positions and portals it; this only paints it. */
 .tip {
-  z-index: 70;
+  z-index: var(--z-dialog-backdrop);
   max-width: 18rem;
   border: 1px solid var(--line);
   border-radius: var(--friday-radius-sm);

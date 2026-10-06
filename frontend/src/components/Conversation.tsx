@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDown, Check, Copy, RefreshCw, WifiOff } from "lucide-react";
+import { rememberScroll, savedScroll } from "../lib/modeMemory";
 import { useSession, type TimelineItem } from "../store/session";
 import { useComposer } from "../store/composer";
 import { ThinkingCard } from "./ThinkingCard";
@@ -73,6 +74,21 @@ export function Conversation({ workspaceId }: { workspaceId?: string }) {
     setFollowing(true);
   }, [sessionId]);
 
+  // Coming back to a conversation (mode switch, reopen) lands where you were,
+  // unless you were following the latest output, which stays the default.
+  const restoredFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!sessionId || !itemIds.length || restoredFor.current === sessionId) return;
+    restoredFor.current = sessionId;
+    const memory = savedScroll(sessionId);
+    if (!memory || memory.atBottom) return;
+    setFollowing(false);
+    const frame = window.requestAnimationFrame(() => {
+      if (scrollerRef.current) scrollerRef.current.scrollTop = memory.top;
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [sessionId, itemIds.length]);
+
   const followTail = useCallback(() => {
     const count = useSession.getState().timeline.length;
     if (count) rowsRef.current.scrollToIndex(count - 1, { align: "end" });
@@ -85,6 +101,9 @@ export function Conversation({ workspaceId }: { workspaceId?: string }) {
     // Only re-render on an actual edge crossing. Setting state on every scroll
     // event would re-render mid-gesture and stutter the scroll.
     setFollowing((current) => (current === atBottom ? current : atBottom));
+    if (sessionId && restoredFor.current === sessionId) {
+      rememberScroll(sessionId, { top: element.scrollTop, atBottom });
+    }
   }
 
   function jumpToLatest() {
@@ -335,10 +354,10 @@ const ConversationItem = memo(function ConversationItem({ item }: { item: Timeli
     content = <ThinkingCard card={item} />;
   } else if (item.kind === "retry") {
     content = (
-      <div className="retry-message">
+      <div className="retry-message" role="status">
         <span />
         <strong>
-          Provider retry {item.attempt}/{item.maxAttempts}
+          The model provider did not answer; retrying ({item.attempt} of {item.maxAttempts})
         </strong>
         <code>{item.reason}</code>
       </div>
@@ -346,15 +365,45 @@ const ConversationItem = memo(function ConversationItem({ item }: { item: Timeli
   } else if (item.code === "stopped") {
     content = <div className="conversation-notice">{item.message}</div>;
   } else {
+    const friendly = errorTitle(item.code);
     content = (
-      <div className="conversation-error">
-        {item.message}
-        {item.hint && <p>{item.hint}</p>}
+      <div className="conversation-error" role="alert">
+        {friendly && <strong>{friendly}</strong>}
+        <span>{item.message}</span>
+        <p>{item.hint ?? errorHint(item.code)}</p>
       </div>
     );
   }
   return <div className={`transcript-item transcript-${item.kind}`}>{content}</div>;
 });
+
+/** What happened, in words, for the error codes a run can end with. */
+function errorTitle(code: string | undefined): string | null {
+  if (!code) return null;
+  if (code.includes("rate_limit")) return "The model provider is rate-limiting requests";
+  if (code.includes("overloaded")) return "The model provider is overloaded";
+  if (code.includes("auth")) return "The model provider rejected the credentials";
+  if (code.includes("context")) return "The conversation no longer fits the model's context";
+  if (code.includes("network") || code.includes("timeout"))
+    return "The model provider could not be reached";
+  if (code.startsWith("provider") || code.includes("upstream") || code === "run_error")
+    return "The model provider returned an error";
+  return null;
+}
+
+/** What to do next, when the server did not send a more specific hint. */
+function errorHint(code: string | undefined): string {
+  if (code?.includes("rate_limit") || code?.includes("overloaded")) {
+    return "Wait a moment, then send the message again.";
+  }
+  if (code?.includes("auth")) {
+    return "Check the provider's API key in Settings → Providers & models.";
+  }
+  if (code?.includes("context")) {
+    return "Start a new conversation, or let open Friday summarize older messages and retry.";
+  }
+  return "Retry the message. If it keeps failing, test the provider in Settings → Providers & models.";
+}
 
 function MessageActions({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);

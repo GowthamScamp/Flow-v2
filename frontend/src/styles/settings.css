@@ -3,7 +3,7 @@
 
 .settings-drawer-overlay {
   position: fixed;
-  z-index: 70;
+  z-index: var(--z-dialog-backdrop);
   inset: 0;
   background: rgb(0 0 0 / 42%);
   backdrop-filter: blur(2px);
@@ -12,7 +12,7 @@
 
 .settings-drawer {
   position: fixed;
-  z-index: 71;
+  z-index: var(--z-dialog);
   inset: 0 0 0 auto;
   width: min(72rem, 88vw);
   display: flex;
@@ -252,18 +252,18 @@
     overflow-y: auto;
   }
 
+  /* Thirteen sections do not fit a row on a phone; a clipped row also hid the
+     active one (B-037). A native picker shows every section and the current
+     one, and is keyboard- and screen-reader-friendly for free. */
   .settings-nav {
-    width: 100%;
-    flex-basis: auto;
-    display: flex;
-    overflow-x: auto;
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
-    padding: var(--friday-space-2);
+    display: none;
   }
 
-  .settings-nav > button {
-    min-width: 11rem;
+  .settings-nav-select {
+    display: block;
+    border-bottom: 1px solid var(--line);
+    padding: var(--friday-space-2) var(--friday-space-4);
+    background: var(--surface);
   }
 
   .settings-content {
@@ -331,14 +331,15 @@
   font-size: var(--text-sm);
 }
 
+/* Card descriptions are explanations and errors, so they wrap: a one-line
+   ellipsis cut the "No search service" explanation even at 1920px (B-046). */
 .settings-card-main small {
-  max-width: 28rem;
+  max-width: 40rem;
   margin-top: 3px;
-  overflow: hidden;
   color: var(--text-faint);
   font-size: var(--text-sm);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: var(--leading-snug);
+  overflow-wrap: anywhere;
 }
 
 .provider-badge {
@@ -544,6 +545,30 @@
   margin-right: auto;
   color: var(--text-soft);
   font-size: var(--text-sm);
+}
+
+.settings-autosave.error span {
+  color: var(--danger);
+}
+
+.settings-autosave.saved span {
+  color: var(--success);
+}
+
+/* Shown only below 820px, where it replaces the section nav. */
+.settings-nav-select {
+  display: none;
+}
+
+.settings-nav-select select {
+  width: 100%;
+  min-height: var(--row-md);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--friday-radius-sm);
+  padding: 0 var(--friday-space-2);
+  background: var(--ground);
+  color: var(--text);
+  font-size: var(--text-md);
 }
 
 .diagnostic-actions {

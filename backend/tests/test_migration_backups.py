@@ -48,7 +48,7 @@ def test_v7_upgrade_backs_up_once_and_preserves_ids(tmp_path):
     with closing(sqlite3.connect(path)) as conn:
         assert conn.execute(
             "SELECT version FROM session_migrations ORDER BY version"
-        ).fetchall() == [(7,), (8,), (9,), (_SCHEMA_VERSION,)]
+        ).fetchall() == [(version,) for version in range(7, _SCHEMA_VERSION + 1)]
         assert conn.execute("SELECT id, content FROM messages").fetchone() == (
             42,
             "Keep my history",

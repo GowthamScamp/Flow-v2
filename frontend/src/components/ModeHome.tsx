@@ -1,5 +1,4 @@
 import {
-  ArrowLeft,
   ArrowRight,
   Braces,
   FolderOpen,
@@ -16,9 +15,11 @@ import { backend } from "../api/client";
 import type { Bootstrap } from "../api/types";
 import { useApp } from "../store/app";
 import { researchCapability } from "../lib/researchCapability";
+import { formatAbsolute, formatRelative, plural } from "../lib/time";
 import { Tip } from "./Tip";
 import { useComposer } from "../store/composer";
 import { FridayLogo } from "./brand/FridayLogo";
+import { ModeSwitcher } from "./ModeSwitcher";
 import { SessionEntry } from "./SessionEntry";
 import { useSessionActions } from "./useSessionActions";
 
@@ -224,14 +225,11 @@ export function ModeHome({
   return (
     <main className="mode-home">
       <header className="hub-topbar">
-        <button className="back-workspaces" onClick={() => navigate("/")}>
-          <ArrowLeft aria-hidden size={15} />
-          Workspaces
-        </button>
         <span className="hub-brand">
           <FridayLogo size={20} />
           open Friday
         </span>
+        <ModeSwitcher current={mode} />
         <Tip label="Settings">
           <button
             className="icon-button"
@@ -254,9 +252,7 @@ export function ModeHome({
           )}
         </span>
         <div>
-          <p className="eyebrow">
-            {research ? "Research workspace" : chat ? "Chat workspace" : "Coding workspace"}
-          </p>
+          <p className="eyebrow">{research ? "Research mode" : chat ? "Chat mode" : "Code mode"}</p>
           <h1>{research ? "Research Assistant" : chat ? "Chat Assistant" : "Coding Assistant"}</h1>
           <p>
             {research
@@ -375,7 +371,10 @@ export function ModeHome({
                     session={session}
                     subtitle={
                       <>
-                        {session.message_count} messages · {formatRelative(session.updated_at)}
+                        {plural(session.message_count, "message")} ·{" "}
+                        <time title={formatAbsolute(session.updated_at)}>
+                          {formatRelative(session.updated_at)}
+                        </time>
                         {session.requires_rebind ? " · rebind required" : ""}
                       </>
                     }
@@ -412,13 +411,4 @@ export function ModeHome({
       )}
     </main>
   );
-}
-
-function formatRelative(timestamp: number): string {
-  const minutes = Math.max(0, Math.floor((Date.now() - timestamp * 1_000) / 60_000));
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes}m ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
-  return `${Math.floor(hours / 24)}d ago`;
 }

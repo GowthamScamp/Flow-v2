@@ -4,31 +4,21 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "../app/navigation";
 import { backend } from "../api/client";
 import type { RunRecord, SessionSummary } from "../api/types";
+import { formatAbsolute, formatRelative } from "../lib/time";
+import {
+  ACTIVE_RUN_STATUSES as ACTIVE,
+  onRunTransition,
+  useRunPolling,
+  useRuns,
+} from "../store/runs";
 import { UsageDetails } from "./UsageDetails";
-
-const ACTIVE = new Set([
-  "queued",
-  "planning",
-  "executing",
-  "verifying",
-  "awaiting_approval",
-  "running",
-]);
-
-/**
- * Poll cadence. A run in flight changes state in seconds and the badge has to
- * keep up; an idle app changes nothing at all, and polling it twice a second
- * costs battery and buries real activity in the backend log.
- */
-const ACTIVE_POLL_MS = 2_000;
-const IDLE_POLL_MS = 15_000;
 
 /**
  * `floating` is the corner button used on the hub screens. Inside a
  * conversation that corner belongs to the composer -- the floating button sat
  * on top of Send in any window narrower than about 1,100px -- so the workbench
- * mounts the `toolbar` variant in its top bar instead. Only one is mounted at a
- * time, so there is still exactly one poller.
+ * mounts the `toolbar` variant in its top bar instead. Run state comes from the
+ * one shared poller (store/runs), which polls quickly while this panel is open.
  */
 export function TaskCenter({
   sessions,
@@ -39,110 +29,64 @@ export function TaskCenter({
 }) {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
-  const [runs, setRuns] = useState<RunRecord[]>([]);
   const [sessionRows, setSessionRows] = useState(sessions);
   const [status, setStatus] = useState("");
-  const previousStatuses = useRef<Map<string, string> | null>(null);
-  // Read inside the polling loop rather than closed over, so changing cadence
-  // never means tearing down and rebuilding the timer.
-  const openRef = useRef(open);
-  openRef.current = open;
+  useRunPolling(open);
+  const allRuns = useRuns((state) => state.runs);
+  const pollError = useRuns((state) => state.error);
+  const pollNow = useRuns((state) => state.pollNow);
+  const patchRun = useRuns((state) => state.patchRun);
+  const runs = useMemo(() => allRuns.slice(0, 30), [allRuns]);
   const sessionsRef = useRef(sessionRows);
   sessionsRef.current = sessionRows;
-  // Lets the effect below reach the running poll loop without restarting it.
-  const pollNow = useRef<() => void>(() => {});
 
+  // Titles are the only thing the session list contributes here, and the set
+  // rarely changes — so fetch it when the panel is actually being read, or
+  // when a run names a session we cannot label yet.
   useEffect(() => {
-    let mounted = true;
-    let timer = 0;
-
-    async function refresh() {
-      try {
-        const rows = await backend.runs();
-        if (!mounted) return;
-
-        // Titles are the only thing the session list contributes here, and the
-        // set rarely changes — so fetch it when the panel is actually being
-        // read, or when a run names a session we cannot label yet.
-        const known = new Set(sessionsRef.current.map((item) => item.id));
-        const needsTitles = rows.some((run) => !known.has(run.session_id));
-        const latestSessions =
-          openRef.current || needsTitles ? await backend.sessions() : sessionsRef.current;
-        if (!mounted) return;
-
-        const previous = previousStatuses.current;
-        if (previous) {
-          for (const run of rows) {
-            const before = previous.get(run.id);
-            if (!before || before === run.status) continue;
-            if (
-              run.status === "completed" ||
-              run.status === "failed" ||
-              run.status === "awaiting_approval"
-            ) {
-              const session = latestSessions.find((item) => item.id === run.session_id);
-              void window.openFridayDesktop?.notify?.(
-                run.status === "awaiting_approval"
-                  ? "open Friday needs approval"
-                  : run.status === "completed"
-                    ? "open Friday task completed"
-                    : "open Friday task failed",
-                session?.title ?? "Agent task",
-              );
-            }
-          }
-        }
-        previousStatuses.current = new Map(rows.map((run) => [run.id, run.status]));
-        setRuns(rows.slice(0, 30));
-        setSessionRows(latestSessions);
-        setStatus("");
-        return rows;
-      } catch (error) {
-        if (mounted) {
-          setStatus(error instanceof Error ? error.message : String(error));
-        }
-      }
-    }
-
-    async function tick() {
-      const rows = await refresh();
-      if (!mounted) return;
-      const busy = rows?.some((run) => ACTIVE.has(run.status)) ?? false;
-      timer = window.setTimeout(
-        () => void tick(),
-        busy || openRef.current ? ACTIVE_POLL_MS : IDLE_POLL_MS,
-      );
-    }
-
-    function onVisibility() {
-      window.clearTimeout(timer);
-      // A hidden window has no badge to keep fresh and no notification the user
-      // is in a position to read, so stop entirely — then catch up at once on
-      // the way back, so what they see on return is never stale.
-      if (!document.hidden) void tick();
-    }
-
-    pollNow.current = () => {
-      window.clearTimeout(timer);
-      if (!document.hidden) void tick();
-    };
-
-    if (!document.hidden) void tick();
-    document.addEventListener("visibilitychange", onVisibility);
+    const known = new Set(sessionsRef.current.map((item) => item.id));
+    if (!open && !allRuns.some((run) => !known.has(run.session_id))) return;
+    let active = true;
+    void backend
+      .sessions()
+      .then((rows) => {
+        if (active) setSessionRows(rows);
+      })
+      .catch(() => undefined);
     return () => {
-      mounted = false;
-      pollNow.current = () => {};
-      window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", onVisibility);
+      active = false;
     };
-  }, []);
+  }, [open, allRuns]);
+
+  // Desktop notifications on the transitions a person waits for.
+  useEffect(
+    () =>
+      onRunTransition((run) => {
+        if (
+          run.status !== "completed" &&
+          run.status !== "failed" &&
+          run.status !== "awaiting_approval"
+        ) {
+          return;
+        }
+        const session = sessionsRef.current.find((item) => item.id === run.session_id);
+        void window.openFridayDesktop?.notify?.(
+          run.status === "awaiting_approval"
+            ? "open Friday needs approval"
+            : run.status === "completed"
+              ? "open Friday task completed"
+              : "open Friday task failed",
+          session?.title ?? "Agent task",
+        );
+      }),
+    [],
+  );
 
   useEffect(() => {
-    // Opening the panel switches to the fast cadence, but the pending wake-up
-    // was scheduled at the idle one — so the list would sit up to 15s stale in
-    // front of someone actively looking at it. Refresh on open instead.
-    if (open) pollNow.current();
-  }, [open]);
+    // Opening the panel switches to the fast cadence; refresh at once so the
+    // list is never up to 15 s stale in front of someone reading it.
+    if (open) pollNow();
+  }, [open, pollNow]);
 
   const sessionsById = useMemo(
     () => new Map(sessionRows.map((session) => [session.id, session])),
@@ -153,9 +97,7 @@ export function TaskCenter({
   async function cancel(run: RunRecord) {
     try {
       await backend.cancelRun(run.id);
-      setRuns((rows) =>
-        rows.map((item) => (item.id === run.id ? { ...item, status: "cancelled" } : item)),
-      );
+      patchRun(run.id, { status: "cancelled" });
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
     }
@@ -213,8 +155,8 @@ export function TaskCenter({
                     <RunIcon status={run.status} />
                     <span>
                       <strong>{session?.title ?? "Agent task"}</strong>
-                      <small>
-                        {friendlyStatus(run.status)} · {formatAge(run.started_at)}
+                      <small title={formatAbsolute(run.started_at)}>
+                        {friendlyStatus(run.status)} · {formatRelative(run.started_at)}
                       </small>
                     </span>
                   </button>
@@ -238,7 +180,7 @@ export function TaskCenter({
               </div>
             )}
           </div>
-          {status && <p className="inline-status error">{status}</p>}
+          {(status || pollError) && <p className="inline-status error">{status || pollError}</p>}
           <Popover.Arrow className="task-center-arrow" />
         </Popover.Content>
       </Popover.Portal>
@@ -256,11 +198,4 @@ function RunIcon({ status }: { status: RunRecord["status"] }) {
 
 function friendlyStatus(status: string): string {
   return status.replace(/_/g, " ");
-}
-
-function formatAge(timestamp: number): string {
-  const seconds = Math.max(0, Math.floor(Date.now() / 1_000 - timestamp));
-  if (seconds < 60) return `${seconds}s ago`;
-  if (seconds < 3_600) return `${Math.floor(seconds / 60)}m ago`;
-  return `${Math.floor(seconds / 3_600)}h ago`;
 }

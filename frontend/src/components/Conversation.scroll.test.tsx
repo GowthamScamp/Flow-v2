@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { forgetSession } from "../lib/modeMemory";
 import { useSession, type TimelineItem } from "../store/session";
 
 // Spy on the virtualizer rather than the DOM: jsdom does no layout, so the real
@@ -56,6 +57,8 @@ function scrolledUp(element: HTMLElement) {
 
 describe("Conversation scrolling", () => {
   beforeEach(() => {
+    // Scrolling up is remembered per conversation; each test opens it fresh.
+    forgetSession("session-1");
     virtual.measure.mockReset();
     virtual.scrollToIndex.mockReset();
     useSession.setState({

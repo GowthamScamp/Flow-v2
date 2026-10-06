@@ -1,10 +1,13 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Pencil, Search, Trash2, X } from "lucide-react";
 import type { SessionSummary } from "../api/types";
 import { backend } from "../api/client";
+import { formatAbsolute, plural } from "../lib/time";
+import { ACTIVE_RUN_STATUSES, useRunPolling, useRuns } from "../store/runs";
 import { useSession } from "../store/session";
 import { useSessionActions } from "./useSessionActions";
 import { useFocusOnMount } from "../hooks/useFocusOnMount";
+import { EmptyState, ErrorState, Skeleton } from "./ui/StateViews";
 
 /** Searchable, resumable conversation history with safe inline actions. */
 export function SessionList({
@@ -30,47 +33,45 @@ export function SessionList({
   const [title, setTitle] = useState("");
   const focusRename = useFocusOnMount<HTMLInputElement>();
   const [status, setStatus] = useState("");
-  const [activeSessionIds, setActiveSessionIds] = useState<Set<string>>(new Set());
+  const [loaded, setLoaded] = useState(false);
   const sessionId = useSession((state) => state.sessionId);
   const busy = useSession((state) => state.busy);
   const resume = useSession((state) => state.resumeSession);
   const { rename, remove: removeSession, error: actionError } = useSessionActions(refresh);
+  // One shared `/runs` poller serves this list and the Task Center.
+  useRunPolling();
+  const runs = useRuns((state) => state.runs);
+  const runRevision = useRuns((state) => state.revision);
+  const pollRuns = useRuns((state) => state.pollNow);
+  const activeSessionIds = useMemo(
+    () =>
+      new Set(
+        runs.filter((run) => ACTIVE_RUN_STATUSES.has(run.status)).map((run) => run.session_id),
+      ),
+    [runs],
+  );
 
   async function refresh() {
     try {
-      const [sessions, runs] = await Promise.all([backend.sessions(), backend.runs()]);
-      setRows(sessions);
-      setActiveSessionIds(
-        new Set(
-          runs
-            .filter((run) =>
-              [
-                "queued",
-                "running",
-                "planning",
-                "executing",
-                "verifying",
-                "awaiting_approval",
-              ].includes(run.status),
-            )
-            .map((run) => run.session_id),
-        ),
-      );
+      setRows(await backend.sessions());
       setStatus("");
     } catch (error) {
-      setRows([]);
       setStatus(error instanceof Error ? error.message : "Could not load conversation history.");
+    } finally {
+      setLoaded(true);
     }
   }
 
-  // Also on every busy edge: a run starting names a new conversation and a run
-  // finishing changes its message count, and waiting for the next poll left
-  // the row reading "(untitled) · 0 msg" beside a finished answer.
+  // On every busy edge and every run state change: a run starting names a new
+  // conversation and a run finishing changes its message count, and waiting
+  // for a fixed timer left the row reading "(untitled) · 0 messages" beside a
+  // finished answer.
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
   useEffect(() => {
-    void refresh();
-    const timer = window.setInterval(() => void refresh(), 3_000);
-    return () => window.clearInterval(timer);
-  }, [sessionId, busy]);
+    void refreshRef.current();
+    pollRuns();
+  }, [sessionId, busy, runRevision, pollRuns]);
 
   const groups = useMemo(() => {
     const normalized = query.trim().toLowerCase();
@@ -168,7 +169,7 @@ export function SessionList({
                       title={
                         row.requires_rebind
                           ? "This legacy session must be rebound to a provider and workspace."
-                          : row.title
+                          : `${row.title} · ${formatAbsolute(row.updated_at)}`
                       }
                     >
                       <strong>{row.title}</strong>
@@ -186,7 +187,7 @@ export function SessionList({
                               ? "chat"
                               : "code"}
                         </span>
-                        {row.message_count} msg
+                        {plural(row.message_count, "message")}
                         {activeSessionIds.has(row.id) ? " · running" : ""}
                         {row.requires_rebind ? " · rebind required" : ""}
                       </small>
@@ -209,15 +210,24 @@ export function SessionList({
             ))}
           </section>
         ))}
-        {!groups.length && (
-          <p className="empty-sidebar">
-            {query ? "No conversations match this search." : "No past sessions."}
-          </p>
+        {!loaded && <Skeleton rows={4} label="Loading conversations" />}
+        {loaded && status && !rows.length && (
+          <ErrorState
+            title="Could not load conversations"
+            detail={status}
+            onRetry={() => void refresh()}
+          />
+        )}
+        {loaded && !status && !groups.length && (
+          <EmptyState
+            title={query ? "No conversations match this search" : "No conversations yet"}
+            detail={query ? "Try a different word." : "Start one with New conversation."}
+          />
         )}
       </div>
-      {(status || actionError) && (
+      {((status && rows.length > 0) || actionError) && (
         <p className="session-status" role="status">
-          {status || actionError}
+          {actionError || status}
         </p>
       )}
     </div>

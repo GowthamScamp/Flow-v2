@@ -74,6 +74,49 @@
   /* Layout constants shared between the shell CSS and the compact breakpoints. */
   --sidebar-width: 17rem;
   --chat-measure: 51.25rem; /* 820px — comfortable reading measure */
+
+  /* Stacking order, lowest to highest. Every `z-index` in the stylesheets reads
+     one of these; `styles/design-values.test.ts` rejects numeric literals so the
+     layers cannot drift into an arms race again. */
+  --z-below: -1;
+  --z-raised: 1;
+  --z-sticky: 5;
+  --z-transcript-overlay: 12;
+  --z-transcript-float: 15;
+  --z-panel-backdrop: 19;
+  --z-panel: 20;
+  --z-drawer-backdrop: 24;
+  --z-drawer: 25;
+  --z-sheet-backdrop: 29;
+  --z-sheet: 30;
+  --z-floating: 45;
+  --z-popover: 60;
+  --z-dialog-backdrop: 70;
+  --z-dialog: 71;
+  --z-palette-backdrop: 80;
+  --z-palette: 81;
+  --z-modal-backdrop: 90;
+  --z-modal: 91;
+  --z-toast: 100;
+
+  /* Code blocks paint a fixed dark ground in both themes (light-theme token
+     colours on it were unreadable), so their palette is fixed too. */
+  --code-ground: #121419;
+  --code-ink: #e4e6eb;
+  --code-ink-soft: #d7dae2;
+  --code-rule: #292c33;
+  --code-label: #9297a3;
+  --code-chip: #242730;
+  --code-chip-ink: #bec1ca;
+  --code-chip-hover: #2f333e;
+
+  /* The deep ink the onboarding hero mixes its accent into. */
+  --ink-deep: #15172a;
+
+  /* Drawer shadows, by the edge they cast from. */
+  --shadow-drawer-left: 20px 0 40px rgb(var(--shadow-ink) / var(--shadow-cast));
+  --shadow-drawer-right: -20px 0 40px rgb(var(--shadow-ink) / var(--shadow-cast));
+  --shadow-drawer-up: 0 -20px 40px rgb(var(--shadow-ink) / var(--shadow-cast));
 }
 
 /* Breakpoints — two tiers, and only two.

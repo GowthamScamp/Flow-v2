@@ -127,12 +127,14 @@ def wrap_with_fallback(
         return primary
     from .duckduckgo import DuckDuckGoSearchProvider
     from .fallback import FallbackSearchProvider
+    from .observed import unwrap_observed
 
-    if primary is None or isinstance(primary, UnavailableSearchProvider):
+    adapter = None if primary is None else unwrap_observed(primary)
+    if primary is None or isinstance(adapter, UnavailableSearchProvider):
         return FallbackSearchProvider(
             [DuckDuckGoSearchProvider()], cooldown_seconds=cooldown
         )
-    if isinstance(primary, DuckDuckGoSearchProvider):
+    if isinstance(adapter, DuckDuckGoSearchProvider):
         return primary
     return FallbackSearchProvider(
         [primary, DuckDuckGoSearchProvider()], cooldown_seconds=cooldown

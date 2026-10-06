@@ -30,19 +30,54 @@ export function SettingsView({
   useEffect(() => setSection(initialSection), [initialSection]);
   const [draft, setDraft] = useState<AppSettings>(bootstrap.settings);
   const [status, setStatus] = useState("");
-  const [saving, setSaving] = useState(false);
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const refresh = useApp((state) => state.refresh);
   const adoptTheme = useTheme((state) => state.adopt);
 
   const settingsRef = useRef(bootstrap.settings);
   settingsRef.current = bootstrap.settings;
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  /** The last settings the server confirmed, serialized, to tell edits apart. */
+  const savedRef = useRef(JSON.stringify(bootstrap.settings));
+  const saveRef = useRef<(next?: AppSettings) => Promise<void>>(async () => undefined);
 
   useEffect(() => {
     // Server-side deletes clear selected profile IDs. Only replace the local
     // draft when the persisted settings revision changes, so health refreshes
-    // do not erase unrelated unsaved edits.
+    // do not erase unrelated edits that are still being saved.
     setDraft(settingsRef.current);
+    savedRef.current = JSON.stringify(settingsRef.current);
   }, [bootstrap.settings.updated_at]);
+
+  // Changes save as they are made (spec: "changes save immediately"): no Save
+  // button to forget, and nothing lost when the drawer closes (B-016).
+  useEffect(() => {
+    if (JSON.stringify(draft) === savedRef.current) return;
+    const invalid = shortcutError(draft.keyboard_shortcuts);
+    if (invalid) {
+      setStatus(invalid);
+      setSaveState("error");
+      return;
+    }
+    setSaveState("saving");
+    const timer = window.setTimeout(() => void saveRef.current(draft), 600);
+    return () => window.clearTimeout(timer);
+  }, [draft]);
+
+  // Closing the drawer flushes an edit still inside the debounce window.
+  useEffect(
+    () => () => {
+      const pending = draftRef.current;
+      if (JSON.stringify(pending) === savedRef.current) return;
+      if (shortcutError(pending.keyboard_shortcuts)) return;
+      void backend
+        .saveSettings(pending)
+        .then(() => refresh())
+        .catch(() => undefined);
+    },
+    [refresh],
+  );
 
   useEffect(() => {
     const appearance = draft.appearance;
@@ -64,9 +99,11 @@ export function SettingsView({
     const invalidShortcut = shortcutError(next.keyboard_shortcuts);
     if (invalidShortcut) {
       setStatus(invalidShortcut);
+      setSaveState("error");
       return;
     }
-    setSaving(true);
+    setSaveState("saving");
+    const sent = JSON.stringify(next);
     try {
       const saved = await backend.saveSettings(next);
       let desktopWarning = "";
@@ -77,19 +114,25 @@ export function SettingsView({
           desktopWarning = error instanceof Error ? error.message : String(error);
         }
       }
-      setDraft(saved);
+      savedRef.current = JSON.stringify(saved);
+      // Edits made while this save was in flight are kept and saved next; only
+      // an unchanged draft adopts the server's copy.
+      if (JSON.stringify(draftRef.current) === sent) setDraft(saved);
+      else setDraft({ ...draftRef.current, updated_at: saved.updated_at });
       setStatus(
         desktopWarning
-          ? `Settings saved, but desktop preferences could not be applied: ${desktopWarning}`
-          : "Settings saved",
+          ? `Saved, but desktop preferences could not be applied: ${desktopWarning}`
+          : "",
       );
+      setSaveState(desktopWarning ? "error" : "saved");
       await refresh();
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
-    } finally {
-      setSaving(false);
+      setSaveState("error");
     }
   }
+
+  saveRef.current = saveSettings;
 
   const current = SETTINGS_SECTIONS.find((item) => item.id === section);
   /**
@@ -102,6 +145,25 @@ export function SettingsView({
     <div className="settings-layout">
       {/* No heading of its own: the drawer that hosts this already titles it
           "Settings", and a second "Settings" just below read as a glitch. */}
+      {/* Below 820px the nav row cannot show 13 sections; a picker can (B-037). */}
+      <label className="settings-nav-select">
+        <span className="sr-only">Settings section</span>
+        <select
+          value={section === "limits" ? "agent" : section}
+          onChange={(event) => {
+            const next = event.target.value as Section;
+            setSection(next);
+            setStatus("");
+            onSectionChange?.(next);
+          }}
+        >
+          {SETTINGS_SECTIONS.map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.label}
+            </option>
+          ))}
+        </select>
+      </label>
       <nav className="settings-nav" aria-label="Settings sections">
         {SETTINGS_SECTIONS.map((item) => (
           <button
@@ -186,15 +248,21 @@ export function SettingsView({
         {section === "audit" && <AuditSection />}
 
         {!selfSaving.includes(section) && (
-          <div className="settings-footer">
-            <span role="status">{status}</span>
-            <button
-              className="primary-action"
-              disabled={saving}
-              onClick={() => void saveSettings()}
-            >
-              {saving ? "Saving…" : "Save changes"}
-            </button>
+          <div className={`settings-footer settings-autosave ${saveState}`}>
+            <span role="status" aria-live="polite">
+              {saveState === "saving"
+                ? "Saving…"
+                : saveState === "saved"
+                  ? "All changes saved"
+                  : saveState === "error"
+                    ? status || "Changes could not be saved."
+                    : "Changes save automatically."}
+            </span>
+            {saveState === "error" && (
+              <button className="quiet-action" onClick={() => void saveSettings()}>
+                Try again
+              </button>
+            )}
           </div>
         )}
       </section>

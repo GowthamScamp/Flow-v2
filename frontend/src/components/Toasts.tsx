@@ -1,21 +1,23 @@
 import { useEffect, useRef } from "react";
-import { AlertTriangle, Info, X, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Info, X, XCircle } from "lucide-react";
 import { useSession } from "../store/session";
+import { useToasts, type Toast } from "../store/toasts";
 
 const AUTO_DISMISS_MS = 8_000;
 
 /**
- * Renders the session store's notification feed as dismissible toasts.
+ * The session store's notification feed and client toasts, as one stack.
  * Info/warning toasts auto-expire; errors stay until dismissed.
  */
 export function Toasts() {
   const notifications = useSession((s) => s.notifications);
   const dismiss = useSession((s) => s.dismissNotification);
+  const toasts = useToasts((s) => s.toasts);
   const timers = useRef(new Map<string, number>());
 
   useEffect(() => {
     const active = new Set<string>();
-    notifications.forEach((item, index) => {
+    notifications.forEach((item) => {
       const key = `${item.level}:${item.title}:${item.message}`;
       active.add(key);
       if (item.level !== "error" && !timers.current.has(key)) {
@@ -31,7 +33,6 @@ export function Toasts() {
           }, AUTO_DISMISS_MS),
         );
       }
-      void index;
     });
     for (const [key, timer] of timers.current) {
       if (!active.has(key)) {
@@ -49,20 +50,12 @@ export function Toasts() {
     };
   }, []);
 
-  if (notifications.length === 0) return null;
+  if (notifications.length === 0 && toasts.length === 0) return null;
   return (
     <div className="toast-stack" role="region" aria-live="polite" aria-label="Notifications">
       {notifications.map((item, index) => (
         <div key={`${index}:${item.title}:${item.message}`} className={`toast toast-${item.level}`}>
-          <span className="toast-icon" aria-hidden>
-            {item.level === "error" ? (
-              <XCircle size={15} />
-            ) : item.level === "warning" ? (
-              <AlertTriangle size={15} />
-            ) : (
-              <Info size={15} />
-            )}
-          </span>
+          <ToastIcon level={item.level} />
           <span className="toast-text">
             <strong>{item.title}</strong>
             <span>{item.message}</span>
@@ -77,6 +70,64 @@ export function Toasts() {
           </button>
         </div>
       ))}
+      {toasts.map((item) => (
+        <ClientToast key={item.id} toast={item} />
+      ))}
     </div>
+  );
+}
+
+function ClientToast({ toast }: { toast: Toast }) {
+  const dismiss = useToasts((s) => s.dismiss);
+  useEffect(() => {
+    const timeout = toast.timeoutMs ?? (toast.level === "error" ? 0 : AUTO_DISMISS_MS);
+    if (!timeout) return;
+    const timer = window.setTimeout(() => dismiss(toast.id), timeout);
+    return () => window.clearTimeout(timer);
+  }, [dismiss, toast.id, toast.level, toast.timeoutMs]);
+  return (
+    <div className={`toast toast-${toast.level === "success" ? "info" : toast.level}`}>
+      <ToastIcon level={toast.level} />
+      <span className="toast-text">
+        <strong>{toast.title}</strong>
+        {toast.message && <span>{toast.message}</span>}
+      </span>
+      {toast.action && (
+        <button
+          type="button"
+          className="toast-action"
+          onClick={() => {
+            toast.action?.run();
+            dismiss(toast.id);
+          }}
+        >
+          {toast.action.label}
+        </button>
+      )}
+      <button
+        type="button"
+        className="toast-dismiss"
+        aria-label={`Dismiss: ${toast.title}`}
+        onClick={() => dismiss(toast.id)}
+      >
+        <X size={13} aria-hidden />
+      </button>
+    </div>
+  );
+}
+
+function ToastIcon({ level }: { level: string }) {
+  return (
+    <span className="toast-icon" aria-hidden>
+      {level === "error" ? (
+        <XCircle size={15} />
+      ) : level === "warning" ? (
+        <AlertTriangle size={15} />
+      ) : level === "success" ? (
+        <CheckCircle2 size={15} />
+      ) : (
+        <Info size={15} />
+      )}
+    </span>
   );
 }

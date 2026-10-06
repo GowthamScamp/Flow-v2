@@ -11,6 +11,8 @@ import {
   Search,
 } from "lucide-react";
 import type { Bootstrap } from "../api/types";
+import { isAppMode } from "../lib/modeMemory";
+import { ModeSwitcher } from "./ModeSwitcher";
 
 type WorkspaceProfile = Bootstrap["workspaces"][number];
 
@@ -66,11 +68,13 @@ export function TopBar(props: Props) {
 
   return (
     <header className="topbar">
-      <Tip label="Back to workspaces">
+      <Tip label="Back to this mode's home">
         <button className="icon-button" onClick={props.onBack} aria-label="Back to mode home">
           <ArrowLeft aria-hidden size={17} />
         </button>
       </Tip>
+      {/* Always reachable, also when the sidebar (and its switcher) is hidden. */}
+      {props.showSidebarToggle && isAppMode(props.mode) && <ModeSwitcher current={props.mode} />}
       {props.showSidebarToggle && (
         <Tip label="Toggle sidebar">
           <button

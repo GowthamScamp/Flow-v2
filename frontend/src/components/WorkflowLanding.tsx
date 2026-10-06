@@ -12,10 +12,12 @@ import { backend } from "../api/client";
 import { useNavigate } from "../app/navigation";
 import type { Bootstrap, SessionSummary } from "../api/types";
 import { FridayLogo } from "./brand/FridayLogo";
+import { ModeSwitcher } from "./ModeSwitcher";
 import { SessionEntry } from "./SessionEntry";
 import { ThemeToggle } from "./ThemeToggle";
 import { useApp } from "../store/app";
 import { researchCapability } from "../lib/researchCapability";
+import { formatRelative, plural } from "../lib/time";
 import { Tip } from "./Tip";
 
 export function WorkflowLanding({
@@ -93,6 +95,7 @@ export function WorkflowLanding({
           <FridayLogo size={22} />
           open Friday
         </span>
+        <ModeSwitcher current="home" />
         <div>
           {health === "unconfigured" ? (
             <span className="hub-health">
@@ -133,11 +136,11 @@ export function WorkflowLanding({
       )}
 
       <section className="workflow-hero">
-        <p className="eyebrow">Choose a workspace</p>
+        <p className="eyebrow">Choose a mode</p>
         <h1>What would you like to work on?</h1>
         <p>
-          Chat, code, or research — each with its own focused workspace. Your conversations,
-          projects, reports, and active tasks stay available in all three.
+          Chat, code, or research — each mode keeps its own conversations. Your projects, reports,
+          and active tasks stay available in all three.
         </p>
       </section>
 
@@ -146,21 +149,21 @@ export function WorkflowLanding({
           icon={<MessageCircle aria-hidden size={22} />}
           title="Chat"
           description="Think out loud, draft, and explore ideas."
-          detail={`${counts.chat} saved conversation${counts.chat === 1 ? "" : "s"}`}
+          detail={plural(counts.chat, "saved conversation")}
           onOpen={() => navigate("/chat")}
         />
         <WorkflowCard
           icon={<Braces aria-hidden size={22} />}
           title="Coding Assistant"
           description="Explore, edit, run, and verify projects."
-          detail={`${counts.coding} saved conversation${counts.coding === 1 ? "" : "s"}`}
+          detail={plural(counts.coding, "saved conversation")}
           onOpen={() => navigate("/coding")}
         />
         <WorkflowCard
           icon={<FlaskConical aria-hidden size={22} />}
           title="Research Assistant"
           description="Investigate questions, evaluate sources, and create reports."
-          detail={`${counts.research} saved conversation${counts.research === 1 ? "" : "s"}`}
+          detail={plural(counts.research, "saved conversation")}
           onOpen={() => navigate("/research")}
         />
       </section>
@@ -278,7 +281,7 @@ function RecentSession({
           )}
         </span>
       }
-      subtitle={`${label} · ${session.message_count} messages`}
+      subtitle={`${label} · ${plural(session.message_count, "message")} · ${formatRelative(session.updated_at)}`}
       onOpen={() => navigate(`/${mode}/${session.id}`)}
       onChanged={onChanged}
     />
