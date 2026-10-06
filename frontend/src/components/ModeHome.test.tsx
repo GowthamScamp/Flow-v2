@@ -157,8 +157,8 @@ describe("ModeHome", () => {
     fireEvent.click(screen.getByRole("button", { name: "Delete 2" }));
 
     await waitFor(() => expect(backend.deleteSession).toHaveBeenCalledTimes(2));
-    expect(backend.deleteSession).toHaveBeenCalledWith("s1");
-    expect(backend.deleteSession).toHaveBeenCalledWith("bulk-0");
+    expect(backend.deleteSession).toHaveBeenCalledWith("s1", { undoable: true });
+    expect(backend.deleteSession).toHaveBeenCalledWith("bulk-0", { undoable: true });
     expect(refresh).toHaveBeenCalled();
   });
 
@@ -198,14 +198,14 @@ describe("ModeHome", () => {
     ).toBeInTheDocument();
   });
 
-  it("asks before deleting and reloads the list once confirmed", async () => {
+  it("deletes one conversation undoably and reloads the list", async () => {
     renderHome();
 
     fireEvent.click(screen.getByRole("button", { name: "Delete Refactor the parser" }));
-    expect(await screen.findByText("Delete “Refactor the parser”?")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
 
-    await waitFor(() => expect(backend.deleteSession).toHaveBeenCalledWith("s1"));
+    await waitFor(() =>
+      expect(backend.deleteSession).toHaveBeenCalledWith("s1", { undoable: true }),
+    );
     expect(refresh).toHaveBeenCalled();
   });
 

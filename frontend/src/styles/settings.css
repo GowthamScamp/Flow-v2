@@ -842,3 +842,55 @@
   line-height: var(--leading-snug);
   resize: vertical;
 }
+
+/* --- Chat settings (4.6) -------------------------------------------------- */
+.setting-row-stacked {
+  display: grid;
+  gap: var(--friday-space-1);
+}
+
+.setting-row-stacked textarea {
+  width: 100%;
+  min-height: 5rem;
+  resize: vertical;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--friday-radius-sm);
+  padding: var(--friday-space-2);
+  background: var(--ground);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-base);
+}
+
+.setting-row-stacked small {
+  color: var(--text-faint);
+  font-size: var(--text-sm);
+}
+
+.settings-subsection {
+  display: grid;
+  gap: var(--friday-space-2);
+}
+
+.settings-subsection > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--friday-space-2);
+}
+
+.settings-subsection h3 {
+  margin: 0;
+  font-size: var(--text-md);
+}
+
+.settings-subsection p {
+  margin: 0;
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+}
+
+.preset-card {
+  display: grid;
+  gap: var(--friday-space-2);
+}

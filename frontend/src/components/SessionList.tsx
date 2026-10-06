@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, Pencil, Search, Trash2, X } from "lucide-react";
-import type { SessionSummary } from "../api/types";
+import { Check, Pencil, Pin, PinOff, Search, Trash2, X } from "lucide-react";
+import type { SearchResult, SessionSummary } from "../api/types";
 import { backend } from "../api/client";
 import { formatAbsolute, plural } from "../lib/time";
 import { ACTIVE_RUN_STATUSES, useRunPolling, useRuns } from "../store/runs";
@@ -37,7 +37,16 @@ export function SessionList({
   const sessionId = useSession((state) => state.sessionId);
   const busy = useSession((state) => state.busy);
   const resume = useSession((state) => state.resumeSession);
-  const { rename, remove: removeSession, error: actionError } = useSessionActions(refresh);
+  const titleRevision = useSession((state) => state.titleRevision);
+  const {
+    rename,
+    remove: removeSession,
+    togglePin,
+    error: actionError,
+  } = useSessionActions(refresh);
+  // Full-text results (titles and message text) while a query is typed.
+  const [hits, setHits] = useState<SearchResult[] | null>(null);
+  const [searching, setSearching] = useState(false);
   // One shared `/runs` poller serves this list and the Task Center.
   useRunPolling();
   const runs = useRuns((state) => state.runs);
@@ -71,7 +80,36 @@ export function SessionList({
   useEffect(() => {
     void refreshRef.current();
     pollRuns();
-  }, [sessionId, busy, runRevision, pollRuns]);
+  }, [sessionId, busy, runRevision, pollRuns, titleRevision]);
+
+  useEffect(() => {
+    const text = query.trim();
+    if (text.length < 2) {
+      setHits(null);
+      setSearching(false);
+      return;
+    }
+    let current = true;
+    setSearching(true);
+    const timer = window.setTimeout(() => {
+      void backend
+        .searchConversations(text, mode)
+        .then((results) => {
+          if (current) setHits(results);
+        })
+        .catch(() => {
+          // Fall back to the title filter below rather than an empty list.
+          if (current) setHits(null);
+        })
+        .finally(() => {
+          if (current) setSearching(false);
+        });
+    }, 250);
+    return () => {
+      current = false;
+      window.clearTimeout(timer);
+    };
+  }, [query, mode]);
 
   const groups = useMemo(() => {
     const normalized = query.trim().toLowerCase();
@@ -80,7 +118,11 @@ export function SessionList({
       ? byMode.filter((row) => `${row.title} ${row.mode}`.toLowerCase().includes(normalized))
       : byMode;
     const result = new Map<string, SessionSummary[]>();
+    // Pinned conversations lead, whatever their age.
+    const pinned = filtered.filter((row) => row.pinned);
+    if (pinned.length) result.set("Pinned", pinned);
     for (const row of filtered) {
+      if (row.pinned) continue;
       const bucket = sessionBucket(row.updated_at);
       result.set(bucket, [...(result.get(bucket) ?? []), row]);
     }
@@ -119,97 +161,146 @@ export function SessionList({
       </div>
 
       <div className="session-groups">
-        {groups.map(([group, sessions]) => (
-          <section key={group}>
-            <header>{group}</header>
-            {sessions.map((row) => (
+        {hits !== null && (
+          <section aria-label="Search results">
+            <header>{searching ? "Searching…" : plural(hits.length, "match", "matches")}</header>
+            {hits.map((hit) => (
               <div
-                key={row.id}
-                className={`session-row ${row.id === sessionId ? "active" : ""} ${activeSessionIds.has(row.id) ? "running" : ""}`}
+                key={hit.session_id}
+                className={`session-row session-hit ${hit.session_id === sessionId ? "active" : ""}`}
               >
-                {editing === row.id ? (
-                  <form
-                    className="session-rename"
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      void saveRename(row);
-                    }}
-                  >
-                    <input
-                      ref={focusRename}
-                      maxLength={200}
-                      value={title}
-                      onChange={(event) => setTitle(event.target.value)}
-                      aria-label="Conversation title"
-                    />
-                    <button type="submit" disabled={!title.trim()} aria-label="Save title">
-                      <Check aria-hidden size={12} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setEditing(null)}
-                      aria-label="Cancel rename"
-                    >
-                      <X aria-hidden size={12} />
-                    </button>
-                  </form>
-                ) : (
-                  <>
-                    <button
-                      className="session-open"
-                      onClick={() => {
-                        if (busy || row.requires_rebind) return;
-                        if (onOpenSession) {
-                          onOpenSession(row.id);
-                        } else {
-                          resume(row.id);
-                        }
-                      }}
-                      disabled={busy || row.requires_rebind}
-                      title={
-                        row.requires_rebind
-                          ? "This legacy session must be rebound to a provider and workspace."
-                          : `${row.title} · ${formatAbsolute(row.updated_at)}`
-                      }
-                    >
-                      <strong>{row.title}</strong>
-                      <small>
-                        {/* The mode a conversation was created in, shown as a
-                            badge because it can never be changed in place. */}
-                        <span
-                          className={`mode-badge ${
-                            row.mode === "research" ? "research" : row.mode === "chat" ? "chat" : ""
-                          }`}
-                        >
-                          {row.mode === "research"
-                            ? "research"
-                            : row.mode === "chat"
-                              ? "chat"
-                              : "code"}
-                        </span>
-                        {plural(row.message_count, "message")}
-                        {activeSessionIds.has(row.id) ? " · running" : ""}
-                        {row.requires_rebind ? " · rebind required" : ""}
-                      </small>
-                    </button>
-                    <div className="session-actions">
-                      <button onClick={() => beginRename(row)} aria-label={`Rename ${row.title}`}>
-                        <Pencil aria-hidden size={11} />
-                      </button>
-                      <button
-                        onClick={() => void remove(row)}
-                        disabled={busy && row.id === sessionId}
-                        aria-label={`Delete ${row.title}`}
-                      >
-                        <Trash2 aria-hidden size={11} />
-                      </button>
-                    </div>
-                  </>
-                )}
+                <button
+                  className="session-open"
+                  disabled={busy}
+                  onClick={() => {
+                    if (busy) return;
+                    if (onOpenSession) onOpenSession(hit.session_id);
+                    else resume(hit.session_id);
+                  }}
+                  title={`${hit.title} · ${formatAbsolute(hit.updated_at)}`}
+                >
+                  <strong>{hit.title}</strong>
+                  <small className="session-snippet">
+                    {hit.snippet.map((segment, index) =>
+                      segment.match ? (
+                        <mark key={index}>{segment.text}</mark>
+                      ) : (
+                        <span key={index}>{segment.text}</span>
+                      ),
+                    )}
+                  </small>
+                </button>
               </div>
             ))}
           </section>
-        ))}
+        )}
+        {hits === null &&
+          groups.map(([group, sessions]) => (
+            <section key={group}>
+              <header>{group}</header>
+              {sessions.map((row) => (
+                <div
+                  key={row.id}
+                  className={`session-row ${row.id === sessionId ? "active" : ""} ${activeSessionIds.has(row.id) ? "running" : ""}`}
+                >
+                  {editing === row.id ? (
+                    <form
+                      className="session-rename"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        void saveRename(row);
+                      }}
+                    >
+                      <input
+                        ref={focusRename}
+                        maxLength={200}
+                        value={title}
+                        onChange={(event) => setTitle(event.target.value)}
+                        aria-label="Conversation title"
+                      />
+                      <button type="submit" disabled={!title.trim()} aria-label="Save title">
+                        <Check aria-hidden size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditing(null)}
+                        aria-label="Cancel rename"
+                      >
+                        <X aria-hidden size={12} />
+                      </button>
+                    </form>
+                  ) : (
+                    <>
+                      <button
+                        className="session-open"
+                        onClick={() => {
+                          if (busy || row.requires_rebind) return;
+                          if (onOpenSession) {
+                            onOpenSession(row.id);
+                          } else {
+                            resume(row.id);
+                          }
+                        }}
+                        disabled={busy || row.requires_rebind}
+                        title={
+                          row.requires_rebind
+                            ? "This legacy session must be rebound to a provider and workspace."
+                            : `${row.title} · ${formatAbsolute(row.updated_at)}`
+                        }
+                      >
+                        <strong>{row.title}</strong>
+                        <small>
+                          {/* The mode a conversation was created in, shown as a
+                            badge because it can never be changed in place. */}
+                          <span
+                            className={`mode-badge ${
+                              row.mode === "research"
+                                ? "research"
+                                : row.mode === "chat"
+                                  ? "chat"
+                                  : ""
+                            }`}
+                          >
+                            {row.mode === "research"
+                              ? "research"
+                              : row.mode === "chat"
+                                ? "chat"
+                                : "code"}
+                          </span>
+                          {plural(row.message_count, "message")}
+                          {activeSessionIds.has(row.id) ? " · running" : ""}
+                          {row.requires_rebind ? " · rebind required" : ""}
+                        </small>
+                      </button>
+                      <div className="session-actions">
+                        <button
+                          onClick={() => void togglePin(row)}
+                          aria-label={row.pinned ? `Unpin ${row.title}` : `Pin ${row.title}`}
+                          aria-pressed={Boolean(row.pinned)}
+                        >
+                          {row.pinned ? (
+                            <PinOff aria-hidden size={11} />
+                          ) : (
+                            <Pin aria-hidden size={11} />
+                          )}
+                        </button>
+                        <button onClick={() => beginRename(row)} aria-label={`Rename ${row.title}`}>
+                          <Pencil aria-hidden size={11} />
+                        </button>
+                        <button
+                          onClick={() => void remove(row)}
+                          disabled={busy && row.id === sessionId}
+                          aria-label={`Delete ${row.title}`}
+                        >
+                          <Trash2 aria-hidden size={11} />
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              ))}
+            </section>
+          ))}
         {!loaded && <Skeleton rows={4} label="Loading conversations" />}
         {loaded && status && !rows.length && (
           <ErrorState
@@ -218,7 +309,7 @@ export function SessionList({
             onRetry={() => void refresh()}
           />
         )}
-        {loaded && !status && !groups.length && (
+        {loaded && !status && hits === null && !groups.length && (
           <EmptyState
             title={query ? "No conversations match this search" : "No conversations yet"}
             detail={query ? "Try a different word." : "Start one with New conversation."}

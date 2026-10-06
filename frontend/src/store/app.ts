@@ -4,7 +4,7 @@ import type { Bootstrap } from "../api/types";
 
 /** Surfaces that share the single artifact panel on the right of the workbench. */
 export type ArtifactTab =
-  "plan" | "files" | "changes" | "graph" | "library" | "sources" | "report" | "output";
+  "plan" | "files" | "changes" | "graph" | "library" | "sources" | "report" | "canvas" | "output";
 
 export const ARTIFACT_TABS: readonly ArtifactTab[] = [
   "plan",
@@ -14,6 +14,7 @@ export const ARTIFACT_TABS: readonly ArtifactTab[] = [
   "library",
   "sources",
   "report",
+  "canvas",
   "output",
 ] as const;
 
@@ -47,6 +48,9 @@ interface AppState {
   /** The Ctrl+/ keyboard shortcut reference, openable from any screen. */
   shortcutsOpen: boolean;
   setShortcutsOpen: (open: boolean) => void;
+  /** The canvas shown in the Canvas tab; null shows the newest. */
+  canvasId: string | null;
+  setCanvasId: (id: string | null) => void;
 }
 
 const uiKey = "friday:workbench-ui";
@@ -169,4 +173,6 @@ export const useApp = create<AppState>((set, get) => ({
   },
   shortcutsOpen: false,
   setShortcutsOpen: (shortcutsOpen) => set({ shortcutsOpen }),
+  canvasId: null,
+  setCanvasId: (canvasId) => set({ canvasId }),
 }));

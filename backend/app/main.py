@@ -31,6 +31,8 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import config as config_module
+from .api_chat import CANVAS_BODY_LIMIT, IMPORT_BODY_LIMIT, attachment_service
+from .api_chat import router as api_chat_router
 from .api_v1 import router as api_v1_router
 from .auth import auth_required
 from .desktop_control import router as desktop_control_router
@@ -68,6 +70,9 @@ async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
         await store.interrupt_incomplete_runs()
         await store.interrupt_incomplete_documents()
         await store.prune_empty_sessions()
+        # Deletions whose undo window ran out while the app was closed.
+        if await store.purge_deleted():
+            await attachment_service(store).purge_unreferenced()
         try:
             yield
         finally:
@@ -97,6 +102,12 @@ app.add_middleware(
     route_limits=(
         ("POST", re.compile(r"/api/v1/documents"), LIBRARY_UPLOAD_BODY),
         ("POST", re.compile(r"/api/v1/documents/[^/]+/reindex"), LIBRARY_UPLOAD_BODY),
+        # A 32 MB PDF as base64, and a long conversation exported as JSON.
+        ("POST", re.compile(r"/api/v1/attachments"), IMPORT_BODY_LIMIT),
+        ("POST", re.compile(r"/api/v1/sessions/import"), IMPORT_BODY_LIMIT),
+        # A canvas holds up to 2 MiB of text, JSON-escaped.
+        ("POST", re.compile(r"/api/v1/sessions/[^/]+/canvas"), CANVAS_BODY_LIMIT),
+        ("PUT", re.compile(r"/api/v1/canvas/[^/]+"), CANVAS_BODY_LIMIT),
     ),
 )
 app.add_exception_handler(RequestValidationError, safe_validation_error)
@@ -120,6 +131,7 @@ if not auth_required():
     )
 
 app.include_router(api_v1_router)
+app.include_router(api_chat_router)
 app.include_router(desktop_control_router)
 
 

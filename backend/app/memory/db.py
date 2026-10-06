@@ -26,19 +26,24 @@ import json
 import sqlite3
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
-from ..agent.content import content_text, parts_from_json, parts_json
-from ..agent.events import ChatMessage, ToolCall
+from ..agent.content import content_text, parts_json
+from ..agent.events import ChatMessage
 from ..file_security import ensure_private_directory, ensure_private_file
 from ..migrations import backup_before_upgrade, execute_statements
 from ..usage import ModelCallRecord, UsageReport, usage_totals
+from . import catalog, tree
 
-_SCHEMA_VERSION = 11
+_SCHEMA_VERSION = 12
+_T = TypeVar("_T")
+
+#: How long a deleted conversation can be restored before it is purged.
+SOFT_DELETE_GRACE_SECONDS = 15 * 60
 
 
 class SessionStoreError(RuntimeError):
@@ -288,6 +293,12 @@ class SessionRow:
     permission_snapshot: dict[str, object] | None = None
     context_summary: str | None = None
     requires_rebind: bool = False
+    pinned_at: float | None = None
+    deleted_at: float | None = None
+    project_id: str | None = None
+    #: Per-conversation model, effort and system prompt overrides (4.6).
+    settings: dict[str, object] | None = None
+    active_leaf_id: int | None = None
 
 
 @dataclass
@@ -462,6 +473,7 @@ class SessionStore:
                 (9, self._migrate_to_9),
                 (10, self._migrate_to_10),
                 (11, self._migrate_to_11),
+                (12, self._migrate_to_12),
             )
             for version, apply in migrations:
                 if current < version:
@@ -565,6 +577,50 @@ class SessionStore:
         conn.execute(
             "INSERT OR IGNORE INTO session_migrations(version, applied_at) "
             "VALUES (11, ?)",
+            (time.time(),),
+        )
+
+    @staticmethod
+    def _migrate_to_12(conn: sqlite3.Connection) -> None:
+        """Chat mode: branches, kept thinking, pins, soft delete, search, projects.
+
+        Existing conversations become single-branch trees, and the search
+        indexes are filled from what is already stored.
+        """
+
+        def add(table: str, columns: dict[str, str]) -> None:
+            existing = {
+                row["name"] for row in conn.execute(f"PRAGMA table_info({table})")
+            }
+            for name, definition in columns.items():
+                if name not in existing:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
+
+        add("messages", {"parent_id": "INTEGER", "reasoning": "TEXT", "run_id": "TEXT"})
+        add(
+            "sessions",
+            {
+                "active_leaf_id": "INTEGER",
+                "pinned_at": "REAL",
+                "deleted_at": "REAL",
+                "project_id": "TEXT",
+                "settings_json": "TEXT",
+            },
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_messages_parent "
+            "ON messages(session_id, parent_id)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_sessions_project ON sessions(project_id)"
+        )
+        tree.backfill(conn)
+        execute_statements(conn, catalog.CATALOG_SCHEMA)
+        execute_statements(conn, catalog.SEARCH_SCHEMA)
+        catalog.backfill_search(conn)
+        conn.execute(
+            "INSERT OR IGNORE INTO session_migrations(version, applied_at) "
+            "VALUES (12, ?)",
             (time.time(),),
         )
 
@@ -750,9 +806,12 @@ class SessionStore:
             parts_json(message.content) if isinstance(message.content, list) else None,
             int(message.incomplete),
             message.error_code,
+            message.display_reasoning,
         )
 
-    def _append_many_sync(self, session_id: str, messages: list[ChatMessage]) -> None:
+    def _append_many_sync(
+        self, session_id: str, messages: list[ChatMessage], run_id: str | None = None
+    ) -> None:
         """Write a batch of messages in **one** connection and one transaction.
 
         The naive shape — loop and call a single-message append — cost one
@@ -774,48 +833,56 @@ class SessionStore:
                 (session_id,),
             ).fetchone()
             start = row["next"]
-            conn.executemany(
-                "INSERT INTO messages "
-                "(session_id, seq, role, content, "
-                "tool_calls, tool_call_id, name, "
-                "created_at, content_parts, incomplete, error_code) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                [
-                    self._row_values(session_id, start + i, m, now)
-                    for i, m in enumerate(messages)
-                ],
-            )
+            # Each message continues the active branch: its parent is the leaf,
+            # and it becomes the new leaf.
+            parent = tree.active_leaf(conn, session_id)
+            for index, message in enumerate(messages):
+                cursor = conn.execute(
+                    "INSERT INTO messages "
+                    "(session_id, seq, role, content, "
+                    "tool_calls, tool_call_id, name, "
+                    "created_at, content_parts, incomplete, error_code, reasoning, "
+                    "parent_id, run_id) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        *self._row_values(session_id, start + index, message, now),
+                        parent,
+                        run_id,
+                    ),
+                )
+                parent = cursor.lastrowid
             conn.execute(
-                "UPDATE sessions SET updated_at = ? WHERE id = ?", (now, session_id)
+                "UPDATE sessions SET updated_at = ?, active_leaf_id = ? WHERE id = ?",
+                (now, parent, session_id),
             )
 
     def _append_sync(self, session_id: str, message: ChatMessage) -> None:
         self._append_many_sync(session_id, [message])
 
-    def _messages_sync(self, session_id: str) -> list[ChatMessage]:
+    def _path_sync(self, session_id: str) -> list[tree.PathEntry]:
         with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT role, content, content_parts, tool_calls, tool_call_id, name, "
-                "incomplete, error_code "
-                "FROM messages WHERE session_id = ? ORDER BY seq",
-                (session_id,),
-            ).fetchall()
-        return [
-            ChatMessage(
-                role=r["role"],
-                content=parts_from_json(r["content_parts"])
-                if r["content_parts"] is not None
-                else r["content"],
-                tool_calls=[ToolCall(**tc) for tc in json.loads(r["tool_calls"])]
-                if r["tool_calls"]
-                else [],
-                tool_call_id=r["tool_call_id"],
-                name=r["name"],
-                incomplete=bool(r["incomplete"]),
-                error_code=r["error_code"],
-            )
-            for r in rows
-        ]
+            return tree.active_path(conn, session_id)
+
+    def _messages_sync(self, session_id: str) -> list[ChatMessage]:
+        """The active branch, oldest first: what the model sees and is shown."""
+
+        messages: list[ChatMessage] = []
+        for entry in self._path_sync(session_id):
+            entry.message.display_reasoning = entry.reasoning
+            messages.append(entry.message)
+        return messages
+
+    def _begin_branch_sync(self, session_id: str, seq: int) -> list[tree.PathEntry]:
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            tree.begin_branch(conn, session_id, seq)
+            return tree.active_path(conn, session_id)
+
+    def _select_branch_sync(self, session_id: str, seq: int) -> list[tree.PathEntry]:
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            tree.select_branch(conn, session_id, seq)
+            return tree.active_path(conn, session_id)
 
     # One definition of the session projection, used by both readers below.
     _SESSION_SELECT = (
@@ -849,12 +916,23 @@ class SessionStore:
             permission_snapshot=parsed("permission_snapshot"),
             context_summary=r["context_summary"],
             requires_rebind=bool(r["requires_rebind"]),
+            pinned_at=r["pinned_at"],
+            deleted_at=r["deleted_at"],
+            project_id=r["project_id"],
+            settings=parsed("settings_json"),
+            active_leaf_id=r["active_leaf_id"],
         )
 
-    def _sessions_sync(self, limit: int) -> list[SessionRow]:
+    def _sessions_sync(
+        self, limit: int, project_id: str | None = None
+    ) -> list[SessionRow]:
+        project_clause = " AND s.project_id = ?" if project_id is not None else ""
+        project_args: tuple[str, ...] = (project_id,) if project_id is not None else ()
         with self._connect() as conn:
             rows = conn.execute(
-                f"{self._SESSION_SELECT} ORDER BY s.updated_at DESC LIMIT ?", (limit,)
+                f"{self._SESSION_SELECT} WHERE s.deleted_at IS NULL{project_clause} "
+                "ORDER BY s.updated_at DESC LIMIT ?",
+                (*project_args, limit),
             ).fetchall()
         return [self._to_session_row(r) for r in rows]
 
@@ -864,12 +942,49 @@ class SessionStore:
                 "UPDATE sessions SET title = ? WHERE id = ?", (title, session_id)
             )
 
-    def _get_session_sync(self, session_id: str) -> SessionRow | None:
+    def _get_session_sync(
+        self, session_id: str, include_deleted: bool = False
+    ) -> SessionRow | None:
+        # A conversation in its undo window is gone as far as everything but
+        # the restore path is concerned.
+        deleted_clause = "" if include_deleted else " AND s.deleted_at IS NULL"
         with self._connect() as conn:
             r = conn.execute(
-                f"{self._SESSION_SELECT} WHERE s.id = ?", (session_id,)
+                f"{self._SESSION_SELECT} WHERE s.id = ?{deleted_clause}", (session_id,)
             ).fetchone()
         return None if r is None else self._to_session_row(r)
+
+    def _soft_delete_sync(self, session_id: str) -> bool:
+        with self._connect() as conn:
+            cursor = conn.execute(
+                "UPDATE sessions SET deleted_at = ? "
+                "WHERE id = ? AND deleted_at IS NULL",
+                (time.time(), session_id),
+            )
+        return cursor.rowcount > 0
+
+    def _restore_sync(self, session_id: str) -> bool:
+        with self._connect() as conn:
+            cursor = conn.execute(
+                "UPDATE sessions SET deleted_at = NULL WHERE id = ? "
+                "AND deleted_at IS NOT NULL",
+                (session_id,),
+            )
+        return cursor.rowcount > 0
+
+    def _purge_deleted_sync(self, older_than: float) -> list[str]:
+        """Permanently remove conversations whose undo window has passed."""
+
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id FROM sessions WHERE deleted_at IS NOT NULL "
+                "AND deleted_at < ?",
+                (older_than,),
+            ).fetchall()
+        purged = [str(row["id"]) for row in rows]
+        for session_id in purged:
+            self._delete_sync(session_id)
+        return purged
 
     def _delete_sync(self, session_id: str) -> None:
         with self._connect() as conn:
@@ -939,19 +1054,27 @@ class SessionStore:
             "permission_snapshot",
             "context_summary",
             "requires_rebind",
+            "pinned_at",
+            "project_id",
+            "settings_json",
         }
         values: dict[str, object] = {}
         for key, value in fields.items():
             if key not in allowed:
                 continue
-            if key.endswith("_snapshot") and isinstance(value, dict):
+            if (key.endswith("_snapshot") or key == "settings_json") and isinstance(
+                value, dict
+            ):
                 value = json.dumps(value)
             if key == "requires_rebind":
                 value = int(bool(value))
             values[key] = value
         if not values:
             return False
-        values["updated_at"] = time.time()
+        # Pinning or filing a conversation is not activity in it; leave its
+        # place in the recency order alone.
+        if set(values) - {"pinned_at", "project_id", "requires_rebind"}:
+            values["updated_at"] = time.time()
         assignments = ", ".join(f"{key} = ?" for key in values)
         with self._connect() as conn:
             cursor = conn.execute(
@@ -1826,18 +1949,173 @@ class SessionStore:
     async def append(self, session_id: str, message: ChatMessage) -> None:
         await asyncio.to_thread(self._append_sync, session_id, message)
 
-    async def append_many(self, session_id: str, messages: list[ChatMessage]) -> None:
-        """Persist a batch — one connection, one transaction, one thread hop."""
-        await asyncio.to_thread(self._append_many_sync, session_id, list(messages))
+    async def append_many(
+        self,
+        session_id: str,
+        messages: list[ChatMessage],
+        *,
+        run_id: str | None = None,
+    ) -> None:
+        """Persist a batch — one connection, one transaction, one thread hop.
+
+        ``run_id`` ties the messages to the run that wrote them, so an answer
+        can show that run's usage and cost.
+        """
+        await asyncio.to_thread(
+            self._append_many_sync, session_id, list(messages), run_id
+        )
 
     async def messages(self, session_id: str) -> list[ChatMessage]:
         return await asyncio.to_thread(self._messages_sync, session_id)
 
-    async def sessions(self, limit: int = 50) -> list[SessionRow]:
-        return await asyncio.to_thread(self._sessions_sync, limit)
+    async def path(self, session_id: str) -> list[tree.PathEntry]:
+        """The active branch with each message's seq and sibling position."""
+        return await asyncio.to_thread(self._path_sync, session_id)
 
-    async def get_session(self, session_id: str) -> SessionRow | None:
-        return await asyncio.to_thread(self._get_session_sync, session_id)
+    async def begin_branch(self, session_id: str, seq: int) -> list[tree.PathEntry]:
+        """Point the next prompt at a sibling of prompt ``seq``; returns the prefix."""
+        return await asyncio.to_thread(self._begin_branch_sync, session_id, seq)
+
+    async def select_branch(self, session_id: str, seq: int) -> list[tree.PathEntry]:
+        return await asyncio.to_thread(self._select_branch_sync, session_id, seq)
+
+    async def sessions(
+        self, limit: int = 50, *, project_id: str | None = None
+    ) -> list[SessionRow]:
+        return await asyncio.to_thread(self._sessions_sync, limit, project_id)
+
+    async def get_session(
+        self, session_id: str, *, include_deleted: bool = False
+    ) -> SessionRow | None:
+        return await asyncio.to_thread(
+            self._get_session_sync, session_id, include_deleted
+        )
+
+    async def export_tree(
+        self, session_id: str
+    ) -> tuple[list[tree.TreeEntry], int | None]:
+        """Every branch of a conversation, and the seq of its active leaf."""
+
+        def read(conn: sqlite3.Connection) -> tuple[list[tree.TreeEntry], int | None]:
+            return tree.all_entries(conn, session_id), tree.leaf_seq(conn, session_id)
+
+        return await asyncio.to_thread(self._in_conn, read)
+
+    async def import_tree(
+        self,
+        session_id: str,
+        entries: list[tree.TreeEntry],
+        active_seq: int | None,
+    ) -> None:
+        now = time.time()
+
+        def write(conn: sqlite3.Connection) -> None:
+            conn.execute("BEGIN IMMEDIATE")
+            tree.insert_tree(
+                conn,
+                session_id,
+                entries,
+                active_seq,
+                lambda sid, seq, message: self._row_values(sid, seq, message, now),
+            )
+
+        await asyncio.to_thread(self._in_conn, write)
+
+    async def soft_delete(self, session_id: str) -> bool:
+        return await asyncio.to_thread(self._soft_delete_sync, session_id)
+
+    async def restore(self, session_id: str) -> bool:
+        return await asyncio.to_thread(self._restore_sync, session_id)
+
+    async def purge_deleted(
+        self, *, grace_seconds: float = SOFT_DELETE_GRACE_SECONDS
+    ) -> list[str]:
+        return await asyncio.to_thread(
+            self._purge_deleted_sync, time.time() - grace_seconds
+        )
+
+    # -- search, projects, attachments ---------------------------------------
+
+    def _search_sync(
+        self, text: str, limit: int, mode: str | None
+    ) -> list[catalog.SearchHit]:
+        with self._connect() as conn:
+            return catalog.search_sync(conn, text, limit=limit, mode=mode)
+
+    async def search(
+        self, text: str, *, limit: int = 30, mode: str | None = None
+    ) -> list[catalog.SearchHit]:
+        return await asyncio.to_thread(
+            self._search_sync, text, max(1, min(limit, 100)), mode
+        )
+
+    def _in_conn(self, fn: Callable[[sqlite3.Connection], _T]) -> _T:
+        with self._connect() as conn:
+            return fn(conn)
+
+    async def create_project(
+        self, name: str, instructions: str = ""
+    ) -> catalog.ProjectRow:
+        return await asyncio.to_thread(
+            self._in_conn,
+            lambda conn: catalog.create_project_sync(conn, name, instructions),
+        )
+
+    async def projects(self) -> list[catalog.ProjectRow]:
+        return await asyncio.to_thread(self._in_conn, catalog.projects_sync)
+
+    async def project(self, project_id: str) -> catalog.ProjectRow | None:
+        return await asyncio.to_thread(
+            self._in_conn, lambda conn: catalog.project_sync(conn, project_id)
+        )
+
+    async def update_project(
+        self,
+        project_id: str,
+        *,
+        name: str | None = None,
+        instructions: str | None = None,
+    ) -> catalog.ProjectRow | None:
+        return await asyncio.to_thread(
+            self._in_conn,
+            lambda conn: catalog.update_project_sync(
+                conn, project_id, name=name, instructions=instructions
+            ),
+        )
+
+    async def delete_project(self, project_id: str) -> bool:
+        return await asyncio.to_thread(
+            self._in_conn, lambda conn: catalog.delete_project_sync(conn, project_id)
+        )
+
+    async def add_attachment(self, row: catalog.AttachmentRow) -> None:
+        await asyncio.to_thread(
+            self._in_conn, lambda conn: catalog.add_attachment_sync(conn, row)
+        )
+
+    async def attachment(self, attachment_id: str) -> catalog.AttachmentRow | None:
+        return await asyncio.to_thread(
+            self._in_conn, lambda conn: catalog.attachment_sync(conn, attachment_id)
+        )
+
+    async def attachments(
+        self, *, session_id: str | None = None, project_id: str | None = None
+    ) -> list[catalog.AttachmentRow]:
+        return await asyncio.to_thread(
+            self._in_conn,
+            lambda conn: catalog.attachments_sync(
+                conn, session_id=session_id, project_id=project_id
+            ),
+        )
+
+    async def delete_attachment(self, attachment_id: str) -> bool:
+        return await asyncio.to_thread(
+            self._in_conn,
+            lambda conn: catalog.delete_attachment_sync(conn, attachment_id),
+        )
+
+    async def referenced_attachment_hashes(self) -> set[str]:
+        return await asyncio.to_thread(self._in_conn, catalog.referenced_hashes_sync)
 
     def _record_model_call_sync(self, record: ModelCallRecord) -> None:
         with self._connect() as conn:

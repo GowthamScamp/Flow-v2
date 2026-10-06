@@ -9,6 +9,7 @@ import {
   Menu,
   PanelRight,
   Search,
+  SlidersHorizontal,
 } from "lucide-react";
 import type { Bootstrap } from "../api/types";
 import { isAppMode } from "../lib/modeMemory";
@@ -37,6 +38,8 @@ interface Props {
   onBack: () => void;
   /** The Task Center's toolbar trigger, when the workbench mounts it here. */
   taskCenter?: React.ReactNode;
+  /** Opens this conversation's own settings, once it exists. */
+  onConversationSettings?: () => void;
 }
 
 /**
@@ -158,6 +161,17 @@ export function TopBar(props: Props) {
         )}
         {!chat && <span className={`posture posture-${props.permission}`}>{props.permission}</span>}
         {props.taskCenter}
+        {props.onConversationSettings && (
+          <Tip label="Conversation settings, usage and export">
+            <button
+              className="icon-button"
+              onClick={props.onConversationSettings}
+              aria-label="Conversation settings"
+            >
+              <SlidersHorizontal aria-hidden size={16} />
+            </button>
+          </Tip>
+        )}
         <Tip
           label={
             chat

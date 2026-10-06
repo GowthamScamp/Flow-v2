@@ -7,6 +7,7 @@ import { shortcutError } from "../lib/shortcuts";
 import { ProviderSettingsPanel } from "./ProviderSettings";
 import { AppearanceSection } from "./settings/AppearanceSection";
 import { AuditSection } from "./settings/AuditSection";
+import { ChatSection } from "./settings/ChatSection";
 import { CodeGraphSection } from "./settings/CodeGraphSection";
 import { DesktopSection } from "./settings/DesktopSection";
 import { LimitSection } from "./settings/LimitSection";
@@ -236,6 +237,7 @@ export function SettingsView({
         {(section === "agent" || section === "limits") && (
           <LimitSection draft={draft} setDraft={setDraft} />
         )}
+        {section === "chat" && <ChatSection draft={draft} setDraft={setDraft} />}
         {(section === "privacy" || section === "memory") && (
           <PrivacySection draft={draft} setDraft={setDraft} view={section} />
         )}

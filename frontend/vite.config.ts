@@ -1,16 +1,43 @@
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+
+const ELK_STUB = "\0friday-mermaid-elk-stub";
+
+/**
+ * Mermaid ships its optional ELK layout engine (1.4 MiB) as a lazy chunk. This
+ * app never asks for that layout, so the chunk is replaced with a stub that
+ * fails the same way an unknown layout does; a diagram that requests ELK falls
+ * back to showing its source. Every default layout is unaffected.
+ */
+function dropMermaidElk(): Plugin {
+  return {
+    name: "friday-drop-mermaid-elk",
+    enforce: "pre",
+    resolveId(source, importer) {
+      if (!importer || !/[\\/]mermaid[\\/]/.test(importer)) return null;
+      return /(^|\/)elk-[A-Z0-9]+\.mjs$/.test(source) ? ELK_STUB : null;
+    },
+    load(id) {
+      if (id !== ELK_STUB) return null;
+      return (
+        "export const render = async () => {\n" +
+        "  throw new Error('The ELK diagram layout is not included in this build.');\n" +
+        "};\n"
+      );
+    },
+  };
+}
 
 // The React app talks to the FastAPI backend over a WebSocket. In dev, point the
 // client at ws://localhost:8000 via VITE_WS_URL (see .env.example); we also proxy
 // /api and /health so a same-origin default works without any env at all.
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [dropMermaidElk(), react(), tailwindcss()],
   build: {
     manifest: true,
-    // Large syntax grammars are intentionally lazy. The post-build gate keeps
-    // the entry and ordinary chunks below 500 KiB; only C++ may reach 700 KiB.
+    // Large features are lazy. The post-build gate keeps the entry chunk below
+    // 500 KiB and every lazy chunk below 700 KiB (PLAN.md bundle budget).
     chunkSizeWarningLimit: 700,
     rollupOptions: {
       output: {

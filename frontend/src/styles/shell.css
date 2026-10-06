@@ -2252,3 +2252,74 @@
 .toast-dismiss:hover {
   opacity: 1;
 }
+
+/* --- Conversation settings dialog (4.6–4.8, 4.12) ------------------------- */
+.conversation-settings {
+  position: fixed;
+  z-index: var(--z-palette);
+  top: 10vh;
+  left: 50%;
+  width: min(36rem, calc(100vw - 2rem));
+  max-height: 80vh;
+  overflow-y: auto;
+  transform: translateX(-50%);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--friday-radius-lg);
+  padding: var(--friday-space-4) var(--friday-space-5);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-menu);
+}
+
+.conversation-settings > header,
+.conversation-settings > footer {
+  display: flex;
+  align-items: center;
+  gap: var(--friday-space-2);
+}
+
+.conversation-settings > header {
+  justify-content: space-between;
+  margin-bottom: var(--friday-space-3);
+}
+
+.conversation-settings h2 {
+  margin: 0;
+  font-size: var(--text-xl);
+}
+
+.conversation-settings > footer {
+  justify-content: flex-end;
+  margin-top: var(--friday-space-4);
+}
+
+.conversation-settings > footer small {
+  margin-right: auto;
+  color: var(--text-faint);
+}
+
+.conversation-usage {
+  margin: 0;
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+}
+
+.conversation-export {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--friday-space-2);
+}
+
+/* Full-text search results in the sidebar. */
+.session-snippet {
+  display: block;
+  overflow: hidden;
+  color: var(--text-faint);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-snippet mark {
+  border-radius: 2px;
+  background: var(--accent-soft);
+  color: var(--text);
+}

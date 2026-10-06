@@ -26,6 +26,25 @@ export interface Usage {
   estimated?: boolean;
 }
 
+/** A file attached to a prompt (POST /api/v1/attachments). */
+export interface AttachmentInfo {
+  id: string;
+  filename: string;
+  media_type: string;
+  kind: "image" | "pdf" | "text";
+  byte_size: number;
+  pages?: number | null;
+  preview?: string | null;
+}
+
+/** Where a prompt sits among its alternatives: ‹ index+1 / count ›. */
+export interface BranchInfo {
+  index: number;
+  count: number;
+  /** Seqs of every alternative, oldest first; select one to switch branch. */
+  siblings: number[];
+}
+
 /** One message replayed from a restored session (not a live event). */
 export interface RestoredMessage {
   role: "system" | "user" | "assistant" | "tool";
@@ -37,6 +56,14 @@ export interface RestoredMessage {
   tool_call_id: string | null;
   /** `arguments` is the raw JSON string the model produced. */
   tool_calls: { id: string; name: string; arguments: string }[];
+  /** The stored position; edit and regenerate address a prompt by it. */
+  seq?: number;
+  branch?: BranchInfo;
+  /** The thinking shown before this answer, kept with it (never replayed). */
+  reasoning?: string;
+  attachments?: AttachmentInfo[];
+  /** On a prompt: the run it started, whose usage its answer shows. */
+  run_id?: string;
 }
 
 export interface ReadyEvent {
@@ -254,6 +281,26 @@ export interface NotificationEvent {
   message: string;
 }
 
+/** The transcript switched to another branch; redraw it from this history. */
+export interface HistoryReplacedEvent {
+  type: "history_replaced";
+  history: RestoredMessage[];
+}
+
+/** The model named the conversation after its first answer. */
+export interface SessionTitleEvent {
+  type: "session_title";
+  title: string;
+}
+
+/** The newest prompt was stored: its seq, and its branch when it has siblings. */
+export interface TurnPersistedEvent {
+  type: "turn_persisted";
+  userSeq: number;
+  runId?: string;
+  branch?: BranchInfo;
+}
+
 export type ServerEvent =
   | ReadyEvent
   | StateEvent
@@ -280,11 +327,22 @@ export type ServerEvent =
   | CapabilitiesUpdatedEvent
   | ResearchSourceAddedEvent
   | DocumentCitationAddedEvent
-  | NotificationEvent;
+  | NotificationEvent
+  | HistoryReplacedEvent
+  | SessionTitleEvent
+  | TurnPersistedEvent;
 
 // Client -> server messages.
 export type ClientMessage =
-  | { type: "prompt"; text: string }
+  | {
+      type: "prompt";
+      text: string;
+      /** Send as a new version of the prompt with this seq (edit/regenerate). */
+      branch_from?: number;
+      /** Attachment ids uploaded for this conversation. */
+      attachments?: string[];
+    }
+  | { type: "select_branch"; seq: number }
   // `edited_content` set => the "Edit" path: apply this instead of the proposal.
   | {
       type: "approval";
@@ -296,6 +354,27 @@ export type ClientMessage =
   | { type: "cancel" }
   | { type: "artifact_update"; artifact_id: string; content: string }
   | { type: "terminal_input"; data: string };
+
+const attachmentSchema = z
+  .object({
+    id: z.string(),
+    filename: z.string(),
+    media_type: z.string(),
+    kind: z.enum(["image", "pdf", "text"]),
+    byte_size: z.number().int().nonnegative(),
+    pages: z.number().int().nonnegative().nullable().optional(),
+    preview: z.string().nullable().optional(),
+  })
+  // The REST shape adds ownership and timestamps the transcript does not need.
+  .passthrough();
+
+const branchSchema = z
+  .object({
+    index: z.number().int().nonnegative(),
+    count: z.number().int().positive(),
+    siblings: z.array(z.number().int().nonnegative()),
+  })
+  .strict();
 
 const restoredMessageSchema = z
   .object({
@@ -314,6 +393,11 @@ const restoredMessageSchema = z
         })
         .strict(),
     ),
+    seq: z.number().int().nonnegative().optional(),
+    branch: branchSchema.optional(),
+    reasoning: z.string().optional(),
+    attachments: z.array(attachmentSchema).optional(),
+    run_id: z.string().optional(),
   })
   .strict();
 
@@ -860,6 +944,40 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
             level: payload.level,
             title: payload.title,
             message: payload.message,
+          }
+        : null;
+    }
+    case "history_replaced": {
+      const payload = decodePayload(
+        z.object({ history: z.array(restoredMessageSchema) }).strict(),
+        rawPayload,
+      );
+      return payload ? { type: "history_replaced", history: payload.history } : null;
+    }
+    case "session_title": {
+      const payload = decodePayload(
+        z.object({ title: z.string().min(1).max(200) }).strict(),
+        rawPayload,
+      );
+      return payload ? { type: "session_title", title: payload.title } : null;
+    }
+    case "turn_persisted": {
+      const payload = decodePayload(
+        z
+          .object({
+            user_seq: z.number().int().nonnegative(),
+            run_id: z.string().optional(),
+            branch: branchSchema.optional(),
+          })
+          .strict(),
+        rawPayload,
+      );
+      return payload
+        ? {
+            type: "turn_persisted",
+            userSeq: payload.user_seq,
+            ...(payload.run_id ? { runId: payload.run_id } : {}),
+            ...(payload.branch ? { branch: payload.branch } : {}),
           }
         : null;
     }

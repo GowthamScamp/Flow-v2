@@ -1211,6 +1211,40 @@ class DesktopSettings(StrictModel):
     open_logs_on_error: bool = False
 
 
+class ConversationSettings(StrictModel):
+    """What one conversation overrides; anything left unset follows the defaults."""
+
+    #: A model id from the conversation's provider; None keeps the profile default.
+    model: str | None = Field(default=None, min_length=1, max_length=200)
+    effort: ReasoningEffort | None = None
+    #: Added after the mode's own instructions, never replacing them.
+    system_prompt: str | None = Field(default=None, max_length=16_000)
+    preset_id: str | None = Field(default=None, max_length=64)
+
+
+class ConversationPreset(ConversationSettings):
+    id: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    name: str = Field(min_length=1, max_length=80)
+    preset_id: None = None
+
+
+class ChatSettings(StrictModel):
+    #: Appended to every mode's system prompt ("about me", tone, conventions).
+    custom_instructions: str = Field(default="", max_length=8_000)
+    presets: list[ConversationPreset] = Field(default_factory=list, max_length=50)
+    #: Name new conversations with the model after their first answer.
+    auto_titles: bool = True
+
+    @field_validator("presets")
+    @classmethod
+    def unique_presets(
+        cls, value: list[ConversationPreset]
+    ) -> list[ConversationPreset]:
+        if len({preset.id for preset in value}) != len(value):
+            raise ValueError("preset ids must be unique")
+        return value
+
+
 class AppSettings(StrictModel):
     schema_version: Literal[1] = 1
     onboarding_completed: bool = False
@@ -1227,6 +1261,7 @@ class AppSettings(StrictModel):
     memory: VectorMemorySettings = Field(default_factory=VectorMemorySettings)
     appearance: AppearanceSettings = Field(default_factory=AppearanceSettings)
     desktop: DesktopSettings = Field(default_factory=DesktopSettings)
+    chat: ChatSettings = Field(default_factory=ChatSettings)
     keyboard_shortcuts: dict[str, str] = Field(default_factory=dict)
     updated_at: datetime = Field(default_factory=utc_now)
 

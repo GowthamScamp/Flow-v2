@@ -482,7 +482,10 @@ def _pdf_to_text(
     max_pages: int = WEB_PDF_LIMITS.max_pages,
     max_chars: int = WEB_PDF_LIMITS.max_chars,
     refuse_truncation: bool = False,
+    page_sink: list[int] | None = None,
 ) -> tuple[str, str | None]:
+    """Text and metadata title of one PDF; ``page_sink`` receives the page count."""
+
     from pypdf import PdfReader
 
     reader = PdfReader(io.BytesIO(body), strict=False)
@@ -493,6 +496,8 @@ def _pdf_to_text(
         except Exception as exc:
             raise ValueError("encrypted PDFs are not supported") from exc
     page_count = len(reader.pages)
+    if page_sink is not None:
+        page_sink.append(page_count)
     if refuse_truncation and page_count > max_pages:
         raise PdfTruncated(
             f"this PDF has {page_count} pages and the library indexes at most "
@@ -520,12 +525,23 @@ def _pdf_to_text(
     return "\n\n".join(parts), title
 
 
+async def pdf_extract_isolated(
+    body: bytes, *, limits: PdfLimits
+) -> tuple[str, str | None, int | None]:
+    """Like ``_pdf_to_text_isolated``, plus the page count when the worker sent it."""
+
+    pages: list[int] = []
+    text, title = await _pdf_to_text_isolated(body, limits=limits, page_sink=pages)
+    return text, title, pages[0] if pages else None
+
+
 async def _pdf_to_text_isolated(
     body: bytes,
     *,
     timeout_s: float | None = None,
     limits: PdfLimits = WEB_PDF_LIMITS,
     process_context: Any | None = None,
+    page_sink: list[int] | None = None,
 ) -> tuple[str, str | None]:
     """Extract an untrusted PDF in a bounded, killable subprocess.
 
@@ -552,11 +568,14 @@ async def _pdf_to_text_isolated(
             "PDF extraction capacity is busy; try again shortly"
         ) from exc
     try:
+        # Only attachment intake asks for a page count; research reads never do.
+        extra = {"page_sink": page_sink} if page_sink is not None else {}
         return await _run_pdf_worker(
             body,
             timeout_s=timeout,
             limits=limits,
             process_context=process_context,
+            **extra,
         )
     finally:
         slots.release()
@@ -568,6 +587,7 @@ async def _run_pdf_worker(
     timeout_s: float,
     limits: PdfLimits = WEB_PDF_LIMITS,
     process_context: Any | None = None,
+    page_sink: list[int] | None = None,
 ) -> tuple[str, str | None]:
     context = process_context or multiprocessing.get_context("spawn")
     result_reader, result_writer = context.Pipe(duplex=False)
@@ -651,6 +671,9 @@ async def _run_pdf_worker(
             raise PdfExtractionError("PDF extractor returned invalid text fields")
         if len(text) > limits.max_chars or (title is not None and len(title) > 500):
             raise PdfExtractionError("PDF extractor exceeded its text limits")
+        pages = payload.get("pages")
+        if page_sink is not None and isinstance(pages, int) and pages >= 0:
+            page_sink.append(pages)
         return text, title
     finally:
         if started and process.is_alive():
@@ -690,13 +713,17 @@ def _pdf_worker_main(
     _scrub_pdf_worker_environment()
     _apply_posix_pdf_limits(cpu_seconds, memory_bytes, result_bytes)
     try:
+        pages: list[int] = []
         text, title = _pdf_to_text(
             body,
             max_pages=max_pages,
             max_chars=max_chars,
             refuse_truncation=refuse_truncation,
+            page_sink=pages,
         )
         payload: dict[str, Any] = {"ok": True, "text": text, "title": title}
+        if pages:
+            payload["pages"] = pages[0]
     except PdfTruncated as exc:
         # Already a sentence written for the user; a class-name prefix would
         # only get in the way of it.

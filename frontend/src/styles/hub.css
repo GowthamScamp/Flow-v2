@@ -1009,3 +1009,111 @@
     animation: none;
   }
 }
+
+/* --- Projects (4.12) ------------------------------------------------------ */
+.projects-section {
+  display: grid;
+  gap: var(--friday-space-3);
+  margin-bottom: var(--friday-space-5);
+}
+
+.projects-section > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--friday-space-2);
+}
+
+.projects-section h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+}
+
+.project-create {
+  display: flex;
+  gap: var(--friday-space-2);
+  min-width: 0;
+}
+
+.project-create input {
+  min-width: 0;
+  min-height: var(--row-md);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--friday-radius-sm);
+  padding: 0 var(--friday-space-2);
+  background: var(--ground);
+  color: var(--text);
+}
+
+.project-list {
+  display: grid;
+  gap: var(--friday-space-2);
+}
+
+.project-card {
+  border: 1px solid var(--line);
+  border-radius: var(--friday-radius-md);
+  background: var(--surface);
+}
+
+.project-summary {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: var(--friday-space-3);
+  border: 0;
+  padding: var(--friday-space-3);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+
+.project-summary span {
+  display: grid;
+  min-width: 0;
+}
+
+.project-summary small {
+  color: var(--text-faint);
+}
+
+.project-detail {
+  display: grid;
+  gap: var(--friday-space-3);
+  border-top: 1px solid var(--line);
+  padding: var(--friday-space-3);
+}
+
+.project-files,
+.project-sessions {
+  display: grid;
+  gap: var(--friday-space-2);
+}
+
+.project-sessions button {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--friday-space-2);
+  border: 0;
+  border-radius: var(--friday-radius-sm);
+  padding: var(--friday-space-1) var(--friday-space-2);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+
+.project-sessions button:hover {
+  background: var(--surface-raised);
+}
+
+.project-sessions small,
+.project-files small {
+  color: var(--text-faint);
+}
+
+.project-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--friday-space-2);
+}

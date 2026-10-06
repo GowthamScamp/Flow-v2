@@ -11,6 +11,7 @@ export type Section =
   | "code-graph"
   | "memory"
   | "agent"
+  | "chat"
   | "appearance"
   | "shortcuts"
   | "privacy"
@@ -39,6 +40,7 @@ export const SETTINGS_SECTIONS: readonly {
   { id: "code-graph", label: "Code graph", description: "graphify indexing for coding workspaces" },
   { id: "memory", label: "Vector memory", description: "Qdrant, FastEmbed, and health" },
   { id: "agent", label: "Agent", description: "Context, output, turns, and retries" },
+  { id: "chat", label: "Chat", description: "Custom instructions, presets, and import" },
   { id: "appearance", label: "Appearance", description: "Theme, scale, and reduced motion" },
   { id: "shortcuts", label: "Keyboard shortcuts", description: "Workbench and navigation keys" },
   { id: "privacy", label: "Privacy & retention", description: "History and audit retention" },

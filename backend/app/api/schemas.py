@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ..rag.limits import MAX_DOCUMENT_BASE64_CHARS
-from ..settings import SearchProfilePublic, WorkspacePermissionMode
+from ..settings import (
+    ConversationSettings,
+    SearchProfilePublic,
+    WorkspacePermissionMode,
+)
 from ..settings.models import ToolPermissionMap
 
 
@@ -34,6 +38,8 @@ class SearchProfileTestResult(StrictRequest):
 class SessionCreate(StrictRequest):
     mode: Literal["coding", "research", "chat", "skeleton"] = "coding"
     title: str = Field(default="", max_length=200)
+    project_id: str | None = Field(default=None, max_length=64)
+    settings: ConversationSettings | None = None
     provider_id: str | None = Field(default=None, max_length=64)
     workspace_id: str | None = Field(default=None, max_length=64)
     permission_mode: WorkspacePermissionMode | None = None
@@ -46,6 +52,49 @@ class SessionPatch(StrictRequest):
     workspace_id: str | None = Field(default=None, max_length=64)
     permission_mode: WorkspacePermissionMode | None = None
     tool_permissions: ToolPermissionMap | None = Field(default=None, max_length=64)
+    pinned: bool | None = None
+    #: Move into a project, or out of one with null.
+    project_id: str | None = Field(default=None, max_length=64)
+    settings: ConversationSettings | None = None
+
+
+class ProjectCreate(StrictRequest):
+    name: str = Field(min_length=1, max_length=120)
+    instructions: str = Field(default="", max_length=16_000)
+
+
+class ProjectPatch(StrictRequest):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    instructions: str | None = Field(default=None, max_length=16_000)
+
+
+class AttachmentCreate(StrictRequest):
+    """A file for the next prompt, base64 in JSON like library documents."""
+
+    filename: str = Field(min_length=1, max_length=255)
+    media_type: str = Field(min_length=1, max_length=120)
+    #: 32 MiB of bytes is the largest file accepted (a PDF), as base64.
+    content_base64: str = Field(min_length=1, max_length=44_739_244)
+    session_id: str | None = Field(default=None, max_length=64)
+    project_id: str | None = Field(default=None, max_length=64)
+
+
+class CanvasCreate(StrictRequest):
+    title: str = Field(default="", max_length=200)
+    content: str = Field(max_length=2 * 1024 * 1024)
+    language: str = Field(
+        default="markdown", max_length=40, pattern=r"^[A-Za-z0-9_+#.-]*$"
+    )
+
+
+class CanvasUpdate(StrictRequest):
+    content: str = Field(max_length=2 * 1024 * 1024)
+    title: str | None = Field(default=None, max_length=200)
+
+
+class SessionImport(StrictRequest):
+    #: A conversation exported as JSON by this app (format "open-friday/1").
+    document: dict[str, Any]
 
 
 class ReportExport(StrictRequest):
@@ -249,6 +298,9 @@ class WorkspaceEntryRename(StrictRequest):
 
 
 __all__ = [
+    "AttachmentCreate",
+    "CanvasCreate",
+    "CanvasUpdate",
     "DocumentCreate",
     "DocumentReindex",
     "FileWrite",
@@ -260,9 +312,12 @@ __all__ = [
     "GraphSymbol",
     "GraphSymbolsResponse",
     "OllamaPullRequest",
+    "ProjectCreate",
+    "ProjectPatch",
     "ReportExport",
     "SearchProfileTestResult",
     "SessionCreate",
+    "SessionImport",
     "SessionPatch",
     "StrictRequest",
     "WorkspaceEntryCreate",

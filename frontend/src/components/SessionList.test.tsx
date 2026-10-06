@@ -12,6 +12,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { backend } from "../api/client";
 import { ConfirmProvider } from "./ConfirmDialog";
+import { useToasts } from "../store/toasts";
 import { SessionList } from "./SessionList";
 
 const resumeSession = vi.fn();
@@ -57,6 +58,8 @@ vi.mock("../api/client", () => ({
     runs: vi.fn(async () => []),
     updateSession: vi.fn(async () => ({})),
     deleteSession: vi.fn(async () => ({})),
+    restoreSession: vi.fn(async () => ({})),
+    searchConversations: vi.fn(async () => []),
   },
 }));
 
@@ -103,16 +106,19 @@ describe("SessionList", () => {
     );
   });
 
-  it("asks before deleting", async () => {
+  it("deletes at once and offers Undo instead of asking first", async () => {
     renderList();
     await screen.findByText("Open conversation");
 
     fireEvent.click(screen.getByRole("button", { name: "Delete Open conversation" }));
-    expect(await screen.findByText("Delete “Open conversation”?")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
-    await waitFor(() => expect(backend.deleteSession).not.toHaveBeenCalled());
-    expect(onSessionDeleted).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(backend.deleteSession).toHaveBeenCalledWith("s1", { undoable: true }),
+    );
+    const undo = useToasts.getState().toasts.at(-1);
+    expect(undo?.action?.label).toBe("Undo");
+    undo?.action?.run();
+    await waitFor(() => expect(backend.restoreSession).toHaveBeenCalledWith("s1"));
   });
 
   it("reports the deleted conversation so the caller can leave a dead route", async () => {
@@ -120,9 +126,10 @@ describe("SessionList", () => {
     await screen.findByText("Open conversation");
 
     fireEvent.click(screen.getByRole("button", { name: "Delete Open conversation" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
 
-    await waitFor(() => expect(backend.deleteSession).toHaveBeenCalledWith("s1"));
+    await waitFor(() =>
+      expect(backend.deleteSession).toHaveBeenCalledWith("s1", { undoable: true }),
+    );
     // The open one: the store is cleared *and* the caller is told which id went.
     expect(resumeSession).toHaveBeenCalledWith(null);
     await waitFor(() => expect(onSessionDeleted).toHaveBeenCalledWith("s1"));
@@ -133,9 +140,10 @@ describe("SessionList", () => {
     await screen.findByText("Some other conversation");
 
     fireEvent.click(screen.getByRole("button", { name: "Delete Some other conversation" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
 
-    await waitFor(() => expect(backend.deleteSession).toHaveBeenCalledWith("s2"));
+    await waitFor(() =>
+      expect(backend.deleteSession).toHaveBeenCalledWith("s2", { undoable: true }),
+    );
     expect(resumeSession).not.toHaveBeenCalled();
     await waitFor(() => expect(onSessionDeleted).toHaveBeenCalledWith("s2"));
   });

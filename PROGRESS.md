@@ -12,7 +12,7 @@ testing.** Continue in dependency order. Syntax/types/contracts/formatting/secre
 feature tests, browser checks, performance, packages and acceptance are deferred to the final phase.
 Feasibility spikes and baseline measurements remain required design inputs. Untested implementation
 is recorded separately and is not counted as verified completion. Verified baseline: **15/81 complete,
-66 pending**. Implemented through **Phase 3 (3.1–3.7)**; current implementation: **Phase 4 Chat**.
+66 pending**. Implemented through **Phase 4 (4.1–4.12)**; current implementation: **Phase 5 Code**.
 
 **Phase 2 — Shared core: implemented.** Phase 1's locally achievable work is verified;
 task 1.4 still lacks live OpenRouter recordings. The owner approved the complete Windows production-readiness
@@ -21,6 +21,57 @@ plan on 2026-10-03 and requested execution, with explicit cross-checks against r
 ## Execution ledger
 
 ### Implemented, awaiting consolidated verification
+
+- **Phase 4 Chat mode (2026-10-06), tasks 4.1–4.12 (ADR-027):**
+  - **4.1 Branches.** Transcript schema 12 gives messages a parent and sessions an active leaf.
+    Existing conversations are back-filled as single branches. Edit (on a prompt) and Regenerate (on the
+    last answer) send `prompt.branch_from`; `select_branch` and a ‹ n / m › switcher move between
+    versions. History for the model is the active path. `turn_persisted` gives a live prompt its seq,
+    run and branch.
+  - **4.2 Markdown.** Every `pre > code` is a code block (B-011), with Wrap, Copy and Canvas actions.
+    KaTeX is lazy and runs after sanitization. `$…$`, `\(…\)` and `\[…\]` are normalised with a
+    pandoc-style rule, so prices never read as math. Mermaid is lazy, strict, and shown as an image,
+    with a source toggle.
+  - **4.3 Thinking.** Streamed reasoning is stored beside its answer (`messages.reasoning`, never sent to
+    a model) and reopens as a collapsed card (B-041).
+  - **4.4 Attachments.**
+    - Picker, drag-and-drop and paste.
+    - `POST /attachments`: content-sniffed images, PDFs and text; size limits; content-addressed storage.
+    - PDF page count and text come from the isolated worker.
+    - Each request resolves a file by model capability: vision images, native PDFs, otherwise extracted
+      text.
+    - Chips in the composer and the transcript; included (as metadata) in export.
+  - **4.5 List.** Model-written titles after the first answer (cheap/compaction client, accounted).
+    Pin, a Pinned group, undoable delete with an Undo toast and 15-minute purge. FTS5 search over titles
+    and text with highlighted snippets (`GET /search`).
+  - **4.6 Settings.** Per-conversation model, effort and instructions; presets; global custom
+    instructions (Settings → Chat). Instructions stack as custom, then project (with shared file text),
+    then conversation.
+  - **4.7 Usage.** Per-answer usage from the run that wrote it (`messages.run_id`), and conversation
+    totals in the conversation dialog.
+  - **4.8 Export/import.** Markdown and versioned JSON (`open-friday/1`, every branch); validated import
+    with new ids (Settings → Chat).
+  - **4.9 Shortcuts.** Built in 3.3; Esc also cancels an edit.
+  - **4.10 Chat web tools.** `web_search` and `fetch_page` in chat when a search profile is selected,
+    under the same approval.
+  - **4.11 Canvas.** Open a code block or an answer as an editable artifact. Each save keeps a version
+    (30 kept), compared side by side with `@codemirror/merge`; copy and download.
+  - **4.12 Projects.** Create, edit instructions, share files, list and start conversations.
+  - **Packages** (exact-pinned):
+    - Phase 4: katex, remark-math, rehype-katex, mermaid.
+    - Batch-installed for Phases 5–6: @codemirror/merge, @xterm/xterm and its fit addon, sigma, graphology,
+      the ForceAtlas2 layout, @dagrejs/dagre.
+    - A `katex` override removes the nested vulnerable copies; `npm audit` reports 0 vulnerabilities.
+  - **Checks run:**
+    - Static and contract checks: Ruff, format, strict mypy (146), TypeScript, ESLint, Prettier, contracts,
+      secret scan.
+    - Backend 1,202 passed with 4 existing skips, including 17 new store tests (branches, search,
+      undoable delete, projects, export/import, back-fill, sniffing).
+    - Frontend 499 tests pass.
+    - Build: entry 71 KiB, largest lazy chunk 622.6 KiB.
+  - **Deferred to Phase 9:**
+    - Live checks: e2e edit/branch/reload, a vision model, PDF on Anthropic fixtures.
+    - Visual checks: a Mermaid render in Electron and screenshots.
 
 - **Phase 3 app shell, design system, UI sweep (2026-10-06), tasks 3.1–3.7:**
   - **3.1 Navigation.** A Home/Chat/Research/Code `ModeSwitcher` appears in the hub, the mode homes, the sidebar
@@ -397,7 +448,7 @@ and the defect register.
 
 ## Next
 
-Implement Phase 4 (Chat), then Phases 5–8; Phase 9 runs the consolidated tests, including the deferred 3.8.
+Implement Phase 5 (Code), then Phases 6–8; Phase 9 runs the consolidated tests, including the deferred 3.8.
 The owner requests implementation first across all phases, with consolidated testing afterward.
 Migration backups (1.10) already precede all further schema work.
 

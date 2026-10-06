@@ -107,23 +107,15 @@ describe("WorkflowLanding", () => {
     expect(refresh).toHaveBeenCalled();
   });
 
-  it("asks before deleting, and does not delete when the answer is no", async () => {
+  it("deletes at once, undoably, without a confirmation dialog", async () => {
     renderLanding();
 
     fireEvent.click(screen.getByRole("button", { name: "Delete Evidence review" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
 
-    await waitFor(() => expect(screen.queryByText(/Delete “/)).not.toBeInTheDocument());
-    expect(backend.deleteSession).not.toHaveBeenCalled();
-  });
-
-  it("deletes once the question is answered yes", async () => {
-    renderLanding();
-
-    fireEvent.click(screen.getByRole("button", { name: "Delete Evidence review" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
-
-    await waitFor(() => expect(backend.deleteSession).toHaveBeenCalledWith("research-session"));
+    await waitFor(() =>
+      expect(backend.deleteSession).toHaveBeenCalledWith("research-session", { undoable: true }),
+    );
+    expect(screen.queryByText(/Delete “/)).not.toBeInTheDocument();
     expect(refresh).toHaveBeenCalled();
   });
 });

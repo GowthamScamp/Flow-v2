@@ -9,6 +9,8 @@ import type { ResearchBasis } from "../api/types";
 import { ChatSocket, type Mode } from "../ws/client";
 import type {
   AgentState,
+  AttachmentInfo,
+  BranchInfo,
   NotificationEvent,
   PlanStep,
   RestoredMessage,
@@ -32,6 +34,27 @@ export interface UserMessage {
   kind: "user";
   id: string;
   text: string;
+  /** Stored position; absent until the turn is saved (or in a private run). */
+  seq?: number;
+  /** Present when this prompt has alternatives (edits or regenerations). */
+  branch?: BranchInfo;
+  attachments?: AttachmentInfo[];
+  /** The run this prompt started; its answer shows that run's usage. */
+  runId?: string;
+}
+
+/** Options for a prompt beyond its text. */
+export interface PromptOptions {
+  /** Send as a new version of the prompt with this seq (edit or regenerate). */
+  branchFrom?: number;
+  attachments?: AttachmentInfo[];
+}
+
+/** An earlier prompt being edited in the composer. */
+export interface EditingPrompt {
+  seq: number;
+  text: string;
+  attachments: AttachmentInfo[];
 }
 export interface AssistantMessage {
   kind: "assistant";
@@ -251,7 +274,20 @@ export interface SessionState {
   /** Skip the reconnect backoff and retry now. */
   reconnectNow: () => void;
   /** Send immediately; false means the caller must preserve the draft. */
-  sendPrompt: (text: string) => Promise<boolean>;
+  sendPrompt: (text: string, options?: PromptOptions) => Promise<boolean>;
+  /** The earlier prompt the composer is editing, if any. */
+  editing: EditingPrompt | null;
+  /** Load an earlier prompt into the composer; sending it starts a branch. */
+  startEdit: (seq: number) => void;
+  cancelEdit: () => void;
+  /** Ask again: the last prompt re-sent as a new branch. */
+  regenerate: () => Promise<boolean>;
+  /** Show the branch through the prompt with this seq. */
+  selectBranch: (seq: number) => boolean;
+  /** A stored conversation to attach files to, creating one when needed. */
+  ensureSession: () => Promise<string | null>;
+  /** Bumped when the backend renames the conversation; lists refresh on it. */
+  titleRevision: number;
   /** Approve (optionally with hand-edited content) or reject the pending review. */
   answerApproval: (approved: boolean, editedContent?: string, rememberSession?: boolean) => void;
   /** Approve this write and every later write in the same turn. */
@@ -319,11 +355,32 @@ function rebuildTimeline(history: RestoredMessage[]): TimelineItem[] {
     if (m.role === "system") continue;
 
     if (m.role === "user") {
-      items.push({ kind: "user", id: nextId(), text: m.content ?? "" });
+      items.push({
+        kind: "user",
+        id: nextId(),
+        text: m.content ?? "",
+        ...(m.seq !== undefined ? { seq: m.seq } : {}),
+        ...(m.branch ? { branch: m.branch } : {}),
+        ...(m.attachments?.length ? { attachments: m.attachments } : {}),
+        ...(m.run_id ? { runId: m.run_id } : {}),
+      });
       continue;
     }
 
     if (m.role === "assistant") {
+      if (m.reasoning) {
+        // Kept thinking reopens collapsed (B-041). Its duration was not
+        // stored, so the card shows no timer.
+        items.push({
+          kind: "thinking",
+          id: nextId(),
+          text: m.reasoning,
+          streaming: false,
+          tokens: null,
+          startedAt: 0,
+          endedAt: 0,
+        });
+      }
       if (m.content) {
         items.push({
           kind: "assistant",
@@ -362,6 +419,40 @@ function rebuildTimeline(history: RestoredMessage[]): TimelineItem[] {
   // Anything never answered (an interrupted turn) shouldn't spin forever.
   for (const card of pending.values()) card.status = "error";
   return items;
+}
+
+function promptMessage(text: string, attachments: AttachmentInfo[], branchFrom?: number) {
+  return {
+    type: "prompt" as const,
+    text,
+    ...(branchFrom !== undefined ? { branch_from: branchFrom } : {}),
+    ...(attachments.length ? { attachments: attachments.map((item) => item.id) } : {}),
+  };
+}
+
+function userItem(text: string, attachments: AttachmentInfo[], branch?: BranchInfo): UserMessage {
+  return {
+    kind: "user",
+    id: nextId(),
+    text,
+    ...(attachments.length ? { attachments } : {}),
+    ...(branch ? { branch } : {}),
+  };
+}
+
+/** The transcript before the prompt with this seq: what an edit replaces. */
+function truncateAtPrompt(timeline: TimelineItem[], seq: number): TimelineItem[] {
+  const index = timeline.findIndex((item) => item.kind === "user" && item.seq === seq);
+  return index < 0 ? timeline : timeline.slice(0, index);
+}
+
+/** The branch position a new version of `edited` will take (the newest). */
+function nextBranch(edited: UserMessage): BranchInfo {
+  const siblings = edited.branch?.siblings ?? (edited.seq !== undefined ? [edited.seq] : []);
+  const count = (edited.branch?.count ?? 1) + 1;
+  // The new prompt's own seq arrives with turn_persisted; until then it is
+  // counted but cannot be selected.
+  return { index: count - 1, count, siblings };
 }
 
 /** Tool arguments arrive as the raw JSON string the model produced, which may be
@@ -452,6 +543,7 @@ export const useSession = create<SessionState>((set, get) => {
     demo: boolean,
     sessionId: string | null,
     initialPrompt?: string,
+    initialAttachments: AttachmentInfo[] = [],
   ): Promise<boolean> {
     const generation = ++connectionGeneration;
     settleAbandonedOpen();
@@ -534,12 +626,12 @@ export const useSession = create<SessionState>((set, get) => {
             if (pendingInitialPrompt !== undefined) {
               const prompt = pendingInitialPrompt;
               pendingInitialPrompt = undefined;
-              const sent = nextSocket.send({ type: "prompt", text: prompt });
+              const sent = nextSocket.send(promptMessage(prompt, initialAttachments));
               if (sent) {
                 set((state) => ({
                   busy: true,
                   stopping: false,
-                  timeline: [...state.timeline, { kind: "user", id: nextId(), text: prompt }],
+                  timeline: [...state.timeline, userItem(prompt, initialAttachments)],
                 }));
               }
               finishOpen(sent);
@@ -721,25 +813,39 @@ export const useSession = create<SessionState>((set, get) => {
       });
     },
 
-    sendPrompt: async (text) => {
+    sendPrompt: async (text, options = {}) => {
       const trimmed = text.trim();
       if (!trimmed || get().busy || get().submitting) return false;
+      const attachments = options.attachments ?? [];
+      const branchFrom = options.branchFrom;
       if (get().connected) {
-        const ok = socket?.send({ type: "prompt", text: trimmed });
+        const ok = socket?.send(promptMessage(trimmed, attachments, branchFrom));
         if (!ok) return false;
-        set((s) => ({
-          busy: true,
-          stopping: false,
-          timeline: [...s.timeline, { kind: "user", id: nextId(), text: trimmed }],
-        }));
+        set((s) => {
+          const base =
+            branchFrom === undefined ? s.timeline : truncateAtPrompt(s.timeline, branchFrom);
+          const edited = s.timeline.find(
+            (item): item is UserMessage => item.kind === "user" && item.seq === branchFrom,
+          );
+          return {
+            busy: true,
+            stopping: false,
+            editing: null,
+            timeline: [
+              ...base,
+              userItem(trimmed, attachments, edited ? nextBranch(edited) : undefined),
+            ],
+          };
+        });
         return true;
       }
-      if (!transportEnabled) return false;
+      // A branch is a change to a stored conversation; it needs its socket.
+      if (branchFrom !== undefined || !transportEnabled) return false;
       // Latch synchronously before the first REST await. Without this, two fast
       // Enter/click submissions can both create a fresh backend session, leaving
       // the losing request as an orphan even though only one socket survives.
       set({ submitting: true });
-      const opening = openSocket(get().mode, get().demo, get().sessionId, trimmed);
+      const opening = openSocket(get().mode, get().demo, get().sessionId, trimmed, attachments);
       const submissionGeneration = connectionGeneration;
       try {
         return await opening;
@@ -747,6 +853,50 @@ export const useSession = create<SessionState>((set, get) => {
         // A route/session switch may already have started a newer submission.
         // An obsolete request must not release that newer request's latch.
         if (submissionGeneration === connectionGeneration) set({ submitting: false });
+      }
+    },
+
+    editing: null,
+    titleRevision: 0,
+
+    startEdit: (seq) => {
+      if (get().busy) return;
+      const item = get().timeline.find(
+        (entry): entry is UserMessage => entry.kind === "user" && entry.seq === seq,
+      );
+      if (!item) return;
+      set({ editing: { seq, text: item.text, attachments: item.attachments ?? [] } });
+    },
+
+    cancelEdit: () => set({ editing: null }),
+
+    regenerate: async () => {
+      const last = [...get().timeline]
+        .reverse()
+        .find((item): item is UserMessage => item.kind === "user");
+      if (!last || last.seq === undefined) return false;
+      return get().sendPrompt(last.text, {
+        branchFrom: last.seq,
+        attachments: last.attachments ?? [],
+      });
+    },
+
+    selectBranch: (seq) => {
+      if (get().busy) return false;
+      return Boolean(socket?.send({ type: "select_branch", seq }));
+    },
+
+    ensureSession: async () => {
+      const current = get().sessionId;
+      if (current) return current;
+      if (!transportEnabled) return null;
+      try {
+        const created = await backend.createSession({ mode: get().mode });
+        rememberSession(created.id);
+        set({ sessionId: created.id });
+        return created.id;
+      } catch {
+        return null;
       }
     },
 
@@ -793,6 +943,7 @@ export const useSession = create<SessionState>((set, get) => {
 
 /** The per-conversation state reset when a conversation is opened or started. */
 const FRESH = {
+  editing: null as EditingPrompt | null,
   adapters: null as Adapters | null,
   timeline: [] as TimelineItem[],
   usage: null,
@@ -852,6 +1003,28 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
 
     case "state":
       return { agentState: ev.state };
+
+    case "history_replaced":
+      return { timeline: rebuildTimeline(ev.history), editing: null };
+
+    case "session_title":
+      return { titleRevision: s.titleRevision + 1 };
+
+    case "turn_persisted": {
+      const tl = [...s.timeline];
+      for (let i = tl.length - 1; i >= 0; i--) {
+        const item = tl[i];
+        if (item.kind !== "user") continue;
+        tl[i] = {
+          ...item,
+          seq: ev.userSeq,
+          ...(ev.runId ? { runId: ev.runId } : {}),
+          ...(ev.branch ? { branch: ev.branch } : {}),
+        };
+        break;
+      }
+      return { timeline: tl };
+    }
 
     case "prompt_started": {
       const last = s.timeline[s.timeline.length - 1];

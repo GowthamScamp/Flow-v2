@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import {
   CheckCircle2,
   CircleX,
@@ -10,6 +10,7 @@ import {
   Microscope,
   Library,
   Network,
+  PenSquare,
   TerminalSquare,
   X,
   type LucideIcon,
@@ -25,6 +26,9 @@ import { PlanChecklist } from "./PlanChecklist";
 import { ResearchWorkspace } from "./ResearchWorkspace";
 import { handleTabKeyDown } from "./tabKeyboard";
 
+// CodeMirror and the merge view load with the first canvas, not the panel.
+const CanvasPanel = lazy(() => import("./CanvasPanel"));
+
 type WorkspaceProfile = Bootstrap["workspaces"][number];
 
 const TAB_META: Record<ArtifactTab, { label: string; icon: LucideIcon }> = {
@@ -35,6 +39,7 @@ const TAB_META: Record<ArtifactTab, { label: string; icon: LucideIcon }> = {
   library: { label: "Library", icon: Library },
   sources: { label: "Sources", icon: FlaskConical },
   report: { label: "Report", icon: Microscope },
+  canvas: { label: "Canvas", icon: PenSquare },
   output: { label: "Trace", icon: TerminalSquare },
 };
 
@@ -75,6 +80,7 @@ export function ArtifactPanel({
   const tools = useMemo(() => timeline.filter((item) => item.kind === "tool"), [timeline]);
   const errors = useMemo(() => timeline.filter(isProblem), [timeline]);
   const checkpoints = artifacts.filter((item) => item.kind === "file_checkpoint");
+  const hasCanvas = artifacts.some((item) => item.kind === "canvas");
   const research = mode === "research";
 
   const available = useMemo<ArtifactTab[]>(() => {
@@ -82,7 +88,10 @@ export function ArtifactPanel({
     // document library the assistant can search, plus the trace of any
     // retrieval it ran.
     if (mode === "chat") {
-      return tools.length || errors.length ? ["library", "output"] : ["library"];
+      const chatTabs: ArtifactTab[] = ["library"];
+      if (hasCanvas) chatTabs.push("canvas");
+      if (tools.length || errors.length) chatTabs.push("output");
+      return chatTabs;
     }
     const list: ArtifactTab[] = ["plan"];
     // Research never reads or writes the workspace, so its file tree there
@@ -92,9 +101,19 @@ export function ArtifactPanel({
     if (checkpoints.length) list.push("changes");
     if (workspace && coding) list.push("graph");
     if (research && sessionId) list.push("sources", "report");
+    if (hasCanvas) list.push("canvas");
     if (tools.length || errors.length) list.push("output");
     return list;
-  }, [checkpoints.length, errors.length, mode, research, sessionId, tools.length, workspace]);
+  }, [
+    checkpoints.length,
+    errors.length,
+    hasCanvas,
+    mode,
+    research,
+    sessionId,
+    tools.length,
+    workspace,
+  ]);
 
   // Keep the selection valid when a run ends or the workspace changes.
   useEffect(() => {
@@ -215,6 +234,18 @@ export function ArtifactPanel({
               setTab("sources");
             }}
           />
+        </div>
+      )}
+      {active === "canvas" && (
+        <div
+          className="artifact-body"
+          role="tabpanel"
+          id="artifact-panel-canvas"
+          aria-labelledby="artifact-tab-canvas"
+        >
+          <Suspense fallback={<p role="status">Opening canvas…</p>}>
+            <CanvasPanel />
+          </Suspense>
         </div>
       )}
       {active === "output" && (

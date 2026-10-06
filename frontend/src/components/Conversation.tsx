@@ -1,10 +1,11 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ArrowDown, Check, Copy, RefreshCw, WifiOff } from "lucide-react";
+import { ArrowDown, RefreshCw, WifiOff } from "lucide-react";
 import { rememberScroll, savedScroll } from "../lib/modeMemory";
 import { useSession, type TimelineItem } from "../store/session";
 import { useComposer } from "../store/composer";
+import { AnswerControls, AttachmentList, PromptControls } from "./MessageControls";
 import { ThinkingCard } from "./ThinkingCard";
 import { ToolCallCard } from "./ToolCallCard";
 import { Composer } from "./Composer";
@@ -328,8 +329,11 @@ const ConversationItem = memo(function ConversationItem({ item }: { item: Timeli
   if (item.kind === "user") {
     content = (
       <>
-        <div className="user-message">{item.text}</div>
-        <MessageActions text={item.text} />
+        <div className="user-message">
+          {item.text}
+          {item.attachments && <AttachmentList attachments={item.attachments} />}
+        </div>
+        <PromptControls item={item} />
       </>
     );
   } else if (item.kind === "assistant") {
@@ -344,7 +348,7 @@ const ConversationItem = memo(function ConversationItem({ item }: { item: Timeli
             ▯
           </span>
         ) : (
-          <MessageActions text={item.text} />
+          <AnswerControls item={item} />
         )}
       </div>
     );
@@ -403,34 +407,6 @@ function errorHint(code: string | undefined): string {
     return "Start a new conversation, or let open Friday summarize older messages and retry.";
   }
   return "Retry the message. If it keeps failing, test the provider in Settings → Providers & models.";
-}
-
-function MessageActions({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-
-  useEffect(() => {
-    if (!copied) return;
-    const timer = window.setTimeout(() => setCopied(false), 1600);
-    return () => window.clearTimeout(timer);
-  }, [copied]);
-
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-    } catch {
-      // Clipboard access may be denied by the desktop shell.
-    }
-  }
-
-  return (
-    <div className="message-actions">
-      <button onClick={() => void copy()} aria-label="Copy message">
-        {copied ? <Check aria-hidden size={12} /> : <Copy aria-hidden size={12} />}
-        {copied ? "Copied" : "Copy"}
-      </button>
-    </div>
-  );
 }
 
 function BotMark() {

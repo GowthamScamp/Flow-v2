@@ -2320,3 +2320,69 @@
   color: var(--text);
   font-size: var(--text-xs);
 }
+
+/* --- Canvas (4.11) -------------------------------------------------------- */
+.canvas-panel {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.canvas-toolbar,
+.canvas-version-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--friday-space-2);
+  border-bottom: 1px solid var(--line);
+  padding: var(--friday-space-2) var(--friday-space-3);
+}
+
+.canvas-toolbar select {
+  max-width: 14rem;
+}
+
+.canvas-toolbar > button:not(.primary-action) {
+  border: 0;
+  padding: var(--friday-space-1);
+  background: transparent;
+  color: var(--text-soft);
+}
+
+.canvas-language {
+  color: var(--text-faint);
+  font-family: var(--friday-font-code);
+  font-size: var(--text-xs);
+}
+
+.canvas-versions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--friday-space-1);
+  color: var(--text-soft);
+}
+
+.canvas-spacer {
+  flex: 1;
+}
+
+.canvas-version-bar {
+  background: var(--surface);
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+}
+
+.canvas-version-bar button {
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.canvas-panel .code-editor-host,
+.canvas-diff {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}

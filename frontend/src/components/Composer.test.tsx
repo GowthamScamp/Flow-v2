@@ -6,7 +6,14 @@ import { useSession } from "../store/session";
 import { Composer } from "./Composer";
 
 vi.mock("../api/client", () => ({
-  backend: { workspaceTree: vi.fn(), graphSymbols: vi.fn(), addDocument: vi.fn() },
+  backend: {
+    workspaceTree: vi.fn(),
+    graphSymbols: vi.fn(),
+    addDocument: vi.fn(),
+    uploadAttachment: vi.fn(),
+    deleteAttachment: vi.fn(),
+  },
+  authToken: vi.fn(async () => null),
 }));
 
 describe("Composer", () => {
@@ -403,34 +410,41 @@ describe("Composer @ mentions", () => {
 });
 
 /**
- * A file the prompt cannot carry used to be dropped with a note. The library
- * can hold the whole thing, so the refusal offers it instead of ending there.
+ * Files go to the conversation's attachment store (4.4): the server checks each
+ * one by its content and size. A file it refuses can still go to the library.
  */
-describe("Composer attachments that do not fit a prompt", () => {
+describe("Composer attachments", () => {
+  const sendPrompt = vi.fn().mockResolvedValue(true);
+
   beforeEach(() => {
+    sendPrompt.mockClear();
     useSession.setState({
       connected: true,
       busy: false,
       stopping: false,
-      sendPrompt: vi.fn().mockReturnValue(true),
+      sessionId: "s1",
+      editing: null,
+      sendPrompt,
+      ensureSession: vi.fn().mockResolvedValue("s1"),
     });
     useComposer.setState({ draft: "" });
     vi.mocked(backend.addDocument)
       .mockReset()
       .mockResolvedValue({} as never);
+    vi.mocked(backend.deleteAttachment).mockReset().mockResolvedValue(null);
+    vi.mocked(backend.uploadAttachment)
+      .mockReset()
+      .mockImplementation(async (value) => ({
+        id: `att-${value.filename}`,
+        filename: value.filename,
+        media_type: "text/plain",
+        kind: "text",
+        byte_size: 4,
+      }));
   });
 
-  /**
-   * A File whose bytes are readable in jsdom, which has no real file reader.
-   *
-   * `readable` is what the inline path's bounded `slice().text()` returns, and
-   * defaults to the whole content. Passing something shorter models the real
-   * case the library offer exists for: the prompt can only ever see a prefix.
-   */
-  function file(name: string, content: string, size?: number, readable = content) {
+  function file(name: string, content: string) {
     const value = new File([content], name, { type: "text/plain" });
-    if (size !== undefined) Object.defineProperty(value, "size", { value: size });
-    Object.defineProperty(value, "slice", { value: () => ({ text: async () => readable }) });
     Object.defineProperty(value, "arrayBuffer", {
       value: async () => new TextEncoder().encode(content).buffer,
     });
@@ -441,80 +455,59 @@ describe("Composer attachments that do not fit a prompt", () => {
     fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files } });
   }
 
-  it("offers the library for a file that cannot be read as prompt text", async () => {
+  it("uploads a chosen file to this conversation and sends its id", async () => {
     const { container } = render(<Composer />);
-    choose(container, file("logo.png", "\0\0PNG binary"));
+    choose(container, file("notes.md", "text"));
 
-    expect(await screen.findByRole("button", { name: /Add to library/ })).toBeInTheDocument();
-  });
-
-  it("offers the library for a file too large to fit in a prompt", async () => {
-    const { container } = render(<Composer />);
-    // Under the inline cap in bytes read, but the file itself is far bigger,
-    // so what reaches the model is a fragment of it.
-    choose(container, file("handbook.md", "a sentence", 4 * 1024 * 1024));
-
-    expect(await screen.findByRole("button", { name: /Add to library/ })).toBeInTheDocument();
-  });
-
-  it("does not offer the library for a file the prompt carried whole", async () => {
-    const { container } = render(<Composer />);
-    choose(container, file("notes.md", "short enough"));
-
-    await screen.findByText(/1 local text attachment/);
-    expect(screen.queryByRole("button", { name: /Add to library/ })).not.toBeInTheDocument();
-  });
-
-  it("uploads the whole file, base64 encoded, not the truncated prompt copy", async () => {
-    // The inline path reads a bounded prefix and nothing more — that bound is
-    // the whole reason the file is being offered here. Handing the library the
-    // same fragment would store a document missing most of itself, so the two
-    // reads deliberately return different things and only one is correct.
-    const whole = "\0PNG" + "payload".repeat(40);
-    const { container } = render(<Composer />);
-    choose(container, file("logo.png", whole, undefined, whole.slice(0, 8)));
-    fireEvent.click(await screen.findByRole("button", { name: /Add to library/ }));
-
+    expect(await screen.findByText("notes.md")).toBeInTheDocument();
+    expect(backend.uploadAttachment).toHaveBeenCalledWith(
+      expect.objectContaining({
+        filename: "notes.md",
+        content_base64: btoa("text"),
+        session_id: "s1",
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Send/ }));
     await waitFor(() =>
-      expect(backend.addDocument).toHaveBeenCalledWith(
-        expect.objectContaining({ filename: "logo.png", content_base64: btoa(whole) }),
+      expect(sendPrompt).toHaveBeenCalledWith(
+        "Review the attached files and help with their contents.",
+        { attachments: [expect.objectContaining({ id: "att-notes.md" })] },
       ),
     );
   });
 
-  it("reports an upload failure instead of appearing to succeed", async () => {
-    vi.mocked(backend.addDocument).mockRejectedValue(
-      new Error("The document library needs semantic memory"),
+  it("says why a file was refused and offers the library instead", async () => {
+    vi.mocked(backend.uploadAttachment).mockRejectedValue(
+      new Error("This file type can't be attached."),
     );
     const { container } = render(<Composer />);
-    choose(container, file("logo.png", "\0PNG"));
-    fireEvent.click(await screen.findByRole("button", { name: /Add to library/ }));
+    choose(container, file("archive.zip", "PK"));
 
-    expect(await screen.findByText(/needs semantic memory/)).toBeInTheDocument();
-    // The offer stays: the file has not been stored anywhere yet.
-    expect(screen.getByRole("button", { name: /Add to library/ })).toBeInTheDocument();
-  });
-
-  it("says when more files were chosen than a prompt can hold", async () => {
-    // The old test for this compared the already-capped array against the cap
-    // itself, so it could never be true and the message was never shown: five
-    // files went in, four came out, and nothing said the fifth was dropped.
-    const { container } = render(<Composer />);
-    choose(container, ...["a", "b", "c", "d", "e"].map((name) => file(`${name}.md`, "text")));
-
-    expect(await screen.findByText(/Only the first 4 of 5 files/)).toBeInTheDocument();
-  });
-
-  it("withdraws the offer once the file is in the library", async () => {
-    const { container } = render(<Composer />);
-    choose(container, file("logo.png", "\0PNG"));
-    fireEvent.click(await screen.findByRole("button", { name: /Add to library/ }));
-
-    // Settle on the outcome before asserting the offer is gone. Polling for
-    // the button's absence alone also passes *during* the upload, when it
-    // reads "Adding…" and is missing by name for an unrelated reason — which
-    // is how a version that never cleared the offer went unnoticed.
+    expect(await screen.findByText(/can't be attached/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Add to library/ }));
+    await waitFor(() =>
+      expect(backend.addDocument).toHaveBeenCalledWith(
+        expect.objectContaining({ filename: "archive.zip", content_base64: btoa("PK") }),
+      ),
+    );
     expect(await screen.findByText(/added to the library/i)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Add to library/ })).not.toBeInTheDocument();
+  });
+
+  it("says when more files were chosen than a message can carry", async () => {
+    const { container } = render(<Composer />);
+    choose(container, ...Array.from({ length: 11 }, (_, index) => file(`f${index}.md`, "text")));
+
+    expect(await screen.findByText(/at most 10 files/)).toBeInTheDocument();
+    await waitFor(() => expect(backend.uploadAttachment).toHaveBeenCalledTimes(10));
+  });
+
+  it("removes an attachment before it is sent", async () => {
+    const { container } = render(<Composer />);
+    choose(container, file("notes.md", "text"));
+    fireEvent.click(await screen.findByRole("button", { name: "Remove notes.md" }));
+
+    expect(screen.queryByText("notes.md")).not.toBeInTheDocument();
+    expect(backend.deleteAttachment).toHaveBeenCalledWith("att-notes.md");
   });
 });

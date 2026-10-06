@@ -110,6 +110,7 @@ const bootstrap: Bootstrap = {
       reduced_motion: false,
       font_scale: 1,
     },
+    chat: { custom_instructions: "", presets: [], auto_titles: true },
     desktop: {
       launch_on_startup: false,
       restore_window: true,

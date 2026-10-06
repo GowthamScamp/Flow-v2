@@ -433,3 +433,31 @@ Short ADR-style records of significant choices made during the production overha
   of display text, and close independently allocated clients. Accounting integration is task 2.9.
 - **Sources:** [Official encoding definition](https://github.com/openai/tiktoken/blob/main/tiktoken_ext/openai_public.py),
   [tiktoken 0.14.0 package](https://pypi.org/project/tiktoken/0.14.0/).
+
+## ADR-027 — Chat mode storage: prompt branches, references, undoable delete
+
+- **Status:** Implemented for Phase 4 (2026-10-06); behavioral verification consolidated in Phase 9.
+- **Decision:** One transcript migration (schema 12, behind the automatic backup) adds `parent_id`,
+  kept `reasoning` and `run_id` to messages; `active_leaf_id`, `pinned_at`, `deleted_at`, `project_id`
+  and `settings_json` to sessions; `projects` and `attachments` tables; and FTS5 indexes over prompt and
+  answer text and over titles, maintained by triggers. Existing conversations are back-filled as one
+  chain in `seq` order and indexed from what is stored.
+- **Decision:** Only prompts branch. Edit and regenerate both send a new prompt as a sibling of the one
+  it replaces (`prompt.branch_from`), so one code path covers both and every branch point is a user
+  message; `select_branch` moves the leaf to the newest continuation of a chosen sibling. The model and
+  the transcript always see exactly the active path. Frames about the connection's view
+  (`history_replaced`, `turn_persisted`, `session_title`) are never written to a run's replay log.
+- **Decision:** Attachments are checked by content (signatures, UTF-8), stored once per SHA-256 under
+  the data directory, and referenced from prompts as `attachment:<id>`; bytes are resolved per request
+  by model capability (image part, native PDF within 100 pages / 20 MB, else isolated-worker text).
+  The database never holds file bytes; exports list attachment names and sizes only.
+- **Decision:** Delete from the UI is undoable (`DELETE …?undoable=true`): hidden at once, restorable
+  for 15 minutes, purged on the next undoable delete or at startup. The plain DELETE keeps its
+  immediate, complete erasure contract (vector memory included) for API callers.
+- **Decision:** Presets and custom instructions live in the settings document (`chat` section), not a
+  separate table: they are a handful of small user preferences that already need autosave, export and
+  the settings migration fence. Per-conversation overrides (model, effort, instructions) are stored
+  on the session and take effect when the conversation reconnects.
+- **Decision:** KaTeX runs after rehype-sanitize from the sanitized math text with `trust: false`;
+  Mermaid renders with `securityLevel: "strict"` into an `<img>` data URL. Mermaid's optional ELK layout
+  (1.4 MiB) is stubbed at build time; the budget follows PLAN.md (entry < 500 KiB, lazy < 700 KiB).

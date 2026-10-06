@@ -6,6 +6,7 @@ from .schemas import (
     CancelMessage,
     ClientMessage,
     PromptMessage,
+    SelectBranchMessage,
     TerminalInputMessage,
     parse_client_message,
 )
@@ -16,6 +17,7 @@ __all__ = [
     "CancelMessage",
     "ClientMessage",
     "PromptMessage",
+    "SelectBranchMessage",
     "TerminalInputMessage",
     "parse_client_message",
 ]

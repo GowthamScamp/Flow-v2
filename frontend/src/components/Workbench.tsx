@@ -16,6 +16,7 @@ import { CapabilityChips } from "./CapabilityChips";
 import { CommandPalette } from "./CommandPalette";
 import { useConfirm } from "./ConfirmDialog";
 import { Conversation } from "./Conversation";
+import { ConversationSettingsDialog } from "./ConversationSettingsDialog";
 import { RuntimePanel } from "./RuntimePanel";
 import { SessionSidebar } from "./SessionSidebar";
 import { TaskCenter } from "./TaskCenter";
@@ -92,6 +93,7 @@ export function Workbench({
     else toggleSidebar();
   }, [compact, toggleSidebar]);
   const [palette, setPalette] = useState(false);
+  const [conversationSettingsOpen, setConversationSettingsOpen] = useState(false);
   const [branch, setBranch] = useState<string | null>(null);
   const [binding, setBinding] = useState<SessionSummary | null>(
     requestedSessionId
@@ -464,7 +466,15 @@ export function Workbench({
         onToggleArtifact={toggleArtifact}
         onBack={onBack}
         taskCenter={<TaskCenter sessions={bootstrap.sessions} variant="toolbar" />}
+        onConversationSettings={sessionId ? () => setConversationSettingsOpen(true) : undefined}
       />
+      {sessionId && conversationSettingsOpen && (
+        <ConversationSettingsDialog
+          open={conversationSettingsOpen}
+          onOpenChange={setConversationSettingsOpen}
+          sessionId={sessionId}
+        />
+      )}
 
       {!providerReady && (
         <div className="model-setup-banner" role="status">

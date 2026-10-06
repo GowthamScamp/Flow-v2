@@ -336,8 +336,55 @@ export interface AppSettings {
     font_scale: number;
   };
   desktop: DesktopPreferences;
+  chat: ChatPreferences;
   keyboard_shortcuts: Record<string, string>;
   updated_at: string;
+}
+
+export type ConversationEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+
+/** What one conversation overrides; unset fields follow the defaults (4.6). */
+export interface ConversationSettings {
+  model?: string | null;
+  effort?: ConversationEffort | null;
+  system_prompt?: string | null;
+  preset_id?: string | null;
+}
+
+export interface ConversationPreset extends ConversationSettings {
+  id: string;
+  name: string;
+  preset_id?: null;
+}
+
+export interface ChatPreferences {
+  custom_instructions: string;
+  presets: ConversationPreset[];
+  auto_titles: boolean;
+}
+
+export interface ProjectSummary {
+  id: string;
+  name: string;
+  instructions: string;
+  created_at: number;
+  updated_at: number;
+  session_count: number;
+}
+
+export interface SearchSnippet {
+  text: string;
+  match: boolean;
+}
+
+export interface SearchResult {
+  session_id: string;
+  title: string;
+  mode: string;
+  updated_at: number;
+  pinned: boolean;
+  message_seq: number | null;
+  snippet: SearchSnippet[];
 }
 
 export interface DesktopPreferences {
@@ -365,6 +412,9 @@ export interface SessionSummary {
   } | null;
   context_summary?: string | null;
   requires_rebind: boolean;
+  pinned?: boolean;
+  project_id?: string | null;
+  settings?: ConversationSettings | null;
 }
 
 export interface RunRecord {

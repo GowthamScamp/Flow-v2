@@ -24,7 +24,6 @@ from fastapi import Path as ApiPath
 from fastapi.responses import Response, StreamingResponse
 
 from . import config as config_module
-from .agent.content import content_text
 from .api.schemas import (
     ClientErrorReport,
     DocumentCreate,
@@ -42,6 +41,7 @@ from .api.schemas import (
     WorkspaceEntryCreate,
     WorkspaceEntryRename,
 )
+from .api_chat import deleted_payload
 from .audit import get_audit_log, redact_sensitive
 from .auth import auth_required, require_http_auth
 from .diagnostics import export_diagnostics
@@ -102,6 +102,7 @@ from .tools.code.diff import (
     read_snapshot,
 )
 from .tools.output import ToolOutputResponse, ToolOutputStore
+from .transcript_wire import path_wire
 from .usage import UsageReport
 
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_http_auth)])
@@ -190,6 +191,9 @@ def _session_wire(row: SessionRow) -> dict[str, Any]:
         "permission": row.permission_snapshot,
         "context_summary": row.context_summary,
         "requires_rebind": row.requires_rebind,
+        "pinned": row.pinned_at is not None,
+        "project_id": row.project_id,
+        "settings": row.settings,
     }
 
 
@@ -1707,8 +1711,9 @@ async def sessions(
     mode: Literal["coding", "research", "chat", "skeleton"] | None = None,
     cursor: float | None = Query(default=None, gt=0),
     status: Literal["active", "idle"] | None = None,
+    project_id: str | None = Query(default=None, max_length=64),
 ) -> dict[str, Any]:
-    rows = await _store().sessions(1_000)
+    rows = await _store().sessions(1_000, project_id=project_id)
     if mode is not None:
         rows = [row for row in rows if row.mode == mode]
     if cursor is not None:
@@ -1792,10 +1797,25 @@ async def create_session(request: SessionCreate) -> dict[str, Any]:
                 )
             except ValueError as exc:
                 raise SettingsValidationError(str(exc)) from exc
-        session_id = await _store().create_session(
+        store = _store()
+        if (
+            request.project_id is not None
+            and await store.project(request.project_id) is None
+        ):
+            raise SettingsNotFoundError("project not found")
+        session_id = await store.create_session(
             request.mode, request.title, **snapshots
         )
-        row = await _store().get_session(session_id)
+        extras: dict[str, object] = {}
+        if request.project_id is not None:
+            extras["project_id"] = request.project_id
+        if request.settings is not None:
+            extras["settings_json"] = request.settings.model_dump(
+                mode="json", exclude_none=True
+            )
+        if extras:
+            await store.update_session(session_id, **extras)
+        row = await store.get_session(session_id)
         assert row is not None
         return _session_wire(row)
     except Exception as exc:
@@ -1804,24 +1824,15 @@ async def create_session(request: SessionCreate) -> dict[str, Any]:
 
 @router.get("/sessions/{session_id}")
 async def get_session(session_id: str) -> dict[str, Any]:
-    row = await _store().get_session(session_id)
+    store = _store()
+    row = await store.get_session(session_id)
     if row is None:
         raise HTTPException(status_code=404, detail={"code": "session_not_found"})
     result = _session_wire(row)
-    result["history"] = [
-        {
-            "role": message.role,
-            "content": content_text(message.content)
-            if message.content is not None
-            else None,
-            "name": message.name,
-            "incomplete": message.incomplete,
-            "error_code": message.error_code,
-            "tool_call_id": message.tool_call_id,
-            "tool_calls": [call.__dict__ for call in message.tool_calls],
-        }
-        for message in await _store().messages(session_id)
-    ]
+    attachments = {
+        item.id: item for item in await store.attachments(session_id=session_id)
+    }
+    result["history"] = path_wire(await store.path(session_id), attachments)
     return result
 
 
@@ -1858,6 +1869,21 @@ async def patch_session(session_id: str, request: SessionPatch) -> dict[str, Any
         )
         if "title" in provided and request.title is not None:
             updates["title"] = request.title
+        if "pinned" in provided and request.pinned is not None:
+            updates["pinned_at"] = time.time() if request.pinned else None
+        if "project_id" in provided:
+            if (
+                request.project_id is not None
+                and await store.project(request.project_id) is None
+            ):
+                raise SettingsNotFoundError("project not found")
+            updates["project_id"] = request.project_id
+        if "settings" in provided:
+            updates["settings_json"] = (
+                request.settings.model_dump(mode="json", exclude_none=True)
+                if request.settings is not None
+                else None
+            )
         if "provider_id" in provided:
             profile = (
                 await asyncio.to_thread(
@@ -1956,7 +1982,13 @@ async def patch_session(session_id: str, request: SessionPatch) -> dict[str, Any
 
 
 @router.delete("/sessions/{session_id}")
-async def delete_session(session_id: str) -> dict[str, str]:
+async def delete_session(
+    session_id: str,
+    undoable: bool = Query(
+        default=False,
+        description="Keep the conversation restorable for a short undo window.",
+    ),
+) -> dict[str, Any]:
     store = _store()
     if await store.get_session(session_id) is None:
         raise HTTPException(status_code=404, detail={"code": "session_not_found"})
@@ -1972,6 +2004,11 @@ async def delete_session(session_id: str) -> dict[str, str]:
                 "message": "Cancel the active run before deleting this conversation.",
             },
         )
+    if undoable:
+        # Hidden now, purged once the undo window has passed (and at startup).
+        await store.soft_delete(session_id)
+        await store.purge_deleted()
+        return deleted_payload(session_id, time.time())
     try:
         vector_memory_enabled = (
             await asyncio.to_thread(get_settings_service().get_settings)

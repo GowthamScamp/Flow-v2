@@ -14,22 +14,17 @@ if (entries.length !== 1) {
   throw new Error(`Expected one JavaScript entry chunk, found ${entries.length}.`);
 }
 
-const limits = { standard: 500 * 1024, cppGrammar: 700 * 1024 };
+// PLAN.md bundle budget: the entry (everything the first paint needs) stays
+// under 500 KiB; every lazily loaded chunk (syntax grammars, the diagram
+// renderer, the graph view) stays under 700 KiB.
+const limits = { entry: 500 * 1024, lazy: 700 * 1024 };
 const sizes = assets.map(([manifestKey, asset]) => {
   const isEntry = Boolean(asset.isEntry);
-  // Shiki exposes a small dynamic-entry wrapper plus a large generated C++
-  // grammar chunk. Both carry the Rollup name `cpp`; no other lazy surface gets
-  // the exceptional 700 KiB allowance.
-  const isCppGrammar =
-    !isEntry &&
-    asset.name === "cpp" &&
-    (manifestKey.startsWith("_cpp-") || asset.src === "node_modules/shiki/dist/langs/cpp.mjs");
   return {
     file: asset.file,
     isEntry,
-    isCppGrammar,
     manifestKey,
-    limit: isCppGrammar ? limits.cppGrammar : limits.standard,
+    limit: isEntry ? limits.entry : limits.lazy,
     bytes: statSync(path.join(distDir, asset.file)).size,
   };
 });

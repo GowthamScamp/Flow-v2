@@ -55,6 +55,9 @@ class ChatMessage:
     # Durable answer outcome; never sent as provider-native request fields.
     incomplete: bool = False
     error_code: str | None = None
+    # The thinking the reader watched stream before this answer (B-041). Kept
+    # for the transcript only: adapters never read it, so it is not replayed.
+    display_reasoning: str | None = None
 
 
 @dataclass

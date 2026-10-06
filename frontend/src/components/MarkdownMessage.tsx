@@ -1,9 +1,22 @@
-import { memo, useEffect, useMemo, useState, type CSSProperties } from "react";
+import {
+  lazy,
+  memo,
+  Suspense,
+  useEffect,
+  useMemo,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeSanitize from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
+import { openInCanvas } from "../lib/canvas";
+import { normalizeMath, useMathPlugins } from "../lib/markdownMath";
 import { highlightCode, type HighlightedLine } from "../lib/syntaxHighlight";
 import { streamingMarkdown } from "../lib/streamingMarkdown";
+
+const MermaidDiagram = lazy(() => import("./MermaidDiagram"));
 
 /** Standards-compliant, sanitized Markdown for model and report output. */
 export function MarkdownMessage({
@@ -48,10 +61,35 @@ const MarkdownBody = memo(function MarkdownBody({
   onCitation?: (number: number) => void;
   streaming?: boolean;
 }) {
-  const markdown = useMemo(() => (onCitation ? linkifyCitations(text) : text), [onCitation, text]);
+  const markdown = useMemo(
+    () => normalizeMath(onCitation ? linkifyCitations(text) : text),
+    [onCitation, text],
+  );
+  const math = useMathPlugins(markdown);
   const components = useMemo<Components>(
     () => ({
-      pre: ({ children }) => <>{children}</>,
+      // Every fenced block is a code block, tagged or not (B-011): the
+      // untagged ones used to fall through to inline `code` and render as a
+      // one-line chip with their line breaks collapsed.
+      pre: ({ node, children }) => {
+        const code = node?.children.find(
+          (child) => child.type === "element" && child.tagName === "code",
+        );
+        if (!code || code.type !== "element") return <pre>{children}</pre>;
+        const classes = code.properties.className;
+        const language =
+          (Array.isArray(classes) ? classes : [])
+            .map(String)
+            .find((name) => name.startsWith("language-"))
+            ?.slice("language-".length) ?? "";
+        return (
+          <CodeBlock
+            value={hastText(code).replace(/\n$/, "")}
+            language={language}
+            streaming={streaming}
+          />
+        );
+      },
       // A wide table has to scroll inside its own box: the transcript scroller
       // cannot scroll sideways, and its rows are absolutely positioned, so an
       // over-wide table would simply be clipped.
@@ -60,19 +98,8 @@ const MarkdownBody = memo(function MarkdownBody({
           <table>{children}</table>
         </div>
       ),
-      code: ({ className, children }) => {
-        const match = /language-([\w-]+)/.exec(className ?? "");
-        if (match) {
-          return (
-            <CodeBlock
-              value={String(children).replace(/\n$/, "")}
-              language={match[1]}
-              streaming={streaming}
-            />
-          );
-        }
-        return <code>{children}</code>;
-      },
+      // Only inline code reaches here; blocks are taken whole by `pre`.
+      code: ({ children }) => <code>{children}</code>,
       a: ({ href, children }) => {
         const citation = /^#citation-(\d+)$/.exec(href ?? "");
         if (citation && onCitation) {
@@ -111,8 +138,8 @@ const MarkdownBody = memo(function MarkdownBody({
 
   return (
     <ReactMarkdown
-      remarkPlugins={[remarkGfm]}
-      rehypePlugins={[rehypeSanitize]}
+      remarkPlugins={math ? [remarkGfm, ...math.remark] : [remarkGfm]}
+      rehypePlugins={math ? [rehypeSanitize, ...math.rehype] : [rehypeSanitize]}
       components={components}
     >
       {markdown}
@@ -130,6 +157,9 @@ function CodeBlock({
   streaming: boolean;
 }) {
   const [copied, setCopied] = useState(false);
+  const [wrap, setWrap] = useState(false);
+  const [showSource, setShowSource] = useState(false);
+  const diagram = language === "mermaid" && !streaming;
   // The highlighted text is kept beside the tokens. Highlighting is async, so
   // by the time it lands `value` may already have grown; rendering those tokens
   // would silently drop the characters that arrived in between.
@@ -183,29 +213,71 @@ function CodeBlock({
     }
   }
 
+  const source: ReactNode = (
+    <pre>
+      <code>
+        {tokens?.map((line, lineIndex) => (
+          <span className="shiki-line" key={lineIndex}>
+            {line.map((token, tokenIndex) => (
+              <span key={tokenIndex} style={tokenStyle(token)}>
+                {token.content}
+              </span>
+            ))}
+            {lineIndex < tokens.length - 1 ? "\n" : null}
+          </span>
+        ))}
+        {pending}
+      </code>
+    </pre>
+  );
+
   return (
-    <div className="code-block">
+    <div className={`code-block${wrap ? " code-block-wrap" : ""}`}>
       <header>
         <span>{language || "text"}</span>
+        {diagram && (
+          <button onClick={() => setShowSource((value) => !value)} aria-pressed={showSource}>
+            {showSource ? "Diagram" : "Source"}
+          </button>
+        )}
+        {(!diagram || showSource) && (
+          <button onClick={() => setWrap((value) => !value)} aria-pressed={wrap}>
+            {wrap ? "No wrap" : "Wrap"}
+          </button>
+        )}
+        {!streaming && (
+          <button
+            onClick={() =>
+              void openInCanvas({
+                title: language ? `${language} snippet` : "Snippet",
+                content: value,
+                language: language || "text",
+              })
+            }
+            title="Edit and keep versions of this block in a canvas"
+          >
+            Canvas
+          </button>
+        )}
         <button onClick={() => void copy()}>{copied ? "Copied" : "Copy"}</button>
       </header>
-      <pre>
-        <code>
-          {tokens?.map((line, lineIndex) => (
-            <span className="shiki-line" key={lineIndex}>
-              {line.map((token, tokenIndex) => (
-                <span key={tokenIndex} style={tokenStyle(token)}>
-                  {token.content}
-                </span>
-              ))}
-              {lineIndex < tokens.length - 1 ? "\n" : null}
-            </span>
-          ))}
-          {pending}
-        </code>
-      </pre>
+      {diagram && !showSource ? (
+        <Suspense fallback={<p className="mermaid-loading">Drawing diagram…</p>}>
+          <MermaidDiagram code={value} />
+        </Suspense>
+      ) : (
+        source
+      )}
     </div>
   );
+}
+
+/** The text of a hast subtree (what `pre > code` holds before rendering). */
+function hastText(node: { type: string; value?: string; children?: unknown[] }): string {
+  if (node.type === "text") return node.value ?? "";
+  return (node.children ?? [])
+    .map((child) => hastText(child as { type: string; value?: string; children?: unknown[] }))
+    .join("");
 }
 
 function linkifyCitations(value: string): string {

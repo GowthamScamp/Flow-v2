@@ -239,7 +239,7 @@ the place named).
 | B-008 | P2 | Security | Build-tool advisories: brace-expansion/minimatch via @redocly/openapi-core (frontend); brace-expansion, fast-uri, undici (desktop build chain). Not shipped. | `npm audit` | tool | Fixed 7911758 | 1.0 |
 | B-009 | P1 | Runs | A provider failure is saved as a **completed** run and the specific provider error is flattened to the generic `run_error`. | Repro B-009: chat prompt "Please fail now." (scripted model answers HTTP 500), then `GET /api/v1/sessions/{id}/runs` | run | Fixed locally | 2.6 |
 | B-010 | P1 | Streaming | Stopping a reply (or a mid-stream failure) throws away the text already streamed: the stored transcript and the model's next context get "Turn stopped by the user." instead. | Repro B-010: slow answer, stop after `word5`, read `GET /api/v1/sessions/{id}` history | run | Fixed locally | 2.6 |
-| B-011 | P1 | Rendering | A fenced code block without a language tag renders as a one-line inline code chip: line breaks collapse and there is no Copy button. | Repro B-011. `frontend/src/components/MarkdownMessage.tsx` `pre`/`code` overrides | run | Open | 4.2 |
+| B-011 | P1 | Rendering | A fenced code block without a language tag renders as a one-line inline code chip: line breaks collapse and there is no Copy button. | Repro B-011. `frontend/src/components/MarkdownMessage.tsx` `pre`/`code` overrides | run | Fixed (4.x, verify in 9) | 4.2 |
 | B-012 | P1 | Shortcuts | Ctrl+N does nothing while the composer has focus, which is most of the time. | Repro B-012. Workbench key handler returns early on `isEditableTarget` | run | Fixed (3.x, verify in 9) | 3.3 |
 | B-013 | P3 | Docs | The README is tracked as `readme.md` while every reference says `README.md`; a fresh clone shows the lowercase name. | `git ls-files` | tool | Fixed 2e95958 | 1.1 |
 | B-014 | P3 | Docs | README text is stale: "onboarding, then the Coding/Research workflow chooser" (there are three modes); says `npm start` builds the frontend. | README "Install and run locally" | code | Fixed 2e95958 | 1.1 |
@@ -277,7 +277,7 @@ Found while running the screenshot pass (section 4):
 | B-039 | P2 | Layout | At 360 px the mode homes overflow horizontally: the Recent conversations header (select-all, search) and the suggestion rows run past the right edge. | `360-light/02-chat-home.png` | run | Fixed (3.x, verify in 9) | 3.7 |
 | B-040 | P3 | Copy | The mode chooser is called "Workspaces" (the mode home's back link) and "Choose a workspace" (landing), while everywhere else a workspace is a code folder. | `360-light/01-landing.png`, `02-chat-home.png` | run | Fixed (3.x, verify in 9) | 3.1 |
 
-| B-041 | P2 | Chat | Reasoning is shown live but never stored: reopening a conversation loses the thinking display, because `messages` has no place for it. | Seeded chat ("think it through") reopened: no thinking card (`768-light/05-chat-conversation.png`); `memory/db.py` messages schema | run + code | Open | 4.3 |
+| B-041 | P2 | Chat | Reasoning is shown live but never stored: reopening a conversation loses the thinking display, because `messages` has no place for it. | Seeded chat ("think it through") reopened: no thinking card (`768-light/05-chat-conversation.png`); `memory/db.py` messages schema | run + code | Fixed (4.x, verify in 9) | 4.3 |
 
 | B-042 | P3 | Copy | The conversation list says "1 messages". | `768-light/02-chat-home.png` | run | Open | 3.7 |
 

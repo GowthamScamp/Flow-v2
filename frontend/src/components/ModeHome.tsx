@@ -20,6 +20,7 @@ import { Tip } from "./Tip";
 import { useComposer } from "../store/composer";
 import { FridayLogo } from "./brand/FridayLogo";
 import { ModeSwitcher } from "./ModeSwitcher";
+import { ProjectsSection } from "./Projects";
 import { SessionEntry } from "./SessionEntry";
 import { useSessionActions } from "./useSessionActions";
 
@@ -304,6 +305,8 @@ export function ModeHome({
           </div>
         )}
       </section>
+
+      {chat && <ProjectsSection />}
 
       <section className="mode-content-grid">
         <div className="mode-recents">

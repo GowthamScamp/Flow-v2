@@ -35,8 +35,12 @@ import type {
   SearchProfileCreateInput,
   SearchProfileTestResult,
   SearchProfileUpdateInput,
+  ConversationSettings,
+  ProjectSummary,
+  SearchResult,
 } from "./types";
 import type { components } from "./generated";
+import type { AttachmentInfo } from "../ws/events";
 
 export class ApiError extends Error {
   constructor(
@@ -431,14 +435,91 @@ export const backend = {
       workspace_id?: string | null;
       permission_mode?: "strict" | "supervised" | "full";
       tool_permissions?: ToolPermissionMap;
+      pinned?: boolean;
+      project_id?: string | null;
+      settings?: ConversationSettings | null;
     },
   ) =>
     api<SessionSummary>(`/sessions/${encodeURIComponent(id)}`, {
       method: "PATCH",
       body: JSON.stringify(value),
     }),
-  deleteSession: (id: string) =>
-    api<{ status: string }>(`/sessions/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  /** `undoable` hides the conversation for a short window instead of erasing it. */
+  deleteSession: (id: string, options: { undoable?: boolean } = {}) =>
+    api<{ status: string; restorable_until?: number }>(
+      `/sessions/${encodeURIComponent(id)}${options.undoable ? "?undoable=true" : ""}`,
+      { method: "DELETE" },
+    ),
+  restoreSession: (id: string) =>
+    api<{ status: string }>(`/sessions/${encodeURIComponent(id)}/restore`, { method: "POST" }),
+  searchConversations: async (query: string, mode?: string) =>
+    (
+      await api<{ results: SearchResult[] }>(
+        `/search?q=${encodeURIComponent(query)}${mode ? `&mode=${encodeURIComponent(mode)}` : ""}`,
+      )
+    ).results,
+  exportSessionJson: (id: string) =>
+    api<Record<string, unknown>>(`/sessions/${encodeURIComponent(id)}/export?format=json`),
+  exportSessionMarkdown: async (id: string) => {
+    const token = await authToken();
+    const response = await fetch(`/api/v1/sessions/${encodeURIComponent(id)}/export?format=md`, {
+      headers: {
+        accept: "text/markdown",
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+      },
+      cache: "no-store",
+    });
+    if (!response.ok) throw new Error(`Export failed (${response.status})`);
+    return response.text();
+  },
+  importSession: (document: Record<string, unknown>) =>
+    api<{ id: string; mode: string; title: string }>(
+      "/sessions/import",
+      { method: "POST", body: JSON.stringify({ document }) },
+      120_000,
+    ),
+  projects: async () => (await api<{ projects: ProjectSummary[] }>("/projects")).projects,
+  createProject: (value: { name: string; instructions?: string }) =>
+    api<ProjectSummary>("/projects", { method: "POST", body: JSON.stringify(value) }),
+  updateProject: (id: string, value: { name?: string; instructions?: string }) =>
+    api<ProjectSummary>(`/projects/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(value),
+    }),
+  deleteProject: (id: string) =>
+    api<null>(`/projects/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  projectSessions: async (id: string) =>
+    (
+      await api<{ sessions: SessionSummary[] }>(
+        `/sessions?project_id=${encodeURIComponent(id)}&limit=200`,
+      )
+    ).sessions,
+  uploadAttachment: (value: {
+    filename: string;
+    media_type: string;
+    content_base64: string;
+    session_id?: string;
+    project_id?: string;
+  }) =>
+    api<AttachmentInfo>("/attachments", { method: "POST", body: JSON.stringify(value) }, 120_000),
+  createCanvas: (sessionId: string, value: { title: string; content: string; language: string }) =>
+    api<ArtifactRecord>(`/sessions/${encodeURIComponent(sessionId)}/canvas`, {
+      method: "POST",
+      body: JSON.stringify(value),
+    }),
+  updateCanvas: (id: string, value: { content: string; title?: string }) =>
+    api<ArtifactRecord>(`/canvas/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(value),
+    }),
+  deleteAttachment: (id: string) =>
+    api<null>(`/attachments/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  projectAttachments: async (projectId: string) =>
+    (
+      await api<{ attachments: AttachmentInfo[] }>(
+        `/projects/${encodeURIComponent(projectId)}/attachments`,
+      )
+    ).attachments,
   toolOutput: (runId: string, callId: string) =>
     api<components["schemas"]["ToolOutputResponse"]>(
       `/runs/${encodeURIComponent(runId)}/tool-calls/${encodeURIComponent(callId)}/output`,

@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { FileCode, Library, Paperclip, Send, Square } from "lucide-react";
+import { FileCode, Library, Paperclip, Pencil, Send, Square } from "lucide-react";
 import { toBase64 } from "../api/base64";
 import { backend } from "../api/client";
 import { useSession } from "../store/session";
 import { useComposer } from "../store/composer";
+import type { AttachmentInfo } from "../ws/events";
+import { AttachmentChip } from "./MessageControls";
 import { usageLabel } from "./UsageDetails";
 import {
   applyMention,
@@ -14,16 +16,13 @@ import {
   type MentionToken,
 } from "./mentions";
 
-interface Attachment {
-  name: string;
-  content: string;
-  truncated: boolean;
-}
-
-const MAX_ATTACHMENTS = 4;
-const MAX_ATTACHMENT_BYTES = 1_048_576;
-const MAX_ATTACHMENT_CHARS = 12_000;
-const MAX_ATTACHMENT_TOTAL_CHARS = 40_000;
+/** Mirrors backend/app/attachments.py; the server re-checks every limit. */
+const MAX_ATTACHMENTS = 10;
+const MAX_UPLOAD_BYTES = 32 * 1024 * 1024;
+const ATTACH_ACCEPT =
+  "image/png,image/jpeg,image/gif,image/webp,application/pdf,text/*," +
+  ".md,.markdown,.txt,.csv,.json,.yaml,.yml,.toml,.ini,.log,.py,.js,.jsx,.ts,.tsx," +
+  ".go,.rs,.java,.c,.h,.cpp,.cs,.rb,.php,.sh,.sql,.html,.css";
 
 /** Tallest the prompt box may grow before it scrolls its own content. */
 const MAX_COMPOSER_HEIGHT = 216;
@@ -86,7 +85,9 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
   const setText = useComposer((state) => state.setDraft);
   const clearDraft = useComposer((state) => state.clearDraft);
   const setDraftContext = useComposer((state) => state.setContext);
-  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [attachments, setAttachments] = useState<AttachmentInfo[]>([]);
+  const [uploading, setUploading] = useState(0);
+  const [dragging, setDragging] = useState(false);
   const [attachmentStatus, setAttachmentStatus] = useState("");
   // Files the prompt could not carry whole -- binary, or larger than the inline
   // caps. They used to be dropped with a note, or attached as a fragment with
@@ -106,6 +107,11 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
   const mode = useSession((s) => s.mode);
   const sendPrompt = useSession((s) => s.sendPrompt);
   const stop = useSession((s) => s.stop);
+  const editing = useSession((s) => s.editing);
+  const cancelEdit = useSession((s) => s.cancelEdit);
+  const ensureSession = useSession((s) => s.ensureSession);
+  // What was in the box before an edit replaced it, so Cancel can put it back.
+  const draftBeforeEdit = useRef<string | null>(null);
   const commands = SLASH_COMMANDS[mode] ?? [];
   const showCommands =
     commands.length > 0 && text.trimStart().startsWith("/") && !text.includes(" ");
@@ -211,9 +217,9 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
     [mode, sessionId],
   );
 
-  // A first prompt creates its session mid-send, which changes the draft
-  // context under it. That is the same conversation continuing, not a switch,
-  // so the attachments being sent must not be discarded by the reset below.
+  // A first prompt (or a first attachment) creates its session mid-flight,
+  // which changes the draft context under it. That is the same conversation
+  // continuing, not a switch, so its files must not be discarded below.
   const sendingRef = useRef(false);
 
   useEffect(() => {
@@ -224,26 +230,39 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
     setLibraryCandidates([]);
   }, [draftContext, setDraftContext]);
 
+  // Editing an earlier prompt loads it, with its files, into the box.
+  useEffect(() => {
+    if (!editing) return;
+    draftBeforeEdit.current = useComposer.getState().draft;
+    setText(editing.text);
+    setAttachments(editing.attachments);
+    requestAnimationFrame(() => inputRef.current?.focus());
+  }, [editing, setText]);
+
+  function stopEditing() {
+    cancelEdit();
+    setText(draftBeforeEdit.current ?? "");
+    draftBeforeEdit.current = null;
+    setAttachments([]);
+  }
+
   async function submit() {
-    if ((!text.trim() && !attachments.length) || busy || submitting) return;
+    if ((!text.trim() && !attachments.length) || busy || submitting || uploading) return;
     const typedIn = useComposer.getState().context;
     const typed = text;
     const expanded = text.trim()
       ? expandSlashCommand(text.trim(), commands)
       : "Review the attached files and help with their contents.";
-    const attachmentBlock = attachments.length
-      ? `\n\n${attachments
-          .map(
-            (item) =>
-              `[BEGIN USER ATTACHMENT: ${item.name}${item.truncated ? " (truncated)" : ""}]\n` +
-              `${item.content}\n[END USER ATTACHMENT: ${item.name}]`,
-          )
-          .join("\n\n")}`
-      : "";
     sendingRef.current = true;
     let sent: boolean;
     try {
-      sent = await sendPrompt(expanded + attachmentBlock);
+      sent =
+        attachments.length || editing
+          ? await sendPrompt(expanded, {
+              attachments,
+              ...(editing ? { branchFrom: editing.seq } : {}),
+            })
+          : await sendPrompt(expanded);
     } finally {
       sendingRef.current = false;
     }
@@ -264,57 +283,81 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
     clearDraft(typedIn);
     setAttachments([]);
     setAttachmentStatus("");
+    draftBeforeEdit.current = null;
   }
 
-  async function attach(files: FileList | null) {
-    const offered = Array.from(files ?? []);
-    const selected = offered.slice(0, MAX_ATTACHMENTS);
-    if (!selected.length) return;
-    let remaining = MAX_ATTACHMENT_TOTAL_CHARS;
-    const next: Attachment[] = [];
-    const overflow: File[] = [];
-    for (const file of selected) {
-      if (remaining <= 0) break;
-      try {
-        // Never materialize an arbitrarily large user-selected file in renderer
-        // memory. Workspace files should be referenced with @file instead.
-        const raw = await file.slice(0, MAX_ATTACHMENT_BYTES).text();
-        if (raw.includes("\0")) {
-          // Not prompt text. The bytes are still a document, so the file is
-          // offered to the library rather than simply reported as rejected.
-          overflow.push(file);
+  /**
+   * Upload files for the next prompt. The server checks each by its content
+   * (image, PDF or text) and its size, and says why when it refuses one.
+   */
+  async function attach(offered: File[]) {
+    if (!offered.length) return;
+    const room = MAX_ATTACHMENTS - attachments.length;
+    const selected = offered.slice(0, Math.max(0, room));
+    const notes: string[] = [];
+    if (offered.length > selected.length) {
+      notes.push(`A message can carry at most ${MAX_ATTACHMENTS} files.`);
+    }
+    if (!selected.length) {
+      setAttachmentStatus(notes.join(" "));
+      return;
+    }
+    const typedIn = useComposer.getState().context;
+    const typed = text;
+    sendingRef.current = true;
+    setUploading((count) => count + selected.length);
+    const added: AttachmentInfo[] = [];
+    const refused: File[] = [];
+    try {
+      const session = await ensureSession();
+      if (!session) {
+        setAttachmentStatus("Connect a model in Settings first: files belong to a conversation.");
+        return;
+      }
+      // Creating the conversation moved the draft to its own context; carry
+      // what was typed across, as a first send does.
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      if (useComposer.getState().context !== typedIn) {
+        clearDraft(typedIn);
+        setText(typed);
+      }
+      for (const file of selected) {
+        if (file.size > MAX_UPLOAD_BYTES) {
+          notes.push(`${file.name} is larger than 32 MB.`);
+          refused.push(file);
           continue;
         }
-        const limit = Math.min(MAX_ATTACHMENT_CHARS, remaining);
-        const content = raw.slice(0, limit);
-        const truncated = file.size > MAX_ATTACHMENT_BYTES || raw.length > limit;
-        if (truncated) overflow.push(file);
-        next.push({ name: safeAttachmentName(file.name), content, truncated });
-        remaining -= content.length;
-      } catch {
-        setAttachmentStatus(`Could not read ${file.name}.`);
+        try {
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          added.push(
+            await backend.uploadAttachment({
+              filename: file.name,
+              media_type: file.type || "application/octet-stream",
+              content_base64: toBase64(bytes),
+              session_id: session,
+            }),
+          );
+        } catch (cause) {
+          notes.push(`${file.name}: ${cause instanceof Error ? cause.message : String(cause)}`);
+          refused.push(file);
+        }
       }
+    } finally {
+      sendingRef.current = false;
+      setUploading((count) => count - selected.length);
     }
-    setAttachments(next);
-    setLibraryCandidates(overflow);
+    setAttachments((items) => [...items, ...added]);
+    // A file the prompt cannot carry may still belong in the library.
+    setLibraryCandidates(refused);
+    if (refused.length) notes.push("Add to the library to keep it searchable instead.");
+    setAttachmentStatus(notes.join(" "));
+  }
 
-    const notes: string[] = [];
-    // `selected` is already capped, so its own length could never exceed the
-    // cap -- the old test against it meant this was never said out loud.
-    if (offered.length > MAX_ATTACHMENTS) {
-      notes.push(`Only the first ${MAX_ATTACHMENTS} of ${offered.length} files were attached.`);
-    }
-    if (overflow.length) {
-      notes.push(
-        `${overflow.map((file) => file.name).join(", ")} ` +
-          `${overflow.length === 1 ? "does" : "do"} not fit in a prompt whole. ` +
-          "Add to the library to keep all of it searchable.",
-      );
-    } else if (next.length) {
-      notes.push(`${next.length} local text attachment${next.length === 1 ? "" : "s"} ready.`);
-    }
-    // Nothing to say means an earlier read failure keeps the floor.
-    if (notes.length) setAttachmentStatus(notes.join(" "));
+  async function removeAttachment(item: AttachmentInfo) {
+    setAttachments((items) => items.filter((entry) => entry.id !== item.id));
+    // Files still referenced by an earlier message (an edit) stay on the server.
+    if (editing?.attachments.some((entry) => entry.id === item.id)) return;
+    await backend.deleteAttachment(item.id).catch(() => undefined);
   }
 
   /** Put the files the prompt could not carry into the chat document library. */
@@ -348,7 +391,32 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
   }
 
   return (
-    <div className="composer">
+    <div
+      className={`composer${dragging ? " composer-dragging" : ""}`}
+      onDragOver={(event) => {
+        if (!Array.from(event.dataTransfer.types).includes("Files")) return;
+        event.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
+      }}
+      onDrop={(event) => {
+        if (!event.dataTransfer.files.length) return;
+        event.preventDefault();
+        setDragging(false);
+        void attach(Array.from(event.dataTransfer.files));
+      }}
+    >
+      {editing && (
+        <div className="composer-editing" role="status">
+          <Pencil aria-hidden size={13} />
+          <span>
+            Editing an earlier message. Sending it keeps the current answer as another version.
+          </span>
+          <button onClick={stopEditing}>Cancel</button>
+        </div>
+      )}
       {showCommands && (
         <div className="slash-menu" role="listbox" aria-label="Slash commands">
           {commands.map(([command, detail]) => (
@@ -386,22 +454,23 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
         </div>
       )}
 
-      {(attachments.length > 0 || attachmentStatus || libraryCandidates.length > 0) && (
+      {(attachments.length > 0 ||
+        uploading > 0 ||
+        attachmentStatus ||
+        libraryCandidates.length > 0) && (
         <div className="attachment-strip" aria-live="polite">
-          {attachments.map((item, index) => (
-            <span key={`${item.name}:${index}`}>
-              <code>{item.name}</code>
-              {item.truncated && <em>trimmed</em>}
-              <button
-                onClick={() =>
-                  setAttachments((items) => items.filter((_, itemIndex) => itemIndex !== index))
-                }
-                aria-label={`Remove ${item.name}`}
-              >
-                ×
-              </button>
-            </span>
+          {attachments.map((item) => (
+            <AttachmentChip
+              key={item.id}
+              attachment={item}
+              onRemove={() => void removeAttachment(item)}
+            />
           ))}
+          {uploading > 0 && (
+            <small role="status">
+              Uploading {uploading} file{uploading === 1 ? "" : "s"}…
+            </small>
+          )}
           {attachmentStatus && <small>{attachmentStatus}</small>}
           {libraryCandidates.length > 0 && (
             <button
@@ -421,9 +490,10 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
           ref={fileRef}
           type="file"
           multiple
+          accept={ATTACH_ACCEPT}
           className="sr-only"
           onChange={(event) => {
-            void attach(event.target.files);
+            void attach(Array.from(event.target.files ?? []));
             event.target.value = "";
           }}
         />
@@ -444,8 +514,20 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
             refreshMention();
           }}
           onBlur={() => setMention(null)}
+          onPaste={(e) => {
+            // Pasted screenshots and copied files attach; pasted text stays text.
+            const files = Array.from(e.clipboardData.files);
+            if (!files.length) return;
+            e.preventDefault();
+            void attach(files);
+          }}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
+            if (e.key === "Escape" && editing && !mentionOpen) {
+              e.preventDefault();
+              stopEditing();
+              return;
+            }
             if (mentionOpen) {
               if (e.key === "ArrowDown") {
                 e.preventDefault();
@@ -519,8 +601,8 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
           <button
             className="composer-tool"
             onClick={() => fileRef.current?.click()}
-            title="Attach file context"
-            aria-label="Attach file context"
+            title="Attach images, PDFs or text files (or paste or drop them here)"
+            aria-label="Attach files"
           >
             <Paperclip aria-hidden size={16} />
           </button>
@@ -546,11 +628,12 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
                 (!transportEnabled && !connected) ||
                 busy ||
                 submitting ||
+                uploading > 0 ||
                 (!text.trim() && !attachments.length)
               }
             >
               <Send aria-hidden size={14} />
-              {submitting ? "Sending…" : "Send"}
+              {submitting ? "Sending…" : editing ? "Send edit" : "Send"}
             </button>
           )}
         </div>
@@ -577,10 +660,6 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
       )}
     </div>
   );
-}
-
-function safeAttachmentName(name: string): string {
-  return name.replace(/[\r\n[\]]/g, "_").slice(0, 180) || "attachment.txt";
 }
 
 /**

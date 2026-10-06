@@ -19,6 +19,20 @@ class ClientMessageBase(BaseModel):
 class PromptMessage(ClientMessageBase):
     type: Literal["prompt"]
     text: str = Field(max_length=64 * 1024)
+    #: Send this as a new version of the earlier prompt with this seq (edit or
+    #: regenerate): it becomes that prompt's sibling, on a new branch.
+    branch_from: int | None = Field(default=None, ge=0)
+    #: Files uploaded to /api/v1/attachments for this conversation.
+    attachments: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(
+        default_factory=list, max_length=10
+    )
+
+
+class SelectBranchMessage(ClientMessageBase):
+    """Show the branch that runs through the message with this seq."""
+
+    type: Literal["select_branch"]
+    seq: int = Field(ge=0)
 
 
 class ApprovalMessage(ClientMessageBase):
@@ -46,6 +60,7 @@ class CancelMessage(ClientMessageBase):
 
 ClientMessage: TypeAlias = (
     PromptMessage
+    | SelectBranchMessage
     | ApprovalMessage
     | ArtifactUpdateMessage
     | TerminalInputMessage
