@@ -15,9 +15,12 @@ export function SessionList({
   mode,
   onOpenSession,
   onSessionDeleted,
+  workspace,
 }: {
   expanded?: boolean;
   mode?: "coding" | "research" | "chat";
+  /** Offer a filter to this workspace's conversations (coding). */
+  workspace?: { id: string; name: string };
   onOpenSession?: (id: string) => void;
   /**
    * Called after a conversation is deleted. The workbench uses this to leave a
@@ -46,6 +49,7 @@ export function SessionList({
   } = useSessionActions(refresh);
   // Full-text results (titles and message text) while a query is typed.
   const [hits, setHits] = useState<SearchResult[] | null>(null);
+  const [thisWorkspace, setThisWorkspace] = useState(true);
   const [searching, setSearching] = useState(false);
   // One shared `/runs` poller serves this list and the Task Center.
   useRunPolling();
@@ -113,7 +117,11 @@ export function SessionList({
 
   const groups = useMemo(() => {
     const normalized = query.trim().toLowerCase();
-    const byMode = mode ? rows.filter((row) => row.mode === mode) : rows;
+    const inMode = mode ? rows.filter((row) => row.mode === mode) : rows;
+    const byMode =
+      workspace && thisWorkspace
+        ? inMode.filter((row) => row.workspace_profile_id === workspace.id)
+        : inMode;
     const filtered = normalized
       ? byMode.filter((row) => `${row.title} ${row.mode}`.toLowerCase().includes(normalized))
       : byMode;
@@ -127,7 +135,7 @@ export function SessionList({
       result.set(bucket, [...(result.get(bucket) ?? []), row]);
     }
     return [...result.entries()];
-  }, [mode, query, rows]);
+  }, [mode, query, rows, thisWorkspace, workspace]);
 
   function beginRename(row: SessionSummary) {
     setEditing(row.id);
@@ -159,6 +167,17 @@ export function SessionList({
           />
         </label>
       </div>
+
+      {workspace && (
+        <div className="session-scope" role="group" aria-label="Which conversations to list">
+          <button aria-pressed={thisWorkspace} onClick={() => setThisWorkspace(true)}>
+            {workspace.name}
+          </button>
+          <button aria-pressed={!thisWorkspace} onClick={() => setThisWorkspace(false)}>
+            All workspaces
+          </button>
+        </div>
+      )}
 
       <div className="session-groups">
         {hits !== null && (

@@ -125,6 +125,7 @@ class EditFileTool(Tool):
             summary=f"edit {rel}",
             detail=diff,
             proposed_content=updated,
+            original_content=snapshot.content,
         )
         if isinstance(gate, ToolResult):
             return gate
@@ -137,7 +138,10 @@ class EditFileTool(Tool):
                 updated,
                 expected_exists=True,
                 expected_sha256=snapshot.sha256,
+                jail_root=ctx.workspace_dir or ".",
             )
+        except JailError as exc:
+            return ToolResult.failure(str(exc))
         except WriteConflictError as exc:
             return ToolResult.failure(
                 f"edit conflict for {rel}: {exc}. Re-read the file and "

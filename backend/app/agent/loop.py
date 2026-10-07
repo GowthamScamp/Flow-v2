@@ -210,12 +210,14 @@ class AgentLoop:
         tool_permissions: dict[str, str],
         timeout_seconds: float = 60.0,
         approval_timeout_seconds: float = 600.0,
+        command_allowlist: tuple[str, ...] = (),
     ) -> None:
         self._tools.configure_runtime(
             session_id=session_id,
             tool_permissions=tool_permissions,
             timeout_seconds=timeout_seconds,
             approval_timeout_seconds=approval_timeout_seconds,
+            command_allowlist=command_allowlist,
         )
 
     def set_file_change_callback(self, callback: FileChangeCallback | None) -> None:

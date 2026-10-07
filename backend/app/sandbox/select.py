@@ -65,7 +65,10 @@ def workspace_sandbox(
                 "trusted host execution requires a trusted workspace. Mark it trusted, "
                 "or choose another execution profile, in Settings > Workspaces"
             )
-        return LocalSandbox(workspace, allow_host_execution=True), "trusted-host"
+        return (
+            LocalSandbox(workspace, allow_host_execution=True, use_pty=True),
+            "trusted-host",
+        )
     if execution_profile == "docker":
         if not docker_available():
             raise ValueError(

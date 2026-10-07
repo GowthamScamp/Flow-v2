@@ -33,6 +33,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from . import config as config_module
 from .api_chat import CANVAS_BODY_LIMIT, IMPORT_BODY_LIMIT, attachment_service
 from .api_chat import router as api_chat_router
+from .api_code import router as api_code_router
 from .api_v1 import router as api_v1_router
 from .auth import auth_required
 from .desktop_control import router as desktop_control_router
@@ -53,6 +54,7 @@ from .run_registry import shutdown_session_runs
 from .sandbox.select import active_sandbox_name
 from .search.select import active_search_name
 from .services import shutdown_services
+from .terminal import terminal_socket
 from .ws import chat_socket
 
 
@@ -132,6 +134,7 @@ if not auth_required():
 
 app.include_router(api_v1_router)
 app.include_router(api_chat_router)
+app.include_router(api_code_router)
 app.include_router(desktop_control_router)
 
 
@@ -156,6 +159,12 @@ async def health() -> dict[str, object]:
 async def ws_chat_v2(ws: WebSocket) -> None:
     """open Friday protocol v2 with subprotocol authentication and strict envelopes."""
     await chat_socket(ws)
+
+
+@app.websocket("/api/v2/terminal")
+async def ws_terminal(ws: WebSocket) -> None:
+    """The workbench terminal: the user's shell in a registered workspace."""
+    await terminal_socket(ws)
 
 
 # ---- The built frontend (desktop app / single-server deployments) -----------

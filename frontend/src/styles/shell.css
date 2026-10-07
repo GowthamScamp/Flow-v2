@@ -2323,3 +2323,139 @@
   background: var(--accent-soft);
   color: var(--text);
 }
+
+/* --- Phase 5: header mode picker, workspace history, resume banner --------- */
+.posture-picker select {
+  min-height: var(--row-xs);
+  border: 1px solid var(--line);
+  border-radius: var(--friday-radius-sm);
+  padding: 0 var(--friday-space-2);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--text-sm);
+}
+
+.posture-picker.posture-full select {
+  border-color: var(--warning);
+}
+
+.posture-picker.posture-strict select {
+  border-color: var(--accent);
+}
+
+.session-scope {
+  display: flex;
+  gap: var(--friday-space-1);
+  padding: 0 var(--friday-space-2) var(--friday-space-2);
+}
+
+.session-scope button {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--friday-radius-sm);
+  padding: 2px var(--friday-space-2);
+  background: transparent;
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-scope button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.interrupted-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--friday-space-2);
+  margin: var(--friday-space-2) var(--friday-space-3) 0;
+  border: 1px solid var(--warning);
+  border-radius: var(--friday-radius-md);
+  padding: var(--friday-space-2) var(--friday-space-3);
+  background: var(--surface);
+}
+
+.interrupted-banner > span {
+  display: grid;
+  flex: 1;
+  min-width: 12rem;
+}
+
+.interrupted-banner small {
+  color: var(--text-soft);
+}
+
+/* The user's own shell in the runtime panel. */
+.terminal-view {
+  display: flex;
+  height: 100%;
+  min-height: 12rem;
+  flex-direction: column;
+}
+
+.terminal-host {
+  flex: 1;
+  min-height: 0;
+  padding: var(--friday-space-1);
+  background: var(--code-ground);
+}
+
+.terminal-status {
+  display: flex;
+  align-items: center;
+  gap: var(--friday-space-2);
+  margin: 0;
+  padding: var(--friday-space-2) var(--friday-space-3);
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+}
+
+/* Hunk-by-hunk review in the approval dialog. */
+.diff-review {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.diff-review-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--friday-space-1);
+  padding-bottom: var(--friday-space-2);
+}
+
+.diff-review-bar button {
+  border: 1px solid var(--line);
+  border-radius: var(--friday-radius-sm);
+  padding: 2px var(--friday-space-2);
+  background: transparent;
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+}
+
+.diff-review-bar button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.diff-review-bar span {
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+}
+
+.diff-review-host {
+  max-height: 55vh;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--friday-radius-sm);
+  font-family: var(--friday-font-code);
+  font-size: var(--text-code);
+}

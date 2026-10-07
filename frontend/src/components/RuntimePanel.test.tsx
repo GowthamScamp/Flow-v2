@@ -8,7 +8,7 @@ describe("RuntimePanel", () => {
 
   it("uses a single tab stop and activates tabs from the keyboard", () => {
     render(<RuntimePanel onClose={vi.fn()} />);
-    const terminal = screen.getByRole("tab", { name: "Terminal" });
+    const terminal = screen.getByRole("tab", { name: "Commands" });
     const problems = screen.getByRole("tab", { name: "Problems" });
 
     expect(terminal).toHaveAttribute("tabindex", "0");

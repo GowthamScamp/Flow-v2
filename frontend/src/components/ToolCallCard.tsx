@@ -51,9 +51,10 @@ export function ToolCallCard({
   const output = fullOutput ?? card.liveOutput ?? card.result;
   const summary = summarize(card.args);
 
-  // Timed on the client rather than over the wire: the protocol carries no
-  // per-call duration, and the mount is the first moment the reader could
-  // have seen the call start anyway.
+  // A finished call shows the duration the server measured (B-017). The
+  // client timer only covers a call still running: a card remounted by the
+  // virtualized list, or restored after a reload, has no start time of its
+  // own to measure from.
   const startedAt = useRef(Date.now());
   const [elapsed, setElapsed] = useState<number | null>(null);
   useEffect(() => {
@@ -77,9 +78,13 @@ export function ToolCallCard({
         <span className={`tool-card-dot ${card.status}`} aria-hidden />
         <span className="tool-card-name">{card.name}</span>
         <span className="tool-card-args">{summary}</span>
-        {elapsed !== null && elapsed >= 100 && (
-          <span className="tool-card-elapsed">{formatElapsed(card.durationMs ?? elapsed)}</span>
-        )}
+        {card.durationMs !== undefined && card.status !== "running"
+          ? card.durationMs >= 100 && (
+              <span className="tool-card-elapsed">{formatElapsed(card.durationMs)}</span>
+            )
+          : card.status === "running" &&
+            elapsed !== null &&
+            elapsed >= 100 && <span className="tool-card-elapsed">{formatElapsed(elapsed)}</span>}
         <span className="tool-card-status">{card.status}</span>
         {open ? <ChevronDown aria-hidden size={14} /> : <ChevronRight aria-hidden size={14} />}
       </button>

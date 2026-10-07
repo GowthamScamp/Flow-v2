@@ -1,17 +1,16 @@
 """
-search_code — find a regex across the workspace. Uses ripgrep (``rg``) when it's
-on PATH for speed, and falls back to a pure-Python walk otherwise, so the tool
-works on a bare machine. Read-only: no approval needed.
+grep — find a regex across the workspace (formerly ``search_code``, which still
+dispatches here). Uses ripgrep — bundled with the packaged app, or on PATH —
+and falls back to a pure-Python walk that honours ``.gitignore`` and skips
+binary files, so the tool works on a bare machine. Read-only: no approval needed.
 """
 
 from __future__ import annotations
 
 import asyncio
 import re
-import shutil
 import subprocess
 import threading
-from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -19,31 +18,20 @@ from ...logging_security import reported_failure
 from ...sandbox.jail import JailError, resolve_in_jail
 from ...sandbox.process import scrubbed_environment
 from ..base import Tool, ToolContext, ToolResult
+from .workspace_files import is_binary, iter_workspace_files, ripgrep_binary
 
 _MAX_MATCHES = 200
 _MAX_PATTERN_CHARS = 500
 _MAX_SEARCH_FILE_BYTES = 2 * 1024 * 1024
 _MAX_MATCH_LINE_CHARS = 4_000
-# "graphify-out" holds the machine-generated code graph this workspace builds
-# for the agent. Both REST tree walkers already skip it; without it here the
-# agent greps its own index and spends the match budget on graph internals.
-_SKIP_DIRS = {
-    ".git",
-    "node_modules",
-    ".venv",
-    "__pycache__",
-    "dist",
-    "build",
-    ".pytest_cache",
-    "graphify-out",
-}
 
 
 class SearchCodeTool(Tool):
-    name = "search_code"
+    name = "grep"
+    aliases = ("search_code",)
     description = (
         "Search the workspace for a regular expression and return matching lines "
-        "with their file and line number. Read-only."
+        "as path:line:text. Honours .gitignore and skips binary files. Read-only."
     )
     parameters: ClassVar[dict[str, object]] = {
         "type": "object",
@@ -94,17 +82,18 @@ class SearchCodeTool(Tool):
         if workspace is None:
             return ToolResult.failure(f"path not found: {root_rel}")
 
-        if shutil.which("rg"):
-            out = await asyncio.to_thread(_ripgrep, pattern, root, glob)
+        rg = ripgrep_binary()
+        if rg:
+            out = await asyncio.to_thread(_ripgrep, rg, pattern, root, glob)
             if out is not None:
                 return out
 
         return await asyncio.to_thread(_python_search, pattern, root, workspace, glob)
 
 
-def _ripgrep(pattern: str, root: Path, glob: Any) -> ToolResult | None:
+def _ripgrep(rg: str, pattern: str, root: Path, glob: Any) -> ToolResult | None:
     cmd = [
-        "rg",
+        rg,
         "--line-number",
         "--no-heading",
         "--color",
@@ -195,19 +184,18 @@ def _python_search(pattern: str, root: Path, workspace: Path, glob: Any) -> Tool
     import fnmatch
 
     matches: list[str] = []
-    targets = [root] if root.is_file() else _walk_files(root)
-    for file in targets:
+    for file in iter_workspace_files(root, workspace):
         if glob and not fnmatch.fnmatch(file.name, str(glob)):
             continue
         try:
             resolved = file.resolve(strict=True)
             resolved.relative_to(workspace)
-            if resolved.stat().st_size > _MAX_SEARCH_FILE_BYTES:
+            if resolved.stat().st_size > _MAX_SEARCH_FILE_BYTES or is_binary(resolved):
                 continue
             text = resolved.read_text(encoding="utf-8", errors="ignore")
         except (OSError, ValueError):
             continue
-        rel = file.relative_to(workspace)
+        rel = file.relative_to(workspace).as_posix()
         for i, line in enumerate(text.splitlines(), start=1):
             if rx.search(line):
                 matches.append(f"{rel}:{i}:{line[:_MAX_MATCH_LINE_CHARS]}")
@@ -216,15 +204,6 @@ def _python_search(pattern: str, root: Path, workspace: Path, glob: Any) -> Tool
                         "\n".join(matches) + "\n[truncated at 200 matches]"
                     )
     return ToolResult.success("\n".join(matches) if matches else "(no matches)")
-
-
-def _walk_files(root: Path) -> Iterator[Path]:
-    for p in root.rglob("*"):
-        if p.is_dir():
-            continue
-        if any(part in _SKIP_DIRS for part in p.parts):
-            continue
-        yield p
 
 
 def _looks_pathological(pattern: str) -> bool:

@@ -9,6 +9,7 @@ Docker remains the isolation boundary; this module is the human policy layer.
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum
 
@@ -75,6 +76,59 @@ _DENY_PATTERNS: list[tuple[re.Pattern[str], str]] = [
         ),
         "recursive deletion of a protected Windows directory",
     ),
+    (
+        re.compile(r"\b(diskpart|fdisk|sfdisk|parted|gdisk|wipefs)\b", _I),
+        "disk partitioning",
+    ),
+    (re.compile(r"\bformat(?:\.com)?\s+[a-z]:", _I), "formatting a drive"),
+    (re.compile(r"\b(bcdedit|bootrec)\b", _I), "boot configuration"),
+    (
+        re.compile(r"\bvssadmin\b[^\r\n]*\bdelete\b|\bwbadmin\b[^\r\n]*\bdelete\b", _I),
+        "deleting backups or shadow copies",
+    ),
+    (re.compile(r"\bcipher\b[^\r\n]*\s/w\b", _I), "wiping free disk space"),
+    (
+        re.compile(
+            r"\breg(?:\.exe)?\s+delete\b"
+            r"|\bremove-item(?:property)?\b[^\r\n]*\b(?:hklm|hkcu|hkcr|hku|hkcc):",
+            _I,
+        ),
+        "deleting Windows registry keys",
+    ),
+    (
+        re.compile(
+            r"\bcmdkey\b|\bvaultcmd\b"
+            r"|\bsecurity\s+(?:find-(?:generic|internet)-password|dump-keychain|"
+            r"delete-(?:generic|internet)-password|export)\b"
+            r"|\bsecret-tool\b",
+            _I,
+        ),
+        "reading or changing the system credential store",
+    ),
+    (
+        re.compile(
+            r"\b(?:curl|wget|invoke-webrequest|iwr|invoke-restmethod|irm)\b.*"
+            r"\|\s*(?:sh|bash|zsh|powershell|pwsh|iex|invoke-expression|python3?)\b",
+            _I,
+        ),
+        "running a download directly in a shell",
+    ),
+    (
+        # Recursive deletes that climb out of the workspace or start at home.
+        re.compile(
+            r"\brm\s+(?:-[a-z]*\s+)*-[a-z]*r[a-z]*\s+(?:[^\r\n]*\s)?(?:\.\.(?:[\\/]|\s|$)|~)",
+            _I,
+        ),
+        "recursive delete outside the workspace",
+    ),
+    (
+        re.compile(
+            r"\b(?:remove-item|rd|rmdir|del)\b[^\r\n]*(?:-recurse|-r\b|/s\b)"
+            r"[^\r\n]*(?:\.\.(?:[\\/]|\s|['\"]|$)|\$home\b|~[\\/])",
+            _I,
+        ),
+        "recursive delete outside the workspace",
+    ),
 ]
 
 _DESTRUCTIVE_PATTERNS: list[tuple[re.Pattern[str], str]] = [
@@ -98,14 +152,6 @@ _DESTRUCTIVE_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (
         re.compile(r"\b(?:pip|python\s+-m\s+pip)\s+.*\buninstall\b", _I),
         "uninstalls packages",
-    ),
-    (
-        re.compile(
-            r"\b(?:curl|wget|invoke-webrequest|iwr)\b.*"
-            r"\|\s*(?:sh|bash|powershell|pwsh|iex|invoke-expression)\b",
-            _I,
-        ),
-        "pipes a download into a shell",
     ),
     (re.compile(r"\b(sudo|runas)\b", _I), "runs with elevated privileges"),
     (
@@ -147,7 +193,14 @@ _FILESYSTEM_DELETE_PATTERN = re.compile(
 )
 
 
-def evaluate_command(command: str) -> PolicyResult:
+def evaluate_command(command: str, allowlist: Sequence[str] = ()) -> PolicyResult:
+    """Block, ask about, or allow one command.
+
+    The built-in denylist always wins. ``allowlist`` is the user's Full-auto
+    list of command prefixes: when it is non-empty, anything not on it asks
+    first instead of running unattended.
+    """
+
     text = command.strip()
     if not text:
         return PolicyResult(Verdict.DENY, "empty command")
@@ -157,7 +210,31 @@ def evaluate_command(command: str) -> PolicyResult:
     for pattern, why in _DESTRUCTIVE_PATTERNS:
         if pattern.search(text):
             return PolicyResult(Verdict.NEEDS_APPROVAL, f"destructive: {why}")
+    if allowlist and not command_allowlisted(text, allowlist):
+        return PolicyResult(
+            Verdict.NEEDS_APPROVAL, "not on this workspace's command allowlist"
+        )
     return PolicyResult(Verdict.ALLOW, "ordinary command")
+
+
+def command_allowlisted(command: str, allowlist: Sequence[str]) -> bool:
+    """Whether every part of a command chain starts with an allowed prefix.
+
+    ``npm test && rm x`` is two commands; allowing ``npm test`` must not allow
+    what is chained after it.
+    """
+
+    parts = [
+        part.strip() for part in re.split(r"&&|\|\||;|\||\n", command) if part.strip()
+    ]
+    prefixes = [item.strip().lower() for item in allowlist if item.strip()]
+    return bool(parts) and all(
+        any(
+            part.lower() == prefix or part.lower().startswith(prefix + " ")
+            for prefix in prefixes
+        )
+        for part in parts
+    )
 
 
 def review_detail(result: PolicyResult) -> str:

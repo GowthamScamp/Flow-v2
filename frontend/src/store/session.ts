@@ -17,6 +17,8 @@ import type {
   RunProgressState,
   ServerEvent,
   Usage,
+  VerificationCheck,
+  VerificationEvent,
 } from "../ws/events";
 
 // Every value the `Mode` union admits. Omitting "chat" made isMode("chat") false, which
@@ -112,8 +114,24 @@ export interface RetryItem {
   reason: string;
 }
 
+/** The project's checks after the agent's edits; one card per round. */
+export interface VerificationItem {
+  kind: "verification";
+  id: string;
+  round: number;
+  status: VerificationEvent["status"];
+  reason?: string;
+  checks: VerificationCheck[];
+}
+
 export type TimelineItem =
-  UserMessage | AssistantMessage | ThinkingCard | ToolCard | ErrorItem | RetryItem;
+  | UserMessage
+  | AssistantMessage
+  | ThinkingCard
+  | ToolCard
+  | ErrorItem
+  | RetryItem
+  | VerificationItem;
 
 /**
  * An error worth surfacing as a problem. A stop the user asked for is recorded
@@ -132,6 +150,8 @@ export interface PendingApproval {
   detail: string;
   /** The proposed file content, present only for write/edit requests. */
   proposedContent: string | null;
+  /** The file as it is now, for hunk-by-hunk review; null when not sent. */
+  originalContent?: string | null;
   toolName?: string | null;
   scopeDescription?: string | null;
   expiresAt?: number;
@@ -1007,6 +1027,23 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
     case "history_replaced":
       return { timeline: rebuildTimeline(ev.history), editing: null };
 
+    case "verification": {
+      // "running" then "passed"/"failed" for the same round update one card.
+      const tl = finalizeStreaming(s);
+      const index = tl.findIndex((item) => item.kind === "verification" && item.round === ev.round);
+      const card: VerificationItem = {
+        kind: "verification",
+        id: index >= 0 ? tl[index].id : nextId(),
+        round: ev.round,
+        status: ev.status,
+        reason: ev.reason,
+        checks: ev.checks,
+      };
+      if (index >= 0) tl[index] = card;
+      else tl.push(card);
+      return { timeline: tl };
+    }
+
     case "session_title":
       return { titleRevision: s.titleRevision + 1 };
 
@@ -1249,6 +1286,7 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
           summary: ev.summary,
           detail: ev.detail,
           proposedContent: ev.proposed_content,
+          originalContent: ev.original_content ?? null,
           toolName: ev.tool_name,
           scopeDescription: ev.scope_description,
           expiresAt: ev.expires_at,

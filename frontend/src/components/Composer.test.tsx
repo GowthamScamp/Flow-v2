@@ -69,7 +69,7 @@ describe("Composer", () => {
     const restore = stubMeasuredHeight();
     try {
       render(<Composer />);
-      const input = screen.getByRole("textbox") as HTMLTextAreaElement;
+      const input = screen.getByLabelText("Message") as HTMLTextAreaElement;
 
       expect(input.style.height).toBe("44px");
 
@@ -93,7 +93,7 @@ describe("Composer", () => {
     const restore = stubMeasuredHeight(24, 20, 320);
     try {
       render(<Composer />);
-      const input = screen.getByRole("textbox") as HTMLTextAreaElement;
+      const input = screen.getByLabelText("Message") as HTMLTextAreaElement;
 
       expect(input.style.height).toBe("44px");
     } finally {
@@ -122,7 +122,7 @@ describe("Composer", () => {
 
     try {
       render(<Composer />);
-      const input = screen.getByRole("textbox") as HTMLTextAreaElement;
+      const input = screen.getByLabelText("Message") as HTMLTextAreaElement;
 
       expect(input.style.height).toBe("216px");
       await waitFor(() => expect(input.style.height).toBe("44px"));
@@ -138,7 +138,7 @@ describe("Composer", () => {
     const restore = stubMeasuredHeight();
     try {
       render(<Composer />);
-      const input = screen.getByRole("textbox") as HTMLTextAreaElement;
+      const input = screen.getByLabelText("Message") as HTMLTextAreaElement;
 
       expect(input.style.overflowY).toBe("hidden");
 
@@ -155,7 +155,7 @@ describe("Composer", () => {
 
   it("does not submit an unfinished IME composition", () => {
     render(<Composer />);
-    const input = screen.getByRole("textbox");
+    const input = screen.getByLabelText("Message");
     fireEvent.change(input, { target: { value: "編集中" } });
     fireEvent.keyDown(input, { key: "Enter", isComposing: true });
     expect(sendPrompt).not.toHaveBeenCalled();
@@ -166,7 +166,7 @@ describe("Composer", () => {
 
   it("expands supported slash commands before sending", () => {
     render(<Composer />);
-    const input = screen.getByRole("textbox");
+    const input = screen.getByLabelText("Message");
     fireEvent.change(input, { target: { value: "/test provider adapters" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(sendPrompt).toHaveBeenCalledWith(
@@ -179,7 +179,7 @@ describe("Composer", () => {
     // workspace, and expanded it into instructions the model could not follow.
     useSession.setState({ mode: "chat" });
     render(<Composer />);
-    const input = screen.getByRole("textbox");
+    const input = screen.getByLabelText("Message");
     fireEvent.change(input, { target: { value: "/test" } });
     expect(screen.queryByRole("listbox", { name: "Slash commands" })).not.toBeInTheDocument();
 
@@ -192,7 +192,7 @@ describe("Composer", () => {
   it("preserves the draft when the socket rejects the send", async () => {
     sendPrompt.mockReturnValue(false);
     render(<Composer />);
-    const input = screen.getByRole("textbox");
+    const input = screen.getByLabelText("Message");
     fireEvent.change(input, { target: { value: "keep this draft" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
 
@@ -251,14 +251,14 @@ describe("Composer @ mentions", () => {
 
   it("offers workspace files once an @ is typed", async () => {
     render(<Composer workspaceId="ws-1" />);
-    type(screen.getByRole("textbox"), "look at @cli");
+    type(screen.getByLabelText("Message"), "look at @cli");
 
     expect(await screen.findByRole("option", { name: /src\/api\/client\.ts/ })).toBeInTheDocument();
   });
 
   it("stays quiet with no workspace, where there is nothing to complete", async () => {
     render(<Composer />);
-    type(screen.getByRole("textbox"), "look at @cli");
+    type(screen.getByLabelText("Message"), "look at @cli");
 
     // Neither call, not just the tree one: without a workspace id both would go
     // out carrying `undefined` as the workspace, which the backend answers with
@@ -273,12 +273,15 @@ describe("Composer @ mentions", () => {
   it("does not promise @file in the placeholder when there is no workspace", () => {
     render(<Composer />);
 
-    expect(screen.getByRole("textbox")).toHaveAttribute("placeholder", "Ask, or use /commands…");
+    expect(screen.getByLabelText("Message")).toHaveAttribute(
+      "placeholder",
+      "Ask, or use /commands…",
+    );
   });
 
   it("inserts the chosen path in place of what was typed", async () => {
     render(<Composer workspaceId="ws-1" />);
-    const input = screen.getByRole("textbox") as HTMLTextAreaElement;
+    const input = screen.getByLabelText("Message") as HTMLTextAreaElement;
     type(input, "look at @cli");
 
     fireEvent.click(await screen.findByRole("option", { name: /client\.ts/ }));
@@ -290,7 +293,7 @@ describe("Composer @ mentions", () => {
     // The failure this exists to prevent: Enter while the menu is open sends
     // the prompt with "@cli" in it and the menu vanishes unused.
     render(<Composer workspaceId="ws-1" />);
-    const input = screen.getByRole("textbox") as HTMLTextAreaElement;
+    const input = screen.getByLabelText("Message") as HTMLTextAreaElement;
     type(input, "look at @cli");
     await screen.findByRole("option", { name: /client\.ts/ });
 
@@ -302,7 +305,7 @@ describe("Composer @ mentions", () => {
 
   it("still sends on Enter when no menu is open", async () => {
     render(<Composer workspaceId="ws-1" />);
-    const input = screen.getByRole("textbox");
+    const input = screen.getByLabelText("Message");
     type(input, "just a question");
 
     fireEvent.keyDown(input, { key: "Enter" });
@@ -312,7 +315,7 @@ describe("Composer @ mentions", () => {
 
   it("moves the highlight with the arrow keys", async () => {
     render(<Composer workspaceId="ws-1" />);
-    const input = screen.getByRole("textbox") as HTMLTextAreaElement;
+    const input = screen.getByLabelText("Message") as HTMLTextAreaElement;
     type(input, "@s");
     await screen.findByRole("option", { name: /src\/api\/client\.ts/ });
 
@@ -330,7 +333,7 @@ describe("Composer @ mentions", () => {
 
   it("closes on Escape without changing the prompt", async () => {
     render(<Composer workspaceId="ws-1" />);
-    const input = screen.getByRole("textbox") as HTMLTextAreaElement;
+    const input = screen.getByLabelText("Message") as HTMLTextAreaElement;
     type(input, "look at @cli");
     await screen.findByRole("option", { name: /client\.ts/ });
 
@@ -354,13 +357,13 @@ describe("Composer @ mentions", () => {
       },
     ]);
     render(<Composer workspaceId="ws-1" />);
-    type(screen.getByRole("textbox"), "@build");
+    type(screen.getByLabelText("Message"), "@build");
 
     const option = await screen.findByRole("option", { name: /build_loop/ });
     fireEvent.click(option);
 
     await waitFor(() =>
-      expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe(
+      expect((screen.getByLabelText("Message") as HTMLTextAreaElement).value).toBe(
         "@app/agent/factory.py:48 ",
       ),
     );
@@ -373,7 +376,7 @@ describe("Composer @ mentions", () => {
       { id: "m", label: "client.ts", kind: "code", file: "src/api/client.ts", line: 1, degree: 3 },
     ]);
     render(<Composer workspaceId="ws-1" />);
-    type(screen.getByRole("textbox"), "@client");
+    type(screen.getByLabelText("Message"), "@client");
 
     await screen.findByRole("option", { name: /client\.ts/ });
     await waitFor(() => expect(backend.graphSymbols).toHaveBeenCalled());
@@ -385,7 +388,7 @@ describe("Composer @ mentions", () => {
     // A graph query is a subprocess. Firing one on "@s" would run graphify on
     // every keystroke of a path being typed.
     render(<Composer workspaceId="ws-1" />);
-    type(screen.getByRole("textbox"), "@s");
+    type(screen.getByLabelText("Message"), "@s");
 
     await screen.findByRole("listbox", { name: /Insert a file/ });
     expect(backend.graphSymbols).not.toHaveBeenCalled();
@@ -394,14 +397,14 @@ describe("Composer @ mentions", () => {
   it("still offers files when the workspace has no graph", async () => {
     vi.mocked(backend.graphSymbols).mockRejectedValue(new Error("no code graph is built"));
     render(<Composer workspaceId="ws-1" />);
-    type(screen.getByRole("textbox"), "@client");
+    type(screen.getByLabelText("Message"), "@client");
 
     expect(await screen.findByRole("option", { name: /client\.ts/ })).toBeInTheDocument();
   });
 
   it("offers nothing for an email address", async () => {
     render(<Composer workspaceId="ws-1" />);
-    type(screen.getByRole("textbox"), "mail gowtham@example");
+    type(screen.getByLabelText("Message"), "mail gowtham@example");
 
     await waitFor(() =>
       expect(screen.queryByRole("listbox", { name: /Insert a file/ })).not.toBeInTheDocument(),

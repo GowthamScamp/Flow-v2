@@ -78,6 +78,9 @@ class ApprovalRequest:
     # For write/edit requests: the proposed file content. When the user chooses
     # "Edit" in the UI, the decision comes back with a replacement for this.
     proposed_content: str | None = None
+    # For write/edit requests: the file as it is now ("" for a new file), so the
+    # review can show each change against it and accept or reject it alone.
+    original_content: str | None = None
     # Correlates the approval with the exact model tool invocation. This is
     # populated by the registry at dispatch time and is never model-controlled.
     tool_call_id: str | None = None
@@ -193,6 +196,11 @@ class ToolContext:
     # Announce a cited library document so the transcript can show which of the
     # user's own files an answer rests on. Absent in headless runs.
     cite_document: CiteDocumentCallback | None = None
+    # Nested AGENTS.md/CLAUDE.md files already handed to the model, by path
+    # relative to the workspace, so each folder's instructions arrive once.
+    delivered_guidance: set[str] = field(default_factory=set)
+    # Full-auto command prefixes; when non-empty, other commands ask first.
+    command_allowlist: tuple[str, ...] = ()
 
     def permission(self, capability: str) -> str | None:
         """Tool overrides can restrict a capability, never revive a denied one."""
@@ -232,6 +240,9 @@ class Tool(abc.ABC):
     #: Whether this tool must be confirmed by the user before running. Phase 1
     #: tools are all safe; the confirmation gate is wired up in Phase 3.
     requires_approval: bool = False
+    #: Former names that still dispatch here (old transcripts, saved per-tool
+    #: permissions). Never advertised to the model.
+    aliases: ClassVar[tuple[str, ...]] = ()
 
     @abc.abstractmethod
     async def execute(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult: ...

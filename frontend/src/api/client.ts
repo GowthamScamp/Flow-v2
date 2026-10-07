@@ -16,6 +16,7 @@ import type {
   WorkspaceProfile,
   PermissionMap,
   PermissionSettings,
+  PermissionMode,
   ToolPermissionMap,
   ArtifactRecord,
   DocumentCreateInput,
@@ -433,7 +434,7 @@ export const backend = {
       title?: string;
       provider_id?: string | null;
       workspace_id?: string | null;
-      permission_mode?: "strict" | "supervised" | "full";
+      permission_mode?: PermissionMode;
       tool_permissions?: ToolPermissionMap;
       pinned?: boolean;
       project_id?: string | null;
@@ -502,6 +503,18 @@ export const backend = {
     project_id?: string;
   }) =>
     api<AttachmentInfo>("/attachments", { method: "POST", body: JSON.stringify(value) }, 120_000),
+  sessionTurns: async (sessionId: string) =>
+    (
+      await api<{
+        turns: { run_id: string | null; title: string; created_at: number; rolled_back: boolean }[];
+      }>(`/sessions/${encodeURIComponent(sessionId)}/turns`)
+    ).turns,
+  rollbackTurn: (sessionId: string, runId: string) =>
+    api<{ status: string; run_id: string; restored: number; removed: string[] }>(
+      `/sessions/${encodeURIComponent(sessionId)}/turns/${encodeURIComponent(runId)}/rollback`,
+      { method: "POST" },
+      120_000,
+    ),
   createCanvas: (sessionId: string, value: { title: string; content: string; language: string }) =>
     api<ArtifactRecord>(`/sessions/${encodeURIComponent(sessionId)}/canvas`, {
       method: "POST",

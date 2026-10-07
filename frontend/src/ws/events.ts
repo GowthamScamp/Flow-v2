@@ -181,6 +181,8 @@ export interface ApprovalRequestEvent {
   detail: string;
   // The full proposed file content, so the user can hand-edit before approving.
   proposed_content: string | null;
+  /** The file as it is now ("" when new), for hunk-by-hunk review. */
+  original_content?: string | null;
   tool_name?: string | null;
   scope_description?: string | null;
   expires_at?: number;
@@ -281,6 +283,26 @@ export interface NotificationEvent {
   message: string;
 }
 
+/** One project check run after the agent's edits (5.5). */
+export interface VerificationCheck {
+  name: string;
+  command: string;
+  ok?: boolean;
+  exit_code?: number | null;
+  timed_out?: boolean;
+  /** Tail of the output, for failed checks only. */
+  output?: string;
+}
+
+/** Automatic verification after a turn that edited files. */
+export interface VerificationEvent {
+  type: "verification";
+  status: "running" | "passed" | "failed" | "skipped";
+  round: number;
+  reason?: string;
+  checks: VerificationCheck[];
+}
+
 /** The transcript switched to another branch; redraw it from this history. */
 export interface HistoryReplacedEvent {
   type: "history_replaced";
@@ -330,7 +352,8 @@ export type ServerEvent =
   | NotificationEvent
   | HistoryReplacedEvent
   | SessionTitleEvent
-  | TurnPersistedEvent;
+  | TurnPersistedEvent
+  | VerificationEvent;
 
 // Client -> server messages.
 export type ClientMessage =
@@ -655,6 +678,7 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
             summary: z.string(),
             detail: z.string(),
             proposed_content: z.string().nullable().optional(),
+            original_content: z.string().nullable().optional(),
             tool_name: z.string().nullable().optional(),
             scope_description: z.string().nullable().optional(),
             expires_at: z.number().optional(),
@@ -670,6 +694,7 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
         summary: payload.summary,
         detail: payload.detail,
         proposed_content: payload.proposed_content ?? null,
+        original_content: payload.original_content ?? null,
         tool_name: payload.tool_name,
         scope_description: payload.scope_description,
         expires_at: payload.expires_at,
@@ -946,6 +971,31 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
             message: payload.message,
           }
         : null;
+    }
+    case "verification": {
+      const payload = decodePayload(
+        z
+          .object({
+            status: z.enum(["running", "passed", "failed", "skipped"]),
+            round: z.number().int().nonnegative(),
+            reason: z.string().optional(),
+            checks: z.array(
+              z
+                .object({
+                  name: z.string(),
+                  command: z.string(),
+                  ok: z.boolean().optional(),
+                  exit_code: z.number().int().nullable().optional(),
+                  timed_out: z.boolean().optional(),
+                  output: z.string().optional(),
+                })
+                .strict(),
+            ),
+          })
+          .strict(),
+        rawPayload,
+      );
+      return payload ? { type: "verification", ...payload } : null;
     }
     case "history_replaced": {
       const payload = decodePayload(

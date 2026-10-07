@@ -36,6 +36,7 @@ _MAX_RAW_ARGUMENT_BYTES = 2 * 1024 * 1024
 class ToolRegistry:
     def __init__(self, ctx: ToolContext | None = None) -> None:
         self._tools: dict[str, Tool] = {}
+        self._aliases: dict[str, str] = {}
         self._ctx = ctx or ToolContext()
         self._remembered: set[tuple[str, str, str, str]] = set()
         self._dispatch_lock = asyncio.Lock()
@@ -47,6 +48,7 @@ class ToolRegistry:
         tool_permissions: dict[str, str],
         timeout_seconds: float = 60.0,
         approval_timeout_seconds: float = 600.0,
+        command_allowlist: tuple[str, ...] = (),
     ) -> None:
         if (
             self._ctx.session_id != session_id
@@ -57,14 +59,23 @@ class ToolRegistry:
         self._ctx.tool_permissions = dict(tool_permissions)
         self._ctx.tool_timeout_seconds = timeout_seconds
         self._ctx.approval_timeout_seconds = approval_timeout_seconds
+        self._ctx.command_allowlist = tuple(command_allowlist)
 
     def register(self, tool: Tool) -> None:
-        if tool.name in self._tools:
+        if tool.name in self._tools or tool.name in self._aliases:
             raise ValueError(f"tool already registered: {tool.name}")
         self._tools[tool.name] = tool
+        for alias in tool.aliases:
+            if alias in self._tools:
+                raise ValueError(f"alias collides with a tool: {alias}")
+            self._aliases[alias] = tool.name
+
+    def resolve_name(self, name: str) -> str:
+        """The registered name a (possibly former) tool name dispatches to."""
+        return self._aliases.get(name, name)
 
     def get(self, name: str) -> Tool | None:
-        return self._tools.get(name)
+        return self._tools.get(self.resolve_name(name))
 
     def schemas(self) -> list[dict[str, Any]]:
         """Advertised signatures for every registered tool, for the model."""
@@ -95,6 +106,9 @@ class ToolRegistry:
     async def dispatch(
         self, name: str, raw_arguments: str, *, tool_call_id: str | None = None
     ) -> ToolResult:
+        # A former name (search_code) runs, is approved and is permissioned as
+        # the tool it now belongs to.
+        name = self.resolve_name(name)
         # Context fields belong to exactly one invocation. Serialize even if a
         # future worker tries to dispatch concurrently through this registry.
         async with self._dispatch_lock:
@@ -224,6 +238,16 @@ class ToolRegistry:
             else None
         )
         override = self._ctx.tool_permissions.get(name)
+        if override is None:
+            # A permission saved under a tool's former name still governs it.
+            override = next(
+                (
+                    self._ctx.tool_permissions[alias]
+                    for alias in tool.aliases
+                    if alias in self._ctx.tool_permissions
+                ),
+                None,
+            )
         if decision == "deny" or override == "deny":
             self._ctx.current_decision = "denied"
             return ToolResult.failure(
@@ -321,7 +345,12 @@ def _parse_arguments(raw: str) -> _Parsed:
 _TOOL_CAPABILITIES = {
     "list_dir": "filesystem_read",
     "read_file": "filesystem_read",
+    "grep": "filesystem_read",
+    "glob": "filesystem_read",
+    # Kept for the former name, so saved permissions still resolve.
     "search_code": "filesystem_read",
+    # status/diff/log read; branch and commit write (and ask by default).
+    "git": "git_read",
     # Fixed argv against the user-pinned local graphify binary, reading a
     # workspace artifact (graphify-out/graph.json) — read-only, not shell or
     # code execution.

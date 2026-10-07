@@ -5,7 +5,7 @@ export type SearchProfileKind = "tavily" | "searxng" | "perplexica" | "duckduckg
 export type SearchSource = "web" | "academic" | "discussions";
 export type SearchOptimizationMode = "speed" | "balanced" | "quality";
 export type SearchProfileHealth = "unknown" | "healthy" | "unhealthy";
-export type PermissionMode = "supervised" | "strict" | "full";
+export type PermissionMode = "supervised" | "strict" | "auto_edit" | "full";
 export type PermissionDecision = "allow" | "ask" | "deny";
 export type PermissionCapability =
   | "filesystem_read"
@@ -79,6 +79,13 @@ export interface PermissionSettings {
   workspace_tools?: Record<string, ToolPermissionMap>;
   tool_timeout_seconds?: number;
   approval_timeout_seconds?: number;
+  /** Full-auto command prefixes; others ask first when this is non-empty. */
+  command_allowlist?: string[];
+  /** Run the project's checks after a turn that edited files. */
+  auto_verify?: boolean;
+  auto_verify_rounds?: number;
+  /** Per-workspace check commands replacing the detected ones. */
+  verify_commands?: Record<string, string[]>;
 }
 export type ResearchBasis =
   "model_knowledge" | "externally_verified" | "mixed" | "verification_unavailable";
@@ -405,7 +412,7 @@ export interface SessionSummary {
   provider?: Partial<ProviderProfile> | null;
   workspace?: WorkspaceProfile | null;
   permission?: {
-    mode?: "strict" | "supervised" | "full";
+    mode?: PermissionMode;
     capabilities?: Partial<PermissionMap>;
     tool_permissions?: ToolPermissionMap;
     session_tools?: ToolPermissionMap;

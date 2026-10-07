@@ -22,6 +22,7 @@ export function SessionSidebar({
   settingsActive,
   auditActive,
   newSessionShortcut,
+  workspace,
 }: {
   onNewConversation: () => void;
   mode: SidebarMode;
@@ -32,6 +33,8 @@ export function SessionSidebar({
   settingsActive: boolean;
   auditActive: boolean;
   newSessionShortcut: string;
+  /** The coding workspace in view; its history can be shown on its own. */
+  workspace?: { id: string; name: string };
 }) {
   return (
     <aside className="app-sidebar" aria-label="Conversations">
@@ -55,6 +58,7 @@ export function SessionSidebar({
         <SessionList
           expanded
           mode={mode}
+          workspace={mode === "coding" ? workspace : undefined}
           onOpenSession={onOpenSession}
           onSessionDeleted={onSessionDeleted}
         />

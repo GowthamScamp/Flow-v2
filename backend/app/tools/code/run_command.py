@@ -12,9 +12,10 @@ from typing import Any, ClassVar
 from ...sandbox.base import ExecResult
 from ..base import Tool, ToolContext, ToolResult
 from .execution import execute_command
-from .gate import gate_command, gate_network
+from .gate import gate_command, gate_network, gate_unrecognized_command
 from .policy import (
     Verdict,
+    command_allowlisted,
     command_capabilities,
     command_requests_network,
     evaluate_command,
@@ -68,6 +69,24 @@ class RunCommandTool(Tool):
         if policy.verdict == Verdict.DENY:
             ctx.current_decision = "denied"
             return ToolResult.failure(f"command refused by policy — {policy.reason}.")
+        if ctx.command_allowlist and not command_allowlisted(
+            command, ctx.command_allowlist
+        ):
+            # Full auto runs only what the user listed; anything else is asked
+            # about, whatever the capability says.
+            unlisted = await gate_unrecognized_command(
+                ctx,
+                command=command,
+                kind="command_not_allowlisted",
+                detail=(
+                    "This command is not on the workspace's command allowlist, so it "
+                    "does not run unattended. Add a prefix to the allowlist in "
+                    "Settings > Permissions to stop being asked."
+                ),
+                capability="shell_commands",
+            )
+            if unlisted is not None:
+                return unlisted
 
         gate = await gate_command(
             ctx,

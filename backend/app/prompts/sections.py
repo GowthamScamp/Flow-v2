@@ -63,7 +63,7 @@ CODE_STYLE = (
 )
 
 TOOL_DISCIPLINE = (
-    "Prefer the typed tools (search_code, list_dir, "
+    "Prefer the typed tools (grep, glob, list_dir, "
     "read_file, edit_file) over shelling\n"
     "out. Use write_file to create a file and edit_file to "
     "change part of an existing one. Never reference a\n"

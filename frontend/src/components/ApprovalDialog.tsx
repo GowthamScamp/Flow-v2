@@ -1,8 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { AlertTriangle, FastForward, PencilLine, ShieldCheck, X } from "lucide-react";
 import { useSession } from "../store/session";
 import { DiffView } from "./DiffView";
+
+// CodeMirror's merge view loads with the first reviewable edit.
+const DiffReview = lazy(() => import("./DiffReview"));
 
 /**
  * The human-in-the-loop review gate.
@@ -30,12 +33,15 @@ export function ApprovalDialog() {
 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
+  // What hunk-by-hunk review leaves; equals the proposal until a hunk is rejected.
+  const [reviewed, setReviewed] = useState<string | null>(null);
   const rejectRef = useRef<HTMLButtonElement>(null);
 
   // Reset the editor whenever a new review opens.
   useEffect(() => {
     setEditing(false);
     setDraft(approval?.proposedContent ?? "");
+    setReviewed(approval?.proposedContent ?? null);
   }, [approval?.id, approval?.proposedContent]);
 
   const isWrite = approval !== null && approval.proposedContent !== null;
@@ -122,6 +128,16 @@ export function ApprovalDialog() {
                   spellCheck={false}
                 />
               </>
+            ) : isWrite &&
+              typeof approval.originalContent === "string" &&
+              approval.proposedContent !== null ? (
+              <Suspense fallback={<DiffView diff={approval.detail} />}>
+                <DiffReview
+                  original={approval.originalContent}
+                  proposed={approval.proposedContent}
+                  onChange={setReviewed}
+                />
+              </Suspense>
             ) : approval.detail && looksLikeDiff ? (
               <DiffView diff={approval.detail} />
             ) : approval.detail ? (
@@ -169,10 +185,23 @@ export function ApprovalDialog() {
             )}
             <button
               className="approval-approve"
-              onClick={() => answer(true, editing ? draft : undefined)}
+              onClick={() =>
+                answer(
+                  true,
+                  editing
+                    ? draft
+                    : reviewed !== null && reviewed !== approval.proposedContent
+                      ? reviewed
+                      : undefined,
+                )
+              }
             >
               <ShieldCheck aria-hidden size={14} />
-              {editing ? "Apply my version" : "Approve"}
+              {editing
+                ? "Apply my version"
+                : reviewed !== null && reviewed !== approval.proposedContent
+                  ? "Apply kept changes"
+                  : "Approve"}
             </button>
             {!editing && approval.toolName && (
               <button className="approval-secondary" onClick={() => answer(true, undefined, true)}>

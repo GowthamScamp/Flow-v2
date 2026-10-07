@@ -73,6 +73,11 @@ class Sandbox(abc.ABC):
     # argument, so every command needs a separate egress policy decision.
     network_isolated: bool = False
 
+    @property
+    def can_execute(self) -> bool:
+        """Whether commands run at all (a no-exec workspace refuses them)."""
+        return True
+
     @abc.abstractmethod
     def stream(
         self,

@@ -12,7 +12,7 @@ testing.** Continue in dependency order. Syntax/types/contracts/formatting/secre
 feature tests, browser checks, performance, packages and acceptance are deferred to the final phase.
 Feasibility spikes and baseline measurements remain required design inputs. Untested implementation
 is recorded separately and is not counted as verified completion. Verified baseline: **15/81 complete,
-66 pending**. Implemented through **Phase 4 (4.1–4.12)**; current implementation: **Phase 5 Code**.
+66 pending**. Implemented through **Phase 5 (5.1–5.12)**; current implementation: **Phase 6 Graphify**.
 
 **Phase 2 — Shared core: implemented.** Phase 1's locally achievable work is verified;
 task 1.4 still lacks live OpenRouter recordings. The owner approved the complete Windows production-readiness
@@ -21,6 +21,60 @@ plan on 2026-10-03 and requested execution, with explicit cross-checks against r
 ## Execution ledger
 
 ### Implemented, awaiting consolidated verification
+
+- **Phase 5 Code mode (2026-10-07), tasks 5.1–5.12 (ADR-028):**
+  - **5.1 Workspace.** The header picker lists recent workspaces first. Coding conversations have a
+    permission-mode picker in the header (it reconnects with the new snapshot).
+  - **5.2 Confinement.**
+    - Windows: junctions, alternate data streams, reserved device names and other-drive paths are
+      refused; the `\\?\` long-path prefix is normalised.
+    - Writes re-check the real path just before the rename (the resolve→write race).
+    - `.gitignore` is honoured without ripgrep (`pathspec`), and binary files are detected.
+  - **5.3 Guidance.** Root AGENTS.md/CLAUDE.md capped at 16 KB, README no longer injected. Nested
+    instruction files are delivered once, when the agent reads a file in their folder.
+  - **5.4 Tools.**
+    - `glob`.
+    - `grep` (`search_code` stays as an alias), using bundled or PATH ripgrep, with a .gitignore-aware
+      Python fallback.
+    - `git`: status, diff, log and show read; branch and commit ask; no remotes.
+    - `todo` and `graph_query` aliases.
+    - Commands run on a real PTY for trusted-host workspaces.
+    - Former names still resolve in dispatch and in saved permissions.
+  - **5.5 Verification.**
+    - Checks are detected from package.json, pyproject (ruff, mypy, pytest), Makefile, cargo and go, or
+      a per-workspace list.
+    - They run after a turn with edits, under the `code_execution` decision.
+    - Failures go back to the model for a bounded number of rounds, shown as cards in the transcript.
+  - **5.6 Modes.** Plan, Ask, Auto-edit (new), Full auto, with an optional command allowlist; the built-in
+    denylist was extended.
+  - **5.7 Hunk review.** The approval dialog shows unified or side-by-side `@codemirror/merge` views.
+    Each change can be accepted or rejected, and the result is applied through the existing hash check.
+  - **5.8 Checkpoints.** A shadow-git snapshot is taken before each coding turn, with an atomic
+    server-side rollback (edits, created and deleted files, command side effects) that can be undone.
+  - **5.9 Trace.** A finished card shows the server's duration (B-017), with the approval decision and
+    full output from 2.7.
+  - **5.10 Workbench.**
+    - A Shell tab: your own shell over `/api/v2/terminal` (xterm, lazy).
+    - Rust, Go, Java, C/C++, SQL, YAML and XML in the editor (lazy).
+  - **5.11 Mentions.** The composer is a combobox with `aria-activedescendant`. Mentioned files and
+    symbols show as removable chips.
+  - **5.12 History.** The sidebar filters to this workspace or all workspaces. A Resume banner appears
+    for runs cut off by a restart.
+  - **Packages (exact-pinned):**
+    - Backend: `pathspec` 1.1.1 and `pywinpty` 3.0.5 (Windows), with a mypy stub override for winpty.
+    - Frontend: CodeMirror language packs.
+  - **Checks run:**
+    - Static and contract checks: Ruff, format, strict mypy (154), TypeScript, ESLint, Prettier,
+      contracts, secret scan.
+    - Backend: 51 new tests pass, among them real ConPTY output, exit codes and timeout kill, a Windows
+      junction escape, and git rollback and undo. The full suite was 1,252 passed (4 existing skips)
+      before one guard test was fixed.
+    - Frontend: 504 tests pass.
+    - Build: entry 71.6 KiB, largest lazy chunk 622.6 KiB.
+  - **Deferred to Phase 9:**
+    - Live and visual: e2e coverage of terminal, rollback, the hunk-review UI, the verification loop
+      against a real model, and screenshots.
+    - Packaging: bundling ripgrep and pywinpty under PyInstaller (8.4).
 
 - **Phase 4 Chat mode (2026-10-06), tasks 4.1–4.12 (ADR-027):**
   - **4.1 Branches.** Transcript schema 12 gives messages a parent and sessions an active leaf.
@@ -448,7 +502,7 @@ and the defect register.
 
 ## Next
 
-Implement Phase 5 (Code), then Phases 6–8; Phase 9 runs the consolidated tests, including the deferred 3.8.
+Implement Phase 6 (Graphify), then Phases 7–8; Phase 9 runs the consolidated tests, including the deferred 3.8.
 The owner requests implementation first across all phases, with consolidated testing afterward.
 Migration backups (1.10) already precede all further schema work.
 

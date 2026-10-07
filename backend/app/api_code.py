@@ -1,0 +1,138 @@
+"""Code-mode REST: turn rollback and the turn list behind it.
+
+Mounted under ``/api/v1`` with the same bearer-token dependency as the rest.
+"""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi import Path as ApiPath
+
+from . import config as config_module
+from .auth import require_http_auth
+from .checkpoints import CheckpointError, TurnCheckpoints
+from .memory.db import SessionStore
+from .run_registry import (
+    begin_workspace_mutation,
+    end_workspace_mutation,
+    session_run_active,
+)
+
+router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_http_auth)])
+
+
+def _store() -> SessionStore:
+    return SessionStore(config_module.config.db_path)
+
+
+@router.get("/sessions/{session_id}/turns")
+async def turns(
+    session_id: str = ApiPath(min_length=1, max_length=64),
+) -> dict[str, Any]:
+    """Every turn in this conversation that can be rolled back, newest first."""
+
+    store = _store()
+    if await store.get_session(session_id) is None:
+        raise HTTPException(status_code=404, detail={"code": "session_not_found"})
+    rows = [
+        row
+        for row in await store.artifacts(session_id, limit=500)
+        if row.kind == "turn_checkpoint"
+    ]
+    rows.sort(key=lambda row: row.created_at, reverse=True)
+    return {
+        "turns": [
+            {
+                "run_id": row.run_id,
+                "title": row.title,
+                "created_at": row.created_at,
+                "rolled_back": bool(row.metadata.get("rolled_back_at")),
+            }
+            for row in rows
+        ]
+    }
+
+
+@router.post("/sessions/{session_id}/turns/{run_id}/rollback")
+async def rollback_turn(
+    session_id: str = ApiPath(min_length=1, max_length=64),
+    run_id: str = ApiPath(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$"),
+) -> dict[str, Any]:
+    """Put the workspace back as it was before this turn, in one step.
+
+    Covers edits, files created or deleted, and side effects of commands the
+    turn ran. Refused while a run owns the workspace. The state being replaced
+    is snapshotted first and returned, so the rollback can be undone.
+    """
+
+    store = _store()
+    session = await store.get_session(session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail={"code": "session_not_found"})
+    checkpoint = await store.artifact(f"turn-{run_id}")
+    if (
+        checkpoint is None
+        or checkpoint.session_id != session_id
+        or checkpoint.kind != "turn_checkpoint"
+    ):
+        raise HTTPException(status_code=404, detail={"code": "checkpoint_not_found"})
+    commit = checkpoint.metadata.get("commit")
+    root = checkpoint.metadata.get("workspace")
+    current_root = (session.workspace_snapshot or {}).get("path")
+    if not isinstance(commit, str) or not isinstance(root, str) or root != current_root:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "checkpoint_workspace_changed",
+                "message": "This conversation now uses a different workspace.",
+            },
+        )
+    if session_run_active(session_id):
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "session_busy", "message": "Stop the current run first."},
+        )
+    key = begin_workspace_mutation(root)
+    if key is None:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "workspace_busy",
+                "message": "Another run is changing this workspace.",
+            },
+        )
+    try:
+        result = await TurnCheckpoints(config_module.config.data_dir).rollback(
+            root, commit
+        )
+    except CheckpointError as exc:
+        raise HTTPException(
+            status_code=409, detail={"code": "rollback_failed", "message": str(exc)}
+        ) from exc
+    finally:
+        end_workspace_mutation(key)
+    await store.upsert_artifact(
+        checkpoint.id,
+        session_id,
+        run_id=checkpoint.run_id,
+        kind="turn_checkpoint",
+        title=checkpoint.title,
+        content="",
+        metadata={
+            **checkpoint.metadata,
+            "rolled_back_at": time.time(),
+            "undo_commit": result.undo_commit,
+        },
+    )
+    return {
+        "status": "rolled_back",
+        "run_id": run_id,
+        "restored": result.restored,
+        "removed": result.removed,
+    }
+
+
+__all__ = ["router"]

@@ -9,9 +9,11 @@ import { AttachmentChip } from "./MessageControls";
 import { usageLabel } from "./UsageDetails";
 import {
   applyMention,
+  completedMentions,
   flattenTree,
   mentionAt,
   rankPaths,
+  removeMention,
   type MentionCandidate,
   type MentionToken,
 } from "./mentions";
@@ -196,6 +198,10 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
   }, [mention?.query, workspaceId, mention]);
 
   const mentionOpen = mention !== null && candidates.length > 0;
+  const mentioned = useMemo(
+    () => (workspaceId ? completedMentions(text) : []),
+    [text, workspaceId],
+  );
 
   function chooseCandidate(candidate: MentionCandidate) {
     if (!mention) return;
@@ -429,11 +435,18 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
       )}
 
       {mentionOpen && (
-        <div className="mention-menu" role="listbox" aria-label="Insert a file or symbol">
+        <div
+          className="mention-menu"
+          id="composer-mention-menu"
+          role="listbox"
+          aria-label="Insert a file or symbol"
+        >
           {candidates.map((candidate, index) => (
             <button
               key={`${candidate.kind}:${candidate.value}`}
+              id={`composer-mention-${index}`}
               role="option"
+              tabIndex={-1}
               aria-selected={index === activeCandidate}
               className={index === activeCandidate ? "active" : undefined}
               // The textarea must keep focus: a blur would close the menu
@@ -450,6 +463,23 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
               <code>{candidate.label}</code>
               {candidate.detail && <span>{candidate.detail}</span>}
             </button>
+          ))}
+        </div>
+      )}
+
+      {mentioned.length > 0 && (
+        <div className="mention-chips" aria-label="Files and symbols mentioned in this message">
+          {mentioned.map((value) => (
+            <span className="mention-chip" key={value}>
+              <FileCode aria-hidden size={12} />
+              <code>{value}</code>
+              <button
+                aria-label={`Remove ${value} from the message`}
+                onClick={() => setText(removeMention(text, value))}
+              >
+                ×
+              </button>
+            </span>
           ))}
         </div>
       )}
@@ -500,6 +530,14 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
         <textarea
           ref={inputRef}
           className="composer-input"
+          // A combobox while @ completion is possible: assistive technology
+          // hears the highlighted option without focus leaving the text.
+          role={workspaceId ? "combobox" : undefined}
+          aria-autocomplete={workspaceId ? "list" : undefined}
+          aria-expanded={workspaceId ? mentionOpen : undefined}
+          aria-controls={mentionOpen ? "composer-mention-menu" : undefined}
+          aria-activedescendant={mentionOpen ? `composer-mention-${activeCandidate}` : undefined}
+          aria-label="Message"
           value={text}
           onChange={(e) => {
             setText(e.target.value);

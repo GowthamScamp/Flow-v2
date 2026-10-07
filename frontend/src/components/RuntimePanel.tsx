@@ -1,11 +1,22 @@
-import { CircleX, LoaderCircle, TerminalSquare, X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { CircleX, LoaderCircle, SquareTerminal, TerminalSquare, X } from "lucide-react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { isProblem, useSession, type ToolCard } from "../store/session";
 import { handleTabKeyDown } from "./tabKeyboard";
 
-export function RuntimePanel({ onClose }: { onClose: () => void }) {
+// xterm.js loads with the first shell, not with the panel.
+const TerminalView = lazy(() => import("./TerminalView"));
+
+export function RuntimePanel({
+  onClose,
+  workspaceId,
+}: {
+  onClose: () => void;
+  /** Offers the user's own shell when the conversation has a workspace. */
+  workspaceId?: string;
+}) {
   const timeline = useSession((state) => state.timeline);
-  const [tab, setTab] = useState<"terminal" | "problems">("terminal");
+  const [tab, setTab] = useState<"terminal" | "shell" | "problems">("terminal");
+  const [shellOpen, setShellOpen] = useState(false);
   const commandTools = useMemo(
     () =>
       timeline.filter(
@@ -31,9 +42,24 @@ export function RuntimePanel({ onClose }: { onClose: () => void }) {
             onKeyDown={handleTabKeyDown}
           >
             <TerminalSquare aria-hidden size={13} />
-            Terminal
+            Commands
             {commandTools.length > 0 && <span>{commandTools.length}</span>}
           </button>
+          {workspaceId && (
+            <button
+              role="tab"
+              id="runtime-tab-shell"
+              aria-controls="runtime-panel-body"
+              aria-selected={tab === "shell"}
+              tabIndex={tab === "shell" ? 0 : -1}
+              className={tab === "shell" ? "active" : ""}
+              onClick={() => setTab("shell")}
+              onKeyDown={handleTabKeyDown}
+            >
+              <SquareTerminal aria-hidden size={13} />
+              Shell
+            </button>
+          )}
           <button
             role="tab"
             id="runtime-tab-problems"
@@ -78,6 +104,24 @@ export function RuntimePanel({ onClose }: { onClose: () => void }) {
               title="No terminal output"
               text="Approved commands and tests stream here while they run."
             />
+          ))}
+        {tab === "shell" &&
+          workspaceId &&
+          (shellOpen ? (
+            <Suspense fallback={<p role="status">Loading the terminal…</p>}>
+              <TerminalView workspaceId={workspaceId} />
+            </Suspense>
+          ) : (
+            <div className="runtime-empty">
+              <strong>Your own shell, in this workspace</strong>
+              <span>
+                A terminal for you, not the agent: it runs on this computer in the workspace folder,
+                without the backend's credentials in its environment.
+              </span>
+              <button className="secondary-action" onClick={() => setShellOpen(true)}>
+                Open a shell
+              </button>
+            </div>
           ))}
         {tab === "problems" &&
           (errors.length ? (

@@ -10,11 +10,13 @@ from app.prompts import coding as coding_prompt
 def test_guidance_discovers_root_files_in_precedence_order_and_wraps_boundaries(
     tmp_path,
 ):
-    names = ("AGENTS.md", "CLAUDE.md", "README.md", "README")
-    for index, name in enumerate(names):
+    names = ("AGENTS.md", "CLAUDE.md")
+    for index, name in enumerate((*names, "README.md", "README")):
         (tmp_path / name).write_text(f"guidance-{index}", encoding="utf-8")
 
     guidance = coding_prompt.discover_workspace_guidance(tmp_path)
+    # A README is for people; the agent reads it when it needs to (5.3).
+    assert "README" not in guidance
     positions = []
     for name in names:
         assert f"[BEGIN {name}]" in guidance

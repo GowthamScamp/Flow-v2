@@ -69,6 +69,27 @@ export function applyMention(
   };
 }
 
+/**
+ * The completed mentions in a prompt, in order, without duplicates: what the
+ * composer shows as chips. A mention is complete once a space follows it, so
+ * the one still being typed is not listed.
+ */
+export function completedMentions(text: string): string[] {
+  const found: string[] = [];
+  for (const match of text.matchAll(/(?:^|\s)@([\w./\\:-]+)(?=\s)/g)) {
+    if (!found.includes(match[1])) found.push(match[1]);
+  }
+  return found;
+}
+
+/** Remove every occurrence of one mention from the prompt. */
+export function removeMention(text: string, value: string): string {
+  const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return text
+    .replace(new RegExp(`(^|\\s)@${escaped}(?=\\s|$) ?`, "g"), "$1")
+    .replace(/ {2,}/g, " ");
+}
+
 export interface MentionCandidate {
   /** What is inserted into the prompt. */
   value: string;

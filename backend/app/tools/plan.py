@@ -20,6 +20,8 @@ _VALID_STATUS = {"pending", "active", "done"}
 
 class PlanTool(Tool):
     name = "plan"
+    # The name agents trained on other tools reach for first.
+    aliases = ("todo",)
     description = (
         "Publish or update your working plan as an ordered checklist. Call this "
         "early with the steps you intend to take, then call it again to mark steps "

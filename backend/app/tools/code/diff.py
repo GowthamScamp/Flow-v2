@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ...sandbox.jail import ensure_still_in_jail
+
 if TYPE_CHECKING:
     from ..base import ToolContext
 
@@ -50,8 +52,13 @@ def atomic_write_text(
     *,
     expected_exists: bool,
     expected_sha256: str | None,
+    jail_root: str | os.PathLike[str] | None = None,
 ) -> str:
-    """Atomically replace ``path`` iff it still matches the reviewed snapshot."""
+    """Atomically replace ``path`` iff it still matches the reviewed snapshot.
+
+    With ``jail_root``, the path is re-confirmed inside the workspace just
+    before the rename, closing the window between resolving it and writing.
+    """
     current = read_snapshot(path)
     if current.exists != expected_exists or current.sha256 != expected_sha256:
         raise WriteConflictError("file changed after the edit was prepared")
@@ -75,6 +82,8 @@ def atomic_write_text(
         current = read_snapshot(path)
         if current.exists != expected_exists or current.sha256 != expected_sha256:
             raise WriteConflictError("file changed after the edit was prepared")
+        if jail_root is not None:
+            ensure_still_in_jail(jail_root, path)
         os.replace(temp_path, path)
         return content_hash(content)
     finally:

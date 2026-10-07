@@ -5,6 +5,8 @@ from __future__ import annotations
 from ..base import Tool
 from .code_graph import CodeGraphTool
 from .edit_file import EditFileTool
+from .git_tool import GitTool
+from .glob_files import GlobTool
 from .list_dir import ListDirTool
 from .read_file import ReadFileTool
 from .run_command import RunCommandTool
@@ -14,7 +16,7 @@ from .write_file import WriteFileTool
 
 
 def coding_tools(*, include_graph: bool = False) -> list[Tool]:
-    """The seven coding tools, in a stable order.
+    """The coding tools, in a stable order.
 
     ``include_graph`` appends the ``code_graph`` tool; the caller opts in only
     when a workspace knowledge graph exists (or is building) so the model never
@@ -23,9 +25,11 @@ def coding_tools(*, include_graph: bool = False) -> list[Tool]:
     tools: list[Tool] = [
         ReadFileTool(),
         ListDirTool(),
+        GlobTool(),
+        SearchCodeTool(),
         WriteFileTool(),
         EditFileTool(),
-        SearchCodeTool(),
+        GitTool(),
         RunCommandTool(),
         RunTestsTool(),
     ]

@@ -8,6 +8,7 @@ import { useComposer } from "../store/composer";
 import { AnswerControls, AttachmentList, PromptControls } from "./MessageControls";
 import { ThinkingCard } from "./ThinkingCard";
 import { ToolCallCard } from "./ToolCallCard";
+import { VerificationCard } from "./VerificationCard";
 import { Composer } from "./Composer";
 import { MarkdownMessage } from "./MarkdownMessage";
 
@@ -356,6 +357,8 @@ const ConversationItem = memo(function ConversationItem({ item }: { item: Timeli
     content = <ToolCardWithSources card={item} />;
   } else if (item.kind === "thinking") {
     content = <ThinkingCard card={item} />;
+  } else if (item.kind === "verification") {
+    content = <VerificationCard item={item} />;
   } else if (item.kind === "retry") {
     content = (
       <div className="retry-message" role="status">

@@ -99,11 +99,14 @@ export function SelectRow({
   value,
   onChange,
   options,
+  labels,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void | boolean | Promise<void | boolean>;
   options: string[];
+  /** Display names for stored values; defaults to the value, de-underscored. */
+  labels?: Record<string, string>;
 }) {
   return (
     <label className="setting-row">
@@ -120,7 +123,7 @@ export function SelectRow({
       >
         {options.map((option) => (
           <option value={option} key={option}>
-            {option.replaceAll("_", " ")}
+            {labels?.[option] ?? option.replaceAll("_", " ")}
           </option>
         ))}
       </select>

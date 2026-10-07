@@ -1,3 +1,4 @@
+import { PERMISSION_MODES } from "../lib/permissionModes";
 import { useId, useState } from "react";
 import { backend } from "../api/client";
 import type { Bootstrap, PermissionMode, ProviderKind, VllmRuntimeConfig } from "../api/types";
@@ -483,13 +484,13 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
         {step === 2 && (
           <div className="setup-step">
             <p className="eyebrow">Step 3 · permissions</p>
-            <h1 id="onboarding-title">Choose an approval posture</h1>
+            <h1 id="onboarding-title">Choose how the coding agent may act</h1>
             <p className="muted">
-              Supervised keeps reads fast and asks before writes, commands, destructive actions, or
-              network access.
+              Ask keeps reads fast and asks before edits, commands, destructive actions, or network
+              access. You can change this for any conversation later.
             </p>
             <div className="permission-list">
-              {PERMISSION_CHOICES.map(([id, title, copy]) => (
+              {PERMISSION_MODES.map(({ id, label: title, description: copy }) => (
                 <label
                   className={`permission-card ${permission === id ? "selected" : ""}`}
                   key={id}
@@ -526,13 +527,6 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
     </main>
   );
 }
-
-/** The three postures offered on the last onboarding step. */
-const PERMISSION_CHOICES: [PermissionMode, string, string][] = [
-  ["supervised", "Supervised", "Reads run freely; writes, commands, and network access ask first."],
-  ["strict", "Strict", "Review every write and command."],
-  ["full", "Full", "Fewer prompts in explicitly trusted workspaces."],
-];
 
 /** A comparable snapshot of the provider form, for detecting unsaved edits. */
 function formSignature(

@@ -91,5 +91,33 @@ async function languageExtensions(path: string): Promise<Extension[]> {
     const { css } = await import("@codemirror/lang-css");
     return [css()];
   }
+  if (extension === "rs") {
+    const { rust } = await import("@codemirror/lang-rust");
+    return [rust()];
+  }
+  if (extension === "go") {
+    const { go } = await import("@codemirror/lang-go");
+    return [go()];
+  }
+  if (["java", "kt", "kts"].includes(extension)) {
+    const { java } = await import("@codemirror/lang-java");
+    return [java()];
+  }
+  if (["c", "h", "cc", "cpp", "cxx", "hpp", "hh", "hxx", "ino"].includes(extension)) {
+    const { cpp } = await import("@codemirror/lang-cpp");
+    return [cpp()];
+  }
+  if (extension === "sql") {
+    const { sql } = await import("@codemirror/lang-sql");
+    return [sql()];
+  }
+  if (["yaml", "yml"].includes(extension)) {
+    const { yaml } = await import("@codemirror/lang-yaml");
+    return [yaml()];
+  }
+  if (["xml", "svg", "xsd", "xsl", "csproj", "plist", "xaml"].includes(extension)) {
+    const { xml } = await import("@codemirror/lang-xml");
+    return [xml()];
+  }
   return [];
 }

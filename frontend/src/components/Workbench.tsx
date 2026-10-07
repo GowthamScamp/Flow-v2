@@ -3,10 +3,11 @@ import { ArrowLeft, Square } from "lucide-react";
 import { useNavigate } from "../app/navigation";
 import { ErrorBoundary } from "../app/ErrorBoundary";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
-import type { Bootstrap, SessionSummary } from "../api/types";
+import type { Bootstrap, PermissionMode, SessionSummary } from "../api/types";
 import { backend } from "../api/client";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { forgetSession, rememberModeSession } from "../lib/modeMemory";
+import { rememberWorkspace } from "../lib/recentWorkspaces";
 import { formatShortcut, matchesShortcut, modalIsOpen } from "../lib/shortcuts";
 import { useApp } from "../store/app";
 import { isProblem, useSession } from "../store/session";
@@ -16,6 +17,7 @@ import { CapabilityChips } from "./CapabilityChips";
 import { CommandPalette } from "./CommandPalette";
 import { useConfirm } from "./ConfirmDialog";
 import { Conversation } from "./Conversation";
+import { InterruptedRunBanner } from "./InterruptedRunBanner";
 import { ConversationSettingsDialog } from "./ConversationSettingsDialog";
 import { RuntimePanel } from "./RuntimePanel";
 import { SessionSidebar } from "./SessionSidebar";
@@ -171,6 +173,10 @@ export function Workbench({
   // Remember which conversation this mode shows, so switching modes and back
   // returns here instead of to an empty draft.
   useEffect(() => {
+    if (workspace?.id && requestedMode === "coding") rememberWorkspace(workspace.id);
+  }, [workspace?.id, requestedMode]);
+
+  useEffect(() => {
     if (sessionId) rememberModeSession(requestedMode, sessionId);
   }, [requestedMode, sessionId]);
 
@@ -300,6 +306,43 @@ export function Workbench({
     }
   }
 
+  /** Change how the agent may act in this conversation, from the header. */
+  async function changePermission(permission_mode: PermissionMode): Promise<void> {
+    if (!sessionId || busy) {
+      toast({
+        level: "warning",
+        title: busy ? "Stop the current run first" : "Send a message first",
+        message: busy
+          ? "The permission mode changes between runs."
+          : "The mode applies to a conversation once it exists.",
+      });
+      return;
+    }
+    if (
+      permission_mode === "full" &&
+      !(await confirm({
+        title: "Turn on Full auto for this conversation?",
+        body: "The agent stops asking before edits and most commands. The built-in block list and any command allowlist stay active.",
+        confirmLabel: "Turn on Full auto",
+        tone: "danger",
+      }))
+    ) {
+      return;
+    }
+    try {
+      const updated = await backend.updateSession(sessionId, { permission_mode });
+      setBinding(updated);
+      // The mode is fixed when the conversation connects.
+      connect(requestedMode, sessionId);
+    } catch (cause) {
+      toast({
+        level: "error",
+        title: "Could not change the permission mode",
+        message: cause instanceof Error ? cause.message : String(cause),
+      });
+    }
+  }
+
   async function rebindProvider(): Promise<void> {
     const selected = bootstrap.settings.selected_provider_id;
     if (!sessionId || !selected) {
@@ -358,6 +401,7 @@ export function Workbench({
         onOpenAudit={() => onOpenSettings("audit")}
         settingsActive={settingsSection !== null && settingsSection !== "audit"}
         auditActive={settingsSection === "audit"}
+        workspace={workspace ? { id: workspace.id, name: workspace.name } : undefined}
         // The route still names the deleted session, so stay only if something
         // else was deleted.
         onSessionDeleted={(id) => {
@@ -467,6 +511,7 @@ export function Workbench({
         onBack={onBack}
         taskCenter={<TaskCenter sessions={bootstrap.sessions} variant="toolbar" />}
         onConversationSettings={sessionId ? () => setConversationSettingsOpen(true) : undefined}
+        onPermissionChange={mode === "coding" ? (next) => void changePermission(next) : undefined}
       />
       {sessionId && conversationSettingsOpen && (
         <ConversationSettingsDialog
@@ -501,6 +546,7 @@ export function Workbench({
       )}
 
       <CapabilityChips onOpenSettings={onOpenSettings} />
+      <InterruptedRunBanner />
 
       {chatOnly ? (
         <div className="workbench-stack">{workArea}</div>
@@ -516,7 +562,7 @@ export function Workbench({
               />
               <div className="runtime-drawer">
                 <ErrorBoundary panel name="Runtime">
-                  <RuntimePanel onClose={() => setRuntimeOpen(false)} />
+                  <RuntimePanel onClose={() => setRuntimeOpen(false)} workspaceId={workspace?.id} />
                 </ErrorBoundary>
               </div>
             </>
@@ -537,7 +583,7 @@ export function Workbench({
               <ResizeHandle axis="horizontal" />
               <Panel id="runtime" order={2} defaultSize={28} minSize={15} maxSize={55}>
                 <ErrorBoundary panel name="Runtime">
-                  <RuntimePanel onClose={() => setRuntimeOpen(false)} />
+                  <RuntimePanel onClose={() => setRuntimeOpen(false)} workspaceId={workspace?.id} />
                 </ErrorBoundary>
               </Panel>
             </>

@@ -147,7 +147,7 @@ async function reachSafetyStep() {
   ).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: /continue/i }));
   expect(
-    await screen.findByRole("heading", { name: /choose an approval posture/i }),
+    await screen.findByRole("heading", { name: /how the coding agent may act/i }),
   ).toBeInTheDocument();
 }
 
@@ -167,7 +167,7 @@ describe("Onboarding", () => {
     render(<Onboarding bootstrap={bootstrap} onComplete={onComplete} />);
     await reachSafetyStep();
 
-    fireEvent.click(screen.getByRole("radio", { name: /strict/i }));
+    fireEvent.click(screen.getByRole("radio", { name: /^plan$/i }));
     fireEvent.click(screen.getByRole("button", { name: /open workbench/i }));
 
     await waitFor(() =>
@@ -264,7 +264,7 @@ describe("Onboarding", () => {
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /configure later/i }));
     expect(
-      await screen.findByRole("heading", { name: /choose an approval posture/i }),
+      await screen.findByRole("heading", { name: /how the coding agent may act/i }),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /open workbench/i }));
 

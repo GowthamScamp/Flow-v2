@@ -42,9 +42,14 @@ _CODING_WORKFLOW = (
     "the topics you may discuss."
 )
 
-_GUIDANCE_NAMES = ("AGENTS.md", "CLAUDE.md", "README.md", "README")
-_MAX_GUIDANCE_FILE_CHARS = 64_000
-_MAX_GUIDANCE_TOTAL_CHARS = 128_000
+#: Instruction files written for agents. A README is for people; the agent
+#: reads it like any other file when it needs it, rather than every run
+#: carrying up to 128k characters of it in the system prompt.
+GUIDANCE_NAMES = ("AGENTS.md", "CLAUDE.md")
+_MAX_GUIDANCE_FILE_CHARS = 12_000
+_MAX_GUIDANCE_TOTAL_CHARS = 16_000
+#: What one nested instruction file may add when the agent reaches its folder.
+MAX_NESTED_GUIDANCE_CHARS = 8_000
 
 _CODE_GRAPH = (
     "A pre-built code knowledge graph of this workspace is "
@@ -60,9 +65,9 @@ _CODE_GRAPH = (
     "what calls Y, how do two components relate, what\n"
     "breaks if Z changes — prefer one code_graph call "
     "(action=query, path, explain, or affected) over\n"
-    "repeated search_code sweeps: it returns a scoped, "
+    "repeated grep sweeps: it returns a scoped, "
     "cross-file answer instead of raw matches. Fall back\n"
-    "to search_code when the graph lacks an answer or you "
+    "to grep when the graph lacks an answer or you "
     "need exact line-level text."
 )
 
@@ -113,7 +118,7 @@ def discover_workspace_guidance(workspace_dir: str | Path | None) -> str:
 
     blocks: list[str] = []
     remaining = _MAX_GUIDANCE_TOTAL_CHARS
-    for name in _GUIDANCE_NAMES:
+    for name in GUIDANCE_NAMES:
         candidate = root / name
         try:
             if not candidate.is_file() or candidate.is_symlink():
@@ -134,4 +139,48 @@ def discover_workspace_guidance(workspace_dir: str | Path | None) -> str:
     return "\n\n".join(blocks)
 
 
-__all__ = ["coding_system_prompt", "discover_workspace_guidance"]
+def nested_guidance(root: Path, target: Path, delivered: set[str]) -> str:
+    """Instruction files between ``target``'s folder and the root, nearest first.
+
+    Called when the agent reads a file: an AGENTS.md or CLAUDE.md in that
+    folder (or any folder above it, short of the root, whose files are already
+    in the system prompt) applies to the work there. Each file is delivered once
+    per run; ``delivered`` remembers which, by path relative to the root.
+    """
+
+    try:
+        root = root.resolve(strict=True)
+        folder = target.resolve(strict=False).parent
+        folder.relative_to(root)
+    except (OSError, ValueError):
+        return ""
+    blocks: list[str] = []
+    while folder != root:
+        for name in GUIDANCE_NAMES:
+            candidate = folder / name
+            key = candidate.relative_to(root).as_posix()
+            if key in delivered:
+                continue
+            try:
+                if not candidate.is_file() or candidate.is_symlink():
+                    continue
+                content = candidate.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            delivered.add(key)
+            content = content[:MAX_NESTED_GUIDANCE_CHARS].strip()
+            if content:
+                blocks.append(
+                    f"[BEGIN {key} — instructions for this folder]\n"
+                    f"{content}\n[END {key}]"
+                )
+        folder = folder.parent
+    return "\n\n".join(blocks)
+
+
+__all__ = [
+    "GUIDANCE_NAMES",
+    "coding_system_prompt",
+    "discover_workspace_guidance",
+    "nested_guidance",
+]

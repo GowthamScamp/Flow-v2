@@ -8,6 +8,7 @@ import type {
   ToolPermissionMap,
   PermissionSettings,
 } from "../../api/types";
+import { PERMISSION_MODES } from "../../lib/permissionModes";
 import { useConfirm } from "../ConfirmDialog";
 import { NumberRow, SelectRow, ToggleRow } from "./rows";
 import { useSession } from "../../store/session";
@@ -86,9 +87,9 @@ export function PermissionSection({
       permission_mode === "full" &&
       workspace.permission_mode !== "full" &&
       !(await confirm({
-        title: `Enable full permissions for “${workspace.name}”?`,
-        body: "open Friday stops asking for approval on most actions in this workspace. Hard policy blocks stay active.",
-        confirmLabel: "Enable full permissions",
+        title: `Turn on Full auto for “${workspace.name}”?`,
+        body: "open Friday stops asking for approval on most actions in this workspace. The built-in block list and any command allowlist stay active.",
+        confirmLabel: "Turn on Full auto",
         tone: "danger",
       }))
     ) {
@@ -159,6 +160,45 @@ export function PermissionSection({
       </article>
 
       <article className="settings-card vertical">
+        <strong>Automatic checks and Full auto</strong>
+        <ToggleRow
+          label="Run the project's checks after the agent edits files, and let it fix failures"
+          checked={tools.auto_verify ?? true}
+          onChange={(auto_verify) => setTools({ ...tools, auto_verify })}
+        />
+        <NumberRow
+          label="Fix-and-recheck rounds per turn"
+          value={tools.auto_verify_rounds ?? 2}
+          min={0}
+          max={5}
+          onChange={(auto_verify_rounds) => setTools({ ...tools, auto_verify_rounds })}
+        />
+        <label className="setting-row setting-row-stacked">
+          <span>Full auto command allowlist (one command prefix per line)</span>
+          <textarea
+            rows={4}
+            placeholder={"npm test\npytest\ngit status"}
+            value={(tools.command_allowlist ?? []).join("\n")}
+            onChange={(event) =>
+              setTools({
+                ...tools,
+                command_allowlist: event.target.value
+                  .split("\n")
+                  .map((line) => line.trim())
+                  .filter(Boolean)
+                  .slice(0, 200),
+              })
+            }
+          />
+          <small>
+            Empty: Full auto runs every command except the built-in block list (disk and boot tools,
+            registry deletes, credential stores, downloads piped into a shell, recursive deletes
+            outside the workspace). With entries: anything not listed asks first.
+          </small>
+        </label>
+      </article>
+
+      <article className="settings-card vertical">
         <strong>Tool permissions</strong>
         <p>
           Global → workspace → session. Denied capabilities and command policy remain enforced. Save
@@ -224,11 +264,35 @@ export function PermissionSection({
             </div>
           </header>
           <SelectRow
-            label="Permission preset"
+            label="Permission mode"
             value={workspace.permission_mode}
-            options={["supervised", "strict", "full"]}
+            options={PERMISSION_MODES.map((item) => item.id)}
+            labels={Object.fromEntries(PERMISSION_MODES.map((item) => [item.id, item.label]))}
             onChange={(permission_mode) => changePermission(workspace, permission_mode)}
           />
+          <p className="permission-mode-help">
+            {PERMISSION_MODES.find((item) => item.id === workspace.permission_mode)?.description}
+          </p>
+          <label className="setting-row setting-row-stacked">
+            <span>Checks to run after the agent edits (one command per line)</span>
+            <textarea
+              rows={3}
+              placeholder="Detected automatically from package.json, pyproject.toml, Makefile…"
+              value={(tools.verify_commands?.[workspace.id] ?? []).join("\n")}
+              onChange={(event) => {
+                const commands = event.target.value
+                  .split("\n")
+                  .map((line) => line.trim())
+                  .filter(Boolean)
+                  .slice(0, 10);
+                const next = { ...tools.verify_commands };
+                if (commands.length) next[workspace.id] = commands;
+                else delete next[workspace.id];
+                setTools({ ...tools, verify_commands: next });
+              }}
+            />
+            <small>Save defaults applies these. Leave empty to use the detected checks.</small>
+          </label>
           <SelectRow
             label="Execution profile"
             value={workspace.execution_profile}

@@ -4,18 +4,65 @@ anything that escapes it. This is the first line of the sandbox story — a
 hallucinated ``../../etc/passwd`` or an absolute ``/etc/shadow`` from the model
 must never reach the filesystem, whether or not the Docker sandbox is active.
 
-We resolve symlinks too, so a link *inside* the workspace pointing *outside* it
-can't be used to break out.
+We resolve symlinks too — and, on Windows, junctions, which ``realpath``
+follows the same way — so a link *inside* the workspace pointing *outside* it
+can't be used to break out. Comparison is case-insensitive where the
+filesystem is (``WindowsPath`` equality), the ``\\\\?\\`` long-path prefix is
+normalised away on both sides, and Windows-only escape hatches are refused:
+alternate data streams (``file.txt:hidden``) and reserved device names
+(``CON``, ``NUL``, ``COM1`` …), which address devices rather than files.
+
+Resolving is a check made *before* a write. ``ensure_still_in_jail`` repeats it
+on the real path afterwards (or just before a rename), so a link swapped in
+between the two cannot carry a write outside unnoticed.
 """
 
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
+
+_WINDOWS = os.name == "nt"
+_LONG_PREFIX = "\\\\?\\"
+_RESERVED = re.compile(
+    r"^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\..*)?$", re.IGNORECASE
+)
 
 
 class JailError(Exception):
     """Raised when a requested path resolves outside the workspace root."""
+
+
+def _real(path: str | os.PathLike[str]) -> Path:
+    resolved = os.path.realpath(path)
+    if resolved.startswith(_LONG_PREFIX + "UNC\\"):
+        resolved = "\\\\" + resolved[len(_LONG_PREFIX + "UNC\\") :]
+    elif resolved.startswith(_LONG_PREFIX):
+        resolved = resolved[len(_LONG_PREFIX) :]
+    return Path(resolved)
+
+
+def _inside(resolved: Path, root: Path) -> bool:
+    return resolved == root or root in resolved.parents
+
+
+def _check_components(requested: str, relative: str) -> None:
+    if not _WINDOWS:
+        return
+    for part in relative.split("/"):
+        if not part:
+            continue
+        if ":" in part:
+            raise JailError(
+                f'Path "{requested}" names an alternate data stream or a drive; '
+                "only plain workspace paths are allowed."
+            )
+        if _RESERVED.match(part.rstrip(" .")):
+            raise JailError(
+                f'Path "{requested}" uses a reserved Windows device name and was '
+                "refused."
+            )
 
 
 def resolve_in_jail(workspace_root: str | os.PathLike[str], requested: str) -> Path:
@@ -30,15 +77,39 @@ def resolve_in_jail(workspace_root: str | os.PathLike[str], requested: str) -> P
 
     # Treat an absolute request as relative to the workspace, not the host FS.
     req = str(requested).replace("\\", "/").lstrip("/")
+    if _WINDOWS and re.match(r"^[A-Za-z]:", req):
+        raise JailError(
+            f'Path "{requested}" is an absolute path on another drive and was '
+            "refused; use a path relative to the workspace."
+        )
+    _check_components(requested, req)
     candidate = root / req
 
     # Resolve without requiring existence (strict=False) so writes to new files
-    # still get jailed. os.path.realpath collapses .. and follows symlinks.
-    resolved = Path(os.path.realpath(candidate))
-    resolved_root = Path(os.path.realpath(root))
+    # still get jailed. os.path.realpath collapses .. and follows symlinks and
+    # junctions.
+    resolved = _real(candidate)
+    resolved_root = _real(root)
 
-    if resolved != resolved_root and resolved_root not in resolved.parents:
+    if not _inside(resolved, resolved_root):
         raise JailError(
             f'Path "{requested}" resolves outside the workspace root and was refused.'
         )
     return resolved
+
+
+def ensure_still_in_jail(workspace_root: str | os.PathLike[str], path: Path) -> None:
+    """Re-check a path at the moment of use (the resolve→write race).
+
+    The real path of ``path`` — or of its folder, for a file not yet created —
+    must still be inside the workspace; a link swapped in since the first check
+    fails here instead of redirecting the write.
+    """
+
+    root = _real(Path(workspace_root).resolve())
+    target = path if path.exists() else path.parent
+    if not _inside(_real(target), root):
+        raise JailError(
+            f'"{path.name}" no longer resolves inside the workspace (a link changed '
+            "while the edit was being made); the change was not applied."
+        )

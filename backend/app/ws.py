@@ -46,9 +46,11 @@ import re
 import sqlite3
 import time
 import uuid
-from collections.abc import Coroutine
+from collections.abc import AsyncIterator, Coroutine
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from typing import Any
 
 from fastapi import WebSocket, WebSocketDisconnect
@@ -66,10 +68,12 @@ from .agent.factory import (
     build_research_loop,
 )
 from .agent.loop import AgentLoop
+from .agent.verify import CheckResult, detect_checks, feedback_message, run_checks
 from .api_chat import attachment_service
 from .attachments import AttachmentError
 from .audit import AuditLog, get_audit_log, redact_sensitive
 from .auth import auth_required, authorize_websocket, websocket_subprotocol
+from .checkpoints import CheckpointError, TurnCheckpoints, git_available
 from .errors import ErrorCode, error_fields, resolve_error_code
 from .llm.base import LLMClient
 from .llm.controls import ReasoningOptions
@@ -653,6 +657,18 @@ async def _standing_instructions(
     return "\n\n".join(sections)
 
 
+@dataclass(frozen=True)
+class _VerifySetup:
+    """What automatic verification needs for one coding connection."""
+
+    sandbox: Sandbox
+    workspace: str
+    #: The code_execution decision: allow, ask or deny.
+    decision: str
+    rounds: int
+    overrides: list[str] | None
+
+
 def _path_messages(path: list[PathEntry]) -> list[ChatMessage]:
     messages: list[ChatMessage] = []
     for entry in path:
@@ -773,6 +789,12 @@ class _Connection:
         self._transport_attached = True
         self._search_provider = search_provider
         self._fallback_notified = False
+        # Automatic verification (5.5): set by configure_verification.
+        self._verify: _VerifySetup | None = None
+        self._files_changed = 0
+        self._verify_remembered = False
+        # Turn checkpoints (5.8): set for coding sessions with a workspace.
+        self._checkpoints: TurnCheckpoints | None = None
         # Library documents cited during this connection, mapped to the [n]
         # the transcript shows. Per-connection, not per-turn: a document cited
         # again in a later turn keeps the number the reader already learned.
@@ -785,6 +807,156 @@ class _Connection:
     @property
     def session_id(self) -> str | None:
         return self._session_id
+
+    def configure_verification(self, setup: _VerifySetup | None) -> None:
+        self._verify = setup
+
+    def configure_checkpoints(self, checkpoints: TurnCheckpoints | None) -> None:
+        self._checkpoints = checkpoints
+
+    async def _snapshot_turn(self, prompt: str) -> None:
+        """Record the workspace before this turn so the turn can be rolled back."""
+
+        workspace = self._run_snapshot.get("workspace")
+        root = workspace.get("path") if isinstance(workspace, dict) else None
+        run_id = self._identity.run_id
+        if (
+            self._checkpoints is None
+            or not isinstance(root, str)
+            or not root
+            or run_id is None
+            or self._store is None
+            or self._session_id is None
+        ):
+            return
+        try:
+            commit = await self._checkpoints.snapshot(root, f"before run {run_id}")
+        except CheckpointError as exc:
+            await self.send(
+                "notification",
+                {
+                    "level": "warning",
+                    "title": "This turn cannot be rolled back",
+                    "message": str(exc),
+                },
+            )
+            return
+        with reported_failure(
+            "turn checkpoint record",
+            expected=(OSError, sqlite3.Error, SessionStoreError, ValueError),
+        ):
+            await self._store.upsert_artifact(
+                f"turn-{run_id}",
+                self._session_id,
+                run_id=run_id,
+                kind="turn_checkpoint",
+                title=_title_from_prompt(prompt) if self._retain_history else "Turn",
+                content="",
+                metadata={"commit": commit, "workspace": root},
+            )
+
+    async def _verification(self, attempt: int) -> list[CheckResult] | None:
+        """Run the project's checks; None when they cannot or may not run."""
+
+        setup = self._verify
+        if setup is None:
+            return None
+        checks = await asyncio.to_thread(
+            detect_checks, Path(setup.workspace), setup.overrides
+        )
+        if not checks:
+            return None
+        commands = [check.command for check in checks]
+
+        async def skipped(reason: str) -> None:
+            await self.send(
+                "verification",
+                {
+                    "status": "skipped",
+                    "round": attempt,
+                    "reason": reason,
+                    "checks": [{"name": c.name, "command": c.command} for c in checks],
+                },
+            )
+
+        if not setup.sandbox.can_execute:
+            await skipped(
+                "Command execution is off for this workspace, so its checks did not "
+                "run. Choose an execution profile in Settings > Workspaces."
+            )
+            return None
+        if setup.decision == "deny":
+            await skipped("This permission mode does not run commands.")
+            return None
+        if setup.decision == "ask" and not self._verify_remembered:
+            answer = await self.approve(
+                ApprovalRequest(
+                    kind="verify",
+                    summary="Run the project's checks on the agent's edits",
+                    detail="\n".join(commands),
+                )
+            )
+            if not answer.approved:
+                await skipped("Checks were not approved.")
+                return None
+            if answer.remember_session:
+                self._verify_remembered = True
+        await self.send(
+            "verification",
+            {
+                "status": "running",
+                "round": attempt,
+                "checks": [{"name": c.name, "command": c.command} for c in checks],
+            },
+        )
+        results = await run_checks(setup.sandbox, checks)
+        await self.send(
+            "verification",
+            {
+                "status": "passed" if all(r.ok for r in results) else "failed",
+                "round": attempt,
+                "checks": [result.wire() for result in results],
+            },
+        )
+        return results
+
+    async def _turns(
+        self, prompt: str | list[ContentPart]
+    ) -> AsyncIterator[AgentEvent]:
+        """The user's turn, then any automatic verification rounds after it."""
+
+        self._files_changed = 0
+        healthy = True
+
+        async def one(message: str | list[ContentPart]) -> AsyncIterator[AgentEvent]:
+            nonlocal healthy
+            async for event in self._loop.run_turn(message, cancel=self._cancel):
+                if event.type == "error" or (
+                    event.type == "turn_end" and event.stopped
+                ):
+                    healthy = False
+                yield event
+
+        async for event in one(prompt):
+            yield event
+        setup = self._verify
+        if setup is None:
+            return
+        attempt = 0
+        while (
+            healthy
+            and self._files_changed
+            and not (self._cancel is not None and self._cancel.cancelled)
+        ):
+            self._files_changed = 0
+            attempt += 1
+            results = await self._verification(attempt)
+            if results is None or all(result.ok for result in results):
+                return
+            if attempt > setup.rounds:
+                return
+            async for event in one(feedback_message(results, attempt, setup.rounds)):
+                yield event
 
     @property
     def busy(self) -> bool:
@@ -1015,6 +1187,7 @@ class _Connection:
     async def record_file_change(self, change: dict[str, Any]) -> None:
         """Persist the pre-change file body as a session-owned revert point."""
 
+        self._files_changed += 1
         if not self._retain_history or self._store is None or self._session_id is None:
             return
         before_content = str(change.get("before_content", ""))
@@ -1107,6 +1280,7 @@ class _Connection:
                 "summary": req.summary,
                 "detail": req.detail,
                 "proposed_content": req.proposed_content,
+                "original_content": req.original_content,
                 "tool_call_id": req.tool_call_id,
                 "tool_name": req.tool_name,
                 "scope_description": req.scope_description,
@@ -1473,8 +1647,9 @@ class _Connection:
                     await flush_text()
 
                 first_turn = self._persisted <= 1
-                async for event in self._loop.run_turn(
-                    content if content is not None else text, cancel=self._cancel
+                await self._snapshot_turn(text)
+                async for event in self._turns(
+                    content if content is not None else text
                 ):
                     # Coalesce token deltas. A 200-token answer otherwise sends 200
                     # separate JSON frames — 200 socket writes on this side and 200
@@ -2297,6 +2472,8 @@ async def chat_socket(ws: WebSocket) -> None:
             approval = {
                 "supervised": ApprovalMode.AUTO.value,
                 "strict": ApprovalMode.READ_ONLY.value,
+                # Writes are allowed by capability; everything else still asks.
+                "auto_edit": ApprovalMode.AUTO.value,
                 "full": ApprovalMode.FULL.value,
             }.get(str(persisted_permission), approval)
             mode = existing.mode  # the session's mode wins over the query param
@@ -2592,6 +2769,10 @@ async def chat_socket(ws: WebSocket) -> None:
             approval_timeout_seconds=permissions.approval_timeout_seconds
             if permissions
             else 600.0,
+            # The allowlist only restrains Full auto; the other modes already ask.
+            command_allowlist=tuple(permissions.command_allowlist)
+            if permissions and approval == ApprovalMode.FULL.value
+            else (),
         )
         # Session/provider setup can take long enough for a detached run to
         # finish and persist after the first history read above. If no run is
@@ -2688,6 +2869,33 @@ async def chat_socket(ws: WebSocket) -> None:
         search_provider=selected_search_provider,
     )
     loop.set_tool_output_callback(conn.send_tool_output)
+    if (
+        mode == "coding"
+        and workspace
+        and selected_sandbox is not None
+        and app_settings is not None
+        and app_settings.permissions.auto_verify
+        and not demo
+    ):
+        execution_decision = (resolved_permission_policy or {}).get("code_execution")
+        if execution_decision is None:
+            execution_decision = {
+                ApprovalMode.FULL.value: "allow",
+                ApprovalMode.READ_ONLY.value: "deny",
+            }.get(approval, "ask")
+        conn.configure_verification(
+            _VerifySetup(
+                sandbox=selected_sandbox,
+                workspace=workspace,
+                decision=execution_decision,
+                rounds=app_settings.permissions.auto_verify_rounds,
+                overrides=app_settings.permissions.verify_commands.get(
+                    getattr(session_row, "workspace_profile_id", None) or ""
+                ),
+            )
+        )
+    if mode == "coding" and workspace and not demo and git_available():
+        conn.configure_checkpoints(TurnCheckpoints(config_module.config.data_dir))
     instructions = await _standing_instructions(store, session_row, app_settings)
     if instructions:
         loop.extend_system_prompt(instructions)

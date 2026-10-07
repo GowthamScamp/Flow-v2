@@ -41,8 +41,13 @@ function groupByTurn(checkpoints: ArtifactRecord[]): Turn[] {
 }
 
 export function CheckpointWorkspace({ sessionId }: { sessionId: string | null }) {
-  const checkpoints = useSession((state) => state.artifacts).filter(
-    (item) => item.kind === "file_checkpoint",
+  const artifacts = useSession((state) => state.artifacts);
+  const checkpoints = artifacts.filter((item) => item.kind === "file_checkpoint");
+  // Runs with a whole-workspace snapshot that has not been rolled back yet.
+  const snapshotRuns = new Set(
+    artifacts
+      .filter((item) => item.kind === "turn_checkpoint" && !item.metadata.rolled_back_at)
+      .map((item) => item.run_id ?? ""),
   );
   const [selected, setSelected] = useState<string | null>(null);
   const [status, setStatus] = useState("");
@@ -94,8 +99,53 @@ export function CheckpointWorkspace({ sessionId }: { sessionId: string | null })
     }
   }
 
+  /**
+   * Roll the whole turn back on the server from its snapshot: edits, files it
+   * created or deleted, and what its commands changed, in one step (5.8).
+   */
+  async function rollbackTurn(turn: Turn) {
+    if (!sessionId || !turn.runId || reverting) return;
+    if (
+      !(await confirm({
+        title: "Roll this turn back?",
+        body: "The workspace returns to how it was before the turn: its edits are undone, files it created are removed, and files it deleted come back, including changes made by commands it ran. Files ignored by .gitignore are not touched.",
+        confirmLabel: "Roll back turn",
+        tone: "danger",
+      }))
+    ) {
+      return;
+    }
+    setStatus("Rolling the turn back…");
+    setReverting(true);
+    try {
+      const result = await backend.rollbackTurn(sessionId, turn.runId);
+      useSession.setState((state) => ({
+        artifacts: state.artifacts.map((item) =>
+          item.run_id === turn.runId && item.kind === "file_checkpoint"
+            ? { ...item, metadata: { ...item.metadata, reverted: true } }
+            : item.id === `turn-${turn.runId}`
+              ? { ...item, metadata: { ...item.metadata, rolled_back_at: Date.now() / 1000 } }
+              : item,
+        ),
+      }));
+      window.dispatchEvent(new CustomEvent("friday:file-reverted", { detail: result }));
+      setStatus(
+        `Rolled back: ${result.restored} file${result.restored === 1 ? "" : "s"} restored` +
+          (result.removed.length ? `, ${result.removed.length} removed.` : "."),
+      );
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error));
+    } finally {
+      setReverting(false);
+    }
+  }
+
   async function revertTurn(turn: Turn) {
     if (!sessionId || reverting) return;
+    if (turn.runId && snapshotRuns.has(turn.runId)) {
+      await rollbackTurn(turn);
+      return;
+    }
     const pending = turn.items.filter((item) => item.metadata.reverted !== true);
     if (pending.length === 0) return;
     if (
@@ -167,15 +217,20 @@ export function CheckpointWorkspace({ sessionId }: { sessionId: string | null })
                   Turn {turns.length - index} · {turn.items.length} file
                   {turn.items.length === 1 ? "" : "s"}
                 </span>
-                {pending.length > 1 && (
+                {(pending.length > 1 || (turn.runId && snapshotRuns.has(turn.runId))) && (
                   <button
                     type="button"
                     className="checkpoint-turn-revert"
                     disabled={!sessionId || reverting}
                     onClick={() => void revertTurn(turn)}
+                    title={
+                      turn.runId && snapshotRuns.has(turn.runId)
+                        ? "Undo everything this turn changed, including what its commands did"
+                        : "Revert each file this turn edited"
+                    }
                   >
                     <Undo2 aria-hidden size={12} />
-                    Revert turn
+                    {turn.runId && snapshotRuns.has(turn.runId) ? "Roll back turn" : "Revert turn"}
                   </button>
                 )}
               </div>

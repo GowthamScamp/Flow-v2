@@ -894,3 +894,9 @@
   display: grid;
   gap: var(--friday-space-2);
 }
+
+.permission-mode-help {
+  margin: 0;
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+}

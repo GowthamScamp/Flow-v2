@@ -23,6 +23,11 @@ dependencies = [
     # Model-download HTTP dependencies must not resolve an older vulnerable build.
     "urllib3>=2.8.0",
     "qdrant-client[fastembed]>=1.12",
+    # .gitignore semantics for search and glob when ripgrep is not available.
+    "pathspec==1.1.1",
+    # Real pseudo-terminals for commands and the terminal panel: ConPTY on
+    # Windows; POSIX uses the standard library's pty module.
+    "pywinpty==3.0.5; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]
@@ -86,7 +91,7 @@ directory = "../qa-artifacts/coverage/backend-html"
 
 [[tool.mypy.overrides]]
 # Optional external package without stubs; application modules remain strict.
-module = ["keyring"]
+module = ["keyring", "winpty"]
 ignore_missing_imports = true
 
 [tool.ruff]

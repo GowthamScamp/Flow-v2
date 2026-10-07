@@ -41,7 +41,7 @@ async def test_python_fallback_rejects_catastrophic_regex(tmp_path, monkeypatch)
     import app.tools.code.search_code as module
 
     (tmp_path / "a.txt").write_text("a" * 10_000, encoding="utf-8")
-    monkeypatch.setattr(module.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(module, "ripgrep_binary", lambda: None)
 
     result = await SearchCodeTool().execute(
         {"pattern": "(a+)+$"}, ToolContext(workspace_dir=str(tmp_path))
@@ -58,7 +58,7 @@ async def test_python_fallback_skips_oversized_files(tmp_path, monkeypatch):
     path = tmp_path / "large.txt"
     with path.open("wb") as handle:
         handle.truncate(2 * 1024 * 1024 + 1)
-    monkeypatch.setattr(module.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(module, "ripgrep_binary", lambda: None)
 
     result = await SearchCodeTool().execute(
         {"pattern": "target"}, ToolContext(workspace_dir=str(tmp_path))
@@ -95,7 +95,7 @@ def test_ripgrep_subprocess_does_not_inherit_credentials(tmp_path, monkeypatch):
     monkeypatch.setenv("OPEN_FRIDAY_SAFE_SETTING", "kept")
     monkeypatch.setattr(module.subprocess, "Popen", fake_popen)
 
-    result = module._ripgrep("target", tmp_path, None)
+    result = module._ripgrep("rg", "target", tmp_path, None)
 
     assert result is not None and result.ok
     environment = captured["env"]

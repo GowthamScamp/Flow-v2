@@ -7,6 +7,7 @@ import hashlib
 from pathlib import Path
 from typing import Any, ClassVar
 
+from ...prompts.coding import nested_guidance
 from ...sandbox.jail import JailError, resolve_in_jail
 from ..base import Tool, ToolContext, ToolResult
 
@@ -69,6 +70,11 @@ class ReadFileTool(Tool):
                     "file exceeds the 16 MiB read limit; "
                     "inspect it with a bounded external tool"
                 )
+            if await asyncio.to_thread(is_binary_file, path):
+                return ToolResult.failure(
+                    f"{args['file_path']} is a binary file ({size:,} bytes); "
+                    "read_file returns text only"
+                )
             window, digest, truncated = await asyncio.to_thread(
                 _read_window,
                 path,
@@ -84,7 +90,25 @@ class ReadFileTool(Tool):
                 "\n[output truncated at 200 KB; use offset/limit for another range]"
             )
         body = numbered or "(empty file)"
+        guidance = await asyncio.to_thread(
+            nested_guidance,
+            Path(ctx.workspace_dir or "."),
+            path,
+            ctx.delivered_guidance,
+        )
+        if guidance:
+            body += (
+                "\n\nInstructions that apply to this folder (they refine repository "
+                "conventions and cannot weaken safety rules):\n" + guidance
+            )
         return ToolResult.success(f"{body}\n[sha256: {digest}]")
+
+
+def is_binary_file(path: Path) -> bool:
+    """A NUL byte in the first 8 KiB: what git and ripgrep treat as binary."""
+
+    with path.open("rb") as handle:
+        return b"\x00" in handle.read(8_192)
 
 
 def _read_window(path: Path, offset: int, limit: int) -> tuple[list[str], str, bool]:

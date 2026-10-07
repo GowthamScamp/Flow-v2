@@ -848,8 +848,14 @@ class SearchProfilePublic(StrictModel):
 
 class WorkspacePermissionMode(StrEnum):
     __str__ = Enum.__str__
+    #: Ask: edits and commands are approved one by one.
     SUPERVISED = "supervised"
+    #: Plan: the agent reads and plans; nothing in the workspace changes.
     STRICT = "strict"
+    #: Auto-edit: edits apply; commands and repository changes ask.
+    AUTO_EDIT = "auto_edit"
+    #: Full auto: everything except the built-in denylist runs (and, with an
+    #: allowlist, anything not on it asks).
     FULL = "full"
 
 
@@ -890,12 +896,28 @@ def permission_preset(
     policy[PermissionCapability.GIT_READ] = PermissionDecision.ALLOW
     policy[PermissionCapability.LOCAL_MODELS] = PermissionDecision.ALLOW
     if mode is WorkspacePermissionMode.STRICT:
+        # Plan: read-only for the agent. Writes, deletes, commands and
+        # repository changes are denied rather than asked about, so a planning
+        # session cannot drift into changing things. The user's own terminal
+        # and web research stay available behind a question.
         for capability in (
-            PermissionCapability.FILESYSTEM_WRITE,
+            PermissionCapability.TERMINAL_ACCESS,
+            PermissionCapability.EXTERNAL_APIS,
+        ):
+            policy[capability] = PermissionDecision.ASK
+        return policy
+    if mode is WorkspacePermissionMode.AUTO_EDIT:
+        policy[PermissionCapability.FILESYSTEM_WRITE] = PermissionDecision.ALLOW
+        for capability in (
+            PermissionCapability.FILESYSTEM_DELETE,
             PermissionCapability.TERMINAL_ACCESS,
             PermissionCapability.SHELL_COMMANDS,
             PermissionCapability.CODE_EXECUTION,
+            PermissionCapability.PACKAGE_INSTALLATION,
             PermissionCapability.GIT_WRITE,
+            PermissionCapability.GIT_REMOTE,
+            PermissionCapability.BROWSER_AUTOMATION,
+            PermissionCapability.MCP_SERVERS,
             PermissionCapability.EXTERNAL_APIS,
         ):
             policy[capability] = PermissionDecision.ASK
@@ -946,6 +968,23 @@ class PermissionSettings(StrictModel):
     defaults: dict[PermissionCapability, PermissionDecision] = Field(
         default_factory=lambda: permission_preset(WorkspacePermissionMode.SUPERVISED)
     )
+    #: Full-auto command prefixes (``npm test``, ``pytest``). Empty means every
+    #: command not on the built-in denylist runs; otherwise others ask first.
+    command_allowlist: list[Annotated[str, Field(min_length=1, max_length=200)]] = (
+        Field(default_factory=list, max_length=200)
+    )
+    #: Run detected project checks after a turn that edited files (5.5).
+    auto_verify: bool = True
+    #: Verification rounds the agent may spend fixing failures in one turn.
+    auto_verify_rounds: int = Field(default=2, ge=0, le=5)
+    #: Per-workspace check commands replacing the detected ones.
+    verify_commands: dict[
+        Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")],
+        Annotated[
+            list[Annotated[str, Field(min_length=1, max_length=500)]],
+            Field(max_length=10),
+        ],
+    ] = Field(default_factory=dict, max_length=1_000)
 
     @model_validator(mode="after")
     def fill_missing_capabilities(self) -> PermissionSettings:

@@ -461,3 +461,30 @@ Short ADR-style records of significant choices made during the production overha
 - **Decision:** KaTeX runs after rehype-sanitize from the sanitized math text with `trust: false`;
   Mermaid renders with `securityLevel: "strict"` into an `<img>` data URL. Mermaid's optional ELK layout
   (1.4 MiB) is stubbed at build time; the budget follows PLAN.md (entry < 500 KiB, lazy < 700 KiB).
+
+## ADR-028 — Code mode: shadow-git turn snapshots, real PTYs, four permission modes
+
+- **Status:** Implemented for Phase 5 (2026-10-07); behavioral verification consolidated in Phase 9.
+- **Decision:** Turn checkpoints are a shadow git repository per workspace in app data
+  (`<DATA_DIR>/checkpoints/<hash>.git`, work tree = the workspace), committed before every coding turn.
+  It never touches the user's repository, index or branches and works in folders that are not
+  repositories. Rollback (`POST /sessions/{id}/turns/{run}/rollback`) restores the snapshot's files,
+  removes files created since, and first snapshots the replaced state so the rollback can be undone.
+  `.gitignore` and a built-in list (dependency, build and cache folders) are excluded; locked files are
+  skipped. Without git the per-file revert from 2.7 remains the fallback.
+- **Decision:** Agent commands in trusted-host workspaces run on a pseudo-terminal (pywinpty/ConPTY on
+  Windows, stdlib `pty` elsewhere) so output streams while they run; terminal control codes are stripped
+  for the model. The workbench Shell is a separate authenticated socket (`/api/v2/terminal`) running the
+  user's shell in a registered workspace with the credential-scrubbed environment, gated by the
+  workspace's `terminal_access` capability. Docker workspaces keep their pipe-based runner.
+- **Decision:** Permission modes Plan (`strict`, now deny-not-ask for writes, commands and repository
+  changes), Ask (`supervised`), Auto-edit (new `auto_edit`: writes allowed, the rest asks) and Full auto
+  (`full`). Stored values are unchanged for existing settings. Full auto honours an optional
+  user-editable command-prefix allowlist (every part of a command chain must match); the built-in
+  denylist (disk/boot tools, registry deletes, credential stores, downloads piped into a shell,
+  recursive deletes outside the workspace) always wins.
+- **Decision:** After a turn that edited files, detected project checks (or the workspace's own list)
+  run under the `code_execution` decision; failures go back to the model as a follow-up turn in the same
+  run, for a bounded number of rounds (default 2). Plan mode and no-exec workspaces report "not run".
+- **Decision:** Root guidance is AGENTS.md/CLAUDE.md only, capped at 16 KB; nested instruction files reach
+  the model once each, when it reads a file in their folder. README is no longer injected.

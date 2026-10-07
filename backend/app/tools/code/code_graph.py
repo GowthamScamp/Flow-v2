@@ -20,15 +20,16 @@ _MAX_INPUT_CHARS = 500
 
 class CodeGraphTool(Tool):
     name = "code_graph"
+    aliases = ("graph_query",)
     description = (
         "Query the pre-built code knowledge graph of this workspace. Prefer this "
-        "over repeated search_code for structural questions: action='god-nodes' "
+        "over repeated grep for structural questions: action='god-nodes' "
         "lists the most connected nodes, which is the fastest way to orient in an "
         "unfamiliar repository; action='query' answers 'where/how is X "
         "implemented, what calls Y' (BFS over the graph); action='path' finds the "
         "relationship chain between two named nodes; action='explain' describes "
         "one node and its neighbors; action='affected' lists what breaks if a node "
-        "changes. Fall back to search_code when the graph lacks an answer."
+        "changes. Fall back to grep when the graph lacks an answer."
     )
     # Spelled out rather than generated from ``GRAPH_QUERY_ACTIONS`` so the JSON
     # schema the model reads stays legible in one place -- but

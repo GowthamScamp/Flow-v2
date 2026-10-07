@@ -94,7 +94,7 @@ def test_prompt_mentions_graph_only_when_available(tmp_path):
     with_graph = coding_system_prompt(tmp_path, graph_available=True)
     assert "code_graph" not in without
     assert "code_graph" in with_graph
-    assert "search_code" in with_graph
+    assert "grep" in with_graph
 
 
 def test_dash_prefixed_arguments_are_refused_before_reaching_the_cli():

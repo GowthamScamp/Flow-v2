@@ -60,6 +60,7 @@ class WriteFileTool(Tool):
             summary=f"write {rel}",
             detail=diff or content[:400],
             proposed_content=content,
+            original_content=snapshot.content if snapshot.exists else "",
         )
         if isinstance(gate, ToolResult):
             return gate
@@ -72,7 +73,10 @@ class WriteFileTool(Tool):
                 content,
                 expected_exists=snapshot.exists,
                 expected_sha256=snapshot.sha256,
+                jail_root=ctx.workspace_dir or ".",
             )
+        except JailError as exc:
+            return ToolResult.failure(str(exc))
         except WriteConflictError as exc:
             return ToolResult.failure(
                 f"write conflict for {rel}: {exc}. Re-read the file and "

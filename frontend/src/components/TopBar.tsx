@@ -11,8 +11,10 @@ import {
   Search,
   SlidersHorizontal,
 } from "lucide-react";
-import type { Bootstrap } from "../api/types";
+import type { Bootstrap, PermissionMode } from "../api/types";
 import { isAppMode } from "../lib/modeMemory";
+import { PERMISSION_MODES, permissionLabel } from "../lib/permissionModes";
+import { byRecentUse } from "../lib/recentWorkspaces";
 import { ModeSwitcher } from "./ModeSwitcher";
 
 type WorkspaceProfile = Bootstrap["workspaces"][number];
@@ -40,6 +42,8 @@ interface Props {
   taskCenter?: React.ReactNode;
   /** Opens this conversation's own settings, once it exists. */
   onConversationSettings?: () => void;
+  /** Switch this conversation's permission mode (coding conversations). */
+  onPermissionChange?: (mode: PermissionMode) => void;
 }
 
 /**
@@ -105,7 +109,7 @@ export function TopBar(props: Props) {
           <Popover.Portal>
             <Popover.Content className="workspace-menu" align="start" sideOffset={6}>
               <p>Workspaces</p>
-              {props.workspaces.map((item) => (
+              {byRecentUse(props.workspaces).map((item) => (
                 <button
                   key={item.id}
                   className={item.id === props.workspace?.id ? "active" : ""}
@@ -159,7 +163,29 @@ export function TopBar(props: Props) {
             {contextPercent}%
           </span>
         )}
-        {!chat && <span className={`posture posture-${props.permission}`}>{props.permission}</span>}
+        {!chat &&
+          (props.onPermissionChange ? (
+            <label className={`posture-picker posture-${props.permission}`}>
+              <span className="sr-only">How the agent may act</span>
+              <select
+                value={props.permission}
+                title={PERMISSION_MODES.find((item) => item.id === props.permission)?.description}
+                onChange={(event) =>
+                  props.onPermissionChange?.(event.target.value as PermissionMode)
+                }
+              >
+                {PERMISSION_MODES.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <span className={`posture posture-${props.permission}`}>
+              {permissionLabel(props.permission)}
+            </span>
+          ))}
         {props.taskCenter}
         {props.onConversationSettings && (
           <Tip label="Conversation settings, usage and export">

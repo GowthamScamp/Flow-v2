@@ -27,6 +27,7 @@ async def gate_write(
     detail: str = "",
     *,
     proposed_content: str | None = None,
+    original_content: str | None = None,
 ) -> ToolResult | str | None:
     """Gate a file write/edit.
 
@@ -59,6 +60,7 @@ async def gate_write(
                 summary=summary,
                 detail=detail,
                 proposed_content=proposed_content,
+                original_content=original_content,
                 tool_call_id=ctx.current_tool_call_id,
             )
         )

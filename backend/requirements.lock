@@ -31,6 +31,7 @@ mmh3==5.2.1
 numpy==2.5.1
 onnxruntime==1.27.0
 packaging==26.2
+pathspec==1.1.1
 pillow==12.3.0
 portalocker==3.2.0
 protobuf==7.35.1
@@ -39,6 +40,7 @@ pydantic_core==2.46.4
 pypdf==6.19.0
 py_rust_stemmers==0.1.8
 pywin32==312; sys_platform == "win32"
+pywinpty==3.0.5; sys_platform == "win32"
 python-dotenv==1.2.2
 PyYAML==6.0.3
 qdrant-client==1.18.0
