@@ -34,8 +34,10 @@ from . import config as config_module
 from .api_chat import CANVAS_BODY_LIMIT, IMPORT_BODY_LIMIT, attachment_service
 from .api_chat import router as api_chat_router
 from .api_code import router as api_code_router
+from .api_graph import router as api_graph_router
 from .api_v1 import router as api_v1_router
 from .auth import auth_required
+from .codegraph.runtime import shutdown_codegraph
 from .desktop_control import router as desktop_control_router
 from .errors import ErrorResponse
 from .http_security import (
@@ -81,6 +83,7 @@ async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
             # Reap process-owned work before closing its diagnostic handlers.
             await shutdown_session_runs()
             await shutdown_services()
+            await shutdown_codegraph()
     finally:
         restore_loop()
         close_logging()
@@ -135,6 +138,7 @@ if not auth_required():
 app.include_router(api_v1_router)
 app.include_router(api_chat_router)
 app.include_router(api_code_router)
+app.include_router(api_graph_router)
 app.include_router(desktop_control_router)
 
 

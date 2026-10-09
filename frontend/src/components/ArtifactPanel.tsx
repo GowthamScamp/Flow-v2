@@ -21,6 +21,7 @@ import { isProblem, useSession } from "../store/session";
 import { CheckpointWorkspace } from "./CheckpointWorkspace";
 import { CodeWorkspace } from "./CodeWorkspace";
 import { GraphPanel } from "./GraphPanel";
+import { useCodeGraphLive } from "../store/codeGraphLive";
 import { LibraryPanel } from "./LibraryPanel";
 import { PlanChecklist } from "./PlanChecklist";
 import { ResearchWorkspace } from "./ResearchWorkspace";
@@ -121,6 +122,13 @@ export function ArtifactPanel({
   }, [available, setTab, tab]);
 
   const active = available.includes(tab) ? tab : available[0];
+
+  // "Show in graph" anywhere in the workbench brings the Graph tab forward;
+  // the map then applies the request itself.
+  const graphFocus = useCodeGraphLive((state) => state.focus);
+  useEffect(() => {
+    if (graphFocus && available.includes("graph")) setTab("graph");
+  }, [available, graphFocus, setTab]);
 
   return (
     <aside className="artifact-panel" aria-label="Artifacts">

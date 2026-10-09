@@ -52,23 +52,18 @@ _MAX_GUIDANCE_TOTAL_CHARS = 16_000
 MAX_NESTED_GUIDANCE_CHARS = 8_000
 
 _CODE_GRAPH = (
-    "A pre-built code knowledge graph of this workspace is "
-    "available through the code_graph\n"
-    "tool. Orient with it before you explore: on an "
-    "unfamiliar codebase, or when the user asks what a\n"
-    "project is or how it is structured, start with "
-    "action=god-nodes to see the architectural hubs — the\n"
-    "most connected nodes are the parts everything else "
-    "depends on, and they tell you where to read first.\n"
+    "A code graph of this workspace (files, classes, functions and how they "
+    "import, call and extend each other) is available through the graph_query "
+    "tool. Orient with it before you explore: on an unfamiliar codebase, or when "
+    "the user asks how a project is structured, start with action=overview to see "
+    "its languages, main areas, entry points and hubs.\n"
     "\n"
-    "For structural questions — where is X implemented, "
-    "what calls Y, how do two components relate, what\n"
-    "breaks if Z changes — prefer one code_graph call "
-    "(action=query, path, explain, or affected) over\n"
-    "repeated grep sweeps: it returns a scoped, "
-    "cross-file answer instead of raw matches. Fall back\n"
-    "to grep when the graph lacks an answer or you "
-    "need exact line-level text."
+    "For structural questions — where is X defined (find_symbol), who calls Y "
+    "(callers), what Y calls (callees), how two parts connect (path), what breaks "
+    "if Z changes (impact, which also names the tests to run), what a file "
+    "contains (module_summary) — prefer one graph_query call over repeated grep "
+    "sweeps. Before changing a widely used function, check its impact. Use grep "
+    "for exact text and when the graph has no answer."
 )
 
 

@@ -31,10 +31,15 @@
 import type { components } from "./generated";
 import type {
   AppSettings,
-  GraphMap,
-  GraphOverview,
-  GraphQueryInput,
-  GraphSymbol,
+  CodeGraphDetails,
+  CodeGraphImpact,
+  CodeGraphInsights,
+  CodeGraphModule,
+  CodeGraphOverview,
+  CodeGraphStatus,
+  CodeGraphView,
+  GraphHop,
+  GraphNodeRef,
   PermissionCapability,
   ProviderProfileCreateInput,
   ProviderProfileUpdateInput,
@@ -191,11 +196,24 @@ export type _PermissionDecisions = Assert<
 // it positions, sizes and colours nodes from these fields, so a backend rename
 // would not fail loudly, it would silently draw nothing.
 // ---------------------------------------------------------------------------
-export type _GraphQueryInput = Assert<
-  ConformsAsRequest<Schemas["GraphQueryRequest"], GraphQueryInput>
+export type _CodeGraphStatus = Assert<
+  ConformsAsResponse<Schemas["CodeGraphStatus"], CodeGraphStatus>
 >;
-export type _GraphMap = Assert<ConformsAsResponse<Schemas["GraphMapResponse"], GraphMap>>;
-export type _GraphSymbol = Assert<ConformsAsResponse<Schemas["GraphSymbol"], GraphSymbol>>;
-export type _GraphOverview = Assert<
-  ConformsAsResponse<Schemas["GraphOverviewResponse"], GraphOverview>
+export type _CodeGraphView = Assert<ConformsAsResponse<Schemas["CodeGraphView"], CodeGraphView>>;
+export type _GraphNodeRef = Assert<ConformsAsResponse<Schemas["GraphNodeRef"], GraphNodeRef>>;
+export type _GraphHop = Assert<ConformsAsResponse<Schemas["GraphHop"], GraphHop>>;
+export type _CodeGraphDetails = Assert<
+  ConformsAsResponse<Schemas["CodeGraphDetails"], CodeGraphDetails>
+>;
+export type _CodeGraphImpact = Assert<
+  ConformsAsResponse<Schemas["CodeGraphImpact"], CodeGraphImpact>
+>;
+export type _CodeGraphInsights = Assert<
+  ConformsAsResponse<Schemas["CodeGraphInsights"], CodeGraphInsights>
+>;
+export type _CodeGraphOverview = Assert<
+  ConformsAsResponse<Schemas["CodeGraphOverview"], CodeGraphOverview>
+>;
+export type _CodeGraphModule = Assert<
+  ConformsAsResponse<Schemas["CodeGraphModule"], CodeGraphModule>
 >;

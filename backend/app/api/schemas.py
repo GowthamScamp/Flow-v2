@@ -151,82 +151,6 @@ class DocumentReindex(StrictRequest):
     media_type: str | None = Field(default=None, max_length=200)
 
 
-class GraphQueryRequest(StrictRequest):
-    # Kept a Literal, and kept in step with ``GRAPH_QUERY_ACTIONS`` by
-    # ``test_graph_action_contract.py``: a patterned `str` would be erased to a
-    # bare `string` in the OpenAPI schema, so the generated TypeScript client
-    # could not express the constraint the backend enforces.
-    action: Literal["query", "path", "explain", "affected", "god-nodes"]
-    query: str | None = Field(default=None, min_length=1, max_length=500)
-    source: str | None = Field(default=None, min_length=1, max_length=500)
-    target: str | None = Field(default=None, min_length=1, max_length=500)
-    depth: int | None = Field(default=None, ge=1, le=5)
-    top: int | None = Field(default=None, ge=1, le=50)
-
-
-class GraphMapNode(BaseModel):
-    """One drawable node: a group super-node, or a real symbol when focused."""
-
-    id: str
-    label: str
-    kind: str
-    file: str | None = None
-    line: int | None = None
-    #: An opaque, unique group key (``community:7`` or a directory path). Pass
-    #: it back as ``group`` to drill in; show ``label``, never this.
-    group: str | None = None
-    degree: int = 0
-    #: How many real nodes a group stands for; always 1 for a real node.
-    size: int = 1
-
-
-class GraphMapEdge(BaseModel):
-    source: str
-    target: str
-    relation: str
-    weight: float = 1.0
-
-
-class GraphMapResponse(BaseModel):
-    """A bounded projection of the code graph.
-
-    Declared as a real model rather than a free-form dict because the renderer
-    consumes this structurally: an untyped response is erased to `unknown` in
-    the generated client, which is exactly the drift the contract assertions
-    exist to catch everywhere else.
-    """
-
-    mode: Literal["overview", "group", "focus"]
-    nodes: list[GraphMapNode]
-    edges: list[GraphMapEdge]
-    total_nodes: int
-    total_edges: int
-    #: True when a cap cut the result short, so the UI can say it is partial.
-    truncated: bool
-    focus: str | None = None
-    grouped_by: Literal["community", "directory"] | None = None
-
-
-class GraphSymbol(BaseModel):
-    id: str
-    label: str
-    kind: str
-    file: str | None = None
-    line: int | None = None
-    degree: int = 0
-
-
-class GraphSymbolsResponse(BaseModel):
-    symbols: list[GraphSymbol]
-
-
-class GraphOverviewResponse(BaseModel):
-    """graphify's own prose, or nulls when the build wrote none."""
-
-    report: str | None = None
-    wiki: str | None = None
-
-
 class FileWrite(StrictRequest):
     # File content is byte-significant text: stripping would silently remove
     # indentation and final newlines from editor saves.
@@ -304,13 +228,6 @@ __all__ = [
     "DocumentCreate",
     "DocumentReindex",
     "FileWrite",
-    "GraphMapEdge",
-    "GraphMapNode",
-    "GraphMapResponse",
-    "GraphOverviewResponse",
-    "GraphQueryRequest",
-    "GraphSymbol",
-    "GraphSymbolsResponse",
     "OllamaPullRequest",
     "ProjectCreate",
     "ProjectPatch",

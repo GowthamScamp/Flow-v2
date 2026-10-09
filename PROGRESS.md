@@ -12,7 +12,7 @@ testing.** Continue in dependency order. Syntax/types/contracts/formatting/secre
 feature tests, browser checks, performance, packages and acceptance are deferred to the final phase.
 Feasibility spikes and baseline measurements remain required design inputs. Untested implementation
 is recorded separately and is not counted as verified completion. Verified baseline: **15/81 complete,
-66 pending**. Implemented through **Phase 5 (5.1–5.12)**; current implementation: **Phase 6 Graphify**.
+66 pending**. Implemented through **Phase 6 (6.0–6.7)**; current implementation: **Phase 7 Research**.
 
 **Phase 2 — Shared core: implemented.** Phase 1's locally achievable work is verified;
 task 1.4 still lacks live OpenRouter recordings. The owner approved the complete Windows production-readiness
@@ -21,6 +21,61 @@ plan on 2026-10-03 and requested execution, with explicit cross-checks against r
 ## Execution ledger
 
 ### Implemented, awaiting consolidated verification
+
+- **Phase 6 Code graph (2026-10-09), tasks 6.0–6.7 (ADR-029, supersedes ADR-003):**
+  - **6.0 Spike.** graphify's one-file update stayed at 50–98 s, so the incremental path became our own
+    index (option b). Measured on this repository (434 files / 131k LOC):
+    - building: cold 13.9 s, warm 0.57 s, one changed file 90 ms;
+    - queries: search 9 ms, impact 17 ms, insights 180 ms, file view 185 ms.
+  - **6.1 Engine.** `backend/app/codegraph/` parses locally with pinned tree-sitter grammars for eight
+    languages, caches outlines in `<DATA_DIR>/graphs/<key>/index.db` and builds on a worker thread.
+    A debounced `watchfiles` watcher (the Settings toggle) and the agent's own edits update it
+    incrementally. `graph_progress`, `graph_status` and `graph_updated` events go to the open session,
+    sent after `ready`.
+    - graphify is removed: its runtime, REST endpoints, settings fields, error codes and tool.
+    - Retired settings keys load cleanly.
+    - Nothing is written into the repository (B-019).
+  - **6.2 Enrichment.**
+    - Nodes: directory, file, symbol (class, interface, type, function, method, constant) and package.
+    - Symbol detail: kind, line range, signature, docstring, LOC, exported flag, language and git churn.
+    - Edges: contains, imports (including `from pkg import submodule`), calls (chained calls resolve
+      their last name), extends/implements, and tests.
+  - **6.3 Services.**
+    - Lookup and relationships: fuzzy search, details, resolve, N-hop neighbourhood, path and impact
+      (with file and test counts).
+    - Whole-graph analysis: PageRank, Louvain communities, import cycles, insights, module summary and
+      a local overview.
+    - Views and export: bounded views (clusters, files, symbols; at most 2,500 nodes) and JSON/GraphML.
+    - REST is `/workspaces/{id}/codegraph/*` with typed response models.
+  - **6.4 Renderer.**
+    - Sigma 3 + graphology in a lazy chunk; Sigma is imported only when WebGL exists.
+    - Worker layouts: ForceAtlas2, dagre hierarchy and radial.
+    - Semantic zoom (areas → files → symbols) with a breadcrumb.
+    - Colour by community, folder or language from new `--graph-1..8` tokens; size by links,
+      importance or LOC.
+    - Legend, minimap, fit and zoom; reduced motion turns off animation.
+    - The node list is the keyboard and screen-reader interface and the no-WebGL fallback.
+  - **6.5 Interactions.**
+    - Search and inspection: fuzzy search that jumps to a result; a details panel (signature,
+      docstring, callers, callees, imports, imported-by, extends, subclasses, tests); double-click
+      opens the file at its line; hover and focus light a node's neighbours.
+    - Filters and analysis: hide tests, vendored or generated code; an N-hop focus; a hop-by-hop path;
+      an impact count with a highlight; an Insights tab whose cycles can be shown on the map.
+    - Export: PNG, SVG, JSON and GraphML.
+  - **6.6 Integration.**
+    - "Show in graph" from the file tree and editor.
+    - The `graph_query` tool (find_symbol, callers, callees, path, impact, module_summary, overview;
+      `code_graph` alias).
+    - Composer @-mentions search the graph.
+    - The map refreshes, and files the agent touches are highlighted live.
+    - The overview is computed locally. The optional model-written summary is deferred, as ADR-029
+      records.
+  - **6.7 Measured:** see 6.0. Rendering frame rate at thousands of nodes is measured in Phase 8.
+  - **PyInstaller:** the grammar modules are hidden imports. Packaged verification happens in 8.4.
+  - **Tests:**
+    - Backend: 47 new codegraph tests (extraction, index, incremental updates, services, runtime,
+      tool, REST). Full suite: 1214 passed, 3 skipped (graphify tests deleted).
+    - Frontend: the GraphPanel and map behaviour tests, and the layout and style unit tests.
 
 - **Phase 5 Code mode (2026-10-07), tasks 5.1–5.12 (ADR-028):**
   - **5.1 Workspace.** The header picker lists recent workspaces first. Coding conversations have a
@@ -453,7 +508,7 @@ approved plan are complete and are separate from these 81 implementation tasks.
 - [ ] Phase 3 (3.1–3.8): navigation, settings autosave, shortcuts, accessible controls and responsive UI.
 - [ ] Phase 4 (4.1–4.12): branches, Markdown, reasoning, attachments, search, presets, exports, Canvas and Projects.
 - [ ] Phase 5 (5.1–5.12): workspace confinement, permissions, tools, PTYs, checkpoints, review and resumable work.
-- [ ] Phase 6 (6.0–6.7): graph feasibility measurements, incremental index, services, renderer and exports.
+- [ ] Phase 6 (6.0–6.7): implemented 2026-10-09 (see ledger); consolidated verification in Phase 9.
 - [ ] Phase 7 (7.1–7.10): Research evaluation, evidence, sources, safe fetching, orchestration and claim verification.
 - [ ] Phase 8 (8.1–8.5): performance, accessibility, security, final Windows packages, notices and documentation.
 - [ ] Phase 9 (9.1–9.6): final fresh install, acceptance scenarios, independent review and measured report.
@@ -502,7 +557,7 @@ and the defect register.
 
 ## Next
 
-Implement Phase 6 (Graphify), then Phases 7–8; Phase 9 runs the consolidated tests, including the deferred 3.8.
+Implement Phase 7 (Research), then Phase 8; Phase 9 runs the consolidated tests, including the deferred 3.8.
 The owner requests implementation first across all phases, with consolidated testing afterward.
 Migration backups (1.10) already precede all further schema work.
 
@@ -512,7 +567,8 @@ Full records in [docs/DECISIONS.md](docs/DECISIONS.md):
 
 - ADR-001 desktop only — accepted
 - ADR-002 keep CodeMirror 6 — accepted
-- ADR-003 hybrid graph engine — accepted, conditional on the Phase 6 feasibility spike
+- ADR-003 hybrid graph engine — superseded by ADR-029
+- ADR-029 own tree-sitter code graph index — implemented (Phase 6)
 - ADR-004 Sigma.js + graphology renderer — accepted (dagre default)
 - ADR-005 should-haves in scope (chat web tools, canvas, projects; MCP deferred) — accepted
 - ADR-006 live verification on Ollama + OpenRouter, fixtures for the rest — accepted

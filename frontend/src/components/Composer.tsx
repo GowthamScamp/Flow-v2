@@ -164,25 +164,19 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
       let symbols: MentionCandidate[] = [];
       if (mention.query.trim().length >= 2) {
         try {
-          const found = await backend.graphSymbols(workspaceId, mention.query, 5);
+          const found = await backend.codeGraphSearch(workspaceId, mention.query, 5);
           symbols = found
-            // A file's own graph node is labelled with its file name, so it
-            // arrived as a second, indistinguishable "hello.py" beneath the
-            // file entry. Only symbols inside a file add anything here.
-            .filter(
-              (symbol) =>
-                symbol.file &&
-                symbol.label !== symbol.file &&
-                !symbol.file.endsWith(`/${symbol.label}`),
-            )
+            // Files already come from the path list above; only symbols inside
+            // a file add anything here.
+            .filter((symbol) => symbol.path && symbol.kind !== "file" && symbol.kind !== "package")
             .map((symbol) => ({
-              value: symbol.line ? `${symbol.file}:${symbol.line}` : symbol.file!,
-              label: symbol.label,
-              detail: symbol.file ?? undefined,
+              value: symbol.line ? `${symbol.path}:${symbol.line}` : symbol.path!,
+              label: symbol.qualname ?? symbol.label ?? symbol.id,
+              detail: symbol.path ?? undefined,
               kind: "symbol" as const,
             }));
         } catch {
-          // No graph built, or graphify missing. Files alone are still useful.
+          // The graph is still building or switched off. Files alone are still useful.
           symbols = [];
         }
       }

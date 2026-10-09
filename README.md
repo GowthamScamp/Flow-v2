@@ -60,9 +60,9 @@ known unsupported image, PDF, tool and reasoning inputs are rejected before infe
   message, so it is not replayed to the model as context on the next turn. The
   count is exact where the provider reports one and marked `~` where it is
   derived from length.
-- A coding workspace is indexed into a code knowledge graph in the background
-  when the graphify CLI is available; the agent prefers it over repeated greps,
-  and the Graph panel draws it as an interactive map.
+- A coding workspace is indexed locally into a code graph in the background and
+  kept current as files change; the agent prefers it over repeated greps, and the
+  Graph panel draws it as an interactive map.
 - Chat mode can search a persistent document library and recall earlier
   conversations once semantic memory is switched on.
 - Qdrant is the only optional vector database, embedded in the app by default;
@@ -250,23 +250,30 @@ asks for one the profile does not enable. Reports follow a five-part analyst
 outline: Question, Key findings, Evidence with `[n]` citations, Confidence, and
 Gaps and next steps. A blank report is pre-filled with the same outline.
 
-**Code knowledge graph.** When a coding workspace is attached, open Friday indexes it
-with the external [graphify](https://github.com/Graphify-Labs/graphify) CLI
-(`pip install graphifyy`, or pin the binary in Settings > Code graph) and
-refreshes the index after edits. Indexing is local AST parsing only: builds run
-with credentials stripped from the environment, so nothing reaches a model. The
-agent gains a `code_graph` tool for structural questions — where something is
-implemented, what calls it, what breaks if it changes — and prefers it over
-repeated `search_code` sweeps. The Graph panel has three tabs. **Map** draws the
-graph on a canvas, laid out in a background worker and capped at 1,500 nodes
-and 4,000 edges, with zoom, pan, and drill-in by group or node; clicking a file
-opens it in the editor. **Overview** renders graphify's own report and wiki and
-lists the most connected nodes. **Query** keeps the original text query box and
-the Build/Rebuild control. Each workspace stores its graph
-in its own `graphify-out/` directory (graphify's convention), which is worth
-adding to that repository's `.gitignore`; open Friday never edits your files to do it.
-If the CLI is absent the feature reports itself unavailable and the agent simply
-uses `search_code`.
+**Code graph.** When a coding workspace is attached, open Friday parses it with
+tree-sitter (Python, JavaScript, TypeScript, Rust, Go, Java, C and C++) into a
+graph of files, symbols, imports, calls, inheritance and tests. Parsing is local:
+no model and no network are involved. The index lives in the app's data folder,
+never in the repository. A file watcher keeps it current; you can switch that off
+in Settings > Code graph, and the agent's own edits are applied either way. The
+agent gains a `graph_query` tool for structural questions — where something is
+defined, what calls it, how two things connect, what breaks if it changes — and
+prefers it over repeated text searches. The Graph panel has three tabs:
+
+- **Map** draws the graph with WebGL. You can:
+  - zoom from areas to files to symbols;
+  - search, and select a node for its signature, callers, callees, imports and
+    tests;
+  - double-click to open a symbol at its line;
+  - trace a path between two nodes, or highlight everything a change would
+    affect;
+  - hide tests or vendored and generated code;
+  - export PNG, SVG, JSON or GraphML.
+- **Insights** lists import cycles (which can be shown on the map), hubs, entry
+  points, areas and unreferenced symbols.
+- **Overview** summarises languages, main areas and where to start reading.
+
+"Show in graph" in the file tree and the editor jumps to a file on the map.
 
 **Mentions and changes.** Typing `@` in a coding composer completes workspace
 file paths and, once a graph exists, code symbols, which expand to `file:line`.

@@ -49,23 +49,22 @@ test.describe("audit reproductions (current behaviour)", () => {
     await context.close();
   });
 
-  test("B-019: the code graph is written into the user's workspace", async ({
-    browser,
-    request,
-  }) => {
+  test("B-019: the code graph stays out of the user's workspace", async ({ browser, request }) => {
     const { context, page } = await openApp(browser, { width: 1280, height: 800 }, "dark");
     await page.goto("/coding/new");
     await sendPrompt(page, "List the files.");
     await waitForRunToFinish(page);
     await expect
       .poll(
-        async () => (await api<{ built: boolean }>(request, "GET", "/workspaces/demo/graph")).built,
+        async () =>
+          (await api<{ state: string }>(request, "GET", "/workspaces/demo/codegraph/status")).state,
         {
           timeout: 120_000,
         },
       )
-      .toBe(true);
-    expect(existsSync(path.join(workspacePath(), "graphify-out", "graph.json"))).toBe(true);
+      .toBe("ready");
+    // ADR-029: the index lives in app data; nothing is written into the repository.
+    expect(existsSync(path.join(workspacePath(), "graphify-out"))).toBe(false);
     await context.close();
   });
 });

@@ -1,178 +1,123 @@
-"""code_graph tool: arg validation, registration gating, capability, prompt."""
+"""graph_query tool: registration gating, capability, prompt, and real answers."""
 
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 
 import pytest
 
-from app.graph.runtime import GraphifyError
+import app.codegraph.runtime as runtime_module
+from app.codegraph.runtime import CodeGraphRuntime
 from app.prompts.coding import coding_system_prompt
 from app.tools.base import ToolContext
 from app.tools.code.all import coding_tools
-from app.tools.code.code_graph import CodeGraphTool
-from app.tools.registry import _TOOL_CAPABILITIES
-
-
-class _FakeRuntime:
-    def __init__(
-        self, *, output: str = "graph says hi", error: str | None = None
-    ) -> None:
-        self.output = output
-        self.error = error
-        self.calls: list[tuple[str, str, list[str]]] = []
-
-    async def run_query(self, workspace_dir, action, arguments):
-        self.calls.append((str(workspace_dir), action, list(arguments)))
-        if self.error is not None:
-            raise GraphifyError(self.error)
-        return self.output
-
-
-def _run(tool: CodeGraphTool, args: dict, workspace: str | None = "C:/ws"):
-    return asyncio.run(tool.execute(args, ToolContext(workspace_dir=workspace)))
-
-
-def test_requires_workspace():
-    result = _run(
-        CodeGraphTool(_FakeRuntime()), {"action": "query", "query": "x"}, workspace=None
-    )
-    assert not result.ok
-
-
-def test_query_action_maps_to_budgeted_cli():
-    runtime = _FakeRuntime()
-    result = _run(
-        CodeGraphTool(runtime), {"action": "query", "query": "where is auth?"}
-    )
-    assert result.ok and result.output == "graph says hi"
-    assert runtime.calls == [("C:/ws", "query", ["where is auth?", "--budget", "2000"])]
-
-
-def test_path_action_requires_source_and_target():
-    runtime = _FakeRuntime()
-    missing = _run(CodeGraphTool(runtime), {"action": "path", "source": "A"})
-    assert not missing.ok
-    ok = _run(CodeGraphTool(runtime), {"action": "path", "source": "A", "target": "B"})
-    assert ok.ok
-    assert runtime.calls == [("C:/ws", "path", ["A", "B"])]
-
-
-def test_affected_action_clamps_depth():
-    runtime = _FakeRuntime()
-    _run(CodeGraphTool(runtime), {"action": "affected", "query": "Node", "depth": 99})
-    assert runtime.calls == [("C:/ws", "affected", ["Node", "--depth", "2"])]
-    runtime.calls.clear()
-    _run(CodeGraphTool(runtime), {"action": "affected", "query": "Node", "depth": 4})
-    assert runtime.calls == [("C:/ws", "affected", ["Node", "--depth", "4"])]
-
-
-def test_explain_requires_node_and_unknown_action_fails():
-    runtime = _FakeRuntime()
-    assert not _run(CodeGraphTool(runtime), {"action": "explain"}).ok
-    assert not _run(CodeGraphTool(runtime), {"action": "rebuild"}).ok
-    assert runtime.calls == []
-
-
-def test_runtime_error_is_failure_observation():
-    runtime = _FakeRuntime(error="no code graph is built for this workspace yet")
-    result = _run(CodeGraphTool(runtime), {"action": "query", "query": "x"})
-    assert not result.ok
-    assert "no code graph is built" in result.error
+from app.tools.code.graph_query import GraphQueryTool
+from app.tools.registry import _TOOL_CAPABILITIES, ToolRegistry
+from tests.test_codegraph import _workspace
 
 
 def test_registration_is_opt_in_and_capability_is_read_only():
     default_names = [tool.name for tool in coding_tools()]
-    assert "code_graph" not in default_names
+    assert "graph_query" not in default_names
     with_graph = [tool.name for tool in coding_tools(include_graph=True)]
-    assert with_graph[-1] == "code_graph"
+    assert with_graph[-1] == "graph_query"
+    assert _TOOL_CAPABILITIES["graph_query"] == "filesystem_read"
+    # Saved permissions under the former name still resolve.
     assert _TOOL_CAPABILITIES["code_graph"] == "filesystem_read"
+
+
+def test_the_former_name_resolves_to_graph_query():
+    registry = ToolRegistry()
+    for tool in coding_tools(include_graph=True):
+        registry.register(tool)
+    resolved = registry.get("code_graph")
+    assert resolved is not None and resolved.name == "graph_query"
 
 
 def test_prompt_mentions_graph_only_when_available(tmp_path):
     without = coding_system_prompt(tmp_path)
     with_graph = coding_system_prompt(tmp_path, graph_available=True)
-    assert "code_graph" not in without
-    assert "code_graph" in with_graph
+    assert "graph_query" not in without
+    assert "graph_query" in with_graph
     assert "grep" in with_graph
 
 
-def test_dash_prefixed_arguments_are_refused_before_reaching_the_cli():
-    """Node names and questions are positional; a flag-shaped value is refused.
-
-    graphify 0.9.31 happens to read these positionally before scanning for
-    flags, so "--graph=..." is merely an unmatched node name today. That is a
-    property of an external CLI the user installs at a version of their
-    choosing, so the boundary is enforced on this side instead.
-    """
-
-    from app.graph.runtime import GraphifyError, GraphifyRuntime
-
-    runtime = GraphifyRuntime.__new__(GraphifyRuntime)
-    for action, arguments in (
-        ("query", ["--graph=/etc/passwd", "--budget", "2000"]),
-        ("explain", ["--out"]),
-        ("path", ["--graph", "target"]),
-        ("affected", ["-x", "--depth", "2"]),
-    ):
-        with pytest.raises(GraphifyError, match="must not begin with"):
-            asyncio.run(_run_query_checks(runtime, action, arguments))
-
-
-async def _run_query_checks(runtime, action, arguments):
-    """Exercise run_query's validation without needing a binary or a graph."""
-
-    import app.graph.runtime as runtime_module
-
-    runtime.resolve_binary = lambda: "graphify"
-    original = runtime_module._graph_json
-    runtime_module._graph_json = lambda _ws: _AlwaysFile()
-    try:
-        return await runtime_module.GraphifyRuntime.run_query(
-            runtime, ".", action, arguments
-        )
-    finally:
-        runtime_module._graph_json = original
-
-
-class _AlwaysFile:
-    def is_file(self) -> bool:
-        return True
-
-
-def test_god_nodes_action_sends_only_a_bounded_count():
-    """The orientation query: no caller text reaches graphify's argv at all."""
-
-    runtime = _FakeRuntime()
-    result = _run(CodeGraphTool(runtime), {"action": "god-nodes"})
-    assert result.ok
-    assert runtime.calls == [("C:/ws", "god-nodes", ["--top", "15"])]
-
-
-def test_god_nodes_clamps_top_and_refuses_non_integers():
-    runtime = _FakeRuntime()
-    for supplied, expected in (
-        (30, "30"),
-        (0, "15"),  # below the floor falls back to the default
-        (500, "15"),  # above the ceiling too, rather than clamping to 50
-        ("20", "15"),  # a string is not a count
-        (True, "15"),  # bool is an int subclass; "--top True" is not a count
-        (None, "15"),
-    ):
-        runtime.calls.clear()
-        _run(CodeGraphTool(runtime), {"action": "god-nodes", "top": supplied})
-        assert runtime.calls == [("C:/ws", "god-nodes", ["--top", expected])], supplied
-
-
 def test_the_prompt_names_every_action_the_tool_offers(tmp_path):
-    """A prompt that advertises a stale subset wastes the capability.
-
-    The model only reaches for what the prompt tells it exists. When an action
-    is added to the tool's enum and not to the prompt section, it is registered,
-    permitted, and never called -- which is exactly how `god-nodes` sat unused.
-    """
+    """The model only reaches for what the prompt tells it exists."""
 
     prompt = coding_system_prompt(tmp_path, graph_available=True)
-    actions = CodeGraphTool.parameters["properties"]["action"]["enum"]
+    actions = GraphQueryTool.parameters["properties"]["action"]["enum"]
     missing = [action for action in actions if action not in prompt]
     assert missing == []
+
+
+def test_requires_workspace():
+    result = asyncio.run(
+        GraphQueryTool().execute(
+            {"action": "overview"}, ToolContext(workspace_dir=None)
+        )
+    )
+    assert not result.ok
+
+
+@pytest.fixture
+def answers(tmp_path: Path, monkeypatch):
+    workspace = _workspace(tmp_path / "ws")
+    runtime = CodeGraphRuntime(tmp_path / "data")
+    monkeypatch.setattr(runtime_module, "_runtime", runtime)
+
+    def ask(**args: str):
+        async def go():
+            try:
+                return await GraphQueryTool().execute(
+                    args, ToolContext(workspace_dir=str(workspace))
+                )
+            finally:
+                await runtime.shutdown()
+
+        return asyncio.run(go())
+
+    return ask
+
+
+def test_find_symbol(answers):
+    result = answers(action="find_symbol", name="helper")
+    assert result.ok
+    assert "pkg/core.py:11" in result.output
+    assert "def helper(" in result.output
+
+
+def test_callers_and_callees(answers):
+    callers = answers(action="callers", name="helper")
+    assert callers.ok and "App.start" in callers.output and "Base.run" in callers.output
+
+
+def test_impact_lists_tests_to_run(answers):
+    result = answers(action="impact", name="helper")
+    assert result.ok
+    assert "tests/test_core.py" in result.output
+    assert "dependents across" in result.output
+
+
+def test_path_needs_a_target(answers):
+    assert "target" in answers(action="path", name="main").output
+
+
+def test_path_between_symbols(answers):
+    result = answers(action="path", name="main", target="helper")
+    assert result.ok and result.output.startswith("main") and "helper" in result.output
+
+
+def test_module_summary_and_overview(answers):
+    summary = answers(action="module_summary", name="./pkg/core.py")
+    assert summary.ok and "tests/test_core.py" in summary.output
+    overview = answers(action="overview")
+    assert overview.ok and "python" in overview.output
+
+
+def test_missing_names_are_reported_not_raised(answers):
+    assert not answers(action="find_symbol").ok
+    result = answers(action="module_summary", name="nope.py")
+    assert not result.ok and "not in the code graph" in result.error
+    assert "Nothing in the graph" in answers(action="callers", name="zzzzqqq").output

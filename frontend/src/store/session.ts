@@ -7,6 +7,7 @@ import { backend } from "../api/client";
 import type { ArtifactRecord, UsageTotals } from "../api/types";
 import type { ResearchBasis } from "../api/types";
 import { ChatSocket, type Mode } from "../ws/client";
+import { useCodeGraphLive } from "./codeGraphLive";
 import type {
   AgentState,
   AttachmentInfo,
@@ -555,6 +556,24 @@ export const useSession = create<SessionState>((set, get) => {
       return;
     }
     flushTextDeltas();
+    // The code graph lives beside the transcript, not in it.
+    if (ev.type === "graph_progress") {
+      useCodeGraphLive.getState().progressed(ev);
+      return;
+    }
+    if (ev.type === "graph_status") {
+      useCodeGraphLive.getState().statusChanged(ev.state, ev.error);
+      if (ev.state === "ready") {
+        set((s) =>
+          s.capabilities ? { capabilities: { ...s.capabilities, codeGraph: "ready" } } : {},
+        );
+      }
+      return;
+    }
+    if (ev.type === "graph_updated") {
+      useCodeGraphLive.getState().updated(ev.files, ev.version);
+      return;
+    }
     set((s) => reduce(s, ev));
   }
 

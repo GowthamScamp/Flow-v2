@@ -31,3 +31,4 @@ truststore==0.10.4
 types-pywin32==312.0.0.20260928
 types-reportlab==5.0.0.20260911
 virtualenv==21.14.5
+types-networkx==3.6.1.20261006

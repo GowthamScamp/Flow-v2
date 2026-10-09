@@ -20,12 +20,18 @@ import type {
   ToolPermissionMap,
   ArtifactRecord,
   DocumentCreateInput,
-  GraphBuildResponse,
-  GraphMap,
-  GraphOverview,
-  GraphQueryInput,
-  GraphStatus,
-  GraphSymbol,
+  CodeGraphDetails,
+  CodeGraphExport,
+  CodeGraphHidden,
+  CodeGraphImpact,
+  CodeGraphInsights,
+  CodeGraphLevel,
+  CodeGraphModule,
+  CodeGraphOverview,
+  CodeGraphStatus,
+  CodeGraphView,
+  GraphHop,
+  GraphNodeRef,
   ResearchDocument,
   ResearchNote,
   ResearchSource,
@@ -339,47 +345,86 @@ export const backend = {
     api<{ available: boolean; branch: string | null; status: string[]; error: string | null }>(
       `/workspaces/${encodeURIComponent(id)}/git`,
     ),
-  graphStatus: (id: string) => api<GraphStatus>(`/workspaces/${encodeURIComponent(id)}/graph`),
-  buildGraph: (id: string) =>
-    api<GraphBuildResponse>(`/workspaces/${encodeURIComponent(id)}/graph/build`, {
+  // The code graph (ADR-029): built locally in app data and kept current by a
+  // watcher. Queries answer 409 `graph_building` until the first build lands.
+  codeGraphStatus: (id: string) =>
+    api<CodeGraphStatus>(`/workspaces/${encodeURIComponent(id)}/codegraph/status`),
+  rebuildCodeGraph: (id: string) =>
+    api<CodeGraphStatus>(`/workspaces/${encodeURIComponent(id)}/codegraph/build`, {
       method: "POST",
     }),
-  queryGraph: (id: string, value: GraphQueryInput) =>
-    api<{ output: string }>(
-      `/workspaces/${encodeURIComponent(id)}/graph/query`,
-      {
-        method: "POST",
-        body: JSON.stringify(value),
-      },
-      90_000,
+  codeGraphSearch: async (id: string, query: string, limit = 20) =>
+    (
+      await api<{ results: GraphNodeRef[] }>(
+        `/workspaces/${encodeURIComponent(id)}/codegraph/search?q=${encodeURIComponent(query)}&limit=${limit}`,
+      )
+    ).results,
+  codeGraphNode: (id: string, node: string) =>
+    api<CodeGraphDetails>(
+      `/workspaces/${encodeURIComponent(id)}/codegraph/node?id=${encodeURIComponent(node)}`,
     ),
-  // The map. `focus` omitted means the whole repository collapsed into groups;
-  // supplying one asks for that node's neighbourhood instead. The caps live on
-  // the server -- these parameters only ever narrow what it would send anyway.
-  graphMap: (
+  codeGraphView: (
     id: string,
-    options: { focus?: string; group?: string; depth?: number; limit?: number } = {},
+    options: {
+      level?: CodeGraphLevel;
+      focus?: string;
+      depth?: number;
+      hide?: CodeGraphHidden[];
+      limit?: number;
+    } = {},
   ) => {
     const query = new URLSearchParams();
+    if (options.level) query.set("level", options.level);
     if (options.focus) query.set("focus", options.focus);
-    if (options.group) query.set("group", options.group);
     if (options.depth !== undefined) query.set("depth", String(options.depth));
     if (options.limit !== undefined) query.set("limit", String(options.limit));
+    for (const hidden of options.hide ?? []) query.append("hide", hidden);
     const suffix = query.toString();
-    return api<GraphMap>(
-      `/workspaces/${encodeURIComponent(id)}/graph/data${suffix ? `?${suffix}` : ""}`,
+    return api<CodeGraphView>(
+      `/workspaces/${encodeURIComponent(id)}/codegraph/view${suffix ? `?${suffix}` : ""}`,
       {},
       60_000,
     );
   },
-  graphSymbols: async (id: string, query: string, limit = 20) =>
+  codeGraphPath: async (id: string, source: string, target: string) =>
     (
-      await api<{ symbols: GraphSymbol[] }>(
-        `/workspaces/${encodeURIComponent(id)}/graph/symbols?q=${encodeURIComponent(query)}&limit=${limit}`,
+      await api<{ hops: GraphHop[] }>(
+        `/workspaces/${encodeURIComponent(id)}/codegraph/path?source=${encodeURIComponent(source)}&target=${encodeURIComponent(target)}`,
       )
-    ).symbols,
-  graphOverview: (id: string) =>
-    api<GraphOverview>(`/workspaces/${encodeURIComponent(id)}/graph/overview`),
+    ).hops,
+  codeGraphImpact: (id: string, node: string) =>
+    api<CodeGraphImpact>(
+      `/workspaces/${encodeURIComponent(id)}/codegraph/impact?id=${encodeURIComponent(node)}`,
+    ),
+  codeGraphInsights: (id: string) =>
+    api<CodeGraphInsights>(`/workspaces/${encodeURIComponent(id)}/codegraph/insights`, {}, 60_000),
+  codeGraphOverview: (id: string) =>
+    api<CodeGraphOverview>(`/workspaces/${encodeURIComponent(id)}/codegraph/overview`, {}, 60_000),
+  codeGraphModule: (id: string, path: string) =>
+    api<CodeGraphModule>(
+      `/workspaces/${encodeURIComponent(id)}/codegraph/module?path=${encodeURIComponent(path)}`,
+    ),
+  codeGraphExport: (id: string) =>
+    api<CodeGraphExport>(`/workspaces/${encodeURIComponent(id)}/codegraph/export`, {}, 60_000),
+  /** GraphML is XML, not JSON, so it is read as a blob rather than through `api`. */
+  codeGraphGraphml: async (id: string): Promise<Blob> => {
+    const token = await authToken();
+    const bounded = boundedSignal(null, 60_000);
+    try {
+      const response = await fetch(
+        `/api/v1/workspaces/${encodeURIComponent(id)}/codegraph/export?format=graphml`,
+        {
+          headers: token ? { authorization: `Bearer ${token}` } : {},
+          cache: "no-store",
+          signal: bounded.signal,
+        },
+      );
+      if (!response.ok) throw new Error(`GraphML export failed (${response.status})`);
+      return await response.blob();
+    } finally {
+      bounded.cleanup();
+    }
+  },
   documents: async () => (await api<{ documents: LibraryDocument[] }>("/documents")).documents,
   addDocument: (value: DocumentCreateInput) =>
     // Indexing runs inside the request: the first document also downloads the

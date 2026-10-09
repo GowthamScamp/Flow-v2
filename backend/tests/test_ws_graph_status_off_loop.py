@@ -1,10 +1,10 @@
-"""Opening a coding session must not parse the code graph on the event loop.
+"""Opening a coding session must not build the code graph on the event loop.
 
-`GraphifyRuntime.status()` counts nodes and edges by parsing `graph.json`,
-which it allows up to 50 MB. Every REST caller ran it in a worker thread; the
-WebSocket session start called it directly, so the first coding session after a
-graph build froze every other connection -- every live stream, every approval --
-for as long as that parse took.
+The first index of a large repository parses every file. The session start
+only asks the runtime to *ensure* a build; the build itself runs on a worker
+thread, so the ``ready`` frame arrives at once and other connections stay live.
+Graph events are forwarded only after ``ready``: the client treats the first
+frame as the handshake.
 """
 
 from __future__ import annotations
@@ -16,42 +16,40 @@ warnings.filterwarnings("ignore", category=DeprecationWarning)
 
 from starlette.testclient import TestClient  # noqa: E402
 
-from app.graph.runtime import GraphStatus  # noqa: E402
+import app.codegraph.index as index_module  # noqa: E402
 from tests.test_ws import _coding_session  # noqa: E402
 
 
-class _RecordingRuntime:
-    def __init__(self) -> None:
-        self.called_on_loop: list[bool] = []
-
-    def status(self, workspace):
-        try:
-            asyncio.get_running_loop()
-            on_loop = True
-        except RuntimeError:
-            on_loop = False
-        self.called_on_loop.append(on_loop)
-        return GraphStatus(
-            available=False, binary=None, enabled=False, built=False, building=False
-        )
-
-
-def test_coding_session_start_reads_graph_status_off_the_event_loop(
+def test_coding_session_start_builds_the_graph_off_the_event_loop(
     tmp_path, monkeypatch
 ):
+    import app.codegraph.runtime as runtime_module
     import app.config as config_module
-    from app import services, ws
+    from app import services
     from app.main import app
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
     (tmp_path / "data").mkdir()
     monkeypatch.setattr(config_module, "config", config_module.load_config())
+    monkeypatch.setattr(runtime_module, "_runtime", None)
     services.reset_services()
-    runtime = _RecordingRuntime()
-    monkeypatch.setattr(ws, "get_graphify_runtime", lambda: runtime)
+
+    built_on_loop: list[bool] = []
+    original = index_module.WorkspaceIndex.build
+
+    def recording_build(self, progress=None):
+        try:
+            asyncio.get_running_loop()
+            built_on_loop.append(True)
+        except RuntimeError:
+            built_on_loop.append(False)
+        return original(self, progress)
+
+    monkeypatch.setattr(index_module.WorkspaceIndex, "build", recording_build)
     try:
         workspace = tmp_path / "workspace"
         workspace.mkdir()
+        (workspace / "main.py").write_text("def main():\n    pass\n", "utf-8")
         session_id = _coding_session(workspace)
 
         client = TestClient(app)
@@ -59,8 +57,12 @@ def test_coding_session_start_reads_graph_status_off_the_event_loop(
         with client.websocket_connect(url) as socket:
             ready = socket.receive_json()
             assert ready["type"] == "ready", ready.get("payload")
+            capabilities = socket.receive_json()
+            assert capabilities["type"] == "capabilities_updated"
+            assert capabilities["payload"]["code_graph"] in {"building", "ready"}
 
-        assert runtime.called_on_loop, "the session never asked for graph status"
-        assert runtime.called_on_loop == [False] * len(runtime.called_on_loop)
+        assert built_on_loop, "the session never asked for a graph"
+        assert built_on_loop == [False] * len(built_on_loop)
+        assert not (workspace / "graphify-out").exists()
     finally:
         services.reset_services()

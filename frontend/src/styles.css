@@ -49,6 +49,18 @@
   --danger: #b94c55;
   --warning: #a66b1f;
 
+  /* Categorical series for the code graph (communities, languages, folders).
+     Eight steps, each distinct from its neighbours in both themes; the graph
+     cycles through them in order. */
+  --graph-1: #4e79a7;
+  --graph-2: #e15759;
+  --graph-3: #59a14f;
+  --graph-4: #b07aa1;
+  --graph-5: #e8862a;
+  --graph-6: #4f9d98;
+  --graph-7: #9c755f;
+  --graph-8: #b8961f;
+
   /* Elevation.
      A tinted near-black rather than pure black, so a raised surface reads as
      lit rather than smudged. There were nine hand-written `rgb(0 0 0 / N%)`
@@ -83,6 +95,15 @@
   --success: #55b98a;
   --danger: #f07b83;
   --warning: #e2a14d;
+
+  --graph-1: #7aa7d6;
+  --graph-2: #f08a8c;
+  --graph-3: #84c879;
+  --graph-4: #d3a3c6;
+  --graph-5: #f7b267;
+  --graph-6: #8fd0cb;
+  --graph-7: #c49c86;
+  --graph-8: #e6cc62;
 
   --shadow-1: 0 1px 2px rgb(0 0 0 / 45%);
   --shadow-2: 0 6px 18px rgb(0 0 0 / 50%);

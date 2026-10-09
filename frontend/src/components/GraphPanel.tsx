@@ -1,41 +1,42 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { Hammer, Loader2, Network, RefreshCw } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { Loader2, Network, RefreshCw } from "lucide-react";
 import { backend } from "../api/client";
-import type { GraphQueryInput, GraphStatus } from "../api/types";
+import type { CodeGraphStatus } from "../api/types";
+import { useCodeGraphLive } from "../store/codeGraphLive";
+import type { GraphHighlight } from "./graph/CodeGraphMap";
+import { GraphInsights, GraphOverviewPanel } from "./graph/GraphInsights";
 import { handleTabKeyDown } from "./tabKeyboard";
 
-// Lazily loaded so the layout engine and canvas renderer land in their own
-// chunk: they are only needed by a coding session that opens the map, and the
-// entry bundle is held to 500 KiB by `scripts/check-bundle-size.mjs`.
-const GraphView = lazy(() =>
-  import("./graph/GraphView").then((module) => ({ default: module.GraphView })),
-);
-const CodebaseOverview = lazy(() =>
-  import("./graph/CodebaseOverview").then((module) => ({ default: module.CodebaseOverview })),
+// Sigma, graphology and the layout code land in their own chunk: only a coding
+// session that opens the map needs them, and the entry bundle is held to
+// 500 KiB by `scripts/check-bundle-size.mjs`.
+const CodeGraphMap = lazy(() =>
+  import("./graph/CodeGraphMap").then((module) => ({ default: module.CodeGraphMap })),
 );
 
-type GraphTab = "map" | "overview" | "query";
+type GraphTab = "map" | "insights" | "overview";
 
-const BUILD_POLL_MS = 2_500;
+const BUILD_POLL_MS = 1_500;
+/** Above this many files the map opens on areas rather than every file. */
+const AREAS_FIRST_FILES = 400;
 
-function formatBytes(size: number | null): string {
-  if (size === null) return "—";
-  if (size < 1024) return `${size} B`;
-  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
-  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+const TAB_LABELS: Record<GraphTab, string> = {
+  map: "Map",
+  insights: "Insights",
+  overview: "Overview",
+};
+
+function builtAgo(seconds: number | null | undefined): string {
+  if (!seconds) return "";
+  return new Date(seconds * 1_000).toLocaleString();
 }
 
 /**
- * Code knowledge-graph panel for a coding workspace.
+ * The workspace code graph (ADR-029).
  *
- * Three views over one graph: **Map** draws it, **Overview** shows what
- * graphify wrote about the repository, and **Query** is the original textual
- * interface, unchanged, mirroring the agent's `code_graph` tool.
- *
- * graphify's own `graph.html` is still intentionally NOT embedded — the CSP is
- * `default-src 'self'` and workspace files are not served. The Map instead
- * fetches the graph as JSON from this app's own API and draws it with this
- * app's own code, which needs no CSP exception at all.
+ * The graph is parsed locally with tree-sitter into the app's data folder and
+ * kept current by a file watcher; this panel shows its state and three views
+ * of it. Nothing here runs a model or touches the repository.
  */
 export function GraphPanel({
   workspaceId,
@@ -45,21 +46,17 @@ export function GraphPanel({
   onOpenFile?: (path: string, line: number | null) => void;
 }) {
   const [tab, setTab] = useState<GraphTab>("map");
-  const [status, setStatus] = useState<GraphStatus | null>(null);
+  const [status, setStatus] = useState<CodeGraphStatus | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
-  const [building, setBuilding] = useState(false);
-  const [action, setAction] = useState<GraphQueryInput["action"]>("query");
-  const [query, setQuery] = useState("");
-  const [source, setSource] = useState("");
-  const [target, setTarget] = useState("");
-  const [output, setOutput] = useState<string | null>(null);
-  const [queryError, setQueryError] = useState<string | null>(null);
-  const [querying, setQuerying] = useState(false);
-  const pollRef = useRef<number | null>(null);
+  const [highlight, setHighlight] = useState<GraphHighlight | null>(null);
+  const liveState = useCodeGraphLive((state) => state.state);
+  const liveProgress = useCodeGraphLive((state) => state.progress);
+  const version = useCodeGraphLive((state) => state.version);
+  const requestFocus = useCodeGraphLive((state) => state.requestFocus);
 
   const refresh = useCallback(async () => {
     try {
-      const next = await backend.graphStatus(workspaceId);
+      const next = await backend.codeGraphStatus(workspaceId);
       setStatus(next);
       setStatusError(null);
       return next;
@@ -69,160 +66,94 @@ export function GraphPanel({
     }
   }, [workspaceId]);
 
+  // Ask again whenever the session reports a change of state.
   useEffect(() => {
     void refresh();
-    return () => {
-      if (pollRef.current !== null) window.clearInterval(pollRef.current);
-    };
-  }, [refresh]);
+  }, [refresh, liveState]);
 
+  const building = status?.state === "building" || status?.state === "idle";
   useEffect(() => {
-    const shouldPoll = building || status?.building;
-    if (shouldPoll && pollRef.current === null) {
-      pollRef.current = window.setInterval(async () => {
-        const next = await refresh();
-        if (next && !next.building) {
-          setBuilding(false);
-          if (pollRef.current !== null) {
-            window.clearInterval(pollRef.current);
-            pollRef.current = null;
-          }
-        }
-      }, BUILD_POLL_MS);
-    }
-    if (!shouldPoll && pollRef.current !== null) {
-      window.clearInterval(pollRef.current);
-      pollRef.current = null;
-    }
-  }, [building, status?.building, refresh]);
+    if (!building) return;
+    const timer = window.setInterval(() => void refresh(), BUILD_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [building, refresh]);
 
-  const startBuild = async () => {
+  const rebuild = async () => {
     setStatusError(null);
     try {
-      const response = await backend.buildGraph(workspaceId);
-      setStatus(response.status);
-      setBuilding(true);
+      setStatus(await backend.rebuildCodeGraph(workspaceId));
     } catch (error) {
       setStatusError(error instanceof Error ? error.message : String(error));
     }
   };
 
-  const runQuery = async () => {
-    // god-nodes takes no caller text at all -- it is "show me the hubs", and
-    // demanding a query for it would make the one orientation action the panel
-    // offers impossible to run.
-    const value: GraphQueryInput =
-      action === "god-nodes"
-        ? { action, top: 20 }
-        : action === "path"
-          ? { action, source: source.trim(), target: target.trim() }
-          : { action, query: query.trim() };
-    if (action === "path" && (!value.source || !value.target)) return;
-    if (action !== "path" && action !== "god-nodes" && !value.query) return;
-    setQuerying(true);
-    setQueryError(null);
-    try {
-      const response = await backend.queryGraph(workspaceId, value);
-      setOutput(response.output);
-    } catch (error) {
-      setOutput(null);
-      setQueryError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setQuerying(false);
-    }
+  const focusOnMap = (target: string) => {
+    requestFocus(target);
+    setTab("map");
   };
 
   if (status === null && statusError === null) {
     return (
       <div className="graph-panel">
         <div className="graph-panel-loading">
-          <Loader2 className="spin" size={16} aria-hidden /> Loading graph status…
+          <Loader2 className="spin" size={16} aria-hidden /> Loading the code graph…
         </div>
       </div>
     );
   }
 
-  const busy = building || Boolean(status?.building);
+  const progress = building ? (liveProgress ?? status?.progress) : null;
+  const ready = status?.state === "ready";
 
   return (
     <div className="graph-panel">
       <div className="graph-panel-header">
         <Network size={16} aria-hidden />
-        <h3>Code knowledge graph</h3>
+        <h3>Code graph</h3>
+        <span className="graph-panel-state" role="status">
+          {ready
+            ? `${(status?.files ?? 0).toLocaleString()} files · ${(status?.symbols ?? 0).toLocaleString()} symbols · ${(status?.edges ?? 0).toLocaleString()} links`
+            : status?.state === "error"
+              ? "Build failed"
+              : "Building…"}
+        </span>
         <button
           type="button"
           className="graph-refresh"
-          onClick={() => void refresh()}
-          aria-label="Refresh graph status"
+          onClick={() => void rebuild()}
+          disabled={building}
+          aria-label="Rebuild the code graph"
+          title={ready && status?.built_at ? `Built ${builtAgo(status.built_at)}` : undefined}
         >
           <RefreshCw size={13} aria-hidden />
         </button>
       </div>
 
       {statusError && <p className="graph-panel-error">{statusError}</p>}
-
-      {status && !status.available && (
-        <p className="graph-panel-hint">
-          The graphify CLI was not found. Install it with <code>pip install graphifyy</code> or set
-          its path in Settings &gt; Code graph.
-        </p>
-      )}
-      {status && status.available && !status.enabled && (
-        <p className="graph-panel-hint">
-          The code graph integration is disabled — enable it in Settings &gt; Code graph.
-        </p>
+      {status?.state === "error" && status.error && (
+        <p className="graph-panel-error">The last build failed: {status.error}</p>
       )}
 
-      {status && (
-        <dl className="graph-stats">
-          <div>
-            <dt>Status</dt>
-            <dd>{busy ? "Building…" : status.built ? "Ready" : "Not built"}</dd>
-          </div>
-          <div>
-            <dt>Nodes</dt>
-            <dd>{status.node_count ?? "—"}</dd>
-          </div>
-          <div>
-            <dt>Edges</dt>
-            <dd>{status.edge_count ?? "—"}</dd>
-          </div>
-          <div>
-            <dt>Size</dt>
-            <dd>{formatBytes(status.graph_bytes)}</dd>
-          </div>
-          <div>
-            <dt>Built</dt>
-            <dd>{status.built_at ? new Date(status.built_at).toLocaleString() : "—"}</dd>
-          </div>
-        </dl>
-      )}
-
-      {status?.last_error && <p className="graph-panel-error">Last error: {status.last_error}</p>}
-
-      {status && status.available && status.enabled && (
-        <div className="graph-actions">
-          <button type="button" onClick={() => void startBuild()} disabled={busy}>
-            {busy ? (
-              <>
-                <Loader2 className="spin" size={13} aria-hidden /> Building…
-              </>
-            ) : (
-              <>
-                <Hammer size={13} aria-hidden /> {status.built ? "Rebuild graph" : "Build graph"}
-              </>
-            )}
-          </button>
-          <span className="graph-actions-hint">
-            Add <code>graphify-out/</code> to this repository&apos;s .gitignore.
-          </span>
+      {building && (
+        <div className="graph-progress">
+          <p className="graph-panel-hint">
+            Indexing this workspace locally. Nothing leaves this machine, and the index lives in the
+            app&apos;s data folder, not in the repository.
+          </p>
+          {progress && progress.total > 0 && (
+            <progress
+              max={progress.total}
+              value={progress.done}
+              aria-label={`Parsed ${progress.done} of ${progress.total} files`}
+            />
+          )}
         </div>
       )}
 
-      {status && status.built && (
+      {ready && (
         <>
           <div className="graph-view-tabs" role="tablist" aria-label="Graph views">
-            {(["map", "overview", "query"] as GraphTab[]).map((item) => (
+            {(Object.keys(TAB_LABELS) as GraphTab[]).map((item) => (
               <button
                 key={item}
                 type="button"
@@ -235,103 +166,73 @@ export function GraphPanel({
                 onClick={() => setTab(item)}
                 onKeyDown={handleTabKeyDown}
               >
-                {item === "map" ? "Map" : item === "overview" ? "Overview" : "Query"}
+                {TAB_LABELS[item]}
               </button>
             ))}
           </div>
 
-          {tab === "map" && (
-            <div role="tabpanel" id="graph-panel-map" aria-labelledby="graph-tab-map">
-              <Suspense
-                fallback={
-                  <div className="graph-map-loading">
-                    <Loader2 className="spin" size={16} aria-hidden /> Loading the map…
-                  </div>
-                }
-              >
-                <GraphView
-                  workspaceId={workspaceId}
-                  onOpenFile={onOpenFile}
-                  onExplain={(nodeId) => {
-                    // Hand the node straight to the textual view rather than
-                    // rendering a second explanation surface inside the map.
-                    // The id, not the label: a shared label makes graphify
-                    // refuse as ambiguous, and its answer names the node anyway.
-                    setTab("query");
-                    setAction("explain");
-                    setQuery(nodeId);
-                  }}
-                />
-              </Suspense>
-            </div>
-          )}
-
-          {tab === "overview" && (
-            <div role="tabpanel" id="graph-panel-overview" aria-labelledby="graph-tab-overview">
-              <Suspense
-                fallback={
-                  <div className="graph-map-loading">
-                    <Loader2 className="spin" size={16} aria-hidden /> Loading the overview…
-                  </div>
-                }
-              >
-                <CodebaseOverview workspaceId={workspaceId} />
-              </Suspense>
-            </div>
-          )}
-
+          {/* The map stays mounted behind the other tabs so its layout and
+              camera survive a look at Insights. */}
           <div
-            className="graph-query"
             role="tabpanel"
-            id="graph-panel-query"
-            aria-labelledby="graph-tab-query"
-            hidden={tab !== "query"}
+            id="graph-panel-map"
+            aria-labelledby="graph-tab-map"
+            hidden={tab !== "map"}
+            className="graph-tabpanel"
           >
-            <div className="graph-query-controls">
-              <select
-                value={action}
-                onChange={(event) => setAction(event.target.value as GraphQueryInput["action"])}
-                aria-label="Graph action"
-              >
-                <option value="query">query</option>
-                <option value="explain">explain</option>
-                <option value="affected">affected</option>
-                <option value="path">path</option>
-                <option value="god-nodes">god-nodes</option>
-              </select>
-              {action === "god-nodes" ? null : action === "path" ? (
-                <>
-                  <input
-                    value={source}
-                    onChange={(event) => setSource(event.target.value)}
-                    placeholder="Source node"
-                    aria-label="Source node"
-                  />
-                  <input
-                    value={target}
-                    onChange={(event) => setTarget(event.target.value)}
-                    placeholder="Target node"
-                    aria-label="Target node"
-                  />
-                </>
-              ) : (
-                <input
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") void runQuery();
-                  }}
-                  placeholder={action === "query" ? "Ask about the codebase…" : "Node name…"}
-                  aria-label="Graph query"
-                />
-              )}
-              <button type="button" onClick={() => void runQuery()} disabled={querying}>
-                {querying ? <Loader2 className="spin" size={13} aria-hidden /> : "Run"}
-              </button>
-            </div>
-            {queryError && <p className="graph-panel-error">{queryError}</p>}
-            {output !== null && <pre className="graph-output">{output}</pre>}
+            <Suspense
+              fallback={
+                <div className="graph-map-loading">
+                  <Loader2 className="spin" size={16} aria-hidden /> Loading the map…
+                </div>
+              }
+            >
+              <CodeGraphMap
+                workspaceId={workspaceId}
+                initialLevel={(status?.files ?? 0) > AREAS_FIRST_FILES ? "clusters" : "files"}
+                onOpenFile={onOpenFile}
+                highlight={highlight}
+                onHighlightShown={() => setHighlight(null)}
+              />
+            </Suspense>
           </div>
+          {tab === "insights" && (
+            <div
+              role="tabpanel"
+              id="graph-panel-insights"
+              aria-labelledby="graph-tab-insights"
+              className="graph-tabpanel"
+            >
+              <GraphInsights
+                workspaceId={workspaceId}
+                version={status?.version ?? version}
+                onFocus={focusOnMap}
+                onOpenFile={onOpenFile}
+                onShowCycle={(paths) => {
+                  setHighlight({
+                    kind: "cycle",
+                    paths,
+                    label: `Import cycle across ${paths.length} files`,
+                  });
+                  setTab("map");
+                }}
+              />
+            </div>
+          )}
+          {tab === "overview" && (
+            <div
+              role="tabpanel"
+              id="graph-panel-overview"
+              aria-labelledby="graph-tab-overview"
+              className="graph-tabpanel"
+            >
+              <GraphOverviewPanel
+                workspaceId={workspaceId}
+                version={status?.version ?? version}
+                onFocus={focusOnMap}
+              />
+            </div>
+          )}
         </>
       )}
     </div>

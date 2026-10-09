@@ -46,7 +46,7 @@ import re
 import sqlite3
 import time
 import uuid
-from collections.abc import AsyncIterator, Coroutine
+from collections.abc import AsyncIterator, Callable, Coroutine
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
@@ -74,6 +74,7 @@ from .attachments import AttachmentError
 from .audit import AuditLog, get_audit_log, redact_sensitive
 from .auth import auth_required, authorize_websocket, websocket_subprotocol
 from .checkpoints import CheckpointError, TurnCheckpoints, git_available
+from .codegraph.runtime import CodeGraphRuntime, get_codegraph_runtime
 from .errors import ErrorCode, error_fields, resolve_error_code
 from .llm.base import LLMClient
 from .llm.controls import ReasoningOptions
@@ -130,7 +131,7 @@ from .search.select import (
     build_profile_search_provider,
     wrap_with_fallback,
 )
-from .services import get_graphify_runtime, get_library_service, get_settings_service
+from .services import get_library_service, get_settings_service
 from .settings import (
     AppSettings,
     ConversationSettings,
@@ -2636,35 +2637,27 @@ async def chat_socket(ws: WebSocket) -> None:
                 # without it, answering from the model's own knowledge.
                 chat_library = None
         graph_available = False
-        graph_runtime = None
+        graph_runtime: CodeGraphRuntime | None = None
         code_graph_state = "unavailable"
-        if mode == "coding" and workspace and not demo:
+        if (
+            mode == "coding"
+            and workspace
+            and not demo
+            and (app_settings is None or app_settings.code_graph.enabled)
+        ):
             try:
-                graph_runtime = get_graphify_runtime()
-                # status() parses graph.json (up to 50 MB) to count it; on the
-                # event loop that froze every other session while it ran.
-                graph_status = await asyncio.to_thread(graph_runtime.status, workspace)
-                if graph_status.enabled and graph_status.available:
-                    if graph_status.built:
-                        graph_available = True
-                        code_graph_state = "ready"
-                    elif app_settings is None or app_settings.code_graph.auto_build:
-                        # Fire-and-forget: never block session start on indexing.
-                        workspace_profile_id = (
-                            getattr(session_row, "workspace_profile_id", None)
-                            or "adhoc"
-                        )
-                        _spawn_background(
-                            graph_runtime.ensure_built(workspace_profile_id, workspace),
-                            label="code graph build",
-                        )
-                        graph_available = (
-                            True  # tool registered; queries fail soft until built
-                        )
-                        code_graph_state = "building"
+                # Our own index in app data (never the repository, B-019). It
+                # builds in the background; queries wait briefly or say so.
+                graph_runtime = get_codegraph_runtime()
+                graph_entry = await graph_runtime.ensure(workspace)
+                graph_available = True
+                code_graph_state = (
+                    "ready" if graph_entry.state == "ready" else "building"
+                )
             except Exception:
                 # Graph integration is strictly optional; a failure here must
                 # never prevent a coding session from starting.
+                _log.warning("Code graph unavailable for this session", exc_info=True)
                 graph_available = False
                 graph_runtime = None
                 code_graph_state = "unavailable"
@@ -2915,17 +2908,34 @@ async def chat_socket(ws: WebSocket) -> None:
         conn.record_model_call,
     )
     loop.set_retained_output_callback(conn.retain_tool_output)
+    unsubscribe_graph: Callable[[], None] | None = None
+    subscribe_graph: Callable[[], Callable[[], None]] | None = None
     if graph_runtime is not None and workspace:
         graph_workspace = workspace
+        live_graph = graph_runtime
 
         async def _record_change_and_refresh_graph(change: dict[str, Any]) -> None:
             try:
                 await conn.record_file_change(change)
             finally:
-                # Debounced incremental re-index after every landed edit; the
-                # runtime no-ops when auto-update is off or no graph exists.
-                graph_runtime.schedule_update(graph_workspace)
+                # The agent's own edit lands in the graph at once; the watcher
+                # covers everything else.
+                relative = str(change.get("path", ""))
+                if relative:
+                    await live_graph.touch(
+                        graph_workspace, [Path(graph_workspace) / relative]
+                    )
 
+        async def _forward_graph_event(event: dict[str, Any]) -> None:
+            if conn.detached:
+                raise RuntimeError("session closed")
+            payload = {key: value for key, value in event.items() if key != "type"}
+            await conn.send(str(event.get("type", "graph_status")), payload)
+
+        def _subscribe_graph() -> Callable[[], None]:
+            return live_graph.subscribe(graph_workspace, _forward_graph_event)
+
+        subscribe_graph = _subscribe_graph
         loop.set_file_change_callback(_record_change_and_refresh_graph)
     else:
         loop.set_file_change_callback(conn.record_file_change)
@@ -3058,6 +3068,10 @@ async def chat_socket(ws: WebSocket) -> None:
                 await _forward_terminal_summary(conn, completed, cursor)
 
     try:
+        if subscribe_graph is not None:
+            # Only after ``ready``: the client treats the first frame as the
+            # handshake, and a build in flight would otherwise speak first.
+            unsubscribe_graph = subscribe_graph()
         while True:
             raw = await ws.receive_json()
             try:
@@ -3372,6 +3386,8 @@ async def chat_socket(ws: WebSocket) -> None:
             "Handled failure in chat_socket", exc_info=True
         )
     finally:
+        if unsubscribe_graph is not None:
+            unsubscribe_graph()
         if relay_task is not None:
             relay_task.cancel()
             await asyncio.gather(relay_task, return_exceptions=True)

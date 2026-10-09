@@ -17,11 +17,7 @@ function settings(over: Partial<AppSettings> = {}): AppSettings {
   return {
     code_graph: {
       enabled: true,
-      binary_path: null,
-      auto_build: true,
       auto_update: true,
-      update_debounce_seconds: 30,
-      build_timeout_seconds: 600,
     },
     agent: {
       max_turns: 40,
@@ -34,43 +30,24 @@ function settings(over: Partial<AppSettings> = {}): AppSettings {
 }
 
 describe("CodeGraphSection", () => {
-  it("reports a graph binary path through the draft", () => {
+  it("reports the watcher toggle through the draft", () => {
     const setDraft = vi.fn();
     render(<CodeGraphSection draft={settings()} setDraft={setDraft} />);
 
-    fireEvent.change(screen.getByLabelText("graphify binary path (optional)"), {
-      target: { value: "C:/tools/graphify.exe" },
-    });
+    fireEvent.click(screen.getByLabelText("Keep the graph current as files change"));
 
     expect(setDraft).toHaveBeenCalledWith(
       expect.objectContaining({
-        code_graph: expect.objectContaining({ binary_path: "C:/tools/graphify.exe" }),
+        code_graph: expect.objectContaining({ auto_update: false }),
       }),
     );
   });
 
-  it("clears the path rather than storing whitespace", () => {
-    // A blank string here would be a configured-but-empty override, which the
-    // backend would then try to execute.
-    const setDraft = vi.fn();
-    render(<CodeGraphSection draft={settings()} setDraft={setDraft} />);
-
-    fireEvent.change(screen.getByLabelText("graphify binary path (optional)"), {
-      target: { value: "   " },
-    });
-
-    expect(setDraft).toHaveBeenCalledWith(
-      expect.objectContaining({
-        code_graph: expect.objectContaining({ binary_path: null }),
-      }),
-    );
-  });
-
-  it("tells the reader where the graph is written and to ignore it", () => {
+  it("tells the reader the graph stays out of the repository", () => {
     render(<CodeGraphSection draft={settings()} setDraft={vi.fn()} />);
 
-    expect(screen.getByText(/graphify-out\//)).toBeInTheDocument();
-    expect(screen.getByText(/\.gitignore/)).toBeInTheDocument();
+    expect(screen.getByText(/never inside the\s+repository/)).toBeInTheDocument();
+    expect(screen.queryByText(/graphify/)).not.toBeInTheDocument();
   });
 
   it("keeps every other section of the draft intact", () => {
@@ -78,7 +55,7 @@ describe("CodeGraphSection", () => {
     const draft = settings();
     render(<CodeGraphSection draft={draft} setDraft={setDraft} />);
 
-    fireEvent.click(screen.getByLabelText("Enable the code knowledge graph"));
+    fireEvent.click(screen.getByLabelText("Enable the code graph"));
 
     expect(setDraft.mock.calls[0][0].agent).toBe(draft.agent);
   });

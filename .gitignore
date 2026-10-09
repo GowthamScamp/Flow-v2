@@ -50,6 +50,6 @@ qa-artifacts/
 *.log
 .DS_Store
 
-# Code knowledge graphs are generated per workspace by the graphify CLI and
-# are rebuilt on demand; they are cache, not source.
+# Left by graphify, which earlier versions used for the code graph (the graph
+# now lives in app data, ADR-029). Cache, not source.
 graphify-out/

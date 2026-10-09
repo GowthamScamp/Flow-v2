@@ -29,10 +29,6 @@ from .api.schemas import (
     DocumentCreate,
     DocumentReindex,
     FileWrite,
-    GraphMapResponse,
-    GraphOverviewResponse,
-    GraphQueryRequest,
-    GraphSymbolsResponse,
     OllamaPullRequest,
     ReportExport,
     SearchProfileTestResult,
@@ -45,7 +41,6 @@ from .api_chat import deleted_payload
 from .audit import get_audit_log, redact_sensitive
 from .auth import auth_required, require_http_auth
 from .diagnostics import export_diagnostics
-from .graph.view import DEFAULT_VIEW_NODES, MAX_FOCUS_DEPTH, MAX_VIEW_NODES
 from .llm.errors import ProviderError
 from .llm.registry import provider_catalog
 from .logging_security import reported_failure
@@ -67,7 +62,6 @@ from .sandbox.select import workspace_sandbox
 from .search.base import SearchError
 from .search.select import build_profile_search_provider
 from .services import (
-    get_graphify_runtime,
     get_library_service,
     get_operation_manager,
     get_provider_runtime,
@@ -1344,220 +1338,6 @@ async def workspace_instructions(workspace_id: str) -> dict[str, Any]:
                 }
             )
     return {"instructions": discovered}
-
-
-def _graph_status_payload(status: Any) -> dict[str, Any]:
-    return {
-        "available": status.available,
-        "binary": status.binary,
-        "enabled": status.enabled,
-        "built": status.built,
-        "building": status.building,
-        "node_count": status.node_count,
-        "edge_count": status.edge_count,
-        "built_at": status.built_at.isoformat() if status.built_at else None,
-        "graph_bytes": status.graph_bytes,
-        "last_error": redact_sensitive(status.last_error),
-    }
-
-
-@router.get("/workspaces/{workspace_id}/graph")
-async def workspace_graph_status(workspace_id: str) -> dict[str, Any]:
-    """Code-knowledge-graph status for a workspace (graphify integration)."""
-
-    root = await asyncio.to_thread(_workspace_root, workspace_id)
-    runtime = get_graphify_runtime()
-    status = await asyncio.to_thread(runtime.status, root)
-    return _graph_status_payload(status)
-
-
-@router.post("/workspaces/{workspace_id}/graph/build", status_code=202)
-async def build_workspace_graph(workspace_id: str) -> dict[str, Any]:
-    """Start (or return the in-flight) background graph build for a workspace."""
-
-    root = await asyncio.to_thread(_workspace_root, workspace_id)
-    runtime = get_graphify_runtime()
-    status = await asyncio.to_thread(runtime.status, root)
-    if not status.enabled:
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "code": "graph_disabled",
-                "message": (
-                    "The code graph integration is disabled in Settings > Code graph."
-                ),
-            },
-        )
-    if not status.available:
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "code": "graphify_missing",
-                "message": (
-                    "The graphify CLI was not found. Install it with `pip install "
-                    "graphifyy` or set its path in Settings > Code graph."
-                ),
-            },
-        )
-    operation = await runtime.ensure_built(workspace_id, root, force=True)
-    if operation is None:
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "code": "graph_build_unavailable",
-                "message": "The graph build could not start.",
-            },
-        )
-    return {
-        "operation": operation.model_dump(mode="json"),
-        "status": _graph_status_payload(await asyncio.to_thread(runtime.status, root)),
-    }
-
-
-@router.get("/workspaces/{workspace_id}/graph/data")
-async def workspace_graph_data(
-    workspace_id: str,
-    focus: str | None = Query(default=None, min_length=1, max_length=500),
-    group: str | None = Query(default=None, min_length=1, max_length=500),
-    depth: int = Query(default=2, ge=1, le=MAX_FOCUS_DEPTH),
-    limit: int = Query(default=DEFAULT_VIEW_NODES, ge=1, le=MAX_VIEW_NODES),
-) -> GraphMapResponse:
-    """A bounded, drawable projection of the workspace's code graph.
-
-    With neither parameter this is the whole repository collapsed into its
-    groups. ``group`` takes a group key from that overview and returns its
-    members; ``focus`` takes a node and returns its neighbourhood. They are
-    separate parameters, not one string the server has to guess the meaning of:
-    a group's label is not a node, and treating it as one is exactly how drilling
-    into a community used to fail. The caps are enforced here rather than
-    trusted to the client, and the response says when it truncated.
-    """
-
-    if focus and group:
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "code": "graph_view_ambiguous",
-                "message": "ask for a node focus or a group, not both.",
-            },
-        )
-    root = await asyncio.to_thread(_workspace_root, workspace_id)
-    runtime = get_graphify_runtime()
-    try:
-        view = await runtime.graph_view(
-            root, focus=focus, group=group, depth=depth, limit=limit
-        )
-    except Exception as exc:
-        raise HTTPException(
-            status_code=409,
-            detail={"code": "graph_data_unavailable", "message": str(exc)[:2_000]},
-        ) from exc
-    return GraphMapResponse.model_validate(view.as_dict())
-
-
-@router.get("/workspaces/{workspace_id}/graph/symbols")
-async def workspace_graph_symbols(
-    workspace_id: str,
-    q: str = Query(min_length=1, max_length=200),
-    limit: int = Query(default=20, ge=1, le=50),
-) -> GraphSymbolsResponse:
-    """Graph node labels matching ``q``, for the composer's ``@symbol`` mentions."""
-
-    root = await asyncio.to_thread(_workspace_root, workspace_id)
-    runtime = get_graphify_runtime()
-    try:
-        symbols = await runtime.graph_symbols(root, q, limit=limit)
-    except Exception as exc:
-        raise HTTPException(
-            status_code=409,
-            detail={"code": "graph_data_unavailable", "message": str(exc)[:2_000]},
-        ) from exc
-    return GraphSymbolsResponse.model_validate({"symbols": symbols})
-
-
-@router.get("/workspaces/{workspace_id}/graph/overview")
-async def workspace_graph_overview(workspace_id: str) -> GraphOverviewResponse:
-    """graphify's own written report and wiki for this repository, if present.
-
-    Absent documents are ``null`` rather than an error: a graph built with
-    ``--no-viz`` or by an older graphify legitimately has neither, and that is
-    an empty tab, not a failure.
-    """
-
-    root = await asyncio.to_thread(_workspace_root, workspace_id)
-    runtime = get_graphify_runtime()
-    documents = await runtime.overview_documents(root)
-    return GraphOverviewResponse(
-        report=documents.get("report"), wiki=documents.get("wiki")
-    )
-
-
-@router.post("/workspaces/{workspace_id}/graph/query")
-async def query_workspace_graph(
-    workspace_id: str, request: GraphQueryRequest
-) -> dict[str, Any]:
-    """Run a read-only graph query with the same argv/caps as the agent tool."""
-
-    root = await asyncio.to_thread(_workspace_root, workspace_id)
-    runtime = get_graphify_runtime()
-    if request.action == "query":
-        if not request.query:
-            raise HTTPException(
-                status_code=422,
-                detail={
-                    "code": "graph_query_invalid",
-                    "message": "'query' is required.",
-                },
-            )
-        arguments = [request.query, "--budget", "2000"]
-    elif request.action in {"explain", "affected"}:
-        if not request.query:
-            raise HTTPException(
-                status_code=422,
-                detail={
-                    "code": "graph_query_invalid",
-                    "message": "'query' is required.",
-                },
-            )
-        arguments = [request.query]
-        if request.action == "affected":
-            arguments += ["--depth", str(request.depth or 2)]
-    elif request.action == "god-nodes":
-        arguments = ["--top", str(request.top or 15)]
-    elif request.action == "path":
-        if not request.source or not request.target:
-            raise HTTPException(
-                status_code=422,
-                detail={
-                    "code": "graph_query_invalid",
-                    "message": "'source' and 'target' are required.",
-                },
-            )
-        arguments = [request.source, request.target]
-    else:
-        # Unreachable while the Literal and ``GRAPH_QUERY_ACTIONS`` agree, which
-        # ``test_graph_action_contract.py`` enforces. Explicit because the
-        # previous `else` silently meant "path": a newly admitted action fell
-        # into it and was rejected for missing 'source'/'target', naming a
-        # parameter that has nothing to do with it.
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "code": "graph_query_invalid",
-                "message": f"unsupported graph action: {request.action}",
-            },
-        )
-    try:
-        output = await runtime.run_query(root, request.action, arguments)
-    except Exception as exc:
-        raise HTTPException(
-            status_code=409,
-            detail={"code": "graph_query_failed", "message": str(exc)[:2_000]},
-        ) from exc
-    return {"output": output}
-
-
-# -- document library --------------------------------------------------------
 
 
 def _document_payload(document: Any) -> dict[str, Any]:

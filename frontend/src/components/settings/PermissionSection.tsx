@@ -431,7 +431,7 @@ const TOOL_NAMES = [
   "edit_file",
   "run_command",
   "run_tests",
-  "code_graph",
+  "graph_query",
   "web_search",
   "fetch_page",
   "save_note",

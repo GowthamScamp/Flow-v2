@@ -47,6 +47,21 @@ linux_keyring_hiddenimports = []
 for optional_package in ("keyring.backends", "secretstorage", "jeepney"):
     linux_keyring_hiddenimports.extend(collect_submodules(optional_package))
 
+# The code graph loads its tree-sitter grammars by name (ADR-029), which
+# PyInstaller cannot follow; each grammar is one compiled `_binding` module.
+codegraph_hiddenimports = ["networkx.algorithms.community"]
+for grammar in (
+    "tree_sitter_c",
+    "tree_sitter_cpp",
+    "tree_sitter_go",
+    "tree_sitter_java",
+    "tree_sitter_javascript",
+    "tree_sitter_python",
+    "tree_sitter_rust",
+    "tree_sitter_typescript",
+):
+    codegraph_hiddenimports.extend(collect_submodules(grammar))
+
 a = Analysis(
     # run_server.py, not app/server.py — see that file for why the indirection
     # matters (a direct entry runs as __main__ and breaks package imports).
@@ -97,7 +112,10 @@ a = Analysis(
         "tokenizers",
         "tiktoken",
         "tiktoken._tiktoken",
-    ] + fastembed_hiddenimports + linux_keyring_hiddenimports,
+    ]
+    + fastembed_hiddenimports
+    + linux_keyring_hiddenimports
+    + codegraph_hiddenimports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

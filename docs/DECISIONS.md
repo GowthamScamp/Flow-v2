@@ -25,7 +25,7 @@ Short ADR-style records of significant choices made during the production overha
 
 ## ADR-003 — Code graph engine: graphify's per-file parsers + our own incremental index
 
-- **Status:** Accepted approach, conditional on the Phase 6.0 performance spike (2026-10-03)
+- **Status:** Superseded by ADR-029 (the Phase 6.0 spike missed the update target; option b taken)
 - **Context:** Phase 0 measurements (AUDIT.md section 7): graphify 0.9.31 parses every required language and
   fully indexes ~180–190k LOC in about 55 s, but `graphify update` takes 50–70 s after a one-line change and
   98 s with nothing changed; its library `extract()` spends ~2 minutes in whole-repo cross-file resolution even
@@ -488,3 +488,65 @@ Short ADR-style records of significant choices made during the production overha
   run, for a bounded number of rounds (default 2). Plan mode and no-exec workspaces report "not run".
 - **Decision:** Root guidance is AGENTS.md/CLAUDE.md only, capped at 16 KB; nested instruction files reach
   the model once each, when it reads a file in their folder. README is no longer injected.
+
+## ADR-029 — Code graph: our own tree-sitter index (supersedes ADR-003)
+
+- **Status:** Implemented for Phase 6 (2026-10-09); behavioral verification consolidated in Phase 9.
+- **Context:** The Phase 6.0 spike kept graphify's numbers from Phase 0: a one-file `graphify update`
+  takes 50–98 s, because cross-file resolution is whole-repository, and calling its per-file extractors
+  directly still left our side to re-resolve everything. The target is under 1 s per changed file.
+  Running graphify also meant bundling a third-party CLI with 25 grammars, scrubbing its LLM labelling,
+  and writing `graphify-out/` into users' repositories (B-019).
+- **Decision:** Index with our own code (`backend/app/codegraph/`). It has four parts:
+  - **Parsing.** Pinned tree-sitter grammars parse Python, JavaScript, TypeScript/TSX, Rust, Go, Java and
+    C/C++. Each file yields an outline: symbols with kind, line range, signature, docstring and
+    exported flag, plus import, call, extends and implements references.
+  - **Storage.** Outlines are cached by mtime, size and content hash in
+    `<DATA_DIR>/graphs/<key>/index.db` (SQLite, versioned by `INDEX_VERSION`).
+  - **The graph.** It is held in memory as a networkx DiGraph:
+    - nodes: directory, file, symbol and external package;
+    - edges: contains, imports, calls, extends/implements, and tests (from a test file to the code it
+      imports);
+    - names resolve same-file first, then through the file's imports, then by a unique global name.
+  - **Updates.** A change re-parses only the changed files, then re-links them and the files that
+    import them or name their symbols.
+- **Decision:** One runtime per workspace builds on a worker thread and is kept current by a debounced
+  `watchfiles` watcher (Settings: "Keep the graph current", which also covers the agent's own edits applied
+  at once). Progress and updates reach the open session as `graph_progress`, `graph_status` and
+  `graph_updated` events, sent only after `ready`.
+- **Decision:** Services answer from a snapshot:
+  - lookup: fuzzy search (rapidfuzz), details, find/resolve;
+  - relationships: N-hop neighbourhood, path (shortest, either direction), impact (transitive
+    dependents with file and test counts);
+  - whole-graph analysis: PageRank (own power iteration, no SciPy), Louvain communities, import cycles
+    (SCCs), insights (entry points, hubs, unreferenced symbols), module summary and a local overview;
+  - views: bounded projections (clusters, files, symbols; at most 2,500 nodes);
+  - export: JSON and GraphML.
+- **Decision:** REST is `/workspaces/{id}/codegraph/*` with typed response models, and the agent tool is
+  `graph_query`. The tool's actions are find_symbol, callers, callees, path, impact, module_summary and
+  overview, and `code_graph` stays as an alias so saved permissions resolve. The graphify runtime, its
+  endpoints, settings fields and error codes are removed; retired settings keys are dropped on load.
+- **Decision:** The renderer follows ADR-004:
+  - Sigma 3 on graphology in a lazy chunk; Sigma itself is imported only when WebGL exists.
+  - Layouts run in a worker: ForceAtlas2, dagre hierarchy and a radial ego view.
+  - Semantic zoom goes areas → files → symbols, with a breadcrumb.
+  - Nodes are coloured by community, folder or language from theme tokens, and sized by links,
+    importance or LOC.
+  - Interaction: hover and selection light a node's neighbours; impact, path and import-cycle overlays;
+    the files the agent touches are highlighted live.
+  - Navigation aids: a minimap, a legend, and "Show in graph" from the file tree and editor.
+  - Export: PNG, SVG, JSON and GraphML.
+  - The node list beside the canvas is the keyboard and screen-reader interface, and the whole map
+    without WebGL.
+- **Measured (spike, this repository, 434 files / 131k LOC):**
+  - Building: cold build 13.9 s (parsing 3.96 s, 5.5k symbols, 19.5k references); warm rebuild 0.57 s;
+    one-file incremental update 90 ms.
+  - Queries: search 9 ms, impact 17 ms, insights 180 ms, file view 185 ms, GraphML export 0.7 s.
+  - Rendering frame rate at thousands of nodes is measured in Phase 8.
+- **Consequences:**
+  - Resolution is by name, not by type, so a dynamic call or a name defined in two imported
+    modules can link to the wrong or to no target. The graph is an approximation the agent is told
+    to confirm with `grep` or `read_file`.
+  - Languages outside the eight grammars are not indexed.
+  - The optional model-written architecture summary (spec 6.6) is not built; the overview is computed
+    locally.

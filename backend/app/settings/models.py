@@ -14,7 +14,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from enum import Enum, StrEnum
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, ClassVar, Literal
 from urllib.parse import urlsplit, urlunsplit
 
 from pydantic import (
@@ -1103,29 +1103,33 @@ class ResearchSettings(StrictModel):
 
 
 class CodeGraphSettings(StrictModel):
-    """graphify code-knowledge-graph integration for coding workspaces.
+    """The workspace code graph (ADR-029): parsed locally with tree-sitter.
 
-    The graph is built by the external ``graphify`` CLI (``pip install
-    graphifyy``) with local AST parsing only — builds run under a scrubbed
-    environment so graphify's optional LLM community-labeling never activates.
+    The index lives in app data, never in the repository, and no model or
+    network is involved. ``auto_update`` keeps it current with a file watcher;
+    without it the graph refreshes only on the agent's own edits and on Rebuild.
     """
 
-    enabled: bool = True
-    # Explicit binary override for installs not on PATH (e.g. the packaged app).
-    binary_path: Path | None = None
-    auto_build: bool = True
-    auto_update: bool = True
-    update_debounce_seconds: float = Field(default=30.0, ge=5.0, le=600.0)
-    build_timeout_seconds: float = Field(default=600.0, ge=30.0, le=3_600.0)
+    #: Fields from the graphify integration this replaced. Saved settings that
+    #: still carry them load cleanly; the values have no meaning any more.
+    _RETIRED: ClassVar[frozenset[str]] = frozenset(
+        {
+            "binary_path",
+            "auto_build",
+            "update_debounce_seconds",
+            "build_timeout_seconds",
+        }
+    )
 
-    @field_validator("binary_path")
+    enabled: bool = True
+    auto_update: bool = True
+
+    @model_validator(mode="before")
     @classmethod
-    def normalize_binary_path(cls, value: Path | None) -> Path | None:
-        if value is None:
-            return None
-        if len(str(value)) > 4_096:
-            raise ValueError("binary_path must not exceed 4096 characters")
-        return value.expanduser().resolve(strict=False)
+    def drop_retired_fields(cls, value: Any) -> Any:
+        if isinstance(value, dict):
+            return {k: v for k, v in value.items() if k not in cls._RETIRED}
+        return value
 
 
 class PrivacySettings(StrictModel):

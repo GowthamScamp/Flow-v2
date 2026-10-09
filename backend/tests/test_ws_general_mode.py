@@ -69,6 +69,6 @@ def test_coding_mode_registers_code_graph_only_when_available(tmp_path):
 
     base_names = [schema["name"] for schema in base._tools.schemas()]
     graph_names = [schema["name"] for schema in with_graph._tools.schemas()]
-    assert "code_graph" not in base_names
-    assert "code_graph" in graph_names
-    assert "code_graph" in with_graph.history[0].content
+    assert "graph_query" not in base_names
+    assert "graph_query" in graph_names
+    assert "graph_query" in with_graph.history[0].content

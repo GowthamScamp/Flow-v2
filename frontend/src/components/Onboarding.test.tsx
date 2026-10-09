@@ -81,11 +81,7 @@ const bootstrap: Bootstrap = {
     },
     code_graph: {
       enabled: true,
-      binary_path: null,
-      auto_build: true,
       auto_update: true,
-      update_debounce_seconds: 30,
-      build_timeout_seconds: 600,
     },
     privacy: {
       retain_history: true,

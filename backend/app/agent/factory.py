@@ -202,8 +202,8 @@ def build_coding_loop(
     can be injected for tests; otherwise they're auto-selected. ``confirm_writes``
     routes every file edit through the approval callback as a diff (the browser
     review flow); off by default so scripted/headless runs aren't gated.
-    ``graph_available`` registers the ``code_graph`` tool and its prompt section
-    when a graphify knowledge graph exists (or is building) for this workspace.
+    ``graph_available`` registers the ``graph_query`` tool and its prompt section
+    when the workspace code graph is enabled (built or building).
     """
     box = sandbox or build_sandbox(workspace_dir)
     ws = str(workspace_dir) if workspace_dir is not None else str(box_workspace(box))

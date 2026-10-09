@@ -311,11 +311,7 @@ export interface AppSettings {
   };
   code_graph: {
     enabled: boolean;
-    binary_path: string | null;
-    auto_build: boolean;
     auto_update: boolean;
-    update_debounce_seconds: number;
-    build_timeout_seconds: number;
   };
   privacy: {
     retain_history: boolean;
@@ -602,76 +598,136 @@ export interface ReportCitation {
   claim_text: string;
 }
 
-export interface GraphStatus {
-  available: boolean;
-  binary: string | null;
-  enabled: boolean;
-  built: boolean;
-  building: boolean;
-  node_count: number | null;
-  edge_count: number | null;
-  built_at: string | null;
-  graph_bytes: number | null;
-  last_error: string | null;
-}
-
-export interface GraphQueryInput {
-  action: "query" | "path" | "explain" | "affected" | "god-nodes";
-  query?: string;
-  source?: string;
-  target?: string;
-  depth?: number;
-  top?: number;
-}
-
-/** One drawable node: a group super-node in overview, a real symbol in focus. */
-export interface GraphMapNode {
+/** A node as the code graph services report it; extras depend on the query. */
+export interface GraphNodeRef {
   id: string;
-  label: string;
-  kind: string;
-  file: string | null;
+  kind: string | null;
+  label: string | null;
+  qualname: string | null;
+  path: string | null;
   line: number | null;
-  group: string | null;
-  degree: number;
-  /** How many real nodes a group stands for; 1 for a real node. */
-  size: number;
+  score?: number | null;
+  signature?: string | null;
+  doc?: string | null;
+  /** The relationship that led here (`calls`, `imports`...). */
+  edge?: string | null;
+  distance?: number | null;
+  degree?: number | null;
+  rank?: number | null;
 }
 
-export interface GraphMapEdge {
+export interface GraphHop extends GraphNodeRef {
+  via: { kind: string | null; direction: "forward" | "backward" } | null;
+}
+
+export type CodeGraphState = "idle" | "building" | "ready" | "error";
+
+export interface CodeGraphStatus {
+  state: CodeGraphState;
+  progress: { phase: string | null; done: number; total: number };
+  error: string | null;
+  files?: number | null;
+  symbols?: number | null;
+  packages?: number | null;
+  edges?: number | null;
+  loc?: number | null;
+  version?: number | null;
+  /** Seconds since the epoch. */
+  built_at?: number | null;
+}
+
+export interface CodeGraphDetails extends GraphNodeRef {
+  attributes: Record<string, unknown>;
+  callers: GraphNodeRef[];
+  callees: GraphNodeRef[];
+  imports: GraphNodeRef[];
+  imported_by: GraphNodeRef[];
+  extends: GraphNodeRef[];
+  subclasses: GraphNodeRef[];
+  tested_by: GraphNodeRef[];
+  contains: GraphNodeRef[];
+}
+
+export type CodeGraphLevel = "clusters" | "files" | "symbols";
+export type CodeGraphHidden = "tests" | "vendored" | "generated";
+
+export interface CodeGraphViewNode {
+  id: string;
+  label: string | null;
+  kind: string | null;
+  path: string | null;
+  line: number | null;
+  language: string | null;
+  directory: string | null;
+  community: number | null;
+  degree: number;
+  rank: number;
+  loc: number;
+  test: boolean;
+  /** Clusters only: how many files the community holds. */
+  size?: number | null;
+}
+
+export interface CodeGraphViewEdge {
   source: string;
   target: string;
-  relation: string;
+  kind: string | null;
   weight: number;
 }
 
-export interface GraphMap {
-  /** overview: groups · group: one group's members · focus: a node's neighbourhood. */
-  mode: "overview" | "group" | "focus";
-  nodes: GraphMapNode[];
-  edges: GraphMapEdge[];
-  total_nodes: number;
-  total_edges: number;
-  /** The backend cut the result short; the map is showing part of the graph. */
+export interface CodeGraphView {
+  level: CodeGraphLevel;
+  nodes: CodeGraphViewNode[];
+  edges: CodeGraphViewEdge[];
+  /** The node cap cut the view short. */
   truncated: boolean;
-  focus: string | null;
-  grouped_by: "community" | "directory" | null;
 }
 
-export interface GraphSymbol {
+export interface CodeGraphImpact {
+  count: number;
+  files: string[];
+  file_count: number;
+  tests: string[];
+  nodes: GraphNodeRef[];
+}
+
+export interface CodeGraphCommunity {
   id: string;
-  label: string;
-  kind: string;
-  file: string | null;
-  line: number | null;
-  degree: number;
+  name: string;
+  size: number;
+  sample: string[];
 }
 
-export interface GraphOverview {
-  report: string | null;
-  wiki: string | null;
+export interface CodeGraphInsights {
+  entry_points: string[];
+  hubs: GraphNodeRef[];
+  cycles: string[][];
+  orphans: GraphNodeRef[];
+  communities: CodeGraphCommunity[];
 }
 
-export interface GraphBuildResponse {
-  operation: OperationRecord;
-  status: GraphStatus;
+export interface CodeGraphOverview {
+  languages: Record<string, number>;
+  external_packages: string[];
+  areas: CodeGraphCommunity[];
+  entry_points: string[];
+  hubs: (string | null)[];
+  cycles: number;
+}
+
+export interface CodeGraphModule {
+  path: string;
+  language: string | null;
+  loc: number | null;
+  churn: number | null;
+  symbols: GraphNodeRef[];
+  imports: string[];
+  imported_by: (string | null)[];
+  tested_by: (string | null)[];
+}
+
+export interface CodeGraphExport {
+  format: string;
+  nodes: ({ id: string } & Record<string, unknown>)[];
+  edges: { source: string; target: string; kind: string | null }[];
 }

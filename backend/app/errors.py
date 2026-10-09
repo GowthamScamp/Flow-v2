@@ -38,13 +38,8 @@ class ErrorCode(StrEnum):
     FILE_TOO_LARGE = "file_too_large"
     FILE_UNAVAILABLE = "file_unavailable"
     GRACEFUL_SHUTDOWN_UNAVAILABLE = "graceful_shutdown_unavailable"
-    GRAPH_BUILD_UNAVAILABLE = "graph_build_unavailable"
-    GRAPH_DATA_UNAVAILABLE = "graph_data_unavailable"
-    GRAPH_DISABLED = "graph_disabled"
-    GRAPH_QUERY_FAILED = "graph_query_failed"
-    GRAPH_QUERY_INVALID = "graph_query_invalid"
-    GRAPH_VIEW_AMBIGUOUS = "graph_view_ambiguous"
-    GRAPHIFY_MISSING = "graphify_missing"
+    GRAPH_BUILDING = "graph_building"
+    GRAPH_NODE_NOT_FOUND = "graph_node_not_found"
     INTERNAL_ERROR = "internal_error"
     INVALID_ARTIFACT_UPDATE = "invalid_artifact_update"
     INVALID_CONTENT_LENGTH = "invalid_content_length"
@@ -173,8 +168,8 @@ def _recovery_hint(code: ErrorCode) -> str:
         return "Review the checkpoint and workspace changes before retrying rollback."
     if value.startswith(("path_", "file_", "entry_", "workspace_")):
         return "Review the workspace, file path and access permissions, then retry."
-    if value.startswith(("graph_", "graphify_")):
-        return "Check graph status and prerequisites, then rebuild the graph."
+    if value.startswith("graph_"):
+        return "Wait for the code graph to finish building, or rebuild it."
     if value.startswith(("document_", "library_", "source_")):
         return "Check that the source is available and supported, then retry."
     if value.startswith("search_"):

@@ -351,9 +351,9 @@ _TOOL_CAPABILITIES = {
     "search_code": "filesystem_read",
     # status/diff/log read; branch and commit write (and ask by default).
     "git": "git_read",
-    # Fixed argv against the user-pinned local graphify binary, reading a
-    # workspace artifact (graphify-out/graph.json) — read-only, not shell or
-    # code execution.
+    # Answers from the local index in app data — read-only, never shell or code
+    # execution. The former name is kept so saved permissions still resolve.
+    "graph_query": "filesystem_read",
     "code_graph": "filesystem_read",
     "write_file": "filesystem_write",
     "edit_file": "filesystem_write",

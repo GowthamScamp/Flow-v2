@@ -10,6 +10,7 @@ import {
   Folder,
   FolderPlus,
   GitBranch,
+  Network,
   Pencil,
   RefreshCw,
   RotateCcw,
@@ -22,6 +23,7 @@ import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import { backend, type WorkspaceTreeNode } from "../api/client";
 import type { WorkspaceProfile } from "../api/types";
 import { useNarrowerThan } from "../hooks/useNarrowerThan";
+import { useCodeGraphLive } from "../store/codeGraphLive";
 import { useConfirm } from "./ConfirmDialog";
 import { handleTabKeyDown } from "./tabKeyboard";
 
@@ -493,6 +495,7 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
                       onRename: beginRename,
                       onDelete: (node) => void deleteEntry(node),
                       onCreateIn: beginCreate,
+                      onShowInGraph: (node) => useCodeGraphLive.getState().requestFocus(node.path),
                     }}
                     renaming={renaming}
                     creating={creating}
@@ -653,6 +656,12 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
                   >
                     <RotateCcw aria-hidden size={11} /> Revert
                   </button>
+                  <button
+                    onClick={() => useCodeGraphLive.getState().requestFocus(current.path)}
+                    title="Show this file in the code graph"
+                  >
+                    <Network aria-hidden size={11} /> Graph
+                  </button>
                   <button className="save-file" disabled={!dirty} onClick={() => void save()}>
                     <Save aria-hidden size={11} /> Save
                   </button>
@@ -696,6 +705,7 @@ interface EntryActions {
   onRename: (node: WorkspaceTreeNode) => void;
   onDelete: (node: WorkspaceTreeNode) => void;
   onCreateIn: (parent: string, kind: "file" | "directory") => void;
+  onShowInGraph?: (node: WorkspaceTreeNode) => void;
 }
 
 function Tree({
@@ -829,6 +839,15 @@ function RowActions({ node, actions }: { node: WorkspaceTreeNode; actions: Entry
             <FolderPlus aria-hidden size={11} />
           </button>
         </>
+      )}
+      {node.kind === "file" && actions.onShowInGraph && (
+        <button
+          aria-label={`Show ${node.name} in the code graph`}
+          title="Show in graph"
+          onClick={claim(() => actions.onShowInGraph?.(node))}
+        >
+          <Network aria-hidden size={11} />
+        </button>
       )}
       <button
         aria-label={`Rename ${node.name}`}

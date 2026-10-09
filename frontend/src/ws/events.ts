@@ -323,6 +323,28 @@ export interface TurnPersistedEvent {
   branch?: BranchInfo;
 }
 
+/** The workspace code graph is building: files parsed so far. */
+export interface GraphProgressEvent {
+  type: "graph_progress";
+  phase: string | null;
+  done: number;
+  total: number;
+}
+
+/** The code graph finished building, or failed to. */
+export interface GraphStatusEvent {
+  type: "graph_status";
+  state: "idle" | "building" | "ready" | "error";
+  error: string | null;
+}
+
+/** Files changed and the graph took them in (the agent's edits or the watcher). */
+export interface GraphUpdatedEvent {
+  type: "graph_updated";
+  files: string[];
+  version: number;
+}
+
 export type ServerEvent =
   | ReadyEvent
   | StateEvent
@@ -353,7 +375,10 @@ export type ServerEvent =
   | HistoryReplacedEvent
   | SessionTitleEvent
   | TurnPersistedEvent
-  | VerificationEvent;
+  | VerificationEvent
+  | GraphProgressEvent
+  | GraphStatusEvent
+  | GraphUpdatedEvent;
 
 // Client -> server messages.
 export type ClientMessage =
@@ -1029,6 +1054,54 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
             ...(payload.run_id ? { runId: payload.run_id } : {}),
             ...(payload.branch ? { branch: payload.branch } : {}),
           }
+        : null;
+    }
+    case "graph_progress": {
+      const payload = decodePayload(
+        z
+          .object({
+            phase: z.string().nullable().optional(),
+            done: z.number().int().nonnegative(),
+            total: z.number().int().nonnegative(),
+          })
+          .passthrough(),
+        rawPayload,
+      );
+      return payload
+        ? {
+            type: "graph_progress",
+            phase: payload.phase ?? null,
+            done: payload.done,
+            total: payload.total,
+          }
+        : null;
+    }
+    case "graph_status": {
+      const payload = decodePayload(
+        z
+          .object({
+            state: z.enum(["idle", "building", "ready", "error"]),
+            error: z.string().nullable().optional(),
+          })
+          .passthrough(),
+        rawPayload,
+      );
+      return payload
+        ? { type: "graph_status", state: payload.state, error: payload.error ?? null }
+        : null;
+    }
+    case "graph_updated": {
+      const payload = decodePayload(
+        z
+          .object({
+            files: z.array(z.string()).max(1_000),
+            version: z.number().int().nonnegative(),
+          })
+          .passthrough(),
+        rawPayload,
+      );
+      return payload
+        ? { type: "graph_updated", files: payload.files, version: payload.version }
         : null;
     }
     // Deltas already built the visible assistant/tool output.

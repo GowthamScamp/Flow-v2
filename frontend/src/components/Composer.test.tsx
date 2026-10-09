@@ -8,7 +8,7 @@ import { Composer } from "./Composer";
 vi.mock("../api/client", () => ({
   backend: {
     workspaceTree: vi.fn(),
-    graphSymbols: vi.fn(),
+    codeGraphSearch: vi.fn(),
     addDocument: vi.fn(),
     uploadAttachment: vi.fn(),
     deleteAttachment: vi.fn(),
@@ -239,7 +239,7 @@ describe("Composer @ mentions", () => {
           { path: "README.md", kind: "file" },
         ],
       } as never);
-    vi.mocked(backend.graphSymbols).mockReset().mockResolvedValue([]);
+    vi.mocked(backend.codeGraphSearch).mockReset().mockResolvedValue([]);
     useComposer.setState({ draft: "" });
   });
 
@@ -267,7 +267,7 @@ describe("Composer @ mentions", () => {
       expect(screen.queryByRole("listbox", { name: /Insert a file/ })).not.toBeInTheDocument(),
     );
     expect(backend.workspaceTree).not.toHaveBeenCalled();
-    expect(backend.graphSymbols).not.toHaveBeenCalled();
+    expect(backend.codeGraphSearch).not.toHaveBeenCalled();
   });
 
   it("does not promise @file in the placeholder when there is no workspace", () => {
@@ -346,14 +346,14 @@ describe("Composer @ mentions", () => {
   });
 
   it("offers graph symbols alongside files once enough is typed", async () => {
-    vi.mocked(backend.graphSymbols).mockResolvedValue([
+    vi.mocked(backend.codeGraphSearch).mockResolvedValue([
       {
-        id: "n1",
+        id: "sym:app/agent/factory.py#build_loop",
         label: "build_loop",
-        kind: "code",
-        file: "app/agent/factory.py",
+        qualname: "build_loop",
+        kind: "function",
+        path: "app/agent/factory.py",
         line: 48,
-        degree: 9,
       },
     ]);
     render(<Composer workspaceId="ws-1" />);
@@ -370,32 +370,40 @@ describe("Composer @ mentions", () => {
   });
 
   it("does not repeat a file as its own graph node", async () => {
-    // graphify labels a file's module node with the file name, so the file
-    // appeared twice in the menu, indistinguishably.
-    vi.mocked(backend.graphSymbols).mockResolvedValue([
-      { id: "m", label: "client.ts", kind: "code", file: "src/api/client.ts", line: 1, degree: 3 },
+    // A file is also a graph node; it must not appear twice in the menu.
+    vi.mocked(backend.codeGraphSearch).mockResolvedValue([
+      {
+        id: "file:src/api/client.ts",
+        label: "client.ts",
+        qualname: null,
+        kind: "file",
+        path: "src/api/client.ts",
+        line: null,
+      },
     ]);
     render(<Composer workspaceId="ws-1" />);
     type(screen.getByLabelText("Message"), "@client");
 
     await screen.findByRole("option", { name: /client\.ts/ });
-    await waitFor(() => expect(backend.graphSymbols).toHaveBeenCalled());
+    await waitFor(() => expect(backend.codeGraphSearch).toHaveBeenCalled());
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(screen.getAllByRole("option")).toHaveLength(1);
   });
 
   it("does not ask the graph for a one-character query", async () => {
-    // A graph query is a subprocess. Firing one on "@s" would run graphify on
+    // One character matches nearly everything; the query would be wasted on
     // every keystroke of a path being typed.
     render(<Composer workspaceId="ws-1" />);
     type(screen.getByLabelText("Message"), "@s");
 
     await screen.findByRole("listbox", { name: /Insert a file/ });
-    expect(backend.graphSymbols).not.toHaveBeenCalled();
+    expect(backend.codeGraphSearch).not.toHaveBeenCalled();
   });
 
   it("still offers files when the workspace has no graph", async () => {
-    vi.mocked(backend.graphSymbols).mockRejectedValue(new Error("no code graph is built"));
+    vi.mocked(backend.codeGraphSearch).mockRejectedValue(
+      new Error("The code graph is still being built."),
+    );
     render(<Composer workspaceId="ws-1" />);
     type(screen.getByLabelText("Message"), "@client");
 
