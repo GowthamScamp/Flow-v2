@@ -27,6 +27,7 @@ import type { Bootstrap, SessionSummary } from "../api/types";
 import { backend } from "../api/client";
 import { formatShortcut, type ShortcutAction } from "../lib/shortcuts";
 import { modeRoute, type AppMode } from "../lib/modeMemory";
+import { useReturnFocus } from "../lib/returnFocus";
 import { plural } from "../lib/time";
 import type { ArtifactTab } from "../store/app";
 import { useSession } from "../store/session";
@@ -83,6 +84,7 @@ export function CommandPalette({
   onToggleRuntime,
 }: Props) {
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const returnFocus = useReturnFocus();
   const sessionId = useSession((state) => state.sessionId);
 
   // Only fetch while the palette is open; the list is a navigation aid, not
@@ -302,7 +304,7 @@ export function CommandPalette({
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="palette-backdrop" />
-        <Dialog.Content className="command-palette" aria-describedby={undefined}>
+        <Dialog.Content className="command-palette" aria-describedby={undefined} {...returnFocus}>
           <Dialog.Title className="sr-only">open Friday command palette</Dialog.Title>
           <Command label="open Friday commands" loop>
             <div className="palette-search">

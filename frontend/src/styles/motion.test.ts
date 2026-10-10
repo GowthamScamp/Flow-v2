@@ -70,14 +70,19 @@ describe("motion", () => {
     expect(base).not.toMatch(/--accent-ink\s*:/);
   });
 
-  it("gives every light accent a foreground white cannot fail against", () => {
-    // Only the ramps too light for white need to say so; this pins the fact
-    // that the amber one does, in both light and dark.
+  it("gives the accents whose fill cannot carry white a dark ink in both themes", () => {
+    // Filled controls use the 600 step in light and dark alike, so the ink must
+    // not change with the theme. Dark-only overrides were written for the
+    // lighter 400 step and put dark text on dark fills once fills moved to 600.
     const themes = stylesheets().find((sheet) => sheet.name === "themes.css")!.source;
-    const amber = themes.split("}").filter((rule) => rule.includes('[data-accent="amber"]'));
-
-    expect(amber.length).toBeGreaterThanOrEqual(2);
-    expect(amber.filter((rule) => /--accent-ink/.test(rule)).length).toBe(2);
+    const rules = themes.split("}");
+    for (const accent of ["amber", "teal"]) {
+      const base = rules.find((rule) =>
+        new RegExp(`\\[data-accent="${accent}"\\]\\s*\\{`).test(rule),
+      );
+      expect(base, accent).toMatch(/--accent-ink/);
+    }
+    expect(rules.filter((rule) => /\.dark/.test(rule) && /--accent-ink/.test(rule))).toEqual([]);
   });
 
   it("keeps a reduced-motion escape hatch that outranks every transition", () => {

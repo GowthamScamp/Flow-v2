@@ -51,6 +51,9 @@ export function SessionList({
   const [hits, setHits] = useState<SearchResult[] | null>(null);
   const [thisWorkspace, setThisWorkspace] = useState(true);
   const [searching, setSearching] = useState(false);
+  // Rendering is bounded: a long history shows its newest conversations and a
+  // button for the rest, so the sidebar never mounts thousands of rows.
+  const [limit, setLimit] = useState(PAGE_SIZE);
   // One shared `/runs` poller serves this list and the Task Center.
   useRunPolling();
   const runs = useRuns((state) => state.runs);
@@ -137,6 +140,19 @@ export function SessionList({
     return [...result.entries()];
   }, [mode, query, rows, thisWorkspace, workspace]);
 
+  useEffect(() => setLimit(PAGE_SIZE), [mode, query, thisWorkspace]);
+  const total = groups.reduce((sum, [, sessions]) => sum + sessions.length, 0);
+  const visibleGroups = useMemo(() => {
+    let remaining = limit;
+    const shown: [string, SessionSummary[]][] = [];
+    for (const [group, sessions] of groups) {
+      if (remaining <= 0) break;
+      shown.push([group, sessions.slice(0, remaining)]);
+      remaining -= sessions.length;
+    }
+    return shown;
+  }, [groups, limit]);
+
   function beginRename(row: SessionSummary) {
     setEditing(row.id);
     setTitle(row.title === "(untitled)" ? "" : row.title);
@@ -214,7 +230,7 @@ export function SessionList({
           </section>
         )}
         {hits === null &&
-          groups.map(([group, sessions]) => (
+          visibleGroups.map(([group, sessions]) => (
             <section key={group}>
               <header>{group}</header>
               {sessions.map((row) => (
@@ -320,6 +336,11 @@ export function SessionList({
               ))}
             </section>
           ))}
+        {hits === null && total > limit && (
+          <button className="session-more" onClick={() => setLimit((value) => value + PAGE_SIZE)}>
+            Show {Math.min(PAGE_SIZE, total - limit)} more of {total - limit}
+          </button>
+        )}
         {!loaded && <Skeleton rows={4} label="Loading conversations" />}
         {loaded && status && !rows.length && (
           <ErrorState
@@ -343,6 +364,8 @@ export function SessionList({
     </div>
   );
 }
+
+const PAGE_SIZE = 100;
 
 function sessionBucket(timestampSeconds: number): string {
   const date = new Date(timestampSeconds * 1_000);

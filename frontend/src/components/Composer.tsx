@@ -526,6 +526,8 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
           multiple
           accept={ATTACH_ACCEPT}
           className="sr-only"
+          tabIndex={-1}
+          aria-label="Attach files"
           onChange={(event) => {
             void attach(Array.from(event.target.files ?? []));
             event.target.value = "";

@@ -171,6 +171,8 @@ export function ChatSection({ draft, setDraft }: DraftProps) {
           type="file"
           accept="application/json,.json"
           className="sr-only"
+          tabIndex={-1}
+          aria-label="Import a conversation file"
           onChange={(event) => {
             void importConversation(event.target.files?.[0]);
             event.target.value = "";

@@ -47,6 +47,7 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
   const [files, setFiles] = useState<OpenFile[]>([]);
   const [active, setActive] = useState<string | null>(null);
   const [explorerView, setExplorerView] = useState<ExplorerView>("files");
+  const [expandedDirs, setExpandedDirs] = useState<Set<string>>(() => new Set());
   const [query, setQuery] = useState("");
   const [matches, setMatches] = useState<{ path: string; line: number; preview: string }[]>([]);
   const [git, setGit] = useState<{
@@ -503,6 +504,8 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
                     onDraft={setDraft}
                     onSubmit={() => void submitEntryEdit()}
                     onCancel={cancelEntryEdit}
+                    expanded={expandedDirs}
+                    setExpanded={setExpandedDirs}
                   />
                 </div>
                 {instructions.length > 0 && (
@@ -718,6 +721,8 @@ function Tree({
   onDraft,
   onSubmit,
   onCancel,
+  expanded,
+  setExpanded,
 }: {
   nodes: WorkspaceTreeNode[];
   open: (path: string) => Promise<void>;
@@ -728,6 +733,8 @@ function Tree({
   onDraft: (value: string) => void;
   onSubmit: () => void;
   onCancel: () => void;
+  expanded: Set<string>;
+  setExpanded: React.Dispatch<React.SetStateAction<Set<string>>>;
 }) {
   const focusName = useFocusOnMount<HTMLInputElement>();
   const inline = (label: string) => (
@@ -759,7 +766,20 @@ function Tree({
     <>
       {nodes.map((node) =>
         node.kind === "directory" ? (
-          <details key={node.path}>
+          <details
+            key={node.path}
+            open={expanded.has(node.path)}
+            onToggle={(event) => {
+              const isOpen = event.currentTarget.open;
+              setExpanded((current) => {
+                if (isOpen === current.has(node.path)) return current;
+                const next = new Set(current);
+                if (isOpen) next.add(node.path);
+                else next.delete(node.path);
+                return next;
+              });
+            }}
+          >
             <summary>
               <ChevronRight className="tree-chevron" aria-hidden size={11} />
               <Folder aria-hidden size={12} />
@@ -772,25 +792,31 @@ function Tree({
                 </>
               )}
             </summary>
-            <div className="tree-children">
-              {creating?.parent === node.path &&
-                inline(
-                  creating.kind === "directory"
-                    ? `New folder in ${node.name}`
-                    : `New file in ${node.name}`,
-                )}
-              <Tree
-                nodes={node.children ?? []}
-                open={open}
-                actions={actions}
-                renaming={renaming}
-                creating={creating}
-                draft={draft}
-                onDraft={onDraft}
-                onSubmit={onSubmit}
-                onCancel={onCancel}
-              />
-            </div>
+            {/* Children mount only while the folder is open, so a large
+                repository's tree costs what is on screen, not every file. */}
+            {(expanded.has(node.path) || creating?.parent === node.path) && (
+              <div className="tree-children">
+                {creating?.parent === node.path &&
+                  inline(
+                    creating.kind === "directory"
+                      ? `New folder in ${node.name}`
+                      : `New file in ${node.name}`,
+                  )}
+                <Tree
+                  nodes={node.children ?? []}
+                  open={open}
+                  actions={actions}
+                  renaming={renaming}
+                  creating={creating}
+                  draft={draft}
+                  onDraft={onDraft}
+                  onSubmit={onSubmit}
+                  onCancel={onCancel}
+                  expanded={expanded}
+                  setExpanded={setExpanded}
+                />
+              </div>
+            )}
           </details>
         ) : renaming === node.path ? (
           <div key={node.path} className="tree-row">

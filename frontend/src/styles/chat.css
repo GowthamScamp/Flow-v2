@@ -89,27 +89,16 @@
   color: var(--accent);
 }
 
-/* Per-message actions, revealed on hover or keyboard focus. */
 /* Painted at rest, not revealed on hover.
    Copy and retry were invisible until the pointer landed on the row, which is
    the same bug affordances.test.ts already pins for the conversation sidebar
    and the file explorer -- a control nobody can see is a control that does not
-   exist. They rest legible and gain contrast on hover instead.
-   The transition has to live here rather than on the
-   `.transcript-item:hover ...` rule below: motion.test.ts forbids any
-   transition in a rule mentioning .transcript-item, because those rows are
-   repositioned with translateY on every scroll frame. */
+   exist. They rest at full strength: any dimming put their faint labels
+   under the 4.5:1 contrast minimum (WCAG 1.4.3). */
 .message-actions {
   display: flex;
   gap: var(--friday-space-1);
   margin-top: var(--friday-space-2);
-  opacity: 0.78;
-  transition: opacity var(--motion-fast) var(--ease-standard);
-}
-
-.transcript-item:hover .message-actions,
-.transcript-item:focus-within .message-actions {
-  opacity: 1;
 }
 
 .message-actions button {
@@ -792,8 +781,11 @@
   opacity: 0.4;
 }
 
+/* Text on a status fill: white on the dark light-theme shade, near-black on
+   the light dark-theme one. White on the dark theme's danger was ~2.5:1. */
 .composer-stop {
   background: var(--danger);
+  color: var(--surface-raised);
 }
 
 .composer-stop:hover:not(:disabled) {
@@ -1711,9 +1703,9 @@
   align-items: center;
   gap: 6px;
   padding: 5px 12px;
-  border: 1px solid var(--accent);
+  border: 1px solid var(--friday-accent-600);
   border-radius: var(--friday-radius-sm);
-  background: var(--accent);
+  background: var(--friday-accent-600);
   color: var(--accent-ink);
   font-weight: 600;
 }

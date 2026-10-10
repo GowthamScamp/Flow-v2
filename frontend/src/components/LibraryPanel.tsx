@@ -166,6 +166,8 @@ export function LibraryPanel({
           ref={fileRef}
           type="file"
           className="sr-only"
+          tabIndex={-1}
+          aria-label="Add a document to the library"
           onChange={(event) => {
             void add(event.target.files);
             event.target.value = "";

@@ -14,6 +14,7 @@ import { useSession } from "../store/session";
 import { toast } from "../store/toasts";
 import { EFFORT_OPTIONS } from "./settings/ChatSection";
 import { usageLabel } from "./UsageDetails";
+import { useReturnFocus } from "../lib/returnFocus";
 
 function download(name: string, content: string, type: string) {
   const url = URL.createObjectURL(new Blob([content], { type }));
@@ -49,6 +50,7 @@ export function ConversationSettingsDialog({
 }) {
   const presets = useApp((state) => state.bootstrap?.settings.chat.presets ?? []);
   const busy = useSession((state) => state.busy);
+  const returnFocus = useReturnFocus();
   const resume = useSession((state) => state.resumeSession);
   const [session, setSession] = useState<SessionSummary | null>(null);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
@@ -151,7 +153,11 @@ export function ConversationSettingsDialog({
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="palette-backdrop" />
-        <Dialog.Content className="conversation-settings" aria-describedby={undefined}>
+        <Dialog.Content
+          className="conversation-settings"
+          aria-describedby={undefined}
+          {...returnFocus}
+        >
           <header>
             <Dialog.Title>Conversation settings</Dialog.Title>
             <Dialog.Close className="icon-button" aria-label="Close conversation settings">

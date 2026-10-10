@@ -69,6 +69,7 @@ from .services import (
     get_provider_runtime,
     get_settings_service,
 )
+from .session_binding import session_snapshots
 from .settings import (
     AppSettings,
     MemorySecretUpdate,
@@ -1575,51 +1576,10 @@ async def sessions(
     }
 
 
-def _session_snapshots(request: SessionCreate | SessionPatch) -> dict[str, Any]:
-    service = get_settings_service()
-    app_settings = service.get_settings()
-    provider_id = request.provider_id or app_settings.selected_provider_id
-    workspace_id = request.workspace_id or app_settings.selected_workspace_id
-    provider = service.get_provider_profile(provider_id) if provider_id else None
-    workspace = service.get_workspace(workspace_id) if workspace_id else None
-    permission = request.permission_mode or (
-        workspace.permission_mode if workspace else app_settings.default_permission_mode
-    )
-    defaults = app_settings.permissions.defaults
-    if request.permission_mode is not None or (
-        workspace is not None
-        and workspace.permission_mode != app_settings.default_permission_mode
-    ):
-        defaults = permission_preset(permission)
-    resolved = {**defaults, **(workspace.permission_overrides if workspace else {})}
-    return {
-        "provider_profile_id": provider_id,
-        "provider_snapshot": provider.model_dump(mode="json", exclude={"secret_ref"})
-        if provider
-        else None,
-        "workspace_profile_id": workspace_id,
-        "workspace_snapshot": workspace.model_dump(mode="json") if workspace else None,
-        "permission_snapshot": {
-            "mode": permission.value,
-            "tool_permissions": {
-                **app_settings.permissions.tool_overrides,
-                **app_settings.permissions.workspace_tools.get(workspace_id or "", {}),
-                **(request.tool_permissions or {}),
-            },
-            "session_tools": request.tool_permissions or {},
-            "capabilities": {
-                capability.value: decision.value
-                for capability, decision in resolved.items()
-            },
-        },
-        "requires_rebind": False,
-    }
-
-
 @router.post("/sessions", status_code=201)
 async def create_session(request: SessionCreate) -> dict[str, Any]:
     try:
-        snapshots = await asyncio.to_thread(_session_snapshots, request)
+        snapshots = await asyncio.to_thread(session_snapshots, request)
         # Chat included: the socket refuses every one of these modes without a
         # provider snapshot, so a providerless chat was created only to fail on
         # its first prompt and linger as an empty "(untitled)" conversation.

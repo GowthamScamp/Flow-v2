@@ -3,6 +3,7 @@ import { X } from "lucide-react";
 import type { Bootstrap } from "../api/types";
 import { SettingsView } from "./SettingsView";
 import type { Section } from "./settingsSections";
+import { useReturnFocus } from "../lib/returnFocus";
 
 /**
  * Settings, as a right-side drawer over whatever screen is mounted.
@@ -44,6 +45,7 @@ export function SettingsDrawer({
   onClose: () => void;
   onSectionChange?: (section: Section) => void;
 }) {
+  const returnFocus = useReturnFocus();
   return (
     <Dialog.Root open={open} onOpenChange={(next) => !next && onClose()}>
       <Dialog.Portal>
@@ -52,6 +54,7 @@ export function SettingsDrawer({
           className="settings-drawer"
           aria-describedby={undefined}
           onEscapeKeyDown={onClose}
+          {...returnFocus}
         >
           <header className="settings-drawer-head">
             <div>

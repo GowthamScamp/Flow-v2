@@ -1,5 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
+import { useReturnFocus } from "../lib/returnFocus";
 import { SHORTCUT_DEFINITIONS, formatShortcut } from "../lib/shortcuts";
 
 /** Shortcuts that are fixed, alongside the rebindable ones from Settings. */
@@ -27,6 +28,7 @@ export function ShortcutHelp({
   onOpenChange: (open: boolean) => void;
   shortcuts: Record<string, string>;
 }) {
+  const returnFocus = useReturnFocus();
   const rows = [
     ...SHORTCUT_DEFINITIONS.map((definition) => ({
       label: definition.label,
@@ -38,7 +40,7 @@ export function ShortcutHelp({
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="palette-backdrop" />
-        <Dialog.Content className="shortcut-help" aria-describedby={undefined}>
+        <Dialog.Content className="shortcut-help" aria-describedby={undefined} {...returnFocus}>
           <header>
             <Dialog.Title>Keyboard shortcuts</Dialog.Title>
             <Dialog.Close className="icon-button" aria-label="Close keyboard shortcuts">

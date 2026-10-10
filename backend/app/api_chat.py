@@ -6,6 +6,7 @@ rest of the API; split out only to keep ``api_v1.py`` navigable.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import re
@@ -21,6 +22,7 @@ from .api.schemas import (
     CanvasUpdate,
     ProjectCreate,
     ProjectPatch,
+    SessionCreate,
     SessionImport,
 )
 from .attachments import AttachmentError, AttachmentService, attachment_wire
@@ -34,6 +36,7 @@ from .conversation_io import (
 )
 from .memory.catalog import MARK_END, MARK_START, ProjectRow
 from .memory.db import SOFT_DELETE_GRACE_SECONDS, ArtifactRow, SessionStore
+from .session_binding import session_snapshots
 
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_http_auth)])
 
@@ -148,7 +151,17 @@ async def import_session(request: SessionImport) -> dict[str, Any]:
         ) from exc
     store = _store()
     title = parsed.session.title or "Imported conversation"
-    session_id = await store.create_session(parsed.session.mode, title)
+    # Bound to the current selection like a new conversation. Unbound, it
+    # could be listed and read but never reopened: the client only connects a
+    # conversation whose provider it can resolve.
+    snapshots = await asyncio.to_thread(
+        session_snapshots, SessionCreate(mode=parsed.session.mode)
+    )
+    snapshots["requires_rebind"] = bool(
+        parsed.session.mode in {"coding", "research"}
+        and not snapshots["provider_profile_id"]
+    )
+    session_id = await store.create_session(parsed.session.mode, title, **snapshots)
     try:
         await store.import_tree(session_id, import_entries(parsed), parsed.active_leaf)
         if parsed.session.settings:

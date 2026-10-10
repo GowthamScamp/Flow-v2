@@ -511,14 +511,20 @@ export function CodeGraphMap({
     });
     renderer.setSetting("edgeReducer", (edge, data) => {
       const result = { ...data };
-      const [source, target] = graph.extremities(edge);
+      // The graph the renderer is drawing, not the one this effect closed
+      // over: a rebuilt graph is handed to the renderer (and refreshed) before
+      // this effect runs again, and its generated edge keys are not in the old
+      // one, so asking the old graph threw and took the panel down.
+      const drawn = renderer.getGraph();
+      if (!drawn.hasEdge(edge)) return result;
+      const [source, target] = drawn.extremities(edge);
       if (neighbours && focusNode) {
         if (source !== focusNode && target !== focusNode) result.hidden = true;
         else result.size = Number(data.size ?? 1) * 1.6;
       } else if (overlay) {
         const keep =
-          inOverlay(source, graph.getNodeAttributes(source)) &&
-          inOverlay(target, graph.getNodeAttributes(target));
+          inOverlay(source, drawn.getNodeAttributes(source)) &&
+          inOverlay(target, drawn.getNodeAttributes(target));
         if (!keep) result.color = fade(data.color);
       }
       return result;

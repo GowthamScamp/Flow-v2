@@ -35,8 +35,20 @@ function VersionDiff({ before, after }: { before: string; after: string }) {
     if (!host.current) return;
     const readOnly = [EditorState.readOnly.of(true), EditorView.editable.of(false)];
     const view = new MergeView({
-      a: { doc: before, extensions: readOnly },
-      b: { doc: after, extensions: readOnly },
+      a: {
+        doc: before,
+        extensions: [
+          ...readOnly,
+          EditorView.contentAttributes.of({ "aria-label": "Earlier version" }),
+        ],
+      },
+      b: {
+        doc: after,
+        extensions: [
+          ...readOnly,
+          EditorView.contentAttributes.of({ "aria-label": "This version" }),
+        ],
+      },
       parent: host.current,
       collapseUnchanged: { margin: 3, minSize: 6 },
     });

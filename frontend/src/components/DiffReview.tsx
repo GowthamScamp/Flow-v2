@@ -11,6 +11,9 @@ const BASE: Extension[] = [
   EditorView.contentAttributes.of({ spellcheck: "false" }),
 ];
 
+const named = (label: string): Extension =>
+  EditorView.contentAttributes.of({ "aria-label": label });
+
 /**
  * Review a proposed file change hunk by hunk (5.7).
  *
@@ -55,6 +58,7 @@ export default function DiffReview({
           doc: current.current,
           extensions: [
             ...BASE,
+            named("Proposed file, with changes marked"),
             listener,
             unifiedMergeView({
               original,
@@ -71,9 +75,14 @@ export default function DiffReview({
       parent,
       a: {
         doc: original,
-        extensions: [...BASE, EditorState.readOnly.of(true), EditorView.editable.of(false)],
+        extensions: [
+          ...BASE,
+          named("Current file"),
+          EditorState.readOnly.of(true),
+          EditorView.editable.of(false),
+        ],
       },
-      b: { doc: current.current, extensions: [...BASE, listener] },
+      b: { doc: current.current, extensions: [...BASE, named("Proposed file"), listener] },
       revertControls: "a-to-b",
       highlightChanges: true,
       gutter: true,

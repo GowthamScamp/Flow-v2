@@ -92,4 +92,64 @@ store. Preserve existing user data, schema identities and storage locations.
 Update [PROGRESS.md](PROGRESS.md), [AUDIT.md](AUDIT.md) and
 [remaining_work.md](remaining_work.md) after each completed overhaul task.
 
-The final contribution and release instructions will be completed in task 8.5.
+## Hardening suites
+
+Beyond the gate, three browser suites measure what unit tests cannot. Build the
+frontend first; each starts its own backend and scripted model.
+
+```powershell
+npm --prefix e2e test -- --project=browser specs/accessibility.spec.ts
+npm --prefix e2e test -- --project=browser specs/performance.spec.ts
+npm --prefix e2e run audit:screens
+```
+
+- **Accessibility** runs axe (WCAG 2.0, 2.1 and 2.2, A and AA) on every
+  screen in both themes and fails on any serious or critical finding. It also
+  walks the shell by keyboard (visible focus, focus returned when a dialog
+  closes) and checks that reduced motion turns motion off. Every finding is
+  written to `qa-artifacts/accessibility/report.json`.
+- **Performance** records startup, time to first token, opening a
+  200-message conversation, scroll frame times and heap to
+  `qa-artifacts/performance/metrics.json`. Its bounds only catch
+  order-of-magnitude regressions; compare the numbers by hand.
+- **Screen audit** saves screenshots of every screen at four widths, light and
+  dark, with console errors, to `qa-artifacts/<AUDIT_LABEL>/`.
+
+Colours come from tokens only (`frontend/src/styles/themes.css` and
+`styles.css`); a guard test rejects literal colours and z-indexes in component
+CSS. When you change a text or status colour, rerun the accessibility suite:
+faint text must stay at 4.5:1 on every background it sits on, including the
+accent and status tints.
+
+## Security rules
+
+Security gate tests (`frontend/src/test/security-gate.test.ts`,
+`backend/tests/test_security_gate.py`) fail the build on HTML injection sinks,
+`eval`/`new Function`, unsafe deserialisation and shell-mode subprocesses.
+Fix the code rather than widening the patterns. Model output and web pages are
+untrusted input everywhere: render Markdown through the sanitised pipeline,
+keep research workers on read-only tools, and fetch only through the SSRF guard.
+
+## Dependencies and releases
+
+Pin every dependency exactly and record why in the lock or the decision log
+([docs/DECISIONS.md](docs/DECISIONS.md)). After changing dependencies, run the
+audits above and regenerate the notices:
+
+```powershell
+backend/.release-venv/Scripts/python.exe scripts/generate-notices.py
+```
+
+`npm --prefix desktop run dist:win` builds the installer. It runs the frozen
+backend's `--self-check`, bundles a checksum-verified ripgrep and verifies the
+Electron fuses. See the README's "Packaging, signing and updates" for signing
+and update feeds. Keep the version unchanged until a release is agreed:
+`desktop/scripts/verify-release-version.mjs` lists every place it lives.
+
+## Commits
+
+Conventional commits (`feat(research): …`, `fix(graph): …`), one concern per
+commit, with the reason in the body. Record user-visible changes in
+[CHANGELOG.md](CHANGELOG.md) and architectural decisions in
+[docs/DECISIONS.md](docs/DECISIONS.md). [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+describes the module boundaries.

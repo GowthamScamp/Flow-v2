@@ -33,6 +33,7 @@ const fs = require("node:fs");
 const http = require("node:http");
 const { redactText, createRedactedLineWriter } = require("./log-security.cjs");
 const { saveDiagnostics } = require("./diagnostics.cjs");
+const { startUpdateChecks } = require("./updates.cjs");
 
 // STORAGE ANCHOR — do not rename to match the product.
 //
@@ -983,6 +984,8 @@ if (hasSingleInstanceLock)
         log("authenticated transport healthy");
         const settings = await authenticatedRequest(backendOrigin, "/api/v1/settings");
         applyDesktopPreferences(settings.desktop);
+        // Only once the app works: an update must never race a failed start.
+        startUpdateChecks({ isPackaged, log });
         break;
       } catch (err) {
         log(`startup failed (attempt ${attempt}):`, err.message);

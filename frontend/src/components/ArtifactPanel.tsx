@@ -288,16 +288,18 @@ function PlanTab() {
       <div className="run-status">
         <div>
           <h3>Status</h3>
-          <div className="run-status-row">
-            <dt>
-              <span
-                className={`run-dot ${busy ? "busy" : agentState === "stopped" ? "stopped" : ""}`}
-              />
-            </dt>
-            <dd style={{ marginRight: "auto", marginLeft: 8 }}>
-              {AGENT_STATE_LABEL[agentState] ?? agentState}
-            </dd>
-          </div>
+          <dl className="run-status-list">
+            <div className="run-status-row">
+              <dt>
+                <span
+                  className={`run-dot ${busy ? "busy" : agentState === "stopped" ? "stopped" : ""}`}
+                />
+              </dt>
+              <dd style={{ marginRight: "auto", marginLeft: 8 }}>
+                {AGENT_STATE_LABEL[agentState] ?? agentState}
+              </dd>
+            </div>
+          </dl>
         </div>
 
         {adapters && (

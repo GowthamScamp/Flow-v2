@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { AlertTriangle } from "lucide-react";
+import { useReturnFocus } from "../lib/returnFocus";
 
 export interface ConfirmRequest {
   /** The decision, phrased as a question. Shown as the dialog's accessible name. */
@@ -48,6 +49,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
   // reach — `pending` itself is stale inside an unmount-only effect.
   const live = useRef<Pending | null>(null);
   live.current = pending;
+  const returnFocus = useReturnFocus();
 
   useEffect(
     () => () => {
@@ -91,6 +93,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
             role="alertdialog"
             className="confirm-dialog"
             aria-describedby="confirm-body"
+            {...returnFocus}
             // A misclick outside must not answer a destructive question, so
             // only the two explicit buttons and Escape can settle it.
             onPointerDownOutside={(event) => event.preventDefault()}

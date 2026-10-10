@@ -3,6 +3,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { AlertTriangle, FastForward, PencilLine, ShieldCheck, X } from "lucide-react";
 import { useSession } from "../store/session";
 import { DiffView } from "./DiffView";
+import { useReturnFocus } from "../lib/returnFocus";
 
 // CodeMirror's merge view loads with the first reviewable edit.
 const DiffReview = lazy(() => import("./DiffReview"));
@@ -26,6 +27,7 @@ const DiffReview = lazy(() => import("./DiffReview"));
 export function ApprovalDialog() {
   const approval = useSession((s) => s.approval);
   const answer = useSession((s) => s.answerApproval);
+  const returnFocus = useReturnFocus();
   const autoApproveWrites = useSession((s) => s.autoApproveWrites);
   const approveRemaining = useSession((s) => s.approveRemainingWrites);
   const autoApproveWeb = useSession((s) => s.autoApproveWeb);
@@ -84,7 +86,9 @@ export function ApprovalDialog() {
           aria-describedby="approval-risk"
           onEscapeKeyDown={(event) => event.preventDefault()}
           onPointerDownOutside={(event) => event.preventDefault()}
+          onCloseAutoFocus={returnFocus.onCloseAutoFocus}
           onOpenAutoFocus={(event) => {
+            returnFocus.onOpenAutoFocus(event);
             event.preventDefault();
             rejectRef.current?.focus();
           }}

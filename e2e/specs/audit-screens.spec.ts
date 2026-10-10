@@ -173,9 +173,11 @@ test.describe("screenshot and console audit", () => {
 
     await settle(page, "/research/new");
     await sendPrompt(page, "What is example.com used for?");
-    const web = page.getByRole("dialog");
-    await web.waitFor({ timeout: 30_000 });
-    await web.getByRole("button", { name: "Allow web access this turn" }).click();
+    // The Standard preset shows the plan for review; starting it is the
+    // consent to search and read the web for this run.
+    const start = page.getByRole("button", { name: /Start research/ });
+    await start.waitFor({ timeout: 30_000 });
+    await start.click();
     await waitForRunToFinish(page, 120_000);
     const research = page.url();
 

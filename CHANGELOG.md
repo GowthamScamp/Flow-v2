@@ -1,0 +1,79 @@
+# Changelog
+
+All notable changes to open Friday. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The version stays at
+2.1.3 until a release is agreed; everything below is unreleased work from the
+production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
+
+## [Unreleased]
+
+### Added
+
+- **Providers:** native Anthropic adapter (adaptive thinking, prompt caching,
+  image and PDF input); generic OpenAI-compatible profiles; per-model
+  capability flags that hide unsupported options; one retry policy with
+  backoff and `retry-after` for every adapter.
+- **Context and cost:** real token counts (offline o200k tokenizer, native
+  counting where available), a context meter, visible model-written
+  compaction, and a per-call usage and cost ledger.
+- **Chat:** branching conversations (edit any message, regenerate, ‹ n/m ›
+  navigation); attachments (images, PDFs, text and code) by picker, drag and
+  paste; KaTeX and sandboxed Mermaid; full-text search with snippets; pin,
+  rename, undoable delete; projects with shared instructions and files; a
+  canvas panel with versions; Markdown and JSON export, JSON import.
+- **Code:** a real terminal (PTY + xterm); Plan, Ask, Auto-edit and Full auto
+  permission modes; per-hunk diff review; checkpoints before every turn with
+  atomic rollback; automatic verification after edits; `glob`, `git` and
+  ripgrep-backed search; AGENTS.md / CLAUDE.md project instructions.
+- **Code graph:** a local tree-sitter index for eight languages, kept current
+  by a file watcher, with a WebGL map (semantic zoom, path, impact, cycles,
+  insights, PNG/SVG/JSON/GraphML export) and a `graph_query` agent tool.
+- **Research:** an orchestrated pipeline: clarify, editable plan, parallel
+  read-only workers, reflection, evidence-only writing, and a check of every
+  cited claim against its excerpt. Adds Quick, Standard and Deep presets with
+  budgets; steering mid-run; resume after interruption; Exa, Brave, arXiv,
+  OpenAlex, Semantic Scholar and Wikipedia sources; DOCX export; URL and DOCX
+  library ingest.
+- **Shell:** a mode switcher on every screen with per-mode state, a command
+  palette and shortcut reference, design tokens, and shared dialog, menu,
+  toast and tooltip primitives.
+- **Operations:** structured rotating logs with redaction, diagnostics export,
+  versioned migrations with automatic backups, typed error codes end to end.
+- **Packaging:** a bundled, checksum-verified ripgrep; a backend
+  `--self-check` run on every frozen build; opt-in updates through
+  electron-updater (off unless a feed is configured); generated
+  `THIRD_PARTY_NOTICES.txt`.
+- **Quality gates:** ESLint, Prettier, Ruff and strict mypy; Playwright suites
+  for accessibility (axe), performance and screenshots; security gate tests.
+
+### Changed
+
+- The code graph no longer depends on the external graphify CLI and no longer
+  writes `graphify-out/` into repositories; its index lives in app data.
+- Research reports are built from verified evidence only and always end with
+  "Limitations and confidence"; runs without a search profile are labelled
+  "Limited sources".
+- Faint text, status colours and filled accent controls were darkened or
+  re-inked so every theme meets WCAG AA contrast (4.5:1).
+- Long conversation lists render in pages; file-tree folders render their
+  contents only when opened.
+
+### Fixed
+
+- A provider failure is saved as a failed run with its specific error, and an
+  interrupted answer is kept in the transcript and the model's context.
+- Fenced code without a language renders as a block; Ctrl+N works in the
+  composer; closing Settings no longer discards edits; HTML/PDF export keeps
+  tables.
+- An imported conversation is bound to the current provider and can be
+  reopened (it stayed on "Restoring this conversation…").
+- The code map no longer crashes the side panel when the graph refreshes.
+- Closing a dialog opened by a shortcut returns focus to where it was.
+- Hidden file inputs, search-profile radios and diff editors have accessible
+  names; small row actions meet the 24px target size.
+
+### Security
+
+- Content Security Policy on every response, redaction of secrets in every log
+  handler, SSRF-guarded fetching with robots.txt and per-host pacing, and
+  Electron fuses verified at build time. npm and pip audits are clean.

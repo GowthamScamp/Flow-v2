@@ -147,6 +147,7 @@ export function ResearchSection({
           <input
             type="radio"
             name="search-profile"
+            aria-label="No search service"
             checked={research.selected_search_profile_id === null}
             onChange={() => selectProfile(null)}
           />
@@ -171,6 +172,7 @@ export function ResearchSection({
             <input
               type="radio"
               name="search-profile"
+              aria-label={`Use ${profile.name}`}
               disabled={
                 !profile.enabled || (KEYED_KINDS.has(profile.kind) && !profile.api_key_configured)
               }

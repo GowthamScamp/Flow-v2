@@ -46,7 +46,7 @@
   --line-strong: #c4c4bd;
   --text: #202124;
   --text-soft: #606168;
-  --text-faint: #85868d;
+  --text-faint: #5e5e63;
   --friday-accent-400: #818cf8;
   --friday-accent-500: #6366f1;
   --friday-accent-600: #4f46e5;
@@ -62,7 +62,7 @@
   --line-strong: #3a3e46;
   --text: #ececef;
   --text-soft: #b0b2b8;
-  --text-faint: #7e8189;
+  --text-faint: #a3a6ab;
 }
 
 /* --- aurora: cool blue-violet, higher contrast ------------------------- */
@@ -75,7 +75,7 @@
   --line-strong: #bcc3dc;
   --text: #1b1e2c;
   --text-soft: #565c73;
-  --text-faint: #7d8399;
+  --text-faint: #595d6d;
   --friday-accent-400: #818cf8;
   --friday-accent-500: #6366f1;
   --friday-accent-600: #4f46e5;
@@ -91,7 +91,7 @@
   --line-strong: #3a4159;
   --text: #e9ebf5;
   --text-soft: #adb3c8;
-  --text-faint: #7c8299;
+  --text-faint: #a3a7b7;
 }
 
 /* --- forest: muted green, low glare ----------------------------------- */
@@ -104,7 +104,7 @@
   --line-strong: #bac7b4;
   --text: #1c2620;
   --text-soft: #566158;
-  --text-faint: #7c8880;
+  --text-faint: #575f5a;
   --friday-accent-400: #4ade80;
   --friday-accent-500: #22a35c;
   --friday-accent-600: #15803d;
@@ -120,7 +120,7 @@
   --line-strong: #3a473d;
   --text: #e8efe9;
   --text-soft: #aab5ac;
-  --text-faint: #7b8680;
+  --text-faint: #a5aca8;
 }
 
 /* --- sand: warm paper, easy on long reading --------------------------- */
@@ -133,7 +133,7 @@
   --line-strong: #c9bda8;
   --text: #262019;
   --text-soft: #635a4d;
-  --text-faint: #897f70;
+  --text-faint: #625b50;
   --friday-accent-400: #f0a868;
   --friday-accent-500: #d97b28;
   --friday-accent-600: #b45f18;
@@ -149,7 +149,7 @@
   --line-strong: #463c30;
   --text: #f0e9df;
   --text-soft: #b8ada0;
-  --text-faint: #877d72;
+  --text-faint: #aba59d;
 }
 
 /* --- mono: neutral greyscale, accent used sparingly ------------------- */
@@ -162,7 +162,7 @@
   --line-strong: #bfbfbf;
   --text: #1a1a1a;
   --text-soft: #5c5c5c;
-  --text-faint: #858585;
+  --text-faint: #5d5d5d;
   --friday-accent-400: #9ca3af;
   --friday-accent-500: #6b7280;
   --friday-accent-600: #4b5563;
@@ -178,16 +178,17 @@
   --line-strong: #404040;
   --text: #ededed;
   --text-soft: #b0b0b0;
-  --text-faint: #808080;
+  --text-faint: #a6a6a6;
 }
 
 /* --- accent overrides -------------------------------------------------
  * Declared last so an explicit accent choice wins over a family default.
  *
- * `--accent-ink` is the foreground for text sitting *on* a filled accent
- * surface. Most ramps are dark enough for white; the ones that are not say so.
- * In dark mode `--accent` resolves to the lighter 400 step, so a ramp can need
- * a dark ink there and not in light. */
+ * `--accent-ink` is the foreground for text on a filled accent control. Filled
+ * controls always use the 600 step (`--friday-accent-600`), in both themes:
+ * `--accent` resolves to the light 400 step in dark mode, where white text fell
+ * to ~3:1. Most 600 steps carry white at 4.5:1 or better; teal and amber do not,
+ * so they take a dark ink in both themes. */
 [data-accent="blue"] {
   --friday-accent-400: #60a5fa;
   --friday-accent-500: #3b82f6;
@@ -204,23 +205,8 @@
   --friday-accent-400: #2dd4bf;
   --friday-accent-500: #14b8a6;
   --friday-accent-600: #0d9488;
-}
-
-/* In dark mode the accent resolves to the 400 step, and #2dd4bf / #fbbf24 /
-   #fb7185 are all far too light to carry white text. */
-.dark [data-accent="teal"],
-[data-accent="teal"].dark {
+  /* White on #0d9488 is ~3.7:1. */
   --accent-ink: #04231f;
-}
-
-.dark [data-accent="amber"],
-[data-accent="amber"].dark {
-  --accent-ink: #291a04;
-}
-
-.dark [data-accent="rose"],
-[data-accent="rose"].dark {
-  --accent-ink: #2b0710;
 }
 
 [data-accent="amber"] {

@@ -42,12 +42,12 @@
   --line-strong: #c4c4bd;
   --text: #202124;
   --text-soft: #606168;
-  --text-faint: #85868d;
+  --text-faint: #5a5b60;
   --accent: var(--friday-accent-600);
   --accent-soft: color-mix(in srgb, var(--friday-accent-600) 12%, transparent);
-  --success: #27815d;
-  --danger: #b94c55;
-  --warning: #a66b1f;
+  --success: #1f674a;
+  --danger: #943d44;
+  --warning: #7e5118;
 
   /* Categorical series for the code graph (communities, languages, folders).
      Eight steps, each distinct from its neighbours in both themes; the graph
@@ -89,11 +89,11 @@
   --line-strong: #3a3e46;
   --text: #ececef;
   --text-soft: #b0b2b8;
-  --text-faint: #7e8189;
+  --text-faint: #a8aab0;
   --accent: var(--friday-accent-400);
   --accent-soft: color-mix(in srgb, var(--friday-accent-400) 14%, transparent);
-  --success: #55b98a;
-  --danger: #f07b83;
+  --success: #57ba8b;
+  --danger: #f1848c;
   --warning: #e2a14d;
 
   --graph-1: #7aa7d6;

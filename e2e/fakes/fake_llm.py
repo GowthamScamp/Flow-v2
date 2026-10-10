@@ -11,7 +11,10 @@ Keywords in the latest user message steer it:
   doc    in chat mode, call search_documents first
   fail   answer with HTTP 500
 
-Coding and research behaviour is chosen from the tools the request offers.
+Coding behaviour is chosen from the tools the request offers. The research
+pipeline calls the model in several roles (router, planner, workers, reflector,
+writer, judge), some concurrently, so those are answered by the role named in
+the system prompt rather than by a fixed sequence of turns.
 
 Usage: python fake_llm.py [port]
 """
@@ -20,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import sys
 import uuid
 
@@ -92,18 +96,84 @@ def _tool_call(name: str, args: dict[str, object]) -> list[str]:
     return [_chunk({"role": "assistant", "content": None, "tool_calls": [call]}), _chunk({}, "tool_calls")]
 
 
+def _text(content: object) -> str:
+    """A message's text, whether sent as a string or as content parts."""
+
+    if isinstance(content, list):
+        return "".join(str(part.get("text") or "") for part in content if isinstance(part, dict))
+    return str(content or "")
+
+
+# Must be verbatim in the text the app extracts from the live page.
+EXAMPLE_EXCERPT = "This domain is for use in documentation examples"
+
+WORKER_STEPS: list[tuple[str, dict[str, object]]] = [
+    ("web_search", {"query": "example domain reserved for documentation"}),
+    ("fetch_page", {"url": "https://example.com"}),
+    (
+        "save_note",
+        {
+            "text": "example.com is reserved for use in documentation examples.",
+            "source": "https://example.com",
+            "excerpt": EXAMPLE_EXCERPT,
+        },
+    ),
+]
+
+
+def _research_role(system: str, user: str, rounds: int) -> tuple[str, dict[str, object]] | str | None:
+    """The scripted reply for a research pipeline role: a tool call, text, or None."""
+
+    if "decide how a research assistant" in system:
+        return json.dumps({"mode": "research", "questions": [], "reason": "needs sources"})
+    if "plan a research investigation" in system:
+        return json.dumps(
+            {
+                "brief": "Find what the example.com domain is for, from the page itself.",
+                "sub_questions": ["What is the example.com domain used for?"],
+            }
+        )
+    if "You are a research worker" in system:
+        if rounds < len(WORKER_STEPS):
+            return WORKER_STEPS[rounds]
+        return "example.com is reserved for documentation examples; nothing is missing."
+    if "review evidence" in system:
+        return json.dumps({"saturated": True, "gaps": [], "contradictions": [], "weak": []})
+    if "write a research report" in system:
+        cited = re.search(r"^\[(\d+)\]", user, re.MULTILINE)
+        n = cited.group(1) if cited else "1"
+        return (
+            "## Question\n\nWhat is example.com used for?\n\n"
+            "## Key findings\n\n"
+            f"- The domain example.com is for use in documentation examples [{n}].\n\n"
+            "## Evidence\n\n"
+            "| Claim | Source | What the source says |\n"
+            "|---|---|---|\n"
+            f"| Reserved for documentation | [{n}] | {EXAMPLE_EXCERPT} |\n\n"
+            "## Limitations and confidence\n\n"
+            f"High: the page states that it is for use in documentation examples [{n}].\n\n"
+            "## Gaps and next steps\n\nNone for this question."
+        )
+    if "check whether quoted evidence supports" in system:
+        ids = [int(match) for match in re.findall(r"^Item (\d+)", user, re.MULTILINE)]
+        return json.dumps({"verdicts": [{"id": item, "verdict": "supported"} for item in ids]})
+    return None
+
+
 @app.post("/v1/chat/completions")
 async def completions(request: Request):  # noqa: ANN201 - returns either response type
     payload = await request.json()
     messages = payload.get("messages", [])
     tools = {t["function"]["name"] for t in payload.get("tools", []) or []}
     last_user = max((i for i, m in enumerate(messages) if m.get("role") == "user"), default=-1)
-    text = str(messages[last_user].get("content") or "") if last_user >= 0 else ""
+    text = _text(messages[last_user].get("content")) if last_user >= 0 else ""
+    system = _text(messages[0].get("content")) if messages and messages[0].get("role") == "system" else ""
     rounds = sum(1 for m in messages[last_user + 1 :] if m.get("role") == "tool")
     LOG.append({"tools": sorted(tools), "rounds": rounds, "text": text[:200]})
     lower = text.lower()
+    research = _research_role(system, text, rounds)
 
-    if "fail" in lower and "open_friday_health_check" not in tools:
+    if "fail" in lower and research is None and "open_friday_health_check" not in tools:
         return JSONResponse({"error": {"message": "simulated upstream failure", "type": "server_error"}}, status_code=500)
 
     async def gen():  # noqa: ANN202 - async generator of SSE frames
@@ -112,6 +182,20 @@ async def completions(request: Request):  # noqa: ANN201 - returns either respon
             yield _chunk({"role": "assistant", "content": "OK"})
             yield _chunk({}, "stop")
             yield _usage(prompt_tokens, 1)
+            yield "data: [DONE]\n\n"
+            return
+
+        if isinstance(research, tuple):
+            for part in _tool_call(*research):
+                yield part
+            yield "data: [DONE]\n\n"
+            return
+        if isinstance(research, str):
+            for offset in range(0, len(research), 48):
+                yield _chunk({"role": "assistant", "content": research[offset : offset + 48]})
+                await asyncio.sleep(0.005)
+            yield _chunk({}, "stop")
+            yield _usage(prompt_tokens, len(research) // 4)
             yield "data: [DONE]\n\n"
             return
 
@@ -140,21 +224,9 @@ async def completions(request: Request):  # noqa: ANN201 - returns either respon
                 yield "data: [DONE]\n\n"
                 return
 
-        if "web_search" in tools:
-            steps: list[tuple[str, dict[str, object]]] = [
-                ("web_search", {"query": "example domain reserved for documentation"}),
-                ("fetch_page", {"url": "https://example.com"}),
-                (
-                    "save_note",
-                    {
-                        "text": "example.com is reserved for use in documentation examples.",
-                        "source": "https://example.com",
-                        # Must be verbatim in the text the app extracts from the live page.
-                        "excerpt": "This domain is for use in documentation examples",
-                    },
-                ),
-                ("synthesize", {}),
-            ]
+        if "web_search" in tools and "save_note" in tools:
+            # A single agent loop that offers the research tools (not a pipeline role).
+            steps = [*WORKER_STEPS, ("synthesize", {})]
             if rounds < len(steps):
                 name, args = steps[rounds]
                 for part in _tool_call(name, args):

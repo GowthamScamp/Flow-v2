@@ -36,6 +36,15 @@ fastembed_data = collect_data_files("fastembed")
 onnxruntime_data = collect_data_files("onnxruntime")
 onnxruntime_binaries = collect_dynamic_libs("onnxruntime")
 tokenizer_data = [("app/assets/tokenizer", "app/assets/tokenizer")]
+# Research page extraction (ADR-030) reads package data at import or first
+# use -- trafilatura its settings.cfg, jusText its stoplists, tld its suffix
+# list -- and none of the three ships a PyInstaller hook. (babel, dateparser,
+# python-docx, pytz and tzdata have hooks that collect theirs.)
+research_data = (
+    collect_data_files("trafilatura")
+    + collect_data_files("justext")
+    + collect_data_files("tld")
+)
 tiktoken_binaries = collect_dynamic_libs("tiktoken")
 # `tokenizers` is a compiled Rust extension, same reasoning.
 tokenizers_binaries = collect_dynamic_libs("tokenizers")
@@ -68,7 +77,11 @@ a = Analysis(
     ["run_server.py"],
     pathex=["."],
     binaries=onnxruntime_binaries + tokenizers_binaries + tiktoken_binaries,
-    datas=reportlab_data + fastembed_data + onnxruntime_data + tokenizer_data,
+    datas=reportlab_data
+    + fastembed_data
+    + onnxruntime_data
+    + tokenizer_data
+    + research_data,
     hiddenimports=[
         # Reached only through our own entry point.
         "app.main",

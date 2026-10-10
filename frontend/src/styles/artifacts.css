@@ -133,7 +133,7 @@
   min-width: 13px;
   border-radius: 99px;
   padding: 0 3px;
-  background: var(--accent);
+  background: var(--friday-accent-600);
   color: var(--accent-ink);
   font-size: var(--text-xs);
   line-height: 1.35;
@@ -259,9 +259,11 @@
   padding-right: 3px;
 }
 
+/* 24px: the WCAG 2.2 minimum target; these sit edge to edge, so the spacing
+   exception cannot apply. */
 .file-tree .tree-actions button {
-  width: 19px;
-  height: 19px;
+  width: var(--friday-space-6);
+  height: var(--friday-space-6);
   display: grid;
   place-items: center;
   flex: 0 0 auto;

@@ -23,7 +23,8 @@ UX · **P3** polish. Every issue has an ID; `Status` is updated as phases land.
 
 Contents: [1 Architecture map](#1-architecture-map) · [2 How to run](#2-how-to-run) ·
 [3 Check results](#3-check-results) · [4 Screenshot and console pass](#4-screenshot-and-console-pass) ·
-[5 Bugs](#5-bugs) · [6 Spec gaps](#6-spec-gaps) · [7 Graphify evaluation](#7-graphify-evaluation)
+[5 Bugs](#5-bugs) · [6 Spec gaps](#6-spec-gaps) · [7 Graphify evaluation](#7-graphify-evaluation) ·
+[8 Hardening results](#8-hardening-results-phase-8)
 
 ## 1. Architecture map
 
@@ -257,7 +258,7 @@ the place named).
 | B-026 | P2 | Research | Reports are stamped `citations_validated: true` without any check that an excerpt supports its claim, and every citation links to the first note of its source. | `ws.py` `_complete_run_inner` | code | Fixed (7.2: every cited claim checked against its excerpts; `citations_validated` only when the check ran) | 7.2 |
 | B-027 | P3 | Theme | The compact theme toggle (sidebar, landing) flips light↔dark only; there is no way back to System from it. | `ThemeToggle` | code | Fixed (3.x, verify in 9) | 3.7 |
 | B-028 | P3 | Efficiency | React Query's provider is mounted but nothing uses it; `/runs` is polled by both the session list (every 3 s) and the Task Center. | `app/AppProviders.tsx`, `SessionList.tsx`, `TaskCenter.tsx` | code | Open | 3.7 |
-| B-029 | P3 | Legal | The project has no LICENSE (and no `license` field in any package.json), which matters before distributing builds that bundle third-party code. | repo root | code | Open — your decision | 8.4 |
+| B-029 | P3 | Legal | The project has no LICENSE (and no `license` field in any package.json), which matters before distributing builds that bundle third-party code. | repo root | code | Open — owner decides after Phase 9 (THIRD_PARTY_NOTICES.txt now covers bundled code) | 8.4 |
 | B-030 | P3 | Logs | The Python servers print `ConnectionResetError: [WinError 10054]` tracebacks whenever a client disconnects (Windows Proactor event loop); in the desktop app these land in `desktop.log`. | e2e server output | run | Locally fixed; exact callback filter, forwarding regression and browser/Electron pass | 1.9 |
 
 Found while running the screenshot pass (section 4):
@@ -290,6 +291,16 @@ Found while running the screenshot pass (section 4):
 | B-046 | P3 | Settings | A search profile's health stays "Unknown" after successful use (only an explicit Test updates it), and the "No search service" explanation is cut off with an ellipsis even at 1920 px. | `1920-light/23-settings-research.png` | run | Fixed (3.x, verify in 9) | 3.7, 7.4 |
 
 | B-047 | P3 | Shortcuts | The command palette shows the Ctrl+N hint beside "New code conversation" in every mode, but Ctrl+N starts a conversation in the _current_ mode. | `1920-dark/40-command-palette.png` (opened from a chat); `CommandPalette.tsx` line 103 vs `Workbench.tsx` line 217 | run + code | Fixed (3.x, verify in 9) | 3.3 |
+
+Found during Phase 8 (accessibility and performance suites, packaging self-check):
+
+| ID | Sev | Area | Defect | Repro / evidence | Verified | Status | Task |
+| ----- | --- | -------- | ------ | ---------------- | -------- | ------ | ---- |
+| B-048 | P1 | Chat | An imported conversation could be listed but never reopened: import created it with no provider binding, and the client only connects a conversation whose provider it can resolve, so it sat on "Restoring this conversation…". | `e2e/specs/performance.spec.ts` (200-message import); `test_an_imported_conversation_is_bound_like_a_new_one` | run | Fixed (Phase 8: import binds like a new conversation, `session_binding.py`) | 8.1 |
+| B-049 | P1 | Graph | The code map threw `NotFoundGraphError` and replaced the side panel with its error state whenever the graph was rebuilt (e.g. after the agent wrote a file): the edge reducer read the previous graph, whose generated edge keys differ. | `e2e/specs/accessibility.spec.ts` (Graph tab after a write), console trace | run | Fixed (Phase 8: reducers read the renderer's current graph) | 8.2 |
+| B-050 | P2 | A11y | Closing any dialog opened by a shortcut or store state (palette, shortcuts, settings, approval, confirm, conversation settings) left focus on `<body>`: Radix returns focus to a Trigger, and none of these has one. | keyboard walkthrough in `accessibility.spec.ts`; `returnFocus.test.tsx` | run | Fixed (Phase 8: `useReturnFocus`) | 8.2 |
+| B-051 | P2 | A11y | Contrast below 4.5:1 across the app: `--text-faint` (3.1–4.0:1 in every theme, 4.4:1 on accent tints), light status colours, white text on dark-mode accent and danger fills, @codemirror/merge's Accept button, and message actions dimmed to 0.78. | axe `color-contrast`, 62 nodes on every screen | run | Fixed (Phase 8: token values recomputed per theme; filled controls on the 600 step; status ink) | 8.2 |
+| B-052 | P3 | A11y | Unlabelled hidden file inputs and search-profile radios, `<dt>`/`<dd>` outside a `<dl>`, unnamed CodeMirror textboxes in diff review and canvas, and 19 px file-tree actions. | axe `label`, `dlitem`, `aria-input-field-name`, `target-size` | run | Fixed (Phase 8) | 8.2 |
 
 ## 6. Spec gaps
 
@@ -416,11 +427,11 @@ Status against each spec requirement: **Present** (meets it), **Partial** (exist
 
 | ID | Requirement | Status | Evidence and gap | Task |
 | ----- | -------------------------------------------------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------- | ---- |
-| G-8.1 | Virtualized lists, memoized markdown, lazy heavy modules, measured startup/TTFT/memory | Partial | Transcript virtualized; graph, editor and grammars lazy; no measurements. | 8.1 |
-| G-8.2 | WCAG 2.2 AA, axe on every screen | Partial | Live region for streaming, reduced motion, keyboard tab helper; no axe runs. | 8.2 |
-| G-8.3 | Security review, dependency audits clean, no eval | Partial | CSP with hashed inline script, no `innerHTML`/`eval`; dependency audits fail (B-005–B-008). | 8.3 |
-| G-8.4 | Installer ready for signing, auto-update hook | Partial | NSIS + portable with `CSC_LINK` signing hook; no auto-update; graphify and ripgrep not bundled (B-003). | 8.4 |
-| G-8.5 | README, docs/ARCHITECTURE.md, CONTRIBUTING, CHANGELOG, .env.example | Partial | README (broken steps) and root `ARCHITECTURE.md`; no CONTRIBUTING, CHANGELOG or LICENSE. | 8.5 |
+| G-8.1 | Virtualized lists, memoized markdown, lazy heavy modules, measured startup/TTFT/memory | Implemented (Phase 8) | Transcript virtualized (11 rows mounted for 200 messages); session list paged by 100; file-tree children mounted on expand; graph, editor, terminal, KaTeX, Mermaid lazy. Measured: see section 8. TTFT with OpenRouter is measured in Phase 9. | 8.1 |
+| G-8.2 | WCAG 2.2 AA, axe on every screen | Implemented (Phase 8) | `e2e/specs/accessibility.spec.ts`: axe (WCAG 2.0/2.1/2.2 A+AA) on 32 screens in light and dark, zero serious or critical; keyboard walkthrough with visible focus and focus return; reduced motion. B-049–B-052 fixed. | 8.2 |
+| G-8.3 | Security review, dependency audits clean, no eval | Implemented (Phase 8) | Review in section 8; grep gates in frontend and backend; npm (3 packages) and pip audits clean. | 8.3 |
+| G-8.4 | Installer ready for signing, auto-update hook | Implemented (Phase 8; `dist:win` run in 9) | `CSC_LINK`/`CSC_KEY_PASSWORD` signing; electron-updater off unless a feed is configured (https only); ripgrep 15.2.0 bundled and checksum-verified; frozen backend `--self-check`; PyInstaller data for trafilatura, jusText, tld; `THIRD_PARTY_NOTICES.txt` shipped. No certificate available, so builds are unsigned. LICENSE: owner's decision (B-029). | 8.4 |
+| G-8.5 | README, docs/ARCHITECTURE.md, CONTRIBUTING, CHANGELOG, .env.example | Implemented (Phase 8) | README (research pipeline, providers, troubleshooting, packaging/signing/updates); `docs/ARCHITECTURE.md` (moved; module and data-flow diagrams, code graph and research rewritten); CONTRIBUTING (hardening suites, security rules, releases); CHANGELOG; `.env.example` kept in sync by test (1.6). | 8.5 |
 
 ## 7. Graphify evaluation
 
@@ -469,3 +480,49 @@ Library path, pydantic (`graphify.extract.extract`, content-hash cache in app da
 - **Recommendation:** a hybrid, recorded as ADR-003 and in PLAN.md (b). Use graphify's parsers for every
   language and for the initial build. Our own index provides incremental updates, enrichment and the graph
   model. Phase 6.0 is a spike that confirms the incremental path before the rest of Phase 6 builds on it.
+
+## 8. Hardening results (Phase 8)
+
+### Performance (8.1)
+
+`e2e/specs/performance.spec.ts` against the production build and the scripted model, Chromium, on the
+development laptop (2026-10-10). Numbers are recorded, not tightly asserted; raw output in
+`qa-artifacts/performance/metrics.json`.
+
+| Measure | Result |
+| ------- | ------ |
+| Startup (navigation → interactive landing) | 379 ms (DOMContentLoaded 138 ms) |
+| Time to first token (Send → first assistant text, scripted model) | 1.6 s |
+| Open a 200-message conversation | 1.6 s |
+| Scroll through it end to end | 120 frames, p50 33 ms, p95 34 ms, max 50 ms; 11 rows mounted |
+| JS heap after scrolling | 24.8 MB used / 51 MB total |
+| Bundle | entry 71.7 KiB; largest lazy chunk 622.6 KiB (budget 500/700) |
+
+### Accessibility (8.2)
+
+`e2e/specs/accessibility.spec.ts`: axe-core 4.13 with the WCAG 2.0/2.1/2.2 A and AA rule sets on the landing
+screen, the three mode homes, chat, coding (Plan, Files, Changes, Graph, Trace) and research (Sources, Report)
+conversations, all 13 settings sections, the command palette, the research plan review, the approval dialog
+and the error state, in light and dark. Every finding is written to `qa-artifacts/accessibility/report.json`.
+The first run found 108 serious or critical nodes (B-049–B-052); the final run finds none. The same spec walks
+the shell by keyboard (40 tab stops, each visible with a focus indicator; palette and shortcut reference open,
+take focus and return it) and checks that the reduced-motion preference leaves no transition or animation.
+
+### Security review (8.3)
+
+| Area | What was checked | Result |
+| ---- | ---------------- | ------ |
+| CSP and headers | Every response, including errors and 404s | App shell: `default-src 'self'`, hashed inline script, `object-src 'none'`, `frame-ancestors 'none'`; API: `default-src 'none'`; plus nosniff, no-referrer, `X-Frame-Options: DENY`, Permissions-Policy. `style-src 'unsafe-inline'` remains for React style attributes (no script equivalent). |
+| Rendering untrusted text | Markdown, KaTeX, Mermaid, citations | rehype-sanitize on every Markdown surface, never rehype-raw; Mermaid in strict mode without HTML labels, shown as an image. Enforced by `frontend/src/test/security-gate.test.ts`. |
+| Code evaluation | Renderer, Electron main/preload, backend | No `eval`, `new Function`, string timers, `innerHTML`/`outerHTML`, `insertAdjacentHTML`, `document.write`, `dangerouslySetInnerHTML`; backend has no `eval`/`exec`, pickle/marshal, `shell=True`, `os.system`, unsafe `yaml.load` or `__import__`. Both gates are tests. |
+| Confinement | Workspace jail | Junctions, case-insensitive paths, long paths and the resolve/write race covered since 5.2; unchanged. |
+| Approvals | Tools and research | Per-tool allow/ask/deny; research workers get a read-only registry (no write, command or send tools), so page text cannot make them act; approving a plan is the run's network consent, and *deny* still wins. |
+| Secrets | Storage, logs, diagnostics, egress | OS credential store; redaction on every log handler and on the backend stderr the desktop captures; diagnostics redacted; Tavily/Exa/Brave keys sent only to their official hosts; the owner's email is never sent (OpenAlex has no `mailto`). |
+| SSRF | Page, robots and favicon fetches | Redirect, DNS, port, size and time validation on every fetch, including robots.txt and favicons; per-host pacing and an honest user agent. |
+| Electron | Window and process | `contextIsolation`, `sandbox`, no `nodeIntegration`; window-open and navigation handlers; permission requests denied; fuses verified on every build (RunAsNode, NODE_OPTIONS and inspector off, asar integrity, app only from asar, cookie encryption). |
+| Supply chain | Bundled binaries and data | ripgrep and the o200k tokenizer are accepted only with pinned SHA-256; all npm and Python dependencies exact-pinned. |
+| Updates | Auto-update | Off unless a feed is configured; an explicit feed must be https. |
+| Dependency audits | `npm audit` (frontend, desktop, e2e); `pip-audit` 2.10.1 on `requirements-dev.lock` | 0 vulnerabilities; no known vulnerabilities. |
+
+Residual: release builds are unsigned until a code-signing certificate is provided (SmartScreen will warn);
+GitHub Actions and the Ubuntu build are validated locally only.

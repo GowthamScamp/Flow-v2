@@ -80,4 +80,13 @@ if (!existsSync(out)) {
   process.exit(1);
 }
 
+// Package data, grammars loaded by name and native extensions fail only when
+// first used; exercise them in the frozen binary now rather than on a user's
+// machine.
+const selfCheck = spawnSync(out, ["--self-check"], { cwd: backendDir, stdio: "inherit" });
+if (selfCheck.status !== 0) {
+  console.error("[build-backend] the frozen backend failed its self-check.");
+  process.exit(selfCheck.status ?? 1);
+}
+
 console.log(`[build-backend] ok -> ${out}`);

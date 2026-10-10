@@ -70,7 +70,7 @@ known unsupported image, PDF, tool and reasoning inputs are rejected before infe
 - Secrets never enter SQLite, agent subprocesses, normal logs, or API responses.
 
 See [workflow.md](workflow.md) for the complete high-level and low-level runtime
-workflow and [ARCHITECTURE.md](ARCHITECTURE.md) for subsystem boundaries.
+workflow and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for subsystem boundaries.
 
 ## Install and run locally
 
@@ -179,6 +179,19 @@ dependencies changed (e.g. after `git pull`).
   Tools from step 1, then re-run `npm ci`.
 - **Port already in use** — close any previous open Friday process still running
   (check Task Manager for `python.exe` / `electron.exe`), then retry.
+- **"Connect a model" on a conversation you imported or reopened** — the
+  conversation's provider is missing or unhealthy. Pick a provider in
+  Settings > Providers and press Test, or choose one in Conversation settings.
+- **A research report says "Limited sources"** — no web search profile is
+  selected, so only arXiv, OpenAlex, Semantic Scholar and Wikipedia were
+  searched. Add one in Settings > Search & research.
+- **Code search is slow when running from source** — the packaged app ships
+  ripgrep; from source, install it (`winget install BurntSushi.ripgrep.MSVC`)
+  or point `OPEN_FRIDAY_RG` at an `rg.exe`. Without it a slower built-in
+  search is used.
+- **Anything else** — Settings > Diagnostics > Export diagnostics writes a
+  zip of redacted logs, versions and health checks (no keys, no transcripts)
+  that you can attach to a report.
 
 ## Using open Friday
 
@@ -225,30 +238,60 @@ extracted text is stored, so reindexing asks for the file again. Chat can also
 `recall_memory` from this conversation, or from all of them when asked.
 
 **Search providers.** Settings > Search & research holds the search profiles:
-**Tavily** (hosted, API key), **Perplexica** (self-hosted answering engine —
-give it your instance URL; it returns a synthesized answer plus cited sources,
-which open Friday treats as a lead to verify with `fetch_page` before citing),
-**SearXNG** (a trusted instance you host), and **DuckDuckGo** (the built-in
-no-key adapter). Whichever profile is selected, the built-in DuckDuckGo adapter
-sits behind it as a fallback, so research works before anything is configured
-and keeps working when the primary is down or rate-limited. A fallback raises a
-toast and updates the capability chip, so the answer's provenance is never
-silently different from what you selected. Turn that off with "Fall back to
-built-in DuckDuckGo search".
+**Tavily**, **Exa** and **Brave** (hosted, API key; each key is only ever sent
+to that service's official host), **Perplexica** (self-hosted answering engine —
+give it your instance URL; its synthesized answer is treated as a lead to verify
+with `fetch_page` before citing), **SearXNG** (a trusted instance you host), and
+**DuckDuckGo** (the built-in no-key adapter). Whichever profile is selected, the
+built-in DuckDuckGo adapter sits behind it as a fallback, so research works
+before anything is configured and keeps working when the primary is down or
+rate-limited. A fallback raises a toast and updates the capability chip, so the
+answer's provenance is never silently different from what you selected. Turn
+that off with "Fall back to built-in DuckDuckGo search". Research also searches
+key-free scholarly and reference sources — arXiv, OpenAlex, Semantic Scholar
+and Wikipedia — so a run with no search profile still finds evidence; it is
+labelled **Limited sources** in the run and in the report.
 
-**Web access.** Every permission preset asks before external network access, and
-research's searches and page reads are exactly that. The review dialog names
-the query or URL, and "Allow web access this turn" covers the rest of the turn's
-searches and reads in one decision; like the write grant, it ends with the turn
-and never covers a command or a file write. A note must quote the fetched page
-verbatim, which is checked against the page before the note is kept.
+**How a research run works.** A research question goes through a pipeline
+rather than a single chat loop:
 
-**Research depth.** A Perplexica profile chooses which corpora it searches (web,
-academic, discussions) and can carry standing analyst instructions. The model
-may narrow a single search to fewer of those corpora, but it is refused if it
-asks for one the profile does not enable. Reports follow a five-part analyst
-outline: Question, Key findings, Evidence with `[n]` citations, Confidence, and
-Gaps and next steps. A blank report is pre-filled with the same outline.
+1. **Route.** Greetings and rewording answer directly. A follow-up that earlier
+   evidence already covers is answered from that evidence. Everything else is
+   researched.
+2. **Clarify** (optional). At most three questions, only when the answer
+   depends on them. Reply "skip" to start with stated defaults.
+3. **Plan.** A short brief and a list of sub-questions appear in the run dock
+   above the composer. With the Standard and Deep presets you can edit, add or
+   remove sub-questions, then press **Start research**. Starting is your
+   consent for that run's searches and page reads; a permission set to *deny*
+   still wins.
+4. **Investigate.** One worker per sub-question searches, reads pages
+   (main content only, via trafilatura) and records evidence notes. Each note
+   holds a claim, the URL, a verbatim excerpt that is checked against the page,
+   and publisher, author and date where known. Workers have read-only tools;
+   text in a page can never make them write files, run commands or send data.
+5. **Reflect.** The run looks for gaps and contradictions and does another
+   round until the evidence is enough or a budget runs out.
+6. **Write and verify.** The report is written only from the notes. Every
+   cited claim is then checked against its excerpts; unsupported claims are
+   marked *(unverified)*. Every report ends with **Limitations and confidence**
+   and a numbered source list.
+
+The dock shows the plan, each worker's progress, the sources read (with their
+icons), and meters for sources, time and cost. Pick **Quick**, **Standard** or
+**Deep** next to the composer and lower any budget; the estimate updates as you
+do. A message sent while a run is going steers it ("prefer official sources")
+instead of starting another. An interrupted run — app closed, connection lost —
+is offered for **Resume** when you reopen the conversation. Hovering a `[n]`
+citation shows the excerpt behind it. Reports export as Markdown, HTML, PDF or
+DOCX, tables included. URLs and DOCX files can also be added to the document
+library.
+
+**Web access outside research.** In coding and chat, every permission preset
+asks before external network access. The review dialog names the query or URL,
+and "Allow web access this turn" covers the rest of the turn's searches and
+reads in one decision; like the write grant, it ends with the turn and never
+covers a command or a file write.
 
 **Code graph.** When a coding workspace is attached, open Friday parses it with
 tree-sitter (Python, JavaScript, TypeScript, Rust, Go, Java, C and C++) into a
@@ -465,6 +508,34 @@ position, so two documents holding the same text never share a point.
 
 If Qdrant is unavailable, chat continues and the workbench shows a degraded
 memory warning. No fallback vector database is used.
+
+## Packaging, signing and updates
+
+`npm --prefix desktop run dist:win` builds the NSIS installer and the portable
+executable into `desktop/release/`. Along the way it:
+
+- freezes the backend with PyInstaller and runs `open-friday-server
+  --self-check` on the result, which exercises page extraction, DOCX/PDF
+  export, the tokenizer and every code grammar, so a missing data file fails
+  the build instead of a user's first research run;
+- downloads ripgrep 15.2.0, accepts it only if its SHA-256 matches the pinned
+  value, and places it beside the backend (`desktop/scripts/bundle-ripgrep.mjs`);
+- ships `THIRD_PARTY_NOTICES.txt`, the licences of every bundled package.
+  Regenerate it after dependency changes with
+  `backend\.release-venv\Scripts\python.exe scripts\generate-notices.py`;
+- verifies the Electron fuses and writes checksums.
+
+**Signing.** Set `CSC_LINK` (path or base64 of a `.pfx`) and
+`CSC_KEY_PASSWORD` before `dist:win` and electron-builder signs the
+installer, the portable executable and the app. Without them the build is
+unsigned, and Windows SmartScreen will warn on first run.
+
+**Updates** are off by default: a default build never contacts an update
+server. To turn them on, either add a `publish` provider to the release's
+electron-builder config (which writes `app-update.yml` into the app), or start
+the app with `OPEN_FRIDAY_UPDATE_URL` set to an `https` URL of a generic
+update feed (the folder holding `latest.yml` and the installers). Updates then
+download in the background and install when the app quits.
 
 ## Production verification
 

@@ -26,6 +26,9 @@ extraResources:
     to: backend
   - from: ../frontend/dist
     to: frontend
+  # Licences of everything above (scripts/generate-notices.py).
+  - from: ../THIRD_PARTY_NOTICES.txt
+    to: THIRD_PARTY_NOTICES.txt
 
 win:
   icon: icon.ico

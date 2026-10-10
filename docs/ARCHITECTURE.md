@@ -5,18 +5,35 @@
 open Friday is a single-user local desktop application:
 
 ```text
-Electron shell
-  └─ React renderer
-       ├─ authenticated REST
-       └─ authenticated WebSocket
-            └─ FastAPI backend
-                 ├─ agent runtime and tools
-                 ├─ OpenRouter / Ollama / vLLM adapters
-                 ├─ managed vLLM supervisor
-                 ├─ SQLite persistence
-                 ├─ Qdrant + FastEmbed memory and document library
-                 ├─ graphify code graph
-                 └─ research fetch/search/export
+Electron shell (desktop/electron)        main.cjs: backend supervisor, window,
+  │                                       fuses, CSP, opt-in updates (updates.cjs)
+  └─ React renderer (frontend/src)
+       ├─ authenticated REST  /api/v1/*   settings, sessions, files, graph, reports
+       └─ authenticated WebSocket /api/v2/ws   one socket per open conversation
+            └─ FastAPI backend (backend/app)
+                 ├─ ws.py ── agent/loop.py ── tools/  (coding, chat)
+                 │      └─ research/pipeline.py ── worker loops (research)
+                 ├─ llm/        OpenRouter, Anthropic, OpenAI-compatible,
+                 │              Ollama, vLLM (+ managed vLLM supervisor)
+                 ├─ memory/     SQLite: sessions, message tree, runs, evidence
+                 ├─ rag/ + memory/vector.py   Qdrant + FastEmbed library
+                 ├─ codegraph/  tree-sitter index + networkx services
+                 ├─ search/     Tavily, Exa, Brave, SearXNG, Perplexica,
+                 │              DuckDuckGo fallback
+                 └─ reports.py  Markdown → HTML / PDF / DOCX
+```
+
+Data flow for a turn, end to end:
+
+```text
+composer ──prompt──▶ WebSocket ──▶ ws.py ──▶ agent loop or research pipeline
+                                              │ model stream (llm/)
+                                              │ tool calls ─▶ registry ─▶ approval?
+                                              │                 └─▶ tool ─▶ jail / sandbox
+                                              ▼
+renderer ◀──text_delta / tool / research_update / run events── ws.py
+                                              │
+                                              └─▶ SQLite (messages, runs, usage, evidence)
 ```
 
 The backend and renderer share a loopback origin in production. The desktop
@@ -141,31 +158,58 @@ No relational data is moved to Qdrant, and no alternate vector database exists.
 
 ### Code graph
 
-`backend/app/graph/`
+`backend/app/codegraph/` (ADR-029)
 
-- `runtime.py` drives the external graphify CLI for build, update, and query,
-  with credentials scrubbed from the environment so indexing stays AST-only. It
-  caches one parsed graph at a time, and parsing always runs off the event loop.
-- `view.py` projects the graph into bounded drawable views (overview, group,
-  focus), capped at 1,500 nodes and 4,000 edges. Nodes are addressed by id,
-  because real labels collide constantly.
+- `extract.py` outlines one file with tree-sitter (Python, JavaScript,
+  TypeScript/TSX, Rust, Go, Java, C, C++): symbols with line ranges,
+  signatures and docstrings, plus import, call and inheritance references.
+- `index.py` keeps those outlines in `<DATA_DIR>/graphs/<key>/index.db`, keyed by
+  content hash, so a rebuild re-parses only changed files (`INDEX_VERSION`
+  invalidates old caches).
+- `services.py` builds a networkx graph and answers the queries: fuzzy search,
+  callers and callees, path, impact, cycles, hubs, entry points, communities,
+  module summaries, and bounded projections for the map.
+- `runtime.py` owns one index per workspace, a debounced file watcher, and the
+  `graph_progress` / `graph_status` / `graph_updated` events. Entries are
+  bound to the event loop that created them.
+
+Parsing is local and never sees a model or the network. The renderer draws the
+map with Sigma (WebGL) and graphology in a lazy chunk; layouts run in a worker.
 
 ### Research
 
-`backend/app/search/`, `backend/app/tools/research/`
+`backend/app/research/`, `backend/app/search/`, `backend/app/tools/research/`
+(ADR-030)
 
-- Tavily, SearXNG, and Perplexica search profiles, chained in front of the
-  built-in no-key DuckDuckGo fallback unless that is switched off;
-- Perplexica source scoping (web, academic, discussions): the model may narrow
-  a search, but never beyond what the profile enables, including through the
-  fallback chain;
-- a five-part analyst report outline shared by the prompt and the report
-  editor;
-- SSRF-safe fetching;
-- redirect/DNS/port/byte/time validation;
-- content extraction and hashes;
-- provenance records and citation validation;
-- Markdown/HTML/PDF report export.
+```text
+route ─▶ clarify? ─▶ plan (editable) ─▶ workers ×N ─▶ reflect ─┐
+  │                                       ▲                    │ gaps
+  └─ chat / evidence follow-up            └────────────────────┘
+                                   synthesize (notes only) ─▶ verify ─▶ deliver
+```
+
+- `pipeline.py` runs the stages, enforces the preset's source, time and cost
+  budgets, takes steering messages between stages, and saves state to
+  `research_runs` so an interrupted run resumes. It emits `research_update`
+  events for the run dock.
+- Workers are ordinary agent loops over a read-only registry
+  (`tools/research/all.py`: web search, scholarly search, Wikipedia,
+  `fetch_page`, `save_note`). The approval of a plan is the run's consent for
+  network access.
+- `web.py` is the fetch policy: an honest user agent, robots.txt, per-host
+  pacing and a 24-hour page cache, behind the existing SSRF guard
+  (redirect, DNS, port, size and time limits). Pages are reduced to main
+  content with trafilatura.
+- `quality.py` normalises URLs and ranks sources by relevance, authority and
+  recency. Evidence notes carry claim, verbatim excerpt, URL, publisher,
+  author, date and locator. Sources are deduplicated by normalised URL and by
+  content hash.
+- `verify.py` splits the report into cited claims and checks each one against
+  its excerpts, lexically and then with a judge model. Unsupported claims are
+  marked `(unverified)`. The pipeline appends "Limitations and confidence" and
+  the source list itself.
+- `reports.py` parses Markdown once and renders HTML, PDF and DOCX, so tables
+  survive every format.
 
 ### API and protocol
 

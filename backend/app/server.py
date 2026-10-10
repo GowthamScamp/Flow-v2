@@ -64,7 +64,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--host", default="127.0.0.1", help="bind address (loopback by default)"
     )
+    parser.add_argument(
+        "--self-check",
+        action="store_true",
+        help="exercise bundled packages and data, print the results, and exit",
+    )
     args = parser.parse_args(argv)
+
+    if args.self_check:
+        from .selfcheck import run
+
+        return run()
 
     try:
         _loopback_socket_family(args.host)

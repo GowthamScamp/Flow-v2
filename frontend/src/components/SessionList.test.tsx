@@ -147,4 +147,31 @@ describe("SessionList", () => {
     expect(resumeSession).not.toHaveBeenCalled();
     await waitFor(() => expect(onSessionDeleted).toHaveBeenCalledWith("s2"));
   });
+
+  it("renders a long history one page at a time", async () => {
+    // Thousands of rows mounted at once made the sidebar the slowest part of
+    // startup for a long-lived install (Phase 8.1).
+    const now = Math.floor(Date.now() / 1000);
+    const many = Array.from({ length: 130 }, (_, index) => ({
+      id: `bulk-${index}`,
+      mode: "coding",
+      title: `Bulk conversation ${index}`,
+      message_count: 1,
+      updated_at: now - index,
+      requires_rebind: false,
+    }));
+    vi.mocked(backend.sessions).mockResolvedValue(many as never);
+    try {
+      renderList();
+      await screen.findByText("Bulk conversation 0");
+      expect(screen.getAllByText(/^Bulk conversation \d+$/)).toHaveLength(100);
+
+      fireEvent.click(screen.getByRole("button", { name: "Show 30 more of 30" }));
+
+      expect(screen.getAllByText(/^Bulk conversation \d+$/)).toHaveLength(130);
+      expect(screen.queryByRole("button", { name: /more of/ })).not.toBeInTheDocument();
+    } finally {
+      vi.mocked(backend.sessions).mockImplementation(async () => rows as never);
+    }
+  });
 });

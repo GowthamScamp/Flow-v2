@@ -15,8 +15,8 @@
     "prebuild": "node scripts/require-node.mjs",
     "build:icons": "node scripts/generate-icons.mjs",
     "build:frontend": "npm --prefix ../frontend run build",
-    "build:backend": "npm run prepare:backend && node scripts/build-backend.mjs",
-    "build": "npm run prepare:backend && npm run build:icons && npm run build:frontend && node scripts/build-backend.mjs",
+    "build:backend": "npm run prepare:backend && node scripts/build-backend.mjs && node scripts/bundle-ripgrep.mjs",
+    "build": "npm run prepare:backend && npm run build:icons && npm run build:frontend && node scripts/build-backend.mjs && node scripts/bundle-ripgrep.mjs",
     "start": "node scripts/dev.mjs",
     "boot-check": "node scripts/boot-check.mjs",
     "smoke:packaged": "node scripts/boot-check.mjs --packaged",
@@ -52,5 +52,8 @@
     "undici@^6.27.0": "6.28.1",
     "undici@^7.27.0": "7.29.1",
     "js-yaml": "4.3.2"
+  },
+  "dependencies": {
+    "electron-updater": "6.8.9"
   }
 }

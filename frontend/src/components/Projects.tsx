@@ -243,6 +243,8 @@ function ProjectCard({
               type="file"
               multiple
               className="sr-only"
+              tabIndex={-1}
+              aria-label="Add files to this project"
               onChange={(event) => {
                 void upload(Array.from(event.target.files ?? []));
                 event.target.value = "";

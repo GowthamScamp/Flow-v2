@@ -309,12 +309,13 @@
   white-space: nowrap;
 }
 
+/* Under 24px, so it keeps clear space on both sides (WCAG 2.2 target spacing). */
 .session-entry-select,
 .select-all input {
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
   flex: 0 0 auto;
-  margin: 0 0 0 var(--friday-space-2);
+  margin: 0 var(--friday-space-1) 0 var(--friday-space-2);
   accent-color: var(--accent);
 }
 
@@ -750,7 +751,7 @@
   min-width: 18px;
   border-radius: 99px;
   padding: 1px 5px;
-  background: var(--accent);
+  background: var(--friday-accent-600);
   color: var(--accent-ink);
   font-size: var(--text-xs);
 }
@@ -767,7 +768,7 @@
   min-width: 15px;
   border-radius: 99px;
   padding: 0 4px;
-  background: var(--accent);
+  background: var(--friday-accent-600);
   color: var(--accent-ink);
   font-size: var(--text-xs);
   line-height: 15px;

@@ -12,7 +12,8 @@ testing.** Continue in dependency order. Syntax/types/contracts/formatting/secre
 feature tests, browser checks, performance, packages and acceptance are deferred to the final phase.
 Feasibility spikes and baseline measurements remain required design inputs. Untested implementation
 is recorded separately and is not counted as verified completion. Verified baseline: **15/81 complete,
-66 pending**. Implemented through **Phase 7 (7.1–7.10)**; current implementation: **Phase 8 Hardening**.
+66 pending**. Implemented through **Phase 8 (8.1–8.5)**; next: **Phase 9 consolidated verification** (paused for the
+owner's review after Phase 8, at the owner's request).
 
 **Phase 2 — Shared core: implemented.** Phase 1's locally achievable work is verified;
 task 1.4 still lacks live OpenRouter recordings. The owner approved the complete Windows production-readiness
@@ -21,6 +22,31 @@ plan on 2026-10-03 and requested execution, with explicit cross-checks against r
 ## Execution ledger
 
 ### Implemented, awaiting consolidated verification
+
+- **Phase 8 Hardening (2026-10-10), tasks 8.1–8.5:**
+  - **8.1 Performance:** session list paged by 100 rows; file-tree children mounted only when a folder
+    opens; `e2e/specs/performance.spec.ts` measures startup 379 ms, time to first token 1.6 s (scripted
+    model), opening a 200-message conversation 1.6 s, scroll p95 34 ms with 11 rows mounted, heap
+    24.8 MB (AUDIT section 8). The run found B-048 (imports could not reopen), fixed by binding imports
+    like new conversations (`backend/app/session_binding.py`).
+  - **8.2 Accessibility:** `e2e/specs/accessibility.spec.ts` (axe WCAG 2.0/2.1/2.2 A+AA on 32 screens,
+    light and dark; keyboard walkthrough; reduced motion). Fixed B-049 (graph map crash on refresh),
+    B-050 (focus return, `useReturnFocus`), B-051 (contrast: token values recomputed per theme, filled
+    controls on the 600 step, status ink), B-052 (labels, `dl` structure, editor names, target sizes).
+    The e2e fake model now answers the research pipeline's roles by system prompt.
+  - **8.3 Security:** review recorded in AUDIT section 8; grep gate tests
+    (`frontend/src/test/security-gate.test.ts`, `backend/tests/test_security_gate.py`); npm audits
+    (frontend, desktop, e2e) and pip-audit clean.
+  - **8.4 Packaging:** ripgrep 15.2.0 bundled and SHA-256 verified (`desktop/scripts/bundle-ripgrep.mjs`);
+    frozen-backend `--self-check` (`backend/app/selfcheck.py`) run by the build; PyInstaller data for
+    trafilatura, jusText and tld; electron-updater 6.8.9, off unless a feed is configured
+    (`desktop/electron/updates.cjs`); `THIRD_PARTY_NOTICES.txt` generated (`scripts/generate-notices.py`,
+    439 packages) and shipped. `dist:win` itself runs in Phase 9. LICENSE left to the owner (B-029).
+  - **8.5 Docs:** README (research pipeline, providers, troubleshooting, packaging, signing, updates);
+    `docs/ARCHITECTURE.md` (moved, diagrams, code graph and research rewritten); CONTRIBUTING (hardening
+    suites, security rules, releases); CHANGELOG.
+  - **Version proposal (D5):** 3.0.0 — the overhaul changes storage schema, the research pipeline and the
+    graph engine. Not applied; the version stays 2.1.3 until the owner agrees.
 
 - **Phase 7 Research (2026-10-10), tasks 7.1–7.10 (ADR-030):**
   - **7.1 Eval:** `backend/evals/research/` has 15 questions with key facts and good-source domains,
@@ -556,7 +582,7 @@ approved plan are complete and are separate from these 81 implementation tasks.
 - [ ] Phase 5 (5.1–5.12): workspace confinement, permissions, tools, PTYs, checkpoints, review and resumable work.
 - [ ] Phase 6 (6.0–6.7): implemented 2026-10-09 (see ledger); consolidated verification in Phase 9.
 - [ ] Phase 7 (7.1–7.10): implemented 2026-10-10 (see ledger); live eval and acceptance in Phase 9.
-- [ ] Phase 8 (8.1–8.5): performance, accessibility, security, final Windows packages, notices and documentation.
+- [ ] Phase 8 (8.1–8.5): implemented 2026-10-10 (see ledger); `dist:win`, smoke tests and full suites in Phase 9.
 - [ ] Phase 9 (9.1–9.6): final fresh install, acceptance scenarios, independent review and measured report.
 
 Every unchecked range retains its individual acceptance criteria in remaining_work.md. Early packaging
@@ -603,7 +629,9 @@ and the defect register.
 
 ## Next
 
-Implement Phase 8 (Hardening); Phase 9 runs the consolidated tests, the live research eval, and the deferred 3.8.
+Phase 9 (consolidated verification): fresh-clone install, every gate and e2e suite, `dist:win` and smoke
+tests, the deferred 3.8 screenshot rerun, acceptance scenarios, the live research eval, an independent
+review and the final report. Paused for the owner's review after Phase 8.
 The owner requests implementation first across all phases, with consolidated testing afterward.
 Migration backups (1.10) already precede all further schema work.
 
