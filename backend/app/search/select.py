@@ -100,6 +100,27 @@ def build_profile_search_provider(
             sources=list(profile.sources),
             system_instructions=profile.system_instructions,
         )
+    if profile.kind in {SearchProfileKind.EXA, SearchProfileKind.BRAVE}:
+        if not api_key or not api_key.strip():
+            raise SearchError(
+                f"{profile.kind.value.title()} API key is not configured "
+                "or is unavailable"
+            )
+        if profile.kind is SearchProfileKind.EXA:
+            from .exa import ExaSearchProvider
+
+            return ExaSearchProvider(
+                api_key,
+                timeout_seconds=profile.timeout_seconds,
+                max_results=profile.max_results,
+            )
+        from .brave import BraveSearchProvider
+
+        return BraveSearchProvider(
+            api_key,
+            timeout_seconds=profile.timeout_seconds,
+            max_results=profile.max_results,
+        )
     if profile.kind is SearchProfileKind.DUCKDUCKGO:
         from .duckduckgo import DuckDuckGoSearchProvider
 

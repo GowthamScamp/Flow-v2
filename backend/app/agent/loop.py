@@ -43,6 +43,7 @@ from ..tools.base import (
     CiteDocumentCallback,
     FileChangeCallback,
     PersistSourceCallback,
+    ToolContext,
     ToolOutputCallback,
     ToolResult,
 )
@@ -185,6 +186,11 @@ class AgentLoop:
             12_000,
             max(128, compaction_context_window - self._summary_output_tokens - 512),
         )
+
+    @property
+    def tool_context(self) -> ToolContext:
+        """The context this loop's tools run with."""
+        return self._tools.context
 
     @property
     def model_clients(self) -> tuple[LLMClient, ...]:

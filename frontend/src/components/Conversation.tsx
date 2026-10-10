@@ -10,6 +10,7 @@ import { ThinkingCard } from "./ThinkingCard";
 import { ToolCallCard } from "./ToolCallCard";
 import { VerificationCard } from "./VerificationCard";
 import { Composer } from "./Composer";
+import { ResearchRunDock } from "./research/ResearchRunDock";
 import { MarkdownMessage } from "./MarkdownMessage";
 
 const STARTERS: Record<"chat" | "coding" | "research", string[]> = {
@@ -206,6 +207,7 @@ export function Conversation({ workspaceId }: { workspaceId?: string }) {
           </button>
         </div>
       )}
+      {mode === "research" && <ResearchRunDock />}
       <Composer workspaceId={workspaceId} />
     </div>
   );

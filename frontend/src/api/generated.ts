@@ -620,6 +620,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/documents/url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Document From Url
+         * @description Read a public page (SSRF-guarded, robots.txt honoured) into the library.
+         */
+        post: operations["add_document_from_url_api_v1_documents_url_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/favicon": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Site Favicon
+         * @description A site's icon for the research trace, fetched and cached by the backend.
+         *
+         *     The renderer's CSP serves images only from 'self', so remote favicons are
+         *     proxied through here -- SSRF-guarded, size-bounded and cached.
+         */
+        get: operations["site_favicon_api_v1_favicon_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/documents/{document_id}/reindex": {
         parameters: {
             query?: never;
@@ -2090,10 +2133,18 @@ export interface components {
             media_type?: string | null;
         };
         /**
+         * DocumentUrlCreate
+         * @description A public web page to read and add to the library.
+         */
+        DocumentUrlCreate: {
+            /** Url */
+            url: string;
+        };
+        /**
          * ErrorCode
          * @enum {string}
          */
-        ErrorCode: "approval_edit_too_large" | "artifact_not_found" | "artifact_read_only" | "artifact_persistence_failed" | "authentication_required" | "checkpoint_conflict" | "checkpoint_invalid" | "checkpoint_not_found" | "checkpoint_revert_failed" | "checkpoint_workspace_mismatch" | "citation_validation_failed" | "conflict" | "desktop_control_unavailable" | "document_index_failed" | "document_not_found" | "document_unreadable" | "empty_prompt" | "entry_exists" | "entry_not_found" | "entry_unavailable" | "file_changed" | "file_not_found" | "file_not_utf8" | "file_too_large" | "file_unavailable" | "graceful_shutdown_unavailable" | "graph_building" | "graph_node_not_found" | "internal_error" | "invalid_artifact_update" | "invalid_content_length" | "invalid_message" | "invalid_run_status" | "library_unavailable" | "loopback_required" | "memory_degraded" | "memory_unavailable" | "model_inspection_unsupported" | "model_missing" | "not_found" | "ollama_error" | "ollama_unavailable" | "path_is_symlink" | "path_is_workspace_root" | "path_outside_workspace" | "persistence_error" | "privacy_cleanup_failed" | "privacy_settings_unavailable" | "prompt_too_large" | "provider_authentication_failed" | "provider_configuration_error" | "provider_connection_error" | "provider_context_length" | "provider_cancelled" | "provider_disabled" | "provider_endpoint_or_model_missing" | "provider_error" | "provider_http_error" | "provider_inference_probe_failed" | "provider_inference_probe_unsupported" | "provider_kind_invalid" | "provider_kind_unsupported" | "provider_payment_required" | "provider_rate_limited" | "provider_overloaded" | "provider_server_error" | "provider_stream_incomplete" | "provider_timeout" | "provider_secret_missing" | "provider_unavailable" | "report_failed" | "report_not_found" | "report_too_large" | "request_too_large" | "run_error" | "run_cancelled" | "run_failed" | "run_finalization_failed" | "run_not_found" | "tool_output_not_found" | "run_persistence_unavailable" | "search_degraded" | "search_provider_error" | "session_busy" | "session_not_found" | "session_required" | "session_start_failed" | "session_sync_failed" | "session_sync_pending" | "settings_storage_error" | "source_not_found" | "terminal_not_active" | "validation_error" | "workspace_busy" | "workspace_unavailable";
+        ErrorCode: "approval_edit_too_large" | "artifact_not_found" | "artifact_read_only" | "artifact_persistence_failed" | "authentication_required" | "checkpoint_conflict" | "checkpoint_invalid" | "checkpoint_not_found" | "checkpoint_revert_failed" | "checkpoint_workspace_mismatch" | "citation_validation_failed" | "conflict" | "desktop_control_unavailable" | "document_index_failed" | "document_not_found" | "document_unreadable" | "empty_prompt" | "entry_exists" | "entry_not_found" | "entry_unavailable" | "file_changed" | "file_not_found" | "file_not_utf8" | "file_too_large" | "file_unavailable" | "graceful_shutdown_unavailable" | "graph_building" | "graph_node_not_found" | "internal_error" | "invalid_artifact_update" | "invalid_content_length" | "invalid_message" | "invalid_run_status" | "library_unavailable" | "loopback_required" | "memory_degraded" | "memory_unavailable" | "model_inspection_unsupported" | "model_missing" | "not_found" | "ollama_error" | "ollama_unavailable" | "path_is_symlink" | "path_is_workspace_root" | "path_outside_workspace" | "persistence_error" | "privacy_cleanup_failed" | "privacy_settings_unavailable" | "prompt_too_large" | "provider_authentication_failed" | "provider_configuration_error" | "provider_connection_error" | "provider_context_length" | "provider_cancelled" | "provider_disabled" | "provider_endpoint_or_model_missing" | "provider_error" | "provider_http_error" | "provider_inference_probe_failed" | "provider_inference_probe_unsupported" | "provider_kind_invalid" | "provider_kind_unsupported" | "provider_payment_required" | "provider_rate_limited" | "provider_overloaded" | "provider_server_error" | "provider_stream_incomplete" | "provider_timeout" | "provider_secret_missing" | "provider_unavailable" | "report_failed" | "report_not_found" | "report_too_large" | "request_too_large" | "research_not_running" | "research_plan_not_pending" | "research_resume_failed" | "run_error" | "run_cancelled" | "run_failed" | "run_finalization_failed" | "run_not_found" | "tool_output_not_found" | "run_persistence_unavailable" | "search_degraded" | "search_provider_error" | "session_busy" | "session_not_found" | "session_required" | "session_start_failed" | "session_sync_failed" | "session_sync_pending" | "settings_storage_error" | "source_not_found" | "terminal_not_active" | "validation_error" | "workspace_busy" | "workspace_unavailable";
         /** ErrorResponse */
         ErrorResponse: {
             code: components["schemas"]["ErrorCode"];
@@ -2559,7 +2610,7 @@ export interface components {
              * @default markdown
              * @enum {string}
              */
-            format: "markdown" | "html" | "pdf";
+            format: "markdown" | "html" | "pdf" | "docx";
         };
         /** ResearchSettings */
         ResearchSettings: {
@@ -2570,7 +2621,7 @@ export interface components {
              * @default disabled
              * @enum {string}
              */
-            search_backend: "disabled" | "tavily" | "searxng" | "perplexica" | "duckduckgo";
+            search_backend: "disabled" | "tavily" | "searxng" | "perplexica" | "duckduckgo" | "exa" | "brave";
             /** Searxng Base Url */
             searxng_base_url?: string | null;
             /**
@@ -2593,6 +2644,24 @@ export interface components {
              * @default 120
              */
             fallback_cooldown_seconds: number;
+            /**
+             * Default Preset
+             * @default standard
+             * @enum {string}
+             */
+            default_preset: "quick" | "standard" | "deep";
+            /**
+             * Review Plan
+             * @default true
+             */
+            review_plan: boolean;
+            /**
+             * Clarify
+             * @default true
+             */
+            clarify: boolean;
+            /** Worker Provider Id */
+            worker_provider_id?: string | null;
         };
         /** SearchProfileCreate */
         SearchProfileCreate: {
@@ -2648,7 +2717,7 @@ export interface components {
          * SearchProfileKind
          * @enum {string}
          */
-        SearchProfileKind: "tavily" | "searxng" | "perplexica" | "duckduckgo";
+        SearchProfileKind: "tavily" | "searxng" | "perplexica" | "duckduckgo" | "exa" | "brave";
         /** SearchProfilePublic */
         SearchProfilePublic: {
             /** Id */
@@ -8747,6 +8816,236 @@ export interface operations {
                         [key: string]: unknown;
                     };
                 };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Content Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    add_document_from_url_api_v1_documents_url_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DocumentUrlCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Content Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    site_favicon_api_v1_favicon_get: {
+        parameters: {
+            query: {
+                host: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Bad Request */
             400: {

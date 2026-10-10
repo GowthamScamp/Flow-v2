@@ -82,7 +82,17 @@ export interface ReadyEvent {
     web_search_available: boolean;
     search_profile_id: string | null;
     warning: string | null;
+    /** No configured web search provider: key-free sources only. */
+    limited_sources?: boolean;
+    /** An interrupted research run that can be resumed. */
+    resumable?: ResumableResearch | null;
   };
+}
+export interface ResumableResearch {
+  run_id: string;
+  stage: string;
+  question: string;
+  updated_at: number;
 }
 export interface StateEvent {
   type: "state";
@@ -210,6 +220,18 @@ export interface ResearchBasisEvent {
   type: "research_basis";
   basis: ResearchBasis;
   webSearchAvailable: boolean;
+  limitedSources?: boolean;
+}
+
+/**
+ * One update from the research pipeline: a stage starting or ending, the plan,
+ * a worker, progress against the budget, the reflection, the verification...
+ * ``kind`` names it; ``data`` carries its fields as the backend sent them.
+ */
+export interface ResearchUpdateEvent {
+  type: "research_update";
+  kind: string;
+  data: Record<string, unknown>;
 }
 
 export type RunProgressState =
@@ -378,7 +400,16 @@ export type ServerEvent =
   | VerificationEvent
   | GraphProgressEvent
   | GraphStatusEvent
-  | GraphUpdatedEvent;
+  | GraphUpdatedEvent
+  | ResearchUpdateEvent;
+
+/** A research run's depth and limits, sent with its first prompt. */
+export interface ResearchRunOptions {
+  preset?: "quick" | "standard" | "deep";
+  max_sources?: number;
+  max_minutes?: number;
+  max_cost_usd?: number;
+}
 
 // Client -> server messages.
 export type ClientMessage =
@@ -389,6 +420,16 @@ export type ClientMessage =
       branch_from?: number;
       /** Attachment ids uploaded for this conversation. */
       attachments?: string[];
+      /** Research mode: this run's depth preset and budgets. */
+      research?: ResearchRunOptions;
+    }
+  | {
+      type: "research_control";
+      action: "confirm_plan" | "steer" | "resume";
+      brief?: string;
+      sub_questions?: string[];
+      text?: string;
+      run_id?: string;
     }
   | { type: "select_branch"; seq: number }
   // `edited_content` set => the "Edit" path: apply this instead of the proposal.
@@ -863,6 +904,7 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
               "verification_unavailable",
             ]),
             web_search_available: z.boolean(),
+            limited_sources: z.boolean().optional(),
           })
           .passthrough(),
         rawPayload,
@@ -872,8 +914,20 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
             type: "research_basis",
             basis: payload.basis,
             webSearchAvailable: payload.web_search_available,
+            ...(payload.limited_sources !== undefined
+              ? { limitedSources: payload.limited_sources }
+              : {}),
           }
         : null;
+    }
+    case "research_update": {
+      const payload = decodePayload(
+        z.object({ kind: z.string().min(1).max(40) }).passthrough(),
+        rawPayload,
+      );
+      if (!payload) return null;
+      const { kind, ...data } = payload;
+      return { type: "research_update", kind, data };
     }
     case "run_snapshot": {
       const payload = decodePayload(
@@ -1127,6 +1181,16 @@ function readResearchPayload(value: Record<string, unknown>): ReadyEvent["resear
           web_search_available: z.boolean(),
           search_profile_id: z.string().nullable(),
           warning: z.string().nullable(),
+          limited_sources: z.boolean().optional(),
+          resumable: z
+            .object({
+              run_id: z.string(),
+              stage: z.string(),
+              question: z.string(),
+              updated_at: z.number(),
+            })
+            .nullable()
+            .optional(),
         })
         .passthrough()
         .optional(),

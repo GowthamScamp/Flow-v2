@@ -6,8 +6,15 @@ import asyncio
 import ipaddress
 import logging
 import socket
+from dataclasses import dataclass
 from html.parser import HTMLParser
 from urllib.parse import urlsplit, urlunsplit
+
+import trafilatura
+
+# Its per-page "discarding data" notices are routine for short pages and
+# would fill the log on every research run.
+logging.getLogger("trafilatura").setLevel(logging.ERROR)
 
 
 class UrlError(Exception):
@@ -210,3 +217,69 @@ def html_to_text(html: str) -> tuple[str, str | None]:
     parser = _TextExtractor()
     parser.feed(html)
     return parser.text(), parser.title
+
+
+@dataclass(frozen=True)
+class Readable:
+    """A page's main content and what it says about itself."""
+
+    text: str
+    title: str | None
+    publisher: str | None = None
+    author: str | None = None
+    published_at: str | None = None
+
+
+#: Below this, trafilatura has probably judged a short page to be boilerplate;
+#: the plain extractor is then the better reading.
+_MIN_MAIN_CONTENT_CHARS = 200
+
+
+def extract_readable(html: str, url: str | None = None) -> Readable:
+    """Main content as Markdown (headings and tables kept), plus metadata.
+
+    trafilatura drops navigation, footers and cookie banners and keeps
+    headings, which the excerpt check needs (B-032). Short pages it treats as
+    boilerplate fall back to the plain extractor so nothing readable is lost.
+    """
+
+    plain, plain_title = html_to_text(html)
+    try:
+        main = trafilatura.extract(
+            html,
+            url=url,
+            output_format="markdown",
+            include_tables=True,
+            include_formatting=True,
+            include_links=False,
+            include_comments=False,
+            favor_recall=True,
+            deduplicate=True,
+        )
+        meta = trafilatura.extract_metadata(html, default_url=url)
+    except Exception:
+        # A parser failure on hostile markup must not lose the page.
+        logging.getLogger(__name__).info(
+            "Main-content extraction failed; using plain text", exc_info=True
+        )
+        return Readable(plain, plain_title)
+    text = (main or "").strip()
+    if len(text) < _MIN_MAIN_CONTENT_CHARS and len(plain) > len(text):
+        text = plain
+    # The document's own <title> first; trafilatura's guess (often the first
+    # heading) only when the page has none.
+    title = plain_title or (getattr(meta, "title", None) if meta else None) or None
+    return Readable(
+        text=text,
+        title=title,
+        publisher=_clean(getattr(meta, "sitename", None)) if meta else None,
+        author=_clean(getattr(meta, "author", None)) if meta else None,
+        published_at=_clean(getattr(meta, "date", None)) if meta else None,
+    )
+
+
+def _clean(value: object) -> str | None:
+    if value is None:
+        return None
+    text = " ".join(str(value).split())
+    return text[:300] or None

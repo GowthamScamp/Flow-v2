@@ -36,6 +36,13 @@ class SaveNoteTool(Tool):
                     "copied verbatim from the fetched page."
                 ),
             },
+            "locator": {
+                "type": "string",
+                "description": (
+                    "Optional: where in the source -- the section heading, page "
+                    "or table the excerpt comes from."
+                ),
+            },
         },
         "required": ["text", "source", "excerpt"],
     }
@@ -81,7 +88,10 @@ class SaveNoteTool(Tool):
                 "copied exactly from the fetched page."
             )
 
-        note = ctx.notes.add(text, source, excerpt=excerpt)
+        locator = str(args.get("locator") or "").strip() or None
+        note = ctx.notes.add(
+            text, source, excerpt=excerpt, locator=locator, question=ctx.question
+        )
         if ctx.persist_note is not None:
             await ctx.persist_note(note)
         return ToolResult.success(

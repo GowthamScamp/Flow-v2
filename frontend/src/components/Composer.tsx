@@ -3,6 +3,7 @@ import { FileCode, Library, Paperclip, Pencil, Send, Square } from "lucide-react
 import { toBase64 } from "../api/base64";
 import { backend } from "../api/client";
 import { useSession } from "../store/session";
+import { ResearchOptions } from "./research/ResearchOptions";
 import { useComposer } from "../store/composer";
 import type { AttachmentInfo } from "../ws/events";
 import { AttachmentChip } from "./MessageControls";
@@ -107,6 +108,7 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
   const sessionId = useSession((s) => s.sessionId);
   const transportEnabled = useSession((s) => s.transportEnabled);
   const mode = useSession((s) => s.mode);
+  const steerResearch = useSession((s) => s.steerResearch);
   const sendPrompt = useSession((s) => s.sendPrompt);
   const stop = useSession((s) => s.stop);
   const editing = useSession((s) => s.editing);
@@ -247,6 +249,14 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
   }
 
   async function submit() {
+    if (busy && mode === "research" && text.trim()) {
+      // A research run keeps the composer open: what is typed steers it.
+      if (steerResearch(text)) {
+        clearDraft(useComposer.getState().context);
+        setText("");
+      }
+      return;
+    }
     if ((!text.trim() && !attachments.length) || busy || submitting || uploading) return;
     const typedIn = useComposer.getState().context;
     const typed = text;
@@ -642,6 +652,16 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
           {/* While a turn runs, Send becomes Stop — always reachable, never
               hidden behind a menu, so a runaway loop is one click from
               halting. */}
+          {busy && mode === "research" && (
+            <button
+              className="composer-send"
+              onClick={() => void submit()}
+              disabled={!text.trim()}
+              title="Send this as direction for the research run"
+            >
+              <Send aria-hidden size={14} /> Steer
+            </button>
+          )}
           {busy ? (
             <button
               className="composer-stop"
@@ -674,6 +694,7 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
           written prompt is on screen. The hint occupies its line at all times
           and only fades in on focus, so revealing it cannot shift the
           transcript underneath. */}
+      {mode === "research" && !busy && <ResearchOptions />}
       <p className="composer-hint" aria-hidden>
         <kbd>Enter</kbd> to send · <kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line
       </p>

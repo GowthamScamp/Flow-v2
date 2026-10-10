@@ -105,6 +105,8 @@ from .realtime import (
     ArtifactUpdateMessage,
     CancelMessage,
     PromptMessage,
+    ResearchControlMessage,
+    ResearchOptions,
     SelectBranchMessage,
     TerminalInputMessage,
     parse_client_message,
@@ -113,6 +115,9 @@ from .realtime import (
 # Re-exported for the schema regression tests, which assert the strict client
 # contract through the module that actually serves it. Not used in this file.
 from .realtime.schemas import CLIENT_MESSAGE_ADAPTER
+from .research.pipeline import PipelineConfig, ResearchPipeline, ResearchReport
+from .research.presets import resolve as resolve_preset
+from .research.verify import citation_pairs
 from .run_registry import (
     active_session_run_id,
     active_session_task,
@@ -153,7 +158,9 @@ from .tools.base import (
 )
 from .tools.code.diff import content_hash
 from .tools.output import MAX_OUTPUT_BYTES, ToolOutputStore
-from .tools.research.notes import NotesStore, Source
+from .tools.registry import CURRENT_TOOL_CALL
+from .tools.research.all import worker_registry
+from .tools.research.notes import Note, NotesStore, Source
 from .tools.research.synthesize import invalid_citations
 from .transcript_wire import last_prompt_wire, path_wire
 from .usage import (
@@ -306,6 +313,13 @@ def _search_health_observer(
             )
 
     return observe
+
+
+def pipeline_context_window(loop: AgentLoop) -> int:
+    """The token budget research calls inherit from the conversation loop."""
+
+    budget = getattr(loop, "_budget", None)
+    return int(getattr(budget, "max_tokens", 48_000) or 48_000)
 
 
 def _optional_search_runtime(
@@ -804,10 +818,132 @@ class _Connection:
         # search-provider fallback) re-emit the full shape rather than a
         # fragment that would clobber client-side capability state.
         self._capabilities_payload: dict[str, Any] | None = None
+        # Research (ADR-030): the orchestrated pipeline, when this is a research
+        # session; a resume request waiting for the next run; whether only
+        # key-free sources are configured.
+        self._research_pipeline: ResearchPipeline | None = None
+        self._research_resume: tuple[dict[str, Any], list[Note]] | None = None
+        self._research_limited = False
+        self._extra_clients: list[LLMClient] = []
 
     @property
     def session_id(self) -> str | None:
         return self._session_id
+
+    # -- research pipeline -------------------------------------------------------
+
+    def set_research_pipeline(
+        self,
+        pipeline: ResearchPipeline | None,
+        *,
+        limited: bool,
+        extra_clients: list[LLMClient] | None = None,
+    ) -> None:
+        self._research_pipeline = pipeline
+        self._research_limited = limited
+        self._extra_clients = list(extra_clients or [])
+
+    @property
+    def research_running(self) -> bool:
+        return self._research_pipeline is not None and self.busy
+
+    def steer_research(self, text: str) -> bool:
+        if not self.research_running:
+            return False
+        assert self._research_pipeline is not None
+        self._research_pipeline.steer(text)
+        return True
+
+    def confirm_research_plan(
+        self, brief: str | None, sub_questions: list[str] | None
+    ) -> bool:
+        if self._research_pipeline is None:
+            return False
+        return self._research_pipeline.confirm_plan(brief, sub_questions)
+
+    def configure_research_run(self, options: ResearchOptions | None) -> None:
+        """Apply the user's preset and budgets to the next research run."""
+
+        pipeline = self._research_pipeline
+        if pipeline is None:
+            return
+        defaults = None
+        if self._settings_service is not None:
+            with reported_failure(
+                "research settings", expected=(OSError, sqlite3.Error)
+            ):
+                defaults = self._settings_service.get_settings().research
+        preset = resolve_preset(
+            (options.preset if options else None)
+            or (defaults.default_preset if defaults else None),
+            max_sources=(options.max_sources if options else None)
+            or (defaults.max_sources if defaults else None),
+            max_minutes=options.max_minutes if options else None,
+            max_cost_usd=options.max_cost_usd if options else None,
+            review_plan=defaults.review_plan if defaults else None,
+            clarify=defaults.clarify if defaults else None,
+        )
+        pipeline.configure(
+            PipelineConfig(
+                preset=preset,
+                limited_sources=self._research_limited,
+                web_search_available=self._search_provider is not None,
+                context_window=pipeline_context_window(self._loop),
+            )
+        )
+
+    async def save_research_state(self, stage: str, state: dict[str, Any]) -> None:
+        if (
+            not self._retain_history
+            or self._store is None
+            or self._session_id is None
+            or self._identity.run_id is None
+        ):
+            return
+        report = (
+            self._research_pipeline.last_report
+            if self._research_pipeline is not None
+            else None
+        )
+        with reported_failure(
+            "research run state", expected=(OSError, sqlite3.Error, SessionStoreError)
+        ):
+            await self._store.save_research_run(
+                self._identity.run_id,
+                self._session_id,
+                stage=stage,
+                state=state,
+                basis=report.basis if report else None,
+                preset=str(state.get("preset") or "") or None,
+            )
+
+    async def resume_research(self, run_id: str) -> str | None:
+        """Continue an interrupted research run; an error message if it cannot."""
+
+        if self._research_pipeline is None or self._store is None:
+            return "This conversation cannot resume research."
+        row = await self._store.research_run(run_id)
+        if row is None or row.session_id != self._session_id:
+            return "That research run was not found in this conversation."
+        if row.stage == "delivered":
+            return "That research run already delivered its report."
+        notes: list[Note] = []
+        if self._research_persistence is not None and self._research_notes is not None:
+            persistent = {
+                note.id
+                for note in await self._store.research_notes(row.session_id, 1_000)
+                if note.run_id == run_id
+            }
+            notes = [
+                note
+                for note in self._research_notes.all()
+                if self._research_persistence.note_id(note.id) in persistent
+            ]
+        self._research_resume = ({"stage": row.stage, "state": row.state}, notes)
+        await self.run_prompt(
+            str(row.state.get("question") or "Resume research"), announce=False
+        )
+        return None
 
     def configure_verification(self, setup: _VerifySetup | None) -> None:
         self._verify = setup
@@ -928,6 +1064,16 @@ class _Connection:
 
         self._files_changed = 0
         healthy = True
+        if self._mode == "research" and self._research_pipeline is not None:
+            resume, self._research_resume = self._research_resume, None
+            async for event in self._research_pipeline.run_turn(
+                prompt,
+                cancel=self._cancel,
+                resume=resume[0] if resume else None,
+                resume_notes=resume[1] if resume else None,
+            ):
+                yield event
+            return
 
         async def one(message: str | list[ContentPart]) -> AsyncIterator[AgentEvent]:
             nonlocal healthy
@@ -1156,7 +1302,8 @@ class _Connection:
                 "ordinal": source.id,
                 "title": source.title,
                 "url": source.url,
-                "tool_call_id": self._loop.current_tool_call_id,
+                "tool_call_id": CURRENT_TOOL_CALL.get()
+                or self._loop.current_tool_call_id,
             },
         )
         return row
@@ -1478,7 +1625,11 @@ class _Connection:
                 await self.send("session_title", {"title": title})
 
     async def run_prompt(
-        self, text: str, content: list[ContentPart] | None = None
+        self,
+        text: str,
+        content: list[ContentPart] | None = None,
+        *,
+        announce: bool = True,
     ) -> None:
         """Drive one turn, streaming every event to the socket, then persist it.
 
@@ -1558,8 +1709,9 @@ class _Connection:
                 # can emit a recoverable error.  The live renderer already has
                 # its optimistic copy and deduplicates this first run event.
                 # Private completion purges it atomically.
-                await self.send("prompt_started", {"text": text})
-                await self._title_untitled_session(text)
+                if announce:
+                    await self.send("prompt_started", {"text": text})
+                    await self._title_untitled_session(text)
                 if self._vectors is not None:
                     try:
                         recalled = await self._vectors.recall(
@@ -1844,6 +1996,116 @@ class _Connection:
             finally:
                 self._cancel = None
 
+    async def _persist_pipeline_report(
+        self, report: ResearchReport
+    ) -> tuple[ArtifactRow | None, str | None, str | None]:
+        """Store a verified research report with its citation map."""
+
+        self._research_basis = report.basis
+        await self.send(
+            "research_basis_changed",
+            {
+                "basis": report.basis,
+                "web_search_available": self._research_web_available,
+                "limited_sources": report.limited_sources,
+            },
+        )
+        if self._store is None or self._session_id is None:
+            return None, None, None
+        pairs = citation_pairs(report.markdown)
+        cited = sorted({number for number, _claim in pairs})
+        citation_rows: list[dict[str, Any]] = []
+        citation_sources: list[dict[str, Any]] = []
+        if self._retain_history and self._research_persistence is not None:
+            persistence = self._research_persistence
+            notes = self._research_notes.run_notes() if self._research_notes else []
+            targets: dict[int, tuple[str, str | None]] = {}
+            for source in report.sources:
+                persistent_source = persistence.source_id(source.local_id)
+                if persistent_source is None:
+                    continue
+                first_note = next(
+                    (note for note in notes if note.source_id == source.local_id), None
+                )
+                targets[source.number] = (
+                    persistent_source,
+                    persistence.note_id(first_note.id) if first_note else None,
+                )
+                citation_sources.append(
+                    {"number": source.number, "source_id": persistent_source}
+                )
+            for occurrence, (number, claim) in enumerate(pairs, start=1):
+                if number not in targets:
+                    continue
+                source_id, note_id = targets[number]
+                citation_rows.append(
+                    {
+                        "id": uuid.uuid4().hex,
+                        "source_id": source_id,
+                        "note_id": note_id,
+                        "citation_number": number,
+                        "locator": f"[{number}] occurrence {occurrence}",
+                        "claim_text": claim,
+                    }
+                )
+        metadata: dict[str, Any] = {
+            "format": "markdown",
+            "grounded": report.grounded,
+            # True only when the claim-against-excerpt check actually ran.
+            "citations_validated": int(report.verification.get("checked") or 0) > 0,
+            "verification": report.verification,
+            "basis": report.basis,
+            "limited_sources": report.limited_sources,
+            "stopped_by_budget": report.stopped_by_budget,
+            "source_count": len(report.sources),
+            "citation_numbers": cited,
+        }
+        if citation_sources:
+            metadata["citation_sources"] = citation_sources
+        artifact_id = uuid.uuid4().hex
+        try:
+            if self._retain_history:
+                artifact = await self._store.upsert_artifact(
+                    artifact_id,
+                    self._session_id,
+                    run_id=self._identity.run_id,
+                    kind="report",
+                    title=_report_title(report.markdown),
+                    content=report.markdown,
+                    metadata=metadata,
+                )
+                if citation_rows:
+                    await self._store.replace_citations(artifact_id, citation_rows)
+                return artifact, None, None
+            now = time.time()
+            return (
+                ArtifactRow(
+                    id=artifact_id,
+                    session_id=self._session_id,
+                    run_id=self._identity.run_id,
+                    kind="report",
+                    title=_report_title(report.markdown),
+                    content=report.markdown,
+                    metadata={**metadata, "ephemeral": True},
+                    created_at=now,
+                    updated_at=now,
+                ),
+                None,
+                None,
+            )
+        except (OSError, sqlite3.Error, SessionStoreError, ValueError):
+            _log.warning("Research report could not be stored", exc_info=True)
+            with reported_failure(
+                "failed report cleanup",
+                expected=(OSError, sqlite3.Error, SessionStoreError),
+            ):
+                await self._store.delete_artifact(artifact_id)
+            return (
+                None,
+                "The final report could not be saved to local storage.",
+                "artifact_persistence_failed",
+            )
+
     async def _complete_run(
         self,
         *,
@@ -1881,7 +2143,29 @@ class _Connection:
         report_error: str | None = None
         report_error_code: str | None = None
         report_text = ""
-        if self._mode == "research" and self._synthesis_used and status == "completed":
+        pipeline_report = (
+            self._research_pipeline.last_report
+            if self._research_pipeline is not None
+            else None
+        )
+        if (
+            self._mode == "research"
+            and pipeline_report is not None
+            and status == "completed"
+        ):
+            (
+                report_artifact,
+                report_error,
+                report_error_code,
+            ) = await self._persist_pipeline_report(pipeline_report)
+            if report_error is not None:
+                status = "failed"
+                outcome = report_error_code or "report_failed"
+                error_code = report_error_code or "report_failed"
+                error_message = report_error
+        elif (
+            self._mode == "research" and self._synthesis_used and status == "completed"
+        ):
             report_text = next(
                 (
                     content_text(message.content)
@@ -2177,7 +2461,7 @@ class _Connection:
         if task is not None and task is not current and not task.done():
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
-        for client in self._loop.model_clients:
+        for client in (*self._loop.model_clients, *self._extra_clients):
             closer = getattr(client, "aclose", None)
             if closer is not None:
                 with reported_failure("close"):
@@ -2908,6 +3192,66 @@ async def chat_socket(ws: WebSocket) -> None:
         conn.record_model_call,
     )
     loop.set_retained_output_callback(conn.retain_tool_output)
+    if mode == "research" and not demo and research_notes is not None:
+        # The orchestrated pipeline (ADR-030). The session's model orchestrates;
+        # a cheaper worker model runs the parallel searches when one is set.
+        orchestrator_model = _call_model(
+            selected_profile, settings_service, app_settings, demo=demo
+        )
+        worker_client: LLMClient | None = None
+        worker_model = orchestrator_model
+        worker_profile_id = (
+            app_settings.research.worker_provider_id if app_settings else None
+        )
+        if worker_profile_id and settings_service is not None:
+            try:
+                worker_profile = settings_service.get_provider_profile(
+                    worker_profile_id
+                )
+                if worker_profile.enabled:
+                    worker_client = build_provider_client(
+                        worker_profile,
+                        secrets=settings_service.secrets,
+                        max_retries=(
+                            app_settings.agent.retry_count if app_settings else None
+                        ),
+                    )
+                    worker_model = _call_model(
+                        worker_profile, settings_service, app_settings, demo=demo
+                    )
+            except (SettingsNotFoundError, SettingsValidationError, ValueError):
+                _log.warning(
+                    "Research worker model unavailable; using the session model",
+                    exc_info=True,
+                )
+        research_limited = (
+            selected_search_profile_id is None or research_warning is not None
+        )
+        main_client = loop.model_clients[0]
+        pipeline = ResearchPipeline(
+            orchestrator=main_client,
+            worker=worker_client or main_client,
+            orchestrator_model=orchestrator_model,
+            worker_model=worker_model,
+            record_call=conn.record_model_call,
+            conversation=loop,
+            notes=research_notes,
+            worker_tools=worker_registry,
+            config=PipelineConfig(
+                preset=resolve_preset(
+                    app_settings.research.default_preset if app_settings else None
+                ),
+                limited_sources=research_limited,
+                web_search_available=selected_search_provider is not None,
+                context_window=pipeline_context_window(loop),
+            ),
+            save_state=conn.save_research_state,
+        )
+        conn.set_research_pipeline(
+            pipeline,
+            limited=research_limited,
+            extra_clients=[worker_client] if worker_client is not None else [],
+        )
     unsubscribe_graph: Callable[[], None] | None = None
     subscribe_graph: Callable[[], Callable[[], None]] | None = None
     if graph_runtime is not None and workspace:
@@ -2957,12 +3301,15 @@ async def chat_socket(ws: WebSocket) -> None:
         else {}
     )
     restored_usage = None
+    restored_research: dict[str, Any] = {}
     if store is not None and session_id:
         latest_runs = await store.runs(session_id=session_id, limit=1)
         if latest_runs:
             restored_usage = (
                 await store.usage_report(run_id=latest_runs[0].id)
             ).totals.model_dump(mode="json")
+        if mode == "research":
+            restored_research = await _restored_research(store, session_id)
     await conn.send_ready(
         {
             "mode": mode,
@@ -2981,10 +3328,17 @@ async def chat_socket(ws: WebSocket) -> None:
                 "memory": vectors.name if vectors is not None else "none",
             },
             "research": {
-                "basis": research_basis,
+                # What the last run actually rested on (B-044), not merely what
+                # this session could do now.
+                "basis": restored_research.get("basis") or research_basis,
                 "web_search_available": selected_search_provider is not None,
                 "search_profile_id": selected_search_profile_id,
                 "warning": research_warning,
+                "limited_sources": mode == "research"
+                and (
+                    selected_search_profile_id is None or research_warning is not None
+                ),
+                "resumable": restored_research.get("resumable"),
             },
         }
     )
@@ -3118,6 +3472,10 @@ async def chat_socket(ws: WebSocket) -> None:
                     # release its registry entry rather than replying busy.
                     await asyncio.gather(active, return_exceptions=True)
                     active = active_session_task(session_id)
+                if conn.research_running and conn.steer_research(text):
+                    # Research keeps the composer open: a message during a run
+                    # steers it ("focus more on X") instead of being refused.
+                    continue
                 if (
                     conn.busy
                     or active is not None
@@ -3196,6 +3554,7 @@ async def chat_socket(ws: WebSocket) -> None:
                         },
                     )
                     continue
+                conn.configure_research_run(message.research)
                 run_id = conn.reserve_run_identity()
                 task = asyncio.create_task(_guarded_run(conn, text, prompt_content))
                 if session_id:
@@ -3213,6 +3572,55 @@ async def chat_socket(ws: WebSocket) -> None:
                         await conn.send_busy()
                         continue
                 conn.attach_task(task)
+            elif isinstance(message, ResearchControlMessage):
+                if message.action == "steer":
+                    if not conn.steer_research(message.text or ""):
+                        await conn.send(
+                            "error",
+                            {
+                                "code": "research_not_running",
+                                "message": "No research run is in progress to steer.",
+                                "fatal": False,
+                            },
+                        )
+                elif message.action == "confirm_plan":
+                    if not conn.confirm_research_plan(
+                        message.brief, list(message.sub_questions or [])
+                    ):
+                        await conn.send(
+                            "error",
+                            {
+                                "code": "research_plan_not_pending",
+                                "message": (
+                                    "There is no research plan waiting to start."
+                                ),
+                                "fatal": False,
+                            },
+                        )
+                elif message.action == "resume" and message.run_id:
+                    if conn.busy or active_session_task(session_id) is not None:
+                        await conn.send_busy()
+                        continue
+                    run_id = conn.reserve_run_identity()
+                    resume_target = message.run_id
+                    task = asyncio.create_task(
+                        _guarded_resume(conn, resume_target),
+                    )
+                    if session_id:
+                        try:
+                            register_session_run(
+                                session_id,
+                                task,
+                                workspace_root=workspace,
+                                cancel=conn.stop,
+                                approval=conn.resolve_approval,
+                                run_id=run_id,
+                            )
+                        except RuntimeError:
+                            task.cancel()
+                            await conn.send_busy()
+                            continue
+                    conn.attach_task(task)
             elif isinstance(message, SelectBranchMessage):
                 if conn.busy or active_session_task(session_id) is not None:
                     await conn.send_busy()
@@ -3431,6 +3839,52 @@ async def _guarded_run(
         finally:
             if conn.detached:
                 await conn.close()
+
+
+async def _restored_research(store: SessionStore, session_id: str) -> dict[str, Any]:
+    """The last research run's basis, and an interrupted run that can resume."""
+
+    restored: dict[str, Any] = {}
+    try:
+        rows = await store.research_runs(session_id, 5)
+    except (OSError, sqlite3.Error, SessionStoreError):
+        _log.warning("Research run state unavailable", exc_info=True)
+        return restored
+    for row in rows:
+        if row.basis and "basis" not in restored:
+            restored["basis"] = row.basis
+        if row.stage == "delivered" or "resumable" in restored:
+            continue
+        run = await store.get_run(row.run_id)
+        if run is not None and run.status in {"interrupted", "failed", "cancelled"}:
+            restored["resumable"] = {
+                "run_id": row.run_id,
+                "stage": row.stage,
+                "question": str(row.state.get("question") or "")[:500],
+                "updated_at": row.updated_at,
+            }
+    return restored
+
+
+async def _guarded_resume(conn: _Connection, run_id: str) -> None:
+    """Resume an interrupted research run; failures become wire errors."""
+
+    try:
+        problem = await conn.resume_research(run_id)
+    except WebSocketDisconnect:
+        _log.debug("Socket closed during research resume", exc_info=True)
+        return
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        _log.exception("Research resume failed")
+        problem = "The research run could not be resumed."
+    if problem is not None:
+        with reported_failure("_guarded_resume"):
+            await conn.send(
+                "error",
+                {"code": "research_resume_failed", "message": problem, "fatal": False},
+            )
 
 
 async def _replay_persisted_run(

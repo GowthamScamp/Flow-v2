@@ -8,6 +8,7 @@ from pathlib import Path
 from ..audit import redact_sensitive
 from .models import (
     ACTIVE_PROVIDER_KINDS,
+    KEYED_SEARCH_KINDS,
     AppSettings,
     MemorySecretUpdate,
     ModelInfo,
@@ -20,7 +21,6 @@ from .models import (
     SearchProfile,
     SearchProfileCreate,
     SearchProfileHealth,
-    SearchProfileKind,
     SearchProfilePublic,
     SearchProfileUpdate,
     WorkspaceProfile,
@@ -358,7 +358,7 @@ class SettingsService:
             **({"id": request.id} if request.id else {}),
         )
         api_key = request.api_key.get_secret_value() if request.api_key else None
-        if profile.kind is not SearchProfileKind.TAVILY and api_key:
+        if profile.kind not in KEYED_SEARCH_KINDS and api_key:
             raise SettingsValidationError(
                 f"{profile.kind.value} profiles do not use API keys"
             )
@@ -386,7 +386,7 @@ class SettingsService:
         SearchProfile.model_validate(candidate_data)
 
         api_key = request.api_key.get_secret_value() if request.api_key else None
-        if api_key and current.kind is not SearchProfileKind.TAVILY:
+        if api_key and current.kind not in KEYED_SEARCH_KINDS:
             raise SettingsValidationError(
                 f"{current.kind.value} profiles do not use API keys"
             )
@@ -424,10 +424,10 @@ class SettingsService:
         self, profile_id: str, variable_name: str
     ) -> SearchProfilePublic:
         profile = self.store.get_search_profile(profile_id)
-        # Only Tavily authenticates. The model validator would also reject this
-        # on assignment, but as an unhandled ValidationError; refusing here
+        # Only keyed kinds authenticate. The model validator would also reject
+        # this on assignment, but as an unhandled ValidationError; refusing here
         # keeps the failure the same shape as the create/update paths.
-        if profile.kind is not SearchProfileKind.TAVILY:
+        if profile.kind not in KEYED_SEARCH_KINDS:
             raise SettingsValidationError(
                 f"{profile.kind.value} profiles do not use API keys"
             )

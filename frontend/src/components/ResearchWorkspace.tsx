@@ -55,6 +55,7 @@ function ReportEditor({
     key: string;
     citations: ReportCitation[];
     sources: ResearchSource[];
+    notes: ResearchNote[];
   } | null>(null);
   const [status, setStatus] = useState("");
   const current = artifacts.find((item) => item.id === selected) ?? artifacts[0];
@@ -69,6 +70,9 @@ function ReportEditor({
   activeEvidenceKey.current = evidenceKey;
   const citations = evidence?.key === evidenceKey ? evidence.citations : [];
   const sources = evidence?.key === evidenceKey ? evidence.sources : [];
+  const reportNotes = evidence?.key === evidenceKey ? evidence.notes : [];
+  const verification = current?.metadata.verification as
+    { checked?: number; supported?: number; partial?: number; unsupported?: number } | undefined;
 
   useEffect(() => {
     const artifact = currentRef.current;
@@ -108,13 +112,18 @@ function ReportEditor({
       return;
     }
     let active = true;
-    void Promise.all([backend.reportCitations(currentId), backend.sources(sessionId)])
-      .then(([nextCitations, nextSources]) => {
+    void Promise.all([
+      backend.reportCitations(currentId),
+      backend.sources(sessionId),
+      backend.notes(sessionId),
+    ])
+      .then(([nextCitations, nextSources, nextNotes]) => {
         if (!active) return;
         setEvidence({
           key: evidenceKey,
           citations: nextCitations,
           sources: nextSources,
+          notes: nextNotes,
         });
       })
       .catch((error) => {
@@ -191,6 +200,7 @@ function ReportEditor({
           key: requestedEvidenceKey,
           citations: latest,
           sources: value?.key === requestedEvidenceKey ? value.sources : [],
+          notes: value?.key === requestedEvidenceKey ? value.notes : [],
         }));
         citation = latest.find((item) => item.citation_number === number);
       } catch (error) {
@@ -207,7 +217,19 @@ function ReportEditor({
     onOpenSource?.(citation.source_id);
   }
 
-  async function exportReport(format: "markdown" | "html" | "pdf") {
+  /** The excerpt behind citation [n], shown when the pointer rests on it. */
+  function citationExcerpt(number: number): string | undefined {
+    const citation = citations.find((item) => item.citation_number === number);
+    if (!citation) return undefined;
+    const note =
+      reportNotes.find((item) => item.id === citation.note_id) ??
+      reportNotes.find((item) => item.source_id === citation.source_id);
+    const source = sourceById.get(citation.source_id);
+    const where = source?.title || safeHostname(source?.url);
+    return note ? `“${note.excerpt}”${where ? ` — ${where}` : ""}` : where || undefined;
+  }
+
+  async function exportReport(format: "markdown" | "html" | "pdf" | "docx") {
     const requestedEvidenceKey = evidenceKey;
     try {
       setStatus(`Preparing ${format === "markdown" ? "Markdown" : format.toUpperCase()} export…`);
@@ -267,10 +289,17 @@ function ReportEditor({
             ? "Private · not retained"
             : dirty
               ? "Unsaved changes"
-              : current.metadata.citations_validated
-                ? `${citations.length} verified citation link${citations.length === 1 ? "" : "s"}`
-                : "Citation status unavailable"}
+              : verification && typeof verification.checked === "number"
+                ? `${(verification.supported ?? 0) + (verification.partial ?? 0)} of ${verification.checked} cited claims checked against their sources`
+                : current.metadata.citations_validated
+                  ? `${citations.length} verified citation link${citations.length === 1 ? "" : "s"}`
+                  : "Citations not checked"}
         </span>
+        {current.metadata.limited_sources === true && (
+          <span className="research-chip warning" title="No web search provider was configured">
+            Limited sources
+          </span>
+        )}
         {ephemeral ? (
           <>
             <button onClick={() => void copyPrivateReport()}>
@@ -294,7 +323,7 @@ function ReportEditor({
             <button disabled={!dirty} onClick={save}>
               Save
             </button>
-            {(["markdown", "html", "pdf"] as const).map((format) => (
+            {(["markdown", "html", "pdf", "docx"] as const).map((format) => (
               <button key={format} onClick={() => void exportReport(format)}>
                 {format === "markdown" ? "MD" : format.toUpperCase()}
               </button>
@@ -320,7 +349,11 @@ function ReportEditor({
       ) : (
         <div className="report-preview-layout">
           <article className="report-preview">
-            <MarkdownMessage text={draft} onCitation={(number) => void openCitation(number)} />
+            <MarkdownMessage
+              text={draft}
+              onCitation={(number) => void openCitation(number)}
+              citationTitle={citationExcerpt}
+            />
           </article>
           <aside className="report-citations" aria-label="Report citations">
             <header>
@@ -510,7 +543,17 @@ function SourceLibrary({
             <span>
               <strong>{source.title || safeHostname(source.url) || "Untitled source"}</strong>
               <small>{source.url}</small>
-              <em>{source.status}</em>
+              <em>
+                {[
+                  source.publisher,
+                  source.published_at?.slice(0, 10),
+                  typeof source.metadata.authority === "string"
+                    ? (AUTHORITY_LABEL[source.metadata.authority] ?? null)
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ") || source.status}
+              </em>
             </span>
           </button>
         ))}
@@ -587,7 +630,10 @@ function SourceLibrary({
                   <article key={note.id}>
                     <p>{note.note}</p>
                     <blockquote>{note.excerpt}</blockquote>
-                    <small>{note.question || "General research question"}</small>
+                    <small>
+                      {note.question || "General research question"}
+                      {note.locator ? ` · ${note.locator}` : ""}
+                    </small>
                   </article>
                 ))
               ) : (
@@ -627,6 +673,16 @@ function SourceLibrary({
     </div>
   );
 }
+
+const AUTHORITY_LABEL: Record<string, string> = {
+  standard: "standards body",
+  government: "government",
+  academic: "academic",
+  official_docs: "official docs",
+  reference: "reference",
+  news: "news",
+  community: "forum",
+};
 
 function groupNotes(notes: ResearchNote[]): Record<string, ResearchNote[]> {
   return notes.reduce<Record<string, ResearchNote[]>>((output, note) => {

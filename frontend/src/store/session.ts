@@ -8,6 +8,7 @@ import type { ArtifactRecord, UsageTotals } from "../api/types";
 import type { ResearchBasis } from "../api/types";
 import { ChatSocket, type Mode } from "../ws/client";
 import { useCodeGraphLive } from "./codeGraphLive";
+import { useResearchRun } from "./researchRun";
 import type {
   AgentState,
   AttachmentInfo,
@@ -318,6 +319,14 @@ export interface SessionState {
   /** Ask the backend to cancel the turn in flight. */
   stop: () => void;
   updateArtifact: (artifactId: string, content: string) => boolean;
+  /** Research: start the workers on the (possibly edited) plan. */
+  confirmResearchPlan: (brief: string, subQuestions: string[]) => boolean;
+  /** Research: direction for the run in progress ("focus more on X"). */
+  steerResearch: (text: string) => boolean;
+  /** Research: continue an interrupted run. */
+  resumeResearch: (runId: string) => boolean;
+  /** Research: no configured web search provider (key-free sources only). */
+  researchLimited: boolean;
 }
 
 let socket: ChatSocket | null = null;
@@ -442,10 +451,17 @@ function rebuildTimeline(history: RestoredMessage[]): TimelineItem[] {
   return items;
 }
 
-function promptMessage(text: string, attachments: AttachmentInfo[], branchFrom?: number) {
+function promptMessage(
+  text: string,
+  attachments: AttachmentInfo[],
+  branchFrom?: number,
+  mode?: Mode,
+) {
   return {
     type: "prompt" as const,
     text,
+    // Research runs carry their depth preset and budgets.
+    ...(mode === "research" ? { research: useResearchRun.getState().options() } : {}),
     ...(branchFrom !== undefined ? { branch_from: branchFrom } : {}),
     ...(attachments.length ? { attachments: attachments.map((item) => item.id) } : {}),
   };
@@ -574,6 +590,14 @@ export const useSession = create<SessionState>((set, get) => {
       useCodeGraphLive.getState().updated(ev.files, ev.version);
       return;
     }
+    // Research pipeline updates feed the run dock, not the transcript.
+    if (ev.type === "research_update") {
+      useResearchRun.getState().apply(ev.kind, ev.data);
+      return;
+    }
+    if (ev.type === "ready" && ev.research) {
+      useResearchRun.getState().setResumable(ev.research.resumable ?? null);
+    }
     set((s) => reduce(s, ev));
   }
 
@@ -665,7 +689,10 @@ export const useSession = create<SessionState>((set, get) => {
             if (pendingInitialPrompt !== undefined) {
               const prompt = pendingInitialPrompt;
               pendingInitialPrompt = undefined;
-              const sent = nextSocket.send(promptMessage(prompt, initialAttachments));
+              if (mode === "research") useResearchRun.getState().startRun();
+              const sent = nextSocket.send(
+                promptMessage(prompt, initialAttachments, undefined, mode),
+              );
               if (sent) {
                 set((state) => ({
                   busy: true,
@@ -858,8 +885,10 @@ export const useSession = create<SessionState>((set, get) => {
       const attachments = options.attachments ?? [];
       const branchFrom = options.branchFrom;
       if (get().connected) {
-        const ok = socket?.send(promptMessage(trimmed, attachments, branchFrom));
+        const mode = get().mode;
+        const ok = socket?.send(promptMessage(trimmed, attachments, branchFrom, mode));
         if (!ok) return false;
+        if (mode === "research") useResearchRun.getState().startRun();
         set((s) => {
           const base =
             branchFrom === undefined ? s.timeline : truncateAtPrompt(s.timeline, branchFrom);
@@ -973,6 +1002,36 @@ export const useSession = create<SessionState>((set, get) => {
     updateArtifact: (artifactId, content) =>
       Boolean(socket?.send({ type: "artifact_update", artifact_id: artifactId, content })),
 
+    confirmResearchPlan: (brief, subQuestions) =>
+      Boolean(
+        socket?.send({
+          type: "research_control",
+          action: "confirm_plan",
+          brief,
+          sub_questions: subQuestions.map((item) => item.trim()).filter(Boolean),
+        }),
+      ),
+
+    steerResearch: (text) => {
+      const trimmed = text.trim();
+      if (!trimmed) return false;
+      return Boolean(socket?.send({ type: "research_control", action: "steer", text: trimmed }));
+    },
+
+    resumeResearch: (runId) => {
+      if (get().busy) return false;
+      const sent = Boolean(
+        socket?.send({ type: "research_control", action: "resume", run_id: runId }),
+      );
+      if (sent) {
+        useResearchRun.getState().startRun();
+        set({ busy: true, stopping: false });
+      }
+      return sent;
+    },
+
+    researchLimited: false,
+
     reconnectNow: () => {
       set({ reconnectAttempt: 0, connectionHalted: false });
       socket?.reconnectNow();
@@ -1003,6 +1062,7 @@ const FRESH = {
   researchBasis: "model_knowledge" as ResearchBasis,
   researchWebAvailable: false,
   researchWarning: null as string | null,
+  researchLimited: false,
   taskProgress: null as TaskProgress | null,
   capabilities: null as CapabilitySnapshot | null,
   notifications: [] as NotificationEvent[],
@@ -1037,6 +1097,7 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
         researchBasis: ev.research?.basis ?? s.researchBasis,
         researchWebAvailable: ev.research?.web_search_available ?? s.researchWebAvailable,
         researchWarning: ev.research?.warning ?? null,
+        researchLimited: ev.research?.limited_sources ?? false,
       };
     }
 
@@ -1361,6 +1422,7 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
       return {
         researchBasis: ev.basis,
         researchWebAvailable: ev.webSearchAvailable,
+        ...(ev.limitedSources !== undefined ? { researchLimited: ev.limitedSources } : {}),
       };
 
     case "turn_end": {

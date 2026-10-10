@@ -1559,3 +1559,340 @@
   background: transparent;
   color: var(--text-faint);
 }
+
+/* --- Research run dock (ADR-030) ---------------------------------------
+   Sits above the composer: the plan to review, the workers, the budget
+   spent, the sources read, and the verification of the delivered report. */
+.research-dock {
+  display: grid;
+  gap: var(--friday-space-2);
+  margin: 0 var(--friday-space-4) var(--friday-space-2);
+  padding: var(--friday-space-2) var(--friday-space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--friday-radius-md);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-1);
+  font-size: var(--text-sm);
+}
+
+.research-dock > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--friday-space-2);
+}
+
+.research-dock-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--text-sm);
+}
+
+.research-dock-toggle .collapsed {
+  transform: rotate(-90deg);
+}
+
+.research-dock-body {
+  display: grid;
+  gap: var(--friday-space-2);
+  max-height: 22rem;
+  overflow-y: auto;
+}
+
+.research-resume {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--friday-space-2);
+  color: var(--text-soft);
+}
+
+.research-resume svg {
+  color: var(--warning);
+}
+
+.research-resume button,
+.research-clarify button,
+.research-plan-add,
+.research-plan-row button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--friday-radius-xs);
+  background: var(--surface);
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+}
+
+.research-resume button:hover,
+.research-clarify button:hover,
+.research-plan-add:hover,
+.research-plan-row button:hover:not(:disabled) {
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+
+.research-chip {
+  padding: 1px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+}
+
+.research-chip.warning {
+  border-color: color-mix(in srgb, var(--warning) 45%, var(--line));
+  color: var(--warning);
+}
+
+.research-clarify {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--friday-space-2);
+  color: var(--text-soft);
+}
+
+.research-clarify p {
+  margin: 0;
+}
+
+.research-plan-editor {
+  display: grid;
+  gap: var(--friday-space-2);
+}
+
+.research-plan-editor label,
+.research-plan-editor fieldset {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: var(--text-soft);
+}
+
+.research-plan-editor legend {
+  padding: 0;
+  margin-bottom: 4px;
+}
+
+.research-plan-editor textarea,
+.research-plan-row input {
+  width: 100%;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--friday-radius-xs);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+
+.research-plan-row {
+  display: flex;
+  gap: 4px;
+}
+
+.research-plan-add {
+  justify-self: start;
+}
+
+.research-start {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border: 1px solid var(--accent);
+  border-radius: var(--friday-radius-sm);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.research-start:disabled {
+  border-color: var(--line);
+  background: var(--surface-subtle);
+  color: var(--text-faint);
+}
+
+.research-note {
+  margin: 0;
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+  line-height: var(--leading-snug);
+}
+
+.research-subquestions {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.research-subquestions li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-soft);
+}
+
+.research-subquestions li.done svg {
+  color: var(--success);
+}
+
+.research-subquestions li.failed svg {
+  color: var(--danger);
+}
+
+.research-subquestions li.running {
+  color: var(--text);
+}
+
+.research-subquestions small {
+  color: var(--text-faint);
+}
+
+.research-meters {
+  display: grid;
+  gap: 3px;
+}
+
+.research-meter {
+  display: grid;
+  grid-template-columns: 4rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--friday-space-2);
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+}
+
+.research-meter progress {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.research-sources-live {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.research-sources-live li {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 16rem;
+  padding: 2px 8px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.research-sources-live span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.research-favicon {
+  flex: none;
+  border-radius: 2px;
+  color: var(--text-faint);
+}
+
+.research-contradictions,
+.research-steering {
+  display: grid;
+  gap: 3px;
+  color: var(--text-soft);
+}
+
+.research-contradictions strong {
+  color: var(--warning);
+}
+
+.research-contradictions ul,
+.research-steering ul {
+  margin: 0;
+  padding-left: 1.1rem;
+}
+
+.research-verification {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--text);
+}
+
+.research-verification svg {
+  color: var(--success);
+}
+
+.research-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--friday-space-2);
+  padding: 0 var(--friday-space-4);
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+}
+
+.research-options label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.research-options select,
+.research-budgets input {
+  padding: 2px 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--friday-radius-xs);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--text-xs);
+}
+
+.research-options-hint {
+  color: var(--text-faint);
+}
+
+.research-budgets summary {
+  cursor: pointer;
+  color: var(--text-soft);
+}
+
+.research-budgets[open] {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+}
+
+.research-budgets input {
+  width: 6rem;
+}
+
+.research-budgets p {
+  margin: 0;
+  color: var(--text-faint);
+}

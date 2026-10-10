@@ -5,7 +5,8 @@ from __future__ import annotations
 import hashlib
 import time
 
-from ..tools.research.notes import Note, NotesStore, Source
+from ..research.quality import classify, normalize_url
+from ..tools.research.notes import Note, NotesStore, Source, SourceMeta
 from .db import ResearchNoteRow, ResearchSourceRow, SessionStore
 
 
@@ -37,6 +38,7 @@ class ResearchPersistence:
         if not self._enabled:
             return None
         source_id = _stable_id("source", self._session_id, source.url)
+        meta = source.meta
         row = await self._store.upsert_research_source(
             source_id,
             self._session_id,
@@ -44,10 +46,18 @@ class ResearchPersistence:
             url=source.url,
             title=source.title or "",
             status="fetched",
-            metadata={"media_type": content_type[:200]},
+            metadata={
+                "media_type": content_type[:200],
+                "kind": meta.kind,
+                "authority": classify(source.url),
+            },
             content_hash=source.content_hash,
             retrieved_at=time.time(),
             error=None,
+            publisher=meta.publisher,
+            author=meta.author,
+            published_at=meta.published_at,
+            normalized_url=normalize_url(source.url),
         )
         document_id = _stable_id("document", row.id, source.content_hash)
         await self._store.upsert_research_document(
@@ -82,9 +92,11 @@ class ResearchPersistence:
             self._session_id,
             run_id=self._run_id,
             source_id=persistent_source_id,
-            question=self._question,
+            question=(note.question or self._question)[:2_000],
             excerpt=excerpt,
             note=note.text,
+            claim=note.text,
+            locator=note.locator,
         )
         self._note_ids[note.id] = row.id
         return row
@@ -110,7 +122,15 @@ class ResearchPersistence:
                 continue
             document = documents[0]
             source = notes.register_source(
-                row.url, document.content, title=row.title or None
+                row.url,
+                document.content,
+                title=row.title or None,
+                meta=SourceMeta(
+                    publisher=row.publisher,
+                    author=row.author,
+                    published_at=row.published_at,
+                    kind=str(row.metadata.get("kind") or "web"),
+                ),
             )
             self._source_ids[source.id] = row.id
             persistent_to_local[row.id] = source
@@ -120,7 +140,11 @@ class ResearchPersistence:
             note_source = persistent_to_local.get(note_row.source_id)
             if note_source is not None:
                 note = notes.add(
-                    note_row.note, note_source.url, excerpt=note_row.excerpt
+                    note_row.note,
+                    note_source.url,
+                    excerpt=note_row.excerpt,
+                    locator=note_row.locator,
+                    question=note_row.question or None,
                 )
                 self._note_ids[note.id] = note_row.id
 

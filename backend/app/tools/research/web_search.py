@@ -14,6 +14,7 @@ from typing import Any, ClassVar
 
 from ...search.base import AnswerSearchProvider
 from ..base import Tool, ToolContext, ToolResult
+from .scholarly import ranked_search_lines
 
 
 class WebSearchTool(Tool):
@@ -83,10 +84,9 @@ class WebSearchTool(Tool):
             return ToolResult.success(f"No results for “{query}”.")
 
         if answer is None:
-            lines = []
-            for i, r in enumerate(results, start=1):
-                lines.append(f"{i}. {r.title}\n   {r.url}\n   {r.snippet}")
-            return ToolResult.success("\n".join(lines))
+            # Ordered by relevance, authority and recency, each labelled, so
+            # primary and recent sources are read first (spec 7.6).
+            return ToolResult.success("\n".join(ranked_search_lines(query, results)))
 
         # Answer path: register the cited sources so they are citeable evidence
         # candidates, mirroring the fetch_page provenance flow (including the

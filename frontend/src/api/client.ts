@@ -620,7 +620,7 @@ export const backend = {
         `/reports/${encodeURIComponent(artifactId)}/citations`,
       )
     ).citations,
-  exportReport: async (artifactId: string, format: "markdown" | "html" | "pdf") => {
+  exportReport: async (artifactId: string, format: "markdown" | "html" | "pdf" | "docx") => {
     const token = await authToken();
     const bounded = boundedSignal(null, 120_000);
     let response: Response;
@@ -629,7 +629,12 @@ export const backend = {
       response = await fetch(`/api/v1/reports/${encodeURIComponent(artifactId)}/export`, {
         method: "POST",
         headers: {
-          accept: format === "pdf" ? "application/pdf" : "text/plain",
+          accept:
+            format === "pdf"
+              ? "application/pdf"
+              : format === "docx"
+                ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                : "text/plain",
           "content-type": "application/json",
           ...(token ? { authorization: `Bearer ${token}` } : {}),
         },
@@ -657,7 +662,49 @@ export const backend = {
     window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
   },
   audit: (limit = 100) => api<{ entries: Record<string, unknown>[] }>(`/audit?limit=${limit}`),
+  /** Add a public web page to the document library (SSRF-guarded server side). */
+  addDocumentFromUrl: (url: string) =>
+    api<LibraryDocument>(
+      "/documents/url",
+      { method: "POST", body: JSON.stringify({ url }) },
+      120_000,
+    ),
+  /**
+   * A site's icon as a data: URL, or null. Fetched with the auth header (an
+   * <img> cannot send one) and inlined because the CSP allows data: images.
+   */
+  favicon: async (host: string): Promise<string | null> => {
+    const cached = faviconCache.get(host);
+    if (cached !== undefined) return cached;
+    const pending = (async () => {
+      const token = await authToken();
+      const bounded = boundedSignal(null, 10_000);
+      try {
+        const response = await fetch(`/api/v1/favicon?host=${encodeURIComponent(host)}`, {
+          headers: token ? { authorization: `Bearer ${token}` } : {},
+          signal: bounded.signal,
+        });
+        if (response.status !== 200) return null;
+        const blob = await response.blob();
+        return await new Promise<string | null>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : null);
+          reader.onerror = () => resolve(null);
+          reader.readAsDataURL(blob);
+        });
+      } catch {
+        // No icon is an ordinary outcome; the trace shows a generic glyph.
+        return null;
+      } finally {
+        bounded.cleanup();
+      }
+    })();
+    faviconCache.set(host, pending);
+    return pending;
+  },
 };
+
+const faviconCache = new Map<string, Promise<string | null>>();
 
 export interface WorkspaceTreeNode {
   name: string;

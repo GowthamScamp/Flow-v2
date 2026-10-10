@@ -19,6 +19,8 @@ class SearchResult:
     title: str
     url: str
     snippet: str
+    #: Publication date when the provider reports one (ISO or free text).
+    published: str | None = None
 
 
 @dataclass

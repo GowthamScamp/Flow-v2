@@ -550,3 +550,62 @@ Short ADR-style records of significant choices made during the production overha
   - Languages outside the eight grammars are not indexed.
   - The optional model-written architecture summary (spec 6.6) is not built; the overview is computed
     locally.
+
+## ADR-030 — Research: an orchestrated, verified pipeline
+
+- **Status:** Implemented for Phase 7 (2026-10-10). The live eval (7.1/7.10) runs in Phase 9 with an
+  OpenRouter key the owner enters in Settings.
+- **Context:** Research was one agent loop with research tools. Three defects followed from that:
+  - a run with no stored evidence could still finish as a cited success (B-031);
+  - reports were stamped `citations_validated` without checking any claim (B-026);
+  - follow-up questions could not build on earlier evidence.
+- **Decision:** `backend/app/research/pipeline.py` drives each research turn through these stages:
+  - **Route:** decide between research, answering from existing evidence, plain chat, or clarifying.
+  - **Clarify:** at most three questions; a reply or "skip" continues.
+  - **Plan:** a brief and sub-questions, shown and editable. Standard and Deep wait for approval
+    (it can be switched off in settings); Quick never waits.
+  - **Workers:** one per sub-question, three in parallel, on a configurable cheaper model, each
+    with read-only tools only (`web_search`, `search_papers`, `search_wikipedia`, `fetch_page`,
+    `save_note`).
+  - **Reflect:** find gaps, contradictions and weak sources, and add sub-questions until the
+    evidence is saturated or a budget runs out.
+  - **Synthesize:** write the report from evidence notes only, with numbered sources.
+  - **Verify:** see the next decision.
+  - **Deliver:** code adds the verification note under "Limitations and confidence" and appends the
+    source list.
+- **Decision:** verification checks every cited unit (table row, list item, sentence) against the
+  excerpts of the notes from the sources it cites:
+  - a lexical check settles clear cases, and every number in the claim must appear in an excerpt;
+  - a judge model, which sees only the claim and the excerpts, settles the rest;
+  - an unsupported claim loses its citation and is marked *(unverified)*;
+  - `citations_validated` is true only when this check ran.
+  A run with no evidence delivers a labelled model-knowledge answer, never a cited report (B-031).
+- **Decision:** approving the plan, starting a Quick run or resuming is consent for that run's
+  workers to use `external_apis` tools without a prompt per call. A `deny` policy still denies.
+- **Decision:** budgets come from Quick/Standard/Deep presets, and per-run limits can only lower them:
+  - a run stops launching work when its sources, time or cost budget is spent;
+  - the source cap never interrupts a worker mid-read; `fetch_page` refuses new sources past it;
+  - the estimate before a run uses the model prices from the usage ledger.
+- **Decision:** a message sent while a run is going steers it (`research_control` / steer).
+- **Decision:** run state is stored per stage in `research_runs` (schema 13), and an interrupted run
+  resumes from its stage with its evidence carried forward. Follow-up turns reuse the
+  conversation's earlier verified notes.
+- **Decision:** sources and fetching:
+  - **Search providers:** Exa and Brave join Tavily as keyed providers, pinned to their official
+    HTTPS hosts.
+  - **Key-free sources:** arXiv, OpenAlex (no contact address is sent), Semantic Scholar and
+    Wikipedia. Paper abstracts register as citeable sources.
+  - **Polite fetching:** fetches use one honest user agent, honour robots.txt, are paced per host
+    (arXiv 3 s, Semantic Scholar about 1/s) and are cached for 24 h in app data.
+  - **Extraction:** trafilatura extracts the main content and keeps headings (B-032).
+  - **Ranking and dedupe:** results are ranked by relevance, authority and recency, with dates shown.
+    Sources are deduplicated by normalized URL and by content hash.
+- **Decision:** the "Limited sources" label shows in the run and in the report when no search
+  provider is configured or the configured one failed. The basis is restored on reopen (B-044).
+- **Decision:** reports export to Markdown, HTML, PDF and DOCX from one block parser, so tables
+  survive in every format (B-025). The library also ingests DOCX files and web pages by URL.
+- **Consequences:**
+  - Research costs more model calls than the single loop did; the presets and budgets bound it.
+  - The judge is a model, so verification is strong evidence, not proof. The lexical floor and the
+    per-number check catch the commonest failure: a changed figure.
+  - Exa, Brave and Tavily are verified only against recorded responses ("not run live").

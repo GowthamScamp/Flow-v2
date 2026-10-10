@@ -22,10 +22,13 @@ const MermaidDiagram = lazy(() => import("./MermaidDiagram"));
 export function MarkdownMessage({
   text,
   onCitation,
+  citationTitle,
   streaming = false,
 }: {
   text: string;
   onCitation?: (number: number) => void;
+  /** Hover text for a citation: the excerpt that supports it. */
+  citationTitle?: (number: number) => string | undefined;
   streaming?: boolean;
 }) {
   const blocks = useMemo(() => (streaming ? streamingMarkdown(text) : null), [text, streaming]);
@@ -34,19 +37,25 @@ export function MarkdownMessage({
       {blocks ? (
         <>
           {blocks.settled.map((block, index) => (
-            <MarkdownBody key={index} text={block} onCitation={onCitation} />
+            <MarkdownBody
+              key={index}
+              text={block}
+              onCitation={onCitation}
+              citationTitle={citationTitle}
+            />
           ))}
           {blocks.tail && (
             <MarkdownBody
               key={blocks.settled.length}
               text={blocks.tail}
               onCitation={onCitation}
+              citationTitle={citationTitle}
               streaming
             />
           )}
         </>
       ) : (
-        <MarkdownBody text={text} onCitation={onCitation} />
+        <MarkdownBody text={text} onCitation={onCitation} citationTitle={citationTitle} />
       )}
     </div>
   );
@@ -55,10 +64,12 @@ export function MarkdownMessage({
 const MarkdownBody = memo(function MarkdownBody({
   text,
   onCitation,
+  citationTitle,
   streaming = false,
 }: {
   text: string;
   onCitation?: (number: number) => void;
+  citationTitle?: (number: number) => string | undefined;
   streaming?: boolean;
 }) {
   const markdown = useMemo(
@@ -109,6 +120,7 @@ const MarkdownBody = memo(function MarkdownBody({
               className="citation-link"
               onClick={() => onCitation(number)}
               aria-label={`Open citation ${number}`}
+              title={citationTitle?.(number)}
             >
               {children}
             </button>
@@ -133,7 +145,7 @@ const MarkdownBody = memo(function MarkdownBody({
         );
       },
     }),
-    [onCitation, streaming],
+    [onCitation, citationTitle, streaming],
   );
 
   return (

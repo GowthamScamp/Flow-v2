@@ -98,7 +98,7 @@ class SessionImport(StrictRequest):
 
 
 class ReportExport(StrictRequest):
-    format: Literal["markdown", "html", "pdf"] = "markdown"
+    format: Literal["markdown", "html", "pdf", "docx"] = "markdown"
 
 
 class OllamaPullRequest(StrictRequest):
@@ -137,6 +137,12 @@ class DocumentCreate(StrictRequest):
         if not cleaned:
             raise ValueError("filename must not be empty")
         return cleaned[:200]
+
+
+class DocumentUrlCreate(StrictRequest):
+    """A public web page to read and add to the library."""
+
+    url: str = Field(min_length=8, max_length=2_048)
 
 
 class DocumentReindex(StrictRequest):
@@ -227,6 +233,7 @@ __all__ = [
     "CanvasUpdate",
     "DocumentCreate",
     "DocumentReindex",
+    "DocumentUrlCreate",
     "FileWrite",
     "OllamaPullRequest",
     "ProjectCreate",

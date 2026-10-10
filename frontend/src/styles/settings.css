@@ -900,3 +900,11 @@
   color: var(--text-soft);
   font-size: var(--text-sm);
 }
+
+/* A heading that splits one settings section into named groups. */
+.settings-subhead {
+  margin: var(--friday-space-3) 0 0;
+  color: var(--text);
+  font-size: var(--text-md);
+  font-weight: 600;
+}

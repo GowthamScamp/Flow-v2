@@ -15,6 +15,7 @@ import asyncio
 import hashlib
 import json
 import time
+from contextvars import ContextVar
 from typing import Any
 
 from .base import (
@@ -31,6 +32,13 @@ from .base import (
 from .validate import validate_against_schema
 
 _MAX_RAW_ARGUMENT_BYTES = 2 * 1024 * 1024
+
+#: The tool call executing in this task. Concurrent research workers each run
+#: in their own task, so a callback a tool invokes (announcing a source, say)
+#: can name its own call even while others are in flight.
+CURRENT_TOOL_CALL: ContextVar[str | None] = ContextVar(
+    "current_tool_call", default=None
+)
 
 
 class ToolRegistry:
@@ -60,6 +68,11 @@ class ToolRegistry:
         self._ctx.tool_timeout_seconds = timeout_seconds
         self._ctx.approval_timeout_seconds = approval_timeout_seconds
         self._ctx.command_allowlist = tuple(command_allowlist)
+
+    @property
+    def context(self) -> ToolContext:
+        """The context tools run with (research workers start from a copy)."""
+        return self._ctx
 
     def register(self, tool: Tool) -> None:
         if tool.name in self._tools or tool.name in self._aliases:
@@ -279,11 +292,13 @@ class ToolRegistry:
         previous_name = self._ctx.current_tool_name
         self._ctx.current_tool_call_id = tool_call_id
         self._ctx.current_tool_name = name
+        token = CURRENT_TOOL_CALL.set(tool_call_id)
         try:
             return await tool.execute(parsed.value, self._ctx)
         except Exception as exc:  # a tool bug shouldn't kill the turn
             return ToolResult.failure(f"{name} raised an unexpected error: {exc}")
         finally:
+            CURRENT_TOOL_CALL.reset(token)
             self._ctx.current_tool_call_id = previous_call_id
             self._ctx.current_tool_name = previous_name
 
@@ -309,6 +324,17 @@ def _approval_text(
         return (
             f"Read {url}" if url else "Read a web page",
             "open Friday fetches this page from its site.",
+        )
+    if name in {"search_papers", "search_wikipedia"}:
+        query = str(args.get("query", "")).strip()[:500]
+        service = (
+            "Wikipedia"
+            if name == "search_wikipedia"
+            else str(args.get("source") or "OpenAlex").replace("_", " ").title()
+        )
+        return (
+            f"Search {service} for “{query}”" if query else f"Search {service}",
+            f"The query is sent to {service}.",
         )
     return (
         f"Allow {name} for this action",
@@ -361,6 +387,8 @@ _TOOL_CAPABILITIES = {
     "run_tests": "code_execution",
     "web_search": "external_apis",
     "fetch_page": "external_apis",
+    "search_papers": "external_apis",
+    "search_wikipedia": "external_apis",
     # Chat-mode retrieval. Both read only what the user themselves put into the
     # app -- their own documents and their own past turns -- and neither touches
     # the workspace or the network, so they sit with the other reads.

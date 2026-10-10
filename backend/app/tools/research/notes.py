@@ -30,21 +30,38 @@ def _alias_key(value: str) -> str:
 
 
 @dataclass(frozen=True)
+class SourceMeta:
+    """What is known about who published a source and when."""
+
+    publisher: str | None = None
+    author: str | None = None
+    published_at: str | None = None
+    #: ``web``, ``paper``, ``encyclopedia``, ``library``...
+    kind: str = "web"
+
+
+@dataclass(frozen=True)
 class Source:
     id: int
     url: str
     title: str | None
     content: str
     content_hash: str
+    meta: SourceMeta = field(default_factory=SourceMeta)
 
 
 @dataclass
 class Note:
     id: int
+    #: The claim, in the researcher's words.
     text: str
     source: str
     excerpt: str | None = None
     source_id: int | None = None
+    #: Where in the source: a heading, page or section, when known.
+    locator: str | None = None
+    #: The sub-question this note answers.
+    question: str | None = None
 
 
 @dataclass
@@ -76,10 +93,20 @@ class NotesStore:
         *,
         title: str | None = None,
         aliases: list[str] | None = None,
+        meta: SourceMeta | None = None,
     ) -> Source:
         key = url.strip()
         existing = self.source_for(key)
         digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+        if existing is None and content.strip():
+            # The same document at another address (a mirror, a redirect the
+            # page did not declare) is one source with one citation number.
+            existing = next(
+                (item for item in self._sources if item.content_hash == digest), None
+            )
+            if existing is not None:
+                aliases = [*(aliases or []), key]
+                key = existing.url
         if existing is None:
             source = Source(
                 id=len(self._sources) + 1,
@@ -87,10 +114,18 @@ class NotesStore:
                 title=title,
                 content=content,
                 content_hash=digest,
+                meta=meta or SourceMeta(),
             )
             self._sources.append(source)
         else:
-            source = Source(existing.id, key, title, content, digest)
+            source = Source(
+                existing.id,
+                key,
+                title or existing.title,
+                content,
+                digest,
+                meta or existing.meta,
+            )
             self._sources[source.id - 1] = source
         for alias in [key, *(aliases or [])]:
             self._source_aliases[_alias_key(alias)] = source.id
@@ -104,7 +139,15 @@ class NotesStore:
             return None
         return self._sources[source_id - 1]
 
-    def add(self, text: str, source: str, *, excerpt: str | None = None) -> Note:
+    def add(
+        self,
+        text: str,
+        source: str,
+        *,
+        excerpt: str | None = None,
+        locator: str | None = None,
+        question: str | None = None,
+    ) -> Note:
         registered = self.source_for(source)
         note = Note(
             id=len(self._notes) + 1,
@@ -114,6 +157,8 @@ class NotesStore:
             source=registered.url if registered else source.strip(),
             excerpt=excerpt.strip() if excerpt else None,
             source_id=registered.id if registered else None,
+            locator=locator.strip()[:200] if locator else None,
+            question=question,
         )
         self._notes.append(note)
         if self._run_started:
@@ -138,6 +183,19 @@ class NotesStore:
 
     def source_fetched_this_run(self, source: Source) -> bool:
         return not self._run_started or source.id in self._run_source_ids
+
+    def carry_forward(self, notes: list[Note]) -> None:
+        """Make earlier, already-verified evidence citeable in this run.
+
+        A follow-up question in the same conversation reuses what was found
+        before: each note's excerpt was checked against its fetched source when
+        it was saved, so it stays valid evidence without fetching again.
+        """
+
+        for note in notes:
+            if note.source_id is not None:
+                self._run_source_ids.add(note.source_id)
+            self._run_note_ids.add(note.id)
 
     @property
     def grounding_active(self) -> bool:

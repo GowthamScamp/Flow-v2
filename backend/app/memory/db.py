@@ -39,7 +39,7 @@ from ..migrations import backup_before_upgrade, execute_statements
 from ..usage import ModelCallRecord, UsageReport, usage_totals
 from . import catalog, tree
 
-_SCHEMA_VERSION = 12
+_SCHEMA_VERSION = 13
 _T = TypeVar("_T")
 
 #: How long a deleted conversation can be restored before it is purged.
@@ -350,6 +350,24 @@ class ResearchSourceRow:
     content_hash: str | None
     retrieved_at: float | None
     error: str | None
+    publisher: str | None = None
+    author: str | None = None
+    published_at: str | None = None
+    normalized_url: str | None = None
+
+
+@dataclass
+class ResearchRunStateRow:
+    """One research run's pipeline stage and state, for resume."""
+
+    run_id: str
+    session_id: str
+    stage: str
+    state: dict[str, Any]
+    basis: str | None
+    preset: str | None
+    created_at: float
+    updated_at: float
 
 
 @dataclass
@@ -373,6 +391,8 @@ class ResearchNoteRow:
     note: str
     created_at: float
     updated_at: float
+    claim: str | None = None
+    locator: str | None = None
 
 
 def _document_row(row: sqlite3.Row) -> DocumentRow:
@@ -474,6 +494,7 @@ class SessionStore:
                 (10, self._migrate_to_10),
                 (11, self._migrate_to_11),
                 (12, self._migrate_to_12),
+                (13, self._migrate_to_13),
             )
             for version, apply in migrations:
                 if current < version:
@@ -621,6 +642,64 @@ class SessionStore:
         conn.execute(
             "INSERT OR IGNORE INTO session_migrations(version, applied_at) "
             "VALUES (12, ?)",
+            (time.time(),),
+        )
+
+    @staticmethod
+    def _migrate_to_13(conn: sqlite3.Connection) -> None:
+        """Research: the evidence model and resumable run state (ADR-030).
+
+        Sources gain publisher, author, publication date and a normalized URL
+        (deduplication); notes gain the claim and where in the source it sits.
+        ``research_runs`` keeps each run's stage and state so an interrupted
+        run can resume.
+        """
+
+        def add(table: str, columns: dict[str, str]) -> None:
+            existing = {
+                row["name"] for row in conn.execute(f"PRAGMA table_info({table})")
+            }
+            for name, definition in columns.items():
+                if name not in existing:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
+
+        add(
+            "research_sources",
+            {
+                "publisher": "TEXT",
+                "author": "TEXT",
+                "published_at": "TEXT",
+                "normalized_url": "TEXT",
+            },
+        )
+        add("research_notes", {"claim": "TEXT", "locator": "TEXT"})
+        conn.execute(
+            "UPDATE research_sources SET normalized_url = url "
+            "WHERE normalized_url IS NULL"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_sources_normalized "
+            "ON research_sources(session_id, normalized_url)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_sources_hash "
+            "ON research_sources(session_id, content_hash)"
+        )
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS research_runs ("
+            "run_id TEXT PRIMARY KEY, "
+            "session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, "
+            "stage TEXT NOT NULL, state_json TEXT NOT NULL, "
+            "basis TEXT, preset TEXT, "
+            "created_at REAL NOT NULL, updated_at REAL NOT NULL)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_research_runs_session "
+            "ON research_runs(session_id, updated_at DESC)"
+        )
+        conn.execute(
+            "INSERT OR IGNORE INTO session_migrations(version, applied_at) "
+            "VALUES (13, ?)",
             (time.time(),),
         )
 
@@ -1530,6 +1609,10 @@ class SessionStore:
             content_hash=row["content_hash"],
             retrieved_at=row["retrieved_at"],
             error=row["error"],
+            publisher=row["publisher"],
+            author=row["author"],
+            published_at=row["published_at"],
+            normalized_url=row["normalized_url"],
         )
 
     def _upsert_research_source_sync(
@@ -1544,6 +1627,10 @@ class SessionStore:
         content_hash: str | None,
         retrieved_at: float | None,
         error: str | None,
+        publisher: str | None = None,
+        author: str | None = None,
+        published_at: str | None = None,
+        normalized_url: str | None = None,
     ) -> ResearchSourceRow:
         if not source_id or not session_id or not url or not status:
             raise ValueError("source_id, session_id, url, and status are required")
@@ -1564,19 +1651,40 @@ class SessionStore:
             ).fetchone()
             # URL is the natural identity within a session. Reuse the existing
             # ID so refreshing a source cannot orphan its documents and notes.
+            # The same page under another spelling (normalized URL) or at
+            # another address (identical content) is the same source too.
+            if by_url is None and by_id is None:
+                for column, value in (
+                    ("normalized_url", normalized_url),
+                    ("content_hash", content_hash),
+                ):
+                    if not value:
+                        continue
+                    by_url = conn.execute(
+                        f"SELECT id FROM research_sources "
+                        f"WHERE session_id=? AND {column}=? LIMIT 1",
+                        (session_id, value),
+                    ).fetchone()
+                    if by_url is not None:
+                        break
             effective_id = by_url["id"] if by_url is not None else source_id
             conn.execute(
                 "INSERT INTO research_sources "
                 "(id, session_id, run_id, url, title, "
                 "status, metadata_json, content_hash, "
-                "retrieved_at, error) VALUES (?,?,?,?,?,?,?,?,?,?) "
+                "retrieved_at, error, publisher, author, published_at, "
+                "normalized_url) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
                 "ON CONFLICT(id) DO UPDATE SET "
                 "run_id=excluded.run_id, "
                 "title=excluded.title, "
                 "status=excluded.status, metadata_json=excluded.metadata_json, "
                 "content_hash=excluded.content_hash, "
                 "retrieved_at=excluded.retrieved_at, "
-                "error=excluded.error",
+                "error=excluded.error, "
+                "publisher=COALESCE(excluded.publisher, publisher), "
+                "author=COALESCE(excluded.author, author), "
+                "published_at=COALESCE(excluded.published_at, published_at), "
+                "normalized_url=COALESCE(normalized_url, excluded.normalized_url)",
                 (
                     effective_id,
                     session_id,
@@ -1588,6 +1696,10 @@ class SessionStore:
                     content_hash,
                     retrieved_at,
                     error,
+                    publisher,
+                    author,
+                    published_at,
+                    normalized_url or url,
                 ),
             )
             row = conn.execute(
@@ -1706,6 +1818,8 @@ class SessionStore:
             note=row["note"],
             created_at=row["created_at"],
             updated_at=row["updated_at"],
+            claim=row["claim"],
+            locator=row["locator"],
         )
 
     def _upsert_research_note_sync(
@@ -1717,6 +1831,8 @@ class SessionStore:
         question: str,
         excerpt: str,
         note: str,
+        claim: str | None = None,
+        locator: str | None = None,
     ) -> ResearchNoteRow:
         if not note_id or not session_id or not source_id or not excerpt or not note:
             raise ValueError(
@@ -1748,12 +1864,13 @@ class SessionStore:
                 "INSERT INTO research_notes "
                 "(id, session_id, run_id, source_id, "
                 "question, excerpt, note, created_at, "
-                "updated_at) "
-                "VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
+                "updated_at, claim, locator) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
                 "run_id=excluded.run_id, "
                 "question=excluded.question, "
                 "excerpt=excluded.excerpt, "
-                "note=excluded.note, updated_at=excluded.updated_at",
+                "note=excluded.note, updated_at=excluded.updated_at, "
+                "claim=excluded.claim, locator=excluded.locator",
                 (
                     note_id,
                     session_id,
@@ -1764,6 +1881,8 @@ class SessionStore:
                     note,
                     now,
                     now,
+                    claim if claim is not None else note,
+                    locator,
                 ),
             )
             row = conn.execute(
@@ -2376,6 +2495,10 @@ class SessionStore:
         content_hash: str | None = None,
         retrieved_at: float | None = None,
         error: str | None = None,
+        publisher: str | None = None,
+        author: str | None = None,
+        published_at: str | None = None,
+        normalized_url: str | None = None,
     ) -> ResearchSourceRow:
         return await asyncio.to_thread(
             self._upsert_research_source_sync,
@@ -2389,6 +2512,10 @@ class SessionStore:
             content_hash,
             retrieved_at,
             error,
+            publisher,
+            author,
+            published_at,
+            normalized_url,
         )
 
     async def research_source(self, source_id: str) -> ResearchSourceRow | None:
@@ -2619,6 +2746,8 @@ class SessionStore:
         note: str,
         run_id: str | None = None,
         question: str = "",
+        claim: str | None = None,
+        locator: str | None = None,
     ) -> ResearchNoteRow:
         return await asyncio.to_thread(
             self._upsert_research_note_sync,
@@ -2629,6 +2758,8 @@ class SessionStore:
             question,
             excerpt,
             note,
+            claim,
+            locator,
         )
 
     async def research_note(self, note_id: str) -> ResearchNoteRow | None:
@@ -2647,6 +2778,100 @@ class SessionStore:
 
     async def delete_research_note(self, note_id: str) -> bool:
         return await asyncio.to_thread(self._delete_research_note_sync, note_id)
+
+    # -- research run state (resume) ------------------------------------------
+
+    def _save_research_run_sync(
+        self,
+        run_id: str,
+        session_id: str,
+        stage: str,
+        state: dict[str, Any],
+        basis: str | None,
+        preset: str | None,
+    ) -> None:
+        now = time.time()
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO research_runs (run_id, session_id, stage, state_json, "
+                "basis, preset, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?) "
+                "ON CONFLICT(run_id) DO UPDATE SET stage=excluded.stage, "
+                "state_json=excluded.state_json, basis=excluded.basis, "
+                "preset=excluded.preset, updated_at=excluded.updated_at",
+                (
+                    run_id,
+                    session_id,
+                    stage,
+                    json.dumps(state, separators=(",", ":"), default=str),
+                    basis,
+                    preset,
+                    now,
+                    now,
+                ),
+            )
+
+    @staticmethod
+    def _to_research_run_row(row: sqlite3.Row) -> ResearchRunStateRow:
+        try:
+            state = json.loads(row["state_json"])
+        except (json.JSONDecodeError, TypeError):
+            state = {}
+        return ResearchRunStateRow(
+            run_id=row["run_id"],
+            session_id=row["session_id"],
+            stage=row["stage"],
+            state=state if isinstance(state, dict) else {},
+            basis=row["basis"],
+            preset=row["preset"],
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+        )
+
+    def _research_run_sync(self, run_id: str) -> ResearchRunStateRow | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM research_runs WHERE run_id=?", (run_id,)
+            ).fetchone()
+        return None if row is None else self._to_research_run_row(row)
+
+    def _research_runs_sync(
+        self, session_id: str, limit: int
+    ) -> list[ResearchRunStateRow]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM research_runs WHERE session_id=? "
+                "ORDER BY updated_at DESC LIMIT ?",
+                (session_id, max(1, min(limit, 100))),
+            ).fetchall()
+        return [self._to_research_run_row(row) for row in rows]
+
+    async def save_research_run(
+        self,
+        run_id: str,
+        session_id: str,
+        *,
+        stage: str,
+        state: dict[str, Any],
+        basis: str | None = None,
+        preset: str | None = None,
+    ) -> None:
+        await asyncio.to_thread(
+            self._save_research_run_sync,
+            run_id,
+            session_id,
+            stage,
+            state,
+            basis,
+            preset,
+        )
+
+    async def research_run(self, run_id: str) -> ResearchRunStateRow | None:
+        return await asyncio.to_thread(self._research_run_sync, run_id)
+
+    async def research_runs(
+        self, session_id: str, limit: int = 10
+    ) -> list[ResearchRunStateRow]:
+        return await asyncio.to_thread(self._research_runs_sync, session_id, limit)
 
     async def replace_citations(
         self, artifact_id: str, citations: list[dict[str, Any]]

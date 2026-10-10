@@ -156,6 +156,17 @@ class SearchProfileKind(StrEnum):
     SEARXNG = "searxng"
     PERPLEXICA = "perplexica"
     DUCKDUCKGO = "duckduckgo"
+    EXA = "exa"
+    BRAVE = "brave"
+
+
+#: Search kinds that authenticate with an API key. Each is pinned to its
+#: official HTTPS host, so a stored key can only ever go there.
+KEYED_SEARCH_KINDS = frozenset(
+    {SearchProfileKind.TAVILY, SearchProfileKind.EXA, SearchProfileKind.BRAVE}
+)
+EXA_DEFAULT_BASE_URL = "https://api.exa.ai"
+BRAVE_DEFAULT_BASE_URL = "https://api.search.brave.com"
 
 
 class SearchProfileHealth(StrEnum):
@@ -412,6 +423,8 @@ def normalize_search_base_url(kind: SearchProfileKind | str, value: str | None) 
         SearchProfileKind.SEARXNG: SEARXNG_DEFAULT_BASE_URL,
         SearchProfileKind.PERPLEXICA: PERPLEXICA_DEFAULT_BASE_URL,
         SearchProfileKind.DUCKDUCKGO: DUCKDUCKGO_DEFAULT_BASE_URL,
+        SearchProfileKind.EXA: EXA_DEFAULT_BASE_URL,
+        SearchProfileKind.BRAVE: BRAVE_DEFAULT_BASE_URL,
     }
     default = defaults[search_kind]
     raw = (value or default).strip()
@@ -465,6 +478,22 @@ def normalize_search_base_url(kind: SearchProfileKind | str, value: str | None) 
         if path not in {"", "/search"}:
             raise ValueError("Tavily base_url must not contain a custom API path")
         return TAVILY_DEFAULT_BASE_URL
+
+    for pinned_kind, pinned_url, label in (
+        (SearchProfileKind.EXA, EXA_DEFAULT_BASE_URL, "Exa"),
+        (SearchProfileKind.BRAVE, BRAVE_DEFAULT_BASE_URL, "Brave"),
+    ):
+        if search_kind is pinned_kind:
+            if (
+                parts.scheme != "https"
+                or hostname != urlsplit(pinned_url).hostname
+                or port not in {None, 443}
+                or path not in {"", "/search", "/res/v1/web/search"}
+            ):
+                raise ValueError(
+                    f"{label} base_url must use the official HTTPS API host"
+                )
+            return pinned_url
 
     if search_kind is SearchProfileKind.DUCKDUCKGO:
         if parts.scheme != "https" or hostname != "html.duckduckgo.com":
@@ -745,7 +774,7 @@ class SearchProfile(StrictModel):
         object.__setattr__(
             self, "base_url", normalize_search_base_url(self.kind, self.base_url)
         )
-        if self.kind is not SearchProfileKind.TAVILY and self.secret_ref is not None:
+        if self.kind not in KEYED_SEARCH_KINDS and self.secret_ref is not None:
             raise ValueError(
                 f"{self.kind.value} profiles do not accept API-key credentials"
             )
@@ -1091,7 +1120,7 @@ class ResearchSettings(StrictModel):
     # pattern is erased to a bare `string` in the OpenAPI schema, so the generated
     # client contract could not express the constraint the backend already enforces.
     search_backend: Literal[
-        "disabled", "tavily", "searxng", "perplexica", "duckduckgo"
+        "disabled", "tavily", "searxng", "perplexica", "duckduckgo", "exa", "brave"
     ] = "disabled"
     searxng_base_url: str | None = None
     max_sources: int = Field(default=20, ge=1, le=200)
@@ -1100,6 +1129,15 @@ class ResearchSettings(StrictModel):
     # selected profile is down or nothing is configured yet.
     fallback_enabled: bool = True
     fallback_cooldown_seconds: float = Field(default=120.0, ge=10.0, le=3_600.0)
+    # The orchestrated pipeline (ADR-030).
+    default_preset: Literal["quick", "standard", "deep"] = "standard"
+    #: Show the plan for approval before workers start (Standard and Deep).
+    review_plan: bool = True
+    #: Let the orchestrator ask up to three clarifying questions first.
+    clarify: bool = True
+    #: A cheaper provider profile for the parallel workers; None uses the
+    #: conversation's model.
+    worker_provider_id: str | None = Field(default=None, max_length=64)
 
 
 class CodeGraphSettings(StrictModel):

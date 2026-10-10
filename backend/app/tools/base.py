@@ -187,6 +187,8 @@ class ToolContext:
     # Per-run research limits from persisted application settings.
     max_sources: int | None = None
     fetch_timeout_seconds: float | None = None
+    # Research workers: the sub-question this context's notes answer.
+    question: str | None = None
     # Chat mode: the document library and the session's own past conversations.
     # None when semantic memory is switched off, which is what keeps the tools
     # unregistered rather than registered-and-always-empty.

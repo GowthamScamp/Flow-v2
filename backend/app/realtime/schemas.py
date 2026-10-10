@@ -16,6 +16,15 @@ class ClientMessageBase(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
 
+class ResearchOptions(ClientMessageBase):
+    """One research run's depth and budgets; limits only tighten the preset."""
+
+    preset: Literal["quick", "standard", "deep"] | None = None
+    max_sources: int | None = Field(default=None, ge=1, le=200)
+    max_minutes: float | None = Field(default=None, ge=1, le=120)
+    max_cost_usd: float | None = Field(default=None, ge=0, le=50)
+
+
 class PromptMessage(ClientMessageBase):
     type: Literal["prompt"]
     text: str = Field(max_length=64 * 1024)
@@ -26,6 +35,21 @@ class PromptMessage(ClientMessageBase):
     attachments: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(
         default_factory=list, max_length=10
     )
+    #: Research mode only: the depth preset and budgets for this run.
+    research: ResearchOptions | None = None
+
+
+class ResearchControlMessage(ClientMessageBase):
+    """Steer a running research run, approve its plan, or resume one."""
+
+    type: Literal["research_control"]
+    action: Literal["confirm_plan", "steer", "resume"]
+    brief: str | None = Field(default=None, max_length=3_000)
+    sub_questions: list[Annotated[str, Field(min_length=1, max_length=500)]] | None = (
+        Field(default=None, max_length=12)
+    )
+    text: str | None = Field(default=None, max_length=1_000)
+    run_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 class SelectBranchMessage(ClientMessageBase):
@@ -65,6 +89,7 @@ ClientMessage: TypeAlias = (
     | ArtifactUpdateMessage
     | TerminalInputMessage
     | CancelMessage
+    | ResearchControlMessage
 )
 
 CLIENT_MESSAGE_ADAPTER: TypeAdapter[ClientMessage] = TypeAdapter(

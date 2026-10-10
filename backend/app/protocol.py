@@ -172,6 +172,8 @@ def canonical_event_payloads(event: AgentEvent) -> list[tuple[str, dict[str, Any
         ]
     if event.type == "error":
         return [("error", error_fields(event.code, event.message))]
+    if event.type == "research":
+        return [("research_update", {**event.data, "kind": event.kind})]
     # ``turn_end`` is emitted centrally by the connection as exactly one
     # ``run_completed`` after persistence has had a chance to finish.
     return []

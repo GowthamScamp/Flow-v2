@@ -78,6 +78,10 @@ const bootstrap: Bootstrap = {
       fetch_timeout_seconds: 20,
       fallback_enabled: true,
       fallback_cooldown_seconds: 120,
+      default_preset: "standard",
+      review_plan: true,
+      clarify: true,
+      worker_provider_id: null,
     },
     code_graph: {
       enabled: true,

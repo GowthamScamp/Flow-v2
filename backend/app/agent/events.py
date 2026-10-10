@@ -201,6 +201,19 @@ class TurnEndEvent:
     type: Literal["turn_end"] = "turn_end"
 
 
+@dataclass
+class ResearchEvent:
+    """A research pipeline update: stage, plan, worker, verification...
+
+    ``kind`` names the update and ``data`` carries its fields; the wire event
+    is ``research_update`` with both flattened into the payload.
+    """
+
+    kind: str
+    data: dict[str, Any] = field(default_factory=dict)
+    type: Literal["research"] = "research"
+
+
 AgentEvent = (
     StateEvent
     | TextDeltaEvent
@@ -214,4 +227,5 @@ AgentEvent = (
     | RetryEvent
     | ErrorEvent
     | TurnEndEvent
+    | ResearchEvent
 )

@@ -52,11 +52,13 @@ from .logging_setup import configure_logging, install_loop_exception_handler
 from .memory.db import SessionStore
 from .memory.vector import active_vector_name
 from .rag.limits import LIBRARY_UPLOAD_BODY
+from .research.web import default_policy, install_policy
 from .run_registry import shutdown_session_runs
 from .sandbox.select import active_sandbox_name
 from .search.select import active_search_name
 from .services import shutdown_services
 from .terminal import terminal_socket
+from .tools.research.fetch_page import fetch_robots
 from .ws import chat_socket
 
 
@@ -77,10 +79,14 @@ async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
         # Deletions whose undo window ran out while the app was closed.
         if await store.purge_deleted():
             await attachment_service(store).purge_unreferenced()
+        # Research reads the web politely: paced per host, robots.txt honoured,
+        # pages cached in app data (ADR-030).
+        install_policy(default_policy(config_module.config.data_dir, fetch_robots))
         try:
             yield
         finally:
             # Reap process-owned work before closing its diagnostic handlers.
+            install_policy(None)
             await shutdown_session_runs()
             await shutdown_services()
             await shutdown_codegraph()

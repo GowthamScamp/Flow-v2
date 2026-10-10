@@ -25,7 +25,7 @@ from ..audit import redact_sensitive
 from ..memory.db import DocumentRow, SessionStore
 from ..memory.vector import VectorStore
 from .chunker import chunk_text
-from .ingest import extract_text, guess_media_type
+from .ingest import IngestError, extract_text, guess_media_type
 
 #: How many chunks a single search returns. Enough context to answer from,
 #: small enough that the model still reads all of it.
@@ -100,6 +100,26 @@ class LibraryService:
         )
         async with _document_lock(document.id):
             await self._index(document.id, filename, text)
+        indexed = await self._store.document(document.id)
+        assert indexed is not None
+        return indexed
+
+    async def add_text(
+        self, text: str, *, title: str, source: str, media_type: str
+    ) -> DocumentRow:
+        """Index text that was read elsewhere (a web page the user added)."""
+
+        cleaned = text.strip()
+        if not cleaned:
+            raise IngestError("no readable text was found at that address.")
+        document = await self._store.add_document(
+            title=title[:200] or source[:200],
+            source=source[:2_000],
+            media_type=media_type,
+            byte_size=len(cleaned.encode("utf-8")),
+        )
+        async with _document_lock(document.id):
+            await self._index(document.id, document.title, cleaned)
         indexed = await self._store.document(document.id)
         assert indexed is not None
         return indexed

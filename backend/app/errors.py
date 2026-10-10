@@ -86,6 +86,9 @@ class ErrorCode(StrEnum):
     REPORT_NOT_FOUND = "report_not_found"
     REPORT_TOO_LARGE = "report_too_large"
     REQUEST_TOO_LARGE = "request_too_large"
+    RESEARCH_NOT_RUNNING = "research_not_running"
+    RESEARCH_PLAN_NOT_PENDING = "research_plan_not_pending"
+    RESEARCH_RESUME_FAILED = "research_resume_failed"
     RUN_ERROR = "run_error"
     RUN_CANCELLED = "run_cancelled"
     RUN_FAILED = "run_failed"
@@ -172,6 +175,8 @@ def _recovery_hint(code: ErrorCode) -> str:
         return "Wait for the code graph to finish building, or rebuild it."
     if value.startswith(("document_", "library_", "source_")):
         return "Check that the source is available and supported, then retry."
+    if value.startswith("research_"):
+        return "Check the research panel: start a run, approve its plan, or resume it."
     if value.startswith("search_"):
         return "Test the search profile in Settings or select another provider."
     if value.startswith("memory_"):

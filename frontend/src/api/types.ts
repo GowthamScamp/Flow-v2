@@ -1,5 +1,6 @@
 export type ProviderKind = "ollama" | "openrouter" | "vllm" | "anthropic" | "openai_compatible";
-export type SearchProfileKind = "tavily" | "searxng" | "perplexica" | "duckduckgo";
+export type SearchProfileKind =
+  "tavily" | "searxng" | "perplexica" | "duckduckgo" | "exa" | "brave";
 
 /** Which corpora Perplexica searches. Other providers have no corpus concept. */
 export type SearchSource = "web" | "academic" | "discussions";
@@ -302,12 +303,17 @@ export interface AppSettings {
   };
   research: {
     selected_search_profile_id: string | null;
-    search_backend: "disabled" | "tavily" | "searxng" | "perplexica" | "duckduckgo";
+    search_backend:
+      "disabled" | "tavily" | "searxng" | "perplexica" | "duckduckgo" | "exa" | "brave";
     searxng_base_url: string | null;
     max_sources: number;
     fetch_timeout_seconds: number;
     fallback_enabled: boolean;
     fallback_cooldown_seconds: number;
+    default_preset: "quick" | "standard" | "deep";
+    review_plan: boolean;
+    clarify: boolean;
+    worker_provider_id: string | null;
   };
   code_graph: {
     enabled: boolean;
@@ -565,6 +571,9 @@ export interface ResearchSource {
   content_hash: string | null;
   retrieved_at: number | null;
   error: string | null;
+  publisher?: string | null;
+  author?: string | null;
+  published_at?: string | null;
 }
 
 export interface ResearchDocument {
@@ -586,6 +595,9 @@ export interface ResearchNote {
   note: string;
   created_at: number;
   updated_at: number;
+  claim?: string | null;
+  /** Where in the source: a heading, page or section. */
+  locator?: string | null;
 }
 
 export interface ReportCitation {

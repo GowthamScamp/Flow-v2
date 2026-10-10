@@ -12,7 +12,7 @@ testing.** Continue in dependency order. Syntax/types/contracts/formatting/secre
 feature tests, browser checks, performance, packages and acceptance are deferred to the final phase.
 Feasibility spikes and baseline measurements remain required design inputs. Untested implementation
 is recorded separately and is not counted as verified completion. Verified baseline: **15/81 complete,
-66 pending**. Implemented through **Phase 6 (6.0–6.7)**; current implementation: **Phase 7 Research**.
+66 pending**. Implemented through **Phase 7 (7.1–7.10)**; current implementation: **Phase 8 Hardening**.
 
 **Phase 2 — Shared core: implemented.** Phase 1's locally achievable work is verified;
 task 1.4 still lacks live OpenRouter recordings. The owner approved the complete Windows production-readiness
@@ -21,6 +21,52 @@ plan on 2026-10-03 and requested execution, with explicit cross-checks against r
 ## Execution ledger
 
 ### Implemented, awaiting consolidated verification
+
+- **Phase 7 Research (2026-10-10), tasks 7.1–7.10 (ADR-030):**
+  - **7.1 Eval:** `backend/evals/research/` has 15 questions with key facts and good-source domains,
+    and `score.py` for correctness, citation accuracy and good-source rate. `--legacy` scores the
+    old single loop for the before/after.
+    - Not run yet: it needs a live model. Phase 9 runs it with OpenRouter, within the $5 cap.
+  - **7.2 Pipeline:** route → clarify → editable plan → parallel read-only workers → reflect →
+    evidence-only synthesis → per-claim verification → deliver.
+    - "Limitations and confidence" is enforced in code.
+    - Steering, plan approval, resume, and follow-ups that reuse prior evidence.
+    - Fixes B-026 and B-031.
+  - **7.3 Evidence (schema 13):**
+    - Sources gain publisher, author, published date and normalized URL; notes gain claim and
+      locator.
+    - Dedupe by normalized URL and by content hash.
+    - `research_runs` stores stage state for resume.
+  - **7.4 Sources:**
+    - Exa and Brave as keyed search providers, pinned to their official hosts.
+    - `search_papers` (OpenAlex, arXiv, Semantic Scholar; abstracts are citeable) and
+      `search_wikipedia`.
+    - DOCX and URL ingest into the library.
+  - **7.5 Fetching:** trafilatura main content that keeps headings (B-032), honest user agent,
+    robots.txt, per-host pacing, and a 24 h page cache in app data. The SSRF guard is unchanged.
+  - **7.6 Quality:** relevance/authority/recency ranking; authority labels and dates in results and
+    in the source list.
+  - **7.7 Limited sources:** labelled in the run dock, the report and the source list; the basis is
+    restored on reopen (B-044).
+  - **7.8 Safety:**
+    - Workers hold only read tools.
+    - An injected page's "run_command" fails as an unknown tool.
+    - Fetched content is fenced as untrusted.
+  - **7.9 UI:**
+    - Composer: depth presets with budgets and a cost estimate; it stays enabled to steer a run.
+    - Run dock: the editable plan, workers, budget meters, sources with backend-proxied favicons
+      (data: URLs under the CSP), contradictions, steering, the verification summary, and Resume.
+    - Reports: the excerpt on citation hover, DOCX export, and tables in every format (B-025).
+    - Settings: default depth, plan review, clarifying questions, worker model, and the Exa and
+      Brave profile kinds.
+  - **Tests:**
+    - Backend: `test_research_pipeline.py` (10) and `test_research_support.py` (41); the research
+      WebSocket tests were ported to the pipeline.
+    - Frontend: the run store, dock and options tests.
+    - Found by the tests and fixed:
+      - the source cap cut off workers before they could save notes;
+      - the review-plan setting made Quick runs wait;
+      - concurrent workers lost their tool-call ids (now a context variable).
 
 - **Phase 6 Code graph (2026-10-09), tasks 6.0–6.7 (ADR-029, supersedes ADR-003):**
   - **6.0 Spike.** graphify's one-file update stayed at 50–98 s, so the incremental path became our own
@@ -509,7 +555,7 @@ approved plan are complete and are separate from these 81 implementation tasks.
 - [ ] Phase 4 (4.1–4.12): branches, Markdown, reasoning, attachments, search, presets, exports, Canvas and Projects.
 - [ ] Phase 5 (5.1–5.12): workspace confinement, permissions, tools, PTYs, checkpoints, review and resumable work.
 - [ ] Phase 6 (6.0–6.7): implemented 2026-10-09 (see ledger); consolidated verification in Phase 9.
-- [ ] Phase 7 (7.1–7.10): Research evaluation, evidence, sources, safe fetching, orchestration and claim verification.
+- [ ] Phase 7 (7.1–7.10): implemented 2026-10-10 (see ledger); live eval and acceptance in Phase 9.
 - [ ] Phase 8 (8.1–8.5): performance, accessibility, security, final Windows packages, notices and documentation.
 - [ ] Phase 9 (9.1–9.6): final fresh install, acceptance scenarios, independent review and measured report.
 
@@ -557,7 +603,7 @@ and the defect register.
 
 ## Next
 
-Implement Phase 7 (Research), then Phase 8; Phase 9 runs the consolidated tests, including the deferred 3.8.
+Implement Phase 8 (Hardening); Phase 9 runs the consolidated tests, the live research eval, and the deferred 3.8.
 The owner requests implementation first across all phases, with consolidated testing afterward.
 Migration backups (1.10) already precede all further schema work.
 
@@ -569,6 +615,7 @@ Full records in [docs/DECISIONS.md](docs/DECISIONS.md):
 - ADR-002 keep CodeMirror 6 — accepted
 - ADR-003 hybrid graph engine — superseded by ADR-029
 - ADR-029 own tree-sitter code graph index — implemented (Phase 6)
+- ADR-030 orchestrated, verified research pipeline — implemented (Phase 7)
 - ADR-004 Sigma.js + graphology renderer — accepted (dagre default)
 - ADR-005 should-haves in scope (chat web tools, canvas, projects; MCP deferred) — accepted
 - ADR-006 live verification on Ollama + OpenRouter, fixtures for the rest — accepted

@@ -140,7 +140,13 @@ def test_v1_research_ready_and_run_snapshot_use_selected_profile(v1_runtime):
         assert ready["payload"]["adapters"]["search"] == "auto:tavily"
         assert secret not in json.dumps(ready)
 
-        socket.send_json({"type": "prompt", "text": "Investigate the evidence."})
+        socket.send_json(
+            {
+                "type": "prompt",
+                "text": "Investigate the evidence.",
+                "research": {"preset": "quick"},
+            }
+        )
         while True:
             event = socket.receive_json()
             if event["type"] == "run_completed":
@@ -220,5 +226,8 @@ def test_v1_research_without_profile_and_fallback_disabled_uses_model_knowledge(
         "web_search_available": False,
         "search_profile_id": None,
         "warning": None,
+        # No configured provider: key-free sources only (spec 7.7).
+        "limited_sources": True,
+        "resumable": None,
     }
     assert "environment-fallback-must-not-be-used" not in json.dumps(event)

@@ -35,7 +35,7 @@ export function ResearchSection({
   const [sources, setSources] = useState<SearchSource[]>(["web"]);
   const [systemInstructions, setSystemInstructions] = useState("");
   const [status, setStatus] = useState<Record<string, string>>({});
-  const keyRequired = kind === "tavily";
+  const keyRequired = KEYED_KINDS.has(kind);
 
   /** Point the draft at a profile (or none) without saving it. */
   function applySelection(profile: SearchProfile | null) {
@@ -172,7 +172,7 @@ export function ResearchSection({
               type="radio"
               name="search-profile"
               disabled={
-                !profile.enabled || (profile.kind === "tavily" && !profile.api_key_configured)
+                !profile.enabled || (KEYED_KINDS.has(profile.kind) && !profile.api_key_configured)
               }
               checked={research.selected_search_profile_id === profile.id}
               onChange={() => selectProfile(profile)}
@@ -189,7 +189,7 @@ export function ResearchSection({
           <div className="settings-card-meta">
             <span className={`health-pill ${profile.last_health}`}>{profile.last_health}</span>
             <span>
-              {profile.kind !== "tavily"
+              {!KEYED_KINDS.has(profile.kind)
                 ? "No key required"
                 : profile.api_key_configured
                   ? "Key stored"
@@ -219,7 +219,7 @@ export function ResearchSection({
           <SelectRow
             label="Search service"
             value={kind}
-            options={["tavily", "perplexica", "searxng", "duckduckgo"]}
+            options={["tavily", "exa", "brave", "perplexica", "searxng", "duckduckgo"]}
             onChange={(value) => {
               const next = value as SearchProfileKind;
               setKind(next);
@@ -237,7 +237,7 @@ export function ResearchSection({
             value={baseUrl}
             onChange={setBaseUrl}
             mono
-            readOnly={kind === "tavily" || kind === "duckduckgo"}
+            readOnly={KEYED_KINDS.has(kind) || kind === "duckduckgo"}
           />
           {keyRequired && (
             <label className="setting-row">
@@ -352,6 +352,44 @@ export function ResearchSection({
         </button>
       )}
 
+      <h4 className="settings-subhead">Research runs</h4>
+      <SelectRow
+        label="Default depth"
+        value={research.default_preset}
+        options={["quick", "standard", "deep"]}
+        labels={{ quick: "Quick", standard: "Standard", deep: "Deep" }}
+        onChange={(value) =>
+          patch({ default_preset: value as DraftProps["draft"]["research"]["default_preset"] })
+        }
+      />
+      <ToggleRow
+        label="Show the plan for approval before research starts"
+        checked={research.review_plan}
+        onChange={(review_plan) => patch({ review_plan })}
+      />
+      <ToggleRow
+        label="Ask clarifying questions when a question is ambiguous"
+        checked={research.clarify}
+        onChange={(clarify) => patch({ clarify })}
+      />
+      <p className="settings-hint">
+        Quick runs never pause: they skip both. Standard and Deep runs pause for the plan when this
+        is on; you can edit the sub-questions before the workers start.
+      </p>
+      <SelectRow
+        label="Model for research workers"
+        value={research.worker_provider_id ?? ""}
+        options={["", ...bootstrap.providers.filter((p) => p.enabled).map((p) => p.id)]}
+        labels={Object.fromEntries([
+          ["", "Same as the conversation"],
+          ...bootstrap.providers.map((p) => [p.id, `${p.name} · ${p.model}`]),
+        ])}
+        onChange={(value) => patch({ worker_provider_id: value || null })}
+      />
+      <p className="settings-hint">
+        Workers run in parallel and read many pages; a cheaper model here keeps cost down while the
+        conversation&apos;s model plans, writes and checks the report.
+      </p>
       <ToggleRow
         label="Fall back to built-in DuckDuckGo search"
         checked={research.fallback_enabled}
@@ -395,8 +433,12 @@ export function ResearchSection({
   );
 }
 
+const KEYED_KINDS = new Set<SearchProfileKind>(["tavily", "exa", "brave"]);
+
 const SEARCH_KIND_DEFAULTS: Record<SearchProfileKind, { name: string; baseUrl: string }> = {
   tavily: { name: "Tavily", baseUrl: "https://api.tavily.com" },
+  exa: { name: "Exa", baseUrl: "https://api.exa.ai" },
+  brave: { name: "Brave Search", baseUrl: "https://api.search.brave.com" },
   searxng: { name: "Local SearXNG", baseUrl: "http://127.0.0.1:8080" },
   perplexica: { name: "Perplexica", baseUrl: "http://127.0.0.1:3000" },
   duckduckgo: { name: "DuckDuckGo", baseUrl: "https://html.duckduckgo.com" },
@@ -405,6 +447,9 @@ const SEARCH_KIND_DEFAULTS: Record<SearchProfileKind, { name: string; baseUrl: s
 /** What each service is and what it needs, shown while adding a profile. */
 const SEARCH_KIND_HINT: Record<SearchProfileKind, string> = {
   tavily: "Tavily's hosted search API. Requires an API key, stored in the OS credential store.",
+  exa: "Exa's search API, which returns page text with each result. Requires an API key, stored in the OS credential store and sent only to api.exa.ai.",
+  brave:
+    "Brave's independent web index. Requires a Search API key, stored in the OS credential store and sent only to api.search.brave.com.",
   perplexica:
     "Perplexica is self-hosted and returns a synthesized answer with cited sources. Point this at your instance (localhost is expected); its own provider keys stay in Perplexica.",
   searxng: "A trusted SearXNG instance you host. No API key is sent.",
@@ -414,6 +459,8 @@ const SEARCH_KIND_HINT: Record<SearchProfileKind, string> = {
 
 const SEARCH_KIND_BADGE: Record<SearchProfileKind, string> = {
   tavily: "TV",
+  exa: "EX",
+  brave: "BR",
   searxng: "SX",
   perplexica: "PX",
   duckduckgo: "DG",

@@ -14,18 +14,18 @@ from fastapi.testclient import TestClient
 from app import config as config_module
 from app import services
 from app.agent.events import ToolCall
-from app.llm.mock_client import MockLLMClient, MockTurn
 from app.memory.db import SessionStore
 from app.search.base import SearchResponse, SearchResult
 from app.settings import MemorySecretStore, ProviderProfileCreate
+from tests.research_fakes import ScriptedResearchModel
 
 
-def _search_turn(call_id: str, query: str) -> MockTurn:
-    return MockTurn(
-        tool_calls=[
-            ToolCall(id=call_id, name="web_search", arguments=f'{{"query": "{query}"}}')
-        ]
-    )
+def _search(call_id: str, query: str) -> list[ToolCall]:
+    """One worker turn that runs one web search."""
+
+    return [
+        ToolCall(id=call_id, name="web_search", arguments=f'{{"query": "{query}"}}')
+    ]
 
 
 class _AnswerProvider:
@@ -112,10 +112,9 @@ def _session(service, cfg) -> str:
     )
 
 
-def _drive(ws_module, monkeypatch, provider, session_id, prompt, turns):
-    monkeypatch.setattr(
-        ws_module, "build_provider_client", lambda *a, **k: MockLLMClient(turns)
-    )
+def _drive(ws_module, monkeypatch, provider, session_id, prompt, worker_steps):
+    model = ScriptedResearchModel(worker_steps)
+    monkeypatch.setattr(ws_module, "build_provider_client", lambda *a, **k: model)
     monkeypatch.setattr(
         ws_module,
         "_optional_search_runtime",
@@ -133,7 +132,10 @@ def _drive(ws_module, monkeypatch, provider, session_id, prompt, turns):
         ) as socket,
     ):
         collected.append(socket.receive_json())
-        socket.send_json({"type": "prompt", "text": prompt})
+        # Quick: no clarifying questions and no plan to approve.
+        socket.send_json(
+            {"type": "prompt", "text": prompt, "research": {"preset": "quick"}}
+        )
         while True:
             event = socket.receive_json()
             collected.append(event)
@@ -152,7 +154,7 @@ def test_registered_sources_stream_to_the_client_and_replay(runtime, monkeypatch
         _AnswerProvider(),
         session_id,
         "Investigate the claim.",
-        [_search_turn("call-1", "the claim"), MockTurn(text="Done.")],
+        [_search("call-1", "the claim")],
     )
 
     added = [e for e in events if e["type"] == "research_source_added"]
@@ -185,11 +187,7 @@ def test_provider_fallback_is_reported_once_per_run(runtime, monkeypatch):
         _SwitchingProvider(),
         session_id,
         "Search twice.",
-        [
-            _search_turn("call-1", "one"),
-            _search_turn("call-2", "two"),
-            MockTurn(text="Done."),
-        ],
+        [_search("call-1", "one"), _search("call-2", "two")],
     )
 
     fallback_notices = [

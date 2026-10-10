@@ -1,7 +1,7 @@
 """Turn an uploaded file into text the indexer can chunk.
 
 Only file types this app can genuinely read are accepted: text, markdown,
-source code, and PDF. Anything else is refused with a reason rather than
+source code, PDF and Word (DOCX). Anything else is refused with a reason rather than
 decoded with `errors="replace"` — a PNG run through that produces thousands of
 replacement characters, and every one of them would be embedded and stored as
 though it meant something.
@@ -14,7 +14,10 @@ library is exactly as untrusted as a page fetched off the open web.
 
 from __future__ import annotations
 
+import asyncio
+import io
 import os
+import zipfile
 
 from ..tools.research.fetch_page import PdfLimits
 
@@ -92,11 +95,55 @@ class IngestError(ValueError):
     """A file cannot be turned into indexable text, with a reason to show."""
 
 
+DOCX_MEDIA_TYPE = (
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+)
+#: A DOCX is a zip; this bounds what its parts may inflate to, so a small
+#: upload cannot expand into gigabytes of XML.
+_MAX_DOCX_INFLATED_BYTES = 200 * 1024 * 1024
+
+
 def guess_media_type(filename: str) -> str:
     extension = os.path.splitext(filename or "")[1].lower()
     if extension == ".pdf":
         return "application/pdf"
+    if extension == ".docx":
+        return DOCX_MEDIA_TYPE
     return _TEXT_TYPES.get(extension, "text/plain")
+
+
+def docx_text(data: bytes) -> str:
+    """Paragraphs and tables of a Word document, in reading order."""
+
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            inflated = sum(item.file_size for item in archive.infolist())
+    except zipfile.BadZipFile as exc:
+        raise IngestError("this file is not a valid Word (.docx) document.") from exc
+    if inflated > _MAX_DOCX_INFLATED_BYTES:
+        raise IngestError("this Word document expands to more than 200 MB of content.")
+    from docx import Document
+
+    try:
+        document = Document(io.BytesIO(data))
+    except Exception as exc:
+        raise IngestError(f"this Word document could not be read: {exc}") from exc
+    parts: list[str] = []
+    for paragraph in document.paragraphs:
+        text = paragraph.text.strip()
+        if not text:
+            continue
+        style = (paragraph.style.name if paragraph.style is not None else "") or ""
+        if style.lower().startswith("heading"):
+            level = "".join(ch for ch in style if ch.isdigit()) or "2"
+            text = "#" * min(int(level), 6) + " " + text
+        parts.append(text)
+    for table in document.tables:
+        for row in table.rows:
+            cells = [cell.text.strip() for cell in row.cells]
+            if any(cells):
+                parts.append(" | ".join(cells))
+    return "\n\n".join(parts)
 
 
 def _decode(data: bytes) -> str:
@@ -125,7 +172,9 @@ async def extract_text(
         )
 
     resolved = (media_type or guess_media_type(filename)).lower()
-    if resolved == "application/pdf" or filename.lower().endswith(".pdf"):
+    if resolved == DOCX_MEDIA_TYPE or filename.lower().endswith(".docx"):
+        text = await asyncio.to_thread(docx_text, data)
+    elif resolved == "application/pdf" or filename.lower().endswith(".pdf"):
         from ..tools.research.fetch_page import _pdf_to_text_isolated
 
         try:
@@ -158,9 +207,11 @@ async def extract_text(
 
 __all__ = [
     "DOCUMENT_PDF_LIMITS",
+    "DOCX_MEDIA_TYPE",
     "MAX_DOCUMENT_BYTES",
     "MAX_DOCUMENT_CHARS",
     "IngestError",
+    "docx_text",
     "extract_text",
     "guess_media_type",
 ]

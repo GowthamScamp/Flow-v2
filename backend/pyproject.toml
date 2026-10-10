@@ -41,6 +41,10 @@ dependencies = [
     "tree-sitter-python==0.25.0",
     "tree-sitter-rust==0.24.2",
     "tree-sitter-typescript==0.23.2",
+    # Research (ADR-030): main-content extraction that keeps headings, and DOCX
+    # for library ingest and report export.
+    "trafilatura==2.3.1",
+    "python-docx==1.2.0",
 ]
 
 [project.optional-dependencies]

@@ -30,6 +30,10 @@ function settings(): AppSettings {
       fetch_timeout_seconds: 20,
       fallback_enabled: true,
       fallback_cooldown_seconds: 120,
+      default_preset: "standard",
+      review_plan: true,
+      clarify: true,
+      worker_provider_id: null,
     },
   } as unknown as AppSettings;
 }
@@ -38,7 +42,7 @@ function show() {
   const setDraft = vi.fn();
   render(
     <ResearchSection
-      bootstrap={{ search_profiles: [] } as unknown as Bootstrap}
+      bootstrap={{ search_profiles: [], providers: [] } as unknown as Bootstrap}
       refresh={vi.fn()}
       draft={settings()}
       setDraft={setDraft}
@@ -175,6 +179,7 @@ describe("ResearchSection selection", () => {
                 last_error: null,
               },
             ],
+            providers: [],
           } as unknown as Bootstrap
         }
         refresh={vi.fn()}

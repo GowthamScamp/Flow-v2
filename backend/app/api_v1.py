@@ -19,6 +19,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi import Path as ApiPath
 from fastapi.responses import Response, StreamingResponse
@@ -28,6 +29,7 @@ from .api.schemas import (
     ClientErrorReport,
     DocumentCreate,
     DocumentReindex,
+    DocumentUrlCreate,
     FileWrite,
     OllamaPullRequest,
     ReportExport,
@@ -48,7 +50,7 @@ from .memory.db import SessionRow, SessionStore
 from .memory.vector import build_vector_store, flush_vector_deletions
 from .rag.ingest import IngestError
 from .rag.service import LibraryService
-from .reports import markdown_to_html, render_pdf
+from .reports import markdown_to_html, render_docx, render_pdf
 from .run_registry import (
     begin_workspace_mutation,
     cancel_session_run,
@@ -96,6 +98,12 @@ from .tools.code.diff import (
     read_snapshot,
 )
 from .tools.output import ToolOutputResponse, ToolOutputStore
+from .tools.research.extract import UrlError
+from .tools.research.fetch_page import (
+    ResponseTooLarge,
+    favicon_for,
+    read_public_page,
+)
 from .transcript_wire import path_wire
 from .usage import UsageReport
 
@@ -1425,6 +1433,63 @@ async def add_document(request: DocumentCreate) -> dict[str, Any]:
     return _document_payload(document)
 
 
+@router.post("/documents/url", status_code=201)
+async def add_document_from_url(request: DocumentUrlCreate) -> dict[str, Any]:
+    """Read a public page (SSRF-guarded, robots.txt honoured) into the library."""
+
+    library = await _require_library(_store())
+    try:
+        page = await read_public_page(request.url)
+    except (UrlError, httpx.HTTPError, ResponseTooLarge) as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "document_unreadable", "message": str(exc)[:2_000]},
+        ) from exc
+    try:
+        document = await library.add_text(
+            page.text,
+            title=page.title or request.url,
+            source=page.url,
+            media_type=page.media_type,
+        )
+    except IngestError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "document_unreadable", "message": str(exc)[:2_000]},
+        ) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "document_index_failed", "message": str(exc)[:2_000]},
+        ) from exc
+    return _document_payload(document)
+
+
+@router.get("/favicon", response_class=Response)
+async def site_favicon(
+    host: str = Query(min_length=3, max_length=253, pattern=r"^[A-Za-z0-9.-]+$"),
+) -> Response:
+    """A site's icon for the research trace, fetched and cached by the backend.
+
+    The renderer's CSP serves images only from 'self', so remote favicons are
+    proxied through here -- SSRF-guarded, size-bounded and cached.
+    """
+
+    icon = await favicon_for(host.lower())
+    if icon is None:
+        return Response(status_code=204, headers={"Cache-Control": "max-age=86400"})
+    body, media_type = icon
+    return Response(
+        content=body,
+        media_type=media_type,
+        headers={
+            "Cache-Control": "max-age=604800",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'",
+        },
+    )
+
+
 @router.post("/documents/{document_id}/reindex")
 async def reindex_document(
     document_id: str, request: DocumentReindex
@@ -2245,6 +2310,12 @@ async def export_report(
     elif request.format == "html":
         content = markdown_to_html(report_title, artifact.content).encode("utf-8")
         media_type, extension = "text/html; charset=utf-8", "html"
+    elif request.format == "docx":
+        content = await asyncio.to_thread(render_docx, report_title, artifact.content)
+        media_type = (
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        )
+        extension = "docx"
     else:
         content = await asyncio.to_thread(render_pdf, report_title, artifact.content)
         media_type, extension = "application/pdf", "pdf"

@@ -38,13 +38,15 @@ class _AnswerProvider(_PlainProvider):
         )
 
 
-def test_plain_provider_output_format_unchanged():
+def test_plain_provider_output_lists_ranked_labelled_results():
     ctx = ToolContext(search_provider=_PlainProvider(), notes=NotesStore())
     result = asyncio.run(WebSearchTool().execute({"query": "q"}, ctx))
     assert result.ok
+    # Ranked by relevance, authority and recency, each labelled with its
+    # authority class (spec 7.6); equal results keep the engine's order.
     assert result.output == (
-        "1. Alpha\n   https://a.example/1\n   alpha snippet\n"
-        "2. Beta\n   https://b.example/2\n   beta snippet"
+        "1. Alpha\n   https://a.example/1\n   [web] alpha snippet\n"
+        "2. Beta\n   https://b.example/2\n   [web] beta snippet"
     )
     # Plain results are never registered — fetch_page stays the provenance gate.
     assert ctx.notes.sources() == []
