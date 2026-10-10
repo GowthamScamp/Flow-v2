@@ -18,7 +18,7 @@ import { researchCapability } from "../lib/researchCapability";
 import { formatAbsolute, formatRelative, plural } from "../lib/time";
 import { Tip } from "./Tip";
 import { useComposer } from "../store/composer";
-import { FridayLogo } from "./brand/FridayLogo";
+import { FlowLogo } from "./brand/FlowLogo";
 import { ModeSwitcher } from "./ModeSwitcher";
 import { ProjectsSection } from "./Projects";
 import { SessionEntry } from "./SessionEntry";
@@ -193,7 +193,7 @@ export function ModeHome({
   }
 
   async function openProject() {
-    const path = await window.openFridayDesktop?.selectWorkspace?.();
+    const path = await window.flowDesktop?.selectWorkspace?.();
     if (!path) {
       onOpenSettings("workspaces");
       return;
@@ -227,8 +227,8 @@ export function ModeHome({
     <main className="mode-home">
       <header className="hub-topbar">
         <span className="hub-brand">
-          <FridayLogo size={20} />
-          open Friday
+          <FlowLogo size={20} />
+          Flow
         </span>
         <ModeSwitcher current={mode} />
         <Tip label="Settings">

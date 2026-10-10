@@ -1,8 +1,8 @@
-# open Friday Architecture
+# Flow Architecture
 
 ## System boundary
 
-open Friday is a single-user local desktop application:
+Flow is a single-user local desktop application:
 
 ```text
 Electron shell (desktop/electron)        main.cjs: backend supervisor, window,

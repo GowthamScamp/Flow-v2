@@ -307,7 +307,7 @@ class AnthropicClient:
             max_tokens=8,
             tools=[
                 {
-                    "name": "open_friday_health_check",
+                    "name": "flow_health_check",
                     "description": "A no-op tool schema check.",
                     "parameters": {"type": "object", "properties": {}},
                 }

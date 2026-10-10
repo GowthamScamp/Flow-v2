@@ -2,7 +2,7 @@ import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
-const ELK_STUB = "\0friday-mermaid-elk-stub";
+const ELK_STUB = "\0flow-mermaid-elk-stub";
 
 /**
  * Mermaid ships its optional ELK layout engine (1.4 MiB) as a lazy chunk. This
@@ -12,7 +12,7 @@ const ELK_STUB = "\0friday-mermaid-elk-stub";
  */
 function dropMermaidElk(): Plugin {
   return {
-    name: "friday-drop-mermaid-elk",
+    name: "flow-drop-mermaid-elk",
     enforce: "pre",
     resolveId(source, importer) {
       if (!importer || !/[\\/]mermaid[\\/]/.test(importer)) return null;

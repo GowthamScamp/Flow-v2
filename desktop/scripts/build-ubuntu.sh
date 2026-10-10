@@ -56,8 +56,8 @@ echo "[ubuntu-build] building DEB and AppImage packages"
 npm --prefix "${PROJECT_DIR}/desktop" run dist:linux
 
 VERSION="$(node -p "require('${PROJECT_DIR}/desktop/package.json').version")"
-APPIMAGE="${PROJECT_DIR}/desktop/release/open Friday-${VERSION}-ubuntu-x64.AppImage"
-DEB="${PROJECT_DIR}/desktop/release/open Friday-${VERSION}-ubuntu-x64.deb"
+APPIMAGE="${PROJECT_DIR}/desktop/release/Flow-${VERSION}-ubuntu-x64.AppImage"
+DEB="${PROJECT_DIR}/desktop/release/Flow-${VERSION}-ubuntu-x64.deb"
 CHECKSUMS="${PROJECT_DIR}/desktop/release/SHA256SUMS-linux.txt"
 
 for artifact in "${APPIMAGE}" "${DEB}" "${CHECKSUMS}"; do
@@ -96,7 +96,7 @@ if command -v xvfb-run >/dev/null 2>&1; then
   APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a node "${PROJECT_DIR}/desktop/scripts/boot-check.mjs" --target "${APPIMAGE}"
   echo "[ubuntu-build] installing and smoke-testing the Debian package"
   sudo apt-get install --yes "${DEB}"
-  xvfb-run -a node "${PROJECT_DIR}/desktop/scripts/boot-check.mjs" --target /usr/bin/open-friday
+  xvfb-run -a node "${PROJECT_DIR}/desktop/scripts/boot-check.mjs" --target /usr/bin/flow
 elif [[ -n "${DISPLAY:-}" ]]; then
   echo "[ubuntu-build] running packaged desktop smoke test"
   node "${PROJECT_DIR}/desktop/scripts/boot-check.mjs" --packaged
@@ -104,7 +104,7 @@ elif [[ -n "${DISPLAY:-}" ]]; then
   APPIMAGE_EXTRACT_AND_RUN=1 node "${PROJECT_DIR}/desktop/scripts/boot-check.mjs" --target "${APPIMAGE}"
   echo "[ubuntu-build] installing and smoke-testing the Debian package"
   sudo apt-get install --yes "${DEB}"
-  node "${PROJECT_DIR}/desktop/scripts/boot-check.mjs" --target /usr/bin/open-friday
+  node "${PROJECT_DIR}/desktop/scripts/boot-check.mjs" --target /usr/bin/flow
 else
   echo "[ubuntu-build] release rejected: xvfb-run or DISPLAY is required for artifact smoke tests" >&2
   exit 1

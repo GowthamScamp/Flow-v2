@@ -1,5 +1,5 @@
 import { Plus, Settings, ShieldCheck } from "lucide-react";
-import { FridayLogo } from "./brand/FridayLogo";
+import { FlowLogo } from "./brand/FlowLogo";
 import { ModeSwitcher } from "./ModeSwitcher";
 import { SessionList } from "./SessionList";
 import { ThemeToggle } from "./ThemeToggle";
@@ -40,8 +40,8 @@ export function SessionSidebar({
     <aside className="app-sidebar" aria-label="Conversations">
       <div className="sidebar-head">
         <span className="sidebar-brand">
-          <FridayLogo size={19} />
-          open Friday
+          <FlowLogo size={19} />
+          Flow
         </span>
         <ThemeToggle compact />
       </div>

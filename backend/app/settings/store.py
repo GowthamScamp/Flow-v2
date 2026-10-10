@@ -861,7 +861,7 @@ class SettingsStore:
         now = utc_now()
         for operation in operations:
             operation.status = OperationStatus.INTERRUPTED
-            operation.message = "Interrupted because open Friday restarted."
+            operation.message = "Interrupted because Flow restarted."
             operation.error = (
                 "The operation did not finish before the previous process exited."
             )

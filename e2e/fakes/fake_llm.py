@@ -1,6 +1,6 @@
 """Scripted OpenAI-compatible model server for end-to-end tests.
 
-It speaks the streaming chat-completions protocol open Friday's OpenAI-compatible
+It speaks the streaming chat-completions protocol Flow's OpenAI-compatible
 adapter uses, and follows a fixed script so every run is deterministic.
 Keywords in the latest user message steer it:
 
@@ -173,12 +173,12 @@ async def completions(request: Request):  # noqa: ANN201 - returns either respon
     lower = text.lower()
     research = _research_role(system, text, rounds)
 
-    if "fail" in lower and research is None and "open_friday_health_check" not in tools:
+    if "fail" in lower and research is None and "flow_health_check" not in tools:
         return JSONResponse({"error": {"message": "simulated upstream failure", "type": "server_error"}}, status_code=500)
 
     async def gen():  # noqa: ANN202 - async generator of SSE frames
         prompt_tokens = sum(len(str(m.get("content") or "")) for m in messages) // 4
-        if "open_friday_health_check" in tools:
+        if "flow_health_check" in tools:
             yield _chunk({"role": "assistant", "content": "OK"})
             yield _chunk({}, "stop")
             yield _usage(prompt_tokens, 1)

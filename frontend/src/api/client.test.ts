@@ -18,9 +18,9 @@ type DesktopBridge = { getAuthToken?: () => Promise<string | null> };
 
 async function freshClient(bridge?: DesktopBridge) {
   vi.resetModules();
-  const holder = window as unknown as { openFridayDesktop?: DesktopBridge };
-  if (bridge) holder.openFridayDesktop = bridge;
-  else delete holder.openFridayDesktop;
+  const holder = window as unknown as { flowDesktop?: DesktopBridge };
+  if (bridge) holder.flowDesktop = bridge;
+  else delete holder.flowDesktop;
   return import("./client");
 }
 

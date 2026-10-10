@@ -42,7 +42,7 @@ function longConversation(turns: number) {
     });
   }
   return {
-    format: "open-friday/1",
+    format: "flow/1",
     exported_at: Date.now() / 1000,
     session: { title: "Performance: 200 messages", mode: "chat" },
     active_leaf: turns * 2 - 1,

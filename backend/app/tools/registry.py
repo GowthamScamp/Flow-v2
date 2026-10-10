@@ -323,7 +323,7 @@ def _approval_text(
         url = str(args.get("url", "")).strip()[:2_000]
         return (
             f"Read {url}" if url else "Read a web page",
-            "open Friday fetches this page from its site.",
+            "Flow fetches this page from its site.",
         )
     if name in {"search_papers", "search_wikipedia"}:
         query = str(args.get("query", "")).strip()[:500]

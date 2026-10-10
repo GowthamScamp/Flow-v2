@@ -22,7 +22,7 @@ def client(tmp_path, monkeypatch):
     from app.main import app
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.setenv("OPEN_FRIDAY_AUTH_TOKEN", _TOKEN)
+    monkeypatch.setenv("FLOW_AUTH_TOKEN", _TOKEN)
     monkeypatch.setattr(config_module, "config", config_module.load_config())
     monkeypatch.setattr(runtime_module, "_runtime", None)
     reset_services()
@@ -145,7 +145,7 @@ def test_exports(client):
     assert graphml.headers["content-type"].startswith("application/graphml+xml")
     assert ET.fromstring(graphml.content).tag.endswith("graphml")
     exported = client.get(f"{_BASE}/export", headers=_HEADERS).json()
-    assert exported["format"] == "open-friday-codegraph/1"
+    assert exported["format"] == "flow-codegraph/1"
     assert exported["nodes"] and exported["edges"]
 
 

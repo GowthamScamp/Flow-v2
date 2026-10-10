@@ -345,7 +345,7 @@ let idSeq = 0;
 const nextId = () => `i${++idSeq}`;
 
 /** Where the last conversation id is kept so a reload can reattach to it. */
-const LAST_SESSION_KEY = "friday:last-session";
+const LAST_SESSION_KEY = "flow:last-session";
 
 function rememberSession(sessionId: string): void {
   try {

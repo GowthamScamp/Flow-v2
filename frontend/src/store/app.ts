@@ -53,7 +53,7 @@ interface AppState {
   setCanvasId: (id: string | null) => void;
 }
 
-const uiKey = "friday:workbench-ui";
+const uiKey = "flow:workbench-ui";
 
 function isArtifactTab(value: unknown): value is ArtifactTab {
   return typeof value === "string" && (ARTIFACT_TABS as readonly string[]).includes(value);

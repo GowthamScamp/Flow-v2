@@ -18,7 +18,7 @@ def api_client(tmp_path, monkeypatch):
     from app.main import app
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.setenv("OPEN_FRIDAY_AUTH_TOKEN", _TOKEN)
+    monkeypatch.setenv("FLOW_AUTH_TOKEN", _TOKEN)
     monkeypatch.setattr(config_module, "config", config_module.load_config())
     reset_services()
     with TestClient(app) as client:

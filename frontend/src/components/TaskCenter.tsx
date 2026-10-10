@@ -70,12 +70,12 @@ export function TaskCenter({
           return;
         }
         const session = sessionsRef.current.find((item) => item.id === run.session_id);
-        void window.openFridayDesktop?.notify?.(
+        void window.flowDesktop?.notify?.(
           run.status === "awaiting_approval"
-            ? "open Friday needs approval"
+            ? "Flow needs approval"
             : run.status === "completed"
-              ? "open Friday task completed"
-              : "open Friday task failed",
+              ? "Flow task completed"
+              : "Flow task failed",
           session?.title ?? "Agent task",
         );
       }),

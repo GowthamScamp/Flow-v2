@@ -1,17 +1,17 @@
-# open Friday Production Workflow
+# Flow Production Workflow
 
-This document describes open Friday from the product-level user journey down to
+This document describes Flow from the product-level user journey down to
 process startup, API calls, WebSocket events, agent execution, approvals,
 storage, recovery, and packaging. It is the operational reference for the
 FastAPI, React, Electron, SQLite, Qdrant, OpenRouter, Ollama, and vLLM code.
 
 ## 1. High-level workflow
 
-open Friday has three product layers:
+Flow has three product layers:
 
 1. Choose Chat, Coding, or Research.
 2. Open that mode's home and choose a new or existing task.
-3. Work in a focused agent workbench while open Friday persists and supervises the
+3. Work in a focused agent workbench while Flow persists and supervises the
    run.
 
 ```text
@@ -52,8 +52,8 @@ backend; SQLite remains the authoritative relational store.
 3. Safe window bounds and panel state are restored.
 4. Electron creates a cryptographically random token for this launch.
 5. It locates the packaged backend:
-   - Windows: `open-friday-server.exe`;
-   - Ubuntu: `open-friday-server`;
+   - Windows: `flow-server.exe`;
+   - Ubuntu: `flow-server`;
    - development: the project's Python environment.
 6. It starts the backend on `127.0.0.1` with the token, application data path,
    and built renderer path.
@@ -144,7 +144,7 @@ to Supervised. Completing or skipping the flow stores
 
 ### 4.3 Disconnected workbench
 
-With no healthy provider open Friday still exposes:
+With no healthy provider Flow still exposes:
 
 - workflow and mode homes;
 - historical conversations;
@@ -381,7 +381,7 @@ The grant covers writes only, never commands, and ends with the turn, on replay
 of its end, or when the conversation changes.
 
 Git read, Git write, and Git remote operations are separate capabilities.
-open Friday never commits or pushes automatically. Only read-only independent tools
+Flow never commits or pushes automatically. Only read-only independent tools
 may run in parallel.
 
 ## 10. Research workflow and provenance
@@ -422,7 +422,7 @@ instructions.
 
 ### 10.3 Degraded search
 
-If search fails mid-run, open Friday emits one degraded warning, bounds repeated
+If search fails mid-run, Flow emits one degraded warning, bounds repeated
 attempts, and continues with useful model knowledge when possible. The basis
 becomes `mixed` or `verification_unavailable`, and the answer states what could
 not be verified. Synthetic sources are prohibited.
@@ -655,8 +655,8 @@ Outputs are written under `desktop/release/`.
 The 2026-09-26 v2.1.3 Windows run used Node.js 22.16.0 and Python 3.14.6. It
 passed 785 backend tests with 4 explicit Windows symlink-capability skips in
 both clean Python environments and 441 frontend tests across 53 files, stable
-over two frontend runs. It produced `open Friday Setup 2.1.3.exe` and
-`open Friday-2.1.3-portable.exe`; both passed backend/auth/renderer smoke checks,
+over two frontend runs. It produced `Flow Setup 2.1.3.exe` and
+`Flow-2.1.3-portable.exe`; both passed backend/auth/renderer smoke checks,
 seven hardened Electron-fuse checks, exact 97-file frontend parity, and checksum
 verification. The mandatory clean-cache FastEmbed/embedded-Qdrant gate passed
 directly and through the frozen document API. All four Windows binaries are

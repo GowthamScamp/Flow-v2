@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-const DRAFT_PREFIX = "friday:prompt-draft:";
+const DRAFT_PREFIX = "flow:prompt-draft:";
 const DEFAULT_CONTEXT = "draft:coding";
 
 function storageKey(context: string): string {

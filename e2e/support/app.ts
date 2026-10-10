@@ -31,7 +31,7 @@ export async function openApp(
       rendererReady: () => undefined,
       reportGround: () => undefined,
     };
-    Object.defineProperty(window, "openFridayDesktop", { value: bridge, configurable: true });
+    Object.defineProperty(window, "flowDesktop", { value: bridge, configurable: true });
   }, TOKEN);
   const page = await context.newPage();
   return { context, page, problems: watchProblems(page) };

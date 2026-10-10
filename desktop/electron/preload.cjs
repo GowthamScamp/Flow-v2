@@ -10,20 +10,20 @@
 
 const { contextBridge, ipcRenderer } = require("electron");
 
-contextBridge.exposeInMainWorld("openFridayDesktop", {
+contextBridge.exposeInMainWorld("flowDesktop", {
   isDesktop: true,
   platform: process.platform,
   version: process.versions.electron,
-  getAuthToken: () => ipcRenderer.invoke("open-friday:get-auth-token"),
-  rendererReady: () => ipcRenderer.send("open-friday:renderer-ready"),
-  selectWorkspace: () => ipcRenderer.invoke("open-friday:select-workspace"),
-  selectModelFolder: () => ipcRenderer.invoke("open-friday:select-model-folder"),
-  restartBackend: () => ipcRenderer.invoke("open-friday:restart-backend"),
-  openLogs: () => ipcRenderer.invoke("open-friday:open-logs"),
-  getDiagnostics: () => ipcRenderer.invoke("open-friday:diagnostics"),
-  exportDiagnostics: () => ipcRenderer.invoke("open-friday:export-diagnostics"),
-  applyDesktopSettings: (value) => ipcRenderer.invoke("open-friday:apply-desktop-settings", value),
-  notify: (title, body) => ipcRenderer.invoke("open-friday:notify", { title, body }),
+  getAuthToken: () => ipcRenderer.invoke("flow:get-auth-token"),
+  rendererReady: () => ipcRenderer.send("flow:renderer-ready"),
+  selectWorkspace: () => ipcRenderer.invoke("flow:select-workspace"),
+  selectModelFolder: () => ipcRenderer.invoke("flow:select-model-folder"),
+  restartBackend: () => ipcRenderer.invoke("flow:restart-backend"),
+  openLogs: () => ipcRenderer.invoke("flow:open-logs"),
+  getDiagnostics: () => ipcRenderer.invoke("flow:diagnostics"),
+  exportDiagnostics: () => ipcRenderer.invoke("flow:export-diagnostics"),
+  applyDesktopSettings: (value) => ipcRenderer.invoke("flow:apply-desktop-settings", value),
+  notify: (title, body) => ipcRenderer.invoke("flow:notify", { title, body }),
   /**
    * Tell the shell what colour the app is painting.
    *
@@ -31,5 +31,5 @@ contextBridge.exposeInMainWorld("openFridayDesktop", {
    * cannot ask; remembering the last value is the only way for them to match
    * the theme the user actually chose rather than a hardcoded dark.
    */
-  reportGround: (color) => ipcRenderer.send("open-friday:ground", color),
+  reportGround: (color) => ipcRenderer.send("flow:ground", color),
 });

@@ -153,7 +153,7 @@ describe("normalizeServerEvent", () => {
     ).toBeNull();
   });
 
-  it("accepts the open Friday v2 envelope", () => {
+  it("accepts the Flow v2 envelope", () => {
     expect(
       normalizeServerEvent(
         envelope(
@@ -228,7 +228,7 @@ describe("normalizeServerEvent", () => {
           "notification",
           {
             level: "info",
-            title: "open Friday task completed",
+            title: "Flow task completed",
             message: "completed",
           },
           "2.0",
@@ -237,7 +237,7 @@ describe("normalizeServerEvent", () => {
     ).toEqual({
       type: "notification",
       level: "info",
-      title: "open Friday task completed",
+      title: "Flow task completed",
       message: "completed",
     });
   });

@@ -31,7 +31,7 @@ def api(tmp_path, monkeypatch):
         ),
     )
     monkeypatch.setattr(services, "build_secret_store", lambda: MemorySecretStore())
-    monkeypatch.setenv("OPEN_FRIDAY_AUTH_TOKEN", "launch-token")
+    monkeypatch.setenv("FLOW_AUTH_TOKEN", "launch-token")
     services.reset_services()
     with TestClient(app, headers={"Authorization": "Bearer launch-token"}) as client:
         assert (

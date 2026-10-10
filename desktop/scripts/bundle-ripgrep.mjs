@@ -73,15 +73,7 @@ async function main() {
   }
   const here = path.dirname(fileURLToPath(import.meta.url));
   const cache = path.resolve(here, "..", ".cache", "ripgrep");
-  const target = path.resolve(
-    here,
-    "..",
-    "..",
-    "backend",
-    "dist-server",
-    "open-friday-server",
-    "bin",
-  );
+  const target = path.resolve(here, "..", "..", "backend", "dist-server", "flow-server", "bin");
   if (!existsSync(path.dirname(target))) {
     console.error("[bundle-ripgrep] build the backend first (backend/dist-server is missing).");
     process.exit(1);

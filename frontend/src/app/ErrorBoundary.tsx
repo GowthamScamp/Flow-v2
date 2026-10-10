@@ -1,5 +1,5 @@
 import { Component, Fragment, type PropsWithChildren, type ReactNode } from "react";
-import { FridayLogo } from "../components/brand/FridayLogo";
+import { FlowLogo } from "../components/brand/FlowLogo";
 import { isChunkFailure, reportRendererFailure } from "./recovery";
 
 interface State {
@@ -49,15 +49,15 @@ export class ErrorBoundary extends Component<
     }
     return (
       <main className="fatal-error" role="alert">
-        <FridayLogo size={44} />
+        <FlowLogo size={44} />
         <p className="eyebrow">Renderer recovery</p>
-        <h1>open Friday hit an unexpected interface error</h1>
+        <h1>Flow hit an unexpected interface error</h1>
         <p>
           Your saved conversations remain in the local database. Reload the workbench; if the
           problem repeats, open diagnostics from the desktop recovery screen.
         </p>
         <button className="primary-action" onClick={() => window.location.reload()}>
-          Reload open Friday
+          Reload Flow
         </button>
       </main>
     );

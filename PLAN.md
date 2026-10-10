@@ -65,7 +65,7 @@ titles, compaction and eval calls; keys only through Settings. Keep 2.1.3 until 
 Signing, Linux build, hosted CI, NVIDIA-dependent vLLM and unavailable live-provider checks are reported
 prerequisites, never invented passes.
 
-Ordered work to take open Friday (CODE_CHAT) from its audited state ([AUDIT.md](AUDIT.md)) to the bar in
+Ordered work to take Flow (CODE_CHAT) from its audited state ([AUDIT.md](AUDIT.md)) to the bar in
 [docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md). Progress is tracked task by task in [PROGRESS.md](PROGRESS.md);
 decisions are recorded in [docs/DECISIONS.md](docs/DECISIONS.md). The previous plan (three-mode
 specialization, 2.1.x) is archived in [docs/history/](docs/history/2.1-three-mode-plan.md).

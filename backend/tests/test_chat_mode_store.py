@@ -205,7 +205,7 @@ def test_import_rejects_documents_out_of_order() -> None:
     with pytest.raises(ConversationImportError, match="before the message it answers"):
         parse_import(
             {
-                "format": "open-friday/1",
+                "format": "flow/1",
                 "exported_at": 0,
                 "session": {"title": "x"},
                 "messages": [{"seq": 1, "parent": 2, "role": "user", "content": "a"}],

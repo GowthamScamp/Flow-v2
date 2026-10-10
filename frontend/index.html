@@ -5,16 +5,17 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" content="#111214" />
-    <meta name="description" content="open Friday — local-first AI coding and research workspace" />
-    <title>open Friday</title>
+    <meta name="description" content="Flow — local-first AI coding and research workspace" />
+    <title>Flow</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <script>
       // Apply the saved appearance before first paint. Without this the page
       // renders in the default theme for one frame and then flips - a visible
       // flash.
       //
       // All three axes, not just light/dark. The family and accent were left
-      // to React, so anyone not on the default palette saw a frame of "open
-      // Friday" indigo before their own colours arrived, on every launch.
+      // to React, so anyone not on the default palette saw a frame of the
+      // default indigo before their own colours arrived, on every launch.
       //
       // Reads localStorage rather than the backend because the backend is not
       // reachable this early; store/theme.ts keeps that mirror in step with
@@ -30,18 +31,18 @@
       (function () {
         var root = document.documentElement;
         try {
-          var saved = localStorage.getItem("friday:theme") || "system";
+          var saved = localStorage.getItem("flow:theme") || "system";
           var dark =
             saved === "dark" ||
             (saved === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
           root.classList.toggle("dark", dark);
 
-          // "friday" and "default" are the base ramps, and carry no attribute.
-          var family = localStorage.getItem("friday:theme-family");
+          // "flow" and "default" are the base ramps, and carry no attribute.
+          var family = localStorage.getItem("flow:theme-family");
           if (family && /^(aurora|forest|sand|mono)$/.test(family)) {
             root.dataset.themeFamily = family;
           }
-          var accent = localStorage.getItem("friday:accent");
+          var accent = localStorage.getItem("flow:accent");
           if (accent && /^(blue|violet|teal|amber|rose)$/.test(accent)) {
             root.dataset.accent = accent;
           }

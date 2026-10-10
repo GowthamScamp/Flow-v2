@@ -1,6 +1,6 @@
 :root {
-  --friday-font-ui: "Inter Variable", Inter, ui-sans-serif, system-ui, -apple-system, sans-serif;
-  --friday-font-code: "JetBrains Mono Variable", "SFMono-Regular", Consolas, monospace;
+  --flow-font-ui: "Inter Variable", Inter, ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --flow-font-code: "JetBrains Mono Variable", "SFMono-Regular", Consolas, monospace;
 
   /* Type scale.
      Expressed in rem so the Appearance → font scale setting (App.tsx sets the
@@ -32,17 +32,17 @@
   --row-md: 2.25rem; /* 36px — inputs, buttons, artifact tabs */
   --row-lg: 2.75rem; /* 44px — topbar */
 
-  --friday-radius-xs: 4px;
-  --friday-radius-sm: 7px;
-  --friday-radius-md: 10px;
-  --friday-radius-lg: 14px;
+  --flow-radius-xs: 4px;
+  --flow-radius-sm: 7px;
+  --flow-radius-md: 10px;
+  --flow-radius-lg: 14px;
 
-  --friday-space-1: 4px;
-  --friday-space-2: 8px;
-  --friday-space-3: 12px;
-  --friday-space-4: 16px;
-  --friday-space-5: 20px;
-  --friday-space-6: 24px;
+  --flow-space-1: 4px;
+  --flow-space-2: 8px;
+  --flow-space-3: 12px;
+  --flow-space-4: 16px;
+  --flow-space-5: 20px;
+  --flow-space-6: 24px;
 
   /* Motion.
      Only ever applied to colour, opacity, and shadow — never to layout or to
@@ -67,9 +67,9 @@
   /* Accent ramp. themes.css overrides these per accent choice; every component
      must reach colour through here (or the semantic aliases in base.css) so the
      Appearance → accent setting actually takes effect. */
-  --friday-accent-400: #818cf8;
-  --friday-accent-500: #6366f1;
-  --friday-accent-600: #4f46e5;
+  --flow-accent-400: #818cf8;
+  --flow-accent-500: #6366f1;
+  --flow-accent-600: #4f46e5;
 
   /* Layout constants shared between the shell CSS and the compact breakpoints. */
   --sidebar-width: 17rem;

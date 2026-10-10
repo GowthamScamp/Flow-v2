@@ -34,12 +34,12 @@ function browserLocation(): NavigationLocation {
 function sameOriginTarget(to: string): URL {
   const target = new URL(to, window.location.href);
   if (target.origin !== window.location.origin) {
-    throw new Error("open Friday navigation is restricted to the local application origin");
+    throw new Error("Flow navigation is restricted to the local application origin");
   }
   return target;
 }
 
-/** Minimal browser router for open Friday's small route state machine. */
+/** Minimal browser router for Flow's small route state machine. */
 export function BrowserNavigationProvider({ children }: { children: ReactNode }) {
   const [location, setLocation] = useState(browserLocation);
   useEffect(() => {
@@ -67,7 +67,7 @@ export function MemoryNavigationProvider({
   children: ReactNode;
 }) {
   const parse = useCallback((value: string): NavigationLocation => {
-    const target = new URL(value, "http://open-friday.local");
+    const target = new URL(value, "http://flow.local");
     return { pathname: target.pathname, search: target.search, hash: target.hash };
   }, []);
   const [location, setLocation] = useState(() => parse(initialPath));

@@ -1,7 +1,7 @@
 """Local transport authentication and browser-origin validation.
 
 The desktop process generates a fresh token for every launch and passes it to
-the backend through ``OPEN_FRIDAY_AUTH_TOKEN``. The renderer receives the token
+the backend through ``FLOW_AUTH_TOKEN``. The renderer receives the token
 through Electron's isolated preload bridge. HTTP uses a bearer header; modern
 WebSocket clients use a dedicated subprotocol token because browsers cannot set
 an Authorization header during the upgrade. A query-parameter token is never
@@ -9,7 +9,7 @@ accepted: a credential in a URL outlives the request in browser history, Referer
 headers, and proxy logs.
 
 Unauthenticated development must be explicitly enabled with
-``OPEN_FRIDAY_ALLOW_NO_AUTH=1``; missing production configuration fails closed.
+``FLOW_ALLOW_NO_AUTH=1``; missing production configuration fails closed.
 """
 
 from __future__ import annotations
@@ -22,8 +22,8 @@ from fastapi import Header, HTTPException, WebSocket
 
 from .config import load_config
 
-_WS_AUTH_PREFIX = "friday.auth."
-_WS_PROTOCOLS = ("friday.v2",)
+_WS_AUTH_PREFIX = "flow.auth."
+_WS_PROTOCOLS = ("flow.v2",)
 
 
 @dataclass(frozen=True)
@@ -107,7 +107,7 @@ async def require_desktop_control_auth(
     Normal API routes may intentionally run without authentication during
     explicit local-web development. Process-control routes are different: an
     unauthenticated HTTP request must never be able to stop the backend, even
-    when ``OPEN_FRIDAY_ALLOW_NO_AUTH=1``. Packaged and standalone launches always
+    when ``FLOW_ALLOW_NO_AUTH=1``. Packaged and standalone launches always
     configure a per-launch token before importing the application.
     """
 

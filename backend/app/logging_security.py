@@ -73,6 +73,6 @@ def reported_failure(
     try:
         yield
     except expected:
-        logging.getLogger("open_friday.cleanup").warning(
+        logging.getLogger("flow.cleanup").warning(
             "Best-effort operation failed: %s", operation, exc_info=True
         )

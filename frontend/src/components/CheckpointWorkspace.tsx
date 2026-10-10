@@ -65,7 +65,7 @@ export function CheckpointWorkspace({ sessionId }: { sessionId: string | null })
         item.id === checkpoint.id ? { ...item, metadata: result.metadata } : item,
       ),
     }));
-    window.dispatchEvent(new CustomEvent("friday:file-reverted", { detail: result }));
+    window.dispatchEvent(new CustomEvent("flow:file-reverted", { detail: result }));
     return result;
   }
 
@@ -128,7 +128,7 @@ export function CheckpointWorkspace({ sessionId }: { sessionId: string | null })
               : item,
         ),
       }));
-      window.dispatchEvent(new CustomEvent("friday:file-reverted", { detail: result }));
+      window.dispatchEvent(new CustomEvent("flow:file-reverted", { detail: result }));
       setStatus(
         `Rolled back: ${result.restored} file${result.restored === 1 ? "" : "s"} restored` +
           (result.removed.length ? `, ${result.removed.length} removed.` : "."),

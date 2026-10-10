@@ -33,7 +33,7 @@ function probe(upgradeAllowed) {
     handlers = new Map();
     closed = false;
     constructor(_url, protocols) {
-      assert.deepEqual(Array.from(protocols), ["friday.v2", "friday.auth.test-token"]);
+      assert.deepEqual(Array.from(protocols), ["flow.v2", "flow.auth.test-token"]);
       queueMicrotask(() => {
         if (upgradeAllowed) {
           this.emit("open");
@@ -100,7 +100,7 @@ test("startup configuration errors survive split stderr chunks", async () => {
     nativeLogSecrets: () => [],
     stopBackend: async () => {},
     STARTUP_TIMEOUT_MS: 30_000,
-    READY_PREFIX: "OPEN_FRIDAY_READY",
+    READY_PREFIX: "FLOW_READY",
     spawn: () => {
       queueMicrotask(() => {
         child.stderr.emit("data", Buffer.from("Invalid config"));

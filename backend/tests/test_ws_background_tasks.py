@@ -39,7 +39,7 @@ async def test_a_failed_background_task_is_logged_not_lost(caplog):
     async def work():
         raise RuntimeError("graphify exited with status 2")
 
-    with caplog.at_level(logging.WARNING, logger="open_friday.ws"):
+    with caplog.at_level(logging.WARNING, logger="flow.ws"):
         task = ws._spawn_background(work(), label="graph build")
         with pytest.raises(RuntimeError):
             await task
@@ -57,7 +57,7 @@ async def test_a_cancelled_background_task_is_not_reported_as_a_failure(caplog):
     async def work():
         await asyncio.sleep(3600)
 
-    with caplog.at_level(logging.WARNING, logger="open_friday.ws"):
+    with caplog.at_level(logging.WARNING, logger="flow.ws"):
         task = ws._spawn_background(work(), label="graph build")
         await asyncio.sleep(0)
         task.cancel()

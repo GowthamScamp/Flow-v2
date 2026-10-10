@@ -91,8 +91,8 @@ async def test_openrouter_factory_attributes_and_streams_from_official_endpoint(
     assert seen == {
         "path": "/api/v1/chat/completions",
         "authorization": "Bearer sk-or-test",
-        "title": "open Friday",
-        "current_title": "open Friday",
+        "title": "Flow",
+        "current_title": "Flow",
         "metadata": "enabled",
         "payload": {
             "model": "openrouter/free",
@@ -313,7 +313,92 @@ async def test_openrouter_probe_verifies_streaming_and_requires_tool_parameters(
     }
     tools = seen_payload["tools"]
     assert isinstance(tools, list)
-    assert tools[0]["function"]["name"] == "open_friday_health_check"
+    assert tools[0]["function"]["name"] == "flow_health_check"
+
+
+async def _probe_payload(capabilities: ProviderCapabilities) -> dict[str, object]:
+    seen: dict[str, object] = {}
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        seen.update(json.loads(request.content))
+        return httpx.Response(
+            200,
+            content=(
+                'data: {"choices":[{"delta":{"content":"OK"},"finish_reason":"stop"}]}'
+                "\n\ndata: [DONE]\n\n"
+            ),
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = OpenRouterClient(
+            api_key="key",
+            model="anthropic/claude-sonnet-5.5",
+            client=http,
+            capabilities=capabilities,
+        )
+        await client.probe_chat()
+    return seen
+
+
+@pytest.mark.asyncio
+async def test_openrouter_omits_parameters_the_model_does_not_take():
+    """Claude 5.x on OpenRouter lists no `temperature`.
+
+    With tools present the request requires every parameter it sends, so a
+    temperature made OpenRouter find no endpoint and answer 404 for a model it
+    serves: every coding and research request failed, and so did the health
+    check.
+    """
+
+    payload = await _probe_payload(
+        ProviderCapabilities(
+            tool_calling=True,
+            raw={"tools", "tool_choice", "max_tokens", "reasoning", "stop"},
+        )
+    )
+    assert "temperature" not in payload
+    assert payload["tools"]
+    assert payload["provider"] == {"allow_fallbacks": True, "require_parameters": True}
+
+
+@pytest.mark.asyncio
+async def test_openrouter_explains_a_model_with_no_matching_endpoint():
+    async def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            404,
+            json={
+                "error": {
+                    "code": 404,
+                    "message": (
+                        "No endpoints found that can handle the requested parameters."
+                    ),
+                }
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = OpenRouterClient(api_key="key", model="vendor/model", client=http)
+        events = [
+            event
+            async for event in client.stream(
+                CompletionRequest(messages=[ChatMessage(role="user", content="hello")])
+            )
+        ]
+
+    error = events[-1].result.error or ""
+    assert "no endpoint for model 'vendor/model'" in error
+    assert "can handle the requested parameters" in error
+    assert "could not find" not in error
+
+
+@pytest.mark.asyncio
+async def test_openrouter_keeps_temperature_when_the_model_takes_it_or_is_unknown():
+    listed = await _probe_payload(
+        ProviderCapabilities(raw={"tools", "temperature", "max_tokens"})
+    )
+    unknown = await _probe_payload(ProviderCapabilities())
+    assert listed["temperature"] == 0.0
+    assert unknown["temperature"] == 0.0
 
 
 @pytest.mark.asyncio

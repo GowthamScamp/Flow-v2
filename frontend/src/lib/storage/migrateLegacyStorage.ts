@@ -2,15 +2,17 @@
  * Renderer preference keys carry the product name, so each rebrand leaves a
  * generation of entries behind:
  *
- *   code-chat:*  ->  orion:*  ->  friday:*
+ *   code-chat:*  ->  orion:*  ->  friday:*  ->  flow:*
  *
- * Both hops are listed so a profile that skipped the middle release still
- * upgrades. Order is newest-generation-first and load-bearing: the copy below
- * only writes when the destination is empty, so whichever source is listed
- * first wins. A profile carrying both generations should keep the newer value.
+ * The older hops are applied first, into the `friday:` generation they were
+ * written for, and then everything in that generation is carried to `flow:`.
+ * So a profile that skipped one or more releases still upgrades. Order is
+ * newest-generation-first and load-bearing: a copy only writes when the
+ * destination is empty, so whichever source is listed first wins, and a
+ * profile carrying several generations keeps the newest value.
  */
 const migrations: ReadonlyArray<readonly [string, string]> = [
-  // orion -> friday (the immediately preceding release).
+  // orion -> friday.
   ["orion:theme", "friday:theme"],
   ["orion:theme-family", "friday:theme-family"],
   ["orion:workbench-ui", "friday:workbench-ui"],
@@ -26,11 +28,38 @@ const migrations: ReadonlyArray<readonly [string, string]> = [
   ["code-chat:bottom-height", "friday:bottom-height"],
 ];
 
+/** Keys outside the `name:` scheme, renamed one by one. */
+const renamedKeys: ReadonlyArray<readonly [string, string]> = [
+  ["friday.research.options", "flow.research.options"],
+];
+
+/** Stored values that named the old product. */
+function renamedValue(key: string, value: string): string {
+  // The default theme family was called "friday".
+  return key === "flow:theme-family" && value === "friday" ? "flow" : value;
+}
+
+function copyPrefix(from: string, to: string): void {
+  // Collect first: setItem during iteration shifts localStorage's indexes.
+  const keys: string[] = [];
+  for (let index = 0; index < localStorage.length; index += 1) {
+    const key = localStorage.key(index);
+    if (key?.startsWith(from)) keys.push(key);
+  }
+  for (const key of keys) {
+    const target = `${to}${key.slice(from.length)}`;
+    if (localStorage.getItem(target) !== null) continue;
+    const value = localStorage.getItem(key);
+    if (value !== null) localStorage.setItem(target, renamedValue(target, value));
+  }
+}
+
 /**
  * Copy legacy renderer preferences once without deleting the originals.
  *
  * Keeping the old entries makes rollback safe. Durable conversations, provider
- * profiles, and secrets live outside localStorage and are migrated separately.
+ * profiles, and secrets live outside localStorage and keep their storage
+ * identities across renames.
  */
 export function migrateLegacyStorage(): void {
   try {
@@ -41,18 +70,16 @@ export function migrateLegacyStorage(): void {
     }
     // Per-session composer drafts are keyed by session id, so they cannot be
     // enumerated one by one: copy the whole prefix.
-    for (let index = 0; index < localStorage.length; index += 1) {
-      const key = localStorage.key(index);
-      if (!key || !key.startsWith("orion:prompt-draft:")) continue;
-      const target = `friday:${key.slice("orion:".length)}`;
-      if (localStorage.getItem(target) === null) {
-        const value = localStorage.getItem(key);
-        if (value !== null) localStorage.setItem(target, value);
-      }
+    copyPrefix("orion:prompt-draft:", "friday:prompt-draft:");
+    copyPrefix("friday:", "flow:");
+    for (const [legacy, current] of renamedKeys) {
+      if (localStorage.getItem(current) !== null) continue;
+      const value = localStorage.getItem(legacy);
+      if (value !== null) localStorage.setItem(current, value);
     }
-    localStorage.setItem("friday:storage-schema", "2");
+    localStorage.setItem("flow:storage-schema", "3");
   } catch {
-    // Storage may be unavailable in hardened/private browser contexts. open Friday
+    // Storage may be unavailable in hardened/private browser contexts. Flow
     // still functions; only renderer preferences cease to persist.
   }
 }

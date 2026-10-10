@@ -96,7 +96,7 @@ async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(
-    title="open Friday",
+    title="Flow",
     version="2.1.3",
     description="Local-first AI coding and research workspace.",
     lifespan=_lifespan,
@@ -167,7 +167,7 @@ async def health() -> dict[str, object]:
 
 @app.websocket("/api/v2/ws")
 async def ws_chat_v2(ws: WebSocket) -> None:
-    """open Friday protocol v2 with subprotocol authentication and strict envelopes."""
+    """Flow protocol v2 with subprotocol authentication and strict envelopes."""
     await chat_socket(ws)
 
 

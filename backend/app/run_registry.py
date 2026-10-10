@@ -1,6 +1,6 @@
 """Process-local coordination for session runs and workspace mutations.
 
-open Friday is a single-user local server, so an event-loop-owned registry is
+Flow is a single-user local server, so an event-loop-owned registry is
 enough to prevent a REST revert racing an agent run in the same workspace.
 External editors remain protected by the file helpers' optimistic hash checks.
 """

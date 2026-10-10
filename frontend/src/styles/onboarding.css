@@ -11,13 +11,13 @@
 .onboarding-shell {
   display: grid;
   place-items: center;
-  padding: 28px var(--friday-space-4);
+  padding: 28px var(--flow-space-4);
 }
 
 .onboarding-card {
   width: min(40.5rem, 100%);
   border: 1px solid var(--line);
-  border-radius: var(--friday-radius-lg);
+  border-radius: var(--flow-radius-lg);
   padding: 28px 34px 32px;
   background: color-mix(in srgb, var(--surface-raised) 94%, transparent);
   box-shadow: var(--shadow-dialog);
@@ -26,9 +26,9 @@
 .brand-lockup {
   display: flex;
   align-items: center;
-  gap: var(--friday-space-2);
+  gap: var(--flow-space-2);
   color: var(--text-soft);
-  font-family: var(--friday-font-code);
+  font-family: var(--flow-font-code);
   font-size: var(--text-sm);
   font-weight: 700;
   letter-spacing: 0.12em;
@@ -38,11 +38,11 @@
 .status-mark {
   display: grid;
   place-items: center;
-  border-radius: var(--friday-radius-sm);
+  border-radius: var(--flow-radius-sm);
   background: linear-gradient(
     145deg,
-    var(--friday-accent-500),
-    color-mix(in srgb, var(--friday-accent-600) 78%, var(--ink-deep))
+    var(--flow-accent-500),
+    color-mix(in srgb, var(--flow-accent-600) 78%, var(--ink-deep))
   );
   color: var(--accent-ink);
   box-shadow: inset 0 1px rgb(255 255 255 / 16%);
@@ -89,7 +89,7 @@
 .choice-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--friday-space-2);
+  gap: var(--flow-space-2);
   margin-bottom: 18px;
 }
 
@@ -100,8 +100,8 @@
 .choice-card {
   min-height: 78px;
   border: 1px solid var(--line);
-  border-radius: var(--friday-radius-sm);
-  padding: var(--friday-space-3);
+  border-radius: var(--flow-radius-sm);
+  padding: var(--flow-space-3);
   background: var(--surface);
   text-align: left;
 }
@@ -135,7 +135,7 @@
   display: inline-block;
   margin-left: 7px;
   border-radius: 99px;
-  padding: 2px var(--friday-space-2);
+  padding: 2px var(--flow-space-2);
   background: var(--accent-soft);
   color: var(--accent);
   font-size: var(--text-xs);
@@ -147,21 +147,21 @@
 
 .setup-step > .primary-action {
   width: 100%;
-  margin-top: var(--friday-space-2);
+  margin-top: var(--flow-space-2);
 }
 
 .permission-list {
   display: flex;
   flex-direction: column;
-  gap: var(--friday-space-2);
+  gap: var(--flow-space-2);
 }
 
 .permission-card {
   display: flex;
   gap: 10px;
   border: 1px solid var(--line);
-  border-radius: var(--friday-radius-sm);
-  padding: var(--friday-space-3);
+  border-radius: var(--flow-radius-sm);
+  padding: var(--flow-space-3);
   background: var(--surface);
 }
 
@@ -185,16 +185,16 @@
 }
 
 .permission-card small {
-  margin-top: var(--friday-space-1);
+  margin-top: var(--flow-space-1);
   color: var(--text-soft);
   font-size: var(--text-sm);
   line-height: var(--leading-snug);
 }
 
 .permission-card em {
-  margin-left: var(--friday-space-2);
+  margin-left: var(--flow-space-2);
   border-radius: 99px;
-  padding: 2px var(--friday-space-2);
+  padding: 2px var(--flow-space-2);
   background: var(--accent-soft);
   color: var(--accent);
   font-size: var(--text-xs);
@@ -206,14 +206,14 @@
   display: grid;
   place-content: center;
   justify-items: center;
-  padding: var(--friday-space-6);
+  padding: var(--flow-space-6);
   text-align: center;
 }
 
 .status-mark {
   width: 42px;
   height: 42px;
-  margin-bottom: var(--friday-space-4);
+  margin-bottom: var(--flow-space-4);
 }
 
 .app-status h1 {
@@ -223,7 +223,7 @@
 
 .app-status p {
   max-width: 32rem;
-  margin: var(--friday-space-2) 0 var(--friday-space-5);
+  margin: var(--flow-space-2) 0 var(--flow-space-5);
   color: var(--text-soft);
   font-size: var(--text-md);
 }

@@ -462,7 +462,7 @@ export function Workbench({
       )}
     </div>
   ) : (
-    <PanelGroup autoSaveId="friday:artifact-layout" className="work-area" direction="horizontal">
+    <PanelGroup autoSaveId="flow:artifact-layout" className="work-area" direction="horizontal">
       {/* Complements the 38 the artifacts panel takes when it is open. */}
       <Panel id="conversation" order={1} defaultSize={62} minSize={30}>
         <section className="center-surface">
@@ -570,7 +570,7 @@ export function Workbench({
         </div>
       ) : (
         <PanelGroup
-          autoSaveId="friday:runtime-layout"
+          autoSaveId="flow:runtime-layout"
           className="workbench-stack"
           direction="vertical"
         >
@@ -610,11 +610,7 @@ export function Workbench({
           {main}
         </>
       ) : (
-        <PanelGroup
-          autoSaveId="friday:primary-layout"
-          className="app-panels"
-          direction="horizontal"
-        >
+        <PanelGroup autoSaveId="flow:primary-layout" className="app-panels" direction="horizontal">
           {sidebarOpen && (
             <>
               <Panel id="sidebar" order={1} defaultSize={19} minSize={14} maxSize={32}>

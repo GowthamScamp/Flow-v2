@@ -95,7 +95,7 @@ export class ChatSocket {
       return;
     }
     if (this.closedByUser || generation !== this.generation) return;
-    const protocols = token ? ["friday.v2", `friday.auth.${token}`] : ["friday.v2"];
+    const protocols = token ? ["flow.v2", `flow.auth.${token}`] : ["flow.v2"];
     let ws: WebSocket;
     try {
       ws = new WebSocket(

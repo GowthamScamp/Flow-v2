@@ -57,8 +57,8 @@ def runtime(tmp_path, monkeypatch):
     data_dir = tmp_path / "data"
     data_dir.mkdir()
     monkeypatch.setenv("DATA_DIR", str(data_dir))
-    monkeypatch.setenv("OPEN_FRIDAY_AUTH_TOKEN", "launch-token")
-    monkeypatch.delenv("OPEN_FRIDAY_ENABLE_DEMOS", raising=False)
+    monkeypatch.setenv("FLOW_AUTH_TOKEN", "launch-token")
+    monkeypatch.delenv("FLOW_ENABLE_DEMOS", raising=False)
     monkeypatch.setattr(config_module, "config", config_module.load_config())
     monkeypatch.setattr(services, "build_secret_store", lambda: MemorySecretStore())
     services.reset_services()
@@ -105,7 +105,7 @@ def _drive(ws_module, monkeypatch, library, session_id, turns, prompts):
         TestClient(app) as client,
         client.websocket_connect(
             f"/api/v2/ws?session_id={session_id}",
-            subprotocols=["friday.v2", "friday.auth.launch-token"],
+            subprotocols=["flow.v2", "flow.auth.launch-token"],
         ) as socket,
     ):
         collected.append(socket.receive_json())

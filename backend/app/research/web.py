@@ -30,10 +30,8 @@ from ..file_security import ensure_private_directory
 
 _log = logging.getLogger(__name__)
 
-USER_AGENT = (
-    "open-friday-research/2.1 (personal research assistant; honours robots.txt)"
-)
-ROBOTS_AGENT = "open-friday-research"
+USER_AGENT = "flow-research/2.1 (personal research assistant; honours robots.txt)"
+ROBOTS_AGENT = "flow-research"
 
 #: Minimum seconds between requests to one host.
 DEFAULT_INTERVAL_S = 1.0

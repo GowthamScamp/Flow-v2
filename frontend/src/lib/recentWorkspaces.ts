@@ -3,7 +3,7 @@
  * this window's storage: losing it only changes the order of a list.
  */
 
-const KEY = "friday:recent-workspaces";
+const KEY = "flow:recent-workspaces";
 const MAX = 12;
 
 function read(): string[] {

@@ -166,10 +166,8 @@ def test_search_profile_environment_secret_and_duplicate_names(tmp_path, monkeyp
     service.create_search_profile(
         SearchProfileCreate(id="first", name="Research", kind="tavily")
     )
-    monkeypatch.setenv("OPEN_FRIDAY_TAVILY_TEST_KEY", "from-environment")
-    attached = service.attach_search_environment_secret(
-        "first", "OPEN_FRIDAY_TAVILY_TEST_KEY"
-    )
+    monkeypatch.setenv("FLOW_TAVILY_TEST_KEY", "from-environment")
+    attached = service.attach_search_environment_secret("first", "FLOW_TAVILY_TEST_KEY")
     assert attached.api_key_configured is True
     assert service.resolve_search_secret("first") == "from-environment"
 

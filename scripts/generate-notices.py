@@ -124,7 +124,7 @@ def _python_runtime() -> list[tuple[str, str, str, list[str]]]:
 
 def _vendored() -> list[tuple[str, str, str, list[str]]]:
     tokenizer = ROOT / "backend" / "app" / "assets" / "tokenizer" / "LICENSE.tiktoken"
-    ripgrep = ROOT / "backend" / "dist-server" / "open-friday-server" / "bin"
+    ripgrep = ROOT / "backend" / "dist-server" / "flow-server" / "bin"
     ripgrep_texts = [
         (ripgrep / name).read_text(encoding="utf-8").strip()
         for name in ("ripgrep-LICENSE-MIT", "ripgrep-UNLICENSE")
@@ -164,9 +164,9 @@ def main() -> None:
         ("Vendored files", _vendored()),
     ]
     lines = [
-        "open Friday -- third-party notices",
+        "Flow -- third-party notices",
         "",
-        "open Friday includes the software listed below. Each is distributed under",
+        "Flow includes the software listed below. Each is distributed under",
         "its own licence, reproduced here as found in the package. Electron's and",
         "Chromium's notices ship with Electron (LICENSE, LICENSES.chromium.html).",
         "",

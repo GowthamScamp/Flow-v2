@@ -281,7 +281,7 @@ def render_pdf(title: str, markdown: str) -> bytes:
         topMargin=20 * mm,
         bottomMargin=18 * mm,
         title=title,
-        author="open Friday",
+        author="Flow",
     )
     styles = getSampleStyleSheet()
     body = ParagraphStyle(
@@ -378,7 +378,7 @@ def render_pdf(title: str, markdown: str) -> bytes:
         canvas.setFont("Helvetica", 8)
         canvas.setFillColor(colors.HexColor("#777980"))
         canvas.drawCentredString(
-            A4[0] / 2, 9 * mm, f"open Friday research report - {doc.page}"
+            A4[0] / 2, 9 * mm, f"Flow research report - {doc.page}"
         )
         canvas.restoreState()
 
@@ -398,7 +398,7 @@ def render_docx(title: str, markdown: str) -> bytes:
 
     document = Document()
     document.core_properties.title = title[:255]
-    document.core_properties.author = "open Friday"
+    document.core_properties.author = "Flow"
     document.add_heading(title, level=0)
 
     def add_runs(paragraph: DocxParagraph, text: str) -> None:

@@ -736,8 +736,8 @@ class SessionStore:
         if found > _SCHEMA_VERSION:
             raise SessionStoreError(
                 f"This conversation database was written by a newer version of "
-                f"open Friday (schema {found}); this build supports schema "
-                f"{_SCHEMA_VERSION}. Update open Friday to open it. Nothing has "
+                f"Flow (schema {found}); this build supports schema "
+                f"{_SCHEMA_VERSION}. Update Flow to open it. Nothing has "
                 f"been modified."
             )
 
@@ -2626,7 +2626,7 @@ class SessionStore:
                 "UPDATE documents SET status = 'failed', error = ?, updated_at = ? "
                 "WHERE status IN ('pending', 'indexing')",
                 (
-                    "Indexing stopped when open Friday closed before it finished. "
+                    "Indexing stopped when Flow closed before it finished. "
                     "Reindex the file to finish adding it.",
                     time.time(),
                 ),

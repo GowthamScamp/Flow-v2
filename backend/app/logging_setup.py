@@ -133,9 +133,7 @@ def install_loop_exception_handler(
             and message.startswith("Exception in callback ")
             and "_ProactorBasePipeTransport._call_connection_lost" in message
         ):
-            logging.getLogger("open_friday.transport").debug(
-                "Client disconnected (10054)"
-            )
+            logging.getLogger("flow.transport").debug("Client disconnected (10054)")
             return
         if previous is not None:
             previous(active_loop, context)

@@ -43,8 +43,8 @@ def test_loopback_peer_rejects_non_local_addresses(host):
 
 
 def test_shutdown_requires_valid_launch_token(monkeypatch):
-    monkeypatch.setenv("OPEN_FRIDAY_AUTH_TOKEN", "launch-token")
-    monkeypatch.delenv("OPEN_FRIDAY_ALLOW_NO_AUTH", raising=False)
+    monkeypatch.setenv("FLOW_AUTH_TOKEN", "launch-token")
+    monkeypatch.delenv("FLOW_ALLOW_NO_AUTH", raising=False)
     server = _Server()
     with TestClient(_application(server), client=("127.0.0.1", 50123)) as client:
         assert client.post("/api/v1/runtime/shutdown").status_code == 401
@@ -59,7 +59,7 @@ def test_shutdown_requires_valid_launch_token(monkeypatch):
 
 
 def test_shutdown_is_prompt_and_idempotent(monkeypatch):
-    monkeypatch.setenv("OPEN_FRIDAY_AUTH_TOKEN", "launch-token")
+    monkeypatch.setenv("FLOW_AUTH_TOKEN", "launch-token")
     server = _Server()
     headers = {"Authorization": "Bearer launch-token"}
     with TestClient(_application(server), client=("127.0.0.1", 50123)) as client:
@@ -74,7 +74,7 @@ def test_shutdown_is_prompt_and_idempotent(monkeypatch):
 
 
 def test_shutdown_rejects_non_loopback_peer(monkeypatch):
-    monkeypatch.setenv("OPEN_FRIDAY_AUTH_TOKEN", "launch-token")
+    monkeypatch.setenv("FLOW_AUTH_TOKEN", "launch-token")
     server = _Server()
     with TestClient(_application(server), client=("203.0.113.10", 50123)) as client:
         response = client.post(
@@ -87,7 +87,7 @@ def test_shutdown_rejects_non_loopback_peer(monkeypatch):
 
 
 def test_shutdown_is_unavailable_without_owned_server(monkeypatch):
-    monkeypatch.setenv("OPEN_FRIDAY_AUTH_TOKEN", "launch-token")
+    monkeypatch.setenv("FLOW_AUTH_TOKEN", "launch-token")
     with TestClient(_application(), client=("127.0.0.1", 50123)) as client:
         response = client.post(
             "/api/v1/runtime/shutdown",
@@ -98,8 +98,8 @@ def test_shutdown_is_unavailable_without_owned_server(monkeypatch):
 
 
 def test_shutdown_never_inherits_development_no_auth(monkeypatch):
-    monkeypatch.delenv("OPEN_FRIDAY_AUTH_TOKEN", raising=False)
-    monkeypatch.setenv("OPEN_FRIDAY_ALLOW_NO_AUTH", "1")
+    monkeypatch.delenv("FLOW_AUTH_TOKEN", raising=False)
+    monkeypatch.setenv("FLOW_ALLOW_NO_AUTH", "1")
     server = _Server()
     with TestClient(_application(server), client=("127.0.0.1", 50123)) as client:
         response = client.post("/api/v1/runtime/shutdown")
@@ -117,4 +117,4 @@ def test_detach_does_not_remove_a_replacement_server():
 
     detach_runtime_server(application, first)
 
-    assert application.state._open_friday_uvicorn_server is replacement
+    assert application.state._flow_uvicorn_server is replacement

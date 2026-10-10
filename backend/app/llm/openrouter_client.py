@@ -57,8 +57,8 @@ class OpenRouterClient(OpenAICompatibleClient):
             extra_headers={
                 # OpenRouter has used both names across API revisions. Sending
                 # both is harmless and keeps attribution working for either.
-                "X-Title": "open Friday",
-                "X-OpenRouter-Title": "open Friday",
+                "X-Title": "Flow",
+                "X-OpenRouter-Title": "Flow",
                 # Adds typed routing fields to failures. Only allowlisted scalar
                 # error fields are surfaced by the base adapter.
                 "X-OpenRouter-Metadata": "enabled",
@@ -93,7 +93,7 @@ class OpenRouterClient(OpenAICompatibleClient):
             messages=[ChatMessage(role="user", content="Reply with OK.")],
             tools=[
                 {
-                    "name": "open_friday_health_check",
+                    "name": "flow_health_check",
                     "description": (
                         "A no-op tool used only to verify tool-schema support."
                     ),
@@ -172,6 +172,14 @@ class OpenRouterClient(OpenAICompatibleClient):
                 f"credits or free quota ({http_label}){label}. "
                 "Check the OpenRouter account limits or select an available free model."
             )
+        if status_code == 404 and "no endpoints found" in raw.lower():
+            # The model exists; no provider behind it accepts this request.
+            return (
+                f"OpenRouter has no endpoint for model '{self._model}' that accepts "
+                f"this request ({http_label}): {raw[:200]} Refresh models in Settings "
+                "so Flow knows which parameters the model takes, or choose another "
+                "model."
+            )
         if status_code == 404 or category == "not_found":
             return (
                 f"OpenRouter could not find "
@@ -181,7 +189,7 @@ class OpenRouterClient(OpenAICompatibleClient):
         if status_code == 429 or category in {"rate_limit_exceeded", "rate_limited"}:
             return (
                 f"OpenRouter rate-limited model '{self._model}' ({http_label}){label}. "
-                "open Friday will back off before retrying; if it persists, select "
+                "Flow will back off before retrying; if it persists, select "
                 "'openrouter/free' or another tool-capable model."
             )
         if (status_code is not None and status_code >= 500) or category in {

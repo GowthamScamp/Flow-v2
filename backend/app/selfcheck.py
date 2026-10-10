@@ -3,7 +3,7 @@
 PyInstaller follows static imports. Package data files, grammars loaded by
 name and native extensions are found only when first used -- which, for a
 packaged app, is on a user's machine. The desktop build runs
-``open-friday-server --self-check`` on the frozen binary so those failures
+``flow-server --self-check`` on the frozen binary so those failures
 surface at build time instead. Each check runs the real code path on a tiny
 input and touches neither the network nor user data.
 """
@@ -66,7 +66,7 @@ def _pdf() -> str:
 def _tokenizer() -> str:
     from .agent.tokens import encoding
 
-    return f"{len(encoding().encode('open Friday self-check'))} tokens"
+    return f"{len(encoding().encode('Flow self-check'))} tokens"
 
 
 def _grammars() -> str:

@@ -1706,10 +1706,10 @@ export interface components {
             theme: "system" | "light" | "dark";
             /**
              * Theme Family
-             * @default friday
+             * @default flow
              * @enum {string}
              */
-            theme_family: "friday" | "aurora" | "forest" | "sand" | "mono";
+            theme_family: "flow" | "aurora" | "forest" | "sand" | "mono";
             /**
              * Accent
              * @default default

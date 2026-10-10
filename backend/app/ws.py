@@ -41,6 +41,7 @@ socket. Everything is wrapped so a disconnect mid-turn tears down cleanly.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import re
 import sqlite3
@@ -195,7 +196,7 @@ _RELAY_HANDOFF_TIMEOUT_S = 10.0
 # usage, plan, text) is conversation noise the audit log deliberately omits.
 _AUDITED_EVENTS = frozenset({"tool_call", "tool_result", "retry", "error", "turn_end"})
 
-_log = logging.getLogger("open_friday.ws")
+_log = logging.getLogger("flow.ws")
 
 # Work a session starts and does not wait for. The event loop keeps only a weak
 # reference to a task, so one nobody holds can be collected mid-run; holding it
@@ -1917,7 +1918,7 @@ class _Connection:
                                     "message": (
                                         "Web verification became unavailable "
                                         "during this run. "
-                                        "open Friday will continue with clearly "
+                                        "Flow will continue with clearly "
                                         "labelled model knowledge "
                                         "where that remains useful."
                                     ),
@@ -2371,7 +2372,7 @@ class _Connection:
                         error_code = "privacy_cleanup_failed"
                         error_message = (
                             "Private run data could not be fully removed from local "
-                            "storage. Close and restart open Friday before continuing."
+                            "storage. Close and restart Flow before continuing."
                         )
         if status == "failed":
             # Only a failure earns a toast. A completed or stopped run is
@@ -2381,7 +2382,7 @@ class _Connection:
                 "notification",
                 {
                     "level": "error",
-                    "title": "open Friday task failed",
+                    "title": "Flow task failed",
                     "message": error_message or "The run did not finish.",
                 },
             )
@@ -2778,6 +2779,13 @@ async def chat_socket(ws: WebSocket) -> None:
             )
             await ws.close(code=4400)
             return
+    except WebSocketDisconnect:
+        # The client left while the session was being opened -- the desktop's
+        # startup transport check does exactly this. Nothing is wrong with
+        # storage, and there is no one left to tell; close our side quietly.
+        with contextlib.suppress(RuntimeError):
+            await ws.close(code=1000)
+        return
     except Exception:
         # Storage is a prerequisite, not a convenience: every run is persisted as
         # it streams, so a broken store is reported and the socket is closed rather
@@ -2785,22 +2793,26 @@ async def chat_socket(ws: WebSocket) -> None:
         # exception can carry a database path and SQL; it goes to the log, and
         # the renderer gets a message it can act on.
         _log.exception("session storage could not be opened")
-        await ws.send_json(
-            RunIdentity(
-                session_id=session_id,
-                protocol_version=protocol_version,
-            ).envelope(
-                "error",
-                {
-                    "code": "memory_unavailable",
-                    "message": (
-                        "Local conversation storage could not be opened. "
-                        "Restart open Friday; Settings > Diagnostics has the logs."
-                    ),
-                },
+        try:
+            await ws.send_json(
+                RunIdentity(
+                    session_id=session_id,
+                    protocol_version=protocol_version,
+                ).envelope(
+                    "error",
+                    {
+                        "code": "memory_unavailable",
+                        "message": (
+                            "Local conversation storage could not be opened. "
+                            "Restart Flow; Settings > Diagnostics has the logs."
+                        ),
+                    },
+                )
             )
-        )
-        await ws.close(code=1011)
+            await ws.close(code=1011)
+        except (WebSocketDisconnect, RuntimeError):
+            # Already closed by the client; the log above has the cause.
+            return
         return
 
     provider_client = None
@@ -3403,7 +3415,7 @@ async def chat_socket(ws: WebSocket) -> None:
             if active is not None and not conn.detached:
                 relay_task = asyncio.create_task(
                     _relay_active_run(conn, store, session_id, run_id, cursor),
-                    name=f"open-friday-run-relay-{session_id}",
+                    name=f"flow-run-relay-{session_id}",
                 )
             else:
                 completed = await store.get_run(run_id)

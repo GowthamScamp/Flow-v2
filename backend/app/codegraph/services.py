@@ -661,7 +661,7 @@ def export_graphml(graph: CodeGraph) -> bytes:
 
 def export_json(graph: CodeGraph) -> dict[str, Any]:
     return {
-        "format": "open-friday-codegraph/1",
+        "format": "flow-codegraph/1",
         "nodes": [
             {"id": n, **{k: v for k, v in d.items() if v is not None}}
             for n, d in graph.nodes(data=True)

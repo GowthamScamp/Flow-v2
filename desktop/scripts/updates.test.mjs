@@ -29,18 +29,17 @@ test("a release built with a publish provider uses its app-update.yml", () => {
 test("an explicit feed must be https", () => {
   assert.deepEqual(
     updateFeed({
-      env: { OPEN_FRIDAY_UPDATE_URL: "https://updates.example.org/win/" },
+      env: { FLOW_UPDATE_URL: "https://updates.example.org/win/" },
       exists: none,
     }),
     { kind: "url", url: "https://updates.example.org/win/" },
   );
   assert.throws(
-    () =>
-      updateFeed({ env: { OPEN_FRIDAY_UPDATE_URL: "http://updates.example.org/" }, exists: none }),
+    () => updateFeed({ env: { FLOW_UPDATE_URL: "http://updates.example.org/" }, exists: none }),
     /must use https/,
   );
   assert.throws(
-    () => updateFeed({ env: { OPEN_FRIDAY_UPDATE_URL: "not a url" }, exists: none }),
+    () => updateFeed({ env: { FLOW_UPDATE_URL: "not a url" }, exists: none }),
     /not a valid URL/,
   );
 });

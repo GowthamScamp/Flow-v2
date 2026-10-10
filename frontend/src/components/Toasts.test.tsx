@@ -40,24 +40,24 @@ describe("Toasts", () => {
 
   it("dismisses a toast on request", () => {
     render(<Toasts />);
-    pushNotification("info", "open Friday task completed");
+    pushNotification("info", "Flow task completed");
 
     act(() => screen.getByRole("button", { name: /Dismiss/ }).click());
 
-    expect(screen.queryByText("open Friday task completed")).not.toBeInTheDocument();
+    expect(screen.queryByText("Flow task completed")).not.toBeInTheDocument();
   });
 
   it("auto-expires info toasts but keeps errors until dismissed", async () => {
     vi.useFakeTimers();
     render(<Toasts />);
     pushNotification("info", "Transient notice");
-    pushNotification("error", "open Friday task failed");
+    pushNotification("error", "Flow task failed");
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(9_000);
     });
 
     expect(screen.queryByText("Transient notice")).not.toBeInTheDocument();
-    expect(screen.getByText("open Friday task failed")).toBeInTheDocument();
+    expect(screen.getByText("Flow task failed")).toBeInTheDocument();
   });
 });

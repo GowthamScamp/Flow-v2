@@ -26,7 +26,7 @@ if str(_BACKEND) not in sys.path:
 # `setdefault`, so an explicit `DATA_DIR=... pytest` still wins for the rare run
 # that genuinely wants to inspect real state.
 if not os.getenv("DATA_DIR") or not os.getenv("WORKSPACE_DIR"):
-    _SCRATCH = tempfile.mkdtemp(prefix="open-friday-tests-")
+    _SCRATCH = tempfile.mkdtemp(prefix="flow-tests-")
     atexit.register(shutil.rmtree, _SCRATCH, True)
     os.environ.setdefault("DATA_DIR", str(Path(_SCRATCH) / "data"))
     os.environ.setdefault("WORKSPACE_DIR", str(Path(_SCRATCH) / "workspace"))
@@ -34,7 +34,7 @@ if not os.getenv("DATA_DIR") or not os.getenv("WORKSPACE_DIR"):
 # Tests that exercise legacy/headless routes opt into the same explicit
 # unauthenticated mode used by local development. Auth-specific tests override
 # this with a launch token.
-os.environ.setdefault("OPEN_FRIDAY_ALLOW_NO_AUTH", "1")
+os.environ.setdefault("FLOW_ALLOW_NO_AUTH", "1")
 
 
 @pytest.fixture

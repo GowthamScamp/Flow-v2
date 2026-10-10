@@ -108,9 +108,9 @@ export function SettingsView({
     try {
       const saved = await backend.saveSettings(next);
       let desktopWarning = "";
-      if (window.openFridayDesktop) {
+      if (window.flowDesktop) {
         try {
-          await window.openFridayDesktop.applyDesktopSettings(saved.desktop);
+          await window.flowDesktop.applyDesktopSettings(saved.desktop);
         } catch (error) {
           desktopWarning = error instanceof Error ? error.message : String(error);
         }

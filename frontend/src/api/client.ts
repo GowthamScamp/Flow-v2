@@ -66,8 +66,7 @@ let tokenPromise: Promise<string | null> | null = null;
 
 export function authToken(): Promise<string | null> {
   if (!tokenPromise) {
-    tokenPromise =
-      window.openFridayDesktop?.getAuthToken?.().catch(() => null) ?? Promise.resolve(null);
+    tokenPromise = window.flowDesktop?.getAuthToken?.().catch(() => null) ?? Promise.resolve(null);
   }
   return tokenPromise;
 }

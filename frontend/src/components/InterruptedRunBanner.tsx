@@ -4,7 +4,7 @@ import { useRuns } from "../store/runs";
 import { useSession } from "../store/session";
 
 const RESUME_PROMPT =
-  "open Friday closed while you were working on my last request. Continue that task from " +
+  "Flow closed while you were working on my last request. Continue that task from " +
   "where it stopped: first check what is already done, then finish the rest without " +
   "repeating completed steps.";
 
@@ -33,7 +33,7 @@ export function InterruptedRunBanner() {
     <div className="interrupted-banner" role="status">
       <span>
         <strong>The last run was interrupted</strong>
-        <small>open Friday closed before it finished. Files it changed so far are kept.</small>
+        <small>Flow closed before it finished. Files it changed so far are kept.</small>
       </span>
       <button
         className="primary-action compact"

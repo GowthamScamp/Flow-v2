@@ -42,7 +42,7 @@ MAX_WALK_FILES = 50_000
 def ripgrep_binary() -> str | None:
     """The bundled ripgrep, an explicit override, or one on PATH."""
 
-    override = os.environ.get("OPEN_FRIDAY_RG")
+    override = os.environ.get("FLOW_RG")
     if override and Path(override).is_file():
         return override
     executable = "rg.exe" if os.name == "nt" else "rg"

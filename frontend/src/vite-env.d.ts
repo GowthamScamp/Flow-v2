@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 
-interface FridayDesktopBridge {
+interface FlowDesktopBridge {
   isDesktop: boolean;
   platform: string;
   version: string;
@@ -10,21 +10,21 @@ interface FridayDesktopBridge {
   selectModelFolder: () => Promise<string | null>;
   restartBackend: () => Promise<{ ok: boolean; origin: string }>;
   openLogs: () => Promise<boolean>;
-  getDiagnostics: () => Promise<FridayDesktopDiagnostics>;
+  getDiagnostics: () => Promise<FlowDesktopDiagnostics>;
   exportDiagnostics: () => Promise<{ saved: boolean }>;
-  applyDesktopSettings: (value: FridayDesktopPreferences) => Promise<FridayDesktopPreferences>;
+  applyDesktopSettings: (value: FlowDesktopPreferences) => Promise<FlowDesktopPreferences>;
   notify: (title: string, body: string) => Promise<boolean>;
   /** Report the resolved --ground so the shell can match it before first paint. */
   reportGround?: (color: string) => void;
 }
 
-interface FridayDesktopPreferences {
+interface FlowDesktopPreferences {
   launch_on_startup: boolean;
   restore_window: boolean;
   open_logs_on_error: boolean;
 }
 
-interface FridayDesktopDiagnostics {
+interface FlowDesktopDiagnostics {
   desktopVersion: string;
   electronVersion: string;
   platform: string;
@@ -32,11 +32,11 @@ interface FridayDesktopDiagnostics {
   backendOrigin: string | null;
   backendPid: number | null;
   logFile: string;
-  desktopPreferences: FridayDesktopPreferences;
+  desktopPreferences: FlowDesktopPreferences;
 }
 
 interface Window {
-  openFridayDesktop?: FridayDesktopBridge;
+  flowDesktop?: FlowDesktopBridge;
 }
 
 interface ImportMetaEnv {

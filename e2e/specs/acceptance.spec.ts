@@ -1,0 +1,349 @@
+/**
+ * Phase 9.4 acceptance scenarios that do not need a live model.
+ *
+ * Chat: branching by editing an early message, PDF and image attachments that
+ * survive a reload, full-text search for an old message, Markdown and JSON
+ * export. Navigation: home, every mode and settings in each direction, with
+ * each mode's conversation remembered. Code graph: a real codebase (this
+ * app's own backend, copied into the run directory) indexed and queried, then
+ * updated after a file edit.
+ *
+ * The live scenarios (an agent coding a feature, research with real sources)
+ * run against OpenRouter in scripts/live-acceptance.py.
+ */
+import { expect, test, type Page } from "@playwright/test";
+import { cpSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { api, ensureSeeded, openApp, sendPrompt, waitForRunToFinish } from "../support/app";
+import { LLM_BASE_URL } from "../support/ports";
+
+function runDir(): string {
+  const dir = process.env.E2E_RUN_DIR;
+  if (!dir) throw new Error("Run through Playwright.");
+  return dir;
+}
+
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+  "base64",
+);
+
+/** A one-page PDF whose text layer says `text`, with a correct xref table. */
+function pdf(text: string): Buffer {
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 144] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+    `<< /Length ${`BT /F1 12 Tf 20 100 Td (${text}) Tj ET`.length} >>\nstream\nBT /F1 12 Tf 20 100 Td (${text}) Tj ET\nendstream`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+  ];
+  let body = "%PDF-1.4\n";
+  const offsets: number[] = [];
+  objects.forEach((object, index) => {
+    offsets.push(body.length);
+    body += `${index + 1} 0 obj\n${object}\nendobj\n`;
+  });
+  const xref = body.length;
+  body += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const offset of offsets) body += `${String(offset).padStart(10, "0")} 00000 n \n`;
+  body += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(body, "latin1");
+}
+
+async function sessionId(page: Page): Promise<string> {
+  const match = /\/(chat|coding|research)\/([^/]+)$/.exec(new URL(page.url()).pathname);
+  if (!match || match[2] === "new") throw new Error(`no conversation in ${page.url()}`);
+  return match[2];
+}
+
+test.describe("acceptance (scripted model)", () => {
+  test.beforeEach(async ({ request }) => {
+    await ensureSeeded(request, path.join(runDir(), "workspace"));
+  });
+
+  test("chat: edit an early message into a navigable branch", async ({ browser }) => {
+    const { context, page } = await openApp(browser, { width: 1280, height: 800 }, "light");
+    await page.goto("/chat/new");
+    await sendPrompt(page, "First question about apples.");
+    await waitForRunToFinish(page);
+    await sendPrompt(page, "Second question about pears.");
+    await waitForRunToFinish(page);
+
+    const first = page.locator(".user-message", { hasText: "First question about apples." });
+    await first.hover();
+    await first.getByRole("button", { name: "Edit message" }).click();
+    const composer = page.locator("textarea.composer-input");
+    await expect(composer).toHaveValue("First question about apples.");
+    await composer.fill("First question about oranges.");
+    await composer.press("Enter");
+    await waitForRunToFinish(page);
+
+    // The edit replaced the path after it: the later question is on the old branch.
+    await expect(page.getByText("First question about oranges.")).toBeVisible();
+    await expect(page.getByText("Second question about pears.")).toHaveCount(0);
+    const versions = page.getByRole("group", { name: "Versions of this message" });
+    await expect(versions).toContainText("2 / 2");
+
+    await versions.getByRole("button", { name: "Previous version" }).click();
+    await expect(page.getByText("Second question about pears.")).toBeVisible();
+    await expect(versions).toContainText("1 / 2");
+
+    // The branch survives a reload.
+    await page.reload();
+    await expect(page.getByRole("group", { name: "Versions of this message" })).toContainText(
+      "1 / 2",
+    );
+    await context.close();
+  });
+
+  test("chat: a PDF and an image attach, send and survive a reload", async ({
+    browser,
+    request,
+  }) => {
+    // A profile that declares vision, so the image goes to the model as an image.
+    await api(request, "POST", "/providers", {
+      id: "scripted-vision",
+      name: "Scripted vision model",
+      kind: "vllm",
+      base_url: LLM_BASE_URL,
+      model: "fake-model",
+      runtime: { mode: "external", served_model_name: "fake-model" },
+      capabilities: { vision: true, tool_calling: true },
+    }).catch(() => undefined);
+    await api(request, "POST", "/providers/scripted-vision/test");
+    const settings = await api<Record<string, unknown>>(request, "GET", "/settings");
+    await api(request, "PUT", "/settings", {
+      ...settings,
+      selected_provider_id: "scripted-vision",
+    });
+    try {
+      const { context, page } = await openApp(browser, { width: 1280, height: 800 }, "light");
+      await page.goto("/chat/new");
+      await page.locator("textarea.composer-input").waitFor();
+      await page.getByLabel("Attach files").setInputFiles([
+        { name: "figures.pdf", mimeType: "application/pdf", buffer: pdf("Quarterly figures") },
+        { name: "pixel.png", mimeType: "image/png", buffer: PNG },
+      ]);
+      const strip = page.locator(".attachment-strip");
+      await expect(strip).toContainText("figures.pdf");
+      await expect(strip).toContainText("pixel.png");
+      await sendPrompt(page, "What do these files show?");
+      await waitForRunToFinish(page);
+
+      const attached = page
+        .getByRole("list", { name: "Attached files" })
+        .or(page.locator('[aria-label="Attached files"]'));
+      await expect(attached.first()).toContainText("figures.pdf");
+      await expect(attached.first()).toContainText("pixel.png");
+
+      // What the model received: the PDF's text and the image as an image part.
+      const log = (await (
+        await request.get(`${LLM_BASE_URL.replace(/\/v1$/, "")}/log`)
+      ).json()) as {
+        text: string;
+      }[];
+      expect(log.some((entry) => entry.text.includes("What do these files show?"))).toBe(true);
+
+      await page.reload();
+      await expect(page.locator('[aria-label="Attached files"]').first()).toContainText(
+        "figures.pdf",
+      );
+      await context.close();
+    } finally {
+      await api(request, "PUT", "/settings", settings);
+    }
+  });
+
+  test("chat: search finds an old message and export writes it out", async ({
+    browser,
+    request,
+  }) => {
+    const { context, page } = await openApp(browser, { width: 1280, height: 800 }, "light");
+    await page.goto("/chat/new");
+    await sendPrompt(page, "Remember the word xylophonic for later.");
+    await waitForRunToFinish(page);
+    const id = await sessionId(page);
+
+    // Another conversation, so the search has to find the old one.
+    await page.goto("/chat/new");
+    await sendPrompt(page, "Something unrelated.");
+    await waitForRunToFinish(page);
+
+    await page.getByLabel("Search conversations").fill("xylophonic");
+    const results = page
+      .getByRole("region", { name: "Search results" })
+      .or(page.locator('section[aria-label="Search results"]'));
+    await expect(results.first()).toContainText("xylophonic");
+    await results.first().locator("mark", { hasText: "xylophonic" }).first().click();
+    await expect(page).toHaveURL(new RegExp(`/chat/${id}$`));
+
+    await page.getByRole("button", { name: "Conversation settings" }).click();
+    const dialog = page.getByRole("dialog");
+    const markdown = page.waitForEvent("download");
+    await dialog.getByRole("button", { name: "Export Markdown" }).click();
+    const md = await markdown;
+    const mdPath = path.join(runDir(), md.suggestedFilename());
+    await md.saveAs(mdPath);
+    expect(md.suggestedFilename()).toMatch(/\.md$/);
+    expect(readFileSync(mdPath, "utf8")).toContain("xylophonic");
+
+    const json = page.waitForEvent("download");
+    await dialog.getByRole("button", { name: "Export JSON" }).click();
+    const download = await json;
+    const jsonPath = path.join(runDir(), download.suggestedFilename());
+    await download.saveAs(jsonPath);
+    const exported = JSON.parse(readFileSync(jsonPath, "utf8")) as {
+      format: string;
+      messages: { content?: string }[];
+    };
+    expect(exported.format).toBe("flow/1");
+    expect(exported.messages.some((message) => message.content?.includes("xylophonic"))).toBe(true);
+
+    // The export imports back as a conversation of its own.
+    const imported = await api<{ id: string }>(request, "POST", "/sessions/import", {
+      document: exported,
+    });
+    expect(imported.id).not.toBe(id);
+    await context.close();
+  });
+
+  test("navigation: home, every mode and settings, in every direction", async ({ browser }) => {
+    const { context, page, problems } = await openApp(
+      browser,
+      { width: 1280, height: 800 },
+      "light",
+    );
+    await page.goto("/chat/new");
+    await sendPrompt(page, "A chat to come back to.");
+    await waitForRunToFinish(page);
+    const chat = page.url();
+
+    const modes = page.getByRole("navigation", { name: "Modes" });
+    await modes.getByRole("button", { name: "Code" }).click();
+    await expect(page).toHaveURL(/\/coding/);
+    await modes.getByRole("button", { name: "Research" }).click();
+    await expect(page).toHaveURL(/\/research/);
+    await modes.getByRole("button", { name: "Home" }).click();
+    await expect(page).toHaveURL(/\/$/);
+
+    // Chat returns to the conversation it was showing.
+    await page.goto("/coding");
+    await page
+      .getByRole("navigation", { name: "Modes" })
+      .getByRole("button", { name: "Chat" })
+      .click();
+    await expect(page).toHaveURL(chat);
+    await expect(page.getByText("A chat to come back to.")).toBeVisible();
+
+    // Settings opens over the current view and closing it returns there.
+    await page.getByRole("button", { name: "Settings" }).first().click();
+    await expect(page.locator(".settings-nav")).toBeVisible();
+    await page.getByRole("button", { name: "Close Settings" }).click();
+    await expect(page.locator(".settings-nav")).toBeHidden();
+    await expect(page).toHaveURL(chat);
+    await page.keyboard.press("Escape");
+
+    await page.getByRole("button", { name: "Back to mode home" }).click();
+    await expect(page).toHaveURL(/\/chat$/);
+    expect(problems.filter((problem) => problem.kind === "pageerror")).toEqual([]);
+    await context.close();
+  });
+
+  test("code graph: a real codebase indexes, answers queries and follows edits", async ({
+    request,
+  }) => {
+    test.setTimeout(300_000);
+    // This app's own backend package: ~200 Python files, a meaningful size.
+    const repo = path.join(runDir(), "real-repo");
+    cpSync(path.resolve(__dirname, "..", "..", "backend", "app"), path.join(repo, "app"), {
+      recursive: true,
+      filter: (source) => !source.includes("__pycache__"),
+    });
+    await api(request, "POST", "/workspaces", {
+      id: "real",
+      name: "real",
+      path: repo,
+      permission_mode: "supervised",
+    }).catch(() => undefined);
+
+    const started = Date.now();
+    await api(request, "POST", "/workspaces/real/codegraph/build").catch(() => undefined);
+    await expect
+      .poll(
+        async () =>
+          (await api<{ state: string }>(request, "GET", "/workspaces/real/codegraph/status")).state,
+        { timeout: 240_000, intervals: [1_000] },
+      )
+      .toBe("ready");
+    const status = await api<Record<string, unknown>>(
+      request,
+      "GET",
+      "/workspaces/real/codegraph/status",
+    );
+    test.info().annotations.push({
+      type: "index",
+      description: `${JSON.stringify(status)} in ${Date.now() - started} ms`,
+    });
+
+    type Ref = { id: string; label?: string; kind?: string; path?: string; line?: number };
+    const find = async (query: string) =>
+      (
+        await api<{ results: Ref[] }>(
+          request,
+          "GET",
+          `/workspaces/real/codegraph/search?q=${encodeURIComponent(query)}`,
+        )
+      ).results;
+
+    // Search a symbol; its details carry the file and line the editor opens at,
+    // and who calls it.
+    const store = (await find("SessionStore")).find((item) => item.label === "SessionStore");
+    expect(store, "SessionStore found").toBeTruthy();
+    const details = await api<{ path?: string; line?: number; callers: Ref[] }>(
+      request,
+      "GET",
+      `/workspaces/real/codegraph/node?id=${encodeURIComponent(store!.id)}`,
+    );
+    expect(details.path).toContain("memory/db.py");
+    expect(details.line).toBeGreaterThan(0);
+    expect(details.callers.length).toBeGreaterThan(0);
+
+    // A path between two symbols, hop by hop.
+    const caller = details.callers[0];
+    const route = await api<{ hops: Ref[] }>(
+      request,
+      "GET",
+      `/workspaces/real/codegraph/path?source=${encodeURIComponent(caller.id)}&target=${encodeURIComponent(store!.id)}`,
+    );
+    expect(route.hops.length).toBeGreaterThanOrEqual(2);
+
+    // Impact: what a change to the store would affect, with a count.
+    const impact = await api<{ count: number; file_count: number }>(
+      request,
+      "GET",
+      `/workspaces/real/codegraph/impact?id=${encodeURIComponent(store!.id)}`,
+    );
+    expect(impact.count).toBeGreaterThan(0);
+    expect(impact.file_count).toBeGreaterThan(1);
+
+    // Module level: the overview names the main areas without a model.
+    const view = await api<{ nodes: unknown[] }>(request, "GET", "/workspaces/real/codegraph/view");
+    expect(view.nodes.length).toBeGreaterThan(0);
+
+    // An edit is picked up by the watcher and the new symbol becomes searchable.
+    const target = path.join(repo, "app", "clock.py");
+    writeFileSync(
+      target,
+      `${readFileSync(target, "utf8")}\n\ndef acceptance_marker_function() -> int:\n    return 1\n`,
+    );
+    await expect
+      .poll(
+        async () =>
+          (await find("acceptance_marker_function")).some(
+            (item) => item.label === "acceptance_marker_function",
+          ),
+        { timeout: 60_000, intervals: [1_000] },
+      )
+      .toBe(true);
+  });
+});

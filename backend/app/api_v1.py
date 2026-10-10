@@ -123,7 +123,7 @@ async def report_client_error(
     if len(_client_error_times) >= 30:
         return {"accepted": False}
     _client_error_times.append(now)
-    logging.getLogger("open_friday.renderer").warning(
+    logging.getLogger("flow.renderer").warning(
         "Renderer failure: kind=%s name=%s surface=%s request_id=%s",
         report.kind,
         report.name,
@@ -151,9 +151,7 @@ async def diagnostics_export() -> Response:
     return Response(
         content,
         media_type="application/zip",
-        headers={
-            "Content-Disposition": 'attachment; filename="open-friday-diagnostics.zip"'
-        },
+        headers={"Content-Disposition": 'attachment; filename="flow-diagnostics.zip"'},
     )
 
 
@@ -606,7 +604,7 @@ async def test_search_profile(profile_id: str) -> SearchProfileTestResult:
             require_enabled=False,
         )
         results = await asyncio.wait_for(
-            provider.search("open Friday connectivity test", max_results=1),
+            provider.search("Flow connectivity test", max_results=1),
             timeout=min(profile.timeout_seconds + 1.0, 121.0),
         )
         public = await asyncio.to_thread(
@@ -2361,7 +2359,7 @@ async def export_audit(
         log.iter_jsonl(session_id=session_id, run_id=run_id),
         media_type="application/x-ndjson",
         headers={
-            "Content-Disposition": 'attachment; filename="open-friday-audit.jsonl"',
+            "Content-Disposition": 'attachment; filename="flow-audit.jsonl"',
             "Cache-Control": "no-store",
             "X-Content-Type-Options": "nosniff",
         },

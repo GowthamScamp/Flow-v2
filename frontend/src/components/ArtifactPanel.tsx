@@ -211,7 +211,7 @@ export function ArtifactPanel({
               // it what to open. The event is how CodeWorkspace already learns
               // about external file changes.
               setTab("files");
-              window.dispatchEvent(new CustomEvent("friday:open-file", { detail: { path, line } }));
+              window.dispatchEvent(new CustomEvent("flow:open-file", { detail: { path, line } }));
             }}
           />
         </div>

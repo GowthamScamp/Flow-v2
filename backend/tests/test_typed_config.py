@@ -26,12 +26,12 @@ from app.llm.select import active_backend_name, build_llm_client
         ("LLM_PROVIDER", "mock"),
         ("SANDBOX", "not-a-sandbox"),
         ("ALLOW_HOST_EXECUTION", "maybe"),
-        ("OPEN_FRIDAY_ALLOW_NO_AUTH", "maybe"),
-        ("OPEN_FRIDAY_ENABLE_DEMOS", "maybe"),
-        ("OPEN_FRIDAY_ENABLE_MOCK_SEARCH", "maybe"),
-        ("OPEN_FRIDAY_ALLOWED_ORIGINS", "*"),
-        ("OPEN_FRIDAY_ALLOWED_ORIGINS", "https://example.test/path"),
-        ("OPEN_FRIDAY_AUTH_TOKEN", "line\nbreak"),
+        ("FLOW_ALLOW_NO_AUTH", "maybe"),
+        ("FLOW_ENABLE_DEMOS", "maybe"),
+        ("FLOW_ENABLE_MOCK_SEARCH", "maybe"),
+        ("FLOW_ALLOWED_ORIGINS", "*"),
+        ("FLOW_ALLOWED_ORIGINS", "https://example.test/path"),
+        ("FLOW_AUTH_TOKEN", "line\nbreak"),
         *[
             (name, "ftp://example.test")
             for name in (
@@ -102,7 +102,7 @@ def test_server_rejects_bad_configuration_before_ready(tmp_path):
     )
     assert result.returncode == 2
     assert "LLM_TEMPERATURE" in result.stderr
-    assert "OPEN_FRIDAY_READY" not in result.stdout
+    assert "FLOW_READY" not in result.stdout
 
 
 def test_template_covers_all_backend_configuration():
@@ -158,7 +158,7 @@ def test_explicit_headless_provider_requires_its_startup_inputs(provider, missin
     [
         "CODECHAT_RUN_LIVE_FASTEMBED",
         "CODECHAT_RUN_LIVE_OPENROUTER",
-        "OPEN_FRIDAY_ALLOW_NO_AUTH",
+        "FLOW_ALLOW_NO_AUTH",
     ],
 )
 def test_live_and_no_auth_flags_require_literal_opt_in(variable):

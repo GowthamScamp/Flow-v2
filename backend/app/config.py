@@ -31,8 +31,12 @@ _PREFIXED_FIELDS = {
 }
 
 
+#: Prefix of the same variables before the product was renamed to Flow.
+LEGACY_PREFIX = "OPEN_FRIDAY_"
+
+
 def _environment_name(field: str) -> str:
-    return ("OPEN_FRIDAY_" if field in _PREFIXED_FIELDS else "") + field.upper()
+    return ("FLOW_" if field in _PREFIXED_FIELDS else "") + field.upper()
 
 
 def _http_url(value: str, *, origin: bool = False) -> str:
@@ -106,7 +110,7 @@ class Config(BaseModel):
     enable_mock_search: bool = False
     qdrant_url: str = "http://127.0.0.1:6333"
     qdrant_api_key: str | None = Field(default=None, repr=False)
-    qdrant_collection_prefix: str = "open_friday_live_test"
+    qdrant_collection_prefix: str = "flow_live_test"
     qdrant_embedding_model: str = "BAAI/bge-small-en-v1.5"
     codechat_run_live_openrouter: bool = False
     codechat_run_live_ollama: bool = False
@@ -287,11 +291,14 @@ ENVIRONMENT_VARIABLES = frozenset(
 def load_config(environment: Mapping[str, str] | None = None) -> Config:
     """Validate known variables; empty values retain documented defaults."""
     source = os.environ if environment is None else environment
-    values = {
-        name: source[name].strip()
-        for name in ENVIRONMENT_VARIABLES
-        if source.get(name, "").strip()
-    }
+    values: dict[str, str] = {}
+    for name in ENVIRONMENT_VARIABLES:
+        raw = source.get(name, "").strip()
+        if not raw and name.startswith("FLOW_"):
+            # Set before the product was renamed; still honoured.
+            raw = source.get(LEGACY_PREFIX + name[len("FLOW_") :], "").strip()
+        if raw:
+            values[name] = raw
     try:
         cfg = Config.model_validate(values)
     except ValidationError as error:

@@ -230,7 +230,7 @@ plan on 2026-10-03 and requested execution, with explicit cross-checks against r
     then conversation.
   - **4.7 Usage.** Per-answer usage from the run that wrote it (`messages.run_id`), and conversation
     totals in the conversation dialog.
-  - **4.8 Export/import.** Markdown and versioned JSON (`open-friday/1`, every branch); validated import
+  - **4.8 Export/import.** Markdown and versioned JSON (`flow/1`, every branch); validated import
     with new ids (Settings → Chat).
   - **4.9 Shortcuts.** Built in 3.3; Esc also cancels an edit.
   - **4.10 Chat web tools.** `web_search` and `fetch_page` in chat when a search profile is selected,

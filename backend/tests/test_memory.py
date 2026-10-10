@@ -917,6 +917,34 @@ def test_ws_unknown_session_id_is_refused(isolated_db):
         assert event["payload"]["code"] == "session_not_found"
 
 
+def test_ws_client_leaving_during_setup_is_not_a_storage_error(
+    isolated_db, monkeypatch, caplog
+):
+    """The desktop's startup check opens a socket and closes it at once.
+
+    The server's reply then hit a closed socket. That disconnect was caught as
+    "session storage could not be opened" on every launch, and the error reply
+    that followed raised again, outside any handler.
+    """
+    from fastapi import WebSocketDisconnect
+
+    from app.main import app
+    from app.memory.db import SessionStore
+
+    async def gone(self, session_id):
+        raise WebSocketDisconnect(code=1006)
+
+    monkeypatch.setattr(SessionStore, "get_session", gone)
+    client = TestClient(app)
+    with (
+        caplog.at_level("ERROR"),
+        client.websocket_connect("/api/v2/ws?session_id=any") as ws,
+        pytest.raises(WebSocketDisconnect),
+    ):
+        ws.receive_json()
+    assert "session storage could not be opened" not in caplog.text
+
+
 @pytest.mark.usefixtures("scripted_headless")
 def test_sessions_endpoint_lists_and_deletes(isolated_db):
     from app.main import app

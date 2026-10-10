@@ -144,7 +144,7 @@ class DockerSandbox(Sandbox):
         timeout_s: int = DEFAULT_TIMEOUT_S,
         network: bool = False,
     ) -> AsyncIterator[OutputChunk]:
-        name = f"open-friday-{uuid.uuid4().hex[:16]}"
+        name = f"flow-{uuid.uuid4().hex[:16]}"
         proc = await asyncio.create_subprocess_exec(
             *self._docker_argv(command, network=network, name=name),
             stdout=asyncio.subprocess.PIPE,

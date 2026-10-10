@@ -61,7 +61,7 @@ def _qdrant(embedder: _HashEmbedder) -> QdrantVectorStore:
     store._local = True
     store._url = ":memory:"
     store._model_name = "stub"
-    store._collection = "open_friday_library_test"
+    store._collection = "flow_library_test"
     store._client = QdrantClient(location=":memory:")
     store._embedder = embedder
     store._embedder_lock = threading.Lock()

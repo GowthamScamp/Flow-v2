@@ -24,9 +24,9 @@ export default {
         // per accent choice. Hardcoding hexes here made the Appearance → accent
         // setting a no-op for every Tailwind-styled component.
         accent: {
-          400: "var(--friday-accent-400)",
-          500: "var(--friday-accent-500)",
-          600: "var(--friday-accent-600)",
+          400: "var(--flow-accent-400)",
+          500: "var(--flow-accent-500)",
+          600: "var(--flow-accent-600)",
         },
       },
       fontFamily: {

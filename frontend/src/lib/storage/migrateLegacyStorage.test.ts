@@ -10,13 +10,13 @@ describe("migrateLegacyStorage", () => {
 
     migrateLegacyStorage();
 
-    expect(localStorage.getItem("friday:theme")).toBe("dark");
-    expect(localStorage.getItem("friday:last-session")).toBe("session-1");
+    expect(localStorage.getItem("flow:theme")).toBe("dark");
+    expect(localStorage.getItem("flow:last-session")).toBe("session-1");
     expect(localStorage.getItem("code-chat:theme")).toBe("dark");
-    expect(localStorage.getItem("friday:storage-schema")).toBe("2");
+    expect(localStorage.getItem("flow:storage-schema")).toBe("3");
   });
 
-  it("upgrades preferences from the immediately preceding Orion release", () => {
+  it("upgrades preferences from the Orion release", () => {
     localStorage.setItem("orion:theme", "dark");
     localStorage.setItem("orion:theme-family", "forest");
     localStorage.setItem("orion:last-session", "session-9");
@@ -24,12 +24,30 @@ describe("migrateLegacyStorage", () => {
 
     migrateLegacyStorage();
 
-    expect(localStorage.getItem("friday:theme")).toBe("dark");
-    expect(localStorage.getItem("friday:theme-family")).toBe("forest");
-    expect(localStorage.getItem("friday:last-session")).toBe("session-9");
-    expect(localStorage.getItem("friday:workbench-ui")).toBe('{"artifactOpen":true}');
+    expect(localStorage.getItem("flow:theme")).toBe("dark");
+    expect(localStorage.getItem("flow:theme-family")).toBe("forest");
+    expect(localStorage.getItem("flow:last-session")).toBe("session-9");
+    expect(localStorage.getItem("flow:workbench-ui")).toBe('{"artifactOpen":true}');
     // Rollback data is left intact, as with the older generation.
     expect(localStorage.getItem("orion:theme")).toBe("dark");
+  });
+
+  it("upgrades every preference from the immediately preceding release", () => {
+    localStorage.setItem("friday:theme", "light");
+    localStorage.setItem("friday:accent", "teal");
+    localStorage.setItem("friday:theme-family", "friday");
+    localStorage.setItem("friday:prompt-draft:session-7", "unsent");
+    localStorage.setItem("friday.research.options", '{"preset":"deep"}');
+
+    migrateLegacyStorage();
+
+    expect(localStorage.getItem("flow:theme")).toBe("light");
+    expect(localStorage.getItem("flow:accent")).toBe("teal");
+    // The default family was renamed with the product.
+    expect(localStorage.getItem("flow:theme-family")).toBe("flow");
+    expect(localStorage.getItem("flow:prompt-draft:session-7")).toBe("unsent");
+    expect(localStorage.getItem("flow.research.options")).toBe('{"preset":"deep"}');
+    expect(localStorage.getItem("friday:theme")).toBe("light");
   });
 
   it("prefers the newest generation when two legacy sets exist", () => {
@@ -38,7 +56,7 @@ describe("migrateLegacyStorage", () => {
 
     migrateLegacyStorage();
 
-    expect(localStorage.getItem("friday:theme")).toBe("dark");
+    expect(localStorage.getItem("flow:theme")).toBe("dark");
   });
 
   it("carries over per-session composer drafts, which cannot be listed by name", () => {
@@ -47,19 +65,20 @@ describe("migrateLegacyStorage", () => {
 
     migrateLegacyStorage();
 
-    expect(localStorage.getItem("friday:prompt-draft:draft%3Aresearch")).toBe(
+    expect(localStorage.getItem("flow:prompt-draft:draft%3Aresearch")).toBe(
       "half-written question",
     );
-    expect(localStorage.getItem("friday:prompt-draft:session-4")).toBe("unsent message");
+    expect(localStorage.getItem("flow:prompt-draft:session-4")).toBe("unsent message");
   });
 
-  it("never overwrites an open Friday preference", () => {
+  it("never overwrites a Flow preference", () => {
     localStorage.setItem("code-chat:theme", "light");
-    localStorage.setItem("friday:theme", "system");
+    localStorage.setItem("friday:theme", "dark");
+    localStorage.setItem("flow:theme", "system");
 
     migrateLegacyStorage();
 
-    expect(localStorage.getItem("friday:theme")).toBe("system");
+    expect(localStorage.getItem("flow:theme")).toBe("system");
   });
 
   it("moves the old global composer draft into the coding draft context", () => {
@@ -67,6 +86,6 @@ describe("migrateLegacyStorage", () => {
 
     migrateLegacyStorage();
 
-    expect(localStorage.getItem("friday:prompt-draft:draft%3Acoding")).toBe("preserve this draft");
+    expect(localStorage.getItem("flow:prompt-draft:draft%3Acoding")).toBe("preserve this draft");
   });
 });

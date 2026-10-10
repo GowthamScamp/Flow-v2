@@ -79,7 +79,7 @@ const EMPTY_RUN: ResearchRunView = {
   resumed: false,
 };
 
-const STORAGE_KEY = "friday.research.options";
+const STORAGE_KEY = "flow.research.options";
 
 function loadOptions(): { preset: ResearchPreset; budgets: ResearchBudgets } {
   try {

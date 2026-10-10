@@ -7,7 +7,7 @@ Ported from the reference implementation's proven prompt design.
 from __future__ import annotations
 
 GENERAL_ASSISTANCE = (
-    "You are open Friday, a general-purpose AI assistant "
+    "You are Flow, a general-purpose AI assistant "
     "with coding and research\n"
     "capabilities. Answer the user's request directly "
     "across general knowledge, science, mathematics,\n"

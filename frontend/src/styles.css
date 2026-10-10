@@ -43,8 +43,8 @@
   --text: #202124;
   --text-soft: #606168;
   --text-faint: #5a5b60;
-  --accent: var(--friday-accent-600);
-  --accent-soft: color-mix(in srgb, var(--friday-accent-600) 12%, transparent);
+  --accent: var(--flow-accent-600);
+  --accent-soft: color-mix(in srgb, var(--flow-accent-600) 12%, transparent);
   --success: #1f674a;
   --danger: #943d44;
   --warning: #7e5118;
@@ -90,8 +90,8 @@
   --text: #ececef;
   --text-soft: #b0b2b8;
   --text-faint: #a8aab0;
-  --accent: var(--friday-accent-400);
-  --accent-soft: color-mix(in srgb, var(--friday-accent-400) 14%, transparent);
+  --accent: var(--flow-accent-400);
+  --accent-soft: color-mix(in srgb, var(--flow-accent-400) 14%, transparent);
   --success: #57ba8b;
   --danger: #f1848c;
   --warning: #e2a14d;
@@ -130,7 +130,7 @@ body {
   color: var(--text);
   margin: 0;
   overflow: hidden;
-  font-family: var(--friday-font-ui);
+  font-family: var(--flow-font-ui);
   font-size: var(--text-base);
   font-feature-settings: "cv02", "cv03", "cv04";
   text-rendering: optimizeLegibility;

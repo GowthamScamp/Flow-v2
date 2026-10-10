@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to open Friday. The format follows
+All notable changes to Flow. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The version stays at
 2.1.3 until a release is agreed; everything below is unreleased work from the
 production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
@@ -48,6 +48,10 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
 
 ### Changed
 
+- **Renamed from open Friday to Flow,** with a new wave icon. Conversations,
+  provider keys, settings, preferences and indexed documents carry over; old
+  `OPEN_FRIDAY_*` variables and `open-friday/1` exports are still accepted
+  (ADR-031).
 - The code graph no longer depends on the external graphify CLI and no longer
   writes `graphify-out/` into repositories; its index lives in app data.
 - Research reports are built from verified evidence only and always end with

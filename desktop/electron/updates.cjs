@@ -8,7 +8,7 @@
  *
  *  - a `publish` provider in the release's electron-builder config, which
  *    writes `app-update.yml` into the app's resources; or
- *  - `OPEN_FRIDAY_UPDATE_URL`, an https URL of a generic update feed (the
+ *  - `FLOW_UPDATE_URL`, an https URL of a generic update feed (the
  *    directory holding `latest.yml` and the installers), for a self-hosted
  *    channel or for testing one.
  *
@@ -32,16 +32,16 @@ function updateFeed({
   resourcesPath = process.resourcesPath,
   exists = fs.existsSync,
 } = {}) {
-  const override = (env.OPEN_FRIDAY_UPDATE_URL || "").trim();
+  const override = (env.FLOW_UPDATE_URL || "").trim();
   if (override) {
     let parsed;
     try {
       parsed = new URL(override);
     } catch {
-      throw new Error("OPEN_FRIDAY_UPDATE_URL is not a valid URL");
+      throw new Error("FLOW_UPDATE_URL is not a valid URL");
     }
     if (parsed.protocol !== "https:") {
-      throw new Error("OPEN_FRIDAY_UPDATE_URL must use https");
+      throw new Error("FLOW_UPDATE_URL must use https");
     }
     return { kind: "url", url: parsed.toString() };
   }

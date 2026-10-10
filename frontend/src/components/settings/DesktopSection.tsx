@@ -17,9 +17,9 @@ export function DesktopSection({
 }: DraftProps & { bootstrap: Bootstrap; view?: "desktop" | "diagnostics" }) {
   const showDesktop = view !== "diagnostics";
   const showDiagnostics = view !== "desktop";
-  const bridge = window.openFridayDesktop;
+  const bridge = window.flowDesktop;
   const launchAtStartupSupported = bridge?.platform === "win32" || bridge?.platform === "darwin";
-  const [diagnostics, setDiagnostics] = useState<FridayDesktopDiagnostics | null>(null);
+  const [diagnostics, setDiagnostics] = useState<FlowDesktopDiagnostics | null>(null);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -215,9 +215,9 @@ function BackendHealth() {
  * parse a nested object to find the log path or the backend port -- the two
  * things anyone opens this panel for.
  */
-function DiagnosticsReport({ report }: { report: FridayDesktopDiagnostics }) {
+function DiagnosticsReport({ report }: { report: FlowDesktopDiagnostics }) {
   const rows: [string, string][] = [
-    ["open Friday", report.desktopVersion],
+    ["Flow", report.desktopVersion],
     ["Electron", report.electronVersion],
     ["Platform", report.platform],
     ["Build", report.packaged ? "packaged" : "development checkout"],

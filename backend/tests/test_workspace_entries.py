@@ -1,7 +1,7 @@
 """Create, rename, and delete inside a registered workspace.
 
 The explorer could read and save files but had no way to add, rename, or remove
-anything, so a project opened in open Friday was only half manageable. These routes
+anything, so a project opened in Flow was only half manageable. These routes
 close that, and every one of them writes to the user's real filesystem — so the
 refusals below are the point of this file, not an afterthought:
 
@@ -31,7 +31,7 @@ def api_client(tmp_path, monkeypatch):
     from app.main import app
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.setenv("OPEN_FRIDAY_AUTH_TOKEN", _TOKEN)
+    monkeypatch.setenv("FLOW_AUTH_TOKEN", _TOKEN)
     monkeypatch.setattr(config_module, "config", config_module.load_config())
     reset_services()
     reset_audit_log()
@@ -204,7 +204,7 @@ def test_refuses_to_delete_the_workspace_root(api_client, workspace):
 
 
 @pytest.mark.skipif(
-    os.name == "nt" and not os.environ.get("OPEN_FRIDAY_TEST_SYMLINKS"),
+    os.name == "nt" and not os.environ.get("FLOW_TEST_SYMLINKS"),
     reason="Creating a symlink on Windows needs Developer Mode or elevation.",
 )
 def test_refuses_to_act_through_a_symlink(api_client, workspace, tmp_path):

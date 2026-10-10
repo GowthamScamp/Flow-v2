@@ -164,7 +164,7 @@ class OpenAICompatibleClient:
             messages=[ChatMessage(role="user", content="Reply with OK.")],
             tools=[
                 {
-                    "name": "open_friday_health_check",
+                    "name": "flow_health_check",
                     "description": (
                         "A no-op tool used only to verify tool-schema support."
                     ),
@@ -249,6 +249,18 @@ class OpenAICompatibleClient:
                 if isinstance(request.tool_choice, NamedToolChoice)
                 else request.tool_choice
             )
+        if payload["temperature"] is None:
+            del payload["temperature"]
+        supported = self._capabilities.raw
+        if supported:
+            # When the catalogue lists a model's parameters (OpenRouter's does),
+            # it is the authority. Current models such as Claude 5.x and GPT-5
+            # take no `temperature`, and OpenRouter -- told to require every
+            # parameter whenever tools are sent -- then found no endpoint and
+            # answered 404 for a model it serves.
+            for name in _OPTIONAL_PARAMETERS:
+                if name in payload and name not in supported:
+                    del payload[name]
         self._customize_payload(payload, request)
 
         content_parts: list[str] = []
@@ -588,6 +600,11 @@ async def _bounded_response_json(response: httpx.Response) -> Any:
         return json.loads(content)
     except (json.JSONDecodeError, UnicodeDecodeError):
         return {}
+
+
+#: Sampling parameters a request can do without; dropped when the model's
+#: catalogue entry says it does not take them.
+_OPTIONAL_PARAMETERS = ("temperature", "stop")
 
 
 def _status_code(status: int | None) -> str:

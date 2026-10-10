@@ -4,7 +4,7 @@ import type { AppSettings, Bootstrap } from "../../api/types";
 import { DesktopSection } from "./DesktopSection";
 
 afterEach(() => {
-  delete window.openFridayDesktop;
+  delete window.flowDesktop;
   vi.unstubAllGlobals();
 });
 
@@ -12,10 +12,10 @@ test.each([true, false])(
   "diagnostics export reports saved=%s and disables duplicate requests",
   async (saved) => {
     const exportDiagnostics = vi.fn().mockResolvedValue({ saved });
-    window.openFridayDesktop = {
+    window.flowDesktop = {
       platform: "win32",
       exportDiagnostics,
-    } as unknown as FridayDesktopBridge;
+    } as unknown as FlowDesktopBridge;
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue({ ok: true, json: async () => ({ status: "ok" }) }),

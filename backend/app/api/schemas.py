@@ -93,7 +93,7 @@ class CanvasUpdate(StrictRequest):
 
 
 class SessionImport(StrictRequest):
-    #: A conversation exported as JSON by this app (format "open-friday/1").
+    #: A conversation exported as JSON by this app (format "flow/1").
     document: dict[str, Any]
 
 

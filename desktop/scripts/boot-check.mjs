@@ -8,7 +8,7 @@
  *
  *   node scripts/boot-check.mjs            # from the checkout
  *   node scripts/boot-check.mjs --packaged # the built platform-unpacked app
- *   node scripts/boot-check.mjs --target /path/to/open-friday # installed artifact
+ *   node scripts/boot-check.mjs --target /path/to/flow # installed artifact
  *
  * Prefer the `smoke:packaged` / `smoke:portable` npm scripts over passing flags
  * through `npm run boot-check -- …`: `--` forwarding is shell-dependent, and a
@@ -50,7 +50,7 @@ function resolveTarget() {
     const executable = path.join(
       projectDir,
       "release",
-      `open Friday-${process.env.npm_package_version ?? "2.1.3"}-portable.exe`,
+      `Flow-${process.env.npm_package_version ?? "2.1.3"}-portable.exe`,
     );
     if (!existsSync(executable)) {
       console.error(
@@ -64,7 +64,7 @@ function resolveTarget() {
     return { command: process.env.npm_node_execpath ?? "node", args: [path.join(here, "dev.mjs")] };
   }
   const unpackedDirectory = process.platform === "win32" ? "win-unpacked" : "linux-unpacked";
-  const executableName = process.platform === "win32" ? "open Friday.exe" : "open-friday";
+  const executableName = process.platform === "win32" ? "Flow.exe" : "flow";
   const executable = path.join(projectDir, "release", unpackedDirectory, executableName);
   if (!existsSync(executable)) {
     console.error(`[boot-check] packaged app not found: ${executable}\nRun "npm run dist" first.`);
@@ -76,10 +76,10 @@ function resolveTarget() {
 const { command, args } = resolveTarget();
 const env = { ...process.env };
 delete env.ELECTRON_RUN_AS_NODE; // see dev.mjs
-// A smoke run must not contend with an installed open Friday instance for the
+// A smoke run must not contend with an installed Flow instance for the
 // single-instance lock or Chromium caches.
-const smokeUserData = mkdtempSync(path.join(os.tmpdir(), "open-friday-smoke-"));
-env.OPEN_FRIDAY_SMOKE_USER_DATA = smokeUserData;
+const smokeUserData = mkdtempSync(path.join(os.tmpdir(), "flow-smoke-"));
+env.FLOW_SMOKE_USER_DATA = smokeUserData;
 
 const targetLabel = explicitTarget
   ? "release artifact"

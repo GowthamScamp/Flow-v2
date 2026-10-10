@@ -8,20 +8,20 @@ describe("theme families", () => {
     localStorage.clear();
     delete document.documentElement.dataset.themeFamily;
     delete document.documentElement.dataset.accent;
-    useTheme.setState({ family: "friday", accent: "default" });
+    useTheme.setState({ family: "flow", accent: "default" });
   });
 
   it("stamps the family on <html> and persists it", () => {
     useTheme.getState().setFamily("forest");
 
     expect(document.documentElement.dataset.themeFamily).toBe("forest");
-    expect(localStorage.getItem("friday:theme-family")).toBe("forest");
+    expect(localStorage.getItem("flow:theme-family")).toBe("forest");
     expect(useTheme.getState().family).toBe("forest");
   });
 
   it("carries no attribute for the base family, which styles.css already defines", () => {
     useTheme.getState().setFamily("aurora");
-    useTheme.getState().setFamily("friday");
+    useTheme.getState().setFamily("flow");
 
     expect(document.documentElement.dataset.themeFamily).toBeUndefined();
   });
@@ -36,7 +36,7 @@ describe("theme families", () => {
 
   it("offers exactly the families the stylesheet defines", () => {
     expect(THEME_FAMILIES.map((item) => item.id)).toEqual([
-      "friday",
+      "flow",
       "aurora",
       "forest",
       "sand",
@@ -56,7 +56,7 @@ describe("accent", () => {
     useTheme.getState().setAccent("teal");
 
     expect(document.documentElement.dataset.accent).toBe("teal");
-    expect(localStorage.getItem("friday:accent")).toBe("teal");
+    expect(localStorage.getItem("flow:accent")).toBe("teal");
   });
 
   it("carries no attribute for the family default", () => {
@@ -102,7 +102,7 @@ describe("adopt", () => {
     expect(document.documentElement.dataset.accent).toBe("amber");
     // The mirror has to move too: index.html reads it before first paint, so
     // a stale value is a visible flash on the next launch.
-    expect(localStorage.getItem("friday:theme-family")).toBe("sand");
-    expect(localStorage.getItem("friday:accent")).toBe("amber");
+    expect(localStorage.getItem("flow:theme-family")).toBe("sand");
+    expect(localStorage.getItem("flow:accent")).toBe("amber");
   });
 });

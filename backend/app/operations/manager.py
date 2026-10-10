@@ -65,7 +65,7 @@ class OperationManager:
             )
             task = asyncio.create_task(
                 self._run_ollama_pull(operation.id),
-                name=f"open-friday-operation-{operation.id}",
+                name=f"flow-operation-{operation.id}",
             )
             self._tasks[operation.id] = task
 

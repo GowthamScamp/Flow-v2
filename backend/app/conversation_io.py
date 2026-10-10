@@ -2,7 +2,7 @@
 
 Markdown is for reading: the branch on screen, prompts and answers, with tool
 calls named but not dumped. JSON is for moving a conversation between installs:
-format ``open-friday/1`` keeps every branch, which one was active, the kept
+format ``flow/1`` keeps every branch, which one was active, the kept
 thinking, and the names and sizes of attached files (never their bytes, and
 never anything secret: provider snapshots and credentials are not exported).
 
@@ -24,7 +24,9 @@ from .memory.catalog import AttachmentRow
 from .memory.db import SessionRow
 from .memory.tree import PathEntry, TreeEntry
 
-FORMAT = "open-friday/1"
+FORMAT = "flow/1"
+#: Exports written before the product was renamed; the same format.
+LEGACY_FORMATS = ("open-friday/1",)
 MAX_IMPORT_MESSAGES = 20_000
 
 
@@ -71,7 +73,7 @@ class ExportedSession(_Strict):
 
 
 class ExportedConversation(_Strict):
-    format: Literal["open-friday/1"]
+    format: Literal["flow/1", "open-friday/1"]
     exported_at: float
     session: ExportedSession
     active_leaf: int | None = None
@@ -160,7 +162,7 @@ def export_markdown(
         elif message.role == "assistant":
             text = content_text(message.content).strip()
             if text or message.tool_calls:
-                lines += ["## open Friday", ""]
+                lines += ["## Flow", ""]
             if text:
                 lines += [text, ""]
             for call in message.tool_calls:
@@ -175,7 +177,7 @@ def parse_import(document: dict[str, Any]) -> ExportedConversation:
         parsed = ExportedConversation.model_validate(document)
     except ValidationError as exc:
         raise ConversationImportError(
-            "This file is not a conversation exported by open Friday "
+            "This file is not a conversation exported by Flow "
             f"({exc.error_count()} problems found)."
         ) from exc
     seen: set[int] = set()

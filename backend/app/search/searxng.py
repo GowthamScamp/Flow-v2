@@ -60,7 +60,7 @@ class SearXNGSearchProvider(SearchProvider):
                         params={"q": query, "format": "json", "safesearch": "1"},
                         headers={
                             "Accept": "application/json",
-                            "User-Agent": "open-friday-research/2.0",
+                            "User-Agent": "flow-research/2.0",
                         },
                         max_bytes=_MAX_RESPONSE_BYTES,
                     )

@@ -25,8 +25,8 @@ def v1_runtime(tmp_path, monkeypatch):
     data_dir = tmp_path / "data"
     data_dir.mkdir()
     monkeypatch.setenv("DATA_DIR", str(data_dir))
-    monkeypatch.setenv("OPEN_FRIDAY_AUTH_TOKEN", "launch-token")
-    monkeypatch.delenv("OPEN_FRIDAY_ENABLE_DEMOS", raising=False)
+    monkeypatch.setenv("FLOW_AUTH_TOKEN", "launch-token")
+    monkeypatch.delenv("FLOW_ENABLE_DEMOS", raising=False)
     monkeypatch.setattr(config_module, "config", config_module.load_config())
     secret_store = MemorySecretStore()
     monkeypatch.setattr(services, "build_secret_store", lambda: secret_store)
@@ -131,7 +131,7 @@ def test_v1_research_ready_and_run_snapshot_use_selected_profile(v1_runtime):
         TestClient(app) as client,
         client.websocket_connect(
             f"/api/v2/ws?session_id={session_id}",
-            subprotocols=["friday.v2", "friday.auth.launch-token"],
+            subprotocols=["flow.v2", "flow.auth.launch-token"],
         ) as socket,
     ):
         ready = socket.receive_json()
@@ -171,7 +171,7 @@ def test_v1_research_without_profile_uses_builtin_fallback_not_environment_or_mo
 ):
     _, service, cfg = v1_runtime
     monkeypatch.setenv("TAVILY_API_KEY", "environment-fallback-must-not-be-used")
-    monkeypatch.setenv("OPEN_FRIDAY_ENABLE_MOCK_SEARCH", "1")
+    monkeypatch.setenv("FLOW_ENABLE_MOCK_SEARCH", "1")
     session_id = _create_research_session(service, cfg)
 
     from app.main import app
@@ -180,7 +180,7 @@ def test_v1_research_without_profile_uses_builtin_fallback_not_environment_or_mo
         TestClient(app) as client,
         client.websocket_connect(
             f"/api/v2/ws?session_id={session_id}",
-            subprotocols=["friday.v2", "friday.auth.launch-token"],
+            subprotocols=["flow.v2", "flow.auth.launch-token"],
         ) as socket,
     ):
         event = socket.receive_json()
@@ -202,7 +202,7 @@ def test_v1_research_without_profile_and_fallback_disabled_uses_model_knowledge(
 ):
     _, service, cfg = v1_runtime
     monkeypatch.setenv("TAVILY_API_KEY", "environment-fallback-must-not-be-used")
-    monkeypatch.setenv("OPEN_FRIDAY_ENABLE_MOCK_SEARCH", "1")
+    monkeypatch.setenv("FLOW_ENABLE_MOCK_SEARCH", "1")
     settings = service.get_settings()
     settings.research.fallback_enabled = False
     service.save_settings(settings)
@@ -214,7 +214,7 @@ def test_v1_research_without_profile_and_fallback_disabled_uses_model_knowledge(
         TestClient(app) as client,
         client.websocket_connect(
             f"/api/v2/ws?session_id={session_id}",
-            subprotocols=["friday.v2", "friday.auth.launch-token"],
+            subprotocols=["flow.v2", "flow.auth.launch-token"],
         ) as socket,
     ):
         event = socket.receive_json()

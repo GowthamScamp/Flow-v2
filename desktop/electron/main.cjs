@@ -41,14 +41,14 @@ const { startUpdateChecks } = require("./updates.cjs");
 // would silently move it and strand the existing sessions database, settings,
 // audit history, and credential references. Pinning it to the original
 // "code-chat" directory is what lets the app be renamed without a migration.
-// It has survived code-chat -> Orion -> open Friday for exactly this reason.
+// It has survived code-chat -> Orion -> Flow for exactly this reason.
 app.setPath(
   "userData",
-  process.env.OPEN_FRIDAY_SMOKE_USER_DATA || path.join(app.getPath("appData"), "code-chat"),
+  process.env.FLOW_SMOKE_USER_DATA || path.join(app.getPath("appData"), "code-chat"),
 );
-app.setName("open Friday");
+app.setName("Flow");
 
-const READY_PREFIX = "OPEN_FRIDAY_READY";
+const READY_PREFIX = "FLOW_READY";
 /** How long the backend gets to come up before we surface a failure. */
 const STARTUP_TIMEOUT_MS = 60_000;
 const BACKEND_GRACEFUL_SHUTDOWN_MS = 15_000;
@@ -154,7 +154,7 @@ function log(...parts) {
 function nativeLogSecrets() {
   return [
     authToken,
-    process.env.OPEN_FRIDAY_AUTH_TOKEN,
+    process.env.FLOW_AUTH_TOKEN,
     process.env.OPENROUTER_API_KEY,
     process.env.TAVILY_API_KEY,
     process.env.VLLM_API_KEY,
@@ -267,7 +267,7 @@ function loadingPage(message = "Starting the secure local agent…") {
     '<path d="M12.9 21.6V12.3h6" stroke="#e8e8ea" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>' +
     '<path d="M12.9 16.7h4.2" stroke="#e8e8ea" stroke-width="2.3" stroke-linecap="round"/>' +
     '<circle cx="25.1" cy="7.6" r="2.4" fill="#7c83ff"/></svg>';
-  const html = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>open Friday</title><style>body{margin:0;background:${ground};color:#e8e8ea;font:14px system-ui;display:grid;place-items:center;height:100vh}.wrap{text-align:center;display:grid;gap:16px;justify-items:center}.bar{width:132px;height:2px;border-radius:2px;background:#2d3036;overflow:hidden}.bar i{display:block;width:40%;height:100%;border-radius:inherit;background:#7c83ff;animation:s 1.4s cubic-bezier(.2,0,0,1) infinite}@keyframes s{0%{transform:translateX(-100%)}100%{transform:translateX(250%)}}@media(prefers-reduced-motion:reduce){.bar i{animation:none}}</style><div class="wrap">${mark}<div class="bar"><i></i></div><div>${escaped}</div></div>`;
+  const html = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>Flow</title><style>body{margin:0;background:${ground};color:#e8e8ea;font:14px system-ui;display:grid;place-items:center;height:100vh}.wrap{text-align:center;display:grid;gap:16px;justify-items:center}.bar{width:132px;height:2px;border-radius:2px;background:#2d3036;overflow:hidden}.bar i{display:block;width:40%;height:100%;border-radius:inherit;background:#7c83ff;animation:s 1.4s cubic-bezier(.2,0,0,1) infinite}@keyframes s{0%{transform:translateX(-100%)}100%{transform:translateX(250%)}}@media(prefers-reduced-motion:reduce){.bar i{animation:none}}</style><div class="wrap">${mark}<div class="bar"><i></i></div><div>${escaped}</div></div>`;
   return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
 }
 
@@ -279,7 +279,7 @@ function loadingPage(message = "Starting the secure local agent…") {
  * pair (command + leading args) keeps both cases on one spawn path.
  */
 function resolveBackend() {
-  const binaryName = process.platform === "win32" ? "open-friday-server.exe" : "open-friday-server";
+  const binaryName = process.platform === "win32" ? "flow-server.exe" : "flow-server";
   if (isPackaged) {
     const binary = path.join(process.resourcesPath, "backend", binaryName);
     if (!fs.existsSync(binary)) return null;
@@ -287,7 +287,7 @@ function resolveBackend() {
   }
 
   const backendDir = path.resolve(__dirname, "..", "..", "backend");
-  const frozen = path.join(backendDir, "dist-server", "open-friday-server", binaryName);
+  const frozen = path.join(backendDir, "dist-server", "flow-server", binaryName);
   const venv = path.join(
     backendDir,
     ".venv",
@@ -297,7 +297,7 @@ function resolveBackend() {
   // Development must reflect the checked-out source. A stale frozen binary can
   // otherwise boot successfully while serving an older API contract. Opting in
   // to the frozen checkout binary remains useful for targeted smoke tests.
-  if (process.env.OPEN_FRIDAY_USE_FROZEN_BACKEND === "1" && fs.existsSync(frozen)) {
+  if (process.env.FLOW_USE_FROZEN_BACKEND === "1" && fs.existsSync(frozen)) {
     return { command: frozen, args: [], cwd: path.dirname(frozen) };
   }
   const python = fs.existsSync(venv)
@@ -363,7 +363,7 @@ async function verifyAuthenticatedTransport(origin) {
   try {
     await new Promise((resolve, reject) => {
       const url = `${origin.replace(/^http/, "ws")}/api/v2/ws?session_id=${encodeURIComponent(probe.id)}`;
-      const socket = new WebSocket(url, ["friday.v2", `friday.auth.${authToken}`]);
+      const socket = new WebSocket(url, ["flow.v2", `flow.auth.${authToken}`]);
       let settled = false;
       const finish = (error) => {
         if (settled) return;
@@ -410,8 +410,8 @@ function startBackend() {
   const env = {
     ...process.env,
     FRONTEND_DIR: frontendDir(),
-    OPEN_FRIDAY_AUTH_TOKEN: authToken,
-    OPEN_FRIDAY_DESKTOP_LOG_PATH: logFile,
+    FLOW_AUTH_TOKEN: authToken,
+    FLOW_DESKTOP_LOG_PATH: logFile,
   };
   // Persist user data (sessions DB, audit log) beside the app's other state
   // rather than next to the binary, which may sit in Program Files.
@@ -710,7 +710,7 @@ function createWindow(origin = "") {
     backgroundColor: rememberedGround(),
     show: false,
     icon: path.join(__dirname, "..", "build", "icon.png"),
-    title: "open Friday",
+    title: "Flow",
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       // The renderer is a plain web app that needs no Node access; keeping the
@@ -806,10 +806,10 @@ function waitForRendererReady(timeoutMs = 30_000) {
 }
 
 async function performBackendRestart() {
-  if (applicationQuitting) throw new Error("open Friday is shutting down");
+  if (applicationQuitting) throw new Error("Flow is shutting down");
   if (win && !win.isDestroyed()) await win.loadURL(loadingPage("Restarting the local agent…"));
   await stopBackend();
-  if (applicationQuitting) throw new Error("open Friday is shutting down");
+  if (applicationQuitting) throw new Error("Flow is shutting down");
   backendOrigin = await startBackend();
   await waitForHealth(backendOrigin, STARTUP_TIMEOUT_MS);
   await verifyAuthenticatedTransport(backendOrigin);
@@ -831,7 +831,7 @@ function restartBackend() {
   return backendRestart;
 }
 
-ipcMain.on("open-friday:ground", (event, color) => {
+ipcMain.on("flow:ground", (event, color) => {
   if (!trustedRenderer(event)) return;
   rememberGround(color);
   // Apply it now too, so a theme change mid-session does not leave the window
@@ -845,18 +845,18 @@ ipcMain.on("open-friday:ground", (event, color) => {
   }
 });
 
-ipcMain.on("open-friday:renderer-ready", (event) => {
+ipcMain.on("flow:renderer-ready", (event) => {
   if (!trustedRenderer(event)) return;
   log("renderer ready");
   for (const waiter of [...rendererReadyWaiters]) waiter.resolve();
 });
 
-ipcMain.handle("open-friday:get-auth-token", (event) => {
+ipcMain.handle("flow:get-auth-token", (event) => {
   if (!trustedRenderer(event)) throw new Error("untrusted renderer");
   return authToken;
 });
 
-ipcMain.handle("open-friday:select-workspace", async (event) => {
+ipcMain.handle("flow:select-workspace", async (event) => {
   if (!trustedRenderer(event)) throw new Error("untrusted renderer");
   const result = await dialog.showOpenDialog(win, {
     title: "Select a workspace",
@@ -865,7 +865,7 @@ ipcMain.handle("open-friday:select-workspace", async (event) => {
   return result.canceled ? null : result.filePaths[0] || null;
 });
 
-ipcMain.handle("open-friday:select-model-folder", async (event) => {
+ipcMain.handle("flow:select-model-folder", async (event) => {
   if (!trustedRenderer(event)) throw new Error("untrusted renderer");
   const result = await dialog.showOpenDialog(win, {
     title: "Select a vLLM model folder",
@@ -874,18 +874,18 @@ ipcMain.handle("open-friday:select-model-folder", async (event) => {
   return result.canceled ? null : result.filePaths[0] || null;
 });
 
-ipcMain.handle("open-friday:restart-backend", async (event) => {
+ipcMain.handle("flow:restart-backend", async (event) => {
   if (!trustedRenderer(event)) throw new Error("untrusted renderer");
   return restartBackend();
 });
 
-ipcMain.handle("open-friday:open-logs", async (event) => {
+ipcMain.handle("flow:open-logs", async (event) => {
   if (!trustedRenderer(event)) throw new Error("untrusted renderer");
   await shell.showItemInFolder(logFile);
   return true;
 });
 
-ipcMain.handle("open-friday:diagnostics", (event) => {
+ipcMain.handle("flow:diagnostics", (event) => {
   if (!trustedRenderer(event)) throw new Error("untrusted renderer");
   return {
     desktopVersion: app.getVersion(),
@@ -899,20 +899,20 @@ ipcMain.handle("open-friday:diagnostics", (event) => {
   };
 });
 
-ipcMain.handle("open-friday:export-diagnostics", async (event) => {
+ipcMain.handle("flow:export-diagnostics", async (event) => {
   if (!trustedRenderer(event)) throw new Error("untrusted renderer");
   return saveDiagnostics({ origin: backendOrigin, token: authToken, window: win, dialog, log });
 });
 
-ipcMain.handle("open-friday:apply-desktop-settings", (event, value) => {
+ipcMain.handle("flow:apply-desktop-settings", (event, value) => {
   if (!trustedRenderer(event)) throw new Error("untrusted renderer");
   return applyDesktopPreferences(value);
 });
 
-ipcMain.handle("open-friday:notify", (event, value) => {
+ipcMain.handle("flow:notify", (event, value) => {
   if (!trustedRenderer(event)) throw new Error("untrusted renderer");
   if (!Notification.isSupported()) return false;
-  const title = String(value?.title || "open Friday")
+  const title = String(value?.title || "Flow")
     .replace(/[\r\n]+/g, " ")
     .slice(0, 100);
   const body = String(value?.body || "")
@@ -1000,7 +1000,7 @@ if (hasSingleInstanceLock)
           await win.loadURL(loadingPage(`Startup failed: ${err.message}`));
         }
         const retry = await offerRecovery(
-          "open Friday failed to start",
+          "Flow failed to start",
           `The agent backend could not be started.
 
 ${err.message}`,
@@ -1029,7 +1029,7 @@ ${err.message}`,
           await win.loadURL(loadingPage(`Interface failed to load: ${err.message}`));
         }
         const retry = await offerRecovery(
-          "open Friday failed to load",
+          "Flow failed to load",
           `The desktop interface did not finish starting.
 
 ${err.message}`,

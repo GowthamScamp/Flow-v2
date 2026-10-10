@@ -305,8 +305,8 @@ export function CommandPalette({
       <Dialog.Portal>
         <Dialog.Overlay className="palette-backdrop" />
         <Dialog.Content className="command-palette" aria-describedby={undefined} {...returnFocus}>
-          <Dialog.Title className="sr-only">open Friday command palette</Dialog.Title>
-          <Command label="open Friday commands" loop>
+          <Dialog.Title className="sr-only">Flow command palette</Dialog.Title>
+          <Command label="Flow commands" loop>
             <div className="palette-search">
               <Search aria-hidden size={16} />
               <Command.Input placeholder="Search conversations, workspaces, and commands…" />

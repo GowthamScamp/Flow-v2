@@ -147,8 +147,8 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
       }
       void refreshWorkspace();
     };
-    window.addEventListener("friday:file-reverted", handleRevert);
-    return () => window.removeEventListener("friday:file-reverted", handleRevert);
+    window.addEventListener("flow:file-reverted", handleRevert);
+    return () => window.removeEventListener("flow:file-reverted", handleRevert);
   }, [refreshWorkspace, workspaceId]);
 
   const current = files.find((file) => file.path === active) ?? null;
@@ -189,8 +189,8 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
       const detail = (event as CustomEvent<{ path?: string }>).detail;
       if (detail?.path) void open(detail.path);
     };
-    window.addEventListener("friday:open-file", handleOpen);
-    return () => window.removeEventListener("friday:open-file", handleOpen);
+    window.addEventListener("flow:open-file", handleOpen);
+    return () => window.removeEventListener("flow:open-file", handleOpen);
   }, [workspaceId, open]);
 
   async function save() {
@@ -390,9 +390,7 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
         // Remounted per direction, with its own saved layout: a stored
         // side-by-side split is meaningless as a top/bottom one.
         key={stacked ? "stacked" : "split"}
-        autoSaveId={
-          stacked ? "friday:code-workspace-layout:stacked" : "friday:code-workspace-layout"
-        }
+        autoSaveId={stacked ? "flow:code-workspace-layout:stacked" : "flow:code-workspace-layout"}
         className="code-workspace"
         direction={stacked ? "vertical" : "horizontal"}
       >

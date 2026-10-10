@@ -42,7 +42,7 @@ function shellEnvironment(userData: string): Record<string, string> {
     // ELECTRON_RUN_AS_NODE makes the binary run as plain Node (see desktop/scripts/dev.mjs).
     if (value !== undefined && key !== "ELECTRON_RUN_AS_NODE") env[key] = value;
   }
-  env.OPEN_FRIDAY_SMOKE_USER_DATA = userData;
+  env.FLOW_SMOKE_USER_DATA = userData;
   return env;
 }
 
@@ -85,9 +85,9 @@ test("the desktop shell boots, onboards, chats, reports diagnostics, and stops i
   const bridge = await win.evaluate(async () => {
     const desktop = (
       window as unknown as {
-        openFridayDesktop?: { isDesktop?: boolean; getAuthToken?: () => Promise<string> };
+        flowDesktop?: { isDesktop?: boolean; getAuthToken?: () => Promise<string> };
       }
-    ).openFridayDesktop;
+    ).flowDesktop;
     return {
       isDesktop: desktop?.isDesktop ?? false,
       hasToken: Boolean(await desktop?.getAuthToken?.()),
@@ -165,9 +165,9 @@ test("the desktop shell boots, onboards, chats, reports diagnostics, and stops i
   const diagnostics = await win.evaluate(async () => {
     const desktop = (
       window as unknown as {
-        openFridayDesktop: { getDiagnostics: () => Promise<{ backendPid: number }> };
+        flowDesktop: { getDiagnostics: () => Promise<{ backendPid: number }> };
       }
-    ).openFridayDesktop;
+    ).flowDesktop;
     return desktop.getDiagnostics();
   });
 

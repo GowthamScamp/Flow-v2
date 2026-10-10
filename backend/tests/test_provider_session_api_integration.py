@@ -25,7 +25,7 @@ def production_api(tmp_path, monkeypatch):
     )
     secrets = MemorySecretStore()
     monkeypatch.setattr(services, "build_secret_store", lambda: secrets)
-    monkeypatch.setenv("OPEN_FRIDAY_AUTH_TOKEN", "launch-token")
+    monkeypatch.setenv("FLOW_AUTH_TOKEN", "launch-token")
     services.reset_services()
 
     with TestClient(app, headers={"Authorization": "Bearer launch-token"}) as client:
@@ -165,7 +165,7 @@ def test_an_imported_conversation_is_bound_like_a_new_one(production_api):
 
     client, _workspace, _service = production_api
     document = {
-        "format": "open-friday/1",
+        "format": "flow/1",
         "exported_at": 1_700_000_000.0,
         "session": {"title": "Imported", "mode": "chat"},
         "active_leaf": 1,

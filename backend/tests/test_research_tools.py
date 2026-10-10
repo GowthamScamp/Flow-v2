@@ -90,7 +90,7 @@ def test_search_selection_requires_real_provider_by_default(monkeypatch):
     from app.search.base import UnavailableSearchProvider
 
     monkeypatch.delenv("SEARXNG_URL", raising=False)
-    monkeypatch.delenv("OPEN_FRIDAY_ENABLE_MOCK_SEARCH", raising=False)
+    monkeypatch.delenv("FLOW_ENABLE_MOCK_SEARCH", raising=False)
     cfg = Config(tavily_api_key=None, workspace_dir=Path("."))
     assert active_search_name(cfg) == "unconfigured"
     assert isinstance(build_search_provider(cfg), UnavailableSearchProvider)
@@ -104,7 +104,7 @@ def test_search_selection_allows_explicit_mock_for_demo(monkeypatch):
 
     from app.config import Config
 
-    monkeypatch.setenv("OPEN_FRIDAY_ENABLE_MOCK_SEARCH", "true")
+    monkeypatch.setenv("FLOW_ENABLE_MOCK_SEARCH", "true")
     cfg = Config(tavily_api_key=None, workspace_dir=Path("."), enable_mock_search=True)
     assert active_search_name(cfg) == "mock"
     assert isinstance(build_search_provider(cfg), MockSearchProvider)

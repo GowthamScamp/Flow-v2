@@ -23,7 +23,7 @@ export function researchCapability(settings: Bootstrap["settings"]): ResearchCap
     return {
       tone: "verified",
       title: "Web verification available",
-      detail: "open Friday can search, fetch, and cite configured sources.",
+      detail: "Flow can search, fetch, and cite configured sources.",
     };
   }
   if (settings.research.fallback_enabled) {

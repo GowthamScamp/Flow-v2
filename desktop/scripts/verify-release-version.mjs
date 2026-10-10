@@ -156,11 +156,11 @@ const outputs = {
   windows_setup: `desktop/release/${productName} Setup ${version}.exe`,
   windows_portable: `desktop/release/${productName}-${version}-portable.exe`,
   windows_unpacked_app: `desktop/release/win-unpacked/${productName}.exe`,
-  windows_unpacked_backend: "desktop/release/win-unpacked/resources/backend/open-friday-server.exe",
+  windows_unpacked_backend: "desktop/release/win-unpacked/resources/backend/flow-server.exe",
   windows_checksums: "desktop/release/SHA256SUMS-win32.txt",
   linux_appimage: `desktop/release/${productName}-${version}-ubuntu-x64.AppImage`,
   linux_deb: `desktop/release/${productName}-${version}-ubuntu-x64.deb`,
-  linux_unpacked_app: "desktop/release/linux-unpacked/open-friday",
+  linux_unpacked_app: "desktop/release/linux-unpacked/flow",
   linux_checksums: "desktop/release/SHA256SUMS-linux.txt",
 };
 

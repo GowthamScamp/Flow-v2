@@ -233,7 +233,7 @@ async def safe_http_error(request: Request, exc: Exception) -> JSONResponse:
 
 
 async def unexpected_error(request: Request, exc: Exception) -> JSONResponse:
-    logging.getLogger("open_friday.http").error(
+    logging.getLogger("flow.http").error(
         "Unexpected REST failure",
         exc_info=(type(exc), exc, exc.__traceback__),
         extra={"request_id": getattr(request.state, "request_id", None)},

@@ -52,7 +52,7 @@ def test_the_embedded_store_is_distinguishable_from_a_server(tmp_path: Path):
     local = QdrantVectorStore(
         url="http://127.0.0.1:6333",
         api_key=None,
-        collection_prefix="friday",
+        collection_prefix="flow",
         embedding_model="BAAI/bge-small-en-v1.5",
         timeout_seconds=30,
         local_path=tmp_path / "vectors",
@@ -72,7 +72,7 @@ def test_every_reported_name_is_one_the_frontend_declares(tmp_path: Path):
     local = QdrantVectorStore(
         url="http://127.0.0.1:6333",
         api_key=None,
-        collection_prefix="friday",
+        collection_prefix="flow",
         embedding_model="BAAI/bge-small-en-v1.5",
         timeout_seconds=30,
         local_path=tmp_path / "vectors",

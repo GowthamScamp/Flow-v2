@@ -7,7 +7,7 @@
  *   2. theme family        — html[data-theme-family="…"], the overall palette
  *   3. accent              — [data-accent="…"], the interactive hue
  *
- * styles.css defines the default ("friday") family for both light and dark; a
+ * styles.css defines the default ("flow") family for both light and dark; a
  * family block below only restates the surface/line/text ramp it changes, so
  * every family inherits anything it does not override. Families set their own
  * default accent ramp too, which the Appearance accent picker can then override
@@ -33,11 +33,11 @@
   color-scheme: dark;
 }
 
-/* --- friday: the default ramp, restated so it can be previewed -----------
+/* --- flow: the default ramp, restated so it can be previewed -----------
  * <html> never carries this attribute (styles.css already defines the ramp on
- * :root). It exists so the Appearance picker's "open Friday" swatch shows its
+ * :root). It exists so the Appearance picker's "Flow" swatch shows its
  * own colours instead of inheriting the family currently applied. */
-[data-theme-family="friday"] {
+[data-theme-family="flow"] {
   --ground: #f4f4f2;
   --surface: #fbfbfa;
   --surface-raised: #ffffff;
@@ -47,13 +47,13 @@
   --text: #202124;
   --text-soft: #606168;
   --text-faint: #5e5e63;
-  --friday-accent-400: #818cf8;
-  --friday-accent-500: #6366f1;
-  --friday-accent-600: #4f46e5;
+  --flow-accent-400: #818cf8;
+  --flow-accent-500: #6366f1;
+  --flow-accent-600: #4f46e5;
 }
 
-[data-theme-family="friday"].dark,
-.dark [data-theme-family="friday"] {
+[data-theme-family="flow"].dark,
+.dark [data-theme-family="flow"] {
   --ground: #111214;
   --surface: #17181b;
   --surface-raised: #1d1f23;
@@ -76,9 +76,9 @@
   --text: #1b1e2c;
   --text-soft: #565c73;
   --text-faint: #595d6d;
-  --friday-accent-400: #818cf8;
-  --friday-accent-500: #6366f1;
-  --friday-accent-600: #4f46e5;
+  --flow-accent-400: #818cf8;
+  --flow-accent-500: #6366f1;
+  --flow-accent-600: #4f46e5;
 }
 
 [data-theme-family="aurora"].dark,
@@ -105,9 +105,9 @@
   --text: #1c2620;
   --text-soft: #566158;
   --text-faint: #575f5a;
-  --friday-accent-400: #4ade80;
-  --friday-accent-500: #22a35c;
-  --friday-accent-600: #15803d;
+  --flow-accent-400: #4ade80;
+  --flow-accent-500: #22a35c;
+  --flow-accent-600: #15803d;
 }
 
 [data-theme-family="forest"].dark,
@@ -134,9 +134,9 @@
   --text: #262019;
   --text-soft: #635a4d;
   --text-faint: #625b50;
-  --friday-accent-400: #f0a868;
-  --friday-accent-500: #d97b28;
-  --friday-accent-600: #b45f18;
+  --flow-accent-400: #f0a868;
+  --flow-accent-500: #d97b28;
+  --flow-accent-600: #b45f18;
 }
 
 [data-theme-family="sand"].dark,
@@ -163,9 +163,9 @@
   --text: #1a1a1a;
   --text-soft: #5c5c5c;
   --text-faint: #5d5d5d;
-  --friday-accent-400: #9ca3af;
-  --friday-accent-500: #6b7280;
-  --friday-accent-600: #4b5563;
+  --flow-accent-400: #9ca3af;
+  --flow-accent-500: #6b7280;
+  --flow-accent-600: #4b5563;
 }
 
 [data-theme-family="mono"].dark,
@@ -185,41 +185,41 @@
  * Declared last so an explicit accent choice wins over a family default.
  *
  * `--accent-ink` is the foreground for text on a filled accent control. Filled
- * controls always use the 600 step (`--friday-accent-600`), in both themes:
+ * controls always use the 600 step (`--flow-accent-600`), in both themes:
  * `--accent` resolves to the light 400 step in dark mode, where white text fell
  * to ~3:1. Most 600 steps carry white at 4.5:1 or better; teal and amber do not,
  * so they take a dark ink in both themes. */
 [data-accent="blue"] {
-  --friday-accent-400: #60a5fa;
-  --friday-accent-500: #3b82f6;
-  --friday-accent-600: #2563eb;
+  --flow-accent-400: #60a5fa;
+  --flow-accent-500: #3b82f6;
+  --flow-accent-600: #2563eb;
 }
 
 [data-accent="violet"] {
-  --friday-accent-400: #a78bfa;
-  --friday-accent-500: #8b5cf6;
-  --friday-accent-600: #7c3aed;
+  --flow-accent-400: #a78bfa;
+  --flow-accent-500: #8b5cf6;
+  --flow-accent-600: #7c3aed;
 }
 
 [data-accent="teal"] {
-  --friday-accent-400: #2dd4bf;
-  --friday-accent-500: #14b8a6;
-  --friday-accent-600: #0d9488;
+  --flow-accent-400: #2dd4bf;
+  --flow-accent-500: #14b8a6;
+  --flow-accent-600: #0d9488;
   /* White on #0d9488 is ~3.7:1. */
   --accent-ink: #04231f;
 }
 
 [data-accent="amber"] {
-  --friday-accent-400: #fbbf24;
-  --friday-accent-500: #f59e0b;
-  --friday-accent-600: #d97706;
+  --flow-accent-400: #fbbf24;
+  --flow-accent-500: #f59e0b;
+  --flow-accent-600: #d97706;
   /* White on #d97706 is ~3.4:1, below AA for body text. Amber is the one ramp
      in the set light enough to need a dark foreground on a filled control. */
   --accent-ink: #291a04;
 }
 
 [data-accent="rose"] {
-  --friday-accent-400: #fb7185;
-  --friday-accent-500: #f43f5e;
-  --friday-accent-600: #e11d48;
+  --flow-accent-400: #fb7185;
+  --flow-accent-500: #f43f5e;
+  --flow-accent-600: #e11d48;
 }

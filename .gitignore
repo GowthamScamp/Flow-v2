@@ -24,8 +24,8 @@ __pycache__/
 .coverage.*
 .pytest-*/
 .test-runtime/
-.open-friday-test-tmp/
-backend/.open-friday-test-tmp/
+.flow-test-tmp/
+backend/.flow-test-tmp/
 
 # Node / frontend
 node_modules/

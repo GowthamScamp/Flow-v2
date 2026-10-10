@@ -38,7 +38,7 @@ export default function TerminalView({ workspaceId }: { workspaceId: string }) {
     setMessage("");
     const terminal = new Terminal({
       cursorBlink: true,
-      fontFamily: cssColor("--friday-font-code", "Consolas, monospace"),
+      fontFamily: cssColor("--flow-font-code", "Consolas, monospace"),
       fontSize: 13,
       scrollback: 5_000,
       theme: {
@@ -55,7 +55,7 @@ export default function TerminalView({ workspaceId }: { workspaceId: string }) {
 
     void authToken().then((token) => {
       if (disposed) return;
-      const protocols = token ? ["friday.v2", `friday.auth.${token}`] : ["friday.v2"];
+      const protocols = token ? ["flow.v2", `flow.auth.${token}`] : ["flow.v2"];
       socket = new WebSocket(terminalUrl(workspaceId, terminal.cols, terminal.rows), protocols);
       socket.onopen = () => {
         setState("open");

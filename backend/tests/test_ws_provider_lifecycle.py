@@ -53,7 +53,7 @@ def bound_session(tmp_path, monkeypatch):
         ),
     )
     monkeypatch.setattr(services, "build_secret_store", lambda: MemorySecretStore())
-    monkeypatch.setenv("OPEN_FRIDAY_AUTH_TOKEN", "lifecycle-token")
+    monkeypatch.setenv("FLOW_AUTH_TOKEN", "lifecycle-token")
     services.reset_services()
 
     with TestClient(app, headers={"Authorization": "Bearer lifecycle-token"}) as client:

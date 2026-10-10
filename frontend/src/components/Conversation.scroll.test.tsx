@@ -165,7 +165,7 @@ describe("Conversation announcements", () => {
     const { container } = render(<Conversation />);
     stream("General relativity");
 
-    expect(liveRegion(container)?.textContent).toBe("open Friday is responding…");
+    expect(liveRegion(container)?.textContent).toBe("Flow is responding…");
 
     act(() => {
       useSession.setState({

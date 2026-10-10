@@ -1,6 +1,6 @@
-# open Friday
+# Flow
 
-open Friday is a local-first desktop workspace for coding, research, and general AI
+Flow is a local-first desktop workspace for coding, research, and general AI
 assistance. It combines a FastAPI agent runtime, React workbench, Electron
 desktop shell, transactional SQLite storage, and optional semantic memory with
 a document library, backed by embedded Qdrant.
@@ -74,7 +74,7 @@ workflow and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for subsystem boundari
 
 ## Install and run locally
 
-This gets open Friday running on your machine from source. For the full production
+This gets Flow running on your machine from source. For the full production
 build/verification process, see [Production verification](#production-verification)
 further down.
 
@@ -91,7 +91,7 @@ Install these first:
 
 Everything else (Ollama, Qdrant, vLLM/WSL) is optional and only needed if you
 want to connect a real model provider — see [Supported model
-providers](#supported-model-providers) below. open Friday runs and is fully usable
+providers](#supported-model-providers) below. Flow runs and is fully usable
 without any of them.
 
 ### 2. Clone the repository
@@ -116,7 +116,7 @@ cd ..
 ```
 
 This creates a Python virtual environment in `backend/.venv` and installs
-everything open Friday's backend needs. It only has to be done once.
+everything Flow's backend needs. It only has to be done once.
 
 ### 4. Install frontend dependencies
 
@@ -138,7 +138,7 @@ npm ci
 cd ..
 ```
 
-### 6. Run open Friday
+### 6. Run Flow
 
 From the `desktop` folder:
 
@@ -148,20 +148,20 @@ npm start
 ```
 
 This builds the frontend if its production output is missing, starts the backend,
-and opens the open Friday desktop window. After frontend source changes, run
+and opens the Flow desktop window. After frontend source changes, run
 `npm --prefix frontend run build` from the repository root to refresh that output.
 Leave the terminal running while you use the app; closing the
-terminal or pressing `Ctrl C` in it stops open Friday.
+terminal or pressing `Ctrl C` in it stops Flow.
 
 The first launch opens onboarding, then the Chat/Code/Research workflow chooser.
 No model provider is required to explore the app — see [Using
-open Friday](#using-open-friday) below. To connect a real model, open **Settings →
+Flow](#using-flow) below. To connect a real model, open **Settings →
 Providers** inside the app once it's running (OpenRouter needs only an API
 key; Anthropic needs its API key; Ollama/vLLM need the corresponding local service already running).
 
 ### Everyday use after the first setup
 
-Once steps 1–5 are done, starting open Friday again is just:
+Once steps 1–5 are done, starting Flow again is just:
 
 ```powershell
 cd desktop
@@ -177,7 +177,7 @@ dependencies changed (e.g. after `git pull`).
   `backend\.venv\Scripts\python.exe` exists; re-run step 3 if not.
 - **`npm ci` fails on a native module** — install the Visual Studio Build
   Tools from step 1, then re-run `npm ci`.
-- **Port already in use** — close any previous open Friday process still running
+- **Port already in use** — close any previous Flow process still running
   (check Task Manager for `python.exe` / `electron.exe`), then retry.
 - **"Connect a model" on a conversation you imported or reopened** — the
   conversation's provider is missing or unhealthy. Pick a provider in
@@ -187,18 +187,18 @@ dependencies changed (e.g. after `git pull`).
   searched. Add one in Settings > Search & research.
 - **Code search is slow when running from source** — the packaged app ships
   ripgrep; from source, install it (`winget install BurntSushi.ripgrep.MSVC`)
-  or point `OPEN_FRIDAY_RG` at an `rg.exe`. Without it a slower built-in
+  or point `FLOW_RG` at an `rg.exe`. Without it a slower built-in
   search is used.
 - **Anything else** — Settings > Diagnostics > Export diagnostics writes a
   zip of redacted logs, versions and health checks (no keys, no transcripts)
   that you can attach to a report.
 
-## Using open Friday
+## Using Flow
 
 Every launch opens the workflow chooser. Chat, Coding Assistant, and Research
 Assistant each open a mode home with New Task, recent conversations,
 background tasks, and the current provider/search capability. Opening a mode
-does not create a database session; open Friday creates it only when the first prompt
+does not create a database session; Flow creates it only when the first prompt
 is sent. Conversations can be opened, renamed, and deleted from every list that
 shows them — the mode homes, the launch screen, and the workbench sidebar. The
 mode home lists every conversation and scrolls; tick the checkbox on any row (or
@@ -293,7 +293,7 @@ and "Allow web access this turn" covers the rest of the turn's searches and
 reads in one decision; like the write grant, it ends with the turn and never
 covers a command or a file write.
 
-**Code graph.** When a coding workspace is attached, open Friday parses it with
+**Code graph.** When a coding workspace is attached, Flow parses it with
 tree-sitter (Python, JavaScript, TypeScript, Rust, Go, Java, C and C++) into a
 graph of files, symbols, imports, calls, inheritance and tests. Parsing is local:
 no model and no network are involved. The index lives in the app's data folder,
@@ -354,7 +354,7 @@ Default keys:
 
 **Appearance.** Theme, theme family, accent colour, font scale, and reduced
 motion are under Settings > Appearance and apply across the whole interface.
-Five theme families (open Friday, Aurora, Forest, Sand, Mono) each define a full
+Five theme families (Flow, Aurora, Forest, Sand, Mono) each define a full
 surface/text ramp for both light and dark; the accent stays independent of the
 family. The smallest text in the product is 11px at 100% scale. Reduced motion
 disables every transition and animation, including the hover feedback on
@@ -365,7 +365,7 @@ acts on, all off or conservative by default:
 
 | Preference | Effect |
 | ---------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| Launch on startup | Registers open Friday as a login item. |
+| Launch on startup | Registers Flow as a login item. |
 | Restore window and panels | Reopens at the last size, position, and maximised state, clamped to a currently-connected display. On by default. |
 | Open logs when startup fails | Reveals the log file in the file manager if the backend cannot start. |
 
@@ -421,7 +421,7 @@ The production desktop provides the authentication token. For a direct
 headless backend run, set a token and start on loopback:
 
 ```powershell
-$env:OPEN_FRIDAY_AUTH_TOKEN = "replace-with-a-random-development-token"
+$env:FLOW_AUTH_TOKEN = "replace-with-a-random-development-token"
 cd backend
 .\.venv\Scripts\python.exe -m app.server
 ```
@@ -471,10 +471,10 @@ Managed mode needs a Hugging Face-style model directory with:
 - optional vLLM tool-call parser.
 
 On Ubuntu, `vllm` must be on `PATH`. On Windows, vLLM must be installed inside
-the selected/default WSL distribution. open Friday starts it on an ephemeral loopback
+the selected/default WSL distribution. Flow starts it on an ephemeral loopback
 port and exposes status, bounded logs, restart, and stop controls.
 
-open Friday detects prerequisites but never installs vLLM, WSL, drivers, or models.
+Flow detects prerequisites but never installs vLLM, WSL, drivers, or models.
 
 ## Qdrant memory
 
@@ -514,7 +514,7 @@ memory warning. No fallback vector database is used.
 `npm --prefix desktop run dist:win` builds the NSIS installer and the portable
 executable into `desktop/release/`. Along the way it:
 
-- freezes the backend with PyInstaller and runs `open-friday-server
+- freezes the backend with PyInstaller and runs `flow-server
   --self-check` on the result, which exercises page extraction, DOCX/PDF
   export, the tokenizer and every code grammar, so a missing data file fails
   the build instead of a user's first research run;
@@ -533,7 +533,7 @@ unsigned, and Windows SmartScreen will warn on first run.
 **Updates** are off by default: a default build never contacts an update
 server. To turn them on, either add a `publish` provider to the release's
 electron-builder config (which writes `app-update.yml` into the app), or start
-the app with `OPEN_FRIDAY_UPDATE_URL` set to an `https` URL of a generic
+the app with `FLOW_UPDATE_URL` set to an `https` URL of a generic
 update feed (the folder holding `latest.yml` and the installers). Updates then
 download in the background and install when the app quits.
 
@@ -578,7 +578,7 @@ mark with Pillow — installed in `backend/.release-venv`, which the wrapper
 insists on rather than whatever Python is on PATH — and emits `build/icon.svg`,
 `build/icon.png`, and a seven-entry `build/icon.ico`. The 16, 24, and 32 pixel
 entries drop the ring, which turns to mush below about 32 pixels. Geometry lives
-in that one script; `frontend/src/components/brand/FridayLogo.tsx` is the
+in that one script; `frontend/src/components/brand/FlowLogo.tsx` is the
 single-colour in-app twin.
 
 Use `smoke:packaged` rather than `npm run boot-check -- --packaged`. The `--`
@@ -616,7 +616,7 @@ executable must be smoke-tested on Windows. Packaging uses the dedicated
 `backend/.release-venv`; it is rebuilt from the reviewed lock whenever its
 Python version, inputs, or installed package set changes. It never falls back to
 the checkout virtual environment or an arbitrary global package set.
-Set `OPEN_FRIDAY_BUILD_PYTHON` to an absolute Python executable when the standard
+Set `FLOW_BUILD_PYTHON` to an absolute Python executable when the standard
 Windows `py -3` launcher is unavailable.
 
 Ubuntu `.deb` and AppImage artifacts are built natively on Ubuntu or Linux CI.
@@ -640,7 +640,7 @@ package and writes `SHA256SUMS-linux.txt`.
 | `pip check` (both environments) | no broken requirements |
 | Ruff `E9,F,B,ASYNC,RUF006`, Python compilation, secret scan | clean; 408 source files scanned |
 | Electron/frontend `node --check` | clean across 20 JavaScript build/runtime scripts |
-| `dist:win` (NSIS + portable) | built `open Friday Setup 2.1.3.exe` and `open Friday-2.1.3-portable.exe` |
+| `dist:win` (NSIS + portable) | built `Flow Setup 2.1.3.exe` and `Flow-2.1.3-portable.exe` |
 | `smoke:packaged` | PASS (packaged) — frozen backend, authenticated transport, renderer |
 | `smoke:portable` | PASS (portable) — same gates from the extracted portable |
 | Direct FastEmbed + embedded-Qdrant live gate | PASS — clean-cache model download, inference, semantic recall, delete, and cleanup |

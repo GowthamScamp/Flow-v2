@@ -96,11 +96,11 @@ describe("DesktopSection", () => {
   } as unknown as Bootstrap;
 
   afterEach(() => {
-    delete window.openFridayDesktop;
+    delete window.flowDesktop;
   });
 
   it("does not offer the unsupported launch-at-startup setting on Linux", () => {
-    Object.defineProperty(window, "openFridayDesktop", {
+    Object.defineProperty(window, "flowDesktop", {
       configurable: true,
       value: { platform: "linux" },
     });
@@ -147,7 +147,7 @@ describe("DesktopSection", () => {
   });
 
   it("keeps launch-at-startup available on supported desktop platforms", () => {
-    Object.defineProperty(window, "openFridayDesktop", {
+    Object.defineProperty(window, "flowDesktop", {
       configurable: true,
       value: { platform: "win32" },
     });
@@ -215,7 +215,7 @@ describe("PrivacySection", () => {
         enabled: true,
         backend,
         url: "http://127.0.0.1:6333",
-        collection_prefix: "friday",
+        collection_prefix: "flow",
         embedding_model: "BAAI/bge-small-en-v1.5",
         timeout_seconds: 30,
         api_key_configured: false,

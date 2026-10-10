@@ -441,7 +441,7 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
 
   async function browseModel() {
     const generation = formGeneration.current;
-    const selected = await window.openFridayDesktop?.selectModelFolder?.();
+    const selected = await window.flowDesktop?.selectModelFolder?.();
     if (!selected || generation !== formGeneration.current) return;
     const parts = selected.split(/[\\/]/).filter(Boolean);
     const served = runtime.served_model_name || parts[parts.length - 1] || "";
@@ -786,7 +786,7 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
                   }
                 />
               </label>
-              {window.openFridayDesktop?.platform === "win32" && (
+              {window.flowDesktop?.platform === "win32" && (
                 <label className="setting-row">
                   <span>WSL distribution (optional)</span>
                   <input

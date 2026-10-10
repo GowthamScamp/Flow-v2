@@ -3,7 +3,7 @@ import { backend } from "../../api/client";
 import type { Bootstrap } from "../../api/types";
 import { useConfirm } from "../ConfirmDialog";
 
-/** Project folders open Friday knows about, and which one is active. */
+/** Project folders Flow knows about, and which one is active. */
 export function WorkspaceSection({
   bootstrap,
   refresh,
@@ -19,10 +19,10 @@ export function WorkspaceSection({
   const confirm = useConfirm();
   async function add() {
     try {
-      const path = await window.openFridayDesktop?.selectWorkspace();
+      const path = await window.flowDesktop?.selectWorkspace();
       if (!path) {
         setStatus(
-          window.openFridayDesktop
+          window.flowDesktop
             ? "No folder selected."
             : "The native folder picker is available in the desktop app.",
         );

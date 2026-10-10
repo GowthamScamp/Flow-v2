@@ -180,12 +180,12 @@ def test_native_log_location_only_accepts_the_fixed_adjacent_log(tmp_path):
 
     environment = {
         "DATA_DIR": str(tmp_path / "data"),
-        "OPEN_FRIDAY_DESKTOP_LOG_PATH": str(tmp_path / "desktop.log"),
+        "FLOW_DESKTOP_LOG_PATH": str(tmp_path / "desktop.log"),
     }
     assert load_config(environment).desktop_log_path == tmp_path / "desktop.log"
     for value in (tmp_path / "private.txt", tmp_path / "elsewhere" / "desktop.log"):
         with pytest.raises(ValueError):
-            load_config({**environment, "OPEN_FRIDAY_DESKTOP_LOG_PATH": str(value)})
+            load_config({**environment, "FLOW_DESKTOP_LOG_PATH": str(value)})
 
 
 def test_export_redaction_preserves_structured_log_json(tmp_path):

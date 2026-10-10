@@ -222,7 +222,7 @@ def test_pacer_spaces_requests_to_one_host():
     ("status", "body", "allowed"),
     [
         (200, "User-agent: *\nDisallow: /private\n", False),
-        (200, "User-agent: open-friday-research\nDisallow: /\n", False),
+        (200, "User-agent: flow-research\nDisallow: /\n", False),
         (200, "User-agent: *\nAllow: /\n", True),
         (404, "", True),
         (403, "", False),

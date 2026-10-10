@@ -88,7 +88,7 @@ export function PermissionSection({
       workspace.permission_mode !== "full" &&
       !(await confirm({
         title: `Turn on Full auto for “${workspace.name}”?`,
-        body: "open Friday stops asking for approval on most actions in this workspace. The built-in block list and any command allowlist stay active.",
+        body: "Flow stops asking for approval on most actions in this workspace. The built-in block list and any command allowlist stay active.",
         confirmLabel: "Turn on Full auto",
         tone: "danger",
       }))

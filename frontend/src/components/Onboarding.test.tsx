@@ -27,8 +27,8 @@ const provider: ProviderProfile = {
 
 const workspace: WorkspaceProfile = {
   id: "workspace-1",
-  name: "open Friday",
-  path: "C:\\Projects\\open Friday",
+  name: "Flow",
+  path: "C:\\Projects\\Flow",
   permission_mode: "supervised",
   execution_profile: "no_exec",
   trusted: false,
@@ -105,7 +105,7 @@ const bootstrap: Bootstrap = {
     },
     appearance: {
       theme: "system",
-      theme_family: "friday",
+      theme_family: "flow",
       accent: "default",
       reduced_motion: false,
       font_scale: 1,

@@ -776,7 +776,7 @@ async def _run_pdf_worker(
             limits.result_bytes,
         ),
         daemon=True,
-        name="open-friday-pdf-extractor",
+        name="flow-pdf-extractor",
     )
     windows_job = None
     started = False

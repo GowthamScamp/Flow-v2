@@ -126,7 +126,7 @@ async def test_live_tavily_search():
 async def test_live_qdrant_round_trip_and_cleanup():
     enabled("QDRANT")
     session_id = f"live-test-{uuid.uuid4()}"
-    text = f"open Friday live vector check {uuid.uuid4()}"
+    text = f"Flow live vector check {uuid.uuid4()}"
     store = QdrantVectorStore(
         url=required("QDRANT_URL"),
         api_key=optional("QDRANT_API_KEY"),
@@ -163,18 +163,18 @@ async def test_live_fastembed_local_qdrant_round_trip_and_cleanup():
 
     enabled("FASTEMBED")
     previous_cache = os.environ.get("FASTEMBED_CACHE_PATH")
-    with tempfile.TemporaryDirectory(prefix="open-friday-fastembed-live-") as scratch:
+    with tempfile.TemporaryDirectory(prefix="flow-fastembed-live-") as scratch:
         root = Path(scratch)
         cache_path = root / "fastembed-cache"
         os.environ["FASTEMBED_CACHE_PATH"] = str(cache_path)
         session_id = f"live-fastembed-{uuid.uuid4()}"
-        text = f"open Friday local FastEmbed qualification {uuid.uuid4()}"
+        text = f"Flow local FastEmbed qualification {uuid.uuid4()}"
         store: QdrantVectorStore | None = None
         try:
             store = QdrantVectorStore(
                 url="http://127.0.0.1:6333",
                 api_key=None,
-                collection_prefix="open_friday_fastembed_live_test",
+                collection_prefix="flow_fastembed_live_test",
                 embedding_model=required("QDRANT_EMBEDDING_MODEL"),
                 timeout_seconds=30,
                 local_path=root / "vectors",

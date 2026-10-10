@@ -60,7 +60,7 @@ def _store(tmp_path) -> QdrantVectorStore:
     return QdrantVectorStore(
         url="",
         api_key=None,
-        collection_prefix="open_friday_test",
+        collection_prefix="flow_test",
         embedding_model="stub-model",
         timeout_seconds=1.0,
         local_path=tmp_path / "vectors",

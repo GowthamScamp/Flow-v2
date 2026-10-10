@@ -8,7 +8,7 @@ import { ConfirmProvider } from "./components/ConfirmDialog";
 import { TaskCenter } from "./components/TaskCenter";
 import { Toasts } from "./components/Toasts";
 import { SETTINGS_SECTION_IDS, type Section } from "./components/settingsSections";
-import { FridayLogo } from "./components/brand/FridayLogo";
+import { FlowLogo } from "./components/brand/FlowLogo";
 import { modeFromPath } from "./lib/modeMemory";
 import { matchesShortcut, modalIsOpen } from "./lib/shortcuts";
 import { useApp } from "./store/app";
@@ -108,13 +108,13 @@ export default function App() {
     // it cannot ask what colour to paint. Reporting the resolved ground lets
     // the *next* launch open in the theme actually in use instead of a
     // hardcoded dark -- which a light-theme user saw as a dark flash.
-    window.openFridayDesktop?.reportGround?.(
+    window.flowDesktop?.reportGround?.(
       getComputedStyle(document.documentElement).getPropertyValue("--ground").trim(),
     );
   }, [bootstrap?.settings.updated_at, adoptTheme]);
   useEffect(() => {
     if (bootstrapRef.current && !loading && !error) {
-      window.openFridayDesktop?.rendererReady?.();
+      window.flowDesktop?.rendererReady?.();
     }
   }, [bootstrap?.settings.updated_at, error, loading]);
 
@@ -133,7 +133,7 @@ export default function App() {
     return (
       <AppStatus
         busy
-        title="Starting open Friday"
+        title="Starting Flow"
         detail="Loading secure local settings and provider health…"
       />
     );
@@ -317,13 +317,7 @@ export default function App() {
 }
 
 function RouteFallback() {
-  return (
-    <AppStatus
-      busy
-      title="Loading workspace"
-      detail="Preparing the selected open Friday surface…"
-    />
-  );
+  return <AppStatus busy title="Loading workspace" detail="Preparing the selected Flow surface…" />;
 }
 
 function AppStatus({
@@ -348,7 +342,7 @@ function AppStatus({
       aria-busy={busy}
     >
       <div className="status-mark">
-        <FridayLogo size={24} />
+        <FlowLogo size={24} />
       </div>
       <h1>{title}</h1>
       <p>{detail}</p>

@@ -8,8 +8,8 @@ from app.auth import authorize_websocket, load_local_auth, require_http_auth
 
 @pytest.mark.asyncio
 async def test_missing_auth_configuration_fails_closed(monkeypatch):
-    monkeypatch.delenv("OPEN_FRIDAY_AUTH_TOKEN", raising=False)
-    monkeypatch.delenv("OPEN_FRIDAY_ALLOW_NO_AUTH", raising=False)
+    monkeypatch.delenv("FLOW_AUTH_TOKEN", raising=False)
+    monkeypatch.delenv("FLOW_ALLOW_NO_AUTH", raising=False)
 
     config = load_local_auth()
     assert config.required is True
@@ -20,8 +20,8 @@ async def test_missing_auth_configuration_fails_closed(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_no_auth_requires_explicit_development_flag(monkeypatch):
-    monkeypatch.delenv("OPEN_FRIDAY_AUTH_TOKEN", raising=False)
-    monkeypatch.setenv("OPEN_FRIDAY_ALLOW_NO_AUTH", "1")
+    monkeypatch.delenv("FLOW_AUTH_TOKEN", raising=False)
+    monkeypatch.setenv("FLOW_ALLOW_NO_AUTH", "1")
 
     assert load_local_auth().required is False
     await require_http_auth(None)
@@ -40,8 +40,8 @@ def test_authenticated_build_ships_without_permissive_cors(monkeypatch):
 
     from starlette.middleware.cors import CORSMiddleware
 
-    monkeypatch.setenv("OPEN_FRIDAY_AUTH_TOKEN", "launch-token")
-    monkeypatch.delenv("OPEN_FRIDAY_ALLOW_NO_AUTH", raising=False)
+    monkeypatch.setenv("FLOW_AUTH_TOKEN", "launch-token")
+    monkeypatch.delenv("FLOW_ALLOW_NO_AUTH", raising=False)
 
     import app.main as main_module
 
@@ -66,11 +66,11 @@ class _StubWebSocket:
 
 @pytest.mark.asyncio
 async def test_websocket_accepts_the_subprotocol_and_bearer_credentials(monkeypatch):
-    monkeypatch.setenv("OPEN_FRIDAY_AUTH_TOKEN", "launch-token")
-    monkeypatch.delenv("OPEN_FRIDAY_ALLOW_NO_AUTH", raising=False)
+    monkeypatch.setenv("FLOW_AUTH_TOKEN", "launch-token")
+    monkeypatch.delenv("FLOW_ALLOW_NO_AUTH", raising=False)
 
     by_subprotocol = _StubWebSocket(
-        {"sec-websocket-protocol": "friday.v2, friday.auth.launch-token"}, {}
+        {"sec-websocket-protocol": "flow.v2, flow.auth.launch-token"}, {}
     )
     assert await authorize_websocket(by_subprotocol) == (True, 1000)
 
@@ -88,8 +88,8 @@ async def test_websocket_refuses_a_query_parameter_token(monkeypatch):
     is retained in browser history, sent onward in Referer, and written to proxy
     and access logs, all of which outlive the request that carried it.
     """
-    monkeypatch.setenv("OPEN_FRIDAY_AUTH_TOKEN", "launch-token")
-    monkeypatch.delenv("OPEN_FRIDAY_ALLOW_NO_AUTH", raising=False)
+    monkeypatch.setenv("FLOW_AUTH_TOKEN", "launch-token")
+    monkeypatch.delenv("FLOW_ALLOW_NO_AUTH", raising=False)
 
     ws = _StubWebSocket({}, {"token": "launch-token"})
     assert await authorize_websocket(ws) == (False, 4401)

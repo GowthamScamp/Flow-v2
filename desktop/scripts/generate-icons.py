@@ -1,16 +1,18 @@
-"""Generate the open Friday application icons from one geometry definition.
+"""Generate the Flow application icons from one geometry definition.
 
 There is no SVG rasteriser in this toolchain (no cairosvg, no sharp), so the
 mark is described once here and emitted three ways:
 
     build/icon.svg   vector source, for documentation and future edits
-    build/icon.png   512x512, used by the Linux packages
+    build/icon.png   512x512, used by the Linux packages and the window icon
     build/icon.ico   multi-size Windows icon used by NSIS/portable builds
 
-The mark: a rounded tile carrying an "F" whose enclosing ring is deliberately
-open at the top-right, with a spark sitting in that gap — "open" made literal.
-The in-app vector version lives in
-``frontend/src/components/brand/FridayLogo.tsx`` and repeats this geometry in a
+It also writes ``frontend/public/favicon.svg``, the browser tab icon.
+
+The mark: three waves running left to right across a rounded indigo tile, the
+middle one bright and the outer two softer, so it reads as moving water --
+work that flows. The in-app vector version lives in
+``frontend/src/components/brand/FlowLogo.tsx`` and repeats this geometry in a
 single colour so it inherits the current theme.
 
 Invoked by ``npm run build:icons`` through generate-icons.mjs, which runs it
@@ -23,6 +25,7 @@ Python that has Pillow:
 from __future__ import annotations
 
 import io
+import struct
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -30,155 +33,180 @@ from PIL import Image, ImageDraw
 # Canvas is 512; every coordinate below is expressed against that so the SVG and
 # the raster share one set of numbers.
 SIZE = 512
-# Drawn at 4x and downsampled — Pillow has no antialiased vector rasteriser, so
+# Drawn at 4x and downsampled -- Pillow has no antialiased vector rasteriser, so
 # supersampling is what keeps the curves clean at 16px.
 SCALE = 4
 
 TILE_RADIUS = 112
-BRAND = (79, 70, 229)        # indigo-600, matches --friday-accent-600
-BRAND_DEEP = (67, 56, 202)   # indigo-700, used for the ring so it reads as depth
-GLYPH = (255, 255, 255)
-SPARK = (165, 180, 252)      # indigo-300
+TILE_TOP = (99, 102, 241)  # indigo-500
+TILE_BOTTOM = (67, 56, 202)  # indigo-700
 
-# Open ring: a rounded square missing its top-right corner.
-RING_BOX = (104, 104, 408, 408)
-RING_RADIUS = 74
-RING_WIDTH = 26
-# The gap runs from the top edge at x=300 round to the right edge at y=196.
-RING_GAP_TOP_X = 300
-RING_GAP_RIGHT_Y = 196
-
-# "F": a stem with two arms, all round-capped.
+# Each wave is two cubic Bezier segments (one full period), from x=120 to x=392
+# about a centre line y: up over the first half, down over the second.
+WAVE_LEFT, WAVE_MID, WAVE_RIGHT = 120, 256, 392
+WAVE_AMPLITUDE = 48
 STROKE = 34
-STEM_X = 196
-STEM_TOP = 186
-STEM_BOTTOM = 330
-ARM_TOP_Y = 186
-ARM_TOP_END = 300
-ARM_MID_Y = 258
-ARM_MID_END = 276
+WAVES = [
+    # (centre y, colour)
+    (184, (199, 210, 254)),  # indigo-200
+    (256, (255, 255, 255)),
+    (328, (165, 180, 252)),  # indigo-300
+]
 
-SPARK_CENTRE = (392, 120)
-SPARK_RADIUS = 34
+# Small sizes: two thicker waves with more amplitude, so they survive 16px.
+SMALL_WAVES = [(212, (255, 255, 255)), (316, (199, 210, 254))]
+SMALL_STROKE = 58
+SMALL_AMPLITUDE = 56
+SMALL_LEFT, SMALL_RIGHT = 96, 416
 
 
-def _rounded_ring_with_gap(draw: ImageDraw.ImageDraw, s: int) -> None:
-    """Stroke the closed ring, then punch the top-right corner out of it.
+def _segments(
+    y: float, amplitude: float, left: float, right: float
+) -> list[tuple[tuple[float, float], ...]]:
+    mid = (left + right) / 2
+    quarter = (right - left) / 4
+    control = quarter * 0.74
+    return [
+        (
+            (left, y),
+            (left + control, y - amplitude),
+            (mid - control, y - amplitude),
+            (mid, y),
+        ),
+        (
+            (mid, y),
+            (mid + control, y + amplitude),
+            (right - control, y + amplitude),
+            (right, y),
+        ),
+    ]
 
-    Stroking it as separate arcs and lines leaves visible seams where they meet,
-    because Pillow's ``arc`` width grows inward while ``line`` width grows
-    symmetrically. Drawing one ``rounded_rectangle`` outline and erasing the gap
-    with the tile colour keeps the join perfect.
-    """
 
-    x0, y0, x1, y1 = (v * s for v in RING_BOX)
-    w = RING_WIDTH * s
-    half = w // 2
-    top_gap = RING_GAP_TOP_X * s
-    right_gap = RING_GAP_RIGHT_Y * s
-
-    draw.rounded_rectangle(
-        [x0, y0, x1, y1],
-        radius=RING_RADIUS * s,
-        outline=BRAND_DEEP,
-        width=w,
+def _bezier(points: tuple[tuple[float, float], ...], t: float) -> tuple[float, float]:
+    (x0, y0), (x1, y1), (x2, y2), (x3, y3) = points
+    u = 1 - t
+    return (
+        u**3 * x0 + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t**3 * x3,
+        u**3 * y0 + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t**3 * y3,
     )
-    # Erase the top-right corner: the box below fully contains that corner arc
-    # plus the stub of the top and right edges leading into it.
-    draw.rectangle(
-        [top_gap, y0 - w, x1 + w, right_gap],
-        fill=BRAND,
+
+
+def _stroke_wave(
+    draw: ImageDraw.ImageDraw,
+    s: int,
+    y: float,
+    colour: tuple[int, int, int],
+    *,
+    width: float,
+    amplitude: float,
+    left: float,
+    right: float,
+) -> None:
+    """Stamp round dots densely along the curve: round caps and joins for free."""
+
+    radius = width * s / 2
+    for segment in _segments(y, amplitude, left, right):
+        for step in range(0, 401):
+            x, py = _bezier(segment, step / 400)
+            cx, cy = x * s, py * s
+            draw.ellipse(
+                [cx - radius, cy - radius, cx + radius, cy + radius], fill=colour
+            )
+
+
+def _tile(s: int) -> Image.Image:
+    """A vertical indigo gradient, clipped to the rounded tile."""
+
+    size = SIZE * s
+    gradient = Image.new("RGBA", (1, size))
+    for row in range(size):
+        t = row / (size - 1)
+        gradient.putpixel(
+            (0, row),
+            tuple(round(a + (b - a) * t) for a, b in zip(TILE_TOP, TILE_BOTTOM))
+            + (255,),
+        )
+    gradient = gradient.resize((size, size))
+    mask = Image.new("L", (size, size), 0)
+    ImageDraw.Draw(mask).rounded_rectangle(
+        [0, 0, size - 1, size - 1], radius=TILE_RADIUS * s, fill=255
     )
-    # Round off the two cut ends so the gap reads as intentional, not clipped.
-    # The outline grows inward from the box, so the stroke centres sit half a
-    # width inside each edge.
-    for cx, cy in ((top_gap, y0 + half), (x1 - half, right_gap)):
-        draw.ellipse([cx - half, cy - half, cx + half, cy + half], fill=BRAND_DEEP)
-
-
-def _glyph(draw: ImageDraw.ImageDraw, s: int, *, scale: float = 1.0) -> None:
-    """Draw the F, optionally enlarged about the tile centre."""
-
-    w = int(STROKE * s * scale)
-    half = w // 2
-    mid = SIZE / 2
-
-    def at(value: float, axis_mid: float = mid) -> int:
-        return int((axis_mid + (value - axis_mid) * scale) * s)
-
-    def bar(a: tuple[int, int], b: tuple[int, int]) -> None:
-        ax, ay = at(a[0]), at(a[1])
-        bx, by = at(b[0]), at(b[1])
-        draw.line([(ax, ay), (bx, by)], fill=GLYPH, width=w)
-        # Explicit round caps: Pillow's line ends are square.
-        for cx, cy in ((ax, ay), (bx, by)):
-            draw.ellipse([cx - half, cy - half, cx + half, cy + half], fill=GLYPH)
-
-    bar((STEM_X, STEM_TOP), (STEM_X, STEM_BOTTOM))
-    bar((STEM_X, ARM_TOP_Y), (ARM_TOP_END, ARM_TOP_Y))
-    bar((STEM_X, ARM_MID_Y), (ARM_MID_END, ARM_MID_Y))
+    tile = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    tile.paste(gradient, (0, 0), mask)
+    return tile
 
 
 def render_png(*, simplified: bool = False) -> Image.Image:
     """Render the mark at 512.
 
-    ``simplified`` drops the ring and enlarges the glyph. Below about 32px the
-    ring's 26-unit stroke collapses into a smudge and crowds the F, so the small
-    entries in the .ico get this variant instead of a downscaled full mark.
+    ``simplified`` draws two heavier waves. Below about 32px three 34-unit
+    strokes merge into a single smear, so the small entries in the .ico get this
+    variant instead of a downscaled full mark.
     """
 
     s = SCALE
-    canvas = Image.new("RGBA", (SIZE * s, SIZE * s), (0, 0, 0, 0))
+    canvas = _tile(s)
     draw = ImageDraw.Draw(canvas)
-    draw.rounded_rectangle(
-        [0, 0, SIZE * s - 1, SIZE * s - 1], radius=TILE_RADIUS * s, fill=BRAND
-    )
-    if not simplified:
-        _rounded_ring_with_gap(draw, s)
-    _glyph(draw, s, scale=1.45 if simplified else 1.0)
-
-    cx, cy = SPARK_CENTRE[0] * s, SPARK_CENTRE[1] * s
-    r = SPARK_RADIUS * s
     if simplified:
-        # Keep the spark clear of the enlarged glyph, and make it big enough to
-        # survive a 16px downsample as a distinct dot.
-        cx, cy, r = int(410 * s), int(112 * s), int(46 * s)
-    draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=SPARK)
+        for y, colour in SMALL_WAVES:
+            _stroke_wave(
+                draw,
+                s,
+                y,
+                colour,
+                width=SMALL_STROKE,
+                amplitude=SMALL_AMPLITUDE,
+                left=SMALL_LEFT,
+                right=SMALL_RIGHT,
+            )
+    else:
+        for y, colour in WAVES:
+            _stroke_wave(
+                draw,
+                s,
+                y,
+                colour,
+                width=STROKE,
+                amplitude=WAVE_AMPLITUDE,
+                left=WAVE_LEFT,
+                right=WAVE_RIGHT,
+            )
     return canvas.resize((SIZE, SIZE), Image.LANCZOS)
 
 
-SVG = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {SIZE} {SIZE}" role="img" aria-label="open Friday">
-  <rect width="{SIZE}" height="{SIZE}" rx="{TILE_RADIUS}" fill="#4f46e5"/>
-  <path d="M{RING_GAP_TOP_X} {RING_BOX[1]}H{RING_BOX[0] + RING_RADIUS}A{RING_RADIUS} {RING_RADIUS} 0 0 0 {RING_BOX[0]} {RING_BOX[1] + RING_RADIUS}V{RING_BOX[3] - RING_RADIUS}A{RING_RADIUS} {RING_RADIUS} 0 0 0 {RING_BOX[0] + RING_RADIUS} {RING_BOX[3]}H{RING_BOX[2] - RING_RADIUS}A{RING_RADIUS} {RING_RADIUS} 0 0 0 {RING_BOX[2]} {RING_BOX[3] - RING_RADIUS}V{RING_GAP_RIGHT_Y}"
-        fill="none" stroke="#4338ca" stroke-width="{RING_WIDTH}" stroke-linecap="round"/>
-  <path d="M{STEM_X} {STEM_BOTTOM}V{STEM_TOP}H{ARM_TOP_END}" fill="none" stroke="#fff"
-        stroke-width="{STROKE}" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M{STEM_X} {ARM_MID_Y}H{ARM_MID_END}" fill="none" stroke="#fff"
-        stroke-width="{STROKE}" stroke-linecap="round"/>
-  <circle cx="{SPARK_CENTRE[0]}" cy="{SPARK_CENTRE[1]}" r="{SPARK_RADIUS}" fill="#a5b4fc"/>
+def _wave_path(y: float, amplitude: float, left: float, right: float) -> str:
+    first, second = _segments(y, amplitude, left, right)
+
+    def point(p: tuple[float, float]) -> str:
+        return f"{p[0]:g} {p[1]:g}"
+
+    return (
+        f"M{point(first[0])}C{point(first[1])} {point(first[2])} {point(first[3])}"
+        f"S{point(second[2])} {point(second[3])}"
+    )
+
+
+def _hex(colour: tuple[int, int, int]) -> str:
+    return "#" + "".join(f"{c:02x}" for c in colour)
+
+
+def svg() -> str:
+    waves = "\n".join(
+        f'  <path d="{_wave_path(y, WAVE_AMPLITUDE, WAVE_LEFT, WAVE_RIGHT)}" fill="none" '
+        f'stroke="{_hex(colour)}" stroke-width="{STROKE}" stroke-linecap="round"/>'
+        for y, colour in WAVES
+    )
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {SIZE} {SIZE}" role="img" aria-label="Flow">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="{_hex(TILE_TOP)}"/>
+      <stop offset="1" stop-color="{_hex(TILE_BOTTOM)}"/>
+    </linearGradient>
+  </defs>
+  <rect width="{SIZE}" height="{SIZE}" rx="{TILE_RADIUS}" fill="url(#tile)"/>
+{waves}
 </svg>
 """
-
-
-def main() -> None:
-    build = Path(__file__).resolve().parent.parent / "build"
-    build.mkdir(parents=True, exist_ok=True)
-
-    full = render_png()
-    small = render_png(simplified=True)
-    full.save(build / "icon.png")
-
-    # Windows chooses the entry closest to the size it needs, so each entry is
-    # drawn rather than downscaled from one bitmap: the small ones use the
-    # ring-less variant, the large ones the full mark.
-    frames = [(size, small) for size in (16, 24, 32)]
-    frames += [(size, full) for size in (48, 64, 128, 256)]
-    write_ico(build / "icon.ico", frames)
-
-    # Path.write_text() otherwise uses the platform newline on Windows and
-    # silently reintroduces CRLF into this tracked text asset after every build.
-    (build / "icon.svg").write_text(SVG, encoding="utf-8", newline="\n")
-    print(f"wrote {build / 'icon.png'}, {build / 'icon.ico'}, {build / 'icon.svg'}")
 
 
 def write_ico(path: Path, frames: list[tuple[int, Image.Image]]) -> None:
@@ -190,8 +218,6 @@ def write_ico(path: Path, frames: list[tuple[int, Image.Image]]) -> None:
     directly: a 6-byte ICONDIR, one 16-byte ICONDIRENTRY per image, then the
     payloads. Entries are PNG-encoded, which Windows has accepted since Vista.
     """
-
-    import struct
 
     payloads = []
     for size, source in frames:
@@ -207,15 +233,43 @@ def write_ico(path: Path, frames: list[tuple[int, Image.Image]]) -> None:
             "<BBBBHHII",
             0 if size >= 256 else size,  # 0 means 256 in the ICO header
             0 if size >= 256 else size,
-            0,   # palette size: 0 for truecolour
-            0,   # reserved
-            1,   # colour planes
+            0,  # palette size: 0 for truecolour
+            0,  # reserved
+            1,  # colour planes
             32,  # bits per pixel
             len(data),
             offset,
         )
         offset += len(data)
     path.write_bytes(header + directory + b"".join(data for _size, data in payloads))
+
+
+def main() -> None:
+    here = Path(__file__).resolve().parent
+    build = here.parent / "build"
+    build.mkdir(parents=True, exist_ok=True)
+
+    full = render_png()
+    small = render_png(simplified=True)
+    full.save(build / "icon.png")
+
+    # Windows chooses the entry closest to the size it needs, so each entry is
+    # drawn rather than downscaled from one bitmap: the small ones use the
+    # two-wave variant, the large ones the full mark.
+    frames = [(size, small) for size in (16, 24, 32)]
+    frames += [(size, full) for size in (48, 64, 128, 256)]
+    write_ico(build / "icon.ico", frames)
+
+    # Path.write_text() otherwise uses the platform newline on Windows and
+    # silently reintroduces CRLF into these tracked text assets on every build.
+    (build / "icon.svg").write_text(svg(), encoding="utf-8", newline="\n")
+    public = here.parent.parent / "frontend" / "public"
+    public.mkdir(parents=True, exist_ok=True)
+    (public / "favicon.svg").write_text(svg(), encoding="utf-8", newline="\n")
+    print(
+        f"wrote {build / 'icon.png'}, {build / 'icon.ico'}, {build / 'icon.svg'}, "
+        f"{public / 'favicon.svg'}"
+    )
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { ensureFrontend } from "./ensure-frontend.mjs";
 
 function fixture(t) {
-  const root = mkdtempSync(path.join(os.tmpdir(), "Friday setup with spaces "));
+  const root = mkdtempSync(path.join(os.tmpdir(), "Flow setup with spaces "));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   return root;
 }

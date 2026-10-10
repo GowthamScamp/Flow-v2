@@ -507,7 +507,7 @@ class CompositeSecretStore:
 #: Credential Manager / the OS keyring. Profiles store only an opaque
 #: ``keyring:<uuid>`` reference, so changing this string makes every saved API
 #: key unreadable with no way to recover it — the user would have to re-enter
-#: them all. It intentionally outlives the code-chat -> Orion -> open Friday
+#: them all. It intentionally outlives the code-chat -> Orion -> Flow
 #: renames, exactly like the userData directory in desktop/electron/main.cjs.
 CREDENTIAL_SERVICE_NAME = "CODE_CHAT"
 

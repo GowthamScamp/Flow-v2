@@ -92,7 +92,7 @@ def test_ripgrep_subprocess_does_not_inherit_credentials(tmp_path, monkeypatch):
 
     monkeypatch.setenv("OPENROUTER_API_KEY", "provider-secret")
     monkeypatch.setenv("HTTPS_PROXY", "http://user:proxy-secret@proxy.example")
-    monkeypatch.setenv("OPEN_FRIDAY_SAFE_SETTING", "kept")
+    monkeypatch.setenv("FLOW_SAFE_SETTING", "kept")
     monkeypatch.setattr(module.subprocess, "Popen", fake_popen)
 
     result = module._ripgrep("rg", "target", tmp_path, None)
@@ -102,4 +102,4 @@ def test_ripgrep_subprocess_does_not_inherit_credentials(tmp_path, monkeypatch):
     assert isinstance(environment, dict)
     assert "OPENROUTER_API_KEY" not in environment
     assert "HTTPS_PROXY" not in environment
-    assert environment["OPEN_FRIDAY_SAFE_SETTING"] == "kept"
+    assert environment["FLOW_SAFE_SETTING"] == "kept"

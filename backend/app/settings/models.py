@@ -1280,10 +1280,17 @@ class AppearanceSettings(StrictModel):
     # persisted `theme` on every bootstrap -- so the toggle silently reverted.
     # The renderer still mirrors these into localStorage, because the pre-paint
     # script has to read them before the backend is reachable.
-    theme_family: Literal["friday", "aurora", "forest", "sand", "mono"] = "friday"
+    theme_family: Literal["flow", "aurora", "forest", "sand", "mono"] = "flow"
     accent: Literal["default", "blue", "violet", "teal", "amber", "rose"] = "default"
     reduced_motion: bool = False
     font_scale: float = Field(default=1.0, ge=0.75, le=2.0)
+
+    @field_validator("theme_family", mode="before")
+    @classmethod
+    def _renamed_family(cls, value: object) -> object:
+        # The default family was named after the product, "friday", and
+        # settings saved before the rename still say so.
+        return "flow" if value == "friday" else value
 
 
 class DesktopSettings(StrictModel):

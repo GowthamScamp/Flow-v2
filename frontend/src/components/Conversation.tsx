@@ -150,8 +150,8 @@ export function Conversation({ workspaceId }: { workspaceId?: string }) {
       )}
       {contextRatio >= 0.8 && (
         <div className={`context-warning ${contextRatio >= 0.95 ? "critical" : ""}`}>
-          Context is {Math.round(contextRatio * 100)}% full. open Friday will preserve the plan,
-          recent turns, and referenced artifacts while compacting older completed rounds.
+          Context is {Math.round(contextRatio * 100)}% full. Flow will preserve the plan, recent
+          turns, and referenced artifacts while compacting older completed rounds.
         </div>
       )}
       <TailObserver following={following} count={itemIds.length} followTail={followTail} />
@@ -232,7 +232,7 @@ function TailObserver({
   const announcement =
     reply && announced.current.has(reply.id)
       ? reply.streaming
-        ? "open Friday is responding…"
+        ? "Flow is responding…"
         : reply.text
       : "";
   useEffect(() => {
@@ -279,11 +279,11 @@ function EmptyState({ ready }: { ready: boolean }) {
       <p>
         {kind === "research"
           ? researchWebAvailable
-            ? "Ask a question and open Friday can fetch, read, and cite sources gathered during this run."
-            : "Ask any question. open Friday will answer from model knowledge, label the basis, and avoid fabricated citations."
+            ? "Ask a question and Flow can fetch, read, and cite sources gathered during this run."
+            : "Ask any question. Flow will answer from model knowledge, label the basis, and avoid fabricated citations."
           : kind === "chat"
             ? "Think out loud, draft, and explore ideas. No workspace or tools, just the conversation."
-            : "Ask for a code change or repository analysis. open Friday keeps its plan, tool trace, and approvals visible."}
+            : "Ask for a code change or repository analysis. Flow keeps its plan, tool trace, and approvals visible."}
       </p>
       <div className="starter-chips">
         {STARTERS[kind].map((text) => (
@@ -409,7 +409,7 @@ function errorHint(code: string | undefined): string {
     return "Check the provider's API key in Settings → Providers & models.";
   }
   if (code?.includes("context")) {
-    return "Start a new conversation, or let open Friday summarize older messages and retry.";
+    return "Start a new conversation, or let Flow summarize older messages and retry.";
   }
   return "Retry the message. If it keeps failing, test the provider in Settings → Providers & models.";
 }

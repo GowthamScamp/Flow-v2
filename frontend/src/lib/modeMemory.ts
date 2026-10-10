@@ -10,8 +10,8 @@
 
 export type AppMode = "chat" | "coding" | "research";
 
-const SESSIONS_KEY = "friday:mode-sessions";
-const SCROLL_KEY = "friday:scroll-positions";
+const SESSIONS_KEY = "flow:mode-sessions";
+const SCROLL_KEY = "flow:scroll-positions";
 const MAX_SCROLL_ENTRIES = 60;
 
 /** Scroll positions not yet written to storage, keyed by session. */

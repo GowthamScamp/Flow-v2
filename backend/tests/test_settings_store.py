@@ -118,9 +118,9 @@ def test_provider_key_rotation_does_not_mutate_committed_secret_on_db_failure(
 
 def test_environment_secret_is_explicit_and_read_only(monkeypatch):
     store = EnvironmentSecretStore()
-    monkeypatch.setenv("OPEN_FRIDAY_TEST_KEY", "  key-from-env  ")
-    ref = store.reference("OPEN_FRIDAY_TEST_KEY")
-    assert ref == "env:OPEN_FRIDAY_TEST_KEY"
+    monkeypatch.setenv("FLOW_TEST_KEY", "  key-from-env  ")
+    ref = store.reference("FLOW_TEST_KEY")
+    assert ref == "env:FLOW_TEST_KEY"
     assert store.get(ref) == "key-from-env"
     with pytest.raises(ValueError):
         store.reference("Path")

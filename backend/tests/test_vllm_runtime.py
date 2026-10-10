@@ -38,11 +38,11 @@ def _service(tmp_path: Path, model: Path, **runtime_overrides) -> SettingsServic
             id="vllm",
             name="Managed vLLM",
             kind="vllm",
-            model="friday-local",
+            model="flow-local",
             runtime=VllmRuntimeConfig(
                 mode="managed",
                 model_path=model,
-                served_model_name="friday-local",
+                served_model_name="flow-local",
                 **runtime_overrides,
             ),
         )
@@ -278,7 +278,7 @@ async def test_startup_probe_refuses_an_unbounded_models_body(monkeypatch):
     runtime = runtime_module._Runtime(
         provider_id="vllm", base_url="http://127.0.0.1:9/v1"
     )
-    runtime.expected_model = "friday-local"
+    runtime.expected_model = "flow-local"
 
     async def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, content=b"{" + b" " * 8_192)
@@ -294,11 +294,11 @@ async def test_startup_probe_accepts_the_expected_served_model():
     runtime = runtime_module._Runtime(
         provider_id="vllm", base_url="http://127.0.0.1:9/v1"
     )
-    runtime.expected_model = "friday-local"
+    runtime.expected_model = "flow-local"
 
     async def handler(request: httpx.Request) -> httpx.Response:
         assert request.headers["accept-encoding"] == "identity"
-        return httpx.Response(200, json={"data": [{"id": "friday-local"}]})
+        return httpx.Response(200, json={"data": [{"id": "flow-local"}]})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         ready, reason = await VllmRuntimeSupervisor._probe_ready(client, runtime)
@@ -311,7 +311,7 @@ async def test_startup_probe_rejects_a_different_served_model():
     runtime = runtime_module._Runtime(
         provider_id="vllm", base_url="http://127.0.0.1:9/v1"
     )
-    runtime.expected_model = "friday-local"
+    runtime.expected_model = "flow-local"
 
     async def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"data": [{"id": "some-other-model"}]})
@@ -321,7 +321,7 @@ async def test_startup_probe_rejects_a_different_served_model():
     assert ready is False
     # The reason must name both sides: a mismatched served model is a
     # configuration error the operator can fix, not a slow start to wait out.
-    assert "friday-local" in reason and "some-other-model" in reason
+    assert "flow-local" in reason and "some-other-model" in reason
 
 
 @pytest.mark.asyncio
@@ -331,7 +331,7 @@ async def test_startup_probe_reports_a_foreign_listener():
     runtime = runtime_module._Runtime(
         provider_id="vllm", base_url="http://127.0.0.1:9/v1"
     )
-    runtime.expected_model = "friday-local"
+    runtime.expected_model = "flow-local"
 
     async def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, content=b"<html>hello</html>")

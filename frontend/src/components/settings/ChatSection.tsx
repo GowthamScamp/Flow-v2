@@ -163,8 +163,8 @@ export function ChatSection({ draft, setDraft }: DraftProps) {
           <h3 id="import-heading">Import a conversation</h3>
         </header>
         <p>
-          Bring in a conversation exported as JSON from open Friday, with all of its branches.
-          Attached files are listed by name; their contents are not part of an export.
+          Bring in a conversation exported as JSON from Flow, with all of its branches. Attached
+          files are listed by name; their contents are not part of an export.
         </p>
         <input
           ref={fileRef}

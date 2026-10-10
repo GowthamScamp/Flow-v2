@@ -167,7 +167,7 @@ def test_startup_reconciles_documents_left_indexing(tmp_path, monkeypatch):
     from app.services import reset_services
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.setenv("OPEN_FRIDAY_AUTH_TOKEN", "test-local-auth-token")
+    monkeypatch.setenv("FLOW_AUTH_TOKEN", "test-local-auth-token")
     monkeypatch.setattr(config_module, "config", config_module.load_config())
     seeded = SessionStore(config_module.config.db_path)
 

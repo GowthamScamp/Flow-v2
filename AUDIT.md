@@ -1,8 +1,8 @@
-# AUDIT — open Friday (CODE_CHAT), Phase 0
+# AUDIT — Flow (CODE_CHAT), Phase 0
 
 Audit of the code on branch `overhaul/production` against [docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md),
 carried out 2026-10-02 on Windows 11 (x64), Python 3.14.6, Node.js 24.18.1. The app calls itself
-**open Friday 2.1.3**; the repository folder is CODE_CHAT and the GitHub repo is Orion-Studio.
+**Flow 2.1.3**; the repository folder is CODE_CHAT and the GitHub repo is Orion-Studio.
 
 Severity scale (from the spec): **P0** crash, data loss or security · **P1** broken feature · **P2** degraded
 UX · **P3** polish. Every issue has an ID; `Status` is updated as phases land.
@@ -41,12 +41,12 @@ Contents: [1 Architecture map](#1-architecture-map) · [2 How to run](#2-how-to-
 | Model providers | OpenRouter (SSE), Ollama (NDJSON), vLLM (OpenAI-compatible, external or managed) | `backend/app/llm/` |
 | Search | Tavily, SearXNG, Perplexica, DuckDuckGo HTML fallback; SSRF-guarded page fetch, PDF via isolated pypdf | `backend/app/search/`, `backend/app/tools/research/` |
 | Secrets | Windows Credential Manager (service `CODE_CHAT`); keyring elsewhere; profiles hold opaque references | `backend/app/settings/secrets.py` |
-| Packaging | PyInstaller onedir backend + electron-builder (NSIS installer, portable exe; AppImage/deb on Linux) | `desktop/scripts/`, `desktop/electron-builder.yml`, `backend/open-friday-server.spec` |
+| Packaging | PyInstaller onedir backend + electron-builder (NSIS installer, portable exe; AppImage/deb on Linux) | `desktop/scripts/`, `desktop/electron-builder.yml`, `backend/flow-server.spec` |
 
 ### Entry points
 
 - **Desktop:** `desktop/electron/main.cjs` spawns the backend (`python -m app.server` from `backend/.venv` in a
-  checkout, the frozen `open-friday-server.exe` when packaged), waits for its `OPEN_FRIDAY_READY {"port": n}`
+  checkout, the frozen `flow-server.exe` when packaged), waits for its `FLOW_READY {"port": n}`
   line, verifies authenticated REST and WebSocket transport, then loads `http://127.0.0.1:<port>/`.
 - **Backend:** `backend/app/server.py` (loopback-only bind, prints the ready line) → `backend/app/main.py`
   (FastAPI app: `/health`, `/api/v1` router in `api_v1.py`, `/api/v2/ws` in `ws.py`, SPA catch-all serving
@@ -114,7 +114,7 @@ development) but authentication relies on the Electron preload bridge handing ov
 ## 2. How to run
 
 Exact steps, followed from the README only, in a fresh clone of `overhaul/production` at a path containing
-spaces (`…\scratchpad\clean run\open friday`):
+spaces (`…\scratchpad\clean run\Flow`):
 
 | Step | Command | Result |
 | ----------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------- |

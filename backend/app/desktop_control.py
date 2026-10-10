@@ -24,7 +24,7 @@ class GracefulServer(Protocol):
     should_exit: bool
 
 
-_SERVER_STATE_ATTRIBUTE = "_open_friday_uvicorn_server"
+_SERVER_STATE_ATTRIBUTE = "_flow_uvicorn_server"
 
 
 def attach_runtime_server(application: Starlette, server: GracefulServer) -> None:
@@ -98,7 +98,7 @@ async def request_graceful_shutdown(request: Request) -> dict[str, object]:
             detail={
                 "code": "graceful_shutdown_unavailable",
                 "message": (
-                    "This backend was not started by the open Friday runtime launcher."
+                    "This backend was not started by the Flow runtime launcher."
                 ),
             },
         )

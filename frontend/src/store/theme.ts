@@ -10,7 +10,7 @@
 import { create } from "zustand";
 
 export type Theme = "light" | "dark" | "system";
-export type ThemeFamily = "friday" | "aurora" | "forest" | "sand" | "mono";
+export type ThemeFamily = "flow" | "aurora" | "forest" | "sand" | "mono";
 export type ThemeAccent = "default" | "blue" | "violet" | "teal" | "amber" | "rose";
 
 /**
@@ -32,16 +32,16 @@ export const THEME_ACCENTS: { id: ThemeAccent; label: string }[] = [
 ];
 
 export const THEME_FAMILIES: { id: ThemeFamily; label: string; blurb: string }[] = [
-  { id: "friday", label: "open Friday", blurb: "The default neutral workbench palette." },
+  { id: "flow", label: "Flow", blurb: "The default neutral workbench palette." },
   { id: "aurora", label: "Aurora", blurb: "Cool blue-violet with higher contrast." },
   { id: "forest", label: "Forest", blurb: "Muted greens, low glare for long sessions." },
   { id: "sand", label: "Sand", blurb: "Warm paper tones, easy on long reading." },
   { id: "mono", label: "Mono", blurb: "Neutral greyscale; accent used sparingly." },
 ];
 
-const STORAGE_KEY = "friday:theme";
-const FAMILY_KEY = "friday:theme-family";
-const ACCENT_KEY = "friday:accent";
+const STORAGE_KEY = "flow:theme";
+const FAMILY_KEY = "flow:theme-family";
+const ACCENT_KEY = "flow:accent";
 const media = () => window.matchMedia("(prefers-color-scheme: dark)");
 
 function resolve(theme: Theme): boolean {
@@ -53,8 +53,8 @@ function paint(theme: Theme): void {
 }
 
 function paintFamily(family: ThemeFamily): void {
-  // "friday" is the base ramp declared in styles.css, so it carries no attribute.
-  if (family === "friday") delete document.documentElement.dataset.themeFamily;
+  // "flow" is the base ramp declared in styles.css, so it carries no attribute.
+  if (family === "flow") delete document.documentElement.dataset.themeFamily;
   else document.documentElement.dataset.themeFamily = family;
 }
 
@@ -76,9 +76,9 @@ function stored(): Theme {
 function storedFamily(): ThemeFamily {
   try {
     const v = localStorage.getItem(FAMILY_KEY);
-    return THEME_FAMILIES.some((item) => item.id === v) ? (v as ThemeFamily) : "friday";
+    return THEME_FAMILIES.some((item) => item.id === v) ? (v as ThemeFamily) : "flow";
   } catch {
-    return "friday";
+    return "flow";
   }
 }
 

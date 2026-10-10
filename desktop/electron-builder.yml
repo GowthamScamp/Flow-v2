@@ -1,5 +1,5 @@
-appId: com.gowtham.openfriday
-productName: open Friday
+appId: com.gowtham.flow
+productName: Flow
 copyright: Copyright © 2026
 
 directories:
@@ -22,7 +22,7 @@ files:
 #   backend/  the PyInstaller bundle (its own Python + our code)
 #   frontend/ the built React app, which the backend serves
 extraResources:
-  - from: ../backend/dist-server/open-friday-server
+  - from: ../backend/dist-server/flow-server
     to: backend
   - from: ../frontend/dist
     to: frontend
@@ -48,7 +48,7 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: open Friday
+  shortcutName: Flow
 
 portable:
   artifactName: ${productName}-${version}-portable.${ext}
@@ -65,7 +65,7 @@ linux:
     - target: AppImage
       arch: [x64]
   category: Development
-  executableName: open-friday
+  executableName: flow
   artifactName: ${productName}-${version}-ubuntu-${arch}.${ext}
   synopsis: Local-first coding and research agent
   description: Local-first coding, research, and general AI workspace for OpenRouter, Ollama, and vLLM.

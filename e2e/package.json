@@ -1,8 +1,8 @@
 {
-  "name": "open-friday-e2e",
+  "name": "flow-e2e",
   "version": "0.0.0",
   "private": true,
-  "description": "End-to-end tests and the screenshot audit for open Friday, driven by Playwright against a scripted model.",
+  "description": "End-to-end tests and the screenshot audit for Flow, driven by Playwright against a scripted model.",
   "scripts": {
     "test": "playwright test",
     "audit:screens": "playwright test specs/audit-screens.spec.ts"

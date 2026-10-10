@@ -75,8 +75,8 @@ test("diagnostics stops a streamed response that exceeds the limit", async () =>
 
 test("the actual diagnostics IPC handler rejects untrusted renderers", async () => {
   const source = readFileSync(new URL("../electron/main.cjs", import.meta.url), "utf8");
-  const start = source.indexOf('ipcMain.handle("open-friday:export-diagnostics"');
-  const end = source.indexOf('ipcMain.handle("open-friday:apply-desktop-settings"', start);
+  const start = source.indexOf('ipcMain.handle("flow:export-diagnostics"');
+  const end = source.indexOf('ipcMain.handle("flow:apply-desktop-settings"', start);
   let handler;
   let downloads = 0;
   runInNewContext(source.slice(start, end), {

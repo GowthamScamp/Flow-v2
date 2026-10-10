@@ -11,7 +11,7 @@ import { useEffect, useState } from "react";
 import { backend } from "../api/client";
 import { useNavigate } from "../app/navigation";
 import type { Bootstrap, SessionSummary } from "../api/types";
-import { FridayLogo } from "./brand/FridayLogo";
+import { FlowLogo } from "./brand/FlowLogo";
 import { ModeSwitcher } from "./ModeSwitcher";
 import { SessionEntry } from "./SessionEntry";
 import { ThemeToggle } from "./ThemeToggle";
@@ -92,8 +92,8 @@ export function WorkflowLanding({
     <main className="workflow-landing">
       <header className="hub-topbar">
         <span className="hub-brand">
-          <FridayLogo size={22} />
-          open Friday
+          <FlowLogo size={22} />
+          Flow
         </span>
         <ModeSwitcher current="home" />
         <div>
@@ -144,7 +144,7 @@ export function WorkflowLanding({
         </p>
       </section>
 
-      <section className="workflow-grid" aria-label="open Friday workspaces">
+      <section className="workflow-grid" aria-label="Flow workspaces">
         <WorkflowCard
           icon={<MessageCircle aria-hidden size={22} />}
           title="Chat"

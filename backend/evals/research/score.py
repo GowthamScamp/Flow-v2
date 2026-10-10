@@ -153,7 +153,9 @@ async def _run_one(question: dict[str, Any], args: argparse.Namespace) -> Questi
                 worker_tools=worker_registry,
                 config=PipelineConfig(
                     preset=resolve(args.preset, review_plan=False, clarify=False),
-                    limited_sources=args.search_profile is None,
+                    # The DuckDuckGo fallback is a web search too; only no
+                    # search at all limits a run to the key-free sources.
+                    limited_sources=search is None,
                     web_search_available=search is not None,
                 ),
             )

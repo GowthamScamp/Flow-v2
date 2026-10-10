@@ -3,7 +3,7 @@ import { useId, useState } from "react";
 import { backend } from "../api/client";
 import type { Bootstrap, PermissionMode, ProviderKind, VllmRuntimeConfig } from "../api/types";
 import { providerNeedsApiKey, providerPresets, providerTemplates } from "../providers";
-import { FridayLogo } from "./brand/FridayLogo";
+import { FlowLogo } from "./brand/FlowLogo";
 
 interface Props {
   bootstrap: Bootstrap;
@@ -158,7 +158,7 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
   }
 
   async function browseModel() {
-    const selected = await window.openFridayDesktop?.selectModelFolder?.();
+    const selected = await window.flowDesktop?.selectModelFolder?.();
     if (selected) {
       setRuntime({ ...runtime, model_path: selected });
       if (!runtime.served_model_name) {
@@ -171,7 +171,7 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
   }
 
   async function browseWorkspace() {
-    const selected = await window.openFridayDesktop?.selectWorkspace?.();
+    const selected = await window.flowDesktop?.selectWorkspace?.();
     if (!selected) return;
     setWorkspacePath(selected);
     const parts = selected.split(/[\\/]/).filter(Boolean);
@@ -238,9 +238,9 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
       <section className="onboarding-card" aria-labelledby="onboarding-title">
         <div className="brand-lockup">
           <span className="brand-mark">
-            <FridayLogo size={21} />
+            <FlowLogo size={21} />
           </span>{" "}
-          open Friday
+          Flow
         </div>
         <div
           className="step-track"
@@ -427,7 +427,7 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
             <p className="eyebrow">Step 2 · workspace</p>
             <h1 id="onboarding-title">Open a project folder</h1>
             <p className="muted">
-              A workspace is optional until you ask open Friday to inspect or modify project files.
+              A workspace is optional until you ask Flow to inspect or modify project files.
             </p>
             {bootstrap.workspaces.length > 0 && (
               <select

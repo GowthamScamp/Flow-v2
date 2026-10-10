@@ -5,8 +5,8 @@ Python backend must not be cross-compiled from Windows.
 
 ## Supported release artifacts
 
-- `open Friday-2.1.3-ubuntu-x64.AppImage`
-- `open Friday-2.1.3-ubuntu-x64.deb`
+- `Flow-2.1.3-ubuntu-x64.AppImage`
+- `Flow-2.1.3-ubuntu-x64.deb`
 - bundled Linux PyInstaller backend
 
 ## Build prerequisites
@@ -31,7 +31,7 @@ The release workflow also pins Python 3.14.x to match the Windows frozen
 backend; the native Ubuntu run must confirm that every locked dependency has a
 compatible Linux wheel.
 
-Optional runtime prerequisites are not installed by open Friday:
+Optional runtime prerequisites are not installed by Flow:
 
 - Ollama daemon and models;
 - Qdrant endpoint;
@@ -54,7 +54,7 @@ backend/.release-venv/bin/python -m pytest -q backend/tests
 ```
 
 The release environment uses `python3` by default. Set
-`OPEN_FRIDAY_BUILD_PYTHON=/absolute/path/to/python3` when the intended Python 3.11+
+`FLOW_BUILD_PYTHON=/absolute/path/to/python3` when the intended Python 3.11+
 interpreter is not the first `python3` on `PATH`.
 
 Then:
@@ -72,8 +72,8 @@ Finally:
 
 ```bash
 cd ../desktop
-export OPEN_FRIDAY_PROJECT_HOMEPAGE="https://github.com/your-account/your-repository"
-export OPEN_FRIDAY_LINUX_MAINTAINER="Your Name <you@example.com>"
+export FLOW_PROJECT_HOMEPAGE="https://github.com/your-account/your-repository"
+export FLOW_LINUX_MAINTAINER="Your Name <you@example.com>"
 npm run dist:linux
 ```
 
@@ -117,7 +117,7 @@ The release gate must confirm:
 
 ## Managed vLLM on Ubuntu
 
-Managed mode expects `vllm` to be available on `PATH`. open Friday does not create a
+Managed mode expects `vllm` to be available on `PATH`. Flow does not create a
 Python environment or install GPU packages.
 
 Select a model folder containing:
@@ -137,7 +137,7 @@ tensor parallel size
 GPU memory utilization
 ```
 
-open Friday launches:
+Flow launches:
 
 ```text
 vllm serve <canonical-model-folder>
@@ -186,7 +186,7 @@ ollama --version
 ollama list
 ```
 
-The Settings UI can discover, inspect, and pull a model. open Friday does not install
+The Settings UI can discover, inspect, and pull a model. Flow does not install
 the daemon.
 
 ## Qdrant
@@ -198,7 +198,7 @@ or cloud endpoint:
 http://127.0.0.1:6333
 ```
 
-open Friday does not start Qdrant through Docker. FastEmbed runs in the packaged
+Flow does not start Qdrant through Docker. FastEmbed runs in the packaged
 backend process and may prepare the configured embedding model on first use.
 
 The Qdrant test must report healthy before vector memory is enabled for release

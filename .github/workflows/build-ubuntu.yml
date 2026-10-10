@@ -82,15 +82,15 @@ jobs:
             echo "Expected Python 3.12.x from setup-python; found ${release_version}" >&2
             exit 1
           fi
-          echo "OPEN_FRIDAY_BUILD_PYTHON=${release_python}" >>"${GITHUB_ENV}"
+          echo "FLOW_BUILD_PYTHON=${release_python}" >>"${GITHUB_ENV}"
 
       - name: Audit Python locks outside the frozen app environment
         run: python scripts/audit-python.py
 
       - name: Build and smoke-test Ubuntu packages
         env:
-          OPEN_FRIDAY_PROJECT_HOMEPAGE: ${{ format('{0}/{1}', github.server_url, github.repository) }}
-          OPEN_FRIDAY_LINUX_MAINTAINER: ${{ format('open Friday Maintainers <{0}@users.noreply.github.com>', github.repository_owner) }}
+          FLOW_PROJECT_HOMEPAGE: ${{ format('{0}/{1}', github.server_url, github.repository) }}
+          FLOW_LINUX_MAINTAINER: ${{ format('Flow Maintainers <{0}@users.noreply.github.com>', github.repository_owner) }}
         run: bash desktop/scripts/build-ubuntu.sh
 
       - name: Verify exact Ubuntu artifacts and checksums
@@ -99,7 +99,7 @@ jobs:
       - name: Upload DEB and AppImage
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: open-friday-${{ steps.release.outputs.version }}-ubuntu-x64
+          name: flow-${{ steps.release.outputs.version }}-ubuntu-x64
           if-no-files-found: error
           path: |
             ${{ steps.release.outputs.linux_deb }}
@@ -118,7 +118,7 @@ jobs:
       - name: Download the exact verified Ubuntu artifacts
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          name: open-friday-${{ needs.ubuntu-x64.outputs.version }}-ubuntu-x64
+          name: flow-${{ needs.ubuntu-x64.outputs.version }}-ubuntu-x64
           path: release-artifacts
 
       - name: Attest Ubuntu release provenance

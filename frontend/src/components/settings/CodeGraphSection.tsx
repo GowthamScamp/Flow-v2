@@ -14,8 +14,8 @@ export function CodeGraphSection({ draft, setDraft }: DraftProps) {
         onChange={(enabled) => patch({ enabled })}
       />
       <p className="settings-hint">
-        open Friday parses an attached coding workspace into a graph of its files, symbols, imports
-        and calls, so the agent can answer structural questions — what calls this, what breaks if it
+        Flow parses an attached coding workspace into a graph of its files, symbols, imports and
+        calls, so the agent can answer structural questions — what calls this, what breaks if it
         changes — instead of searching text repeatedly. Parsing is local (tree-sitter); nothing is
         sent to a model or over the network.
       </p>

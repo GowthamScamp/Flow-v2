@@ -48,17 +48,10 @@ function packagedBackend() {
       "win-unpacked",
       "resources",
       "backend",
-      "open-friday-server.exe",
+      "flow-server.exe",
     );
   }
-  return path.join(
-    projectDir,
-    "release",
-    "linux-unpacked",
-    "resources",
-    "backend",
-    "open-friday-server",
-  );
+  return path.join(projectDir, "release", "linux-unpacked", "resources", "backend", "flow-server");
 }
 
 const backend = path.resolve(explicitBackend || packagedBackend());
@@ -67,7 +60,7 @@ if (!existsSync(backend)) {
   process.exit(1);
 }
 
-const scratch = mkdtempSync(path.join(os.tmpdir(), "open-friday-rag-smoke-"));
+const scratch = mkdtempSync(path.join(os.tmpdir(), "flow-rag-smoke-"));
 const dataDir = path.join(scratch, "data");
 const workspaceDir = path.join(scratch, "workspace");
 const modelCache = path.join(scratch, "fastembed-cache");
@@ -81,8 +74,8 @@ const env = {
   WORKSPACE_DIR: workspaceDir,
   FASTEMBED_CACHE_PATH: modelCache,
 };
-delete env.OPEN_FRIDAY_AUTH_TOKEN;
-delete env.OPEN_FRIDAY_ALLOW_NO_AUTH;
+delete env.FLOW_AUTH_TOKEN;
+delete env.FLOW_ALLOW_NO_AUTH;
 
 let diagnostics = "";
 const child = spawn(backend, ["--host", "127.0.0.1", "--port", "0"], {
@@ -131,9 +124,9 @@ function readyHandshake() {
       appendDiagnostic(text);
       stdout += text;
       for (const line of stdout.split(/\r?\n/)) {
-        if (!line.startsWith("OPEN_FRIDAY_READY ")) continue;
+        if (!line.startsWith("FLOW_READY ")) continue;
         try {
-          const ready = JSON.parse(line.slice("OPEN_FRIDAY_READY ".length));
+          const ready = JSON.parse(line.slice("FLOW_READY ".length));
           if (!ready.port || !ready.token) {
             throw new Error("readiness handshake omitted port or token");
           }
@@ -239,7 +232,7 @@ async function qualify() {
     body: JSON.stringify(settings),
   });
 
-  const marker = `open Friday packaged local RAG qualification ${randomUUID()}`;
+  const marker = `Flow packaged local RAG qualification ${randomUUID()}`;
   const created = await request(origin, ready.token, "/api/v1/documents", {
     method: "POST",
     body: JSON.stringify({

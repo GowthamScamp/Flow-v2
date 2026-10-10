@@ -61,7 +61,7 @@ async function downloadDiagnostics(origin, token, fetchBundle = fetch) {
 async function saveDiagnostics({ origin, token, window, dialog, log }) {
   const selection = await dialog.showSaveDialog(window, {
     title: "Export diagnostics",
-    defaultPath: "open-friday-diagnostics.zip",
+    defaultPath: "flow-diagnostics.zip",
     filters: [{ name: "Diagnostics archive", extensions: ["zip"] }],
   });
   if (selection.canceled || !selection.filePath) return { saved: false };

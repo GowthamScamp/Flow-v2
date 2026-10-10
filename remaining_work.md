@@ -1,4 +1,4 @@
-# Remaining work — CODE_CHAT (open Friday) production overhaul
+# Remaining work — CODE_CHAT (Flow) production overhaul
 
 > **Strategy update (2026-10-05):** The owner requests implementation first across all nine phases,
 > followed by consolidated testing. Keep incremental syntax/types/contracts/formatting/secret checks
@@ -87,7 +87,7 @@ top to bottom once, then work task by task. Everything here is derived from the 
 - **Repository:** `C:\Users\Gowtham\Documents\APP\Projects\CODE_CHAT` (Windows 11, PowerShell 5.1).
 - **Remote:** `origin` = `https://github.com/GowthamScamp/Orion-Studio.git`.
 - **Branch:** `overhaul/production`. Phase 0 finished at commit `712c441`.
-- **Product name in the UI:** "open Friday", version 2.1.3. The folder is CODE_CHAT; the repo is Orion-Studio.
+- **Product name in the UI:** "Flow", version 2.1.3. The folder is CODE_CHAT; the repo is Orion-Studio.
 
 ---
 
@@ -243,7 +243,7 @@ npm --prefix desktop run smoke:local-rag:packaged
   scripted model `:8931` (`e2e/fakes/fake_llm.py`), stand-in SearXNG/Perplexica `:8932`
   (`e2e/fakes/fake_search.py`) — with a fresh data dir and a copy of `e2e/fixtures/workspace` under
   `e2e/.runs/<timestamp>/` (gitignored). Auth token: `e2e-token`. The renderer gets it through an injected
-  `window.openFridayDesktop` bridge (`e2e/support/app.ts` `openApp`).
+  `window.flowDesktop` bridge (`e2e/support/app.ts` `openApp`).
 - Scripted-model keywords (in the latest user message): `slow` long slow stream, `think` reasoning first,
   `edit` (code mode) edit_file on `hello.py`, `note` (code mode) writes a new file → always needs approval,
   `doc` (chat) calls search_documents, `fail` HTTP 500. Tool set decides the mode script (coding: list_dir,
@@ -370,7 +370,7 @@ tiktoken 0.14.0 · pip-audit 2.10.1. CodeMirror diff: `@codemirror/merge` (check
   `src/components/graph/*`, `src/components/settings/*`, `src/lib/{shortcuts,syntaxHighlight,researchCapability}.ts`,
   `src/ws/events.ts`, `src/api/{client,types}.ts`, `src/styles/*.css`, `src/app/{AppProviders,ErrorBoundary,navigation}.tsx`.
 - Desktop: `desktop/electron/{main,preload}.cjs`, `desktop/electron-builder.yml`, `desktop/scripts/*`,
-  `backend/open-friday-server.spec` (PyInstaller).
+  `backend/flow-server.spec` (PyInstaller).
 
 ---
 
@@ -440,8 +440,8 @@ Format: **What** to build · **Where** · **Notes** · **Done when** (acceptance
 
 - Single typed config (pydantic, already a dependency) in `backend/app/config.py` that reads **every** env var:
   WORKSPACE_DIR, DATA_DIR, LLM_PROVIDER, OLLAMA__, OPENROUTER__, VLLM__, LLM_TEMPERATURE, TAVILY_API_KEY,
-  FRONTEND_DIR, SANDBOX, ALLOW_HOST_EXECUTION, SEARXNG_URL, FASTEMBED_CACHE_PATH, OPEN_FRIDAY_AUTH_TOKEN,
-  OPEN_FRIDAY_ALLOW_NO_AUTH, QDRANT__, CODECHAT_RUN_LIVE_* (live tests). Replace the scattered `os.getenv` in
+  FRONTEND_DIR, SANDBOX, ALLOW_HOST_EXECUTION, SEARXNG_URL, FASTEMBED_CACHE_PATH, FLOW_AUTH_TOKEN,
+  FLOW_ALLOW_NO_AUTH, QDRANT__, CODECHAT_RUN_LIVE_* (live tests). Replace the scattered `os.getenv` in
   `auth.py`, `main.py`, `ws.py`, `sandbox/select.py`, `search/select.py`, `memory/vector.py`. Invalid values fail
   at startup with a message naming the variable and the fix (server.py prints it; Electron shows it). Remove the
   silent `MockLLMClient` fallback in `llm/select.py` when `LLM_PROVIDER` is unset. Rewrite `.env.example` and add a

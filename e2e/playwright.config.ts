@@ -76,7 +76,7 @@ export default defineConfig({
       env: {
         DATA_DIR: path.join(runDir, "data"),
         WORKSPACE_DIR: path.join(runDir, "workspace"),
-        OPEN_FRIDAY_AUTH_TOKEN: TOKEN,
+        FLOW_AUTH_TOKEN: TOKEN,
         PYTHONIOENCODING: "utf-8",
       },
     },

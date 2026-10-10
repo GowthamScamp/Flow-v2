@@ -7,7 +7,7 @@ Short ADR-style records of significant choices made during the production overha
 
 - **Status:** Accepted (owner approved execution plan, 2026-10-03)
 - **Context:** The spec asks whether the product should be desktop (Tauri/Electron), web, or both, and wants
-  Docker Compose if web. open Friday is already a hardened Electron app with a loopback-only backend and a
+  Docker Compose if web. Flow is already a hardened Electron app with a loopback-only backend and a
   per-launch token. The coding tools execute commands on the user's machine.
 - **Decision:** Ship desktop (Electron) only. Keep the backend's ability to serve the built renderer on
   loopback, because the Playwright suite and development use it. No Docker Compose deployment.
@@ -609,3 +609,36 @@ Short ADR-style records of significant choices made during the production overha
   - The judge is a model, so verification is strong evidence, not proof. The lexical floor and the
     per-number check catch the commonest failure: a changed figure.
   - Exa, Brave and Tavily are verified only against recorded responses ("not run live").
+
+## ADR-031 — Product name: Flow (formerly open Friday)
+
+- **Status:** Implemented (2026-10-10), at the owner's request.
+- **Context:** The owner renamed the product from "open Friday" to **Flow**, with a new icon.
+  Existing installs hold conversations, provider keys, settings, indexed documents, exported
+  conversations and `.env` files made under the old name, and none of them may be lost.
+- **Decision:**
+  - **Renamed everywhere it is a name:**
+    - UI copy, window and page titles, prompts, docs;
+    - the installer and executables (`Flow Setup <version>.exe`, `Flow.exe`, Linux `flow`), the
+      appId (`com.gowtham.flow`) and the frozen server (`flow-server`);
+    - package names (`flow`, `flow-frontend`, `flow-e2e`, `flow-backend`) and the logger names;
+    - the environment variables (`FLOW_*`), the desktop handshake (`FLOW_READY`), the WebSocket
+      subprotocols (`flow.v2`, `flow.auth.*`), the preload bridge (`window.flowDesktop`), the
+      design tokens (`--flow-*`) and the renderer storage keys (`flow:*`).
+  - **New mark:** three waves on an indigo tile (`desktop/scripts/generate-icons.py`), with the
+    same geometry in `FlowLogo.tsx` and as the page favicon.
+  - **Kept, because they are storage identities:**
+    - the data folder `%APPDATA%\code-chat`, the credential service `CODE_CHAT`, `code_chat.db`
+      and `settings.db`, and the `.code-chat-recovery-` prefix;
+    - the vector collection `open_friday_memory` and its point-id namespace, so indexed
+      documents stay findable.
+  - **Old spellings still accepted:**
+    - `OPEN_FRIDAY_*` environment variables, when the `FLOW_*` one is unset;
+    - the theme family `"friday"`, read as `"flow"`;
+    - `open-friday/1` conversation exports;
+    - `friday:*` renderer preferences, copied to `flow:*` once, with the originals kept for
+      rollback (`migrateLegacyStorage.ts`).
+- **Consequences:** An existing install upgrades in place with its data, keys and preferences
+  (`backend/tests/test_rename_compat.py`). A Windows install made under the old appId is a
+  separate entry in Apps & features; the data folder is shared, so uninstalling the old entry
+  leaves conversations intact. Historical records (audit defect B-001) keep quoting the old name.
