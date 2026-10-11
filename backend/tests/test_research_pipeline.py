@@ -353,6 +353,37 @@ def test_budget_spent_stops_new_work_and_says_so():
     assert "stopped early at its source limit" in pipeline.last_report.markdown
 
 
+class StalledWorkerModel(RoleModel):
+    """A worker whose model call never returns, as a stalled local server."""
+
+    async def stream(self, request: CompletionRequest) -> AsyncIterator[StreamEvent]:
+        if "You are a research worker" in content_text(request.messages[0].content):
+            await asyncio.Event().wait()
+        async for event in super().stream(request):
+            yield event
+
+
+def test_the_time_budget_interrupts_a_model_call_in_flight():
+    """B-057: the budget was checked only between steps, so one stalled call
+    held a resumed run in "planning" for 44 minutes."""
+
+    pipeline, _conversation, _notes = _pipeline(StalledWorkerModel())
+    pipeline.configure(
+        PipelineConfig(
+            preset=resolve("quick", max_minutes=0.01),
+            limited_sources=True,
+            web_search_available=False,
+        )
+    )
+    events = asyncio.run(
+        asyncio.wait_for(_collect(pipeline, "When was Rust 1.0 released?"), 30)
+    )
+
+    assert _research(events, "limit") == [{"reason": "time limit"}]
+    assert pipeline.last_report is not None
+    assert events[-1].type == "turn_end" and not events[-1].stopped
+
+
 def test_resume_continues_pending_sub_questions():
     model = RoleModel()
     pipeline, conversation, _notes = _pipeline(model)

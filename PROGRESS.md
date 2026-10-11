@@ -7,21 +7,45 @@ Read this file first after any break or context compaction.
 
 ## Current phase
 
-**Owner strategy update (2026-10-05): implementation first across all nine phases, then consolidated
-testing.** Continue in dependency order. Syntax/types/contracts/formatting/secrets remain incremental;
-feature tests, browser checks, performance, packages and acceptance are deferred to the final phase.
-Feasibility spikes and baseline measurements remain required design inputs. Untested implementation
-is recorded separately and is not counted as verified completion. Verified baseline: **15/81 complete,
-66 pending**. Implemented through **Phase 8 (8.1–8.5)**; next: **Phase 9 consolidated verification** (paused for the
-owner's review after Phase 8, at the owner's request).
+**All nine phases are implemented and verified** (Phase 9 closed 2026-10-11); see
+[docs/FINAL_REPORT.md](docs/FINAL_REPORT.md). Work followed the owner's strategy of 2026-10-05:
+implementation first across all phases, then consolidated testing in Phase 9.
 
-**Phase 2 — Shared core: implemented.** Phase 1's locally achievable work is verified;
-task 1.4 still lacks live OpenRouter recordings. The owner approved the complete Windows production-readiness
-plan on 2026-10-03 and requested execution, with explicit cross-checks against remaining_work.md.
+Open items need the owner: a LICENSE (B-029), the version bump, a code-signing certificate, a push for
+hosted CI, and OpenRouter credit for the strong-model live run (tasks 1.4 and 2.3 live checks).
 
 ## Execution ledger
 
 ### Implemented, awaiting consolidated verification
+
+- **Phase 9 Verification (2026-10-10/11):**
+  - **Rename (owner request, ADR-031):** "open Friday" is now **Flow** everywhere it is a name, with a new
+    three-wave icon. Storage identities are unchanged, and old spellings (`OPEN_FRIDAY_*`, the
+    `"friday"` theme family, `open-friday/1` exports, `friday:*` preferences) are still accepted
+    (`backend/tests/test_rename_compat.py`).
+  - **9.1 Fresh clone:** a clone into a path with spaces, `scripts/setup.ps1` (7 min) and the README
+    boot check pass. The first boot surfaced B-054 (fixed).
+  - **9.2 Checks:**
+    - backend 1284 passed / 3 skipped; frontend 68 files / 500 tests; desktop helpers 23 tests;
+    - Ruff, strict mypy, ESLint, Prettier, tsc and the secret scan are clean;
+    - browser e2e: 33 tests (accessibility, acceptance, audit guards, the screenshot matrix at four
+      widths in two themes, performance, smoke, streaming) and the Electron shell e2e all pass;
+    - npm and pip audits are clean.
+  - **9.3 Audit:** every bug and spec gap is Fixed or Deferred with a reason, except B-029 (owner).
+    Phase 9 found and fixed B-053 (OpenRouter 404 for models without `temperature`), B-054,
+    B-055, B-056 (no settings section picker below 820px, plus two other cancelled overrides;
+    `styles/media-order.test.ts` now guards every stylesheet), B-057 (a stalled model call could
+    hold a research run past its time budget), B-058 (Ollama reserved the model's maximum context
+    on every call) and the rest of B-035 (top bar actions off-screen at
+    360px).
+  - **9.4 Acceptance:**
+    - scripted model: `e2e/specs/acceptance.spec.ts` covers branching, attachments, search,
+      export/import, navigation and the code graph on a real codebase;
+    - live: `scripts/live-acceptance.py` against the local Ollama `qwen3.5:2b` (the OpenRouter
+      account has no credit, so paid models answer HTTP 402). Results are in FINAL_REPORT section 2.
+  - **9.5 Review:** done by the implementing agent, at the owner's instruction to work as a single
+    agent (no separate reviewer).
+  - **9.6:** [docs/FINAL_REPORT.md](docs/FINAL_REPORT.md).
 
 - **Phase 8 Hardening (2026-10-10), tasks 8.1–8.5:**
   - **8.1 Performance:** session list paged by 100 rows; file-tree children mounted only when a folder
@@ -575,25 +599,24 @@ approved plan are complete and are separate from these 81 implementation tasks.
   failed setup runs are not counted as passed. Production output limits remain enforced.
   Entry 157.2 KiB; largest lazy chunk 622.6 KiB. Evidence: qa-artifacts/streaming-reliability/
   verification.log, frame-rate.json and electron-verification.log. No paid calls.
-- [ ] Phase 2 (2.3 live prerequisite, 2.7–2.9):
-  streaming outcomes, tools, context and usage accounting.
-- [ ] Phase 3 (3.1–3.8): navigation, settings autosave, shortcuts, accessible controls and responsive UI.
-- [ ] Phase 4 (4.1–4.12): branches, Markdown, reasoning, attachments, search, presets, exports, Canvas and Projects.
-- [ ] Phase 5 (5.1–5.12): workspace confinement, permissions, tools, PTYs, checkpoints, review and resumable work.
-- [ ] Phase 6 (6.0–6.7): implemented 2026-10-09 (see ledger); consolidated verification in Phase 9.
-- [ ] Phase 7 (7.1–7.10): implemented 2026-10-10 (see ledger); live eval and acceptance in Phase 9.
-- [ ] Phase 8 (8.1–8.5): implemented 2026-10-10 (see ledger); `dist:win`, smoke tests and full suites in Phase 9.
-- [ ] Phase 9 (9.1–9.6): final fresh install, acceptance scenarios, independent review and measured report.
+- [x] Phase 2 (2.7–2.9): streaming outcomes, tools, context and usage accounting; verified in Phase 9.
+- [x] Phase 3 (3.1–3.8): navigation, settings autosave, shortcuts, accessible controls and responsive UI;
+      verified in Phase 9.
+- [x] Phase 4 (4.1–4.12): branches, Markdown, reasoning, attachments, search, presets, exports, Canvas and
+      Projects; verified in Phase 9.
+- [x] Phase 5 (5.1–5.12): workspace confinement, permissions, tools, PTYs, checkpoints, review and resumable
+      work; verified in Phase 9.
+- [x] Phase 6 (6.0–6.7): implemented 2026-10-09; verified in Phase 9.
+- [x] Phase 7 (7.1–7.10): implemented 2026-10-10; verified in Phase 9 (eval and live runs on Ollama).
+- [x] Phase 8 (8.1–8.5): implemented 2026-10-10; verified in Phase 9.
+- [x] Phase 9 (9.1–9.6): verified 2026-10-11 (see ledger and docs/FINAL_REPORT.md).
 
-Every unchecked range retains its individual acceptance criteria in remaining_work.md. Early packaging
-and screenshot checks verify the security snapshot; final packaging and UI acceptance remain pending.
+Two items stay open because they need OpenRouter credit (the account has none): live recordings for 1.4
+and the live check for 2.3. Both are listed in docs/FINAL_REPORT.md section 4.
 
-Follow-up from task 1.5 browser verification: a Windows asyncio Proactor connection-reset
-callback appeared on backend teardown. Browser application console checks were clean and
-both persistence scenarios passed. Investigate this backend lifecycle error in tasks 1.8/1.9;
-do not suppress it or claim the complete final zero-error gate has passed.
-PyInstaller also reported its optional missing `tzdata` hidden import during the Windows
-rebuild; packaged startup passed. Review the final frozen dependency set in task 8.4.
+Resolved follow-ups: the Windows Proactor connection-reset traceback on teardown is B-030 (fixed in
+task 1.9, filtered narrowly in `logging_setup.py`); PyInstaller's optional `tzdata` import is collected by
+its hook (`backend/flow-server.spec`).
 
 ## Phase 0 checklist
 
@@ -629,11 +652,14 @@ and the defect register.
 
 ## Next
 
-Phase 9 (consolidated verification): fresh-clone install, every gate and e2e suite, `dist:win` and smoke
-tests, the deferred 3.8 screenshot rerun, acceptance scenarios, the live research eval, an independent
-review and the final report. Paused for the owner's review after Phase 8.
-The owner requests implementation first across all phases, with consolidated testing afterward.
-Migration backups (1.10) already precede all further schema work.
+The overhaul is complete. What remains needs the owner:
+
+- choose a LICENSE (B-029);
+- agree the version bump (3.0.0 proposed) before a release;
+- provide a code-signing certificate (`CSC_LINK`, `CSC_KEY_PASSWORD`) for signed installers;
+- add OpenRouter credit and rerun `scripts/live-acceptance.py` with a strong model (the Ollama run
+  proves the flows; a 2B model cannot show their quality);
+- push, when wanted, so the GitHub Actions workflows run on hosted runners.
 
 ## Decisions
 

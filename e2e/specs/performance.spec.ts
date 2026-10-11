@@ -167,4 +167,132 @@ test.describe("performance", () => {
     expect(problems.filter((problem) => problem.kind === "pageerror")).toEqual([]);
     await context.close();
   });
+
+  test("the code map at its node cap: index time and frame rate", async ({ browser, request }) => {
+    test.setTimeout(600_000);
+    // 3,000 modules in 30 packages, each importing and calling into two
+    // others: more files than the map draws at once, so it renders its cap.
+    const repo = path.join(path.dirname(workspacePath()), "synthetic-repo");
+    for (let pkg = 0; pkg < 30; pkg += 1) {
+      const dir = path.join(repo, `pkg${pkg}`);
+      await mkdir(dir, { recursive: true });
+      await writeFile(path.join(dir, "__init__.py"), "");
+      for (let mod = 0; mod < 100; mod += 1) {
+        const a = `pkg${(pkg + 1) % 30}.m${(mod + 7) % 100}`;
+        const b = `pkg${(pkg + 13) % 30}.m${(mod + 31) % 100}`;
+        await writeFile(
+          path.join(dir, `m${mod}.py`),
+          `from ${a} import work as first\nfrom ${b} import work as second\n\n\n` +
+            `def work(value: int) -> int:\n    return value + 1\n\n\n` +
+            `def combine(value: int) -> int:\n    return first(value) + second(value)\n`,
+        );
+      }
+    }
+    await api(request, "POST", "/workspaces", {
+      id: "synthetic",
+      name: "synthetic",
+      path: repo,
+      permission_mode: "supervised",
+    }).catch(() => undefined);
+    const started = Date.now();
+    await api(request, "POST", "/workspaces/synthetic/codegraph/build").catch(() => undefined);
+    await expect
+      .poll(
+        async () =>
+          (await api<{ state: string }>(request, "GET", "/workspaces/synthetic/codegraph/status"))
+            .state,
+        { timeout: 300_000, intervals: [2_000] },
+      )
+      .toBe("ready");
+    const indexMs = Date.now() - started;
+    const status = await api<{ files?: number; symbols?: number; edges?: number }>(
+      request,
+      "GET",
+      "/workspaces/synthetic/codegraph/status",
+    );
+    const view = await api<{ nodes: unknown[]; edges: unknown[] }>(
+      request,
+      "GET",
+      "/workspaces/synthetic/codegraph/view?level=files",
+    );
+
+    const session = await api<{ id: string }>(request, "POST", "/sessions", {
+      mode: "coding",
+      title: "Code map frame rate",
+      workspace_id: "synthetic",
+    });
+    const { context, page, problems } = await openApp(
+      browser,
+      { width: 1600, height: 1000 },
+      "dark",
+    );
+    await page.goto(`/coding/${session.id}`);
+    await page.locator("textarea.composer-input").waitFor();
+    const tabs = page.getByRole("tablist", { name: "Artifact views" });
+    if (!(await tabs.isVisible().catch(() => false))) {
+      await page.getByRole("button", { name: "Toggle artifact panel" }).click();
+    }
+    await tabs.getByRole("tab", { name: /^Graph/ }).click();
+    const canvas = page.locator(".artifact-panel canvas").first();
+    await canvas.waitFor({ timeout: 60_000 });
+    // Layout runs in a worker; give it time to settle before measuring.
+    await page.waitForTimeout(5_000);
+
+    const box = await canvas.boundingBox();
+    if (!box) throw new Error("the map has no canvas");
+    const sampling = page.evaluate(
+      () =>
+        new Promise<number[]>((resolve) => {
+          const intervals: number[] = [];
+          let previous = performance.now();
+          const end = previous + 6_000;
+          const frame = (now: number) => {
+            intervals.push(now - previous);
+            previous = now;
+            if (now < end) requestAnimationFrame(frame);
+            else resolve(intervals);
+          };
+          requestAnimationFrame(frame);
+        }),
+    );
+    // Pan and zoom continuously while frames are sampled.
+    const cx = box.x + box.width / 2;
+    const cy = box.y + box.height / 2;
+    for (let round = 0; round < 3; round += 1) {
+      await page.mouse.move(cx, cy);
+      await page.mouse.down();
+      await page.mouse.move(cx + 200, cy + 120, { steps: 25 });
+      await page.mouse.move(cx - 150, cy - 80, { steps: 25 });
+      await page.mouse.up();
+      await page.mouse.wheel(0, -400);
+      await page.mouse.wheel(0, 400);
+    }
+    const intervals = (await sampling).slice(1).sort((a, b) => a - b);
+    const at = (q: number) =>
+      intervals[Math.min(intervals.length - 1, Math.floor(intervals.length * q))];
+    const map = {
+      index_ms: indexMs,
+      files: status.files,
+      symbols: status.symbols,
+      edges: status.edges,
+      drawn_nodes: view.nodes.length,
+      drawn_edges: view.edges.length,
+      frames: intervals.length,
+      frame_p50_ms: Math.round(at(0.5) * 10) / 10,
+      frame_p95_ms: Math.round(at(0.95) * 10) / 10,
+      fps_median: Math.round((1000 / at(0.5)) * 10) / 10,
+      renderer: "headless Chromium (software WebGL)",
+    };
+    const out = path.resolve(__dirname, "..", "..", "qa-artifacts", "performance");
+    await mkdir(out, { recursive: true });
+    await writeFile(path.join(out, "code-map.json"), JSON.stringify(map, null, 2));
+    await test.info().attach("code-map", {
+      body: JSON.stringify(map, null, 2),
+      contentType: "application/json",
+    });
+
+    expect(map.drawn_nodes).toBeGreaterThanOrEqual(1_000);
+    expect(problems.filter((problem) => problem.kind === "pageerror")).toEqual([]);
+    await context.close();
+  });
 });

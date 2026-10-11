@@ -88,6 +88,14 @@
   background: var(--ground);
 }
 
+/* Shown only below 820px, where it replaces the section nav. It must come
+   before that media query: with equal specificity the later rule wins, and
+   placed after it this hid the picker at every width, leaving a narrow
+   window no way to leave the first section. */
+.settings-nav-select {
+  display: none;
+}
+
 .settings-nav {
   width: 17rem;
   flex: 0 0 17rem;
@@ -242,57 +250,6 @@
    720 the second silently won, so the 820 values only ever applied in a 100px
    band. Merged here, with the rules that were genuinely only in the 720 block
    (card and row stacking) folded in. */
-@media (max-width: 820px) {
-  .settings-drawer {
-    width: 100vw;
-  }
-
-  .settings-layout {
-    display: block;
-    overflow-y: auto;
-  }
-
-  /* Thirteen sections do not fit a row on a phone; a clipped row also hid the
-     active one (B-037). A native picker shows every section and the current
-     one, and is keyboard- and screen-reader-friendly for free. */
-  .settings-nav {
-    display: none;
-  }
-
-  .settings-nav-select {
-    display: block;
-    border-bottom: 1px solid var(--line);
-    padding: var(--flow-space-2) var(--flow-space-4);
-    background: var(--surface);
-  }
-
-  .settings-content {
-    overflow: visible;
-    padding: 24px 16px 44px;
-  }
-
-  .permission-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .settings-card {
-    grid-template-columns: 1fr;
-  }
-
-  .settings-card-meta {
-    align-items: flex-start;
-  }
-
-  .setting-row,
-  .toggle-row {
-    grid-template-columns: 1fr;
-    gap: 5px;
-  }
-
-  .toggle-row input {
-    justify-self: start;
-  }
-}
 
 @media (prefers-reduced-motion: reduce) {
   .settings-drawer,
@@ -553,11 +510,6 @@
 
 .settings-autosave.saved span {
   color: var(--success);
-}
-
-/* Shown only below 820px, where it replaces the section nav. */
-.settings-nav-select {
-  display: none;
 }
 
 .settings-nav-select select {
@@ -907,4 +859,59 @@
   color: var(--text);
   font-size: var(--text-md);
   font-weight: 600;
+}
+
+/* Last, so these narrow-width overrides beat every base rule above (an
+   override earlier in the file loses to a later base rule of equal
+   specificity; media-order.test.ts guards this). */
+@media (max-width: 820px) {
+  .settings-drawer {
+    width: 100vw;
+  }
+
+  .settings-layout {
+    display: block;
+    overflow-y: auto;
+  }
+
+  /* Thirteen sections do not fit a row on a phone; a clipped row also hid the
+     active one (B-037). A native picker shows every section and the current
+     one, and is keyboard- and screen-reader-friendly for free. */
+  .settings-nav {
+    display: none;
+  }
+
+  .settings-nav-select {
+    display: block;
+    border-bottom: 1px solid var(--line);
+    padding: var(--flow-space-2) var(--flow-space-4);
+    background: var(--surface);
+  }
+
+  .settings-content {
+    overflow: visible;
+    padding: 24px 16px 44px;
+  }
+
+  .permission-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .settings-card {
+    grid-template-columns: 1fr;
+  }
+
+  .settings-card-meta {
+    align-items: flex-start;
+  }
+
+  .setting-row,
+  .toggle-row {
+    grid-template-columns: 1fr;
+    gap: 5px;
+  }
+
+  .toggle-row input {
+    justify-self: start;
+  }
 }

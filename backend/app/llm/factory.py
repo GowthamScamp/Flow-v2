@@ -19,11 +19,17 @@ def build_provider_client(
     http_client: httpx.AsyncClient | None = None,
     require_model: bool = True,
     max_retries: int | None = None,
+    context_limit: int | None = None,
 ) -> LLMClient:
     """Return the selected real adapter or raise a stable configuration error.
 
     Unlike the legacy environment auto-selector, this function never falls back
     to a mock: choosing a production profile is an explicit user decision.
+
+    ``context_limit`` is the most context a request can hold (the conversation
+    budget). Local servers such as Ollama reserve memory for the whole window
+    they are given, so the profile's window -- often the model's maximum, from
+    discovery -- is narrowed to it.
     """
 
     if not profile.enabled or profile.archived:
@@ -37,6 +43,8 @@ def build_provider_client(
         )
 
     registration = provider_registry.get(profile.kind)
+    if context_limit is not None and profile.context_window > context_limit:
+        profile = profile.model_copy(update={"context_window": context_limit})
 
     resolved_key = api_key
     if resolved_key is None and profile.secret_ref and secrets is not None:

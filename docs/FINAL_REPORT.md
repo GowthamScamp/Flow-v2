@@ -1,0 +1,184 @@
+# Flow — production overhaul: final report
+
+Flow (formerly "open Friday", renamed in this overhaul — ADR-031) is a
+local-first desktop workspace for chat, coding and research with your own
+model providers. This report closes the overhaul specified in
+[OVERHAUL_SPEC.md](OVERHAUL_SPEC.md): what was built and fixed, how it was
+verified, the numbers measured, and what is left.
+
+All work is in local commits on `overhaul/production` (29 commits from
+`712c441`); nothing has been pushed, tagged or released. The version is still
+2.1.3.
+
+## 1. What changed
+
+| Phase | Outcome | Commit |
+| ----- | ------- | ------ |
+| 0 Discovery | Audit of the existing app: 47 defects and the spec gaps, recorded in [AUDIT.md](../AUDIT.md) | `63aa1cd` |
+| 1 Foundations | Fresh-checkout setup scripts; strict typing (mypy strict, TS strict); ESLint, Prettier, Ruff and pre-commit hooks; e2e harness with a scripted model; CI workflows; typed configuration; secret redaction in every log; typed errors end to end; structured rotating logs and diagnostics export; versioned migrations with automatic backups | `7911758`…`54cae2e` |
+| 2 Shared core | Provider interface v2 (content parts, reasoning control, typed errors); native Anthropic adapter; OpenAI-compatible profiles; per-model capabilities; one retry policy; partial answers kept on stop/failure; scoped tool runtime with allow/ask/deny; real token counting and visible compaction; per-call usage and cost ledger | `2338bc5`…`a9c5fb8` |
+| 3 Shell | Mode switcher with per-mode state, settings that save as you go, command palette and shortcut reference, design tokens and shared primitives, UI defect sweep | `fa7926c` |
+| 4 Chat | Branching conversations, attachments (image, PDF, text), KaTeX and sandboxed Mermaid, full-text search, pin/rename/undoable delete, projects, canvas, export and import | `3662fd5` |
+| 5 Code | Real terminal (PTY), permission modes, per-hunk diff review, checkpoints with atomic rollback, automatic verification, git/glob/ripgrep tools, project instructions | `7b635f8` |
+| 6 Code graph | Own tree-sitter index for eight languages with a file watcher (replaces the graphify CLI, ADR-029); WebGL map with semantic zoom, path, impact, cycles, insights, exports; `graph_query` agent tool | `f8bc8e3` |
+| 7 Research | Orchestrated pipeline: clarify, editable plan, parallel read-only workers, reflection, evidence-only writing, per-claim verification (ADR-030); presets and budgets, steering, resume; Exa, Brave and key-free scholarly sources; DOCX export | `5eb2b52` |
+| 8 Hardening | Performance and accessibility suites, security gates, packaging (ripgrep, self-check, opt-in updates, notices), documentation | `5a63f10` |
+| 9 Verification | Rename to Flow with a new icon; fresh-clone install; full suites; live provider runs; packaging; fixes for what they found | `937d609`, final commit |
+
+## 2. Verification
+
+### 2.1 Fresh clone (9.1)
+
+A clone into a path containing spaces, set up with `scripts/setup.ps1` alone (7 min), passed the
+README's boot check. The first boot surfaced B-054, a spurious storage error on every launch (fixed).
+
+### 2.2 Checks (9.2)
+
+| Check | Result |
+| ----- | ------ |
+| Backend tests (`pytest -W error`) | 1284 passed, 3 skipped (host-dependent cases such as symlink creation, which this Windows account cannot do) |
+| Frontend tests (vitest) | 68 files, 500 tests, all pass |
+| Desktop helper tests (`node --test`) | 23 pass |
+| Ruff, Ruff format, strict mypy (171 modules), ESLint, Prettier, `tsc` | clean |
+| Secret scan | 614 files, clean |
+| npm audit (frontend, desktop, e2e), pip-audit | no known vulnerabilities |
+| Playwright e2e, browser and Electron | 36 passed (22 min). Covers accessibility, acceptance, audit guards, the screenshot matrix at four widths in two themes, performance, smoke, streaming, and the Electron shell (boot, onboard, chat, diagnostics, clean stop) |
+| Accessibility (axe, WCAG 2.2 A/AA, 32 screens × light/dark) | 0 serious or critical findings |
+
+The e2e suites fail on any application console error or page error, so the main flows run with zero
+console errors.
+
+### 2.3 Audit items (9.3)
+
+[AUDIT.md](../AUDIT.md) lists 59 defects (B-001–B-059) and the spec gaps:
+
+- **Defects:** every one is fixed, except two:
+  - B-029, the LICENSE, is the owner's decision.
+  - B-059 is open (see 2.4).
+- **Phase 9 finds:** the run found B-053 to B-059 and fixed all but B-059:
+  - OpenRouter rejected models that take no `temperature`;
+  - a spurious storage error on every launch;
+  - the eval labelled every run "limited";
+  - no settings picker below 820px;
+  - research overran its time budget during a stalled call;
+  - Ollama reserved the model's maximum context.
+- **Spec gaps:** every gap is implemented, except:
+  - the MCP client (deferred by ADR-005);
+  - live OpenRouter recordings (no credit);
+  - hosted CI runs (need a push).
+
+### 2.4 Acceptance scenarios (9.4)
+
+**Scripted model.** [e2e/specs/acceptance.spec.ts](../e2e/specs/acceptance.spec.ts) covers:
+
+- branching (edit, regenerate, ‹ n/m ›);
+- PDF and image attachments;
+- search, export and re-import;
+- navigation between modes;
+- the code graph on a copy of `backend/app`: search, node details, path, impact, and the watcher
+  picking up an edit.
+
+**Live models.** The OpenRouter account has no credit, so paid models answer HTTP 402. The
+strong-model run the spec asks for was therefore not possible, and spend was US$0.00. The live runs
+used the local Ollama `qwen3.5:2b` on CPU through
+[scripts/live-acceptance.py](../scripts/live-acceptance.py), with an isolated copy of the settings.
+A 2B model shows that the flows work end to end, but it cannot show answer quality.
+
+| Scenario | Result |
+| -------- | ------ |
+| Code: fix a bug and add tests in a scratch project | The turn completed without errors: 14 tool calls (`list_dir`, `read_file`, `edit_file`, `run_tests`). Both edits went through diff review with the original and proposed text. The denied `git` tool was never called. The model's own tests failed (it forgot an import). Rolling back the turn restored every project file exactly. |
+| Research, no search profile | Completed. Labelled "Limited sources" in the run and the report, marked "Model knowledge — not verified", and ended with "Limitations and confidence". |
+| Research, local SearXNG | Completed through route → plan → research → reflect → synthesize, using `web_search` and `fetch_page`. The model saved no evidence notes, so the report says so honestly instead of citing anything. |
+| Research resume | Stopping mid-research offered a resume, and resuming continued the pending sub-questions. One resumed turn stalled inside a 44-minute model call: fixed by B-057, and Ollama's oversized context is fixed by B-058. A later re-run stalled after a tool result with no model call in flight; that is B-059, open. The owner is re-testing local runs. |
+
+The research eval (pipeline against the old single loop) needs a live model and has not been run. See
+section 4.
+
+### 2.5 Packaging
+
+`npm run dist:win` (2026-10-11, after the last code change) built:
+
+- the NSIS installer `Flow Setup 2.1.3.exe` (178.2 MB);
+- the portable `Flow-2.1.3-portable.exe` (177.9 MB).
+
+Checks on the build:
+
+- All 7 Electron fuses verified, and both artifacts match `SHA256SUMS-win32.txt`.
+- The frozen backend's `--self-check` passes all 6 checks: page extraction, page metadata, DOCX and
+  PDF export, tokenizer, and code grammars (9 languages). Ripgrep 15.2.0 is bundled with its
+  checksum verified.
+- `smoke:packaged` and `smoke:portable` both pass: backend, authenticated transport and renderer
+  are ready. The packaged smoke had failed on the previous build, because the startup check created
+  a probe conversation that needed a configured model (fixed in `desktop/electron/main.cjs`).
+- The bundle is within budget: entry 71.9 KiB; largest lazy chunk 622.6 KiB (budgets 500 / 700).
+
+### 2.6 Review (9.5)
+
+The owner asked for a single agent, so the review was done by the implementing agent rather than an
+independent reviewer. It covered:
+
+- the full diff, against the spec checklist;
+- every audit row;
+- the security gates;
+- the live runs, which found B-053 to B-059.
+
+An independent review is still worth doing before a release.
+
+## 3. Measured performance
+
+| Measure | Result | How |
+| ------- | ------ | --- |
+| Startup (navigation → interactive) | 375 ms | `e2e/specs/performance.spec.ts`, production build, 2026-10-11 |
+| Time to first token | 1.2 s | same, scripted model (network-free) |
+| Open a 200-message conversation | 0.99 s; 11 rows mounted (virtualized) | same |
+| Scroll it end to end | p50 16.7 ms, p95 33.4 ms per frame | same |
+| JS heap after scrolling | 23.4 MB used | same |
+| Code graph, this repository (434 files, 131k LOC) | cold build 13.9 s, warm 0.57 s, one changed file 90 ms; search 9 ms, impact 17 ms | Phase 6 measurement |
+| Code map at its node cap (3,030 generated files, 6,001 symbols, 15,060 edges) | cold index 38.7 s; 1,500 nodes drawn; pan and zoom at a median 30 fps (frame p50 33.3 ms, p95 33.4 ms) | same suite, headless Chromium with software WebGL; a GPU-backed window should do at least as well |
+| Bundle | entry 71.9 KiB; largest lazy chunk 622.6 KiB (budgets 500 / 700) | `check-bundle-size.mjs` |
+
+## 4. Known limitations and what is left
+
+**Needs the owner**
+
+- **License:** choose one (B-029). `THIRD_PARTY_NOTICES.txt` already covers bundled code.
+- **Version:** still 2.1.3. 3.0.0 is proposed, because of the rename, schema migrations and
+  protocol v2.
+- **Code signing:** builds are unsigned until a certificate is provided (`CSC_LINK`,
+  `CSC_KEY_PASSWORD`), so Windows SmartScreen will warn.
+- **Hosted CI:** nothing has been pushed, so the GitHub Actions workflows (Windows and Ubuntu) have only
+  been validated locally.
+- **Updates:** off until a feed is configured (`FLOW_UPDATE_URL` or `app-update.yml`).
+
+**Not run live**
+
+- **Strong-model acceptance through OpenRouter.** The account has no credit. Once credit is added,
+  run `python scripts/live-acceptance.py`, which keeps its own spend cap.
+- **The research eval.** Run
+  `python -m evals.research.score --profile <id> [--search-profile <id>] --preset quick` (add
+  `--legacy` for the old loop), from `backend/`.
+- **Live OpenRouter fixtures** (task 1.4) and the live OpenAI-compatible check (task 2.3).
+- **Recorded fixtures only, never live:**
+  - the native Anthropic adapter;
+  - the Tavily, Exa and Brave search adapters.
+- **The Ubuntu build:** defined in CI, never built here.
+
+**Known limitations**
+
+- **B-059:** a resumed research turn on local Ollama stalled after a tool result. It did not reproduce
+  with the scripted model and is open.
+- **Research time budget:**
+  - It interrupts workers, including a model call in flight.
+  - Orchestrator calls (route, plan, reflect, write) are bounded only by their token caps and the
+    provider's timeouts.
+- **Small local models:**
+  - They run every flow, but they rarely save evidence, so research reports are mostly "model
+    knowledge".
+  - Research quality needs a stronger model.
+- **Code map frame rates** were measured with software WebGL in headless Chromium.
+- **Checkpoints** skip ignored files and cache folders (`.pytest_cache` and the like) by design, so
+  rollback leaves them in place.
+- **MCP client:** deferred (ADR-005).
+- **Haiku 4.5** (retirement can start on 2026-10-15) is only an entry in the price table. Nothing
+  depends on it: titles use the conversation's own model, and compaction can use a cheaper profile
+  chosen in Settings.

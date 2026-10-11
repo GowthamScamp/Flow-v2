@@ -2870,6 +2870,9 @@ async def chat_socket(ws: WebSocket) -> None:
                     max_retries=(
                         app_settings.agent.retry_count if app_settings else None
                     ),
+                    context_limit=(
+                        app_settings.agent.context_window if app_settings else None
+                    ),
                 )
                 provider_name = (
                     f"{selected_profile.kind.value}:{selected_profile.model}"
@@ -3108,19 +3111,21 @@ async def chat_socket(ws: WebSocket) -> None:
                 # Cleanup must not replace the original session startup failure.
                 with reported_failure("chat_socket"):
                     await closer()
-        await ws.send_json(
-            RunIdentity(
-                session_id=session_id,
-                protocol_version=protocol_version,
-            ).envelope(
-                "error",
-                {
-                    "code": "session_start_failed",
-                    "message": startup_message,
-                },
+        # The client may already have gone; the failure is in the log above.
+        with contextlib.suppress(WebSocketDisconnect, RuntimeError):
+            await ws.send_json(
+                RunIdentity(
+                    session_id=session_id,
+                    protocol_version=protocol_version,
+                ).envelope(
+                    "error",
+                    {
+                        "code": "session_start_failed",
+                        "message": startup_message,
+                    },
+                )
             )
-        )
-        await ws.close()
+            await ws.close()
         return
 
     conn = _Connection(
@@ -3226,6 +3231,9 @@ async def chat_socket(ws: WebSocket) -> None:
                         secrets=settings_service.secrets,
                         max_retries=(
                             app_settings.agent.retry_count if app_settings else None
+                        ),
+                        context_limit=(
+                            app_settings.agent.context_window if app_settings else None
                         ),
                     )
                     worker_model = _call_model(

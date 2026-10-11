@@ -356,42 +356,34 @@ async function authenticatedRequest(origin, pathname, options = {}) {
 async function verifyAuthenticatedTransport(origin) {
   await authenticatedRequest(origin, "/api/v1/bootstrap");
   if (typeof WebSocket !== "function") return;
-  const probe = await authenticatedRequest(origin, "/api/v1/sessions", {
-    method: "POST",
-    body: JSON.stringify({ mode: "skeleton", title: "Desktop transport check" }),
-  });
-  try {
-    await new Promise((resolve, reject) => {
-      const url = `${origin.replace(/^http/, "ws")}/api/v2/ws?session_id=${encodeURIComponent(probe.id)}`;
-      const socket = new WebSocket(url, ["flow.v2", `flow.auth.${authToken}`]);
-      let settled = false;
-      const finish = (error) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        socket.close();
-        if (error) reject(error);
-        else resolve();
-      };
-      const timer = setTimeout(() => {
-        finish(new Error("authenticated WebSocket check timed out"));
-      }, 5_000);
-      // Authorization runs before upgrade. The successful upgrade proves
-      // transport access independently of model setup, which may fail before
-      // onboarding. Closing here also avoids depending on provider frames.
-      socket.addEventListener("open", () => finish());
-      socket.addEventListener("error", () => {
-        finish(new Error("authenticated WebSocket check failed"));
-      });
-      socket.addEventListener("close", () => {
-        if (!settled) finish(new Error("authenticated WebSocket check closed before response"));
-      });
+  // No session: authorization runs before the upgrade, so a successful open
+  // proves transport access on its own. The server then answers
+  // "session_required" and closes. A probe session used to be created and
+  // deleted on every launch, and opening it built a model client -- which,
+  // before any provider was set up, logged a startup failure each time.
+  await new Promise((resolve, reject) => {
+    const url = `${origin.replace(/^http/, "ws")}/api/v2/ws`;
+    const socket = new WebSocket(url, ["flow.v2", `flow.auth.${authToken}`]);
+    let settled = false;
+    const finish = (error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.close();
+      if (error) reject(error);
+      else resolve();
+    };
+    const timer = setTimeout(() => {
+      finish(new Error("authenticated WebSocket check timed out"));
+    }, 5_000);
+    socket.addEventListener("open", () => finish());
+    socket.addEventListener("error", () => {
+      finish(new Error("authenticated WebSocket check failed"));
     });
-  } finally {
-    await authenticatedRequest(origin, `/api/v1/sessions/${encodeURIComponent(probe.id)}`, {
-      method: "DELETE",
-    }).catch(() => {});
-  }
+    socket.addEventListener("close", () => {
+      if (!settled) finish(new Error("authenticated WebSocket check closed before response"));
+    });
+  });
 }
 
 /**

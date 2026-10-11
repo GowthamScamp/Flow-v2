@@ -70,13 +70,14 @@ function probe(upgradeAllowed) {
 test("a permitted authenticated upgrade does not require a configured model", async () => {
   const { verify, calls } = probe(true);
   await verify("http://127.0.0.1:8000");
-  assert.deepEqual(calls.at(-1), { route: "/api/v1/sessions/probe", method: "DELETE" });
+  // No probe session: opening one built a model client before onboarding.
+  assert.deepEqual(calls, [{ route: "/api/v1/bootstrap", method: "GET" }]);
 });
 
-test("an unauthorized upgrade fails and cleans up its probe session", async () => {
+test("an unauthorized upgrade fails without leaving anything behind", async () => {
   const { verify, calls } = probe(false);
   await assert.rejects(verify("http://127.0.0.1:8000"), /check failed/);
-  assert.equal(calls.at(-1).method, "DELETE");
+  assert.ok(calls.every((call) => !call.route.startsWith("/api/v1/sessions")));
 });
 
 test("startup configuration errors survive split stderr chunks", async () => {

@@ -225,7 +225,7 @@ test.describe("screenshot and console audit", () => {
           for (const [index, section] of SETTINGS.entries()) {
             await shot(`${20 + index}-settings-${section}`, async () => {
               await settle(page, `/?settings=${section}`);
-              await page.locator(".settings-nav").waitFor();
+              await page.locator(".settings-content").waitFor();
             });
           }
 

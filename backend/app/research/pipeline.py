@@ -661,6 +661,14 @@ class ResearchPipeline:
         self._emit(ResearchEvent("worker", asdict(item)))
         token = CancelToken()
         self._children.add(token)
+        # The budget is otherwise checked between steps, so a single stalled
+        # model call could hold the run past its time limit indefinitely.
+        remaining = self._config.preset.max_minutes * 60 - (
+            time.monotonic() - self._started
+        )
+        deadline = asyncio.get_running_loop().call_later(
+            max(0.0, remaining), token.cancel
+        )
         registry = self._worker_tools(self._question_context(item.text))
         search_hint = (
             "web_search for the sub-question (one or two focused queries); "
@@ -703,6 +711,7 @@ class ResearchPipeline:
                 elif event.type == "error":
                     failure = event.message
         finally:
+            deadline.cancel()
             self._children.discard(token)
         item.notes = sum(
             1 for note in self._notes.run_notes() if note.question == item.text

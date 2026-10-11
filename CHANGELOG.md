@@ -75,6 +75,17 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
 - Closing a dialog opened by a shortcut returns focus to where it was.
 - Hidden file inputs, search-profile radios and diff editors have accessible
   names; small row actions meet the 24px target size.
+- OpenRouter models that do not accept `temperature` (Claude 5.x, GPT-5) no
+  longer fail every tool-using request with "could not find model".
+- Settings can change section below 820px, and the top bar's actions stay
+  reachable in a 360px window.
+- A research run's time budget now interrupts a model call that has stalled,
+  instead of waiting on it indefinitely.
+- Ollama is asked for only the context a conversation can use (32k by
+  default) instead of the model's maximum, which reserved gigabytes of memory
+  and slowed every local call.
+- Starting the desktop app no longer creates and deletes a probe conversation
+  or logs a storage error on every launch.
 
 ### Security
 

@@ -156,7 +156,7 @@ test.describe("accessibility", () => {
       for (const section of SETTINGS) {
         await check(`settings-${section}`, async () => {
           await settle(page, `/?settings=${section}`);
-          await page.locator(".settings-nav").waitFor();
+          await page.locator(".settings-content").waitFor();
         });
       }
 

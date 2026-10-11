@@ -50,6 +50,7 @@ BACKEND = ROOT / "backend"
 PYTHON = BACKEND / (
     ".venv/Scripts/python.exe" if os.name == "nt" else ".venv/bin/python"
 )
+SNAPSHOT_SKIP = {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
 SOURCE_SETTINGS = (
     Path(os.environ.get("APPDATA", "")) / "code-chat" / "data" / "settings.db"
 )
@@ -91,7 +92,17 @@ Keep functions small and documented, matching stats.py.
 
 
 class Live:
-    def __init__(self, out: Path, strong: str, cheap: str, budget: float) -> None:
+    def __init__(
+        self,
+        out: Path,
+        strong: str,
+        cheap: str,
+        budget: float,
+        *,
+        provider: str = "openrouter",
+        deep_preset: str = "deep",
+        turn_timeout: float = 900,
+    ) -> None:
         self.out = out
         self.strong = strong
         self.cheap = cheap
@@ -101,7 +112,14 @@ class Live:
         self.token = secrets.token_urlsafe(24)
         self.process: subprocess.Popen[str] | None = None
         self.base = ""
-        self.results: dict[str, Any] = {"strong": strong, "cheap": cheap}
+        self.provider = provider
+        self.deep_preset = deep_preset
+        self.turn_timeout = turn_timeout
+        self.results: dict[str, Any] = {
+            "provider": provider,
+            "strong": strong,
+            "cheap": cheap,
+        }
 
     # -- setup -------------------------------------------------------------------
 
@@ -112,6 +130,24 @@ class Live:
         target = sqlite3.connect(self.data / "settings.db")
         source.backup(target)
         source.close()
+        if self.provider == "ollama":
+            local = target.execute(
+                "select id, model from provider_profiles where kind = 'ollama' "
+                "and archived = 0 limit 1"
+            ).fetchone()
+            if local is None:
+                raise SystemExit("No Ollama profile in the app's settings.")
+            self.strong_id = self.cheap_id = local[0]
+            model = self.strong or local[1]
+            target.execute(
+                "update provider_profiles set model = ?, enabled = 1, last_health = 'unknown' "
+                "where id = ?",
+                (model, self.strong_id),
+            )
+            self.results["strong"] = self.results["cheap"] = model
+            target.commit()
+            target.close()
+            return
         row = target.execute(
             "select id from provider_profiles where kind = 'openrouter' and archived = 0 "
             "and secret_ref is not null limit 1"
@@ -210,7 +246,8 @@ class Live:
         conn = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
         try:
             value = conn.execute(
-                "select coalesce(sum(cost_usd), 0) from model_calls"
+                "select coalesce(sum(cast(json_extract(payload_json, '$.cost_usd') "
+                "as real)), 0) from model_calls"
             ).fetchone()[0]
         finally:
             conn.close()
@@ -230,7 +267,7 @@ class Live:
         message: dict[str, Any],
         *,
         on_event: Any = None,
-        timeout: float = 900,
+        timeout: float | None = None,
     ) -> dict[str, Any]:
         """Send one message and collect events until the turn ends."""
 
@@ -247,20 +284,16 @@ class Live:
             max_size=None,
         ) as ws:
             sent = False
-            deadline = time.monotonic() + timeout
+            deadline = time.monotonic() + (timeout or self.turn_timeout)
             text: list[str] = []
             while time.monotonic() < deadline:
                 raw = await asyncio.wait_for(
                     ws.recv(), timeout=deadline - time.monotonic()
                 )
-                event = json.loads(raw)
+                event = normalise(json.loads(raw))
                 kind = event.get("type")
                 if kind == "ready":
-                    record["ready"] = {
-                        k: event.get(k)
-                        for k in ("resumable", "limited_sources")
-                        if k in event
-                    }
+                    record["ready"] = dict(event.get("research") or {})
                     if not sent:
                         await ws.send(json.dumps(message))
                         sent = True
@@ -317,7 +350,9 @@ class Live:
         return {
             str(path.relative_to(folder)): hashlib.sha256(path.read_bytes()).hexdigest()
             for path in sorted(folder.rglob("*"))
-            if path.is_file() and "__pycache__" not in path.parts
+            # The files a checkpoint covers: caches it skips by design
+            # (backend/app/checkpoints.py) are not part of "restored exactly".
+            if path.is_file() and not set(path.parts) & SNAPSHOT_SKIP
         }
 
     def unit_tests(self, project: Path) -> tuple[bool, str]:
@@ -411,18 +446,27 @@ class Live:
             {"mode": "research", "title": title, "provider_id": provider},
         )
 
-        async def confirm_and_maybe_stop(
+        async def confirm_plan(
             ws: Any, event: dict[str, Any], record: dict[str, Any]
         ) -> None:
             data = event.get("data") or {}
-            if event.get("type") != "research_update":
-                return
-            if event.get("kind") == "plan" and data.get("awaiting_confirmation"):
+            if (
+                event.get("type") == "research_update"
+                and event.get("kind") == "plan"
+                and data.get("awaiting_confirmation")
+            ):
                 await ws.send(
                     json.dumps({"type": "research_control", "action": "confirm_plan"})
                 )
+
+        async def confirm_and_maybe_stop(
+            ws: Any, event: dict[str, Any], record: dict[str, Any]
+        ) -> None:
+            await confirm_plan(ws, event, record)
+            data = event.get("data") or {}
             if (
                 stop_during_research
+                and event.get("type") == "research_update"
                 and event.get("kind") == "worker"
                 and data.get("status") == "running"
                 and not record.get("stop_sent")
@@ -448,22 +492,21 @@ class Live:
             # Reopen the conversation: it offers the interrupted run for resume.
             resumable: dict[str, Any] = {}
 
-            async def resume(
-                ws: Any, event: dict[str, Any], rec: dict[str, Any]
-            ) -> None:
-                if event.get("type") == "ready" and event.get("resumable"):
-                    resumable.update(event["resumable"])
-
             url = f"ws://{self.base}/api/v2/ws?mode=research&session_id={session['id']}"
             async with connect(
                 url,
                 subprotocols=self.protocols(),
                 max_size=None,
             ) as ws:
-                ready = json.loads(await asyncio.wait_for(ws.recv(), timeout=60))
+                ready = normalise(
+                    json.loads(await asyncio.wait_for(ws.recv(), timeout=60))
+                )
                 while ready.get("type") != "ready":
-                    ready = json.loads(await asyncio.wait_for(ws.recv(), timeout=60))
-                resumable.update(ready.get("resumable") or {})
+                    ready = normalise(
+                        json.loads(await asyncio.wait_for(ws.recv(), timeout=60))
+                    )
+                # The ready payload nests research state under "research".
+                resumable.update((ready.get("research") or {}).get("resumable") or {})
             result["offered_resume"] = bool(resumable)
             if resumable.get("run_id"):
                 resumed = await self.turn(
@@ -474,7 +517,8 @@ class Live:
                         "action": "resume",
                         "run_id": resumable["run_id"],
                     },
-                    on_event=confirm_and_maybe_stop,
+                    # Only confirm: this turn must be allowed to finish.
+                    on_event=confirm_plan,
                 )
                 result["resumed_turn"] = summarise(resumed)
         return result
@@ -525,7 +569,7 @@ class Live:
                     "How does the EU AI Act regulate general-purpose AI models, and from what date "
                     "do those obligations apply?",
                     provider=self.strong_id,
-                    preset="deep",
+                    preset=self.deep_preset,
                     budget={"max_cost_usd": 1.2, "max_minutes": 15},
                 )
                 self.results["spent_after_deep"] = round(self.spent(), 4)
@@ -546,6 +590,30 @@ class Live:
             (self.out / "results.json").write_text(
                 json.dumps(self.results, indent=2, default=str), encoding="utf-8"
             )
+
+
+def normalise(frame: dict[str, Any]) -> dict[str, Any]:
+    """Flatten the server's event envelope the way the renderer does."""
+
+    payload = frame.get("payload")
+    if not frame.get("version") or not isinstance(payload, dict):
+        return frame
+    kind = str(frame.get("type"))
+    if kind == "research_update":
+        data = {key: value for key, value in payload.items() if key != "kind"}
+        return {"type": kind, "kind": payload.get("kind"), "data": data}
+    if kind == "tool_started":
+        return {**payload, "type": "tool_call", "args": payload.get("arguments")}
+    if kind == "message_delta":
+        return {"type": "text_delta", "text": payload.get("delta")}
+    # Wire names -> the renderer's names (frontend/src/ws/events.ts). The
+    # connection ends every turn with exactly one run_completed.
+    renamed = {
+        "run_completed": "turn_end",
+        "approval_required": "approval_request",
+        "tool_completed": "tool_result",
+    }
+    return {**payload, "type": renamed.get(kind, kind)}
 
 
 def summarise(record: dict[str, Any]) -> dict[str, Any]:
@@ -581,6 +649,19 @@ def main() -> int:
     parser.add_argument("--cheap", default="anthropic/claude-haiku-5.5")
     parser.add_argument("--budget", type=float, default=4.0)
     parser.add_argument(
+        "--provider",
+        choices=["openrouter", "ollama"],
+        default="openrouter",
+        help="ollama uses the app's local Ollama profile (--strong overrides its model)",
+    )
+    parser.add_argument(
+        "--deep-preset",
+        choices=["quick", "standard", "deep"],
+        default="deep",
+        help="preset for the research-with-search scenario",
+    )
+    parser.add_argument("--turn-timeout", type=float, default=900)
+    parser.add_argument(
         "--only",
         default="code,research-limited,research-deep,research-resume",
         help="comma-separated scenarios",
@@ -589,7 +670,18 @@ def main() -> int:
     stamp = time.strftime("%Y%m%d-%H%M%S")
     out = ROOT / "qa-artifacts" / "live" / stamp
     out.mkdir(parents=True, exist_ok=True)
-    live = Live(out, args.strong, args.cheap, args.budget)
+    strong = args.strong
+    if args.provider == "ollama" and strong == parser.get_default("strong"):
+        strong = ""  # keep the profile's own model
+    live = Live(
+        out,
+        strong,
+        args.cheap,
+        args.budget,
+        provider=args.provider,
+        deep_preset=args.deep_preset,
+        turn_timeout=args.turn_timeout,
+    )
     asyncio.run(live.run(set(args.only.split(","))))
     print(json.dumps(live.results, indent=2, default=str)[:20000])
     print(f"results: {out / 'results.json'}")

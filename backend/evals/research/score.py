@@ -94,8 +94,12 @@ async def _run_one(question: dict[str, Any], args: argparse.Namespace) -> Questi
 
     service = get_settings_service()
     profile = service.get_provider_profile(args.profile)
-    client = build_provider_client(profile, secrets=service.secrets)
     settings = service.get_settings()
+    client = build_provider_client(
+        profile,
+        secrets=service.secrets,
+        context_limit=settings.agent.context_window,
+    )
     search = None
     if args.search_profile:
         from app.search.select import build_persisted_search_provider

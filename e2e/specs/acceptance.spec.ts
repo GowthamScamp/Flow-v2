@@ -69,9 +69,8 @@ test.describe("acceptance (scripted model)", () => {
     await sendPrompt(page, "Second question about pears.");
     await waitForRunToFinish(page);
 
-    const first = page.locator(".user-message", { hasText: "First question about apples." });
-    await first.hover();
-    await first.getByRole("button", { name: "Edit message" }).click();
+    // Prompts render in order, each with its controls beside the bubble.
+    await page.getByRole("button", { name: "Edit message" }).first().click();
     const composer = page.locator("textarea.composer-input");
     await expect(composer).toHaveValue("First question about apples.");
     await composer.fill("First question about oranges.");
@@ -120,7 +119,7 @@ test.describe("acceptance (scripted model)", () => {
       const { context, page } = await openApp(browser, { width: 1280, height: 800 }, "light");
       await page.goto("/chat/new");
       await page.locator("textarea.composer-input").waitFor();
-      await page.getByLabel("Attach files").setInputFiles([
+      await page.locator('input[type="file"][aria-label="Attach files"]').setInputFiles([
         { name: "figures.pdf", mimeType: "application/pdf", buffer: pdf("Quarterly figures") },
         { name: "pixel.png", mimeType: "image/png", buffer: PNG },
       ]);

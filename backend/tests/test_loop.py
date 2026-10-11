@@ -10,12 +10,22 @@ Phase 1 exit criterion, as executable tests:
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+
 import pytest
 
 from app.agent.budget import Budget
 from app.agent.events import ChatMessage, ToolCall
 from app.agent.factory import build_loop
 from app.agent.loop import AgentLoop
+from app.llm.base import (
+    CompletionRequest,
+    CompletionResult,
+    StreamDone,
+    StreamEvent,
+    StreamTextDelta,
+    Usage,
+)
 from app.llm.mock_client import MockLLMClient, MockTurn
 from app.tools.base import ToolContext
 from app.tools.echo import EchoTool
@@ -149,3 +159,34 @@ async def test_unknown_tool_is_reported_not_raised():
     tr = next(e for e in events if e.type == "tool_result")
     assert not tr.ok
     assert "unknown tool" in tr.summary
+
+
+class _NoUsageModel:
+    """A provider that reports no usage, or an all-zero one, as some do."""
+
+    def __init__(self, usage: Usage | None) -> None:
+        self.usage = usage
+
+    async def stream(self, request: CompletionRequest) -> AsyncIterator[StreamEvent]:
+        yield StreamTextDelta(delta="A short answer.")
+        yield StreamDone(
+            result=CompletionResult(
+                message=ChatMessage(role="assistant", content="A short answer."),
+                stop_reason="end_turn",
+                usage=self.usage,
+            )
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("usage", [None, Usage()])
+async def test_missing_usage_falls_back_to_an_estimate(usage):
+    """B-018: the context meter showed 0 when a provider omitted usage."""
+
+    loop = AgentLoop(_NoUsageModel(usage), ToolRegistry(ToolContext()), "system")
+    events = await _collect(loop, "How long is this conversation?")
+
+    [event] = [e for e in events if e.type == "usage"]
+    assert event.usage.estimated
+    assert event.usage.prompt_tokens > 0 and event.usage.completion_tokens > 0
+    assert event.context_tokens == event.usage.total_tokens > 0

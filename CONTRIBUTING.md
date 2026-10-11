@@ -115,6 +115,27 @@ npm --prefix e2e run audit:screens
 - **Screen audit** saves screenshots of every screen at four widths, light and
   dark, with console errors, to `qa-artifacts/<AUDIT_LABEL>/`.
 
+### Live acceptance and the research eval
+
+These use a real model, so they are run by hand, never in CI. Both copy the
+app's settings into `qa-artifacts/` and read provider keys from the OS
+credential store, exactly as the app does; your own conversations are never
+touched.
+
+```powershell
+# OpenRouter (needs account credit; stops at --budget US$)
+backend/.venv/Scripts/python.exe scripts/live-acceptance.py --strong anthropic/claude-sonnet-5.5 --cheap anthropic/claude-haiku-5.5 --budget 4
+# Local Ollama, free (the app's Ollama profile and model)
+backend/.venv/Scripts/python.exe scripts/live-acceptance.py --provider ollama --deep-preset standard --turn-timeout 2400
+```
+
+Set `LIVE_SEARXNG_URL` (for example `http://127.0.0.1:8888`) to research with a
+local SearXNG instead of the built-in DuckDuckGo fallback. Results land in
+`qa-artifacts/live/<stamp>/results.json`. The research eval
+(`python -m evals.research.score --profile <id> [--legacy]`, run from
+`backend/` with `DATA_DIR` pointing at such a settings copy) scores answer
+correctness and citation support on 15 questions.
+
 Colours come from tokens only (`frontend/src/styles/themes.css` and
 `styles.css`); a guard test rejects literal colours and z-indexes in component
 CSS. When you change a text or status colour, rerun the accessibility suite:

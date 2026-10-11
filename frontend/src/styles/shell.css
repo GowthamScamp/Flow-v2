@@ -2097,8 +2097,26 @@
   overflow-wrap: anywhere;
 }
 
-/* Narrow widths: the top bar keeps to one row without scrolling sideways
-   (B-035), and the approval footer wraps instead of clipping Reject (B-038). */
+/* A phone-width window. With its labels hidden the top bar still needs about
+   480px, so below 520px the mode switcher (also in the sidebar menu), the mode
+   badge, the branch name and the palette's key hint give way and every action
+   stays on screen (B-035). A container query, because the breakpoints are
+   reserved for 820px and 1100px. */
+.topbar {
+  container: topbar / inline-size;
+}
+
+@container topbar (max-width: 520px) {
+  .mode-switcher,
+  .mode-badge,
+  .topbar-workspace > span,
+  .palette-hint kbd {
+    display: none;
+  }
+}
+
+/* Narrow widths: the top bar keeps to one row (B-035), and the approval footer
+   wraps instead of clipping Reject (B-038). */
 @media (max-width: 820px) {
   .topbar .mode-switcher-label,
   .topbar .provider-label,
@@ -2106,8 +2124,11 @@
     display: none;
   }
 
+  /* What still does not fit scrolls, without a bar, rather than being clipped
+     past the window's edge where nothing can reach it. */
   .topbar {
-    overflow-x: visible;
+    overflow-x: auto;
+    scrollbar-width: none;
   }
 
   .approval-dialog > footer {
