@@ -36,7 +36,7 @@ README's boot check. The first boot surfaced B-054, a spurious storage error on 
 
 | Check | Result |
 | ----- | ------ |
-| Backend tests (`pytest -W error`) | 1284 passed, 3 skipped (host-dependent cases such as symlink creation, which this Windows account cannot do) |
+| Backend tests (`pytest -W error`) | 1286 passed, 3 skipped (host-dependent cases such as symlink creation, which this Windows account cannot do) |
 | Frontend tests (vitest) | 68 files, 500 tests, all pass |
 | Desktop helper tests (`node --test`) | 23 pass |
 | Ruff, Ruff format, strict mypy (171 modules), ESLint, Prettier, `tsc` | clean |
@@ -89,7 +89,7 @@ A 2B model shows that the flows work end to end, but it cannot show answer quali
 | Code: fix a bug and add tests in a scratch project | The turn completed without errors: 14 tool calls (`list_dir`, `read_file`, `edit_file`, `run_tests`). Both edits went through diff review with the original and proposed text. The denied `git` tool was never called. The model's own tests failed (it forgot an import). Rolling back the turn restored every project file exactly. |
 | Research, no search profile | Completed. Labelled "Limited sources" in the run and the report, marked "Model knowledge — not verified", and ended with "Limitations and confidence". |
 | Research, local SearXNG | Completed through route → plan → research → reflect → synthesize, using `web_search` and `fetch_page`. The model saved no evidence notes, so the report says so honestly instead of citing anything. |
-| Research resume | Stopping mid-research offered a resume, and resuming continued the pending sub-questions. One resumed turn stalled inside a 44-minute model call: fixed by B-057, and Ollama's oversized context is fixed by B-058. A later re-run stalled after a tool result with no model call in flight; that is B-059, open. The owner is re-testing local runs. |
+| Research resume | Stopping mid-research offered a resume, and resuming continued the pending sub-questions. Twice the resumed turn froze the backend's event loop for 44 minutes, right after a worker read a 1.1 MB page (B-059, open). The same sequence ran cleanly offline through the real server, so a stall watchdog now records the cause on the next occurrence. The owner is re-testing local runs. |
 
 The research eval (pipeline against the old single loop) needs a live model and has not been run. See
 section 4.
@@ -165,8 +165,11 @@ An independent review is still worth doing before a release.
 
 **Known limitations**
 
-- **B-059:** a resumed research turn on local Ollama stalled after a tool result. It did not reproduce
-  with the scripted model and is open.
+- **B-059:** in two live Ollama runs, a resumed research turn froze the backend's event loop for 44
+  minutes. It is open:
+  - The same page and the same stop-and-resume sequence run cleanly offline through the real server.
+  - Since this fix, any freeze of 30 s or more writes every thread's stack to `logs/stall-*.log`, so
+    the next occurrence will name its cause.
 - **Research time budget:**
   - It interrupts workers, including a model call in flight.
   - Orchestrator calls (route, plan, reflect, write) are bounded only by their token caps and the

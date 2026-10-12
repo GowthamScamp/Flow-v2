@@ -57,6 +57,7 @@ from .run_registry import shutdown_session_runs
 from .sandbox.select import active_sandbox_name
 from .search.select import active_search_name
 from .services import shutdown_services
+from .stall_watchdog import LoopWatchdog
 from .terminal import terminal_socket
 from .tools.research.fetch_page import fetch_robots
 from .ws import chat_socket
@@ -71,6 +72,11 @@ async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
         config_module.config.data_dir, config_module.config.log_level
     )
     restore_loop = install_loop_exception_handler(asyncio.get_running_loop())
+    # Names whatever freezes the event loop, in logs/ (B-059).
+    watchdog = LoopWatchdog(
+        asyncio.get_running_loop(), Path(config_module.config.data_dir) / "logs"
+    )
+    watchdog.start()
     try:
         store = SessionStore(config_module.config.db_path)
         await store.interrupt_incomplete_runs()
@@ -91,6 +97,7 @@ async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
             await shutdown_services()
             await shutdown_codegraph()
     finally:
+        watchdog.stop()
         restore_loop()
         close_logging()
 

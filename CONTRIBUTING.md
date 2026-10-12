@@ -131,7 +131,10 @@ backend/.venv/Scripts/python.exe scripts/live-acceptance.py --provider ollama --
 
 Set `LIVE_SEARXNG_URL` (for example `http://127.0.0.1:8888`) to research with a
 local SearXNG instead of the built-in DuckDuckGo fallback. Results land in
-`qa-artifacts/live/<stamp>/results.json`. The research eval
+`qa-artifacts/live/<stamp>/results.json`. A turn that runs past `--turn-timeout`
+is recorded as `timed_out`. If the backend froze, its
+`data/logs/stall-*.log` holds every thread's stack from the moment it stopped
+responding. The research eval
 (`python -m evals.research.score --profile <id> [--legacy]`, run from
 `backend/` with `DATA_DIR` pointing at such a settings copy) scores answer
 correctness and citation support on 15 questions.

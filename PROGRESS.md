@@ -26,18 +26,19 @@ hosted CI, and OpenRouter credit for the strong-model live run (tasks 1.4 and 2.
   - **9.1 Fresh clone:** a clone into a path with spaces, `scripts/setup.ps1` (7 min) and the README
     boot check pass. The first boot surfaced B-054 (fixed).
   - **9.2 Checks:**
-    - backend 1284 passed / 3 skipped; frontend 68 files / 500 tests; desktop helpers 23 tests;
+    - backend 1286 passed / 3 skipped; frontend 68 files / 500 tests; desktop helpers 23 tests;
     - Ruff, strict mypy, ESLint, Prettier, tsc and the secret scan are clean;
     - browser e2e: 33 tests (accessibility, acceptance, audit guards, the screenshot matrix at four
       widths in two themes, performance, smoke, streaming) and the Electron shell e2e all pass;
     - npm and pip audits are clean.
-  - **9.3 Audit:** every bug and spec gap is Fixed or Deferred with a reason, except B-029 (owner).
+  - **9.3 Audit:** every bug and spec gap is Fixed or Deferred with a reason, except B-029 (owner) and B-059 (open).
     Phase 9 found and fixed B-053 (OpenRouter 404 for models without `temperature`), B-054,
     B-055, B-056 (no settings section picker below 820px, plus two other cancelled overrides;
     `styles/media-order.test.ts` now guards every stylesheet), B-057 (a stalled model call could
     hold a research run past its time budget), B-058 (Ollama reserved the model's maximum context
-    on every call) and the rest of B-035 (top bar actions off-screen at
-    360px).
+    on every call) and the rest of B-035 (top bar actions off-screen at 360px).
+  - B-059 is open. In live Ollama runs the backend's event loop froze for 44 minutes, and the freeze
+    did not reproduce offline. A stall watchdog (`app/stall_watchdog.py`) now records the cause.
   - **9.4 Acceptance:**
     - scripted model: `e2e/specs/acceptance.spec.ts` covers branching, attachments, search,
       export/import, navigation and the code graph on a real codebase;

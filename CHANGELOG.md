@@ -39,6 +39,9 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
   toast and tooltip primitives.
 - **Operations:** structured rotating logs with redaction, diagnostics export,
   versioned migrations with automatic backups, typed error codes end to end.
+  A watchdog writes every thread's stack to `logs/stall-*.log` when the
+  backend's event loop stops responding for 30 s, and logs the stall when it
+  ends.
 - **Packaging:** a bundled, checksum-verified ripgrep; a backend
   `--self-check` run on every frozen build; opt-in updates through
   electron-updater (off unless a feed is configured); generated

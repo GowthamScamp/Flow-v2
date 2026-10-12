@@ -37,6 +37,7 @@ import secrets
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -198,11 +199,21 @@ class Live:
             stderr=log,
             text=True,
         )
-        assert self.process.stdout is not None
-        for line in self.process.stdout:
+        stdout = self.process.stdout
+        assert stdout is not None
+        for line in stdout:
             if line.startswith("FLOW_READY"):
                 port = json.loads(line.split(" ", 1)[1])["port"]
                 self.base = f"127.0.0.1:{port}"
+                # Keep reading: a pipe nobody drains blocks the backend's next
+                # write to it, and with it the whole event loop.
+                sink = (self.out / "backend.stdout").open("w", encoding="utf-8")
+                threading.Thread(
+                    target=_drain,
+                    args=(stdout, sink),
+                    name="backend-stdout",
+                    daemon=True,
+                ).start()
                 return
         raise SystemExit("backend exited before it was ready; see backend.log")
 
@@ -282,14 +293,21 @@ class Live:
             url,
             subprotocols=self.protocols(),
             max_size=None,
+            close_timeout=5,
         ) as ws:
             sent = False
             deadline = time.monotonic() + (timeout or self.turn_timeout)
             text: list[str] = []
             while time.monotonic() < deadline:
-                raw = await asyncio.wait_for(
-                    ws.recv(), timeout=deadline - time.monotonic()
-                )
+                try:
+                    raw = await asyncio.wait_for(
+                        ws.recv(), timeout=deadline - time.monotonic()
+                    )
+                except TimeoutError:
+                    # Recorded, not raised: the other scenarios still report,
+                    # and the backend's logs/stall-*.log says what it was doing.
+                    record["turn_end"] = {"status": "timed_out", "stopped": None}
+                    break
                 event = normalise(json.loads(raw))
                 kind = event.get("type")
                 if kind == "ready":
@@ -497,6 +515,7 @@ class Live:
                 url,
                 subprotocols=self.protocols(),
                 max_size=None,
+                close_timeout=5,
             ) as ws:
                 ready = normalise(
                     json.loads(await asyncio.wait_for(ws.recv(), timeout=60))
@@ -590,6 +609,13 @@ class Live:
             (self.out / "results.json").write_text(
                 json.dumps(self.results, indent=2, default=str), encoding="utf-8"
             )
+
+
+def _drain(stream: Any, sink: Any) -> None:
+    with sink:
+        for line in stream:
+            sink.write(line)
+            sink.flush()
 
 
 def normalise(frame: dict[str, Any]) -> dict[str, Any]:
