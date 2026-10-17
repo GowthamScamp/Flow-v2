@@ -2,16 +2,21 @@
 
 Every function takes an immutable snapshot of the graph (a networkx DiGraph
 from ``WorkspaceIndex.snapshot``) and returns plain data small enough for a
-REST response or a tool result.
+REST response or a tool result. Whole-graph analyses (PageRank, communities,
+the file graph) are computed once per frozen snapshot and reused by every
+question about it.
 """
 
 from __future__ import annotations
 
+import math
+import threading
 from collections import Counter, deque
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from io import BytesIO
 from pathlib import PurePosixPath
-from typing import Any
+from typing import Any, TypeVar
+from weakref import WeakKeyDictionary
 
 import networkx as nx
 from rapidfuzz import fuzz, process
@@ -23,6 +28,36 @@ SYMBOL_KINDS = frozenset(
 )
 CODE_EDGES = frozenset({"imports", "calls", "extends", "implements", "tests"})
 MAX_VIEW_NODES = 2_500
+#: Relationships and occurrences one connection's details list.
+MAX_EDGE_ITEMS = 30
+#: Symbols a file's outline lists, all levels together.
+MAX_OUTLINE_ITEMS = 300
+#: Characters the agent's repository map may take (about 1,500 tokens).
+REPO_MAP_CHARS = 6_000
+
+_T = TypeVar("_T")
+_cache_lock = threading.Lock()
+_PAGERANK: WeakKeyDictionary[CodeGraph, dict[str, float]] = WeakKeyDictionary()
+_COMMUNITIES: WeakKeyDictionary[CodeGraph, list[dict[str, Any]]] = WeakKeyDictionary()
+_FILE_GRAPHS: WeakKeyDictionary[CodeGraph, CodeGraph] = WeakKeyDictionary()
+
+
+def _memo(
+    cache: WeakKeyDictionary[CodeGraph, _T],
+    graph: CodeGraph,
+    compute: Callable[[], _T],
+) -> _T:
+    """``compute()`` once per frozen snapshot; every time for a graph that may
+    still change."""
+
+    if not nx.is_frozen(graph):
+        return compute()
+    with _cache_lock:
+        if graph in cache:
+            return cache[graph]
+    value = compute()
+    with _cache_lock:
+        return cache.setdefault(graph, value)
 
 
 def _node(graph: CodeGraph, node: str, **extra: Any) -> dict[str, Any]:
@@ -47,6 +82,10 @@ def _code_graph(graph: CodeGraph) -> CodeGraph:
         (u, v, d) for u, v, d in graph.edges(data=True) if d.get("kind") in CODE_EDGES
     )
     return view
+
+
+def _excluded(data: dict[str, Any]) -> bool:
+    return bool(data.get("test") or data.get("vendored") or data.get("generated"))
 
 
 # -- search and details ------------------------------------------------------
@@ -104,17 +143,94 @@ def _related(
     found = []
     for u, v, data in edges:
         if data.get("kind") in kinds:
-            found.append(_node(graph, u if incoming else v, edge=data.get("kind")))
+            extra: dict[str, Any] = {"edge": data.get("kind")}
+            if data.get("names"):
+                extra["names"] = list(data["names"])
+            found.append(_node(graph, u if incoming else v, **extra))
             if len(found) >= limit:
                 break
     return found
+
+
+def _symbol_importers(
+    graph: CodeGraph, node: str, *, limit: int = 50
+) -> list[dict[str, Any]]:
+    """Files that import a symbol by name (its top-level name, for a method)."""
+
+    data = graph.nodes[node]
+    path = data.get("path")
+    qualname = str(data.get("qualname") or data.get("label") or "")
+    top = qualname.split(".", 1)[0]
+    if not path or not top:
+        return []
+    found = []
+    for u, _v, edge in graph.in_edges(f"file:{path}", data=True):
+        if edge.get("kind") in {"imports", "tests"} and top in (
+            edge.get("names") or ()
+        ):
+            found.append(_node(graph, u, edge="imports", names=[top]))
+            if len(found) >= limit:
+                break
+    return found
+
+
+def _outline(graph: CodeGraph, node: str, budget: list[int]) -> list[dict[str, Any]]:
+    """A file's or class's symbols, nested by containment, in line order."""
+
+    children = [
+        child
+        for _, child, d in graph.out_edges(node, data=True)
+        if d.get("kind") == "contains" and str(child).startswith("sym:")
+    ]
+    children.sort(key=lambda child: int(graph.nodes[child].get("line") or 0))
+    items: list[dict[str, Any]] = []
+    for child in children:
+        if budget[0] <= 0:
+            break
+        budget[0] -= 1
+        data = graph.nodes[child]
+        items.append(
+            {
+                "id": child,
+                "label": data.get("label"),
+                "kind": data.get("kind"),
+                "line": data.get("line"),
+                "end_line": data.get("end_line"),
+                "signature": data.get("signature") or None,
+                "children": _outline(graph, child, budget),
+            }
+        )
+    return items
+
+
+def _metrics(graph: CodeGraph, node: str) -> dict[str, int]:
+    data = graph.nodes[node]
+    path = data.get("path")
+    churn = data.get("churn")
+    if churn is None and path:
+        churn = graph.nodes.get(f"file:{path}", {}).get("churn")
+    return {
+        "loc": int(data.get("loc") or 0),
+        "churn": int(churn or 0),
+        "fan_in": sum(
+            1
+            for _, _, d in graph.in_edges(node, data=True)
+            if d.get("kind") in CODE_EDGES
+        ),
+        "fan_out": sum(
+            1
+            for _, _, d in graph.out_edges(node, data=True)
+            if d.get("kind") in CODE_EDGES
+        ),
+    }
 
 
 def details(graph: CodeGraph, node: str) -> dict[str, Any]:
     if not graph.has_node(node):
         raise KeyError(node)
     data = dict(graph.nodes[node])
-    is_file = data.get("kind") == "file"
+    kind = data.get("kind")
+    is_file = kind == "file"
     contains = [
         _node(graph, child)
         for _, child, d in graph.out_edges(node, data=True)
@@ -126,17 +242,21 @@ def details(graph: CodeGraph, node: str) -> dict[str, Any]:
         incoming=True,
         kinds={"tests"},
     )
+    if is_file:
+        imported_by = _related(graph, node, incoming=True, kinds={"imports"})
+    elif kind in SYMBOL_KINDS:
+        imported_by = _symbol_importers(graph, node)
+    else:
+        imported_by = []
     return {
         **_node(graph, node),
         "attributes": {k: v for k, v in data.items() if k not in {"label"}},
         "callers": _related(graph, node, incoming=True, kinds={"calls"}),
         "callees": _related(graph, node, incoming=False, kinds={"calls"}),
-        "imports": _related(graph, node, incoming=False, kinds={"imports"})
+        "imports": _related(graph, node, incoming=False, kinds={"imports", "tests"})
         if is_file
         else [],
-        "imported_by": _related(graph, node, incoming=True, kinds={"imports"})
-        if is_file
-        else [],
+        "imported_by": imported_by,
         "extends": _related(
             graph, node, incoming=False, kinds={"extends", "implements"}
         ),
@@ -145,6 +265,10 @@ def details(graph: CodeGraph, node: str) -> dict[str, Any]:
         ),
         "tested_by": tested_by,
         "contains": contains,
+        "outline": _outline(graph, node, [MAX_OUTLINE_ITEMS])
+        if is_file or kind in {"class", "interface", "type"}
+        else [],
+        "metrics": _metrics(graph, node) if is_file or kind in SYMBOL_KINDS else None,
     }
 
 
@@ -230,25 +354,26 @@ def path_between(graph: CodeGraph, source: str, target: str) -> list[dict[str, A
     return hops
 
 
-def impact(
-    graph: CodeGraph, node: str, *, depth: int = 6, limit: int = 500
+def _impact(
+    graph: CodeGraph,
+    starts: set[str],
+    *,
+    depth: int,
+    limit: int,
+    exclude: set[str] | None = None,
 ) -> dict[str, Any]:
-    """Everything that depends on ``node``, transitively: callers, importers,
-    subclasses."""
-
-    if not graph.has_node(node):
-        raise KeyError(node)
     code = _code_graph(graph)
-    starts = {node}
-    if graph.nodes[node].get("kind") == "file":
-        # A file's impact includes what depends on its symbols.
-        starts.update(
-            child
-            for _, child, d in graph.out_edges(node, data=True)
-            if d.get("kind") == "contains"
-        )
-    distance = {start: 0 for start in starts}
-    frontier = deque(starts)
+    seeds = set(starts)
+    for start in starts:
+        if graph.nodes[start].get("kind") == "file":
+            # A file's impact includes what depends on its symbols.
+            seeds.update(
+                child
+                for _, child, d in graph.out_edges(start, data=True)
+                if d.get("kind") == "contains"
+            )
+    distance = dict.fromkeys(seeds, 0)
+    frontier = deque(seeds)
     while frontier:
         current = frontier.popleft()
         if distance[current] >= depth:
@@ -257,13 +382,14 @@ def impact(
             if predecessor not in distance:
                 distance[predecessor] = distance[current] + 1
                 frontier.append(predecessor)
-    affected = [n for n in distance if n not in starts]
+    affected = [n for n in distance if n not in seeds]
     files = sorted(
         {
             str(graph.nodes[n].get("path"))
             for n in affected
             if graph.nodes[n].get("path")
         }
+        - (exclude or set())
     )
     affected.sort(key=lambda n: (distance[n], str(n)))
     return {
@@ -277,26 +403,252 @@ def impact(
     }
 
 
+def impact(
+    graph: CodeGraph, node: str, *, depth: int = 6, limit: int = 500
+) -> dict[str, Any]:
+    """Everything that depends on ``node``, transitively: callers, importers,
+    subclasses."""
+
+    if not graph.has_node(node):
+        raise KeyError(node)
+    return _impact(graph, {node}, depth=depth, limit=limit)
+
+
+def impact_of_files(
+    graph: CodeGraph, paths: Iterable[str], *, depth: int = 6, limit: int = 500
+) -> dict[str, Any]:
+    """What depends on any of these files (changed files, say), and the tests
+    among it. The files themselves are listed as ``changed``, not as
+    dependents."""
+
+    present = sorted({p for p in paths if graph.has_node(f"file:{p}")})
+    if not present:
+        return {
+            "count": 0,
+            "files": [],
+            "file_count": 0,
+            "tests": [],
+            "nodes": [],
+            "changed": [],
+        }
+    found = _impact(
+        graph,
+        {f"file:{p}" for p in present},
+        depth=depth,
+        limit=limit,
+        exclude=set(present),
+    )
+    return {**found, "changed": present}
+
+
+# -- connections -------------------------------------------------------------
+
+
+def _members(graph: CodeGraph, node: str) -> set[str]:
+    """The nodes a drawn node stands for: a file with its symbols, a class with
+    its members, a folder or area with everything in its files."""
+
+    data = graph.nodes[node]
+    kind = data.get("kind")
+    if kind == "package":
+        return {node}
+    if kind == "community":
+        return set()
+    paths: set[str] = set()
+    if kind == "file":
+        paths = {str(data.get("path"))}
+    elif kind == "directory":
+        base = str(data.get("path") or "")
+        paths = {
+            str(d.get("path"))
+            for _, d in graph.nodes(data=True)
+            if d.get("kind") == "file"
+            and (not base or str(d.get("path")).startswith(base + "/"))
+        }
+    else:
+        qualname = str(data.get("qualname") or "")
+        path = data.get("path")
+        return {
+            n
+            for n, d in graph.nodes(data=True)
+            if d.get("path") == path
+            and str(n).startswith("sym:")
+            and (
+                str(d.get("qualname") or "") == qualname
+                or str(d.get("qualname") or "").startswith(qualname + ".")
+            )
+        }
+    return {
+        n
+        for n, d in graph.nodes(data=True)
+        if d.get("path") in paths
+        and (d.get("kind") == "file" or str(n).startswith("sym:"))
+    }
+
+
+def _community(graph: CodeGraph, node: str) -> dict[str, Any] | None:
+    """The area a ``community:<n>`` id names (areas exist only in views)."""
+
+    _, _, number = node.partition(":")
+    if not node.startswith("community:") or not number.isdigit():
+        return None
+    found = communities(graph)
+    index = int(number)
+    return found[index] if index < len(found) else None
+
+
+def _community_members(graph: CodeGraph, area: dict[str, Any]) -> set[str]:
+    paths = set(area["files"])
+    return {
+        n
+        for n, d in graph.nodes(data=True)
+        if d.get("path") in paths
+        and (d.get("kind") == "file" or str(n).startswith("sym:"))
+    }
+
+
+def _describe(graph: CodeGraph, node: str) -> dict[str, Any]:
+    area = _community(graph, node)
+    if area is not None:
+        return {
+            "id": node,
+            "kind": "community",
+            "label": area["name"],
+            "qualname": None,
+            "path": None,
+            "line": None,
+        }
+    return _node(graph, node)
+
+
+def edge_details(
+    graph: CodeGraph, source: str, target: str, *, limit: int = MAX_EDGE_ITEMS
+) -> dict[str, Any]:
+    """Why ``source`` connects to ``target``: the imports (with the names they
+    bring in), the calls and inheritance between their code, and the lines.
+
+    Works for any two drawn nodes -- symbols, files, packages, folders or
+    areas -- by gathering the code each stands for. Occurrence lines are
+    workspace-relative; their text is read by the caller.
+    """
+
+    def members(node: str) -> set[str]:
+        area = _community(graph, node)
+        if area is not None:
+            return _community_members(graph, area)
+        if not graph.has_node(node):
+            raise KeyError(node)
+        return _members(graph, node)
+
+    sources = members(source)
+    targets = members(target)
+    kinds: set[str] = set()
+    names: set[str] = set()
+    imports: list[dict[str, Any]] = []
+    pairs: list[dict[str, Any]] = []
+    occurrences: list[dict[str, Any]] = []
+    file_pairs: Counter[tuple[str, str]] = Counter()
+    for u in sources:
+        for _, v, data in graph.out_edges(u, data=True):
+            kind = data.get("kind")
+            if kind not in CODE_EDGES or v not in targets:
+                continue
+            kinds.add(str(kind))
+            lines = [int(line) for line in data.get("lines") or ()]
+            where = str(graph.nodes[u].get("path") or "")
+            if str(u).startswith("file:") and not str(v).startswith("sym:"):
+                edge_names = [str(name) for name in data.get("names") or ()]
+                names.update(edge_names)
+                imports.append(
+                    {
+                        "source": where,
+                        "target": str(graph.nodes[v].get("path") or "")
+                        or str(graph.nodes[v].get("label") or v),
+                        "kind": kind,
+                        "names": edge_names,
+                        "lines": lines[:5],
+                    }
+                )
+            else:
+                pairs.append(
+                    {
+                        "source": _node(graph, u),
+                        "target": _node(graph, v),
+                        "kind": kind,
+                        "lines": lines[:5],
+                    }
+                )
+            target_path = str(graph.nodes[v].get("path") or "")
+            if where and target_path:
+                file_pairs[(where, target_path)] += 1
+            occurrences.extend(
+                {"path": where, "line": line, "kind": kind} for line in lines[:3]
+            )
+    imports.sort(key=lambda item: (item["source"], item["target"]))
+    pairs.sort(
+        key=lambda item: (
+            str(item["source"].get("path") or ""),
+            int(item["source"].get("line") or 0),
+            str(item["target"].get("id")),
+        )
+    )
+    occurrences.sort(key=lambda item: (item["path"], item["line"]))
+    unique: list[dict[str, Any]] = []
+    seen: set[tuple[str, int]] = set()
+    for item in occurrences:
+        key = (item["path"], item["line"])
+        if key not in seen:
+            seen.add(key)
+            unique.append(item)
+    return {
+        "source": _describe(graph, source),
+        "target": _describe(graph, target),
+        "kinds": sorted(kinds),
+        "names": sorted(names),
+        "imports": imports[:limit],
+        "pairs": pairs[:limit],
+        "occurrences": unique[:limit],
+        "files": [
+            {"source": a, "target": b, "weight": weight}
+            for (a, b), weight in file_pairs.most_common(limit)
+            if a != b
+        ],
+        "total": len(imports) + len(pairs),
+    }
+
+
 # -- whole-graph analysis ----------------------------------------------------
 
 
 def _file_graph(graph: CodeGraph) -> CodeGraph:
     """Files as nodes, imports plus cross-file calls as weighted edges."""
 
-    files: CodeGraph = nx.DiGraph()
-    for node, data in graph.nodes(data=True):
-        if data.get("kind") == "file":
-            files.add_node(node, **data)
-    for u, v, data in graph.edges(data=True):
-        if data.get("kind") not in CODE_EDGES:
-            continue
-        a = u if str(u).startswith("file:") else f"file:{graph.nodes[u].get('path')}"
-        b = v if str(v).startswith("file:") else f"file:{graph.nodes[v].get('path')}"
-        if a == b or not files.has_node(a) or not files.has_node(b):
-            continue
-        weight = files.get_edge_data(a, b, {}).get("weight", 0) + 1
-        files.add_edge(a, b, weight=weight, kind=data.get("kind"))
-    return files
+    def build() -> CodeGraph:
+        files: CodeGraph = nx.DiGraph()
+        for node, data in graph.nodes(data=True):
+            if data.get("kind") == "file":
+                files.add_node(node, **data)
+        for u, v, data in graph.edges(data=True):
+            if data.get("kind") not in CODE_EDGES:
+                continue
+            a = (
+                u
+                if str(u).startswith("file:")
+                else f"file:{graph.nodes[u].get('path')}"
+            )
+            b = (
+                v
+                if str(v).startswith("file:")
+                else f"file:{graph.nodes[v].get('path')}"
+            )
+            if a == b or not files.has_node(a) or not files.has_node(b):
+                continue
+            weight = files.get_edge_data(a, b, {}).get("weight", 0) + 1
+            files.add_edge(a, b, weight=weight, kind=data.get("kind"))
+        nx.freeze(files)
+        return files
+
+    return _memo(_FILE_GRAPHS, graph, build)
 
 
 def pagerank(
@@ -304,49 +656,59 @@ def pagerank(
 ) -> dict[str, float]:
     """Power iteration over code edges (no SciPy needed)."""
 
-    code = _code_graph(graph)
-    nodes = list(code.nodes)
-    if not nodes:
-        return {}
-    count = len(nodes)
-    rank = dict.fromkeys(nodes, 1.0 / count)
-    out_degree = {node: code.out_degree(node) for node in nodes}
-    for _ in range(iterations):
-        dangling = damping * sum(rank[n] for n in nodes if out_degree[n] == 0) / count
-        updated = dict.fromkeys(nodes, (1.0 - damping) / count + dangling)
-        for node in nodes:
-            if out_degree[node]:
-                share = damping * rank[node] / out_degree[node]
-                for target in code.successors(node):
-                    updated[target] += share
-        rank = updated
-    return rank
+    def compute() -> dict[str, float]:
+        code = _code_graph(graph)
+        nodes = list(code.nodes)
+        if not nodes:
+            return {}
+        count = len(nodes)
+        rank = dict.fromkeys(nodes, 1.0 / count)
+        out_degree = {node: code.out_degree(node) for node in nodes}
+        for _ in range(iterations):
+            dangling = (
+                damping * sum(rank[n] for n in nodes if out_degree[n] == 0) / count
+            )
+            updated = dict.fromkeys(nodes, (1.0 - damping) / count + dangling)
+            for node in nodes:
+                if out_degree[node]:
+                    share = damping * rank[node] / out_degree[node]
+                    for target in code.successors(node):
+                        updated[target] += share
+            rank = updated
+        return rank
+
+    if damping != 0.85 or iterations != 40:
+        return compute()
+    return _memo(_PAGERANK, graph, compute)
 
 
 def communities(graph: CodeGraph) -> list[dict[str, Any]]:
     """Louvain clusters of files, each named after its dominant directory."""
 
-    files = _file_graph(graph)
-    if files.number_of_nodes() == 0:
-        return []
-    groups = nx.community.louvain_communities(
-        files.to_undirected(), weight="weight", seed=7, resolution=1.0
-    )
-    result = []
-    for index, members in enumerate(sorted(groups, key=len, reverse=True)):
-        directories = Counter(
-            str(files.nodes[m].get("directory") or ".") for m in members
+    def compute() -> list[dict[str, Any]]:
+        files = _file_graph(graph)
+        if files.number_of_nodes() == 0:
+            return []
+        groups = nx.community.louvain_communities(
+            files.to_undirected(), weight="weight", seed=7, resolution=1.0
         )
-        top_dir, _ = directories.most_common(1)[0]
-        result.append(
-            {
-                "id": f"community:{index}",
-                "name": top_dir if top_dir != "." else "root",
-                "size": len(members),
-                "files": sorted(str(m)[5:] for m in members),
-            }
-        )
-    return result
+        result = []
+        for index, members in enumerate(sorted(groups, key=len, reverse=True)):
+            directories = Counter(
+                str(files.nodes[m].get("directory") or ".") for m in members
+            )
+            top_dir, _ = directories.most_common(1)[0]
+            result.append(
+                {
+                    "id": f"community:{index}",
+                    "name": top_dir if top_dir != "." else "root",
+                    "size": len(members),
+                    "files": sorted(str(m)[5:] for m in members),
+                }
+            )
+        return result
+
+    return _memo(_COMMUNITIES, graph, compute)
 
 
 def import_cycles(graph: CodeGraph, *, limit: int = 50) -> list[list[str]]:
@@ -364,6 +726,39 @@ def import_cycles(graph: CodeGraph, *, limit: int = 50) -> list[list[str]]:
     ]
     cycles.sort(key=len, reverse=True)
     return cycles[:limit]
+
+
+def hotspots(graph: CodeGraph, *, limit: int = 15) -> list[dict[str, Any]]:
+    """Files that change often and are large: where bugs and reviews cluster.
+
+    Scored by git churn (commits in the last 1,000 touching the file) times the
+    logarithm of its size, both scaled to the largest; empty without git.
+    """
+
+    files = [
+        (int(data.get("churn") or 0), int(data.get("loc") or 0), str(data["path"]))
+        for _, data in graph.nodes(data=True)
+        if data.get("kind") == "file" and not _excluded(data)
+    ]
+    files = [item for item in files if item[0] > 0]
+    if not files:
+        return []
+    top_churn = max(item[0] for item in files)
+    top_size = max(math.log1p(item[1]) for item in files) or 1.0
+    scored = sorted(
+        (
+            (churn / top_churn) * (math.log1p(loc) / top_size),
+            path,
+            churn,
+            loc,
+        )
+        for churn, loc, path in files
+    )
+    scored.reverse()
+    return [
+        {"path": path, "churn": churn, "loc": loc, "score": round(score, 3)}
+        for score, path, churn, loc in scored[:limit]
+    ]
 
 
 def insights(graph: CodeGraph) -> dict[str, Any]:
@@ -409,6 +804,7 @@ def insights(graph: CodeGraph) -> dict[str, Any]:
             | {"sample": item["files"][:5]}
             for item in communities(graph)[:12]
         ],
+        "hotspots": hotspots(graph),
     }
 
 
@@ -435,7 +831,9 @@ def module_summary(graph: CodeGraph, path: str) -> dict[str, Any]:
         "symbols": symbols[:100],
         "imports": [
             item["path"] or item["label"]
-            for item in _related(graph, node, incoming=False, kinds={"imports"})
+            for item in _related(
+                graph, node, incoming=False, kinds={"imports", "tests"}
+            )
         ],
         "imported_by": [
             item["path"]
@@ -446,6 +844,39 @@ def module_summary(graph: CodeGraph, path: str) -> dict[str, Any]:
             for item in _related(graph, node, incoming=True, kinds={"tests"})
         ],
     }
+
+
+def imports_of(graph: CodeGraph, path: str) -> list[dict[str, Any]]:
+    """What a file imports, from where, by name."""
+
+    node = f"file:{path}"
+    if not graph.has_node(node):
+        raise KeyError(path)
+    return [
+        {
+            "from": str(graph.nodes[v].get("path") or "")
+            or f"{graph.nodes[v].get('label')} (external)",
+            "names": [str(name) for name in d.get("names") or ()],
+            "lines": [int(line) for line in d.get("lines") or ()][:5],
+        }
+        for _, v, d in graph.out_edges(node, data=True)
+        if d.get("kind") in {"imports", "tests"}
+    ]
+
+
+def importers_of(graph: CodeGraph, node: str) -> list[dict[str, Any]]:
+    """Who imports a file, or a symbol by name, and which names they take."""
+
+    kind = graph.nodes[node].get("kind")
+    if kind == "file":
+        items = _related(graph, node, incoming=True, kinds={"imports", "tests"})
+    elif kind in SYMBOL_KINDS:
+        items = _symbol_importers(graph, node)
+    else:
+        items = []
+    return [
+        {"path": item.get("path"), "names": item.get("names") or []} for item in items
+    ]
 
 
 def overview(graph: CodeGraph) -> dict[str, Any]:
@@ -472,6 +903,68 @@ def overview(graph: CodeGraph) -> dict[str, Any]:
     }
 
 
+def _short_signature(data: dict[str, Any]) -> str:
+    signature = " ".join(str(data.get("signature") or "").split())
+    signature = signature.rstrip("{:(").rstrip()
+    if not signature or signature.endswith("="):
+        # ``export const backend = {`` says less than "constant backend".
+        return f"{data.get('kind')} {data.get('label')}"
+    return signature if len(signature) <= 100 else signature[:99] + "…"
+
+
+def repo_map(graph: CodeGraph, *, budget: int = REPO_MAP_CHARS) -> str:
+    """A compact map of the repository for the agent's context, in the style of
+    Aider's repo map: the most-connected files first, each with its main
+    exported definitions, cut at ``budget`` characters. "" for an empty graph.
+    """
+
+    ranks = pagerank(graph)
+    header = (
+        "Repository map (from the code graph: the most-connected files first, "
+        "each with its main definitions). It is a starting point; use graph_query "
+        "and read_file for the rest."
+    )
+    files = sorted(
+        (
+            node
+            for node, data in graph.nodes(data=True)
+            if data.get("kind") == "file" and not _excluded(data)
+        ),
+        key=lambda node: (-ranks.get(node, 0.0), str(node)),
+    )
+    blocks: list[str] = []
+    used = len(header)
+    for node in files:
+        data = graph.nodes[node]
+        symbols = [
+            child
+            for _, child, d in graph.out_edges(node, data=True)
+            if d.get("kind") == "contains"
+            and graph.nodes[child].get("kind") in SYMBOL_KINDS
+        ]
+        symbols.sort(
+            key=lambda child: (
+                not graph.nodes[child].get("exported"),
+                -ranks.get(child, 0.0),
+                int(graph.nodes[child].get("line") or 0),
+            )
+        )
+        lines = [f"{data.get('path')} ({int(data.get('loc') or 0):,} lines)"]
+        lines.extend(
+            f"  {_short_signature(graph.nodes[child])}" for child in symbols[:6]
+        )
+        block = "\n".join(lines)
+        if used + len(block) + 1 > budget:
+            if blocks:
+                break
+            continue
+        blocks.append(block)
+        used += len(block) + 1
+    if not blocks:
+        return ""
+    return "\n".join([header, *blocks])
+
+
 # -- projections for the UI --------------------------------------------------
 
 
@@ -481,6 +974,122 @@ def _hidden(data: dict[str, Any], hide: set[str]) -> bool:
         or ("vendored" in hide and data.get("vendored"))
         or ("generated" in hide and data.get("generated"))
     )
+
+
+def _folder_view(
+    graph: CodeGraph, focus: str | None, hide: set[str], limit: int
+) -> dict[str, Any]:
+    """Folders as nodes, joined by the code that connects them.
+
+    At the root: the top-level folders and the files beside them. Opening a
+    folder shows its sub-folders and files; folders elsewhere that its code
+    connects to appear as context, by their top-level name.
+    """
+
+    base = ""
+    if focus and focus.startswith("dir:"):
+        base = focus[4:]
+        base = "" if base == "." else base
+    files_graph = _file_graph(graph)
+
+    def group_of(path: str) -> tuple[str, bool]:
+        """The node a file is drawn as, and whether it lies outside ``base``."""
+
+        if not base or path.startswith(base + "/"):
+            rest = path[len(base) + 1 :] if base else path
+            head, separator, _ = rest.partition("/")
+            if not separator:
+                return f"file:{path}", False
+            return f"dir:{base}/{head}" if base else f"dir:{head}", False
+        top, separator, _ = path.partition("/")
+        return (f"dir:{top}" if separator else "dir:."), True
+
+    groups: dict[str, dict[str, Any]] = {}
+    member_of: dict[str, str] = {}
+    for node, data in graph.nodes(data=True):
+        if data.get("kind") != "file" or _hidden(data, hide):
+            continue
+        path = str(data["path"])
+        group, outside = group_of(path)
+        member_of[str(node)] = group
+        entry = groups.setdefault(
+            group,
+            {
+                "files": 0,
+                "loc": 0,
+                "churn": 0,
+                "languages": Counter(),
+                "context": outside,
+                "tests": 0,
+            },
+        )
+        entry["files"] += 1
+        entry["loc"] += int(data.get("loc") or 0)
+        entry["churn"] += int(data.get("churn") or 0)
+        entry["languages"][str(data.get("language") or "")] += 1
+        entry["tests"] += 1 if data.get("test") else 0
+    weights: Counter[tuple[str, str]] = Counter()
+    for u, v, d in files_graph.edges(data=True):
+        a, b = member_of.get(str(u)), member_of.get(str(v))
+        if a is None or b is None or a == b:
+            continue
+        if groups[a]["context"] and groups[b]["context"]:
+            continue
+        weights[(a, b)] += int(d.get("weight", 1))
+    linked = {node for pair in weights for node in pair}
+    shown = [
+        group
+        for group, entry in groups.items()
+        if not entry["context"] or group in linked
+    ]
+    truncated = len(shown) > limit
+    shown.sort(key=lambda group: (groups[group]["context"], -groups[group]["files"]))
+    shown = shown[:limit]
+    visible = set(shown)
+    degree: Counter[str] = Counter()
+    edges = []
+    for (a, b), weight in weights.most_common(20_000):
+        if a in visible and b in visible:
+            degree[a] += 1
+            degree[b] += 1
+            edges.append(
+                {"source": a, "target": b, "kind": "depends", "weight": weight}
+            )
+    nodes = []
+    for group in shown:
+        entry = groups[group]
+        language = entry["languages"].most_common(1)[0][0] if entry["languages"] else ""
+        if group.startswith("file:"):
+            data = graph.nodes[group]
+            path = str(data.get("path"))
+            label = str(data.get("label"))
+            kind = "file"
+            directory = str(data.get("directory") or "")
+        else:
+            path = group[4:] if group != "dir:." else ""
+            label = PurePosixPath(path).name if path else "(root)"
+            kind = "directory"
+            directory = path
+        nodes.append(
+            {
+                "id": group,
+                "label": label,
+                "kind": kind,
+                "path": path or None,
+                "line": None,
+                "language": language or None,
+                "directory": directory or None,
+                "community": None,
+                "degree": degree[group],
+                "rank": float(entry["files"]),
+                "loc": entry["loc"],
+                "churn": entry["churn"],
+                "test": entry["tests"] == entry["files"],
+                "size": entry["files"],
+                "context": entry["context"],
+            }
+        )
+    return {"level": "folders", "nodes": nodes, "edges": edges, "truncated": truncated}
 
 
 def view(
@@ -494,13 +1103,17 @@ def view(
 ) -> dict[str, Any]:
     """A bounded slice of the graph for drawing.
 
-    ``clusters``: one node per community, edges aggregated. ``files``: files
-    and packages with import/call edges. ``symbols``: the symbols inside one
-    file or community (``focus``), or around one node when ``focus`` is a node.
+    ``clusters``: one node per community, edges aggregated. ``folders``: the
+    folder tree as an architecture diagram (``focus`` opens a folder).
+    ``files``: files and packages with import/call edges. ``symbols``: the
+    symbols inside one file or community (``focus``), or around one node when
+    ``focus`` is a node.
     """
 
     hide_set = set(hide)
     limit = max(1, min(limit, MAX_VIEW_NODES))
+    if level == "folders":
+        return _folder_view(graph, focus, hide_set, limit)
     ranks = pagerank(graph)
     comms = communities(graph)
     community_of: dict[str, int] = {}
@@ -511,6 +1124,9 @@ def view(
     def decorate(node: str) -> dict[str, Any]:
         data = graph.nodes[node]
         path = str(data.get("path") or "")
+        churn = data.get("churn")
+        if churn is None and path:
+            churn = graph.nodes.get(f"file:{path}", {}).get("churn")
         return {
             "id": node,
             "label": data.get("label"),
@@ -523,6 +1139,7 @@ def view(
             "degree": graph.degree(node),
             "rank": round(ranks.get(node, 0.0) * 1000, 4),
             "loc": data.get("loc") or 0,
+            "churn": int(churn or 0),
             "test": bool(data.get("test")),
         }
 
@@ -538,6 +1155,10 @@ def view(
                 "rank": item["size"],
                 "loc": sum(
                     graph.nodes[f"file:{p}"].get("loc", 0) for p in item["files"]
+                ),
+                "churn": sum(
+                    int(graph.nodes[f"file:{p}"].get("churn") or 0)
+                    for p in item["files"]
                 ),
                 "size": item["size"],
             }
@@ -667,7 +1288,13 @@ def export_json(graph: CodeGraph) -> dict[str, Any]:
             for n, d in graph.nodes(data=True)
         ],
         "edges": [
-            {"source": u, "target": v, "kind": d.get("kind")}
+            {
+                "source": u,
+                "target": v,
+                "kind": d.get("kind"),
+                **({"names": list(d["names"])} if d.get("names") else {}),
+                **({"lines": list(d["lines"])} if d.get("lines") else {}),
+            }
             for u, v, d in graph.edges(data=True)
         ],
     }

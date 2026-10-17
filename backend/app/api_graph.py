@@ -1,4 +1,5 @@
-"""Code graph REST: status, search, details, views, path, impact, insights, export.
+"""Code graph REST: status, search, details, views, connections, path, impact,
+insights, export.
 
 Every endpoint addresses a registered workspace by id; the graph is built on
 first use and kept current by the runtime's watcher.
@@ -19,7 +20,9 @@ from .codegraph.index import CodeGraph
 from .codegraph.runtime import get_codegraph_runtime
 from .codegraph.schemas import (
     CodeGraphDetails,
+    CodeGraphEdgeDetails,
     CodeGraphImpact,
+    CodeGraphImpactRequest,
     CodeGraphInsights,
     CodeGraphModule,
     CodeGraphOverview,
@@ -28,6 +31,7 @@ from .codegraph.schemas import (
     CodeGraphStatus,
     CodeGraphView,
 )
+from .codegraph.source import read_lines
 
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_http_auth)])
 _Hidden = Literal["tests", "vendored", "generated"]
@@ -101,7 +105,7 @@ async def graph_node(
 @router.get("/workspaces/{workspace_id}/codegraph/view")
 async def graph_view(
     workspace_id: str,
-    level: Literal["clusters", "files", "symbols"] = "files",
+    level: Literal["clusters", "folders", "files", "symbols"] = "files",
     focus: str | None = Query(default=None, max_length=2_000),
     depth: int = Query(default=1, ge=1, le=4),
     hide: Annotated[list[_Hidden] | None, Query()] = None,
@@ -136,6 +140,39 @@ async def graph_path(
     return CodeGraphPath.model_validate({"hops": hops})
 
 
+@router.get("/workspaces/{workspace_id}/codegraph/edge")
+async def graph_edge(
+    workspace_id: str,
+    source: str = Query(min_length=1, max_length=2_000),
+    target: str = Query(min_length=1, max_length=2_000),
+) -> CodeGraphEdgeDetails:
+    """Why two drawn nodes connect: imports with their names, calls, lines."""
+
+    root = await _root(workspace_id)
+    graph = await _graph(workspace_id)
+
+    def explain() -> dict[str, Any]:
+        found = services.edge_details(graph, source, target)
+        texts = read_lines(
+            root, ((item["path"], item["line"]) for item in found["occurrences"])
+        )
+        for item in found["occurrences"]:
+            item["text"] = texts.get((item["path"], item["line"]))
+        return found
+
+    try:
+        details = await asyncio.to_thread(explain)
+    except KeyError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "graph_node_not_found",
+                "message": "One end of that connection is not in the code graph.",
+            },
+        ) from exc
+    return CodeGraphEdgeDetails.model_validate(details)
+
+
 @router.get("/workspaces/{workspace_id}/codegraph/impact")
 async def graph_impact(
     workspace_id: str,
@@ -146,6 +183,18 @@ async def graph_impact(
     result = await asyncio.to_thread(
         services.impact, graph, _node(graph, id), depth=depth
     )
+    return CodeGraphImpact.model_validate(result)
+
+
+@router.post("/workspaces/{workspace_id}/codegraph/impact")
+async def graph_impact_of_files(
+    workspace_id: str, request: CodeGraphImpactRequest
+) -> CodeGraphImpact:
+    """What depends on any of these files: the blast radius of a set of edits."""
+
+    graph = await _graph(workspace_id)
+    paths = [path.replace("\\", "/").removeprefix("./") for path in request.paths]
+    result = await asyncio.to_thread(services.impact_of_files, graph, paths)
     return CodeGraphImpact.model_validate(result)
 
 

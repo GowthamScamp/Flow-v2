@@ -3,6 +3,11 @@
 Parsing is tree-sitter (C, fast); the walk over the syntax tree is a single
 pass with a small table per language. No model, no network, no tokens.
 Languages without a grammar here still get a file node and line count.
+
+An import records the names it brings into the file (``from a import b as c``
+binds ``c`` to ``a``'s ``b``), and a call records what it was reached through
+(``services`` in ``services.search()``). The index uses both to tell which
+``search`` a call means, instead of guessing from the bare name.
 """
 
 from __future__ import annotations
@@ -19,6 +24,8 @@ from tree_sitter import Language, Node, Parser
 
 #: Files larger than this are indexed as a file node only.
 MAX_PARSE_BYTES = 1_500_000
+#: Lines kept per relationship: enough to show where it happens, bounded.
+MAX_REFERENCE_LINES = 20
 _SIGNATURE_CHARS = 240
 _DOC_CHARS = 400
 
@@ -88,6 +95,17 @@ class Symbol:
     exported: bool = False
 
 
+@dataclass(frozen=True)
+class Binding:
+    """A name an import makes available in the importing file."""
+
+    #: What the importing file calls it (``np`` in ``import numpy as np``).
+    local: str
+    #: The imported name. ``""`` binds the module itself, ``"*"`` is a
+    #: wildcard and ``"default"`` a JavaScript default import.
+    name: str
+
+
 @dataclass
 class Reference:
     kind: str  # import | call | extends | implements
@@ -95,6 +113,13 @@ class Reference:
     #: Qualified name of the enclosing symbol ("" for file level).
     source: str
     line: int
+    #: Imports only: the names the statement binds.
+    names: list[Binding] = field(default_factory=list)
+    #: Calls and bases only: what the name was reached through, dotted
+    #: (``a.b`` for ``a.b.c()``); empty for a bare name.
+    receiver: str = ""
+    #: Every line the relationship appears on (the first MAX_REFERENCE_LINES).
+    lines: list[int] = field(default_factory=list)
 
 
 @dataclass
@@ -132,19 +157,45 @@ def _clean_string(raw: str) -> str:
     return " ".join(stripped.split())[:_DOC_CHARS]
 
 
-def _last_name(text: str) -> str:
-    """The callee's own name: ``a.b.c()`` → ``c``; ``ns::f`` → ``f``;
-    ``App().start`` → ``start``."""
+def _without_arguments(text: str) -> str:
+    """``text`` with type arguments and argument lists dropped, innermost first,
+    so a chained call keeps its tail: ``App().start`` → ``App.start``."""
 
     cleaned = re.sub(r"<[^<>]*>", "", text)
     previous = None
     while previous != cleaned:
-        # Drop argument lists innermost first, so a chained call keeps its tail.
         previous = cleaned
         cleaned = re.sub(r"\([^()]*\)", "", cleaned)
-    cleaned = cleaned.split("(", 1)[0]
+    return cleaned
+
+
+def _last_name(text: str) -> str:
+    """The callee's own name: ``a.b.c()`` → ``c``; ``ns::f`` → ``f``;
+    ``App().start`` → ``start``."""
+
+    cleaned = _without_arguments(text).split("(", 1)[0]
     parts = re.split(r"\.|::|->", cleaned)
     return parts[-1].strip() if parts else ""
+
+
+_DOTTED = re.compile(r"^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$")
+
+
+def _receiver(text: str) -> str:
+    """What a callee written ``text`` is reached through: ``a.b`` for ``a.b.c``,
+    ``App`` for ``App().start``, ``ns`` for ``ns::f``.
+
+    Anything that is not a plain dotted name once calls and type arguments are
+    dropped (an index, a literal) gives "", and the call is resolved by its name
+    alone.
+    """
+
+    cleaned = re.sub(r"\s+", "", _without_arguments(text))
+    cleaned = cleaned.replace("?.", ".").replace("::", ".").replace("->", ".")
+    head, separator, _tail = cleaned.rpartition(".")
+    if not separator or not _DOTTED.match(head):
+        return ""
+    return head[:200]
 
 
 class _Walker:
@@ -181,12 +232,27 @@ class _Walker:
         )
         return qualname
 
-    def ref(self, kind: str, target: str, node: Node) -> None:
+    def ref(
+        self,
+        kind: str,
+        target: str,
+        node: Node,
+        *,
+        names: list[Binding] | None = None,
+        receiver: str = "",
+    ) -> None:
         target = target.strip()
         if target:
+            line = node.start_point[0] + 1
             self.outline.references.append(
                 Reference(
-                    kind, target[:300], ".".join(self.scope), node.start_point[0] + 1
+                    kind,
+                    target[:300],
+                    ".".join(self.scope),
+                    line,
+                    names=list(names or []),
+                    receiver=receiver,
+                    lines=[line],
                 )
             )
 
@@ -210,6 +276,22 @@ class _Walker:
             handler(self, node)
         else:
             self.children(node)
+
+
+def _base(w: _Walker, kind: str, owner: str, node: Node) -> None:
+    """A base class or interface of ``owner``, as written at ``node``."""
+
+    text = _text(node)
+    w.scope.append(owner)
+    try:
+        w.ref(kind, _last_name(text), node, receiver=_receiver(text))
+    finally:
+        w.scope.pop()
+
+
+def _call(w: _Walker, node: Node, callee: Node | None) -> None:
+    text = _text(callee)
+    w.ref("call", _last_name(text), node, receiver=_receiver(text))
 
 
 # -- Python ------------------------------------------------------------------
@@ -247,34 +329,50 @@ def _py_class(w: _Walker, node: Node) -> None:
     if supers is not None:
         for base in supers.named_children:
             if base.type in {"identifier", "attribute"}:
-                w.scope.append(name)
-                w.ref("extends", _last_name(_text(base)), base)
-                w.scope.pop()
+                _base(w, "extends", name, base)
     w.nested(node, qualname, body)
 
 
 def _py_import(w: _Walker, node: Node) -> None:
     if node.type == "import_from_statement":
         module = _text(node.child_by_field_name("module_name"))
-        w.ref("import", module, node)
-        # ``from pkg import sub`` may name a submodule; offer it too. When it is
-        # a plain name it resolves to ``pkg`` again, which adds nothing.
+        bindings: list[Binding] = []
+        for item in node.children_by_field_name("name"):
+            if item.type == "aliased_import":
+                original = _text(item.child_by_field_name("name"))
+                local = _text(item.child_by_field_name("alias")) or original
+            else:
+                original = local = _text(item)
+            if original:
+                bindings.append(Binding(local, original))
+        if any(child.type == "wildcard_import" for child in node.named_children):
+            bindings.append(Binding("*", "*"))
+        w.ref("import", module, node, names=bindings)
+        # ``from pkg import sub`` may name a submodule; offer it too, binding the
+        # module. When it is a plain name it resolves to ``pkg`` again, and the
+        # index keeps the name's binding instead.
         joiner = "" if module.endswith(".") else "."
-        for name in node.children_by_field_name("name"):
-            if name.type == "aliased_import":
-                name = name.child_by_field_name("name") or name
-            if name.type == "dotted_name":
-                w.ref("import", f"{module}{joiner}{_text(name)}", node)
+        for binding in bindings:
+            if binding.name != "*":
+                w.ref(
+                    "import",
+                    f"{module}{joiner}{binding.name}",
+                    node,
+                    names=[Binding(binding.local, "")],
+                )
         return
-    for child in node.named_children:
-        if child.type == "dotted_name":
-            w.ref("import", _text(child), node)
-        elif child.type == "aliased_import":
-            w.ref("import", _text(child.child_by_field_name("name")), node)
+    for item in node.children_by_field_name("name"):
+        if item.type == "aliased_import":
+            module = _text(item.child_by_field_name("name"))
+            alias = _text(item.child_by_field_name("alias"))
+            w.ref("import", module, node, names=[Binding(alias or module, "")])
+        elif item.type == "dotted_name":
+            module = _text(item)
+            w.ref("import", module, node, names=[Binding(module, "")])
 
 
 def _py_call(w: _Walker, node: Node) -> None:
-    w.ref("call", _last_name(_text(node.child_by_field_name("function"))), node)
+    _call(w, node, node.child_by_field_name("function"))
     w.children(node)
 
 
@@ -321,20 +419,18 @@ def _js_class(w: _Walker, node: Node) -> None:
             "implements_clause",
             "extends_type_clause",
         }:
-            w.scope.append(name)
             for clause in [child, *child.named_children]:
                 if clause.type in {"extends_clause", "extends_type_clause"}:
                     for base in clause.named_children:
-                        w.ref("extends", _last_name(_text(base)), base)
+                        _base(w, "extends", name, base)
                 elif clause.type == "implements_clause":
                     for base in clause.named_children:
-                        w.ref("implements", _last_name(_text(base)), base)
+                        _base(w, "implements", name, base)
                 elif (
                     clause.type in {"identifier", "member_expression"}
                     and child.type == "class_heritage"
                 ):
-                    w.ref("extends", _last_name(_text(clause)), clause)
-            w.scope.pop()
+                    _base(w, "extends", name, clause)
     w.nested(node, qualname, node.child_by_field_name("body"))
 
 
@@ -354,24 +450,116 @@ def _js_variable(w: _Walker, node: Node) -> None:
     w.children(node)
 
 
+def _js_specifiers(node: Node, kind: str) -> list[Binding]:
+    """``a, b as c`` from ``{ a, b as c }`` (import or export specifiers)."""
+
+    bindings: list[Binding] = []
+    for spec in node.named_children:
+        if spec.type == kind:
+            name = _text(spec.child_by_field_name("name"))
+            alias = _text(spec.child_by_field_name("alias"))
+            if name:
+                bindings.append(Binding(alias or name, name))
+    return bindings
+
+
 def _js_import(w: _Walker, node: Node) -> None:
+    bindings: list[Binding] = []
+    for child in node.named_children:
+        if child.type == "import_clause":
+            for part in child.named_children:
+                if part.type == "identifier":
+                    bindings.append(Binding(_text(part), "default"))
+                elif part.type == "namespace_import":
+                    bindings.extend(
+                        Binding(_text(ident), "")
+                        for ident in part.named_children
+                        if ident.type == "identifier"
+                    )
+                elif part.type == "named_imports":
+                    bindings.extend(_js_specifiers(part, "import_specifier"))
+        elif child.type == "import_require_clause":
+            # TypeScript: ``import x = require("m")`` binds the module.
+            ident = next(
+                (c for c in child.named_children if c.type == "identifier"), None
+            )
+            required = child.child_by_field_name("source")
+            if required is not None:
+                w.ref(
+                    "import",
+                    _clean_string(_text(required)),
+                    node,
+                    names=[Binding(_text(ident), "")] if ident is not None else [],
+                )
     source = node.child_by_field_name("source")
     if source is not None:
-        w.ref("import", _clean_string(_text(source)), node)
+        w.ref("import", _clean_string(_text(source)), node, names=bindings)
     w.children(node)
+
+
+def _js_export(w: _Walker, node: Node) -> None:
+    source = node.child_by_field_name("source")
+    if source is None:
+        w.children(node)
+        return
+    # A re-export: the names pass through this file to its importers.
+    bindings: list[Binding] = []
+    for child in node.named_children:
+        if child.type == "export_clause":
+            bindings.extend(_js_specifiers(child, "export_specifier"))
+        elif child.type == "namespace_export":
+            bindings.extend(
+                Binding(_text(ident), "")
+                for ident in child.named_children
+                if ident.type == "identifier"
+            )
+    w.ref(
+        "import",
+        _clean_string(_text(source)),
+        node,
+        names=bindings or [Binding("*", "*")],
+    )
+
+
+def _require_bindings(call: Node) -> list[Binding]:
+    """What ``const x = require("m")`` or ``const { a, b: c } = require("m")`` binds."""
+
+    declarator = call.parent
+    if declarator is None or declarator.type != "variable_declarator":
+        return []
+    target = declarator.child_by_field_name("name")
+    if target is None:
+        return []
+    if target.type == "identifier":
+        return [Binding(_text(target), "")]
+    bindings: list[Binding] = []
+    if target.type == "object_pattern":
+        for item in target.named_children:
+            if item.type == "shorthand_property_identifier_pattern":
+                bindings.append(Binding(_text(item), _text(item)))
+            elif item.type == "pair_pattern":
+                key = _text(item.child_by_field_name("key"))
+                value = item.child_by_field_name("value")
+                if key and value is not None and value.type == "identifier":
+                    bindings.append(Binding(_text(value), key))
+    return bindings
 
 
 def _js_call(w: _Walker, node: Node) -> None:
     function = node.child_by_field_name("function")
     name = _last_name(_text(function))
-    if name in {"require", "import"} and node.child_by_field_name("arguments"):
-        arguments = node.child_by_field_name("arguments")
-        assert arguments is not None
+    arguments = node.child_by_field_name("arguments")
+    if name in {"require", "import"} and arguments is not None:
         for argument in arguments.named_children:
             if argument.type == "string":
-                w.ref("import", _clean_string(_text(argument)), node)
+                w.ref(
+                    "import",
+                    _clean_string(_text(argument)),
+                    node,
+                    names=_require_bindings(node),
+                )
     else:
-        w.ref("call", name, node)
+        _call(w, node, function)
     w.children(node)
 
 
@@ -400,9 +588,7 @@ def _rust_impl(w: _Walker, node: Node) -> None:
     type_name = _last_name(_text(node.child_by_field_name("type")))
     trait = node.child_by_field_name("trait")
     if trait is not None and type_name:
-        w.scope.append(type_name)
-        w.ref("implements", _last_name(_text(trait)), trait)
-        w.scope.pop()
+        _base(w, "implements", type_name, trait)
     if type_name:
         w.scope.append(type_name)
         try:
@@ -413,14 +599,95 @@ def _rust_impl(w: _Walker, node: Node) -> None:
             w.scope.pop()
 
 
+def _rust_path(prefix: list[str], path: str) -> str:
+    return "::".join(part for part in [*prefix, path] if part)
+
+
+def _rust_use_items(node: Node, prefix: list[str]) -> list[tuple[str, Binding]]:
+    """``(module path, binding)`` for every name a ``use`` tree brings in."""
+
+    kind = node.type
+    if kind == "scoped_identifier":
+        name = _text(node.child_by_field_name("name"))
+        module = _rust_path(prefix, _text(node.child_by_field_name("path")))
+        return [(module, Binding(name, name))] if name else []
+    if kind == "identifier":
+        name = _text(node)
+        if prefix:
+            return [(_rust_path(prefix, ""), Binding(name, name))]
+        return [(name, Binding(name, ""))]
+    if kind in {"self", "crate", "super"} and prefix:
+        # ``use a::b::{self, c}``: ``self`` is the module named by the prefix.
+        return [(_rust_path(prefix, ""), Binding(prefix[-1].split("::")[-1], ""))]
+    if kind == "use_as_clause":
+        path = node.child_by_field_name("path")
+        alias = _text(node.child_by_field_name("alias"))
+        if path is None or not alias:
+            return []
+        if path.type == "scoped_identifier":
+            name = _text(path.child_by_field_name("name"))
+            module = _rust_path(prefix, _text(path.child_by_field_name("path")))
+            return [(module, Binding(alias, name))] if name else []
+        name = _text(path)
+        if prefix:
+            return [(_rust_path(prefix, ""), Binding(alias, name))]
+        return [(name, Binding(alias, ""))]
+    if kind == "scoped_use_list":
+        inner = [*prefix, _text(node.child_by_field_name("path"))]
+        listed = node.child_by_field_name("list")
+        return _rust_use_items(listed, inner) if listed is not None else []
+    if kind == "use_list":
+        items: list[tuple[str, Binding]] = []
+        for child in node.named_children:
+            items.extend(_rust_use_items(child, prefix))
+        return items
+    if kind == "use_wildcard":
+        wildcard = next(iter(node.named_children), None)
+        module = _rust_path(prefix, _text(wildcard))
+        return [(module, Binding("*", "*"))] if module else []
+    return []
+
+
 def _rust_use(w: _Walker, node: Node) -> None:
     argument = node.child_by_field_name("argument")
-    w.ref("import", _text(argument).split("{", 1)[0].rstrip(":"), node)
+    if argument is None:
+        return
+    for module, binding in _rust_use_items(argument, []):
+        w.ref("import", module, node, names=[binding])
+        if binding.name not in {"", "*"} and module:
+            # ``use a::b`` may name the module ``a/b.rs``; offer it too, as
+            # Python's ``from pkg import sub`` does.
+            w.ref(
+                "import",
+                f"{module}::{binding.name}",
+                node,
+                names=[Binding(binding.local, "")],
+            )
+
+
+def _go_package_name(path: str) -> str:
+    """The name a Go import path is used by when it is not given one."""
+
+    parts = [part for part in path.split("/") if part]
+    if len(parts) > 1 and re.fullmatch(r"v\d+", parts[-1]):
+        parts = parts[:-1]  # a major-version suffix: example.com/mod/v2
+    name = parts[-1] if parts else path
+    name = re.sub(r"\.v\d+$", "", name)  # gopkg.in/yaml.v3
+    return name.removeprefix("go-").replace("-", "_")
 
 
 def _go_import(w: _Walker, node: Node) -> None:
-    path = node.child_by_field_name("path")
-    w.ref("import", _clean_string(_text(path)), node)
+    path = _clean_string(_text(node.child_by_field_name("path")))
+    name_node = node.child_by_field_name("name")
+    if name_node is None:
+        bindings = [Binding(_go_package_name(path), "")]
+    elif name_node.type == "dot":
+        bindings = [Binding("*", "*")]
+    elif name_node.type == "blank_identifier":
+        bindings = []
+    else:
+        bindings = [Binding(_text(name_node), "")]
+    w.ref("import", path, node, names=bindings)
 
 
 def _go_type(w: _Walker, node: Node) -> None:
@@ -456,26 +723,37 @@ def _java_class(w: _Walker, node: Node) -> None:
     qualname = w.add_symbol(node, kind, name, exported="public" in _text(node)[:40])
     superclass = node.child_by_field_name("superclass")
     interfaces = node.child_by_field_name("interfaces")
-    w.scope.append(name)
     if superclass is not None:
         for base in superclass.named_children:
-            w.ref("extends", _last_name(_text(base)), base)
+            _base(w, "extends", name, base)
     if interfaces is not None:
         for base in interfaces.named_children:
             for item in [base, *base.named_children]:
                 if item.type == "type_identifier":
-                    w.ref("implements", _text(item), item)
-    w.scope.pop()
+                    _base(w, "implements", name, item)
     w.nested(node, qualname, node.child_by_field_name("body"))
 
 
 def _java_import(w: _Walker, node: Node) -> None:
-    text = _text(node).removeprefix("import").removeprefix(" static").strip(" ;")
-    w.ref("import", text, node)
+    text = " ".join(_text(node).split())
+    static = re.match(r"import\s+static\s", text) is not None
+    body = re.sub(r"^import\s+(?:static\s+)?", "", text).strip(" ;")
+    if body.endswith(".*"):
+        w.ref("import", body[:-2], node, names=[Binding("*", "*")])
+        return
+    owner, _, name = body.rpartition(".")
+    if static and owner:
+        # ``import static a.b.C.m``: the member ``m`` of class ``C``.
+        cls = owner.rpartition(".")[2]
+        w.ref("import", owner, node, names=[Binding(name, f"{cls}.{name}")])
+        return
+    w.ref("import", body, node, names=[Binding(name, name)] if name else [])
 
 
 def _java_call(w: _Walker, node: Node) -> None:
-    w.ref("call", _text(node.child_by_field_name("name")), node)
+    owner = _text(node.child_by_field_name("object"))
+    name = _text(node.child_by_field_name("name"))
+    w.ref("call", name, node, receiver=_receiver(f"{owner}.{name}") if owner else "")
     w.children(node)
 
 
@@ -510,11 +788,9 @@ def _c_type(w: _Walker, node: Node) -> None:
     qualname = w.add_symbol(node, "class", name)
     for child in node.named_children:
         if child.type == "base_class_clause":
-            w.scope.append(name)
             for base in child.named_children:
                 if base.type in {"type_identifier", "qualified_identifier"}:
-                    w.ref("extends", _last_name(_text(base)), base)
-            w.scope.pop()
+                    _base(w, "extends", name, base)
     w.nested(node, qualname, node.child_by_field_name("body"))
 
 
@@ -524,7 +800,7 @@ def _c_include(w: _Walker, node: Node) -> None:
 
 
 def _generic_call(w: _Walker, node: Node) -> None:
-    w.ref("call", _last_name(_text(node.child_by_field_name("function"))), node)
+    _call(w, node, node.child_by_field_name("function"))
     w.children(node)
 
 
@@ -539,9 +815,7 @@ _JS: dict[str, Callable[[_Walker, Node], None]] = {
     "enum_declaration": _js_class,
     "variable_declarator": _js_variable,
     "import_statement": _js_import,
-    "export_statement": lambda w, n: (
-        _js_import(w, n) if n.child_by_field_name("source") else w.children(n)
-    ),
+    "export_statement": _js_export,
     "call_expression": _js_call,
 }
 
@@ -599,6 +873,26 @@ _HANDLERS: dict[str, dict[str, Callable[[_Walker, Node], None]]] = {
 }
 
 
+def _merge(references: list[Reference]) -> list[Reference]:
+    """One reference per (kind, caller, callee, receiver), with every line and
+    name it was seen with: one edge per pair is enough for the graph, and the
+    lines say where to look."""
+
+    merged: dict[tuple[str, str, str, str], Reference] = {}
+    for reference in references:
+        key = (reference.kind, reference.source, reference.target, reference.receiver)
+        kept = merged.get(key)
+        if kept is None:
+            merged[key] = reference
+            continue
+        if reference.line not in kept.lines and len(kept.lines) < MAX_REFERENCE_LINES:
+            kept.lines.append(reference.line)
+        for binding in reference.names:
+            if binding not in kept.names:
+                kept.names.append(binding)
+    return list(merged.values())
+
+
 def extract(path: str, source: bytes) -> FileOutline:
     """The outline of one file; never raises on malformed source."""
 
@@ -610,17 +904,35 @@ def extract(path: str, source: bytes) -> FileOutline:
     parser = Parser(_grammar(language))
     tree = parser.parse(source)
     _Walker(language, outline).children(tree.root_node)
-    # One call edge per (caller, callee) is enough for the graph.
-    seen: set[tuple[str, str, str]] = set()
-    unique: list[Reference] = []
-    for reference in outline.references:
-        key = (reference.kind, reference.source, reference.target)
-        if key in seen:
-            continue
-        seen.add(key)
-        unique.append(reference)
-    outline.references = unique
+    outline.references = _merge(outline.references)
     return outline
+
+
+def reference_json(reference: Reference) -> dict[str, Any]:
+    return {
+        "kind": reference.kind,
+        "target": reference.target,
+        "source": reference.source,
+        "line": reference.line,
+        "names": [[binding.local, binding.name] for binding in reference.names],
+        "receiver": reference.receiver,
+        "lines": list(reference.lines),
+    }
+
+
+def reference_from_json(item: dict[str, Any]) -> Reference:
+    """The inverse of ``reference_json``; a malformed item raises KeyError,
+    TypeError or ValueError."""
+
+    return Reference(
+        kind=str(item["kind"]),
+        target=str(item["target"]),
+        source=str(item["source"]),
+        line=int(item["line"]),
+        names=[Binding(str(local), str(name)) for local, name in item["names"]],
+        receiver=str(item["receiver"]),
+        lines=[int(line) for line in item["lines"]],
+    )
 
 
 def outline_json(outline: FileOutline) -> dict[str, Any]:
@@ -629,5 +941,17 @@ def outline_json(outline: FileOutline) -> dict[str, Any]:
         "language": outline.language,
         "loc": outline.loc,
         "symbols": [vars(symbol) for symbol in outline.symbols],
-        "references": [vars(reference) for reference in outline.references],
+        "references": [reference_json(reference) for reference in outline.references],
     }
+
+
+def outline_from_json(data: dict[str, Any]) -> FileOutline:
+    """The inverse of ``outline_json``; raises like ``reference_from_json``."""
+
+    return FileOutline(
+        path=str(data["path"]),
+        language=data["language"],
+        loc=int(data["loc"]),
+        symbols=[Symbol(**item) for item in data["symbols"]],
+        references=[reference_from_json(item) for item in data["references"]],
+    )

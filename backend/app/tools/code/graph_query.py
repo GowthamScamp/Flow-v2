@@ -18,6 +18,16 @@ from ..base import Tool, ToolContext, ToolResult
 _MAX_OUTPUT_CHARS = 24_000
 
 
+def _workspace_path(name: str) -> str:
+    """A workspace-relative path as the graph spells it. Only a leading ``./``
+    is dropped: ``.github/x.py`` keeps its dot."""
+
+    path = name.strip().replace("\\", "/")
+    while path.startswith("./"):
+        path = path[2:]
+    return path.lstrip("/")
+
+
 def _brief(items: list[dict[str, Any]], limit: int = 25) -> list[str]:
     lines = []
     for item in items[:limit]:
@@ -41,9 +51,12 @@ class GraphQueryTool(Tool):
         "(built locally from the source). Actions: find_symbol (where is X defined), "
         "callers / callees (who calls X, what X calls), path (how A connects to B), "
         "impact (what depends on X, with a count, including tests), module_summary "
-        "(a file's symbols, imports and importers), overview (languages, areas, entry "
-        "points, hubs). Prefer this to repeated grep for 'where/what calls/what "
-        "breaks if' questions; use grep for exact text."
+        "(a file's symbols, imports and importers), imports (what a file imports, "
+        "from where, by name), importers (who imports a file or a function or "
+        "class, and which names), hotspots (files that change most and are "
+        "largest), overview (languages, areas, entry points, hubs). Prefer this to "
+        "repeated grep for 'where/what calls/what breaks if' questions; use grep "
+        "for exact text."
     )
     parameters: ClassVar[dict[str, object]] = {
         "type": "object",
@@ -57,6 +70,9 @@ class GraphQueryTool(Tool):
                     "path",
                     "impact",
                     "module_summary",
+                    "imports",
+                    "importers",
+                    "hotspots",
                     "overview",
                 ],
             },
@@ -95,8 +111,39 @@ class GraphQueryTool(Tool):
                 return json.dumps(services.overview(graph), indent=1)[
                     :_MAX_OUTPUT_CHARS
                 ]
+            if action == "hotspots":
+                found = services.hotspots(graph)
+                if not found:
+                    return "No hotspots: this workspace has no git history to rank by."
+                return "\n".join(
+                    [
+                        "Files that change most and are largest (commits in the "
+                        "last 1,000; lines):",
+                        *(
+                            f"{item['path']} — {item['churn']} commits, "
+                            f"{item['loc']:,} lines"
+                            for item in found
+                        ),
+                    ]
+                )
             if not name:
                 return "error: this action needs `name`."
+            if action == "imports":
+                path = _workspace_path(name)
+                items = services.imports_of(graph, path)
+                if not items:
+                    return f"{path} imports nothing the graph could resolve."
+                return "\n".join(
+                    [
+                        f"{path} imports:",
+                        *(
+                            f"- {item['from']}: "
+                            + (", ".join(item["names"]) or "the module itself")
+                            + (f" (line {item['lines'][0]})" if item["lines"] else "")
+                            for item in items[:60]
+                        ),
+                    ]
+                )
             if action == "find_symbol":
                 found = services.find_symbol(graph, name, limit=15)
                 if not found:
@@ -108,13 +155,29 @@ class GraphQueryTool(Tool):
                     for item in found
                 )
             if action == "module_summary":
-                path = name.replace("\\", "/").lstrip("./")
-                summary = services.module_summary(graph, path)
+                summary = services.module_summary(graph, _workspace_path(name))
                 return json.dumps(summary, indent=1)[:_MAX_OUTPUT_CHARS]
             node = services.resolve(graph, name)
             if node is None:
                 return (
                     f"Nothing in the graph matches {name!r}; try find_symbol or grep."
+                )
+            if action == "importers":
+                items = services.importers_of(graph, node)
+                label = graph.nodes[node].get("qualname") or graph.nodes[node].get(
+                    "path"
+                )
+                if not items:
+                    return f"Nothing in the indexed code imports {label}."
+                return "\n".join(
+                    [
+                        f"Imported by ({len(items)}):",
+                        *(
+                            f"- {item['path']}"
+                            + (f": {', '.join(item['names'])}" if item["names"] else "")
+                            for item in items
+                        ),
+                    ]
                 )
             if action in {"callers", "callees"}:
                 detail = services.details(graph, node)

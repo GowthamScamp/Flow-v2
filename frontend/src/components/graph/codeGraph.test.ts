@@ -35,6 +35,7 @@ function node(id: string, over: Partial<CodeGraphViewNode> = {}): CodeGraphViewN
     degree: 1,
     rank: 0,
     loc: 0,
+    churn: 0,
     test: false,
     ...over,
   };

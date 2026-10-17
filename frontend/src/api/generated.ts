@@ -1426,6 +1426,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_id}/codegraph/edge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Graph Edge
+         * @description Why two drawn nodes connect: imports with their names, calls, lines.
+         */
+        get: operations["graph_edge_api_v1_workspaces__workspace_id__codegraph_edge_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspace_id}/codegraph/impact": {
         parameters: {
             query?: never;
@@ -1436,7 +1456,11 @@ export interface paths {
         /** Graph Impact */
         get: operations["graph_impact_api_v1_workspaces__workspace_id__codegraph_impact_get"];
         put?: never;
-        post?: never;
+        /**
+         * Graph Impact Of Files
+         * @description What depends on any of these files: the blast radius of a set of edits.
+         */
+        post: operations["graph_impact_of_files_api_v1_workspaces__workspace_id__codegraph_impact_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1825,6 +1849,8 @@ export interface components {
             doc?: string | null;
             /** Edge */
             edge?: string | null;
+            /** Names */
+            names?: string[] | null;
             /** Distance */
             distance?: number | null;
             /** Degree */
@@ -1851,6 +1877,63 @@ export interface components {
             tested_by?: components["schemas"]["GraphNodeRef"][];
             /** Contains */
             contains?: components["schemas"]["GraphNodeRef"][];
+            /** Outline */
+            outline?: components["schemas"]["CodeGraphOutlineItem"][];
+            metrics?: components["schemas"]["CodeGraphMetrics"] | null;
+        };
+        /**
+         * CodeGraphEdgeDetails
+         * @description Why one drawn node connects to another.
+         */
+        CodeGraphEdgeDetails: {
+            source: components["schemas"]["GraphNodeRef"];
+            target: components["schemas"]["GraphNodeRef"];
+            /** Kinds */
+            kinds: string[];
+            /** Names */
+            names: string[];
+            /** Imports */
+            imports: components["schemas"]["CodeGraphImportLink"][];
+            /** Pairs */
+            pairs: components["schemas"]["CodeGraphEdgePair"][];
+            /** Occurrences */
+            occurrences: components["schemas"]["CodeGraphOccurrence"][];
+            /** Files */
+            files: components["schemas"]["CodeGraphFilePair"][];
+            /** Total */
+            total: number;
+        };
+        /**
+         * CodeGraphEdgePair
+         * @description One call or inheritance between two pieces of code.
+         */
+        CodeGraphEdgePair: {
+            source: components["schemas"]["GraphNodeRef"];
+            target: components["schemas"]["GraphNodeRef"];
+            /** Kind */
+            kind: string;
+            /** Lines */
+            lines?: number[];
+        };
+        /** CodeGraphFilePair */
+        CodeGraphFilePair: {
+            /** Source */
+            source: string;
+            /** Target */
+            target: string;
+            /** Weight */
+            weight: number;
+        };
+        /** CodeGraphHotspot */
+        CodeGraphHotspot: {
+            /** Path */
+            path: string;
+            /** Churn */
+            churn: number;
+            /** Loc */
+            loc: number;
+            /** Score */
+            score: number;
         };
         /** CodeGraphImpact */
         CodeGraphImpact: {
@@ -1864,6 +1947,32 @@ export interface components {
             tests: string[];
             /** Nodes */
             nodes: components["schemas"]["GraphNodeRef"][];
+            /** Changed */
+            changed?: string[];
+        };
+        /**
+         * CodeGraphImpactRequest
+         * @description The files whose dependents are wanted (a conversation's changes).
+         */
+        CodeGraphImpactRequest: {
+            /** Paths */
+            paths: string[];
+        };
+        /**
+         * CodeGraphImportLink
+         * @description One file importing another (or a package), with what it brings in.
+         */
+        CodeGraphImportLink: {
+            /** Source */
+            source: string;
+            /** Target */
+            target: string;
+            /** Kind */
+            kind: string;
+            /** Names */
+            names?: string[];
+            /** Lines */
+            lines?: number[];
         };
         /** CodeGraphInsights */
         CodeGraphInsights: {
@@ -1877,6 +1986,31 @@ export interface components {
             orphans: components["schemas"]["GraphNodeRef"][];
             /** Communities */
             communities: components["schemas"]["CodeGraphCommunity"][];
+            /** Hotspots */
+            hotspots?: components["schemas"]["CodeGraphHotspot"][];
+        };
+        /** CodeGraphMetrics */
+        CodeGraphMetrics: {
+            /**
+             * Loc
+             * @default 0
+             */
+            loc: number;
+            /**
+             * Churn
+             * @default 0
+             */
+            churn: number;
+            /**
+             * Fan In
+             * @default 0
+             */
+            fan_in: number;
+            /**
+             * Fan Out
+             * @default 0
+             */
+            fan_out: number;
         };
         /** CodeGraphModule */
         CodeGraphModule: {
@@ -1896,6 +2030,37 @@ export interface components {
             imported_by: (string | null)[];
             /** Tested By */
             tested_by: (string | null)[];
+        };
+        /** CodeGraphOccurrence */
+        CodeGraphOccurrence: {
+            /** Path */
+            path: string;
+            /** Line */
+            line: number;
+            /** Kind */
+            kind: string;
+            /** Text */
+            text?: string | null;
+        };
+        /**
+         * CodeGraphOutlineItem
+         * @description One symbol of a file's outline, with the symbols it contains.
+         */
+        CodeGraphOutlineItem: {
+            /** Id */
+            id: string;
+            /** Label */
+            label?: string | null;
+            /** Kind */
+            kind?: string | null;
+            /** Line */
+            line?: number | null;
+            /** End Line */
+            end_line?: number | null;
+            /** Signature */
+            signature?: string | null;
+            /** Children */
+            children?: components["schemas"]["CodeGraphOutlineItem"][];
         };
         /** CodeGraphOverview */
         CodeGraphOverview: {
@@ -1990,7 +2155,7 @@ export interface components {
              * Level
              * @enum {string}
              */
-            level: "clusters" | "files" | "symbols";
+            level: "clusters" | "folders" | "files" | "symbols";
             /** Nodes */
             nodes: components["schemas"]["CodeGraphViewNode"][];
             /** Edges */
@@ -2046,12 +2211,22 @@ export interface components {
              */
             loc: number;
             /**
+             * Churn
+             * @default 0
+             */
+            churn: number;
+            /**
              * Test
              * @default false
              */
             test: boolean;
             /** Size */
             size?: number | null;
+            /**
+             * Context
+             * @default false
+             */
+            context: boolean;
         };
         /** ConversationPreset */
         ConversationPreset: {
@@ -2193,6 +2368,8 @@ export interface components {
             doc?: string | null;
             /** Edge */
             edge?: string | null;
+            /** Names */
+            names?: string[] | null;
             /** Distance */
             distance?: number | null;
             /** Degree */
@@ -2236,6 +2413,8 @@ export interface components {
             doc?: string | null;
             /** Edge */
             edge?: string | null;
+            /** Names */
+            names?: string[] | null;
             /** Distance */
             distance?: number | null;
             /** Degree */
@@ -14638,7 +14817,7 @@ export interface operations {
     graph_view_api_v1_workspaces__workspace_id__codegraph_view_get: {
         parameters: {
             query?: {
-                level?: "clusters" | "files" | "symbols";
+                level?: "clusters" | "folders" | "files" | "symbols";
                 focus?: string | null;
                 depth?: number;
                 hide?: ("tests" | "vendored" | "generated")[] | null;
@@ -14872,6 +15051,123 @@ export interface operations {
             };
         };
     };
+    graph_edge_api_v1_workspaces__workspace_id__codegraph_edge_get: {
+        parameters: {
+            query: {
+                source: string;
+                target: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeGraphEdgeDetails"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Content Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     graph_impact_api_v1_workspaces__workspace_id__codegraph_impact_get: {
         parameters: {
             query: {
@@ -14887,6 +15183,124 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeGraphImpact"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Content Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    graph_impact_of_files_api_v1_workspaces__workspace_id__codegraph_impact_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodeGraphImpactRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

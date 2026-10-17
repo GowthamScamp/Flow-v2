@@ -7,6 +7,12 @@ contains / imports / calls / extends / implements / tests edges — is rebuilt
 from the outlines in memory and then kept current one file at a time: an edit
 replaces that file's nodes and re-resolves only the files whose edges could
 point at them.
+
+Every file has an import table (each name its imports bind, and where it
+comes from), so a call resolves through what the file actually imported --
+``services.search()`` reaches ``services.py``'s ``search`` -- before falling
+back to matching the bare name. Edges keep the lines they occur on, and import
+edges the names they bring in.
 """
 
 from __future__ import annotations
@@ -22,7 +28,7 @@ import time
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, TypeAlias
 
@@ -31,13 +37,22 @@ import networkx as nx
 from ..file_security import ensure_private_directory
 from ..sandbox.process import scrubbed_environment
 from ..tools.code.workspace_files import iter_workspace_files
-from .extract import FileOutline, Reference, Symbol, extract, language_of
+from .extract import (
+    MAX_REFERENCE_LINES,
+    FileOutline,
+    Reference,
+    extract,
+    language_of,
+    outline_from_json,
+    outline_json,
+)
+from .project import ProjectConfig, is_project_config
 
 #: The workspace graph: node ids are strings, attributes are plain data.
 CodeGraph: TypeAlias = "nx.DiGraph[str]"
 
 #: Bump whenever extraction output changes: stored outlines are then re-parsed.
-INDEX_VERSION = 2
+INDEX_VERSION = 3
 MAX_INDEX_FILES = 40_000
 MAX_FILE_BYTES = 1_500_000
 
@@ -50,10 +65,28 @@ _VENDORED = re.compile(
     r"(^|/)(vendor|third_party|external|node_modules)/", re.IGNORECASE
 )
 _GENERATED = re.compile(
-    r"(^|/)(generated|gen|__generated__)/|\.generated\.|_pb2\.py$|\.pb\.go$|\.min\.js$",
+    r"(^|/)(generated|gen|__generated__)/|\.generated\.|(^|/)generated\.\w+$"
+    r"|_generated\.\w+$|\.gen\.\w+$|_pb2\.py$|\.pb\.go$|\.min\.js$",
     re.IGNORECASE,
 )
 _JS_EXTENSIONS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".d.ts")
+#: An ES-module TypeScript import names the emitted file: ``./util.js`` is
+#: ``util.ts`` in the source tree.
+_EMITTED_EXTENSIONS = {
+    ".js": (".ts", ".tsx"),
+    ".jsx": (".tsx",),
+    ".mjs": (".mts",),
+    ".cjs": (".cts",),
+}
+#: Receivers that mean "this object": resolved within the file.
+_SELF_RECEIVERS = frozenset({"self", "this", "cls", "super"})
+#: Languages that call each other's code directly.
+_FAMILY = {"typescript": "javascript", "tsx": "javascript", "cpp": "c"}
+#: Languages whose files see their package's names without an import.
+_PACKAGE_SCOPED = frozenset({"go", "java"})
+#: Languages whose files see every declared function.
+_GLOBAL_SCOPED = frozenset({"c", "cpp"})
+_MAX_RE_EXPORT_HOPS = 3
 
 
 def file_id(path: str) -> str:
@@ -90,6 +123,33 @@ class BuildProgress:
 ProgressCallback = Callable[[BuildProgress], None]
 
 
+@dataclass
+class _Imports:
+    """One file's resolved imports."""
+
+    #: local name -> (module node, imported name; "" for the module itself).
+    table: dict[str, tuple[str, str]] = field(default_factory=dict)
+    #: Each import reference with the node it resolved to.
+    resolved: list[tuple[Reference, str]] = field(default_factory=list)
+
+
+def _display_names(
+    reference: Reference, target: str, table: dict[str, tuple[str, str]]
+) -> list[str]:
+    """The names an import edge is labelled with: what it brings in from
+    ``target`` (a default import by the name the file gives it)."""
+
+    names: list[str] = []
+    for binding in reference.names:
+        if not binding.name:
+            continue
+        if binding.name == "*":
+            names.append("*")
+        elif table.get(binding.local, ("", ""))[0] == target:
+            names.append(binding.local if binding.name == "default" else binding.name)
+    return names
+
+
 class WorkspaceIndex:
     """One workspace's outlines and graph. Thread-safe for one writer."""
 
@@ -104,9 +164,15 @@ class WorkspaceIndex:
         self.version = 0
         self.built_at: float | None = None
         self.churn: dict[str, int] = {}
+        self.project = ProjectConfig()
+        self._config_files: set[Path] = set()
         self._symbols_by_name: dict[str, set[str]] = defaultdict(set)
         self._python_modules: dict[str, str] = {}
         self._files_by_suffix: dict[str, set[str]] = defaultdict(set)
+        self._code_dirs: set[str] = set()
+        self._imports: dict[str, _Imports] = {}
+        self._snapshot: CodeGraph | None = None
+        self._snapshot_version = -1
         self._init_db()
 
     # -- persistence ----------------------------------------------------------
@@ -141,14 +207,7 @@ class WorkspaceIndex:
                 "SELECT path, sha, mtime, size, outline FROM files"
             ):
                 try:
-                    data = json.loads(payload)
-                    outline = FileOutline(
-                        path=data["path"],
-                        language=data["language"],
-                        loc=data["loc"],
-                        symbols=[Symbol(**item) for item in data["symbols"]],
-                        references=[Reference(**item) for item in data["references"]],
-                    )
+                    outline = outline_from_json(json.loads(payload))
                 except (KeyError, TypeError, ValueError):
                     continue
                 stored[path] = (sha, float(mtime), int(size), outline)
@@ -156,37 +215,34 @@ class WorkspaceIndex:
 
     @staticmethod
     def _payload(outline: FileOutline) -> str:
-        return json.dumps(
-            {
-                "path": outline.path,
-                "language": outline.language,
-                "loc": outline.loc,
-                "symbols": [vars(item) for item in outline.symbols],
-                "references": [vars(item) for item in outline.references],
-            },
-            separators=(",", ":"),
-        )
+        return json.dumps(outline_json(outline), separators=(",", ":"))
 
     # -- building -------------------------------------------------------------
 
     def _relative(self, path: Path) -> str:
         return path.relative_to(self.root).as_posix()
 
-    def _source_files(self) -> list[Path]:
+    def _scan(self) -> tuple[list[Path], list[Path]]:
+        """The source files to index, and the project configs among the rest."""
+
         files: list[Path] = []
+        configs: list[Path] = []
         for path in iter_workspace_files(self.root, self.root):
+            if is_project_config(path.name):
+                configs.append(path)
+                continue
             if language_of(path.name) is None:
                 continue
             files.append(path)
             if len(files) >= MAX_INDEX_FILES:
                 break
-        return files
+        return files, configs
 
     def build(self, progress: ProgressCallback | None = None) -> None:
         """Index everything, reusing stored outlines whose files did not change."""
 
         started = time.perf_counter()
-        files = self._source_files()
+        files, configs = self._scan()
         stored = self._load_stored()
         outlines: dict[str, FileOutline] = {}
         writes: list[tuple[str, str, float, int, str]] = []
@@ -225,11 +281,14 @@ class WorkspaceIndex:
             removed = set(stored) - set(outlines)
             conn.executemany("DELETE FROM files WHERE path=?", [(p,) for p in removed])
         churn = self._git_churn()
+        project = ProjectConfig.load(self.root, configs)
         if progress:
             progress(BuildProgress("linking", 0, 1))
         with self._lock:
             self.outlines = outlines
             self.churn = churn
+            self.project = project
+            self._config_files = set(configs)
             self._rebuild_graph()
             self.built_at = time.time()
         if progress:
@@ -271,10 +330,19 @@ class WorkspaceIndex:
         writes: list[tuple[str, str, float, int, str]] = []
         deletes: list[str] = []
         new_outlines: dict[str, FileOutline | None] = {}
+        configs_changed = False
         for path in paths:
             try:
                 relative = self._relative(path.resolve())
             except ValueError:
+                continue
+            if is_project_config(path.name):
+                configs_changed = True
+                if path.exists():
+                    self._config_files.add(path)
+                else:
+                    self._config_files.discard(path)
+                touched.add(relative)
                 continue
             if language_of(path.name) is None:
                 continue
@@ -299,13 +367,16 @@ class WorkspaceIndex:
             )
         if not touched:
             return touched
-        with closing(self._connect()) as conn, conn:
-            conn.executemany(
-                "INSERT OR REPLACE INTO files(path, sha, mtime, size, outline) "
-                "VALUES (?,?,?,?,?)",
-                writes,
-            )
-            conn.executemany("DELETE FROM files WHERE path=?", [(p,) for p in deletes])
+        if writes or deletes:
+            with closing(self._connect()) as conn, conn:
+                conn.executemany(
+                    "INSERT OR REPLACE INTO files(path, sha, mtime, size, outline) "
+                    "VALUES (?,?,?,?,?)",
+                    writes,
+                )
+                conn.executemany(
+                    "DELETE FROM files WHERE path=?", [(p,) for p in deletes]
+                )
         with self._lock:
             names: set[str] = set()
             for relative, fresh in new_outlines.items():
@@ -317,7 +388,12 @@ class WorkspaceIndex:
                 else:
                     names.update(symbol.name for symbol in fresh.symbols)
                     self.outlines[relative] = fresh
-            self._apply_incremental(set(new_outlines), names)
+            if configs_changed:
+                # What every bare import means may have changed: relink it all.
+                self.project = ProjectConfig.load(self.root, sorted(self._config_files))
+                self._rebuild_graph()
+            else:
+                self._apply_incremental(set(new_outlines), names)
         return touched
 
     # -- graph construction ---------------------------------------------------
@@ -326,6 +402,7 @@ class WorkspaceIndex:
         self._symbols_by_name = defaultdict(set)
         self._python_modules = {}
         self._files_by_suffix = defaultdict(set)
+        self._code_dirs = set()
         for path, outline in self.outlines.items():
             self._register_file_lookups(path, outline)
 
@@ -342,15 +419,8 @@ class WorkspaceIndex:
         parts = path.split("/")
         for start in range(len(parts)):
             self._files_by_suffix["/".join(parts[start:])].add(path)
-
-    def _unregister_file_lookups(self, path: str, outline: FileOutline) -> None:
-        for symbol in outline.symbols:
-            self._symbols_by_name[symbol.name].discard(symbol_id(path, symbol.qualname))
-        for key in [k for k, v in self._python_modules.items() if v == path]:
-            del self._python_modules[key]
-        parts = path.split("/")
-        for start in range(len(parts)):
-            self._files_by_suffix["/".join(parts[start:])].discard(path)
+        parent = str(PurePosixPath(path).parent)
+        self._code_dirs.add("" if parent == "." else parent)
 
     def _add_file_nodes(self, path: str, outline: FileOutline) -> None:
         g = self.graph
@@ -419,6 +489,39 @@ class WorkspaceIndex:
             g.add_edge(dir_id(parent), node, kind="contains")
             current = parent
 
+    # -- resolving imports --------------------------------------------------------
+
+    def _js_file(self, base: str) -> str | None:
+        """The indexed file a JS/TS module path without its extension names."""
+
+        candidates = [
+            base,
+            *(base + ext for ext in _JS_EXTENSIONS),
+            *(f"{base}/index{ext}" for ext in _JS_EXTENSIONS),
+        ]
+        suffix = PurePosixPath(base).suffix
+        for replacement in _EMITTED_EXTENSIONS.get(suffix, ()):
+            candidates.append(base[: -len(suffix)] + replacement)
+        for candidate in candidates:
+            if candidate in self.outlines:
+                return candidate
+        return None
+
+    def _rust_module_dir(self, path: str) -> PurePosixPath:
+        """The folder a Rust file's child modules live in."""
+
+        posix = PurePosixPath(path)
+        if posix.name in {"mod.rs", "lib.rs", "main.rs"}:
+            return posix.parent
+        return posix.with_suffix("")
+
+    def _rust_module_file(self, stem: str) -> str | None:
+        for candidate in (f"{stem}.rs", f"{stem}/mod.rs"):
+            clean = candidate.removeprefix("./")
+            if clean in self.outlines:
+                return clean
+        return None
+
     def _resolve_import(
         self, path: str, outline: FileOutline, target: str
     ) -> str | None:
@@ -446,14 +549,12 @@ class WorkspaceIndex:
             if target.startswith("."):
                 js_base = os.path.normpath(str(directory / target)).replace("\\", "/")
                 js_base = js_base.removeprefix("./")
-                for candidate in [
-                    js_base,
-                    *(js_base + ext for ext in _JS_EXTENSIONS),
-                    *(f"{js_base}/index{ext}" for ext in _JS_EXTENSIONS),
-                ]:
-                    if candidate in self.outlines:
-                        return file_id(candidate)
-                return None
+                found_js = self._js_file(js_base)
+                return file_id(found_js) if found_js else None
+            for mapped in self.project.ts_candidates(path, target):
+                found_js = self._js_file(mapped)
+                if found_js:
+                    return file_id(found_js)
             name = (
                 "/".join(target.split("/")[:2])
                 if target.startswith("@")
@@ -469,38 +570,188 @@ class WorkspaceIndex:
                 return file_id(next(iter(matches)))
             return None
         if language == "java":
-            suffix = target.replace(".", "/") + ".java"
-            matches = self._files_by_suffix.get(suffix)
-            if matches:
-                return file_id(sorted(matches)[0])
-            return f"pkg:{'.'.join(target.split('.')[:2])}"
+            parts = target.split(".")
+            # ``a.b.C`` is a/b/C.java; ``a.b.C.Inner`` lives in C.java too.
+            for end in range(len(parts), 1, -1):
+                matches = self._files_by_suffix.get("/".join(parts[:end]) + ".java")
+                if matches:
+                    return file_id(sorted(matches)[0])
+            return f"pkg:{'.'.join(parts[:2])}"
         if language == "rust":
-            parts = [
-                p
-                for p in target.split("::")
-                if p not in {"crate", "self", "super", "*"}
-            ]
-            for end in range(len(parts), 0, -1):
-                stem = "/".join(parts[:end])
-                for suffix in (f"{stem}.rs", f"{stem}/mod.rs"):
-                    matches = self._files_by_suffix.get(suffix)
-                    if matches:
-                        return file_id(sorted(matches)[0])
-            return (
-                f"pkg:{parts[0]}"
-                if parts and not target.startswith(("crate", "self", "super"))
-                else None
-            )
+            return self._resolve_rust(path, target)
         if language == "go":
+            directory_name = self.project.go_directory(target)
+            if directory_name is not None:
+                return (
+                    dir_id(directory_name)
+                    if directory_name in self._code_dirs
+                    else None
+                )
+            if self.project.has_go_modules:
+                # Not under any module in this workspace: the standard library
+                # or a dependency.
+                return f"pkg:{target}"
             for length in (3, 2, 1):
                 tail = "/".join(target.split("/")[-length:])
-                for candidate in self.outlines:
-                    if str(PurePosixPath(candidate).parent).endswith(tail):
-                        return dir_id(str(PurePosixPath(candidate).parent))
+                for candidate in sorted(self._code_dirs):
+                    if candidate == tail or candidate.endswith("/" + tail):
+                        return dir_id(candidate)
             return f"pkg:{target}"
         return None
 
-    def _resolve_name(self, path: str, name: str, imported: set[str]) -> list[str]:
+    def _resolve_rust(self, path: str, target: str) -> str | None:
+        parts = [part for part in target.split("::") if part]
+        if parts and parts[0] in {"self", "super"}:
+            base = self._rust_module_dir(path)
+            while parts and parts[0] in {"self", "super"}:
+                if parts.pop(0) == "super":
+                    base = base.parent
+            base_parts = [] if str(base) == "." else [str(base)]
+            # The longest path that is a module file: ``super::h`` is either
+            # the module ``h`` or a name in the parent module.
+            for end in range(len(parts), -1, -1):
+                stem = "/".join([*base_parts, *parts[:end]])
+                if not stem:
+                    break
+                found = self._rust_module_file(stem)
+                if found:
+                    return file_id(found)
+            return None
+        names = [part for part in parts if part not in {"crate", "*"}]
+        for end in range(len(names), 0, -1):
+            stem = "/".join(names[:end])
+            for suffix in (f"{stem}.rs", f"{stem}/mod.rs"):
+                matches = self._files_by_suffix.get(suffix)
+                if matches:
+                    return file_id(sorted(matches)[0])
+        return f"pkg:{names[0]}" if names and not target.startswith("crate") else None
+
+    def _import_info(self, path: str) -> _Imports:
+        """A file's resolved imports and the names they bind, memoised until the
+        graph next changes."""
+
+        cached = self._imports.get(path)
+        if cached is not None:
+            return cached
+        info = _Imports()
+        self._imports[path] = info
+        outline = self.outlines.get(path)
+        if outline is None:
+            return info
+        own = file_id(path)
+        for reference in outline.references:
+            if reference.kind != "import":
+                continue
+            target = self._resolve_import(path, outline, reference.target)
+            if target is None or target == own:
+                continue
+            info.resolved.append((reference, target))
+            for binding in reference.names:
+                if not binding.local or binding.local == "*":
+                    continue
+                current = info.table.get(binding.local)
+                if binding.name == "":
+                    # A module binding wins over a name binding only when it is
+                    # a module of its own: ``from pkg import sub`` naming
+                    # ``pkg/sub.py`` rather than a name in ``pkg/__init__.py``.
+                    if current is None or (
+                        current[0] != target and not target.startswith("pkg:")
+                    ):
+                        info.table[binding.local] = (target, "")
+                elif current is None:
+                    info.table[binding.local] = (target, binding.name)
+        return info
+
+    # -- resolving names ------------------------------------------------------------
+
+    def _symbol_in(
+        self, module: str, qualname: str, name: str, hops: int = 0
+    ) -> str | None:
+        """The symbol ``qualname`` (or a unique ``name``) inside a module node."""
+
+        if module.startswith("file:"):
+            path = module[5:]
+            exact = symbol_id(path, qualname)
+            if self.graph.has_node(exact):
+                return exact
+            prefix = f"sym:{path}#"
+            candidates = [
+                node
+                for node in self._symbols_by_name.get(name, ())
+                if node.startswith(prefix)
+            ]
+            if len(candidates) == 1:
+                return candidates[0]
+            if hops < _MAX_RE_EXPORT_HOPS and "." not in qualname:
+                # A re-export (``export { x } from``; ``from .core import x`` in
+                # an ``__init__``): follow it to the definition.
+                bound = self._import_info(path).table.get(qualname)
+                if bound is not None and bound[1] not in {"", "*"}:
+                    inner = qualname if bound[1] == "default" else bound[1]
+                    return self._symbol_in(bound[0], inner, inner, hops + 1)
+            return None
+        if module.startswith("dir:"):
+            directory = module[4:]
+            directory = "" if directory == "." else directory
+            in_package = [
+                node
+                for node in self._symbols_by_name.get(name, ())
+                if self.graph.has_node(node)
+                and self.graph.nodes[node].get("directory") == directory
+            ]
+            exported = [
+                node for node in in_package if self.graph.nodes[node].get("exported")
+            ]
+            for group in (exported, in_package):
+                if len(group) == 1:
+                    return group[0]
+        return None
+
+    def _resolve_reference(
+        self, path: str, reference: Reference, info: _Imports, imported: set[str]
+    ) -> list[str]:
+        name = reference.target
+        receiver = reference.receiver
+        if receiver and receiver.split(".", 1)[0] not in _SELF_RECEIVERS:
+            parts = receiver.split(".")
+            for cut in range(len(parts), 0, -1):
+                bound = info.table.get(".".join(parts[:cut]))
+                if bound is None:
+                    continue
+                module, bound_name = bound
+                head = [] if bound_name in {"", "*", "default"} else [bound_name]
+                qualname = ".".join([*head, *parts[cut:], name])
+                found = self._symbol_in(module, qualname, name)
+                # Reached through something imported: never guess another
+                # symbol of the same name (``np.array`` is not a local array).
+                return [found] if found is not None else []
+        elif not receiver:
+            bound = info.table.get(name)
+            if bound is not None:
+                module, bound_name = bound
+                if bound_name not in {"", "*"}:
+                    inner = name if bound_name == "default" else bound_name
+                    found = self._symbol_in(module, inner, inner.rsplit(".", 1)[-1])
+                    if found is not None:
+                        return [found]
+                if module.startswith("pkg:"):
+                    return []
+        return self._resolve_name(path, name, imported, method=bool(receiver))
+
+    def _resolve_name(
+        self, path: str, name: str, imported: set[str], *, method: bool = False
+    ) -> list[str]:
+        """A bare name's definition: in this file, then in what it imports.
+
+        Python, JavaScript/TypeScript and Rust reach another file's names only
+        through an import, so nothing else is guessed for them. Go and Java see
+        their package (the folder) without one, and C/C++ every declared
+        function, so a name defined once there is taken. A method called on an
+        object the graph cannot see (``observer.disconnect()``) is never
+        guessed, and no call crosses into another language or, from non-test
+        code, into a test.
+        """
+
         candidates = self._symbols_by_name.get(name)
         if not candidates:
             return []
@@ -510,7 +761,53 @@ class WorkspaceIndex:
         from_imports = [c for c in candidates if c.split("#", 1)[0][4:] in imported]
         if from_imports:
             return from_imports[:2]
-        return list(candidates) if len(candidates) == 1 else []
+        outline = self.outlines.get(path)
+        language = outline.language if outline is not None else None
+        if method or language not in _PACKAGE_SCOPED | _GLOBAL_SCOPED:
+            return []
+        family = _FAMILY.get(language or "", language)
+        from_test = is_test_path(path)
+        pool = [
+            node
+            for node in candidates
+            if (data := self.graph.nodes.get(node)) is not None
+            and _FAMILY.get(str(data.get("language")), data.get("language")) == family
+            and (from_test or not data.get("test"))
+        ]
+        directory = str(PurePosixPath(path).parent)
+        nearby = [
+            node
+            for node in pool
+            if str(PurePosixPath(node.split("#", 1)[0][4:]).parent) == directory
+        ]
+        groups = (nearby, pool) if language in _GLOBAL_SCOPED else (nearby,)
+        for group in groups:
+            if len(group) == 1:
+                return group
+        return []
+
+    # -- linking ---------------------------------------------------------------------
+
+    def _merge_edge(
+        self,
+        source: str,
+        target: str,
+        kind: str,
+        lines: Iterable[int],
+        names: Iterable[str] = (),
+    ) -> None:
+        """Add an edge, or fold this occurrence into the one already there
+        (keeping its kind: a test's import stays a ``tests`` edge)."""
+
+        g = self.graph
+        data = g.get_edge_data(source, target)
+        if data is None:
+            g.add_edge(source, target, kind=kind)
+            data = g.edges[source, target]
+        data["lines"] = sorted({*data.get("lines", ()), *lines})[:MAX_REFERENCE_LINES]
+        added = list(names)
+        if added or "names" in data:
+            data["names"] = sorted({*data.get("names", ()), *added})
 
     def _link_file(self, path: str) -> None:
         g = self.graph
@@ -518,22 +815,24 @@ class WorkspaceIndex:
         if outline is None:
             return
         source_file = file_id(path)
+        info = self._import_info(path)
         imported: set[str] = set()
-        for reference in outline.references:
-            if reference.kind != "import":
-                continue
-            target = self._resolve_import(path, outline, reference.target)
-            if target is None or target == source_file:
-                continue
+        for reference, target in info.resolved:
             if target.startswith("pkg:") and not g.has_node(target):
                 g.add_node(
                     target, kind="package", label=target[4:], path="", directory=""
                 )
-            g.add_edge(source_file, target, kind="imports")
+            self._merge_edge(
+                source_file,
+                target,
+                "imports",
+                reference.lines,
+                _display_names(reference, target, info.table),
+            )
             if target.startswith("file:"):
                 imported.add(target[5:])
                 if is_test_path(path) and not is_test_path(target[5:]):
-                    g.add_edge(source_file, target, kind="tests")
+                    g.edges[source_file, target]["kind"] = "tests"
         for reference in outline.references:
             if reference.kind == "import":
                 continue
@@ -542,19 +841,18 @@ class WorkspaceIndex:
                 if reference.source and g.has_node(symbol_id(path, reference.source))
                 else source_file
             )
-            for target in self._resolve_name(path, reference.target, imported):
-                if target == source:
-                    continue
-                kind = (
-                    reference.kind
-                    if reference.kind in {"extends", "implements"}
-                    else "calls"
-                )
-                if not g.has_edge(source, target):
-                    g.add_edge(source, target, kind=kind)
+            kind = (
+                reference.kind
+                if reference.kind in {"extends", "implements"}
+                else "calls"
+            )
+            for target in self._resolve_reference(path, reference, info, imported):
+                if target != source:
+                    self._merge_edge(source, target, kind, reference.lines)
 
     def _rebuild_graph(self) -> None:
         self.graph = nx.DiGraph()
+        self._imports = {}
         self._register_lookups()
         for path, outline in self.outlines.items():
             self._add_file_nodes(path, outline)
@@ -587,9 +885,22 @@ class WorkspaceIndex:
         ]
         g.remove_edges_from(doomed)
 
+    @staticmethod
+    def _module_words(path: str) -> set[str]:
+        """Words an import of ``path`` would contain: its stem, and its folder's
+        name for an index or package file."""
+
+        posix = PurePosixPath(path)
+        words = {posix.stem}
+        if posix.stem in {"index", "__init__", "mod", "lib", "main"}:
+            words.add(posix.parent.name)
+        return {word for word in words if word}
+
     def _apply_incremental(self, changed: set[str], names: set[str]) -> None:
-        # Files whose edges may point into the changed files: importers of
-        # them and files that reference any name they defined before or after.
+        # Files whose edges may point into the changed files: importers of them,
+        # files that reference any name they defined before or after, and files
+        # whose imports could now name them (a new module someone imported).
+        self._imports = {}
         affected: set[str] = set()
         for path in changed:
             node = file_id(path)
@@ -598,11 +909,19 @@ class WorkspaceIndex:
                     data = self.graph.nodes[predecessor]
                     if data.get("kind") == "file":
                         affected.add(str(data["path"]))
+        words: set[str] = set()
+        for path in changed:
+            words |= self._module_words(path)
         for path, outline in self.outlines.items():
             if path in changed:
                 continue
-            if any(reference.target in names for reference in outline.references):
-                affected.add(path)
+            for reference in outline.references:
+                if reference.target in names or (
+                    reference.kind == "import"
+                    and words & set(re.split(r"[./:\\@-]+", reference.target))
+                ):
+                    affected.add(path)
+                    break
         for path in changed:
             old_nodes_prefix = f"sym:{path}#"
             for node in [
@@ -622,6 +941,12 @@ class WorkspaceIndex:
             if current is not None:
                 self._register_file_lookups(path, current)
                 self._add_file_nodes(path, current)
+        self._code_dirs = {
+            ""
+            if str(PurePosixPath(path).parent) == "."
+            else str(PurePosixPath(path).parent)
+            for path in self.outlines
+        }
         for path in affected - changed:
             self._outgoing_name_edges(path)
         for path in changed | affected:
@@ -651,7 +976,17 @@ class WorkspaceIndex:
             }
 
     def snapshot(self) -> CodeGraph:
-        """A copy to analyse without holding the lock."""
+        """A read-only copy to analyse without holding the lock.
+
+        One copy per version, frozen, so repeated questions about an unchanged
+        graph share it -- and the analyses cached on it -- instead of copying
+        the whole graph each time.
+        """
 
         with self._lock:
-            return self.graph.copy()
+            if self._snapshot is None or self._snapshot_version != self.version:
+                snapshot = self.graph.copy()
+                nx.freeze(snapshot)
+                self._snapshot = snapshot
+                self._snapshot_version = self.version
+            return self._snapshot

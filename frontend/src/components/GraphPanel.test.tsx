@@ -52,6 +52,7 @@ function viewNode(id: string, over: Partial<CodeGraphView["nodes"][number]> = {}
     degree: 2,
     rank: 1,
     loc: 10,
+    churn: 0,
     test: false,
     ...over,
   };
@@ -105,6 +106,8 @@ const coreDetails: CodeGraphDetails = {
     },
   ],
   contains: [],
+  outline: [],
+  metrics: { loc: 10, churn: 0, fan_in: 2, fan_out: 0 },
 };
 
 const insights: CodeGraphInsights = {
@@ -123,6 +126,7 @@ const insights: CodeGraphInsights = {
   cycles: [["app/a.py", "app/b.py"]],
   orphans: [],
   communities: [{ id: "community:0", name: "app", size: 2, sample: ["app/core.py"] }],
+  hotspots: [],
 };
 
 describe("GraphPanel", () => {
@@ -224,6 +228,7 @@ describe("GraphPanel", () => {
       file_count: 1,
       tests: ["tests/test_core.py"],
       nodes: [],
+      changed: [],
     });
     render(<GraphPanel workspaceId="ws-1" />);
     const list = await screen.findByRole("list", { name: /Nodes/ });

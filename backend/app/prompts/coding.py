@@ -61,9 +61,11 @@ _CODE_GRAPH = (
     "For structural questions — where is X defined (find_symbol), who calls Y "
     "(callers), what Y calls (callees), how two parts connect (path), what breaks "
     "if Z changes (impact, which also names the tests to run), what a file "
-    "contains (module_summary) — prefer one graph_query call over repeated grep "
-    "sweeps. Before changing a widely used function, check its impact. Use grep "
-    "for exact text and when the graph has no answer."
+    "contains (module_summary), what a file imports and from where (imports), "
+    "who imports a file or function (importers), which files change most "
+    "(hotspots) — prefer one graph_query call over repeated grep sweeps. Before "
+    "changing a widely used function, check its impact. Use grep for exact text "
+    "and when the graph has no answer."
 )
 
 

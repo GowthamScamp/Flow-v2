@@ -121,3 +121,43 @@ def test_missing_names_are_reported_not_raised(answers):
     result = answers(action="module_summary", name="nope.py")
     assert not result.ok and "not in the code graph" in result.error
     assert "Nothing in the graph" in answers(action="callers", name="zzzzqqq").output
+
+
+def test_imports_and_importers_name_what_moves_between_files(answers):
+    imports = answers(action="imports", name="pkg/app.py")
+    assert imports.ok
+    assert "- pkg/core.py: Base, helper (line 1)" in imports.output
+    assert "requests (external)" in imports.output
+    importers = answers(action="importers", name="helper")
+    assert importers.ok
+    assert "- pkg/app.py: helper" in importers.output
+    assert "- tests/test_core.py: helper" in importers.output
+
+
+def test_hotspots_say_when_there_is_no_history(answers):
+    result = answers(action="hotspots")
+    assert result.ok and "no git history" in result.output
+
+
+def test_a_dotted_folder_keeps_its_dot(tmp_path: Path, monkeypatch):
+    # ``lstrip("./")`` turned ``.github/check.py`` into ``github/check.py``.
+    workspace = tmp_path / "ws"
+    (workspace / ".github").mkdir(parents=True)
+    (workspace / ".github" / "check.py").write_text(
+        "def lint():\n    return 1\n", encoding="utf-8"
+    )
+    runtime = CodeGraphRuntime(tmp_path / "data")
+    monkeypatch.setattr(runtime_module, "_runtime", runtime)
+
+    async def go():
+        try:
+            return await GraphQueryTool().execute(
+                {"action": "module_summary", "name": "./.github/check.py"},
+                ToolContext(workspace_dir=str(workspace)),
+            )
+        finally:
+            await runtime.shutdown()
+
+    result = asyncio.run(go())
+    assert result.ok, result.error
+    assert '"path": ".github/check.py"' in result.output

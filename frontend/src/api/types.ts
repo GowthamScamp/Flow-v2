@@ -626,6 +626,8 @@ export interface GraphNodeRef {
   doc?: string | null;
   /** The relationship that led here (`calls`, `imports`...). */
   edge?: string | null;
+  /** An import relationship: the names it brings in. */
+  names?: string[] | null;
   distance?: number | null;
   degree?: number | null;
   rank?: number | null;
@@ -651,19 +653,81 @@ export interface CodeGraphStatus {
   built_at?: number | null;
 }
 
+/** One symbol of a file's outline, with the symbols it contains. */
+export interface CodeGraphOutlineItem {
+  id: string;
+  label: string | null;
+  kind: string | null;
+  line: number | null;
+  end_line: number | null;
+  signature: string | null;
+  children: CodeGraphOutlineItem[];
+}
+
+export interface CodeGraphMetrics {
+  loc: number;
+  /** Commits that touched the file in the last 1,000 (0 without git). */
+  churn: number;
+  fan_in: number;
+  fan_out: number;
+}
+
 export interface CodeGraphDetails extends GraphNodeRef {
   attributes: Record<string, unknown>;
   callers: GraphNodeRef[];
   callees: GraphNodeRef[];
   imports: GraphNodeRef[];
+  /** Files that import this file, or (for a symbol) import it by name. */
   imported_by: GraphNodeRef[];
   extends: GraphNodeRef[];
   subclasses: GraphNodeRef[];
   tested_by: GraphNodeRef[];
   contains: GraphNodeRef[];
+  outline: CodeGraphOutlineItem[];
+  metrics: CodeGraphMetrics | null;
 }
 
-export type CodeGraphLevel = "clusters" | "files" | "symbols";
+/** One file importing another (or a package), with what it brings in. */
+export interface CodeGraphImportLink {
+  source: string;
+  target: string;
+  kind: string;
+  names: string[];
+  lines: number[];
+}
+
+/** One call or inheritance between two pieces of code. */
+export interface CodeGraphEdgePair {
+  source: GraphNodeRef;
+  target: GraphNodeRef;
+  kind: string;
+  lines: number[];
+}
+
+export interface CodeGraphOccurrence {
+  path: string;
+  line: number;
+  kind: string;
+  /** The source line, when it could be read. */
+  text: string | null;
+}
+
+/** Why one drawn node connects to another. */
+export interface CodeGraphEdgeDetails {
+  source: GraphNodeRef;
+  target: GraphNodeRef;
+  kinds: string[];
+  names: string[];
+  imports: CodeGraphImportLink[];
+  pairs: CodeGraphEdgePair[];
+  occurrences: CodeGraphOccurrence[];
+  /** Folders and areas: the file pairs that make up the connection. */
+  files: { source: string; target: string; weight: number }[];
+  /** Relationships found, before the lists were cut short. */
+  total: number;
+}
+
+export type CodeGraphLevel = "clusters" | "folders" | "files" | "symbols";
 export type CodeGraphHidden = "tests" | "vendored" | "generated";
 
 export interface CodeGraphViewNode {
@@ -678,9 +742,13 @@ export interface CodeGraphViewNode {
   degree: number;
   rank: number;
   loc: number;
+  /** Commits touching the node's file(s) in the last 1,000. */
+  churn: number;
   test: boolean;
-  /** Clusters only: how many files the community holds. */
+  /** Clusters and folders: how many files the node holds. */
   size?: number | null;
+  /** Folders: drawn for context, outside the folder that was opened. */
+  context?: boolean;
 }
 
 export interface CodeGraphViewEdge {
@@ -704,6 +772,15 @@ export interface CodeGraphImpact {
   file_count: number;
   tests: string[];
   nodes: GraphNodeRef[];
+  /** An impact of several files: those of them in the graph. */
+  changed: string[];
+}
+
+export interface CodeGraphHotspot {
+  path: string;
+  churn: number;
+  loc: number;
+  score: number;
 }
 
 export interface CodeGraphCommunity {
@@ -719,6 +796,8 @@ export interface CodeGraphInsights {
   cycles: string[][];
   orphans: GraphNodeRef[];
   communities: CodeGraphCommunity[];
+  /** Files that change most and are largest (empty without git history). */
+  hotspots: CodeGraphHotspot[];
 }
 
 export interface CodeGraphOverview {

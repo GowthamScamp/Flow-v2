@@ -155,3 +155,45 @@ def test_rebuild_returns_status(client):
     assert response.status_code == 200
     assert response.json()["state"] in {"building", "ready"}
     _ready(client)
+
+
+def test_a_connection_explains_itself_with_names_and_lines(client):
+    _ready(client)
+    found = client.get(
+        f"{_BASE}/edge",
+        params={"source": "file:pkg/app.py", "target": "file:pkg/core.py"},
+        headers=_HEADERS,
+    )
+    assert found.status_code == 200, found.text
+    body = found.json()
+    assert body["names"] == ["Base", "helper"]
+    first = next(item for item in body["occurrences"] if item["line"] == 1)
+    assert first["text"] == "from pkg.core import Base, helper"
+    missing = client.get(
+        f"{_BASE}/edge",
+        params={"source": "file:nope.py", "target": "file:pkg/core.py"},
+        headers=_HEADERS,
+    )
+    assert missing.status_code == 404
+
+
+def test_the_folders_level_and_the_impact_of_several_files(client):
+    _ready(client)
+    folders = client.get(
+        f"{_BASE}/view", params={"level": "folders"}, headers=_HEADERS
+    ).json()
+    assert folders["level"] == "folders"
+    assert "dir:pkg" in {node["id"] for node in folders["nodes"]}
+    impact = client.post(
+        f"{_BASE}/impact",
+        json={"paths": ["pkg\\core.py", "./web/util.ts"]},
+        headers=_HEADERS,
+    )
+    assert impact.status_code == 200, impact.text
+    body = impact.json()
+    assert body["changed"] == ["pkg/core.py", "web/util.ts"]
+    assert "pkg/app.py" in body["files"] and "web/main.ts" in body["files"]
+    too_many = client.post(
+        f"{_BASE}/impact", json={"paths": ["a.py"] * 501}, headers=_HEADERS
+    )
+    assert too_many.status_code == 422

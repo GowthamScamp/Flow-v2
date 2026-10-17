@@ -32,6 +32,7 @@ import type { components } from "./generated";
 import type {
   AppSettings,
   CodeGraphDetails,
+  CodeGraphEdgeDetails,
   CodeGraphImpact,
   CodeGraphInsights,
   CodeGraphModule,
@@ -216,4 +217,7 @@ export type _CodeGraphOverview = Assert<
 >;
 export type _CodeGraphModule = Assert<
   ConformsAsResponse<Schemas["CodeGraphModule"], CodeGraphModule>
+>;
+export type _CodeGraphEdgeDetails = Assert<
+  ConformsAsResponse<Schemas["CodeGraphEdgeDetails"], CodeGraphEdgeDetails>
 >;
