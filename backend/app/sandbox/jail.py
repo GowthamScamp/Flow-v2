@@ -69,19 +69,30 @@ def resolve_in_jail(workspace_root: str | os.PathLike[str], requested: str) -> P
     """Return the absolute, real path for ``requested`` inside the workspace,
     or raise ``JailError`` if it would escape.
 
-    An absolute ``requested`` is treated as workspace-relative (its leading slash
-    is stripped) rather than honored as a host absolute path — the model only
-    ever addresses the workspace.
+    The model only ever addresses the workspace. An absolute path that lands
+    inside it is honoured -- test output and tracebacks hand the model such
+    paths -- and any other drive path is refused. Any other absolute path is
+    taken as relative to the workspace (its leading slash is stripped).
     """
     root = Path(workspace_root).resolve()
+    resolved_root = _real(root)
+    text = str(requested).replace("\\", "/")
 
-    # Treat an absolute request as relative to the workspace, not the host FS.
-    req = str(requested).replace("\\", "/").lstrip("/")
-    if _WINDOWS and re.match(r"^[A-Za-z]:", req):
-        raise JailError(
-            f'Path "{requested}" is an absolute path on another drive and was '
-            "refused; use a path relative to the workspace."
-        )
+    if _WINDOWS and re.match(r"^[A-Za-z]:", text):
+        _check_components(requested, text[2:].lstrip("/"))
+        absolute = _real(text)
+        if not _inside(absolute, resolved_root):
+            raise JailError(
+                f'Path "{requested}" is outside the workspace and was refused; '
+                "use a path inside the workspace."
+            )
+        return absolute
+    if not _WINDOWS and text.startswith("/"):
+        absolute = _real(text)
+        if _inside(absolute, resolved_root):
+            return absolute
+
+    req = text.lstrip("/")
     _check_components(requested, req)
     candidate = root / req
 
@@ -89,7 +100,6 @@ def resolve_in_jail(workspace_root: str | os.PathLike[str], requested: str) -> P
     # still get jailed. os.path.realpath collapses .. and follows symlinks and
     # junctions.
     resolved = _real(candidate)
-    resolved_root = _real(root)
 
     if not _inside(resolved, resolved_root):
         raise JailError(

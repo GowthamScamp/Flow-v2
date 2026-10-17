@@ -95,9 +95,12 @@ def test_ripgrep_subprocess_does_not_inherit_credentials(tmp_path, monkeypatch):
     monkeypatch.setenv("FLOW_SAFE_SETTING", "kept")
     monkeypatch.setattr(module.subprocess, "Popen", fake_popen)
 
-    result = module._ripgrep("rg", "target", tmp_path, None)
+    result = module._ripgrep("rg", "target", tmp_path, tmp_path, None)
 
     assert result is not None and result.ok
+    # Run from the workspace with nothing on stdin (B-070).
+    assert captured["cwd"] == tmp_path
+    assert captured["stdin"] == module.subprocess.DEVNULL
     environment = captured["env"]
     assert isinstance(environment, dict)
     assert "OPENROUTER_API_KEY" not in environment

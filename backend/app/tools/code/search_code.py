@@ -18,7 +18,12 @@ from ...logging_security import reported_failure
 from ...sandbox.jail import JailError, resolve_in_jail
 from ...sandbox.process import scrubbed_environment
 from ..base import Tool, ToolContext, ToolResult
-from .workspace_files import is_binary, iter_workspace_files, ripgrep_binary
+from .workspace_files import (
+    SKIP_DIRS,
+    is_binary,
+    iter_workspace_files,
+    ripgrep_binary,
+)
 
 _MAX_MATCHES = 200
 _MAX_PATTERN_CHARS = 500
@@ -84,20 +89,35 @@ class SearchCodeTool(Tool):
 
         rg = ripgrep_binary()
         if rg:
-            out = await asyncio.to_thread(_ripgrep, rg, pattern, root, glob)
+            out = await asyncio.to_thread(_ripgrep, rg, pattern, root, workspace, glob)
             if out is not None:
                 return out
 
         return await asyncio.to_thread(_python_search, pattern, root, workspace, glob)
 
 
-def _ripgrep(rg: str, pattern: str, root: Path, glob: Any) -> ToolResult | None:
+def _ripgrep(
+    rg: str, pattern: str, root: Path, workspace: Path, glob: Any
+) -> ToolResult | None:
+    # Run from the workspace on a relative path, so matches come back named
+    # the way every other tool names files (B-070). Given the absolute root,
+    # ripgrep printed absolute paths: the user's profile folder went to the
+    # model, and read_file refused the paths.
+    try:
+        target = root.relative_to(workspace).as_posix() or "."
+    except ValueError:
+        return None
     cmd = [
         rg,
         "--line-number",
         "--no-heading",
         "--color",
         "never",
+        "--path-separator",
+        "/",
+        # .gitignore applies in any folder, as the fallback walk applies it;
+        # ripgrep otherwise reads it only inside a git repository.
+        "--no-require-git",
         "--max-columns",
         str(_MAX_MATCH_LINE_CHARS),
         "--max-columns-preview",
@@ -106,10 +126,15 @@ def _ripgrep(rg: str, pattern: str, root: Path, glob: Any) -> ToolResult | None:
     ]
     if glob:
         cmd += ["--glob", str(glob)]
-    cmd.append(str(root))
+    # Later globs win, so the folders nobody searches stay excluded.
+    for name in sorted(SKIP_DIRS):
+        cmd += ["--glob", f"!{name}/"]
+    cmd.append(target)
     try:
         proc = subprocess.Popen(
             cmd,
+            cwd=workspace,
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             text=True,
@@ -132,7 +157,9 @@ def _ripgrep(rg: str, pattern: str, root: Path, glob: Any) -> ToolResult | None:
         lines: list[str] = []
         try:
             for line in proc.stdout:
-                lines.append(line.rstrip("\r\n")[:_MAX_MATCH_LINE_CHARS])
+                lines.append(
+                    line.rstrip("\r\n").removeprefix("./")[:_MAX_MATCH_LINE_CHARS]
+                )
                 if len(lines) > _MAX_MATCHES:
                     proc.kill()
                     break

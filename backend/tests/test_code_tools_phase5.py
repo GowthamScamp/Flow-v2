@@ -22,7 +22,7 @@ from app.tools.code.git_tool import GitTool
 from app.tools.code.glob_files import GlobTool
 from app.tools.code.read_file import ReadFileTool
 from app.tools.code.search_code import SearchCodeTool
-from app.tools.code.workspace_files import iter_workspace_files
+from app.tools.code.workspace_files import iter_workspace_files, ripgrep_binary
 from app.tools.plan import PlanTool
 from app.tools.registry import ToolRegistry
 from tests.links import directory_link
@@ -74,6 +74,33 @@ def test_a_path_that_moved_outside_after_resolution_is_caught(tmp_path: Path) ->
     ensure_still_in_jail(workspace, target)
     with pytest.raises(JailError):
         ensure_still_in_jail(workspace, tmp_path / "elsewhere" / "file.txt")
+
+
+def test_an_absolute_path_inside_the_workspace_resolves(tmp_path: Path) -> None:
+    # B-071. Test output and tracebacks hand the model absolute paths, and
+    # every drive path was refused as "on another drive", even one inside the
+    # workspace on the same drive.
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.py").write_text("x = 1\n", encoding="utf-8")
+
+    resolved = resolve_in_jail(tmp_path, str(tmp_path / "src" / "a.py"))
+
+    assert resolved == (tmp_path / "src" / "a.py").resolve()
+
+
+def test_a_rooted_path_still_means_the_workspace_root(tmp_path: Path) -> None:
+    resolved = resolve_in_jail(tmp_path, "/src/a.py")
+    assert resolved == (tmp_path / "src" / "a.py").resolve()
+
+
+@pytest.mark.skipif(not WINDOWS, reason="Windows drive paths")
+def test_an_absolute_path_outside_the_workspace_is_refused(tmp_path: Path) -> None:
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    with pytest.raises(JailError, match="outside the workspace"):
+        resolve_in_jail(workspace, str(tmp_path / "elsewhere.txt"))
+    with pytest.raises(JailError):
+        resolve_in_jail(workspace, str(workspace / "notes.txt") + ":hidden")
 
 
 def test_spaces_and_long_names_resolve(tmp_path: Path) -> None:
@@ -199,6 +226,32 @@ async def test_grep_fallback_skips_ignored_and_binary_files(
     )
     assert result.ok
     assert result.output.strip() == "src/app.py:1:TARGET = 1"
+
+
+needs_ripgrep = pytest.mark.skipif(
+    ripgrep_binary() is None, reason="ripgrep is not installed"
+)
+
+
+@needs_ripgrep
+async def test_grep_through_ripgrep_answers_exactly_like_the_fallback(
+    tmp_path: Path,
+) -> None:
+    # B-070. ripgrep was given the absolute workspace path, so it printed
+    # absolute paths -- the user's profile folder went to the model, and
+    # read_file refused the paths -- and outside a git repository it ignored
+    # .gitignore and searched node_modules.
+    _tree(tmp_path)
+    ctx = ToolContext(workspace_dir=str(tmp_path))
+
+    everywhere = await SearchCodeTool().execute({"pattern": "TARGET"}, ctx)
+    in_folder = await SearchCodeTool().execute(
+        {"pattern": "TARGET", "path": "src"}, ctx
+    )
+
+    assert everywhere.ok and in_folder.ok
+    assert everywhere.output.strip() == "src/app.py:1:TARGET = 1"
+    assert in_folder.output.strip() == "src/app.py:1:TARGET = 1"
 
 
 async def test_former_tool_names_still_dispatch(tmp_path: Path) -> None:
