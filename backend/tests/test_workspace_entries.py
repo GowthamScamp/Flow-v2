@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient
 
 from app.audit import reset_audit_log
 from app.services import reset_services
+from tests.links import directory_link
 
 _TOKEN = "test-local-auth-token"
 
@@ -249,6 +250,51 @@ def test_symlink_refusal_branch_holds_without_creating_one(
     assert caught.value.detail["code"] == "path_is_symlink"
     monkeypatch.undo()
     assert (workspace / "src" / "main.py").exists()
+
+
+def test_a_linked_folder_is_not_listed_and_nothing_acts_through_it(
+    api_client, workspace
+):
+    # B-067. To Python a Windows junction is not a symlink, so the tree listed
+    # `alias` under the path of the folder it points at, and deleting the
+    # `alias` row ran rmtree on that folder: the user's real files.
+    (workspace / "orig").mkdir()
+    (workspace / "orig" / "data.txt").write_text("precious", encoding="utf-8")
+    directory_link(workspace / "orig", workspace / "alias")
+
+    tree = api_client.get("/api/v1/workspaces/project/tree", headers=_headers())
+    assert tree.status_code == 200, tree.text
+    names = [entry["name"] for entry in tree.json()["entries"]]
+    assert "orig" in names
+    assert "alias" not in names
+
+    for response in (
+        _delete(api_client, "alias"),
+        _delete(api_client, "alias/data.txt"),
+        _rename(api_client, path="alias", new_path="renamed"),
+        _create(api_client, path="alias/new.txt", kind="file"),
+    ):
+        assert response.status_code == 400, response.text
+        assert response.json()["detail"]["code"] == "path_is_symlink"
+    assert (workspace / "orig" / "data.txt").read_text(encoding="utf-8") == "precious"
+    assert not (workspace / "orig" / "new.txt").exists()
+
+
+def test_explorer_search_does_not_report_a_file_twice_through_a_link(
+    api_client, workspace
+):
+    (workspace / "orig").mkdir()
+    (workspace / "orig" / "data.txt").write_text("needle\n", encoding="utf-8")
+    directory_link(workspace / "orig", workspace / "alias")
+
+    response = api_client.get(
+        "/api/v1/workspaces/project/search",
+        headers=_headers(),
+        params={"q": "needle"},
+    )
+
+    assert response.status_code == 200, response.text
+    assert [match["path"] for match in response.json()["matches"]] == ["orig/data.txt"]
 
 
 def test_entry_routes_require_the_launch_token(api_client, workspace):

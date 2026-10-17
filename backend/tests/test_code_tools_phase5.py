@@ -25,6 +25,7 @@ from app.tools.code.search_code import SearchCodeTool
 from app.tools.code.workspace_files import iter_workspace_files
 from app.tools.plan import PlanTool
 from app.tools.registry import ToolRegistry
+from tests.links import directory_link
 
 WINDOWS = os.name == "nt"
 
@@ -79,6 +80,31 @@ def test_spaces_and_long_names_resolve(tmp_path: Path) -> None:
     folder = "a folder with spaces/" + "n" * 120
     resolved = resolve_in_jail(tmp_path, f"{folder}/file name.txt")
     assert resolved.name == "file name.txt"
+
+
+async def test_file_listings_do_not_follow_a_link_out_of_the_workspace(
+    tmp_path: Path,
+) -> None:
+    # B-068. os.walk walks into a Windows junction even with followlinks=False,
+    # so glob listed files that live outside the workspace.
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    (workspace / "app.py").write_text("x = 1\n", encoding="utf-8")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.py").write_text("token = 'x'\n", encoding="utf-8")
+    directory_link(outside, workspace / "link")
+
+    walked = [
+        path.relative_to(workspace).as_posix()
+        for path in iter_workspace_files(workspace, workspace)
+    ]
+    listed = await GlobTool().execute(
+        {"pattern": "**/*.py"}, ToolContext(workspace_dir=str(workspace))
+    )
+
+    assert walked == ["app.py"]
+    assert listed.output == "app.py"
 
 
 # -- guidance ----------------------------------------------------------------------

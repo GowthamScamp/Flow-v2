@@ -21,7 +21,7 @@ import os
 import shutil
 import subprocess
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from .sandbox.jail import JailError, resolve_in_jail
 from .sandbox.process import scrubbed_environment
@@ -41,10 +41,42 @@ class RollbackResult:
     removed: list[str] = field(default_factory=list)
     #: The state just before the rollback, so the rollback can be undone.
     undo_commit: str | None = None
+    #: Paths left as they are: reached through a link that predates the turn,
+    #: or a file another program holds open.
+    skipped: list[str] = field(default_factory=list)
 
 
 def git_available() -> bool:
     return shutil.which("git") is not None
+
+
+def _is_link(path: Path) -> bool:
+    return path.is_symlink() or path.is_junction()
+
+
+def _leading_link(workspace: Path, relative: str) -> Path | None:
+    """The first folder on the way to ``relative`` that is a link, if any.
+
+    Git walks into a junction as though it were an ordinary folder, so a path
+    the snapshot lists can lead through one. Acting on such a path acts on
+    whatever the link points at.
+    """
+
+    current = workspace
+    for part in PurePosixPath(relative).parts[:-1]:
+        current = current / part
+        if _is_link(current):
+            return current
+    return None
+
+
+def _remove_link(path: Path) -> None:
+    """Remove a link itself, never the folder or file it points at."""
+
+    if path.is_junction() or (os.name == "nt" and path.is_dir()):
+        os.rmdir(path)
+    else:
+        path.unlink()
 
 
 class TurnCheckpoints:
@@ -151,15 +183,51 @@ class TurnCheckpoints:
             if line.strip()
         ]
         removed: list[str] = []
+        skipped: list[str] = []
         for relative in created:
+            link = _leading_link(workspace, relative)
+            if link is not None:
+                # Reached through a link: deleting the file would delete what
+                # the link points at. A link the checkpoint did not have is the
+                # turn's own, so it goes -- as a link.
+                key = link.relative_to(workspace).as_posix()
+                if key in removed or key in skipped:
+                    continue
+                try:
+                    if self._tracked(workspace, commit, key):
+                        skipped.append(key)
+                    else:
+                        _remove_link(link)
+                        removed.append(key)
+                except OSError:
+                    skipped.append(key)
+                continue
+            candidate = workspace / relative
             try:
-                target = resolve_in_jail(workspace, relative)
+                if _is_link(candidate):
+                    _remove_link(candidate)
+                else:
+                    target = resolve_in_jail(workspace, relative)
+                    if not target.is_file():
+                        continue
+                    target.unlink()
+                removed.append(relative)
             except JailError:
                 continue
-            if target.is_file() or target.is_symlink():
-                target.unlink()
-                removed.append(relative)
-        restore = [path for path in changed if path not in set(created)]
+            except OSError:
+                # Held open by another program: leave it rather than stop
+                # halfway with the rest of the workspace not yet restored.
+                skipped.append(relative)
+        created_paths = set(created)
+        restore: list[str] = []
+        for path in changed:
+            if path in created_paths:
+                continue
+            if _leading_link(workspace, path) is not None:
+                # `git checkout` would write through the link into its target.
+                skipped.append(path)
+            else:
+                restore.append(path)
         if restore:
             # Paths on stdin: a long list would overflow a Windows command line.
             self._run(
@@ -170,7 +238,18 @@ class TurnCheckpoints:
                 "--pathspec-file-nul",
                 stdin_text="\0".join(restore),
             )
-        return RollbackResult(restored=len(restore), removed=removed, undo_commit=undo)
+        return RollbackResult(
+            restored=len(restore), removed=removed, undo_commit=undo, skipped=skipped
+        )
+
+    def _tracked(self, workspace: Path, commit: str, relative: str) -> bool:
+        """Whether the checkpoint has anything at this path."""
+
+        try:
+            self._run(workspace, "cat-file", "-e", f"{commit}:{relative}")
+        except CheckpointError:
+            return False
+        return True
 
     async def rollback(self, workspace: str | Path, commit: str) -> RollbackResult:
         return await asyncio.to_thread(self._rollback_sync, Path(workspace), commit)

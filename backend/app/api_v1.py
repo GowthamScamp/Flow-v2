@@ -16,7 +16,7 @@ import time
 import weakref
 from collections import deque
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
 import httpx
@@ -795,15 +795,23 @@ async def workspace_tree(
         except OSError:
             return output
         for entry in entries:
-            if counter[0] >= 2_000 or entry.name in skip or entry.is_symlink():
+            # A Windows junction is not a symlink to Python, but it is a link:
+            # listed, it would be shown under the path of what it points at.
+            if (
+                counter[0] >= 2_000
+                or entry.name in skip
+                or entry.is_symlink()
+                or entry.is_junction()
+            ):
                 continue
             try:
-                candidate = resolve_in_jail(
-                    root, Path(entry.path).relative_to(root).as_posix()
-                )
+                listed = Path(entry.path).relative_to(root).as_posix()
+                candidate = resolve_in_jail(root, listed)
             except (JailError, ValueError, OSError):
                 continue
             relative = candidate.relative_to(root).as_posix()
+            if os.path.normcase(relative) != os.path.normcase(listed):
+                continue
             is_dir = entry.is_dir(follow_symlinks=False)
             node: dict[str, Any] = {
                 "name": entry.name,
@@ -926,11 +934,12 @@ async def save_workspace_file(workspace_id: str, request: FileWrite) -> dict[str
 def _explorer_target(root: Path, requested: str) -> Path:
     """Resolve one explorer target, refusing everything the jail cannot vouch for.
 
-    ``resolve_in_jail`` follows symlinks, so a link inside the workspace pointing
+    ``resolve_in_jail`` follows links, so a link inside the workspace pointing
     inside it resolves to its target — renaming or deleting through one would act
     on something other than the row the user clicked. The tree endpoint already
-    hides symlinks, so refusing them here costs nothing and keeps the operation
-    equal to what was displayed.
+    hides links, so refusing any path that passes through one (a symlink, or a
+    Windows junction, which Python does not count as a symlink) costs nothing
+    and keeps the operation equal to what was displayed.
     """
     try:
         target = resolve_in_jail(root, requested)
@@ -946,8 +955,14 @@ def _explorer_target(root: Path, requested: str) -> Path:
                 "message": "The workspace root itself cannot be modified.",
             },
         )
-    literal = Path(str(root)) / str(requested).replace("\\", "/").lstrip("/")
-    if literal.is_symlink() or target.is_symlink():
+    current = Path(str(root))
+    through_link = target.is_symlink()
+    for part in PurePosixPath(str(requested).replace("\\", "/").lstrip("/")).parts:
+        current = current / part
+        if current.is_symlink() or current.is_junction():
+            through_link = True
+            break
+    if through_link:
         raise HTTPException(
             status_code=400,
             detail={
@@ -1146,10 +1161,13 @@ async def search_workspace(
             "graphify-out",
         }
         for directory, dirs, files in os.walk(root):
+            # os.walk walks into a Windows junction even without followlinks.
             dirs[:] = [
                 name
                 for name in dirs
-                if name not in skip and not Path(directory, name).is_symlink()
+                if name not in skip
+                and not Path(directory, name).is_symlink()
+                and not Path(directory, name).is_junction()
             ]
             for filename in files:
                 raw_path = Path(directory, filename)

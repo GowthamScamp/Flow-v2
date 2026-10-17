@@ -25,8 +25,15 @@ from app.settings import (
     permission_preset,
 )
 from app.tools.code.policy import Verdict, command_allowlisted, evaluate_command
+from tests.links import directory_link
 
 needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git not installed")
+
+
+def _present(path: Path) -> bool:
+    """Whether anything is at ``path``, a dangling link included."""
+
+    return path.exists() or path.is_symlink() or path.is_junction()
 
 
 # -- turn checkpoints ---------------------------------------------------------------
@@ -101,6 +108,90 @@ async def test_unknown_checkpoint_ids_are_refused(tmp_path: Path) -> None:
         await checkpoints.rollback(workspace, "--orphan")
     with pytest.raises(CheckpointError):
         await checkpoints.rollback(workspace, "0" * 40)
+
+
+@needs_git
+async def test_rollback_removes_a_link_the_turn_made_not_what_it_points_at(
+    tmp_path: Path,
+) -> None:
+    # B-066. Git snapshots the files behind a junction as if they were the
+    # folder's own, so rolling back `mklink /J alias orig` used to "remove the
+    # new file alias/data.txt" -- by deleting orig/data.txt, the user's original.
+    workspace = tmp_path / "ws"
+    (workspace / "orig").mkdir(parents=True)
+    (workspace / "orig" / "data.txt").write_text("precious\n", encoding="utf-8")
+    checkpoints = TurnCheckpoints(tmp_path / "data")
+    before = await checkpoints.snapshot(workspace, "before run r1")
+    directory_link(workspace / "orig", workspace / "alias")  # what the turn did
+
+    result = await checkpoints.rollback(workspace, before)
+
+    assert (workspace / "orig" / "data.txt").read_text(encoding="utf-8") == (
+        "precious\n"
+    )
+    assert not _present(workspace / "alias")
+    assert result.removed == ["alias"]
+
+
+@needs_git
+async def test_rollback_restores_real_paths_and_leaves_an_existing_link(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "ws"
+    (workspace / "orig").mkdir(parents=True)
+    (workspace / "orig" / "data.txt").write_text("v1\n", encoding="utf-8")
+    directory_link(workspace / "orig", workspace / "alias")  # the user's own
+    checkpoints = TurnCheckpoints(tmp_path / "data")
+    before = await checkpoints.snapshot(workspace, "before run r1")
+    (workspace / "orig" / "data.txt").write_text("v2\n", encoding="utf-8")
+
+    result = await checkpoints.rollback(workspace, before)
+
+    assert (workspace / "orig" / "data.txt").read_text(encoding="utf-8") == "v1\n"
+    assert _present(workspace / "alias")
+    assert "orig/data.txt" not in result.skipped
+
+
+@needs_git
+async def test_rollback_unlinks_a_file_link_without_touching_its_target(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    (workspace / "real.txt").write_text("precious\n", encoding="utf-8")
+    checkpoints = TurnCheckpoints(tmp_path / "data")
+    before = await checkpoints.snapshot(workspace, "before run r1")
+    try:
+        (workspace / "link.txt").symlink_to(workspace / "real.txt")
+    except OSError:
+        pytest.skip("creating a file symlink needs elevation here")
+
+    result = await checkpoints.rollback(workspace, before)
+
+    assert (workspace / "real.txt").read_text(encoding="utf-8") == "precious\n"
+    assert not _present(workspace / "link.txt")
+    assert result.removed == ["link.txt"]
+
+
+@needs_git
+async def test_a_file_that_cannot_be_removed_does_not_stop_the_rollback(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    (workspace / "keep.txt").write_text("original\n", encoding="utf-8")
+    checkpoints = TurnCheckpoints(tmp_path / "data")
+    before = await checkpoints.snapshot(workspace, "before run r1")
+    (workspace / "keep.txt").write_text("changed\n", encoding="utf-8")
+    (workspace / "held.txt").write_text("created\n", encoding="utf-8")
+
+    # An open handle is what an editor or a running process holds; Windows
+    # refuses to delete the file, elsewhere the delete simply succeeds.
+    with (workspace / "held.txt").open(encoding="utf-8"):
+        result = await checkpoints.rollback(workspace, before)
+
+    assert (workspace / "keep.txt").read_text(encoding="utf-8") == "original\n"
+    assert ("held.txt" in result.removed) != ("held.txt" in result.skipped)
 
 
 # -- verification ------------------------------------------------------------------

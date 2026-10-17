@@ -115,16 +115,35 @@ def iter_workspace_files(root: Path, workspace: Path) -> Iterator[Path]:
         dirs[:] = sorted(
             name
             for name in dirs
-            if name not in SKIP_DIRS and not ignored(here / name, True)
+            if name not in SKIP_DIRS
+            and not _is_link(here / name)
+            and not ignored(here / name, True)
         )
         for name in sorted(files):
             path = here / name
-            if ignored(path, False):
+            if ignored(path, False) or _links_outside(path, workspace):
                 continue
             yield path
             count += 1
             if count >= MAX_WALK_FILES:
                 return
+
+
+def _is_link(path: Path) -> bool:
+    # followlinks=False is not enough: os.walk still walks into a Windows
+    # junction, because Python does not count one as a symlink.
+    return path.is_symlink() or path.is_junction()
+
+
+def _links_outside(path: Path, workspace: Path) -> bool:
+    """Whether ``path`` is a file link whose target lies outside the workspace."""
+
+    if not path.is_symlink():
+        return False
+    try:
+        return not path.resolve().is_relative_to(workspace)
+    except (OSError, RuntimeError):
+        return True
 
 
 def is_binary(path: Path) -> bool:

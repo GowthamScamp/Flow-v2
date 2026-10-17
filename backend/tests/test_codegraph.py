@@ -17,6 +17,7 @@ from app.codegraph import services
 from app.codegraph.extract import extract, language_of
 from app.codegraph.index import WorkspaceIndex, is_test_path
 from app.codegraph.runtime import CodeGraphRuntime
+from tests.links import directory_link
 
 CORE = '''"""Core helpers."""
 
@@ -322,6 +323,30 @@ def test_areas_are_named_after_their_dominant_folder(index: WorkspaceIndex):
     assert {area["name"] for area in areas} <= {"pkg", "tests", "web", "root"}
     clusters = services.view(graph, level="clusters")
     assert [node["label"] for node in clusters["nodes"]] == [a["name"] for a in areas]
+
+
+def test_code_behind_a_link_out_of_the_workspace_is_not_indexed(tmp_path: Path):
+    # B-068. The indexer reads every file the workspace walk yields, and the
+    # walk followed a Windows junction out of the workspace: outside code was
+    # parsed, and its symbols answered graph queries.
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    (workspace / "app.py").write_text(
+        "def visible():\n    return 1\n", encoding="utf-8"
+    )
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.py").write_text(
+        "def hidden():\n    return 2\n", encoding="utf-8"
+    )
+    directory_link(outside, workspace / "link")
+
+    built = WorkspaceIndex(workspace, tmp_path / "data")
+    built.build()
+
+    paths = {data.get("path") for _node, data in built.snapshot().nodes(data=True)}
+    assert "app.py" in paths
+    assert not any(str(path or "").startswith("link") for path in paths)
 
 
 def test_module_summary(index: WorkspaceIndex):

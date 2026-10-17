@@ -132,6 +132,7 @@ async def rollback_turn(
         "run_id": run_id,
         "restored": result.restored,
         "removed": result.removed,
+        "skipped": result.skipped,
     }
 
 
