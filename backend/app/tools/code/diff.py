@@ -29,12 +29,34 @@ class WriteConflictError(Exception):
 @dataclass(frozen=True)
 class FileSnapshot:
     exists: bool
+    #: The text with its line endings normalised to LF, as tools and diffs see it.
     content: str
     sha256: str | None
+    #: The line ending the file is written with on disk.
+    newline: str = "\n"
 
 
 def content_hash(content: str) -> str:
     return hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
+def normalized_newlines(text: str) -> str:
+    """``text`` with every line ending as LF: the form all file hashes cover."""
+
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def text_hash(raw: str) -> str:
+    """The hash the file tools report and check, whatever the line endings."""
+
+    return content_hash(normalized_newlines(raw))
+
+
+def _line_ending(raw: str) -> str:
+    """CRLF when most of the file's line breaks are CRLF, otherwise LF."""
+
+    crlf = raw.count("\r\n")
+    return "\r\n" if crlf and crlf * 2 >= raw.count("\n") else "\n"
 
 
 def read_snapshot(path: Path) -> FileSnapshot:
@@ -42,8 +64,14 @@ def read_snapshot(path: Path) -> FileSnapshot:
         return FileSnapshot(exists=False, content="", sha256=None)
     if path.is_dir():
         raise OSError("target is a directory")
-    content = path.read_text(encoding="utf-8")
-    return FileSnapshot(exists=True, content=content, sha256=content_hash(content))
+    raw = path.read_bytes().decode("utf-8")
+    content = normalized_newlines(raw)
+    return FileSnapshot(
+        exists=True,
+        content=content,
+        sha256=content_hash(content),
+        newline=_line_ending(raw),
+    )
 
 
 def atomic_write_text(
@@ -56,19 +84,30 @@ def atomic_write_text(
 ) -> str:
     """Atomically replace ``path`` iff it still matches the reviewed snapshot.
 
+    An existing file keeps its own line endings (B-069): ``content`` arrives
+    with LF endings, as every tool and the editor see a file, and writing it
+    as given turned one changed line of a CRLF file into a change to every
+    line. A new file is written exactly as given. Returns the hash of the
+    written text in the form ``read_snapshot`` reports.
+
     With ``jail_root``, the path is re-confirmed inside the workspace just
     before the rename, closing the window between resolving it and writing.
     """
     current = read_snapshot(path)
     if current.exists != expected_exists or current.sha256 != expected_sha256:
         raise WriteConflictError("file changed after the edit was prepared")
+    data = (
+        normalized_newlines(content).replace("\n", current.newline)
+        if current.exists
+        else content
+    )
 
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temp_name = tempfile.mkstemp(prefix=f".{path.name}.flow-", dir=path.parent)
     temp_path = Path(temp_name)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
-            handle.write(content)
+            handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
         if path.exists():
@@ -83,7 +122,7 @@ def atomic_write_text(
         if jail_root is not None:
             ensure_still_in_jail(jail_root, path)
         os.replace(temp_path, path)
-        return content_hash(content)
+        return text_hash(content)
     finally:
         with contextlib.suppress(OSError):
             temp_path.unlink(missing_ok=True)

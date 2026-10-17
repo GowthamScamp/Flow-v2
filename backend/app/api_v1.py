@@ -894,7 +894,7 @@ async def save_workspace_file(workspace_id: str, request: FileWrite) -> dict[str
         # replacement so a swapped parent symlink cannot silently retarget a write.
         if resolve_in_jail(root, request.path) != target:
             raise WriteConflictError("workspace path changed")
-        await asyncio.to_thread(
+        written_sha256 = await asyncio.to_thread(
             atomic_write_text,
             target,
             request.content,
@@ -921,12 +921,12 @@ async def save_workspace_file(workspace_id: str, request: FileWrite) -> dict[str
         workspace_id=workspace_id,
         path=relative_path,
         before_sha256=request.expected_sha256,
-        after_sha256=content_hash(request.content),
+        after_sha256=written_sha256,
         actor="local_user",
     )
     return {
         "path": relative_path,
-        "sha256": content_hash(request.content),
+        "sha256": written_sha256,
         "saved": True,
     }
 

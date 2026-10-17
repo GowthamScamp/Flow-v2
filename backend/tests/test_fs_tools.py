@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from app.tools.base import ApprovalMode, ToolContext
@@ -121,3 +123,93 @@ async def test_edit_ambiguous_requires_unique(tmp_path):
         _ctx(tmp_path),
     )
     assert r2.ok and (tmp_path / "c.py").read_text() == "b\nb\n"
+
+
+# -- line endings (B-069) -------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_edit_keeps_a_files_crlf_line_endings(tmp_path):
+    # B-069. An edit used to rewrite a CRLF file with LF endings: the review
+    # showed one changed line while every line changed on disk.
+    path = tmp_path / "win.txt"
+    path.write_bytes(b"alpha\r\nbeta\r\ngamma\r\n")
+
+    result = await EditFileTool().execute(
+        {"file_path": "win.txt", "old_string": "beta", "new_string": "BETA"},
+        _ctx(tmp_path),
+    )
+
+    assert result.ok, result.error
+    assert path.read_bytes() == b"alpha\r\nBETA\r\ngamma\r\n"
+
+
+@pytest.mark.asyncio
+async def test_an_edit_spanning_lines_matches_and_keeps_crlf(tmp_path):
+    path = tmp_path / "win.txt"
+    path.write_bytes(b"one\r\ntwo\r\nthree\r\n")
+
+    result = await EditFileTool().execute(
+        {"file_path": "win.txt", "old_string": "one\ntwo", "new_string": "1\n2"},
+        _ctx(tmp_path),
+    )
+
+    assert result.ok, result.error
+    assert path.read_bytes() == b"1\r\n2\r\nthree\r\n"
+
+
+@pytest.mark.asyncio
+async def test_overwriting_keeps_crlf_and_a_new_file_is_written_as_given(tmp_path):
+    existing = tmp_path / "win.txt"
+    existing.write_bytes(b"one\r\ntwo\r\n")
+    ctx = _ctx(tmp_path)
+
+    overwritten = await WriteFileTool().execute(
+        {"file_path": "win.txt", "content": "one\ntwo\nthree\n"}, ctx
+    )
+    created = await WriteFileTool().execute(
+        {"file_path": "new.txt", "content": "a\nb\n"}, ctx
+    )
+
+    assert overwritten.ok and created.ok
+    assert existing.read_bytes() == b"one\r\ntwo\r\nthree\r\n"
+    assert (tmp_path / "new.txt").read_bytes() == b"a\nb\n"
+
+
+@pytest.mark.asyncio
+async def test_an_lf_file_changes_only_where_it_was_edited(tmp_path):
+    path = tmp_path / "unix.txt"
+    path.write_bytes(b"alpha\nbeta\n")
+
+    result = await EditFileTool().execute(
+        {"file_path": "unix.txt", "old_string": "beta", "new_string": "BETA"},
+        _ctx(tmp_path),
+    )
+
+    assert result.ok, result.error
+    assert path.read_bytes() == b"alpha\nBETA\n"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("raw", [b"alpha\r\nbeta\r\n", b"alpha\nbeta\n"])
+async def test_the_hash_read_file_reports_is_the_one_edits_check(tmp_path, raw):
+    # B-069. read_file hashed the raw bytes and edit_file the text with its
+    # line endings normalised: on a CRLF file the hash a model was given was
+    # always refused, and reading again returned the same one.
+    (tmp_path / "f.txt").write_bytes(raw)
+    ctx = _ctx(tmp_path)
+
+    read = await ReadFileTool().execute({"file_path": "f.txt"}, ctx)
+    digest = re.search(r"\[sha256: ([0-9a-f]{64})\]", read.output or "")
+    assert digest is not None
+    edit = await EditFileTool().execute(
+        {
+            "file_path": "f.txt",
+            "old_string": "beta",
+            "new_string": "BETA",
+            "expected_sha256": digest.group(1),
+        },
+        ctx,
+    )
+
+    assert edit.ok, edit.error

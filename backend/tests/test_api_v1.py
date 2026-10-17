@@ -470,6 +470,85 @@ def test_file_checkpoint_revert_is_bound_integrity_checked_and_idempotent(
     assert target.read_text(encoding="utf-8") == "before\n"
 
 
+def test_saving_a_crlf_file_in_the_editor_keeps_its_line_endings(api_client, tmp_path):
+    # B-069. The editor receives text with LF endings, and saving wrote them
+    # back as LF: one changed line turned every line of the file into a diff.
+    client, _ = api_client
+    workspace = tmp_path / "crlf-project"
+    workspace.mkdir()
+    path = workspace / "win.txt"
+    path.write_bytes(b"one\r\ntwo\r\n")
+    _register_workspace(client, workspace, "crlf")
+
+    opened = client.get(
+        "/api/v1/workspaces/crlf/file", headers=_headers(), params={"path": "win.txt"}
+    )
+    assert opened.json()["content"] == "one\ntwo\n"
+    saved = client.put(
+        "/api/v1/workspaces/crlf/file",
+        headers=_headers(),
+        json={
+            "path": "win.txt",
+            "content": "one\nTWO\n",
+            "expected_sha256": opened.json()["sha256"],
+        },
+    )
+
+    assert saved.status_code == 200, saved.text
+    assert path.read_bytes() == b"one\r\nTWO\r\n"
+    reopened = client.get(
+        "/api/v1/workspaces/crlf/file", headers=_headers(), params={"path": "win.txt"}
+    )
+    assert saved.json()["sha256"] == reopened.json()["sha256"]
+
+
+def test_reverting_a_checkpoint_keeps_the_files_line_endings(api_client, tmp_path):
+    client, cfg = api_client
+    workspace_path = tmp_path / "crlf-checkpoint"
+    workspace_path.mkdir()
+    target = workspace_path / "win.txt"
+    target.write_bytes(b"after\r\n")
+    workspace = _register_workspace(client, workspace_path, "crlf-checkpoint")
+    store = SessionStore(cfg.db_path)
+
+    async def seed():
+        session_id = await store.create_session(
+            "coding",
+            "Checkpoint",
+            workspace_profile_id=workspace["id"],
+            workspace_snapshot=workspace,
+        )
+        await store.upsert_artifact(
+            "checkpoint-crlf",
+            session_id,
+            run_id="run-crlf",
+            kind="file_checkpoint",
+            title="Checkpoint · win.txt",
+            content="before\n",
+            metadata={
+                "path": "win.txt",
+                "workspace_profile_id": workspace["id"],
+                "workspace_root": canonical_workspace_key(workspace_path),
+                "before_exists": True,
+                "before_sha256": content_hash("before\n"),
+                "after_sha256": content_hash("after\n"),
+                "diff": "",
+                "reverted": False,
+                "revert_state": "ready",
+            },
+        )
+        return session_id
+
+    session_id = asyncio.run(seed())
+    reverted = client.post(
+        f"/api/v1/sessions/{session_id}/checkpoints/checkpoint-crlf/revert",
+        headers=_headers(),
+    )
+
+    assert reverted.status_code == 200, reverted.text
+    assert target.read_bytes() == b"before\r\n"
+
+
 def test_file_checkpoint_rejects_rebind_and_tampered_preimage(api_client, tmp_path):
     client, cfg = api_client
     first_root = tmp_path / "first-project"

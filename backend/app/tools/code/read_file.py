@@ -10,6 +10,7 @@ from typing import Any, ClassVar
 from ...prompts.coding import nested_guidance
 from ...sandbox.jail import JailError, resolve_in_jail
 from ..base import Tool, ToolContext, ToolResult
+from .diff import text_hash
 
 _MAX_READABLE_BYTES = 16 * 1024 * 1024
 _MAX_LINES = 2_000
@@ -112,10 +113,14 @@ def is_binary_file(path: Path) -> bool:
 
 
 def _read_window(path: Path, offset: int, limit: int) -> tuple[list[str], str, bool]:
-    hasher = hashlib.sha256()
-    with path.open("rb") as handle:
-        while chunk := handle.read(1024 * 1024):
-            hasher.update(chunk)
+    data = path.read_bytes()
+    try:
+        # The hash edit_file and write_file check: of the text with LF line
+        # endings (B-069). The raw bytes of a CRLF file hash differently, so a
+        # model passing back what it was shown was refused every time.
+        digest = text_hash(data.decode("utf-8"))
+    except UnicodeDecodeError:
+        digest = hashlib.sha256(data).hexdigest()
 
     output: list[str] = []
     output_bytes = 0
@@ -139,7 +144,7 @@ def _read_window(path: Path, offset: int, limit: int) -> tuple[list[str], str, b
                     break
                 output.append(rendered)
                 output_bytes += len(encoded) + 1
-    return output, hasher.hexdigest(), truncated
+    return output, digest, truncated
 
 
 def _int(value: Any, fallback: int) -> int:
