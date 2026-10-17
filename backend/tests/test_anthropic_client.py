@@ -22,7 +22,7 @@ from app.llm.base import (
 from app.llm.errors import ProviderConfigurationError
 from app.llm.factory import build_provider_client
 from app.llm.http_utils import ProviderProtocolError
-from app.settings import MemorySecretStore, ProviderProfile
+from app.settings import MemorySecretStore, ProviderCapabilities, ProviderProfile
 from app.tools.base import ToolContext
 from app.tools.echo import EchoTool
 from app.tools.registry import ToolRegistry
@@ -379,7 +379,10 @@ async def test_sse_overload_retry_and_never_retry_visible_output(prefix, expecte
         ),
         (
             ReasoningOptions(effort="high"),
-            {"thinking": {"type": "adaptive"}, "output_config": {"effort": "high"}},
+            {
+                "thinking": {"type": "adaptive", "display": "summarized"},
+                "output_config": {"effort": "high"},
+            },
         ),
         (ReasoningOptions(effort="none"), {"thinking": {"type": "disabled"}}),
     ],
@@ -401,6 +404,121 @@ async def test_reasoning_controls_omit_incompatible_sampling(reasoning, expected
     assert expected.items() <= bodies[0].items()
     if reasoning.effort != "none":
         assert "temperature" not in bodies[0]
+
+
+# B-072. What the Models API reports decides what a request may carry. Current
+# Claude models take adaptive thinking but no manual budgets, and they reject
+# sampling parameters: the default temperature failed every request on them,
+# the connection test included.
+CURRENT = ProviderCapabilities(
+    reasoning=True,
+    thinking_budget=False,
+    reasoning_efforts=["low", "medium", "high", "xhigh", "max"],
+)
+LEGACY = ProviderCapabilities(reasoning=True, thinking_budget=True)
+
+
+async def _sent(req, *, capabilities=None, events=None):
+    bodies = []
+
+    def handler(sent):
+        bodies.append(json.loads(sent.content))
+        return httpx.Response(200, content=sse(events or text_events()))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = adapter(http, capabilities=capabilities)
+        received = [event async for event in client.stream(req)]
+    return bodies, received
+
+
+@pytest.mark.asyncio
+async def test_a_current_model_gets_no_sampling_and_visible_thinking():
+    bodies, _ = await _sent(request(max_tokens=4096), capabilities=CURRENT)
+
+    assert "temperature" not in bodies[0]
+    # Thinking is always on there and its text is omitted unless asked for:
+    # the thinking card stayed empty through a long pause.
+    assert bodies[0]["thinking"] == {"type": "adaptive", "display": "summarized"}
+    assert "output_config" not in bodies[0]
+
+
+@pytest.mark.asyncio
+async def test_an_effort_on_a_current_model_is_adaptive_and_summarized():
+    bodies, _ = await _sent(
+        request(reasoning=ReasoningOptions(effort="high"), max_tokens=4096),
+        capabilities=CURRENT,
+    )
+
+    assert bodies[0]["thinking"] == {"type": "adaptive", "display": "summarized"}
+    assert bodies[0]["output_config"] == {"effort": "high"}
+    assert "temperature" not in bodies[0]
+
+
+@pytest.mark.asyncio
+async def test_a_model_with_manual_budgets_keeps_sampling_and_no_default_thinking():
+    bodies, _ = await _sent(request(max_tokens=4096), capabilities=LEGACY)
+
+    assert bodies[0]["temperature"] == 0.2
+    assert "thinking" not in bodies[0]
+
+
+@pytest.mark.asyncio
+async def test_unknown_capabilities_send_neither_sampling_nor_thinking():
+    bodies, _ = await _sent(request(max_tokens=4096))
+
+    assert "temperature" not in bodies[0]
+    assert "thinking" not in bodies[0]
+
+
+@pytest.mark.asyncio
+async def test_helper_calls_stay_without_requested_thinking():
+    # Titles, compaction and the probe ask for no reasoning explicitly.
+    bodies, _ = await _sent(
+        request(reasoning=ReasoningOptions(), max_tokens=24), capabilities=CURRENT
+    )
+
+    assert "thinking" not in bodies[0]
+    assert "temperature" not in bodies[0]
+
+
+@pytest.mark.asyncio
+async def test_the_connection_test_sends_no_temperature_to_a_current_model():
+    bodies = []
+
+    def handler(sent):
+        bodies.append(json.loads(sent.content))
+        return httpx.Response(200, content=sse(text_events()))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        await adapter(http, capabilities=CURRENT).probe_chat()
+
+    assert "temperature" not in bodies[0]
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_is_reported_rather_than_returned_as_an_empty_answer():
+    events = [
+        start(),
+        *block(0, {"type": "text", "text": ""}, {"type": "text_delta", "text": "I"}),
+        frame(
+            "message_delta",
+            delta={
+                "stop_reason": "refusal",
+                "stop_details": {"type": "refusal", "category": "cyber"},
+            },
+            usage={"output_tokens": 2},
+        ),
+        frame("message_stop"),
+    ]
+
+    _, received = await _sent(
+        request(max_tokens=4096), capabilities=CURRENT, events=events
+    )
+
+    done = result(received)
+    assert done.stop_reason == "error"
+    assert done.error_code == "provider_refused"
+    assert "cyber" in (done.error or "")
 
 
 @pytest.mark.asyncio

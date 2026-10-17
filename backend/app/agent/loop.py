@@ -522,7 +522,10 @@ class AgentLoop:
                     content=f"User: {prompt[:2_000]}\n\nAssistant: {answer[:2_000]}",
                 ),
             ],
-            max_tokens=24,
+            # Room for a model that thinks before it answers: 24 tokens went on
+            # its thinking, and no title was written. A model that does not
+            # think still stops after the few words it is asked for.
+            max_tokens=1_024,
             temperature=0.2,
             reasoning=ReasoningOptions(),
         )

@@ -297,6 +297,81 @@ async def test_openai_compatible_retries_transient_http_failure():
 
 
 @pytest.mark.asyncio
+async def test_a_parameter_the_model_refuses_is_dropped_and_the_request_resent():
+    # B-073. OpenAI's own catalogue lists no supported parameters, so the
+    # default temperature reached models that take only their default and
+    # every request failed. The structured 400 names the parameter.
+    payloads: list[dict[str, object]] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        payloads.append(payload)
+        if "temperature" in payload:
+            return httpx.Response(
+                400,
+                json={
+                    "error": {
+                        "message": "Unsupported value: 'temperature' does not "
+                        "support 0.2 with this model.",
+                        "type": "invalid_request_error",
+                        "param": "temperature",
+                        "code": "unsupported_value",
+                    }
+                },
+            )
+        return httpx.Response(
+            200,
+            content=(
+                'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}'
+                "\n\ndata: [DONE]\n\n"
+            ),
+        )
+
+    request = CompletionRequest(messages=[ChatMessage(role="user", content="hi")])
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = OpenAICompatibleClient(
+            api_key="key", model="m", client=http, max_retries=0
+        )
+        first = await _collect(client, request)
+        second = await _collect(client, request)
+
+    assert [event.type for event in first] == ["text_delta", "done"]
+    assert [event.type for event in second] == ["text_delta", "done"]
+    assert ["temperature" in payload for payload in payloads] == [True, False, False]
+
+
+@pytest.mark.asyncio
+async def test_other_bad_requests_are_not_resent():
+    calls = 0
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(
+            400,
+            json={
+                "error": {
+                    "message": "messages must not be empty",
+                    "type": "invalid_request_error",
+                    "param": "messages",
+                    "code": "invalid_value",
+                }
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = OpenAICompatibleClient(
+            api_key="key", model="m", client=http, max_retries=0
+        )
+        events = await _collect(
+            client, CompletionRequest(messages=[ChatMessage(role="user", content="hi")])
+        )
+
+    assert calls == 1
+    assert events[-1].type == "done" and events[-1].result.stop_reason == "error"
+
+
+@pytest.mark.asyncio
 async def test_openai_compatible_does_not_retry_after_reasoning_is_visible():
     calls = 0
 

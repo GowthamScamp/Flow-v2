@@ -103,6 +103,8 @@ class OpenAICompatibleClient:
         self._capabilities = capabilities or ProviderCapabilities()
         self._reasoning = reasoning
         self._supports_tools = supports_tools
+        # Optional parameters this provider rejected for this model (B-073).
+        self._refused_parameters: set[str] = set()
         self._retry_policy = RetryPolicy(
             max_retries=max_retries, base_backoff=base_backoff
         )
@@ -209,15 +211,29 @@ class OpenAICompatibleClient:
             )
             return
 
-        async with aclosing(
-            stream_with_retry(
-                lambda: self._stream_once(request),
-                policy=self._retry_policy,
-                format_error=self._friendly_error,
-            )
-        ) as stream:
-            async for event in stream:
-                yield event
+        for attempt in range(2):
+            refused = len(self._refused_parameters)
+            async with aclosing(
+                stream_with_retry(
+                    lambda: self._stream_once(request),
+                    policy=self._retry_policy,
+                    format_error=self._friendly_error,
+                )
+            ) as stream:
+                async for event in stream:
+                    if (
+                        attempt == 0
+                        and event.type == "done"
+                        and event.result.stop_reason == "error"
+                        and len(self._refused_parameters) > refused
+                    ):
+                        # The model refused an optional parameter by name;
+                        # nothing reached the user yet, so send it again
+                        # without that parameter, once.
+                        break
+                    yield event
+                else:
+                    return
 
     async def _stream_once(
         self, request: CompletionRequest
@@ -261,6 +277,8 @@ class OpenAICompatibleClient:
             for name in _OPTIONAL_PARAMETERS:
                 if name in payload and name not in supported:
                     del payload[name]
+        for name in self._refused_parameters:
+            payload.pop(name, None)
         self._customize_payload(payload, request)
 
         content_parts: list[str] = []
@@ -283,6 +301,11 @@ class OpenAICompatibleClient:
         ) as response:
             if response.status_code >= 400:
                 body = await _bounded_response_json(response)
+                refused = (
+                    _refused_parameter(body) if response.status_code == 400 else None
+                )
+                if refused in _OPTIONAL_PARAMETERS and refused in payload:
+                    self._refused_parameters.add(refused)
                 raise self._provider_failure(
                     body,
                     fallback=f"provider returned HTTP {response.status_code}",
@@ -603,8 +626,26 @@ async def _bounded_response_json(response: httpx.Response) -> Any:
 
 
 #: Sampling parameters a request can do without; dropped when the model's
-#: catalogue entry says it does not take them.
+#: catalogue entry says it does not take them, or when the model refuses one.
 _OPTIONAL_PARAMETERS = ("temperature", "stop")
+
+
+def _refused_parameter(body: Any) -> str | None:
+    """The parameter an OpenAI-style 400 names as unsupported, if any.
+
+    Read from the structured error (``param`` and ``code``), never from its
+    prose: "Unsupported value: 'temperature' does not support 0.2 with this
+    model" arrives as ``{"param": "temperature", "code": "unsupported_value"}``.
+    """
+
+    error = body.get("error") if isinstance(body, dict) else None
+    if not isinstance(error, dict) or error.get("code") not in {
+        "unsupported_value",
+        "unsupported_parameter",
+    }:
+        return None
+    param = error.get("param")
+    return param if isinstance(param, str) else None
 
 
 def _status_code(status: int | None) -> str:

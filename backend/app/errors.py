@@ -76,6 +76,7 @@ class ErrorCode(StrEnum):
     PROVIDER_KIND_UNSUPPORTED = "provider_kind_unsupported"
     PROVIDER_PAYMENT_REQUIRED = "provider_payment_required"
     PROVIDER_RATE_LIMITED = "provider_rate_limited"
+    PROVIDER_REFUSED = "provider_refused"
     PROVIDER_OVERLOADED = "provider_overloaded"
     PROVIDER_SERVER_ERROR = "provider_server_error"
     PROVIDER_STREAM_INCOMPLETE = "provider_stream_incomplete"
@@ -135,6 +136,10 @@ _MESSAGES: dict[ErrorCode, tuple[str, str]] = {
     ErrorCode.PROVIDER_PAYMENT_REQUIRED: (
         "The provider requires available credit.",
         "Check the provider account balance or choose another model.",
+    ),
+    ErrorCode.PROVIDER_REFUSED: (
+        "The model declined this request.",
+        "Rephrase the request, or choose another model for this conversation.",
     ),
     ErrorCode.PROVIDER_ENDPOINT_OR_MODEL_MISSING: (
         "The provider endpoint or model was not found.",

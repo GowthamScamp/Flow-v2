@@ -52,6 +52,8 @@ const TEST_FAILURE_HINTS: Record<string, string> = {
     "This account is out of credit. Add credit with the provider, or pick a free model.",
   provider_rate_limited:
     "The provider is rate-limiting this key. Wait and retry, or choose a less busy model - free tiers throttle hardest.",
+  provider_refused:
+    "The model's safeguards declined the test prompt. Test again, or choose another model.",
   provider_endpoint_or_model_missing:
     "Nothing is served at that path. Check the base URL, and that the model name matches exactly.",
   provider_http_error: "The provider returned an error. Its own message is above.",

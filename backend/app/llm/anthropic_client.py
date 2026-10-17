@@ -89,6 +89,7 @@ class AnthropicClient:
         return f"{self._base_url}/v1{path}"
 
     def _payload(self, request: CompletionRequest) -> dict[str, Any]:
+        capabilities = self._capabilities
         return anthropic_payload(
             request,
             model=self._model,
@@ -96,6 +97,13 @@ class AnthropicClient:
             if request.max_tokens is not None
             else self._default_max_tokens,
             temperature=self._temperature,
+            # Every model since Opus 4.7 rejects sampling parameters, and those
+            # are the models that take no manual thinking budget (B-072). With
+            # nothing reported, sampling is left out: the provider default
+            # works on every model.
+            sampling=capabilities.thinking_budget is True,
+            adaptive_default=capabilities.reasoning is True
+            and capabilities.thinking_budget is False,
         )
 
     async def stream(self, request: CompletionRequest) -> AsyncIterator[StreamEvent]:

@@ -63,8 +63,21 @@ def _assistant_blocks(message: ChatMessage) -> list[dict[str, Any]]:
 
 
 def anthropic_payload(
-    request: CompletionRequest, *, model: str, max_tokens: int, temperature: float
+    request: CompletionRequest,
+    *,
+    model: str,
+    max_tokens: int,
+    temperature: float,
+    sampling: bool,
+    adaptive_default: bool,
 ) -> dict[str, Any]:
+    """The Messages API body for ``request``.
+
+    ``sampling`` says whether the model accepts sampling parameters, and
+    ``adaptive_default`` whether it takes adaptive thinking but no manual
+    budget; both come from what the Models API reports (B-072).
+    """
+
     if not model:
         raise _invalid("Select an Anthropic model in Settings.")
     system: list[dict[str, Any]] = []
@@ -140,7 +153,10 @@ def anthropic_payload(
     if request.stop:
         payload["stop_sequences"] = request.stop
     thinking = False
-    if request.reasoning:
+    # Without "summarized", current models stream their thinking with empty
+    # text: the thinking card stayed blank through a long pause.
+    adaptive = {"type": "adaptive", "display": "summarized"}
+    if request.reasoning is not None:
         budget = request.reasoning.thinking_budget
         effort = request.reasoning.effort
         if budget is not None:
@@ -160,10 +176,16 @@ def anthropic_payload(
         elif effort is not None:
             if effort == "minimal":
                 raise _invalid("Anthropic does not support minimal reasoning effort.")
-            payload["thinking"] = {"type": "adaptive"}
+            payload["thinking"] = dict(adaptive)
             payload["output_config"] = {"effort": effort}
             thinking = True
-    if not thinking:
+    elif adaptive_default:
+        # Thinking is on by default on these models, its text hidden unless
+        # asked for; on those where it is not, adaptive is the documented
+        # default for agentic work.
+        payload["thinking"] = dict(adaptive)
+        thinking = True
+    if not thinking and sampling:
         # Claude temperature range is narrower than the shared config range.
         configured = (
             request.temperature if request.temperature is not None else temperature

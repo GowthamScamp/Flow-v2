@@ -16,6 +16,7 @@ class AnthropicStream:
         self.started = False
         self.stopped = False
         self.stop_reason: str | None = None
+        self.stop_details: dict[str, Any] | None = None
         self.blocks: list[dict[str, Any]] = []
         self.active: int | None = None
         self.arguments = ""
@@ -137,6 +138,9 @@ class AnthropicStream:
                 if not isinstance(reason, str):
                     raise ProviderProtocolError("Invalid Anthropic stop reason")
                 self.stop_reason = reason
+            details = delta.get("stop_details")
+            if isinstance(details, dict):
+                self.stop_details = details
             self._usage(event.get("usage"))
         elif kind == "message_stop":
             if not self.started or self.active is not None or not self.stop_reason:
@@ -159,11 +163,55 @@ class AnthropicStream:
             # message_delta usage is cumulative; replace fields, never add them.
             self.usage.update(value)
 
+    def _refusal(self, usage: Usage | None) -> CompletionResult:
+        """A safety classifier declined the request (B-072).
+
+        It arrives as an ordinary HTTP 200 stream, and read as one it was an
+        empty answer with nothing said about why. The call is still billed,
+        so its usage is kept.
+        """
+
+        category = (self.stop_details or {}).get("category")
+        about = f" ({category} safeguards)" if isinstance(category, str) else ""
+        return CompletionResult(
+            message=ChatMessage(role="assistant"),
+            stop_reason="error",
+            usage=usage,
+            error=(
+                f"The model declined this request{about}. Rephrase it, or choose "
+                "another model for this conversation."
+            ),
+            error_code="provider_refused",
+        )
+
+    def _final_usage(self) -> Usage | None:
+        prompt = token_count(self.usage.get("input_tokens"))
+        output = token_count(self.usage.get("output_tokens"))
+        cache_read = token_count(self.usage.get("cache_read_input_tokens"))
+        cache_write = token_count(self.usage.get("cache_creation_input_tokens"))
+        invalid_cache = any(
+            k in self.usage and token_count(self.usage[k]) is None
+            for k in ("cache_read_input_tokens", "cache_creation_input_tokens")
+        )
+        if prompt is None or output is None or invalid_cache:
+            return None
+        all_input = prompt + (cache_read or 0) + (cache_write or 0)
+        return Usage(
+            prompt_tokens=all_input,
+            completion_tokens=output,
+            total_tokens=all_input + output,
+            cache_read_tokens=cache_read,
+            cache_write_tokens=cache_write,
+        )
+
     def finish(self) -> CompletionResult:
         if not self.stopped:
             raise ProviderProtocolError(
                 "Anthropic stream ended without a terminal marker"
             )
+        usage = self._final_usage()
+        if self.stop_reason == "refusal":
+            return self._refusal(usage)
         calls = [
             ToolCall(id=b["id"], name=b["name"], arguments=json.dumps(b["input"]))
             for b in self.blocks
@@ -174,24 +222,6 @@ class AnthropicStream:
         if bool(calls) != (self.stop_reason == "tool_use"):
             raise ProviderProtocolError(
                 "Anthropic stop reason does not match tool calls"
-            )
-        prompt = token_count(self.usage.get("input_tokens"))
-        output = token_count(self.usage.get("output_tokens"))
-        cache_read = token_count(self.usage.get("cache_read_input_tokens"))
-        cache_write = token_count(self.usage.get("cache_creation_input_tokens"))
-        usage = None
-        invalid_cache = any(
-            k in self.usage and token_count(self.usage[k]) is None
-            for k in ("cache_read_input_tokens", "cache_creation_input_tokens")
-        )
-        if prompt is not None and output is not None and not invalid_cache:
-            all_input = prompt + (cache_read or 0) + (cache_write or 0)
-            usage = Usage(
-                prompt_tokens=all_input,
-                completion_tokens=output,
-                total_tokens=all_input + output,
-                cache_read_tokens=cache_read,
-                cache_write_tokens=cache_write,
             )
         return CompletionResult(
             message=ChatMessage(
