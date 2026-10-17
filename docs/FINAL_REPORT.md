@@ -6,7 +6,7 @@ model providers. This report closes the overhaul specified in
 [OVERHAUL_SPEC.md](OVERHAUL_SPEC.md): what was built and fixed, how it was
 verified, the numbers measured, and what is left.
 
-All work is in local commits on `overhaul/production` (29 commits from
+All work is in local commits on `overhaul/production` (32 commits from
 `712c441`); nothing has been pushed, tagged or released. The version is still
 2.1.3.
 
@@ -23,7 +23,8 @@ All work is in local commits on `overhaul/production` (29 commits from
 | 6 Code graph | Own tree-sitter index for eight languages with a file watcher (replaces the graphify CLI, ADR-029); WebGL map with semantic zoom, path, impact, cycles, insights, exports; `graph_query` agent tool | `f8bc8e3` |
 | 7 Research | Orchestrated pipeline: clarify, editable plan, parallel read-only workers, reflection, evidence-only writing, per-claim verification (ADR-030); presets and budgets, steering, resume; Exa, Brave and key-free scholarly sources; DOCX export | `5eb2b52` |
 | 8 Hardening | Performance and accessibility suites, security gates, packaging (ripgrep, self-check, opt-in updates, notices), documentation | `5a63f10` |
-| 9 Verification | Rename to Flow with a new icon; fresh-clone install; full suites; live provider runs; packaging; fixes for what they found | `937d609`, final commit |
+| 9 Verification | Rename to Flow with a new icon; fresh-clone install; full suites; live provider runs; packaging; fixes for what they found | `937d609`, `1674478`, `b9bfd9e` |
+| Final review | A pass over the whole codebase against the spec and every task's acceptance criteria: fixes B-060 – B-065 and the tests the criteria asked for (section 2.7) | final commit |
 
 ## 2. Verification
 
@@ -36,25 +37,28 @@ README's boot check. The first boot surfaced B-054, a spurious storage error on 
 
 | Check | Result |
 | ----- | ------ |
-| Backend tests (`pytest -W error`) | 1286 passed, 3 skipped (host-dependent cases such as symlink creation, which this Windows account cannot do) |
-| Frontend tests (vitest) | 68 files, 500 tests, all pass |
+| Backend tests (`pytest -W error`) | 1321 passed, 3 skipped (host-dependent cases such as symlink creation, which this Windows account cannot do) |
+| Frontend tests (vitest) | 69 files, 508 tests, all pass |
 | Desktop helper tests (`node --test`) | 23 pass |
 | Ruff, Ruff format, strict mypy (171 modules), ESLint, Prettier, `tsc` | clean |
-| Secret scan | 614 files, clean |
+| Secret scan | 622 files, clean |
 | npm audit (frontend, desktop, e2e), pip-audit | no known vulnerabilities |
-| Playwright e2e, browser and Electron | 36 passed (22 min). Covers accessibility, acceptance, audit guards, the screenshot matrix at four widths in two themes, performance, smoke, streaming, and the Electron shell (boot, onboard, chat, diagnostics, clean stop) |
+| Playwright e2e, browser and Electron | 40 passed (22.5 min). Covers accessibility, acceptance (including a denied tool, allow-for-session and settings that survive a reload), audit guards, the console walk, the screenshot matrix at four widths in two themes (failing on content past the window edge), performance, smoke, streaming, and the Electron shell (boot, onboard, chat, diagnostics, clean stop) |
+| Development build (`npm --prefix e2e run test:dev`) | 17 passed (1.8 min): the console walk, smoke, streaming, audit repros and acceptance specs against a React development build, with zero console errors or warnings |
 | Accessibility (axe, WCAG 2.2 A/AA, 32 screens × light/dark) | 0 serious or critical findings |
 
-The e2e suites fail on any application console error or page error, so the main flows run with zero
-console errors.
+`console-clean.spec.ts` walks every main flow and fails on any console error, warning, page error or
+failed request, in the production build and in a development build, where React reports what
+production hides.
 
 ### 2.3 Audit items (9.3)
 
-[AUDIT.md](../AUDIT.md) lists 59 defects (B-001–B-059) and the spec gaps:
+[AUDIT.md](../AUDIT.md) lists 65 defects (B-001–B-065) and the spec gaps:
 
 - **Defects:** every one is fixed, except two:
   - B-029, the LICENSE, is the owner's decision.
   - B-059 is open (see 2.4).
+- **Final review finds:** B-060 to B-065, all fixed (section 2.7).
 - **Phase 9 finds:** the run found B-053 to B-059 and fixed all but B-059:
   - OpenRouter rejected models that take no `temperature`;
   - a spurious storage error on every launch;
@@ -124,6 +128,37 @@ independent reviewer. It covered:
 
 An independent review is still worth doing before a release.
 
+### 2.7 Final review (2026-10-13)
+
+A second pass went over the whole codebase against the spec, the "done when" criteria of all 81 tasks in
+[remaining_work.md](../remaining_work.md), and every AUDIT row still marked "verify in 9". It found:
+
+- **Defects, all fixed** (AUDIT B-060 – B-065):
+  - the Anthropic price table overstated Sonnet 5.5 cache reads twofold and had no Haiku 5.5;
+  - refusals for a tool set to Deny blamed "the 'None' capability";
+  - eight error handlers dropped the error without logging it;
+  - tool cards showed the audit code instead of the decision;
+  - with a side panel closed, the panel sizes did not add up to 100, and React warned on every load of a
+    development build (found by the new development-build console pass);
+  - rule violations outside the app code: `# type: ignore` in tests, debug logging in an e2e spec,
+    static inline styles, and 36 dependencies with `^` ranges (now pinned to their locked versions).
+- **Acceptance criteria implemented but never tested:**
+  - Task 2.7: every allow / ask / deny decision path, plus e2e checks that a denied tool never runs
+    and that "Allow for this session" stops the same question.
+  - Task 2.8: both compaction paths and the stored summary.
+  - Task 2.9: the cost ledger.
+  - Task 3.2: a setting survives closing Settings at once and a reload.
+  - Tasks 3.7 and 9.2:
+    - zero console errors and warnings on the main flows, in production and development builds
+      (`console-clean.spec.ts`, `npm --prefix e2e run test:dev`, now part of the CI gate);
+    - content past the window edge fails the screenshot matrix.
+
+  All now have tests, and B-017, B-027, B-040, B-041, B-043 and B-044 have regression tests.
+- **Not changed, by decision:**
+  - the checklist tool is advertised as `plan` (`todo` dispatches to it);
+  - the e2e watcher ignores Chromium's "GPU stall due to ReadPixels" note, which the browser writes when
+    the code map finds the node under the pointer.
+
 ## 3. Measured performance
 
 | Measure | Result | How |
@@ -182,6 +217,6 @@ An independent review is still worth doing before a release.
 - **Checkpoints** skip ignored files and cache folders (`.pytest_cache` and the like) by design, so
   rollback leaves them in place.
 - **MCP client:** deferred (ADR-005).
-- **Haiku 4.5** (retirement can start on 2026-10-15) is only an entry in the price table. Nothing
-  depends on it: titles use the conversation's own model, and compaction can use a cheaper profile
-  chosen in Settings.
+- **Haiku 4.5** is now a legacy model (retirement can start on 2026-10-15); Haiku 5.5 is the current
+  cheap model, and both are in the price table. Nothing depends on either: titles use the
+  conversation's own model, and compaction can use a cheaper profile chosen in Settings.

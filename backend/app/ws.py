@@ -1561,6 +1561,9 @@ class _Connection:
         try:
             settings = await asyncio.to_thread(self._settings_service.get_settings)
         except Exception:
+            _log.warning(
+                "Privacy settings could not be read; failing closed", exc_info=True
+            )
             self._retain_history = False
             self._audit_enabled = False
             return (
@@ -2934,6 +2937,9 @@ async def chat_socket(ws: WebSocket) -> None:
             except Exception:
                 # Retrieval is an enhancement; a session must still start
                 # without it, answering from the model's own knowledge.
+                _log.warning(
+                    "Document library unavailable for this chat", exc_info=True
+                )
                 chat_library = None
         graph_available = False
         graph_runtime: CodeGraphRuntime | None = None

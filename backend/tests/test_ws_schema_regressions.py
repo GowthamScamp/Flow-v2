@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
 from pydantic import ValidationError
 
 from app.agent.events import ChatMessage, ToolCall
 from app.agent.factory import build_loop
-from app.memory.db import RunRow
+from app.memory.db import RunRow, SessionStore
 from app.ws import (
     _CLIENT_MESSAGE_ADAPTER,
+    _Connection,
     _forward_terminal_summary,
     _relay_active_run,
     _replay_persisted_run,
@@ -123,7 +125,7 @@ async def test_completed_run_replay_drains_more_than_one_page_in_order():
 
     cursor = await _replay_persisted_run(
         connection,
-        store,  # type: ignore[arg-type]
+        cast(SessionStore, store),
         "completed-run",
         after_sequence=0,
         drain_all=True,
@@ -140,7 +142,7 @@ async def test_active_run_replay_yields_to_live_relay_after_one_page():
 
     cursor = await _replay_persisted_run(
         connection,
-        store,  # type: ignore[arg-type]
+        cast(SessionStore, store),
         "active-run",
         after_sequence=0,
         drain_all=False,
@@ -160,7 +162,7 @@ async def test_live_relay_drains_every_final_page_after_run_completion(monkeypat
 
     await _relay_active_run(
         connection,
-        store,  # type: ignore[arg-type]
+        cast(SessionStore, store),
         "session-1",
         "active-run",
         0,
@@ -196,7 +198,7 @@ async def test_live_relay_does_not_duplicate_a_persisted_terminal(monkeypatch):
 
     await _relay_active_run(
         connection,
-        store,  # type: ignore[arg-type]
+        cast(SessionStore, store),
         "session-1",
         "active-run",
         0,
@@ -214,7 +216,7 @@ async def test_live_relay_synthesizes_a_missing_terminal(monkeypatch):
 
     await _relay_active_run(
         connection,
-        store,  # type: ignore[arg-type]
+        cast(SessionStore, store),
         "session-1",
         "active-run",
         8,
@@ -238,7 +240,7 @@ async def test_live_relay_stops_when_a_later_run_owns_the_session(monkeypatch):
 
     await _relay_active_run(
         connection,
-        store,  # type: ignore[arg-type]
+        cast(SessionStore, store),
         "session-1",
         "active-run",
         0,
@@ -265,7 +267,7 @@ async def test_private_reconnect_gets_only_a_sanitized_terminal_summary():
     )
 
     assert await _forward_terminal_summary(
-        connection,  # type: ignore[arg-type]
+        cast(_Connection, connection),
         run,
         after_sequence=41,
     )

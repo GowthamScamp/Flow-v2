@@ -71,6 +71,70 @@ describe("incomplete answers", () => {
   });
 });
 
+describe("reopening a conversation", () => {
+  const adapters = { llm: "fixture", search: "none", sandbox: "none", memory: "sqlite" };
+
+  it("restores the basis the research run actually used", () => {
+    // B-044: a web-verified run reopened as "Model knowledge", because the
+    // label came from the session's current capability, not from the run.
+    const fresh = { ...useSession.getState(), researchBasis: "model_knowledge" as const };
+    const next = reduce(fresh, {
+      type: "ready",
+      mode: "research",
+      demo: false,
+      session_id: "verified-run",
+      history: [],
+      adapters,
+      research: {
+        basis: "externally_verified",
+        web_search_available: false,
+        search_profile_id: null,
+        warning: null,
+        limited_sources: false,
+      },
+    });
+    expect(next.researchBasis).toBe("externally_verified");
+    expect(next.researchLimited).toBe(false);
+  });
+
+  it("brings back the kept thinking, collapsed above its answer", () => {
+    // B-041: reasoning was shown live but never stored, so reopening a
+    // conversation lost the thinking display.
+    const next = reduce(useSession.getState(), {
+      type: "ready",
+      mode: "chat",
+      demo: false,
+      session_id: "thought-through",
+      history: [
+        {
+          role: "assistant",
+          content: "Hello there.",
+          name: null,
+          tool_call_id: null,
+          tool_calls: [],
+          reasoning: "Weighing two greetings.",
+        },
+      ],
+      adapters,
+    });
+    expect(next.timeline?.map((item) => item.kind)).toEqual(["thinking", "assistant"]);
+    expect(next.timeline?.[0]).toMatchObject({ text: "Weighing two greetings." });
+  });
+
+  it("shows the stored summary of earlier messages again", () => {
+    const next = reduce(useSession.getState(), {
+      type: "ready",
+      mode: "chat",
+      demo: false,
+      session_id: "long-chat",
+      history: [],
+      adapters,
+      context_summary: "Earlier: the user set up the project.",
+    });
+    expect(next.contextSummary).toBe("Earlier: the user set up the project.");
+  });
+});
+
 describe("tool boundaries", () => {
   it("finishes the text before a tool call instead of leaving it streaming", () => {
     // Left streaming until turn_end, the lead-in sentence kept a blinking caret

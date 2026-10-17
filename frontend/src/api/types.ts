@@ -31,6 +31,9 @@ export interface PriceRates {
   output: number | string;
   cache_read?: number | string | null;
   cache_write?: number | string | null;
+  /** Some models bill a whole call at other rates past this prompt size. */
+  long_prompt_above?: number | null;
+  long_prompt?: PriceRates | null;
 }
 export interface UsageTotals {
   calls: number;

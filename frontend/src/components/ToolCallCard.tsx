@@ -32,6 +32,22 @@ function formatElapsed(ms: number): string {
   return `${minutes}m ${Math.round((ms % 60_000) / 1000)}s`;
 }
 
+const DECISION_LABEL: Record<string, string> = {
+  policy_allow: "Allowed by your permission settings",
+  approved: "Approved by you",
+  approved_session: "Approved for this session",
+  rejected: "Rejected by you",
+  denied: "Denied by your permission settings",
+  // An unanswered approval and an over-long run both end this way; the
+  // result below says which.
+  timed_out: "Timed out",
+};
+
+/** How a call was allowed or refused, in words rather than the audit code. */
+function decisionLabel(decision: string): string {
+  return DECISION_LABEL[decision] ?? decision.replaceAll("_", " ");
+}
+
 /** A collapsible card for one tool call: name + args, expandable to the result. */
 export function ToolCallCard({
   card,
@@ -91,11 +107,7 @@ export function ToolCallCard({
 
       {open && (
         <div className="tool-card-body">
-          {card.decision && (
-            <p>
-              {card.decision.replaceAll("_", " ")} · {card.decidedBy ?? "policy"}
-            </p>
-          )}
+          {card.decision && <p>{decisionLabel(card.decision)}</p>}
           {card.outputRunId && (
             <button
               disabled={outputStatus === "Loading…"}

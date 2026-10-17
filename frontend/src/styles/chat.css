@@ -371,6 +371,24 @@
   color: var(--danger);
 }
 
+/* The summary that stands in for compacted turns, expandable to read. */
+.context-summary {
+  display: block;
+}
+
+.context-summary summary {
+  cursor: pointer;
+}
+
+.context-summary pre {
+  margin: var(--flow-space-2) 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-align: start;
+  font-family: var(--flow-font-code);
+  font-size: var(--text-xs);
+}
+
 .load-older {
   align-self: center;
   display: flex;

@@ -79,6 +79,15 @@ describe("WorkflowLanding", () => {
     expect(screen.getByText("Research mode home")).toBeInTheDocument();
   });
 
+  it("calls the choices modes, because a workspace is a code folder", () => {
+    // B-040: the chooser was "Workspaces" here, while everywhere else in the
+    // app a workspace is the folder a coding conversation works in.
+    renderLanding();
+
+    expect(screen.getByRole("region", { name: "Modes" })).toBeInTheDocument();
+    expect(screen.queryAllByText(/workspace/i)).toEqual([]);
+  });
+
   it("opens the activity log over this screen instead of navigating away", () => {
     // `navigate("/audit")` matched no screen route, so the audit log replaced
     // whatever you were looking at and closing it landed somewhere else.

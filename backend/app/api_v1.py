@@ -109,6 +109,7 @@ from .transcript_wire import path_wire
 from .usage import UsageReport
 
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_http_auth)])
+_log = logging.getLogger(__name__)
 _last_retention_maintenance: tuple[str, float] | None = None
 _client_error_times: deque[float] = deque()
 
@@ -172,6 +173,10 @@ async def _record_audit(
             lambda: get_settings_service().get_settings().privacy.audit_enabled
         )
     except Exception:
+        # Auditing fails safe: an unreadable setting records the event anyway.
+        _log.warning(
+            "Could not read the audit setting; recording %s", event, exc_info=True
+        )
         enabled = True
     if enabled:
         await get_audit_log().record(event, session_id, **fields)
@@ -1817,6 +1822,10 @@ async def delete_session(
             await asyncio.to_thread(get_settings_service().get_settings)
         ).memory.enabled
     except Exception:
+        _log.warning(
+            "Could not read the memory setting while deleting a conversation",
+            exc_info=True,
+        )
         vector_memory_enabled = None
     await store.delete(session_id)
     cleanup = {"pending": 1, "error": None}

@@ -463,8 +463,9 @@ export function Workbench({
     </div>
   ) : (
     <PanelGroup autoSaveId="flow:artifact-layout" className="work-area" direction="horizontal">
-      {/* Complements the 38 the artifacts panel takes when it is open. */}
-      <Panel id="conversation" order={1} defaultSize={62} minSize={30}>
+      {/* Complements the 38 the artifacts panel takes when it is open. A
+          group's sizes must total 100, so alone it takes the whole width. */}
+      <Panel id="conversation" order={1} defaultSize={artifactOpen ? 62 : 100} minSize={30}>
         <section className="center-surface">
           <ErrorBoundary panel name="Conversation">
             <Conversation workspaceId={conversationWorkspaceId} />
@@ -574,8 +575,8 @@ export function Workbench({
           className="workbench-stack"
           direction="vertical"
         >
-          {/* Complements the runtime panel's 28. */}
-          <Panel id="work-area" order={1} defaultSize={72} minSize={35}>
+          {/* Complements the runtime panel's 28; alone, the whole height. */}
+          <Panel id="work-area" order={1} defaultSize={runtimeOpen ? 72 : 100} minSize={35}>
             {workArea}
           </Panel>
           {runtimeOpen && (
@@ -619,8 +620,8 @@ export function Workbench({
               <ResizeHandle />
             </>
           )}
-          {/* Complements the sidebar's 19. */}
-          <Panel id="main" order={2} defaultSize={81} minSize={50}>
+          {/* Complements the sidebar's 19; alone, the whole width. */}
+          <Panel id="main" order={2} defaultSize={sidebarOpen ? 81 : 100} minSize={50}>
             {main}
           </Panel>
         </PanelGroup>

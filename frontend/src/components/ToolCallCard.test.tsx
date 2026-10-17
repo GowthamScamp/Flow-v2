@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { ToolCallCard } from "./ToolCallCard";
 
@@ -80,5 +80,31 @@ describe("ToolCallCard", () => {
     );
 
     expect(screen.getByText("2 arguments")).toBeInTheDocument();
+  });
+
+  it("shows the duration the server measured and how the call was decided", () => {
+    // B-017: the duration was timed in the browser from when the card mounted,
+    // so a card restored from history or remounted by the virtual list showed
+    // nothing or the wrong time, and the approval decision was never shown.
+    render(
+      <ToolCallCard
+        card={{
+          kind: "tool",
+          id: "timeline-5",
+          toolCallId: "call-5",
+          name: "run_command",
+          args: { command: "npm test" },
+          status: "ok",
+          result: "done",
+          durationMs: 2_500,
+          decision: "approved_session",
+          decidedBy: "session",
+        }}
+      />,
+    );
+
+    expect(screen.getByText("2.5s")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /run_command/ }));
+    expect(screen.getByText("Approved for this session")).toBeInTheDocument();
   });
 });

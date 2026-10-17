@@ -295,9 +295,7 @@ function PlanTab() {
                   className={`run-dot ${busy ? "busy" : agentState === "stopped" ? "stopped" : ""}`}
                 />
               </dt>
-              <dd style={{ marginRight: "auto", marginLeft: 8 }}>
-                {AGENT_STATE_LABEL[agentState] ?? agentState}
-              </dd>
+              <dd className="run-status-state">{AGENT_STATE_LABEL[agentState] ?? agentState}</dd>
             </div>
           </dl>
         </div>
@@ -305,7 +303,7 @@ function PlanTab() {
         {adapters && (
           <div>
             <h3>Adapters</h3>
-            <dl style={{ display: "grid", gap: 6, margin: 0 }}>
+            <dl className="run-status-list run-status-adapters">
               <AdapterRow name="Model" value={adapters.llm} live={adapters.llm !== "mock"} />
               <AdapterRow name="Search" value={adapters.search} live={adapters.search !== "mock"} />
               <AdapterRow

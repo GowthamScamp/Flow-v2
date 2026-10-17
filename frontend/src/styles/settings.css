@@ -570,6 +570,10 @@
 }
 
 /* The audit log, reachable from the settings navigation. */
+.audit-filter {
+  max-width: 24rem;
+}
+
 .audit-entry {
   border-bottom: 1px solid var(--line);
   padding: var(--flow-space-2) var(--flow-space-3);

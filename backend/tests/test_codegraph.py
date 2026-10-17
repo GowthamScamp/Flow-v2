@@ -309,6 +309,21 @@ def test_insights_find_cycles_entry_points_and_communities(index: WorkspaceIndex
     assert {"requests", "react"} <= set(overview["external_packages"])
 
 
+def test_areas_are_named_after_their_dominant_folder(index: WorkspaceIndex):
+    # B-043: the map's top level said "Community 0, 1, …", which tells the
+    # reader nothing about the code.
+    graph = index.snapshot()
+    areas = services.communities(graph)
+    for area in areas:
+        folders = [path.rpartition("/")[0] or "root" for path in area["files"]]
+        most = max(folders.count(folder) for folder in folders)
+        assert folders.count(area["name"]) == most
+        assert not area["name"].startswith("Community")
+    assert {area["name"] for area in areas} <= {"pkg", "tests", "web", "root"}
+    clusters = services.view(graph, level="clusters")
+    assert [node["label"] for node in clusters["nodes"]] == [a["name"] for a in areas]
+
+
 def test_module_summary(index: WorkspaceIndex):
     summary = services.module_summary(index.snapshot(), "pkg/core.py")
     assert {item["label"] for item in summary["symbols"]} >= {"Base", "helper"}

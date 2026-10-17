@@ -146,7 +146,6 @@ test.describe("streaming reliability", () => {
       `/sessions/${sessionIdOf(page)}/runs`,
     );
     expect(runs).toHaveLength(1);
-    console.log("B-009 observed run:", JSON.stringify(runs[0]));
     expect(runs[0].status).toBe("failed");
     expect(runs[0].outcome).toBe("error");
     expect(runs[0].error_code).toBe("provider_server_error");
@@ -166,7 +165,6 @@ test.describe("streaming reliability", () => {
       `/sessions/${sessionIdOf(page)}`,
     );
     const assistant = session.history.filter((message) => message.role === "assistant").pop();
-    console.log("B-010 stored assistant message:", JSON.stringify(assistant));
     expect(assistant?.content ?? "").toContain("word5");
     expect(assistant?.incomplete).toBe(true);
     await page.reload();

@@ -55,9 +55,20 @@ npm --prefix e2e audit --audit-level=moderate
 
 On Linux, use `backend/.venv/bin/python` and omit the Electron command. The
 browser project runs Chat and Code against the local scripted provider and
-checks persisted answers after reload. The separate Electron project checks
-the Windows application lifecycle. Audit reproductions and the full screenshot
-matrix remain separate acceptance suites; several reproduce still-open defects.
+checks persisted answers after reload. It then walks every main flow
+(`console-clean.spec.ts`) and fails on any console error or warning, first
+against the production build and then against a development build:
+
+```powershell
+npm --prefix e2e run test:dev
+```
+
+`test:dev` builds the frontend with `NODE_ENV=development` into
+`frontend/dist-dev` and serves that. The suite only sees the warnings React
+gives in development: missing keys, invalid panel layouts, effects that misbehave
+under StrictMode. The separate Electron project checks the Windows application
+lifecycle. Audit reproductions and the full screenshot matrix remain separate
+acceptance suites.
 
 Release workflows prepare the isolated backend environment, then use
 `scripts/verify.py --release` before packaging. CI pins Node 24.18.1 and Windows
@@ -113,7 +124,9 @@ npm --prefix e2e run audit:screens
   `qa-artifacts/performance/metrics.json`. Its bounds only catch
   order-of-magnitude regressions; compare the numbers by hand.
 - **Screen audit** saves screenshots of every screen at four widths, light and
-  dark, with console errors, to `qa-artifacts/<AUDIT_LABEL>/`.
+  dark, with console errors, to `qa-artifacts/<AUDIT_LABEL>/`. It fails when
+  anything runs past the window's right edge, where a narrow window would cut it
+  off.
 
 ### Live acceptance and the research eval
 

@@ -96,18 +96,20 @@ top to bottom once, then work task by task. Everything here is derived from the 
 | Phase | Name | State | Tasks |
 | ----- | ---------------------------------- | -------------------------------------------------------------------------- | ----- |
 | 0 | Discovery & audit | **Done** (`712c441`) | — |
-| 1 | Foundations | Locally achievable work verified; 1.4 live OpenRouter prerequisite remains | 11 |
-| 2     | Shared core                        | 2.1–2.6 locally verified; 2.3 live prerequisite pending; 2.7 next          | 9     |
-| 3 | App shell, design system, UI sweep | Pending | 8 |
-| 4 | Chat mode | Pending | 12 |
-| 5 | Code mode | Pending | 12 |
-| 6 | Graphify (code graph) | Pending | 8 |
-| 7 | Research mode | Pending | 10 |
-| 8 | Hardening | Pending | 5 |
-| 9 | Final verification | Pending | 6 |
+| 1 | Foundations | **Done**; 1.4 live OpenRouter recordings need credit (owner) | 11 |
+| 2 | Shared core | **Done**; 2.3 live OpenRouter check needs credit (owner) | 9 |
+| 3 | App shell, design system, UI sweep | **Done** | 8 |
+| 4 | Chat mode | **Done** | 12 |
+| 5 | Code mode | **Done** (MCP client deferred, ADR-005) | 12 |
+| 6 | Graphify (code graph) | **Done** | 8 |
+| 7 | Research mode | **Done**; 7.1/7.10 eval runs need a live model (owner) | 10 |
+| 8 | Hardening | **Done**; LICENSE is the owner's decision (B-029) | 5 |
+| 9 | Final verification | **Done** (2026-10-11; final review 2026-10-13) | 6 |
 
-**81 tasks in scope; 15 complete, 66 pending (including live prerequisites).** Use the approved ordering in PLAN.md, retaining every
-acceptance criterion in section 7 below.
+**Status (2026-10-13): every task is implemented and its acceptance criteria are tested,** except the items
+that need the owner: a LICENSE, live OpenRouter and research-eval runs (no credit), a push for hosted CI, and a
+signing certificate. See [docs/FINAL_REPORT.md](docs/FINAL_REPORT.md). The rest of this file is the original
+execution brief, kept as written; [AUDIT.md](AUDIT.md) is the live defect register (B-001 – B-065).
 
 ### Read these first (all in the repo)
 
@@ -910,7 +912,10 @@ Actions unless D2 allows a push; managed vLLM needs an NVIDIA GPU), recommended 
 
 ---
 
-## 8. Defect register (from AUDIT.md — keep both in sync)
+## 8. Defect register (as of Phase 0)
+
+This is the Phase 0 register, kept for reference. The current register, with every status and the defects found
+later (B-048 – B-065), is [AUDIT.md](AUDIT.md) §5.
 
 Severity: P0 crash/data loss/security · P1 broken feature · P2 degraded UX · P3 polish. Repro steps and evidence for
 each are in AUDIT.md §5.

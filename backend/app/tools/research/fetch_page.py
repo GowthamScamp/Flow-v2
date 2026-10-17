@@ -997,6 +997,11 @@ def _assign_windows_job(
         win32job.AssignProcessToJobObject(job, process_handle)
         return job
     except Exception:
+        _log.warning(
+            "The PDF reader runs without its memory cap: its Windows job could "
+            "not be set up",
+            exc_info=True,
+        )
         _close_windows_job(job)
         return None
     finally:

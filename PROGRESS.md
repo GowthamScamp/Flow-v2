@@ -11,12 +11,38 @@ Read this file first after any break or context compaction.
 [docs/FINAL_REPORT.md](docs/FINAL_REPORT.md). Work followed the owner's strategy of 2026-10-05:
 implementation first across all phases, then consolidated testing in Phase 9.
 
+A final review on 2026-10-13 checked the codebase against the spec and every task's acceptance criteria. It
+fixed B-060 – B-065 and added the tests those criteria asked for (FINAL_REPORT section 2.7).
+
 Open items need the owner: a LICENSE (B-029), the version bump, a code-signing certificate, a push for
-hosted CI, and OpenRouter credit for the strong-model live run (tasks 1.4 and 2.3 live checks).
+hosted CI, and OpenRouter credit for the strong-model live run (tasks 1.4 and 2.3 live checks). B-059 stays
+open until it recurs under the stall watchdog.
 
 ## Execution ledger
 
 ### Implemented, awaiting consolidated verification
+
+- **Final review (2026-10-13):** a single-agent pass over the codebase against `PROMPT.md` and the "done
+  when" criteria in remaining_work.md.
+  - **Fixes:**
+    - B-060: Anthropic prices (Sonnet 5.5 cache reads; Haiku 5.5 with its long-prompt rates).
+    - B-061: refusal and ask messages for tools set per tool.
+    - B-062: eight silent error handlers now log.
+    - B-063: tool-card decision labels.
+    - B-064: panel sizes when a side panel is closed (React's invalid-layout warning).
+    - B-065: test type ignores, e2e debug logging, inline styles, 36 `^` dependency ranges pinned.
+    - The landing's last uses of "workspace" for a mode (B-040).
+  - **New tests:**
+    - Backend: `test_tool_permissions.py` (13), `test_context_compaction.py` (9),
+      `test_usage_ledger.py` (12), and graph area names.
+    - Frontend: `ThemeToggle.test.tsx`; tool card, session, conversation and landing cases.
+    - e2e: Deny is never run, allow-for-session, settings survive close and reload,
+      `console-clean.spec.ts`, and the overflow check in the screenshot matrix.
+    - A development-build pass (`npm --prefix e2e run test:dev`), now in `scripts/verify.py --browser`.
+  - **Checks:**
+    - backend 1321 passed, 3 skipped; frontend 69 files, 508 tests;
+    - e2e 40 passed (22.5 min); development build 17 passed;
+    - lint, format, strict types and the secret scan are clean.
 
 - **Phase 9 Verification (2026-10-10/11):**
   - **Rename (owner request, ADR-031):** "open Friday" is now **Flow** everywhere it is a name, with a new

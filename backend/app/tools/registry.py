@@ -265,7 +265,10 @@ class ToolRegistry:
             self._ctx.current_decision = "denied"
             return ToolResult.failure(
                 f"{name} refused: the '{capability}' capability is denied for "
-                f"this workspace."
+                "this workspace."
+                if decision == "deny"
+                else f"{name} refused: this tool is set to Deny in Settings → "
+                "Permissions & sandbox."
             )
         # Mutating/executing tools perform their contextual approval in the
         # shared gates, where diffs and command details are available. Reads and
@@ -285,7 +288,7 @@ class ToolRegistry:
                 return ToolResult.failure(
                     f"{name} approval timed out."
                     if approval.timed_out
-                    else f"{name} was not approved for the '{capability}' capability."
+                    else f"{name} was not approved."
                 )
 
         previous_call_id = self._ctx.current_tool_call_id
@@ -338,7 +341,9 @@ def _approval_text(
         )
     return (
         f"Allow {name} for this action",
-        f"This tool requires the '{capability}' capability.",
+        f"This tool requires the '{capability}' capability."
+        if capability
+        else "This tool is set to Ask in Settings → Permissions & sandbox.",
     )
 
 

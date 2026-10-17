@@ -124,8 +124,12 @@ def verify(*, release: bool, coverage: bool, browser: bool) -> None:
                 "--project=browser",
                 "smoke.spec.ts",
                 "streaming-reliability.spec.ts",
+                "console-clean.spec.ts",
             ],
         )
+        # React reports missing keys, invalid panel layouts and leaked effects
+        # only in a development build; the same flows run against one too.
+        node("Browser console (development build)", ["e2e/scripts/test-dev.mjs"])
     print("[verify] All requested checks passed.", flush=True)
 
 

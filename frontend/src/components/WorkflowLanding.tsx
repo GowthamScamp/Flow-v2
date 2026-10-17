@@ -144,7 +144,7 @@ export function WorkflowLanding({
         </p>
       </section>
 
-      <section className="workflow-grid" aria-label="Flow workspaces">
+      <section className="workflow-grid" aria-label="Modes">
         <WorkflowCard
           icon={<MessageCircle aria-hidden size={22} />}
           title="Chat"
@@ -189,7 +189,7 @@ export function WorkflowLanding({
           ) : (
             <div className="hub-empty">
               <strong>No conversations yet</strong>
-              <span>Choose a workspace above to start your first task.</span>
+              <span>Choose a mode above to start your first conversation.</span>
             </div>
           )}
         </div>

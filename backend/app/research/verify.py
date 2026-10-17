@@ -17,10 +17,13 @@ flagged; ``citations_validated`` is true only when that check ran.
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Literal
+
+_log = logging.getLogger(__name__)
 
 Verdict = Literal["supported", "partial", "unsupported"]
 
@@ -269,6 +272,7 @@ async def verify_report(
         except Exception:
             # The judge is an improvement over the lexical check, not a
             # requirement; fall back and say so in the result.
+            _log.warning("Claim judge failed; using the lexical check", exc_info=True)
             verdicts = {}
             result.judge_failed = True
         for claim in undecided:

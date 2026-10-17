@@ -15,11 +15,31 @@ class PriceRates(BaseModel):
     output: Decimal = Field(ge=0, le=100_000)
     cache_read: Decimal | None = Field(default=None, ge=0, le=100_000)
     cache_write: Decimal | None = Field(default=None, ge=0, le=100_000)
+    # Some models bill a whole call at higher rates once its prompt, cached
+    # input included, passes a size (Claude Haiku 5.5: over 100,000 tokens).
+    long_prompt_above: int | None = Field(default=None, ge=1)
+    long_prompt: PriceRates | None = None
+
+    def for_prompt(self, prompt_tokens: int) -> PriceRates:
+        """The rates that apply to a call whose prompt has this many tokens."""
+        if (
+            self.long_prompt is not None
+            and self.long_prompt_above is not None
+            and prompt_tokens > self.long_prompt_above
+        ):
+            return self.long_prompt
+        return self
 
 
-# USD per million tokens, dated snapshot requested by the approved handoff.
+# USD per million tokens, dated snapshot of platform.claude.com/docs pricing.
 # Unknown/new IDs require discovery or an explicit override, never name guessing.
-ANTHROPIC_PRICES_DATE = "2026-10-02"
+ANTHROPIC_PRICES_DATE = "2026-10-13"
+_HAIKU_4_5 = PriceRates(
+    input=Decimal("1"),
+    output=Decimal("5"),
+    cache_read=Decimal("0.1"),
+    cache_write=Decimal("1.25"),
+)
 ANTHROPIC_PRICES: dict[str, PriceRates] = {
     "claude-fable-5-1": PriceRates(
         input=Decimal("10"),
@@ -36,15 +56,25 @@ ANTHROPIC_PRICES: dict[str, PriceRates] = {
     "claude-sonnet-5-5": PriceRates(
         input=Decimal("2"),
         output=Decimal("10"),
-        cache_read=Decimal("0.2"),
+        cache_read=Decimal("0.1"),
         cache_write=Decimal("2.5"),
     ),
-    "claude-haiku-4-5-20251001": PriceRates(
-        input=Decimal("1"),
-        output=Decimal("5"),
-        cache_read=Decimal("0.1"),
-        cache_write=Decimal("1.25"),
+    "claude-haiku-5-5": PriceRates(
+        input=Decimal("0.1"),
+        output=Decimal("0.5"),
+        cache_read=Decimal("0.01"),
+        cache_write=Decimal("0.125"),
+        long_prompt_above=100_000,
+        long_prompt=PriceRates(
+            input=Decimal("0.5"),
+            output=Decimal("2.5"),
+            cache_read=Decimal("0.05"),
+            cache_write=Decimal("0.625"),
+        ),
     ),
+    # The alias resolves to the dated snapshot; both IDs bill the same.
+    "claude-haiku-4-5": _HAIKU_4_5,
+    "claude-haiku-4-5-20251001": _HAIKU_4_5,
 }
 
 
@@ -117,6 +147,7 @@ def price_call(record: ModelCallRecord, prices: PriceRates | None, source: str) 
     read, write = record.cache_read_tokens or 0, record.cache_write_tokens or 0
     if read + write > prompt:
         return
+    prices = prices.for_prompt(prompt)
     if (read > 0 and prices.cache_read is None) or (
         write > 0 and prices.cache_write is None
     ):

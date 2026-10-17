@@ -4,7 +4,13 @@ import { LLM_BASE_URL, SEARCH_BASE_URL, TOKEN } from "./ports";
 export type Scheme = "light" | "dark";
 
 export interface Problem {
-  kind: "console.error" | "console.warning" | "pageerror" | "requestfailed" | "http";
+  kind:
+    | "console.error"
+    | "console.warning"
+    | "pageerror"
+    | "requestfailed"
+    | "http"
+    | "layout.overflow";
   text: string;
 }
 
@@ -43,6 +49,10 @@ export function watchProblems(page: Page): Problem[] {
   page.on("console", (message) => {
     const type = message.type();
     if (type === "error" || type === "warning") {
+      // Chromium's GL driver notes a stall whenever WebGL reads a pixel back.
+      // The code map's renderer (Sigma) finds the node under the pointer that
+      // way, by design; the browser writes this, not the application.
+      if (/GL Driver Message .*GPU stall due to ReadPixels/.test(message.text())) return;
       problems.push({ kind: `console.${type}`, text: message.text() });
     }
   });

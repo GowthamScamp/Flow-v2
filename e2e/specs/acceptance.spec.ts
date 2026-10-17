@@ -6,13 +6,15 @@
  * export. Navigation: home, every mode and settings in each direction, with
  * each mode's conversation remembered. Code graph: a real codebase (this
  * app's own backend, copied into the run directory) indexed and queried, then
- * updated after a file edit.
+ * updated after a file edit. Code: a tool set to Deny is never run, and
+ * "Allow for this session" stops the same question being asked again.
+ * Settings: a change saves as it is made, even when Settings closes at once.
  *
  * The live scenarios (an agent coding a feature, research with real sources)
  * run against OpenRouter in scripts/live-acceptance.py.
  */
-import { expect, test, type Page } from "@playwright/test";
-import { cpSync, readFileSync, writeFileSync } from "node:fs";
+import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
+import { cpSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { api, ensureSeeded, openApp, sendPrompt, waitForRunToFinish } from "../support/app";
 import { LLM_BASE_URL } from "../support/ports";
@@ -48,6 +50,48 @@ function pdf(text: string): Buffer {
   for (const offset of offsets) body += `${String(offset).padStart(10, "0")} 00000 n \n`;
   body += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
   return Buffer.from(body, "latin1");
+}
+
+interface Settings {
+  agent: { max_turns: number; [key: string]: unknown };
+  [key: string]: unknown;
+}
+
+type ToolPermissions = Record<string, Record<string, string>>;
+interface PermissionSettings {
+  workspace_tools: ToolPermissions;
+  [key: string]: unknown;
+}
+
+/** The scripted model's notes in the demo workspace. */
+function notes(): string[] {
+  return readdirSync(path.join(runDir(), "workspace")).filter((name) =>
+    /^note-[0-9a-f]+\.md$/.test(name),
+  );
+}
+
+/** Run `body` with the demo workspace's per-tool permissions set to `tools`. */
+async function withToolPermissions(
+  request: APIRequestContext,
+  tools: Record<string, string>,
+  body: () => Promise<void>,
+): Promise<void> {
+  const saved = await api<PermissionSettings>(request, "GET", "/settings/permissions");
+  await api(request, "PUT", "/settings/permissions", {
+    ...saved,
+    workspace_tools: { ...saved.workspace_tools, demo: tools },
+  });
+  try {
+    await body();
+  } finally {
+    await api(request, "PUT", "/settings/permissions", saved);
+  }
+}
+
+/** Expand a tool card (one that failed is already open). */
+async function openCard(card: Locator): Promise<void> {
+  const header = card.getByRole("button", { name: /write_file/ });
+  if ((await header.getAttribute("aria-expanded")) !== "true") await header.click();
 }
 
 async function sessionId(page: Page): Promise<string> {
@@ -204,6 +248,79 @@ test.describe("acceptance (scripted model)", () => {
     });
     expect(imported.id).not.toBe(id);
     await context.close();
+  });
+
+  test("code: a tool set to Deny is never run", async ({ browser, request }) => {
+    await withToolPermissions(request, { write_file: "deny" }, async () => {
+      const before = notes();
+      const { context, page } = await openApp(browser, { width: 1280, height: 800 }, "light");
+      await page.goto("/coding/new");
+      await sendPrompt(page, "Explore this project, then write a short note.");
+      await waitForRunToFinish(page);
+
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      expect(notes()).toEqual(before);
+      const card = page.locator(".tool-card", { hasText: "write_file" });
+      await openCard(card);
+      await expect(card).toContainText("Denied by your permission settings");
+      await expect(card).toContainText("set to Deny");
+      await context.close();
+    });
+  });
+
+  test("code: allowing for the session stops the same question", async ({ browser, request }) => {
+    await withToolPermissions(request, { write_file: "ask" }, async () => {
+      const before = notes().length;
+      const { context, page } = await openApp(browser, { width: 1280, height: 800 }, "light");
+      await page.goto("/coding/new");
+      await sendPrompt(page, "Explore this project, then write a short note.");
+      const dialog = page.getByRole("dialog");
+      await dialog.waitFor({ timeout: 30_000 });
+      await dialog.getByRole("button", { name: "Allow for this session" }).click();
+      await waitForRunToFinish(page);
+      expect(notes()).toHaveLength(before + 1);
+
+      await sendPrompt(page, "Now write another short note.");
+      await waitForRunToFinish(page);
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      expect(notes()).toHaveLength(before + 2);
+      const second = page.locator(".tool-card", { hasText: "write_file" }).last();
+      await openCard(second);
+      await expect(second).toContainText("Approved for this session");
+      await context.close();
+    });
+  });
+
+  test("settings: a change saves as it is made and survives a reload", async ({
+    browser,
+    request,
+  }) => {
+    const before = await api<Settings>(request, "GET", "/settings");
+    const turns = before.agent.max_turns === 31 ? 32 : 31;
+    const { context, page } = await openApp(browser, { width: 1280, height: 800 }, "light");
+    try {
+      await page.goto("/?settings=agent");
+      const field = page.getByLabel("Maximum agent turns");
+      await field.fill(String(turns));
+      // Closed straight away, inside the save delay: the edit must not be
+      // dropped with the drawer (B-016).
+      await page.keyboard.press("Escape");
+      await expect(page.locator(".settings-content")).toHaveCount(0);
+      await expect
+        .poll(async () => (await api<Settings>(request, "GET", "/settings")).agent.max_turns)
+        .toBe(turns);
+
+      await page.reload();
+      await page.goto("/?settings=agent");
+      await expect(page.getByLabel("Maximum agent turns")).toHaveValue(String(turns));
+    } finally {
+      const current = await api<Settings>(request, "GET", "/settings");
+      await api(request, "PUT", "/settings", {
+        ...current,
+        agent: { ...current.agent, max_turns: before.agent.max_turns },
+      });
+      await context.close();
+    }
   });
 
   test("navigation: home, every mode and settings, in every direction", async ({ browser }) => {

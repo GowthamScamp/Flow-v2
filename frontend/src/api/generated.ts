@@ -2412,6 +2412,9 @@ export interface components {
             cache_read?: number | string | null;
             /** Cache Write */
             cache_write?: number | string | null;
+            /** Long Prompt Above */
+            long_prompt_above?: number | null;
+            long_prompt?: components["schemas"]["PriceRates-Input"] | null;
         };
         /** PriceRates */
         "PriceRates-Output": {
@@ -2423,6 +2426,9 @@ export interface components {
             cache_read?: string | null;
             /** Cache Write */
             cache_write?: string | null;
+            /** Long Prompt Above */
+            long_prompt_above?: number | null;
+            long_prompt?: components["schemas"]["PriceRates-Output"] | null;
         };
         /** PrivacySettings */
         PrivacySettings: {

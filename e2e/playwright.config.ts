@@ -10,9 +10,16 @@ const python =
     ? path.join(root, "backend", ".venv", "Scripts", "python.exe")
     : path.join(root, "backend", ".venv", "bin", "python"));
 
-if (!existsSync(path.join(root, "frontend", "dist", "index.html"))) {
+// The suite serves the production build. `npm run test:dev` points it at a
+// development build instead, where React reports warnings production hides.
+const frontendDir = process.env.E2E_FRONTEND_DIR
+  ? path.resolve(process.env.E2E_FRONTEND_DIR)
+  : path.join(root, "frontend", "dist");
+if (!existsSync(path.join(frontendDir, "index.html"))) {
   throw new Error(
-    "The e2e suite serves the built app. Run `npm --prefix frontend run build` first.",
+    process.env.E2E_FRONTEND_DIR
+      ? `No build in ${frontendDir}. Run \`npm run test:dev\`, which builds it first.`
+      : "The e2e suite serves the built app. Run `npm --prefix frontend run build` first.",
   );
 }
 if (!existsSync(python)) {
@@ -75,6 +82,7 @@ export default defineConfig({
       stderr: "pipe",
       env: {
         DATA_DIR: path.join(runDir, "data"),
+        FRONTEND_DIR: frontendDir,
         WORKSPACE_DIR: path.join(runDir, "workspace"),
         FLOW_AUTH_TOKEN: TOKEN,
         PYTHONIOENCODING: "utf-8",

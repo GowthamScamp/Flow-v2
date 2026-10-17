@@ -1251,6 +1251,11 @@
   color: var(--text-faint);
 }
 
+.run-status-adapters {
+  display: grid;
+  gap: var(--flow-space-2);
+}
+
 .run-status-row dd {
   display: flex;
   align-items: center;
@@ -1259,6 +1264,12 @@
   color: var(--text-soft);
   font-family: var(--flow-font-code);
   font-size: var(--text-sm);
+}
+
+/* The agent state sits beside its dot rather than at the far edge. */
+.run-status-row dd.run-status-state {
+  margin-right: auto;
+  margin-left: var(--flow-space-2);
 }
 
 .run-dot {

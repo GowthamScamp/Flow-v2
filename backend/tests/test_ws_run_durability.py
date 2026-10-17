@@ -2,12 +2,17 @@ from __future__ import annotations
 
 import asyncio
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
+from fastapi import WebSocket
 
 from app.agent.events import ChatMessage, TurnEndEvent
 from app.agent.factory import build_loop
+from app.agent.loop import AgentLoop
 from app.memory.db import SessionStore
+from app.memory.vector import VectorStore
+from app.settings.service import SettingsService
 from app.ws import _Connection
 
 
@@ -72,10 +77,10 @@ async def test_prompt_is_persisted_before_a_degraded_recall_error(tmp_path) -> N
     session_id = await store.create_session("skeleton")
     connection = _Connection(
         socket,
-        loop,  # type: ignore[arg-type]
+        cast(AgentLoop, loop),
         store=store,
         session_id=session_id,
-        vectors=_FailingRecallVectors(),  # type: ignore[arg-type]
+        vectors=cast(VectorStore, _FailingRecallVectors()),
         audit_enabled=False,
     )
 
@@ -107,7 +112,7 @@ async def test_reconnected_loop_rehydrates_retained_run_before_follow_up(
     owner_loop = _BlockingHistoryLoop(prior)
     owner = _Connection(
         owner_socket,
-        owner_loop,  # type: ignore[arg-type]
+        cast(AgentLoop, owner_loop),
         store=store,
         session_id=session_id,
         persisted=len(owner_loop.history),
@@ -125,7 +130,7 @@ async def test_reconnected_loop_rehydrates_retained_run_before_follow_up(
     # original owner was still running, so it only has the old durable prefix.
     replacement_loop = build_loop(initial_history=await store.messages(session_id))
     replacement = _Connection(
-        _RecordingSocket(),  # type: ignore[arg-type]
+        cast(WebSocket, _RecordingSocket()),
         replacement_loop,
         store=store,
         session_id=session_id,
@@ -173,8 +178,8 @@ async def test_reconnected_loop_does_not_import_private_run_history(tmp_path) ->
 
     owner_loop = _BlockingHistoryLoop(prior)
     owner = _Connection(
-        _RecordingSocket(),  # type: ignore[arg-type]
-        owner_loop,  # type: ignore[arg-type]
+        cast(WebSocket, _RecordingSocket()),
+        cast(AgentLoop, owner_loop),
         store=store,
         session_id=session_id,
         persisted=len(owner_loop.history),
@@ -187,7 +192,7 @@ async def test_reconnected_loop_does_not_import_private_run_history(tmp_path) ->
 
     replacement_loop = build_loop(initial_history=await store.messages(session_id))
     replacement = _Connection(
-        _RecordingSocket(),  # type: ignore[arg-type]
+        cast(WebSocket, _RecordingSocket()),
         replacement_loop,
         store=store,
         session_id=session_id,
@@ -220,8 +225,8 @@ async def test_run_is_durable_before_prompt_is_acknowledged(tmp_path) -> None:
 
     connection = _Connection(
         socket,
-        loop,  # type: ignore[arg-type]
-        store=_FailingCreateStore(),  # type: ignore[arg-type]
+        cast(AgentLoop, loop),
+        store=cast(SessionStore, _FailingCreateStore()),
         session_id="session-1",
         audit_enabled=False,
     )
@@ -250,7 +255,7 @@ async def test_finalization_failure_is_not_reported_as_success(
     monkeypatch.setattr(store, "finish_run", fail_finish)
     connection = _Connection(
         socket,
-        loop,  # type: ignore[arg-type]
+        cast(AgentLoop, loop),
         store=store,
         session_id=session_id,
         audit_enabled=False,
@@ -287,7 +292,7 @@ async def test_private_finalization_failure_still_scrubs_content(
     monkeypatch.setattr(store, "finish_run", fail_finish)
     connection = _Connection(
         socket,
-        loop,  # type: ignore[arg-type]
+        cast(AgentLoop, loop),
         store=store,
         session_id=session_id,
         retain_history=False,
@@ -323,7 +328,7 @@ async def test_private_cleanup_failure_is_reported_as_fatal(
     monkeypatch.setattr(store, "scrub_run_content", fail_operation)
     connection = _Connection(
         socket,
-        loop,  # type: ignore[arg-type]
+        cast(AgentLoop, loop),
         store=store,
         session_id=session_id,
         retain_history=False,
@@ -369,10 +374,10 @@ async def test_each_run_snapshots_current_privacy_settings(tmp_path) -> None:
 
     connection = _Connection(
         socket,
-        loop,  # type: ignore[arg-type]
+        cast(AgentLoop, loop),
         store=store,
         session_id=session_id,
-        settings_service=_ChangingSettings(),  # type: ignore[arg-type]
+        settings_service=cast(SettingsService, _ChangingSettings()),
     )
 
     await connection.run_prompt("retained turn")
@@ -396,12 +401,12 @@ async def test_unreadable_privacy_settings_fail_closed(tmp_path) -> None:
 
     connection = _Connection(
         socket,
-        loop,  # type: ignore[arg-type]
+        cast(AgentLoop, loop),
         store=store,
         session_id=session_id,
         retain_history=True,
         audit_enabled=True,
-        settings_service=_BrokenSettings(),  # type: ignore[arg-type]
+        settings_service=cast(SettingsService, _BrokenSettings()),
     )
 
     await connection.run_prompt("private by default")

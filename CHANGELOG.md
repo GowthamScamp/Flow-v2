@@ -48,6 +48,10 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
   `THIRD_PARTY_NOTICES.txt`.
 - **Quality gates:** ESLint, Prettier, Ruff and strict mypy; Playwright suites
   for accessibility (axe), performance and screenshots; security gate tests.
+  A console walk through every mode fails on any console error or warning,
+  against the production build and a development build
+  (`npm --prefix e2e run test:dev`), and the screenshot matrix fails on
+  content that runs past the window edge.
 
 ### Changed
 
@@ -89,6 +93,21 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
   and slowed every local call.
 - Starting the desktop app no longer creates and deletes a probe conversation
   or logs a storage error on every launch.
+- Cost estimates use current Anthropic prices: Claude Sonnet 5.5 cache reads
+  cost $0.10 per million tokens (they were counted at $0.20), and Claude Haiku
+  5.5 is priced, including its higher rates for prompts over 100,000 tokens.
+- A tool refused by its own permission setting says so and where to change
+  it, instead of blaming a capability ("the 'None' capability").
+- Tool cards say how a call was allowed ("Approved for this session") instead
+  of showing the audit code.
+- Closing the side panel, the tool output or the sidebar gives the remaining
+  panel the full space directly, instead of relying on the layout library to
+  correct sizes that did not add up.
+- The home screen calls Chat, Code and Research modes; "workspace" means a code
+  folder everywhere.
+- Failures that were handled silently (unreadable settings, an unavailable
+  document library or credential store, a PDF reader that could not be
+  memory-capped) are now logged.
 
 ### Security
 

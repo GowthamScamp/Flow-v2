@@ -156,11 +156,11 @@ export function Conversation({ workspaceId }: { workspaceId?: string }) {
       )}
       <TailObserver following={following} count={itemIds.length} followTail={followTail} />
       {contextSummary && (
-        <details className="context-warning">
+        <details className="context-warning context-summary">
           <summary>
             Earlier messages summarized{contextSummarySource === "fallback" ? " · fallback" : ""}
           </summary>
-          <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{contextSummary}</pre>
+          <pre>{contextSummary}</pre>
         </details>
       )}
       <div className="conversation-scroll" ref={scrollerRef} onScroll={onScroll}>

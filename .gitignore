@@ -30,6 +30,8 @@ backend/.flow-test-tmp/
 # Node / frontend
 node_modules/
 dist/
+# The development build `npm --prefix e2e run test:dev` serves.
+frontend/dist-dev/
 *.local
 *.tsbuildinfo
 

@@ -7,10 +7,12 @@ conversation sat in the sidebar as "(untitled)" for the whole of its first run.
 from __future__ import annotations
 
 import asyncio
+from typing import cast
 
 import pytest
 
 from app.agent.events import ChatMessage, TurnEndEvent
+from app.agent.loop import AgentLoop
 from app.memory.db import SessionStore
 from app.ws import _Connection, _title_from_prompt
 
@@ -49,7 +51,7 @@ async def _run_until_started(store: SessionStore, session_id: str, *, retain: bo
     loop = _HoldingLoop()
     connection = _Connection(
         _Socket(),
-        loop,  # type: ignore[arg-type]
+        cast(AgentLoop, loop),
         store=store,
         session_id=session_id,
         retain_history=retain,

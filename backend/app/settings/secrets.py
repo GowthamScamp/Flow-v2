@@ -8,6 +8,7 @@ available, new values are held in process memory only and disappear at shutdown.
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import sys
@@ -16,6 +17,8 @@ import uuid
 from typing import Protocol, runtime_checkable
 
 from ..audit import register_secret
+
+_log = logging.getLogger(__name__)
 
 _ENV_NAME = re.compile(r"^[A-Z][A-Z0-9_]{0,127}$")
 
@@ -159,6 +162,7 @@ class KeyringSecretStore:
             backend = keyring.get_keyring()
             return float(getattr(backend, "priority", 0) or 0) > 0
         except Exception:
+            _log.debug("No usable OS keyring backend", exc_info=True)
             return False
 
     def put(self, value: str, *, reference: str | None = None) -> str:
@@ -388,6 +392,7 @@ class WindowsCredentialSecretStore:
             _WindowsCredentialApi()
             return True
         except Exception:
+            _log.debug("Windows Credential Manager is unavailable", exc_info=True)
             return False
 
     def put(self, value: str, *, reference: str | None = None) -> str:

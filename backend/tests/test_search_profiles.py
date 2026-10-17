@@ -203,10 +203,8 @@ def test_search_profile_models_are_strict_and_searxng_rejects_secret_refs():
     assert ipv6.base_url == "http://[::1]:8080"
 
     with pytest.raises(ValidationError):
-        SearchProfileCreate(
-            name="Strict",
-            kind="tavily",
-            unexpected="field",  # type: ignore[call-arg]
+        SearchProfileCreate.model_validate(
+            {"name": "Strict", "kind": "tavily", "unexpected": "field"}
         )
     with pytest.raises(ValidationError, match="cannot be used together"):
         SearchProfileUpdate(api_key="secret", clear_api_key=True)

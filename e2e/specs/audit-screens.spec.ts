@@ -6,12 +6,14 @@
  * console error/warning, page error and failed request to report.json beside
  * them. A screen that cannot be reached is recorded with its error rather than
  * aborting the pass: this is an audit, and the failure is itself a finding.
+ * Content that runs past the window's right edge is the one finding that fails
+ * the test (B-036, B-039): at 360px it is cut off with no way to reach it.
  *
  * Each size runs as its own test and writes its own report, so one failed size
  * does not cost the others. The seeded conversations are kept in the run
  * directory, because Playwright starts a fresh worker after a failed test.
  */
-import { test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
@@ -77,6 +79,41 @@ function seededSessions(): Sessions {
   return JSON.parse(readFileSync(sessionsFile(), "utf8")) as Sessions;
 }
 
+/**
+ * Visible elements that stick out past the right edge of the window with no
+ * scrolling or clipping container of their own -- so the window itself cuts
+ * them off. Code blocks and tables scroll inside their own box and are fine.
+ */
+async function horizontalOverflow(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const width = window.innerWidth;
+    const found: string[] = [];
+    const root = document.documentElement;
+    if (root.scrollWidth > width + 1) found.push(`the page is ${root.scrollWidth}px wide`);
+    for (const element of Array.from(document.body.querySelectorAll<HTMLElement>("*"))) {
+      const box = element.getBoundingClientRect();
+      if (!box.width || !box.height || box.right <= width + 1 || box.left >= width) continue;
+      if (getComputedStyle(element).visibility === "hidden") continue;
+      let contained = false;
+      for (let parent = element.parentElement; parent && parent !== document.body;) {
+        if (getComputedStyle(parent).overflowX !== "visible") {
+          contained = true;
+          break;
+        }
+        parent = parent.parentElement;
+      }
+      if (contained) continue;
+      const name =
+        element.className && typeof element.className === "string"
+          ? `.${element.className.trim().split(/\s+/).join(".")}`
+          : "";
+      found.push(`${element.tagName.toLowerCase()}${name} ends at ${Math.round(box.right)}px`);
+      if (found.length >= 5) break;
+    }
+    return found;
+  });
+}
+
 class Recorder {
   readonly records: ScreenRecord[] = [];
 
@@ -94,6 +131,8 @@ class Recorder {
     } catch (caught) {
       error = caught instanceof Error ? caught.message.split("\n")[0] : String(caught);
     }
+    const overflow = await horizontalOverflow(this.app.page).catch(() => []);
+    for (const text of overflow) this.app.problems.push({ kind: "layout.overflow", text });
     const dir = path.join(OUT, this.combo);
     mkdirSync(dir, { recursive: true });
     await this.app.page
@@ -106,6 +145,16 @@ class Recorder {
       problems: this.app.problems.slice(before),
       error,
     });
+  }
+
+  /** Fail on any screen that had content past the window's edge. */
+  expectNoOverflow(): void {
+    const overflowing = this.records.flatMap((record) =>
+      record.problems
+        .filter((problem) => problem.kind === "layout.overflow")
+        .map((problem) => `${record.screen}: ${problem.text}`),
+    );
+    expect(overflowing).toEqual([]);
   }
 
   save(name = "report.json"): void {
@@ -144,6 +193,7 @@ test.describe("screenshot and console audit", () => {
         });
         recorder.save("report-onboarding.json");
         await app.context.close();
+        recorder.expectNoOverflow();
       });
     }
   }
@@ -271,6 +321,7 @@ test.describe("screenshot and console audit", () => {
           recorder.save();
           await app.context.close();
         }
+        recorder.expectNoOverflow();
       });
     }
   }

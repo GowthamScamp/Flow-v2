@@ -5,7 +5,8 @@
   "description": "End-to-end tests and the screenshot audit for Flow, driven by Playwright against a scripted model.",
   "scripts": {
     "test": "playwright test",
-    "audit:screens": "playwright test specs/audit-screens.spec.ts"
+    "audit:screens": "playwright test specs/audit-screens.spec.ts",
+    "test:dev": "node scripts/test-dev.mjs"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.13.0",

@@ -39,7 +39,7 @@ export function AuditSection() {
 
   return (
     <div className="settings-stack">
-      <label className="session-search" style={{ maxWidth: "24rem" }}>
+      <label className="session-search audit-filter">
         <Search aria-hidden size={14} />
         <input
           value={query}

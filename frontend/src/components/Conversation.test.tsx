@@ -18,6 +18,7 @@ describe("Conversation", () => {
       usage: null,
       busy: false,
       stopping: false,
+      contextSummary: null,
     });
   });
 
@@ -44,6 +45,19 @@ describe("Conversation", () => {
 
     expect(screen.getByText(/restoring this conversation/i)).toBeInTheDocument();
     expect(screen.queryByText(/connect a model to begin/i)).toBeNull();
+  });
+
+  it("shows the summary that replaced earlier messages, expandable to read", () => {
+    useSession.setState({
+      connected: true,
+      contextSummary: "Earlier: the user set up the project.",
+      contextSummarySource: "model",
+    });
+    render(<Conversation />);
+
+    const summary = screen.getByText("Earlier messages summarized");
+    expect(summary.closest("details")).not.toHaveAttribute("open");
+    expect(screen.getByText("Earlier: the user set up the project.")).toBeInTheDocument();
   });
 
   it("still offers the empty state on a brand-new conversation", () => {

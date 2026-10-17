@@ -78,6 +78,11 @@ Short ADR-style records of significant choices made during the production overha
   summaries use the cheapest model the live Models API still lists (Haiku 4.5 today, else Sonnet 5.5 at `low`
   effort). Every role is configurable per mode; capability flags come from the Models API, not a hard-coded
   table.
+- **Update (2026-10-13):** The current lineup adds `claude-haiku-5-5` (adaptive thinking, default effort
+  `medium`, retirement not before 2027-10-07); Haiku 4.5 is now a legacy model. The dated price table in
+  `backend/app/usage.py` was refreshed from the pricing page. Sonnet 5.5 cache reads cost $0.10 per million
+  tokens. Haiku 5.5 bills a whole call at higher rates once its prompt passes 100,000 tokens, which
+  `PriceRates.long_prompt` models (B-060).
 
 ## ADR-008 — Version control during the overhaul
 
