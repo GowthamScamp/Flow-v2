@@ -176,6 +176,32 @@ describe("ChatSocket", () => {
     client.close();
   });
 
+  it("ignores a frame that is not JSON but lets a handler failure surface", async () => {
+    // B-080. The catch meant for non-JSON frames also wrapped the handler, so
+    // an exception applying an event made the event vanish without a trace.
+    const client = new ChatSocket(
+      "chat",
+      {
+        onEvent: () => {
+          throw new Error("store failed");
+        },
+        onOpen: () => undefined,
+        onClose: () => undefined,
+      },
+      false,
+      "session-1",
+    );
+
+    client.connect();
+    await waitForSockets(1);
+    const ws = FakeWebSocket.instances[0];
+    ws.open();
+
+    expect(() => ws.onmessage?.(new MessageEvent("message", { data: "{not json" }))).not.toThrow();
+    expect(() => ws.message(envelope("run-1", 1, "text"))).toThrow("store failed");
+    client.close();
+  });
+
   it("pairs a reconnect cursor with the run that produced it", async () => {
     const client = new ChatSocket(
       "coding",

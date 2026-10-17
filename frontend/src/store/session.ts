@@ -844,7 +844,6 @@ export const useSession = create<SessionState>((set, get) => {
         reconnectAttempt: 0,
         sessionId: null,
       });
-      if (!import.meta.env.DEV) return;
     },
 
     resumeSession: (sessionId) => {
@@ -1402,10 +1401,16 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
         ev.retryable === false
           ? { busy: false, stopping: false, agentState: "idle" as AgentState }
           : {};
+      // A duplicate only within this turn. Matching the whole conversation hid
+      // the same failure under every later prompt that hit it (B-079).
+      let turnStart = s.timeline.length - 1;
+      while (turnStart >= 0 && s.timeline[turnStart].kind !== "user") turnStart -= 1;
       if (
-        s.timeline.some(
-          (item) => item.kind === "error" && item.message === ev.message && item.code === ev.code,
-        )
+        s.timeline
+          .slice(turnStart + 1)
+          .some(
+            (item) => item.kind === "error" && item.message === ev.message && item.code === ev.code,
+          )
       ) {
         return terminal;
       }

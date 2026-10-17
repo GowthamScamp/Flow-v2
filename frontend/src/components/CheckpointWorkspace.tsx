@@ -129,9 +129,16 @@ export function CheckpointWorkspace({ sessionId }: { sessionId: string | null })
         ),
       }));
       window.dispatchEvent(new CustomEvent("flow:file-reverted", { detail: result }));
+      const skipped = result.skipped?.length ?? 0;
       setStatus(
         `Rolled back: ${result.restored} file${result.restored === 1 ? "" : "s"} restored` +
-          (result.removed.length ? `, ${result.removed.length} removed.` : "."),
+          (result.removed.length ? `, ${result.removed.length} removed` : "") +
+          // B-066: a path behind a link, or a file another program holds open,
+          // is left as it is rather than acted on through the link.
+          (skipped
+            ? `, ${skipped} left unchanged (behind a link, or open in another program)`
+            : "") +
+          ".",
       );
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));

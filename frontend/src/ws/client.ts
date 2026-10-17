@@ -119,24 +119,28 @@ export class ChatSocket {
     };
     ws.onmessage = (ev) => {
       if (!isCurrent()) return;
+      let raw: unknown;
+      let event: ServerEvent | null;
       try {
-        const raw = JSON.parse(ev.data);
-        const cursor = envelopeCursor(raw);
-        if (cursor && cursor.runId === this.lastRunId && cursor.sequence <= this.lastSequence)
-          return;
-        if (isTerminalConfigurationError(raw)) this.retryAllowed = false;
-        const event = normalizeServerEvent(raw);
-        // Acknowledgement-only events are deliberately not rendered, but they
-        // still advance the replay cursor. Malformed/unknown frames must not:
-        // accepting their sequence could make a valid later replay disappear.
-        if (cursor && (event || isAcknowledgementEnvelope(raw))) {
-          this.lastRunId = cursor.runId;
-          this.lastSequence = cursor.sequence;
-        }
-        if (event) this.handlers.onEvent(event);
+        raw = JSON.parse(ev.data);
+        event = normalizeServerEvent(raw);
       } catch {
         // Ignore non-JSON frames; the protocol is JSON-only.
+        return;
       }
+      const cursor = envelopeCursor(raw);
+      if (cursor && cursor.runId === this.lastRunId && cursor.sequence <= this.lastSequence) return;
+      if (isTerminalConfigurationError(raw)) this.retryAllowed = false;
+      // Acknowledgement-only events are deliberately not rendered, but they
+      // still advance the replay cursor. Malformed/unknown frames must not:
+      // accepting their sequence could make a valid later replay disappear.
+      if (cursor && (event || isAcknowledgementEnvelope(raw))) {
+        this.lastRunId = cursor.runId;
+        this.lastSequence = cursor.sequence;
+      }
+      // Outside the catch above (B-080): a failure applying an event reaches
+      // the renderer's error handler instead of vanishing with the event.
+      if (event) this.handlers.onEvent(event);
     };
     ws.onclose = () => {
       if (!isCurrent()) return;

@@ -158,6 +158,40 @@ describe("tool boundaries", () => {
   });
 });
 
+describe("errors", () => {
+  type State = ReturnType<typeof useSession.getState>;
+  const apply = (state: State, event: Parameters<typeof reduce>[1]): State => ({
+    ...state,
+    ...reduce(state, event),
+  });
+  const rateLimited = {
+    type: "error" as const,
+    code: "provider_rate_limited",
+    message: "The provider is temporarily rate limited.",
+  };
+
+  it("shows a repeated failure under every prompt that hit it", () => {
+    // B-079. An error was dropped when any earlier error in the conversation
+    // matched it, so the second prompt to hit a rate limit showed nothing.
+    let state: State = { ...useSession.getState(), timeline: [] };
+    state = apply(state, { type: "prompt_started", text: "First" });
+    state = apply(state, rateLimited);
+    state = apply(state, { type: "prompt_started", text: "Second" });
+    state = apply(state, rateLimited);
+
+    expect(state.timeline.map((item) => item.kind)).toEqual(["user", "error", "user", "error"]);
+  });
+
+  it("shows the same failure once within a turn", () => {
+    let state: State = { ...useSession.getState(), timeline: [] };
+    state = apply(state, { type: "prompt_started", text: "First" });
+    state = apply(state, rateLimited);
+    state = apply(state, rateLimited);
+
+    expect(state.timeline.filter((item) => item.kind === "error")).toHaveLength(1);
+  });
+});
+
 describe("conversation mode", () => {
   beforeEach(() => {
     localStorage.clear();

@@ -7,7 +7,7 @@ import { CheckpointWorkspace } from "./CheckpointWorkspace";
 import { ConfirmProvider } from "./ConfirmDialog";
 
 vi.mock("../api/client", () => ({
-  backend: { revertCheckpoint: vi.fn() },
+  backend: { revertCheckpoint: vi.fn(), rollbackTurn: vi.fn() },
 }));
 
 function checkpoint(
@@ -182,6 +182,41 @@ describe("CheckpointWorkspace", () => {
     await confirmDialog(/Cancel/);
 
     await waitFor(() => expect(backend.revertCheckpoint).not.toHaveBeenCalled());
+  });
+
+  it("says which paths a turn rollback left as they were", async () => {
+    // B-066: a rollback no longer acts through a link, and reports what it
+    // left in place rather than failing halfway.
+    vi.mocked(backend.rollbackTurn).mockResolvedValue({
+      status: "rolled_back",
+      run_id: "run-1",
+      restored: 1,
+      removed: ["alias"],
+      skipped: ["held.txt"],
+    });
+    show([
+      checkpoint("a", "one.ts", "run-1", 1),
+      {
+        id: "turn-run-1",
+        session_id: "s1",
+        run_id: "run-1",
+        kind: "turn_checkpoint",
+        title: "Turn",
+        content: "",
+        metadata: { commit: "abc1234", workspace: "C:/ws" },
+        created_at: 1,
+        updated_at: 1,
+      },
+    ]);
+
+    fireEvent.click(screen.getByRole("button", { name: /Roll back turn/ }));
+    await confirmDialog(/Roll back turn/);
+
+    expect(
+      await screen.findByText(
+        "Rolled back: 1 file restored, 1 removed, 1 left unchanged (behind a link, or open in another program).",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("still reverts a single file on its own", async () => {

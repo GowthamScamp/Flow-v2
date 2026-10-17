@@ -554,7 +554,14 @@ export const backend = {
       }>(`/sessions/${encodeURIComponent(sessionId)}/turns`)
     ).turns,
   rollbackTurn: (sessionId: string, runId: string) =>
-    api<{ status: string; run_id: string; restored: number; removed: string[] }>(
+    api<{
+      status: string;
+      run_id: string;
+      restored: number;
+      removed: string[];
+      /** Left in place: behind a link, or held open by another program. */
+      skipped?: string[];
+    }>(
       `/sessions/${encodeURIComponent(sessionId)}/turns/${encodeURIComponent(runId)}/rollback`,
       { method: "POST" },
       120_000,
