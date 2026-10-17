@@ -343,6 +343,15 @@ Short ADR-style records of significant choices made during the production overha
   Token counting reuses the exact input translation. Capability persistence and UI
   control gating remain task 2.4. Tests use documentation-derived offline fixtures;
   live Anthropic verification is explicitly unperformed without a configured key.
+- **Update (2026-10-17, B-072):** every Claude model since Opus 4.7 rejects sampling
+  parameters, and the adapter sent the profile temperature on every request without
+  explicit thinking. What the Models API reports now decides the request shape, with no
+  model-name rules: sampling parameters go only to a model reported as taking a manual
+  thinking budget (`thinking.types.enabled`), which per the documentation is exactly the
+  generation that still accepts them (Haiku 4.5, Opus and Sonnet 4.6); a model reported
+  as taking adaptive but not manual thinking gets `{"type": "adaptive", "display":
+  "summarized"}` when no effort is chosen; with nothing reported, neither is sent. A
+  `refusal` stop reason becomes the `provider_refused` error.
 - **Sources:** [Messages streaming](https://platform.claude.com/docs/en/build-with-claude/streaming),
   [Thinking](https://platform.claude.com/docs/en/build-with-claude/thinking),
   [Models API](https://platform.claude.com/docs/en/api/models),

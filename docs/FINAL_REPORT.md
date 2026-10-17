@@ -6,7 +6,7 @@ model providers. This report closes the overhaul specified in
 [OVERHAUL_SPEC.md](OVERHAUL_SPEC.md): what was built and fixed, how it was
 verified, the numbers measured, and what is left.
 
-All work is in local commits on `overhaul/production` (32 commits from
+All work is in local commits on `overhaul/production` (40 commits from
 `712c441`); nothing has been pushed, tagged or released. The version is still
 2.1.3.
 
@@ -37,14 +37,14 @@ README's boot check. The first boot surfaced B-054, a spurious storage error on 
 
 | Check | Result |
 | ----- | ------ |
-| Backend tests (`pytest -W error`) | 1321 passed, 3 skipped (host-dependent cases such as symlink creation, which this Windows account cannot do) |
-| Frontend tests (vitest) | 69 files, 508 tests, all pass |
+| Backend tests (`pytest -W error`) | 1363 passed, 4 skipped (host-dependent cases such as symlink creation, which this Windows account cannot do) |
+| Frontend tests (vitest) | 69 files, 512 tests, all pass |
 | Desktop helper tests (`node --test`) | 23 pass |
-| Ruff, Ruff format, strict mypy (171 modules), ESLint, Prettier, `tsc` | clean |
-| Secret scan | 622 files, clean |
-| npm audit (frontend, desktop, e2e), pip-audit | no known vulnerabilities |
-| Playwright e2e, browser and Electron | 40 passed (22.5 min). Covers accessibility, acceptance (including a denied tool, allow-for-session and settings that survive a reload), audit guards, the console walk, the screenshot matrix at four widths in two themes (failing on content past the window edge), performance, smoke, streaming, and the Electron shell (boot, onboard, chat, diagnostics, clean stop) |
-| Development build (`npm --prefix e2e run test:dev`) | 17 passed (1.8 min): the console walk, smoke, streaming, audit repros and acceptance specs against a React development build, with zero console errors or warnings |
+| Ruff, Ruff format, strict mypy (172 modules), ESLint, Prettier, `tsc` | clean |
+| Secret scan | 624 files, clean |
+| npm audit (frontend, desktop, e2e), pip-audit | no known vulnerabilities (2026-10-17) |
+| Playwright e2e, browser and Electron | 40 passed (24.4 min, 2026-10-17). Covers accessibility, acceptance (including a denied tool, allow-for-session and settings that survive a reload), audit guards, the console walk, the screenshot matrix at four widths in two themes (failing on content past the window edge), performance, smoke, streaming, and the Electron shell (boot, onboard, chat, diagnostics, clean stop) |
+| Development build (`npm --prefix e2e run test:dev`) | 17 passed (2.3 min): the console walk, smoke, streaming, audit repros and acceptance specs against a React development build, with zero console errors or warnings |
 | Accessibility (axe, WCAG 2.2 A/AA, 32 screens × light/dark) | 0 serious or critical findings |
 
 `console-clean.spec.ts` walks every main flow and fails on any console error, warning, page error or
@@ -53,12 +53,13 @@ production hides.
 
 ### 2.3 Audit items (9.3)
 
-[AUDIT.md](../AUDIT.md) lists 65 defects (B-001–B-065) and the spec gaps:
+[AUDIT.md](../AUDIT.md) lists 82 defects (B-001–B-082) and the spec gaps:
 
 - **Defects:** every one is fixed, except two:
   - B-029, the LICENSE, is the owner's decision.
   - B-059 is open (see 2.4).
 - **Final review finds:** B-060 to B-065, all fixed (section 2.7).
+- **Second review finds:** B-066 to B-082, all fixed (section 2.8).
 - **Phase 9 finds:** the run found B-053 to B-059 and fixed all but B-059:
   - OpenRouter rejected models that take no `temperature`;
   - a spurious storage error on every launch;
@@ -100,7 +101,7 @@ section 4.
 
 ### 2.5 Packaging
 
-`npm run dist:win` (2026-10-11, after the last code change) built:
+`npm run dist:win` (2026-10-17, after the last code change) built:
 
 - the NSIS installer `Flow Setup 2.1.3.exe` (178.2 MB);
 - the portable `Flow-2.1.3-portable.exe` (177.9 MB).
@@ -158,6 +159,40 @@ A second pass went over the whole codebase against the spec, the "done when" cri
   - the checklist tool is advertised as `plan` (`todo` dispatches to it);
   - the e2e watcher ignores Chromium's "GPU stall due to ReadPixels" note, which the browser writes when
     the code map finds the node under the pointer.
+
+### 2.8 Second review (2026-10-17)
+
+A third pass read the code itself rather than the checklist: the socket and agent loop, the tool runtime
+and coding tools, the jail, sandbox and checkpoints, research, storage, the provider adapters, the
+workspace endpoints, the desktop shell and the frontend store. Each runtime defect was reproduced in a
+throwaway folder before it was fixed, and the provider defects were checked against Anthropic's live
+documentation the same day. It found 17 defects (AUDIT B-066 – B-082), all fixed, each with a regression
+test written to fail first:
+
+- **Windows links (P1, data loss).** Python does not count a junction as a symlink, and `os.walk` walks into
+  one regardless. Rolling back a turn that made a junction deleted the files behind it; deleting a junction
+  in the explorer deleted the real folder; glob, the grep fallback and the code graph reached outside the
+  workspace through one.
+- **Files (P1).** Every write turned a CRLF file into an LF one (the agent's edits, your own saves, reverts),
+  and `read_file`'s hash was refused by `edit_file` on such files. Through ripgrep, `grep` returned
+  absolute paths (your profile path went to the model, and `read_file` refused them) and skipped
+  `.gitignore` outside git.
+- **Providers (P1).** The native Anthropic adapter failed every request on current Claude models: it sent a
+  temperature they reject. It also hid thinking, read a safety refusal as an empty answer, and asked for
+  titles in 24 tokens. Direct OpenAI had the same temperature problem.
+- **Runtime (P2).** A malformed frame or a storage error closed the socket unexplained; a failed usage write
+  failed the turn; the model was told to retry tools the user had refused; capability denials said
+  "read-only mode"; repeated failures lost their error card.
+- **Smaller:** the usage ledger's call purposes, a swallowed socket-handler error, dead code, a duplicated
+  desktop comment.
+
+Re-checked and unchanged: the price table (Sonnet 5.5 cache reads are $0.10, 0.05× input, on the live
+pricing page), the SSRF guard, authentication, migration backups, import validation, attachments and the
+desktop IPC guards. B-059 stays open: the page from the frozen run extracts in 3.9 s on its own, which
+rules out the extractor and the other candidates; the watchdog's stack dump will name the cause.
+
+`scripts/verify.py --browser` now also runs the development-build acceptance specs in CI, on Windows and
+Linux. The Windows runs pass here; Linux has not been run.
 
 ## 3. Measured performance
 

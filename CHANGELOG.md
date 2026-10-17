@@ -108,6 +108,30 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
 - Failures that were handled silently (unreadable settings, an unavailable
   document library or credential store, a PDF reader that could not be
   memory-capped) are now logged.
+- **Windows links:** rolling back a turn that created a junction no longer
+  deletes the files the junction points at; deleting or renaming a junction in
+  the code explorer no longer acts on the real folder; file search and the code
+  graph no longer reach outside the workspace through one. A rollback lists
+  what it left as it was.
+- Editing a file with CRLF line endings keeps them, for the agent's edits, your
+  own saves and reverts; the agent's file hashes now match across read and
+  edit, so its edits to such files are accepted.
+- Search results through the bundled ripgrep name files relative to the
+  workspace (they were absolute, with your profile path), honour `.gitignore`
+  outside git repositories, and skip `node_modules`; a full path inside the
+  workspace is accepted.
+- The native Anthropic provider works with current Claude models: no sampling
+  parameters where they are rejected (every request failed, Test connection
+  included), visible thinking summaries, a clear message when the model
+  declines a request, and room for a title from a model that thinks first.
+- Direct OpenAI profiles drop a parameter the model refuses and retry once.
+- A malformed message or a storage error no longer closes the conversation's
+  connection; a failure saving usage no longer fails the turn.
+- The agent is told not to retry a tool you denied or declined; a denied
+  capability is named instead of "read-only mode"; the usage breakdown books
+  titles, research workers and the claim check as themselves.
+- A second prompt that fails the same way as an earlier one shows its own
+  error.
 
 ### Security
 

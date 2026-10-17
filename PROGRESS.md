@@ -12,7 +12,8 @@ Read this file first after any break or context compaction.
 implementation first across all phases, then consolidated testing in Phase 9.
 
 A final review on 2026-10-13 checked the codebase against the spec and every task's acceptance criteria. It
-fixed B-060 – B-065 and added the tests those criteria asked for (FINAL_REPORT section 2.7).
+fixed B-060 – B-065 and added the tests those criteria asked for (FINAL_REPORT section 2.7). A second review
+on 2026-10-17 read the code itself and fixed B-066 – B-082 (FINAL_REPORT section 2.8).
 
 Open items need the owner: a LICENSE (B-029), the version bump, a code-signing certificate, a push for
 hosted CI, and OpenRouter credit for the strong-model live run (tasks 1.4 and 2.3 live checks). B-059 stays
@@ -22,6 +23,34 @@ open until it recurs under the stall watchdog.
 
 ### Implemented, awaiting consolidated verification
 
+- **Second review (2026-10-17):** a single-agent read of the code itself (the uncommitted previous pass,
+  the socket and agent loop, tools, sandbox, checkpoints, research, storage, providers, the desktop shell
+  and the frontend store). Every runtime defect was reproduced in a throwaway folder before it was fixed;
+  the provider defects were checked against Anthropic's live docs the same day.
+  - **Fixes (one commit per group):**
+    - B-066 – B-068: Windows junctions. Rollback deleted the files behind a junction the turn made; the
+      explorer deleted or moved the real folder behind one; the workspace walk (glob, grep fallback, code
+      graph) followed one out of the workspace.
+    - B-069: CRLF files kept their line endings nowhere, and read and edit disagreed on a file's hash.
+    - B-070, B-071: ripgrep returned absolute paths and skipped `.gitignore` outside git; absolute paths
+      inside the workspace were refused.
+    - B-072, B-073: the native Anthropic adapter sent the temperature current Claude models reject (every
+      request failed, the connection test included), hid thinking, dropped refusals, and starved titles;
+      direct OpenAI got the same temperature.
+    - B-074 – B-078: socket errors closed the session; a failed usage write failed the turn; the model was
+      told to retry refused tools; capability denials said "read-only mode"; call purposes were wrong.
+    - B-079 – B-082: repeated failures lost their error card; socket handler errors were swallowed; dead
+      code; a duplicated desktop comment.
+  - **Tests added:** every fix has a regression test written to fail first (backend 1321 → 1363 passed,
+    frontend 508 → 512).
+  - **Checks (2026-10-17):**
+    - backend 1363 passed, 4 skipped; frontend 69 files, 512 tests; desktop helpers 23/23;
+    - Ruff, format, strict mypy (172 modules), ESLint, Prettier and `tsc` clean;
+    - secret scan 624 files clean; API contracts regenerate unchanged;
+    - e2e 40 passed (24.4 min); development build 17 passed (2.3 min) with no console errors or warnings;
+    - npm audit (3 packages) and pip-audit: no known vulnerabilities;
+    - `npm run dist:win`: installer and portable built, 7 fuses and checksums verified; `smoke:packaged`,
+      `smoke:portable` and the frozen backend's `--self-check` (6/6) pass.
 - **Final review (2026-10-13):** a single-agent pass over the codebase against `PROMPT.md` and the "done
   when" criteria in remaining_work.md.
   - **Fixes:**
