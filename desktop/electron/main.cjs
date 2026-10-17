@@ -914,9 +914,6 @@ ipcMain.handle("flow:notify", (event, value) => {
   return true;
 });
 
-// Guarded by the lock: `app.quit()` above only *requests* a quit, so without
-// this a second launch still reaches `ready` and races the first — spawning a
-// second Python backend, with its own auth token, against the same database.
 /**
  * Offer a way out of a failed launch instead of dead-ending.
  *
@@ -1001,7 +998,7 @@ ${err.message}`,
         // A half-started backend would otherwise hold the port against the retry.
         await stopBackend().catch(() => undefined);
         if (win && !win.isDestroyed()) {
-          await win.loadURL(loadingPage("Starting the secure local agent..."));
+          await win.loadURL(loadingPage());
         }
       }
     }
