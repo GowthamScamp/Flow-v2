@@ -13,13 +13,17 @@ from typing import Any, ClassVar
 
 import pytest
 
+from app.sandbox.local_sandbox import LocalSandbox
+from app.settings import WorkspacePermissionMode, permission_preset
 from app.tools.base import (
     ApprovalDecision,
+    ApprovalMode,
     ApprovalRequest,
     Tool,
     ToolContext,
     ToolResult,
 )
+from app.tools.code.run_command import RunCommandTool
 from app.tools.code.write_file import WriteFileTool
 from app.tools.registry import ToolRegistry
 
@@ -295,3 +299,89 @@ async def test_a_write_tool_set_stricter_than_its_capability_is_held_back(
     assert not result.ok and not (tmp_path / "a.txt").exists()
     assert len(approver.requests) == (1 if override == "ask" else 0)
     assert result.decision == ("rejected" if override == "ask" else "denied")
+
+
+# -- the real command and write gates (B-077) ------------------------------------
+
+
+def _full_auto(**overrides: str) -> dict[str, str]:
+    policy = {
+        capability.value: decision.value
+        for capability, decision in permission_preset(
+            WorkspacePermissionMode.FULL
+        ).items()
+    }
+    policy.update(overrides)
+    return policy
+
+
+def _gated(
+    tmp_path: Path,
+    tool: Tool,
+    *,
+    mode: ApprovalMode,
+    policy: dict[str, str] | None,
+) -> ToolRegistry:
+    registry = ToolRegistry(
+        ToolContext(
+            workspace_dir=str(tmp_path),
+            sandbox=LocalSandbox(tmp_path),
+            approval_mode=mode,
+            permission_policy=policy,
+        )
+    )
+    registry.register(tool)
+    return registry
+
+
+async def test_a_denied_secondary_capability_is_named_not_called_read_only(
+    tmp_path: Path,
+) -> None:
+    # Full auto with package installs denied refused `pip install` with "the
+    # agent is in read-only mode", which it was not.
+    registry = _gated(
+        tmp_path,
+        RunCommandTool(),
+        mode=ApprovalMode.FULL,
+        policy=_full_auto(package_installation="deny"),
+    )
+
+    result = await registry.dispatch("run_command", '{"command": "pip install x"}')
+
+    assert not result.ok and result.error is not None
+    assert "'package_installation' capability is denied" in result.error
+    assert "read-only" not in result.error
+    assert result.decision == "denied"
+
+
+async def test_denied_network_access_says_which_capability(tmp_path: Path) -> None:
+    registry = _gated(
+        tmp_path,
+        RunCommandTool(),
+        mode=ApprovalMode.FULL,
+        policy=_full_auto(external_apis="deny"),
+    )
+
+    result = await registry.dispatch(
+        "run_command", '{"command": "curl https://example.com"}'
+    )
+
+    assert not result.ok and result.error is not None
+    assert "'external_apis' capability is denied" in result.error
+    assert "read-only" not in result.error
+    assert result.decision == "denied"
+
+
+async def test_read_only_mode_records_its_refusals_as_denied(tmp_path: Path) -> None:
+    command = _gated(
+        tmp_path, RunCommandTool(), mode=ApprovalMode.READ_ONLY, policy=None
+    )
+    write = _gated(tmp_path, WriteFileTool(), mode=ApprovalMode.READ_ONLY, policy=None)
+
+    ran = await command.dispatch("run_command", '{"command": "echo hi"}')
+    wrote = await write.dispatch("write_file", '{"file_path": "a.txt", "content": "x"}')
+
+    assert not ran.ok and "read-only mode" in (ran.error or "")
+    assert not wrote.ok and "read-only mode" in (wrote.error or "")
+    assert ran.decision == wrote.decision == "denied"
+    assert not (tmp_path / "a.txt").exists()

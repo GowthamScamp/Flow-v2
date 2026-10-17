@@ -48,7 +48,7 @@ from ..tools.base import (
     ToolResult,
 )
 from ..tools.registry import ToolRegistry
-from ..usage import CallModel, ModelCallRecord, price_call
+from ..usage import CallModel, CallPurpose, ModelCallRecord, price_call
 from .budget import Budget
 from .cancel import CancelToken
 from .content import ContentPart, content_text
@@ -76,6 +76,23 @@ from .tokens import TokenCounter
 #: Thinking kept beside an answer for the transcript; longer traces are cut.
 _MAX_DISPLAY_REASONING = 200_000
 
+#: What the model is told after a failed call, by how the call was decided
+#: (B-076). Every failure used to say "fix the arguments to match the tool's
+#: schema and call it again" -- including a call the user's settings refused,
+#: which only invited the model to try the refused tool again.
+_FAILURE_HINTS: dict[str, str] = {
+    "denied": (
+        "This tool is not permitted here. Do not call it again for this; carry on "
+        "without it, or tell the user what it would need."
+    ),
+    "rejected": (
+        "The user declined this action. Do not repeat it unchanged; adjust the "
+        "approach or ask the user."
+    ),
+    "timed_out": "It did not finish in time. Do not repeat it unchanged.",
+}
+_RETRY_HINT = "Correct the call and try again, or choose a different tool."
+
 #: Resolves attachment references in a request's messages to inline bytes.
 ContentResolver = Callable[[list[ChatMessage]], Awaitable[list[ChatMessage]]]
 
@@ -93,8 +110,11 @@ class AgentLoop:
         max_tokens: int | None = None,
         initial_history: list[ChatMessage] | None = None,
         plan: PlanStore | None = None,
+        call_purpose: CallPurpose = "conversation",
     ) -> None:
         self._llm = llm
+        # What this loop's own model calls are booked as in the usage ledger.
+        self._call_purpose: CallPurpose = call_purpose
         self._tools = tools
         self._budget = budget or Budget()
         self._max_consecutive_tool_errors = max_consecutive_tool_errors
@@ -465,7 +485,9 @@ class AgentLoop:
         text: list[str] = []
         try:
             async with aclosing(
-                self._provider_events(request, cancel, client=client)
+                self._provider_events(
+                    request, cancel, client=client, purpose="compaction"
+                )
             ) as stream:
                 async for event in stream:
                     if event.type == "text_delta":
@@ -533,7 +555,7 @@ class AgentLoop:
         result = None
         try:
             async with aclosing(
-                self._provider_events(request, None, client=client)
+                self._provider_events(request, None, client=client, purpose="title")
             ) as stream:
                 async for event in stream:
                     if event.type == "text_delta":
@@ -626,6 +648,7 @@ class AgentLoop:
         cancel: CancelToken | None,
         *,
         client: LLMClient | None = None,
+        purpose: CallPurpose | None = None,
     ) -> AsyncGenerator[StreamEvent, None]:
         """Own the pending read and transport across Stop, exceptions and close."""
         selected_client = client or self._llm
@@ -638,7 +661,7 @@ class AgentLoop:
         usage_record = ModelCallRecord(
             id=uuid.uuid4().hex,
             model=self._call_models.get(id(selected_client), CallModel()).model,
-            purpose="compaction" if client is not None else "conversation",
+            purpose=purpose or self._call_purpose,
             started_at=started,
             duration_ms=0,
             outcome="failed",
@@ -997,12 +1020,9 @@ class AgentLoop:
                     any_ok = True
                     summary = tool_result.output or "(no output)"
                 else:
-                    # Hand the model a corrective hint alongside the raw error.
-                    summary = (
-                        f"ERROR: {tool_result.error}\n"
-                        "Fix the arguments to match the tool's schema and call it "
-                        "again, or choose a different tool."
-                    )
+                    # Hand the model a hint fitting how the call failed.
+                    hint = _FAILURE_HINTS.get(tool_result.decision, _RETRY_HINT)
+                    summary = f"ERROR: {tool_result.error}\n{hint}"
                 yield ToolResultEvent(
                     name=call.name,
                     ok=tool_result.ok,
@@ -1036,11 +1056,14 @@ class AgentLoop:
             else:
                 consecutive_tool_errors += 1
                 if consecutive_tool_errors >= self._max_consecutive_tool_errors:
+                    rounds = consecutive_tool_errors
+                    # Neutral on purpose: the calls may have failed because the
+                    # user or the settings refused them, not because the model
+                    # could not write one.
                     yield ErrorEvent(
                         message=(
-                            f"Stopped after {consecutive_tool_errors} rounds "
-                            "of failing tool "
-                            "calls — the model couldn't produce a valid call."
+                            f"Stopped after {rounds} round{'s' if rounds != 1 else ''} "
+                            "in which every tool call failed."
                         )
                     )
                     yield StateEvent(state="done")

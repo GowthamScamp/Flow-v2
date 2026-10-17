@@ -7,13 +7,17 @@ conversation total is the sum of its calls.
 
 from __future__ import annotations
 
+import sqlite3
 import time
 from decimal import Decimal
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
+from fastapi import WebSocket
 
 from app.agent.factory import build_loop
+from app.agent.loop import AgentLoop
 from app.llm.mock_client import MockLLMClient
 from app.memory.db import SessionStore, SessionStoreError
 from app.settings.models import ProviderKind, ProviderProfile
@@ -25,7 +29,7 @@ from app.usage import (
     price_call,
     usage_totals,
 )
-from app.ws import _call_model
+from app.ws import _call_model, _Connection
 
 
 def _record(**fields: object) -> ModelCallRecord:
@@ -213,3 +217,41 @@ async def test_a_call_is_never_filed_under_another_conversations_run(
     await store.create_run(mine, "run-1", "turn-1")
     with pytest.raises(SessionStoreError):
         await store.record_model_call(_record(run_id="run-1", session_id=other))
+
+
+class _Socket:
+    def __init__(self) -> None:
+        self.events: list[dict[str, Any]] = []
+
+    async def send_json(self, value: dict[str, Any]) -> None:
+        self.events.append(value)
+
+
+async def test_a_ledger_write_that_fails_does_not_fail_the_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # B-075. Accounting runs after the model has answered. A locked or full
+    # database at that moment raised through the turn, which then failed.
+    store = SessionStore(tmp_path / "ledger.db")
+    session_id = await store.create_session("chat", "Ledger")
+    socket = _Socket()
+    connection = _Connection(
+        cast(WebSocket, socket),
+        cast(AgentLoop, object()),
+        store=store,
+        session_id=session_id,
+        audit_enabled=False,
+    )
+    run_id = connection.reserve_run_identity()
+    await store.create_run(session_id, run_id, "turn-1", {"mode": "chat"})
+
+    async def locked(_record: ModelCallRecord) -> None:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(store, "record_model_call", locked)
+
+    await connection.record_model_call(_record(prompt_tokens=10, completion_tokens=5))
+
+    sent = [event for event in socket.events if event["type"] == "usage_cumulative"]
+    assert len(sent) == 1
+    assert sent[0]["payload"]["totals"]["calls"] == 1

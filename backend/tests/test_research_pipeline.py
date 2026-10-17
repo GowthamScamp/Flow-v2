@@ -25,13 +25,13 @@ from app.llm.base import (
     StreamEvent,
     StreamTextDelta,
 )
-from app.research.pipeline import PipelineConfig, ResearchPipeline
+from app.research.pipeline import PipelineConfig, RecordCall, ResearchPipeline
 from app.research.presets import resolve
 from app.tools.base import ToolContext
 from app.tools.registry import ToolRegistry
 from app.tools.research.all import WORKER_TOOL_NAMES, worker_registry
 from app.tools.research.notes import NotesStore
-from app.usage import CallModel
+from app.usage import CallModel, ModelCallRecord
 
 PAGE_URL = "https://example.org/rust-history"
 PAGE = (
@@ -149,6 +149,7 @@ def _pipeline(
     preset: str = "quick",
     review_plan: bool | None = None,
     limited: bool = True,
+    record_call: RecordCall | None = None,
 ) -> tuple[ResearchPipeline, AgentLoop, NotesStore]:
     notes = NotesStore()
     notes.begin_run()
@@ -164,7 +165,7 @@ def _pipeline(
         worker=model,
         orchestrator_model=CallModel(),
         worker_model=CallModel(),
-        record_call=None,
+        record_call=record_call,
         conversation=conversation,
         notes=notes,
         worker_tools=worker_registry,
@@ -215,6 +216,21 @@ def test_full_run_writes_a_verified_cited_report():
     assert note.locator == "Rust history"
     assert note.question == "When was Rust 1.0 released?"
     assert events[-1].type == "turn_end" and not events[-1].stopped
+
+
+def test_every_model_call_is_booked_under_its_role():
+    # B-078. Workers and the claim judge were booked as "conversation", so the
+    # usage breakdown could not show what a research run spent where.
+    records: list[ModelCallRecord] = []
+
+    async def record(item: ModelCallRecord) -> None:
+        records.append(item)
+
+    pipeline, _conversation, _notes = _pipeline(RoleModel(), record_call=record)
+    asyncio.run(_collect(pipeline, "When was Rust 1.0 released?"))
+
+    purposes = {item.purpose for item in records}
+    assert {"conversation", "worker", "evaluation"} <= purposes
 
 
 def test_a_run_with_no_evidence_is_not_a_cited_report():

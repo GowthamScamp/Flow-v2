@@ -1228,7 +1228,13 @@ class _Connection:
             totals = usage_totals(self._model_calls)
             self._last_usage = totals.model_dump()
             if self._store is not None:
-                await self._store.record_model_call(record)
+                # Accounting follows an answer the model already gave: a
+                # locked or full database must not fail the turn (B-075).
+                with reported_failure(
+                    "usage ledger",
+                    expected=(OSError, sqlite3.Error, SessionStoreError),
+                ):
+                    await self._store.record_model_call(record)
             await self.send(
                 "usage_cumulative",
                 {"call_id": record.id, "totals": totals.model_dump(mode="json")},
@@ -3453,7 +3459,18 @@ async def chat_socket(ws: WebSocket) -> None:
             # handshake, and a build in flight would otherwise speak first.
             unsubscribe_graph = subscribe_graph()
         while True:
-            raw = await ws.receive_json()
+            try:
+                raw = await ws.receive_json()
+            except (ValueError, KeyError, TypeError):
+                # A frame that is not JSON text (B-074): answered, not fatal.
+                await conn.send(
+                    "error",
+                    {
+                        "code": "invalid_message",
+                        "message": "Messages must be JSON text.",
+                    },
+                )
+                continue
             try:
                 message = parse_client_message(raw)
             except ValidationError:
@@ -3468,66 +3485,92 @@ async def chat_socket(ws: WebSocket) -> None:
                 )
                 continue
 
-            if isinstance(message, PromptMessage):
-                supplied = message.text
-                if len(supplied.encode("utf-8")) > 64 * 1024:
-                    await conn.send(
-                        "error",
-                        {
-                            "code": "prompt_too_large",
-                            "message": "Prompt limit is 64 KiB.",
-                        },
-                    )
-                    continue
-                text = supplied.strip()
-                if not text:
-                    await conn.send(
-                        "error",
-                        {
-                            "code": "empty_prompt",
-                            "message": "Prompt text must not be empty.",
-                        },
-                    )
-                    continue
-                # Run the turn concurrently so approval replies (which arrive on
-                # this same receive loop) aren't blocked behind the turn.
-                active = active_session_task(session_id)
-                if active is not None and conn.terminal_sent:
-                    # `run_completed` promises that a new prompt is safe. Give
-                    # the just-finished task one scheduling turn to return and
-                    # release its registry entry rather than replying busy.
-                    await asyncio.gather(active, return_exceptions=True)
-                    active = active_session_task(session_id)
-                if conn.research_running and conn.steer_research(text):
-                    # Research keeps the composer open: a message during a run
-                    # steers it ("focus more on X") instead of being refused.
-                    continue
-                if (
-                    conn.busy
-                    or active is not None
-                    or (workspace is not None and workspace_mutation_active(workspace))
-                ):
-                    await conn.send_busy()
-                    continue
-                if relay_task is not None:
-                    try:
-                        await asyncio.wait_for(
-                            asyncio.shield(relay_task),
-                            timeout=_RELAY_HANDOFF_TIMEOUT_S,
-                        )
-                    except TimeoutError:
+            try:
+                if isinstance(message, PromptMessage):
+                    supplied = message.text
+                    if len(supplied.encode("utf-8")) > 64 * 1024:
                         await conn.send(
                             "error",
                             {
-                                "code": "session_sync_pending",
-                                "message": (
-                                    "The previous run is still synchronizing. "
-                                    "Try the prompt again in a moment."
-                                ),
-                                "retryable": True,
+                                "code": "prompt_too_large",
+                                "message": "Prompt limit is 64 KiB.",
                             },
                         )
                         continue
+                    text = supplied.strip()
+                    if not text:
+                        await conn.send(
+                            "error",
+                            {
+                                "code": "empty_prompt",
+                                "message": "Prompt text must not be empty.",
+                            },
+                        )
+                        continue
+                    # Run the turn concurrently so approval replies (which arrive on
+                    # this same receive loop) aren't blocked behind the turn.
+                    active = active_session_task(session_id)
+                    if active is not None and conn.terminal_sent:
+                        # `run_completed` promises that a new prompt is safe. Give
+                        # the just-finished task one scheduling turn to return and
+                        # release its registry entry rather than replying busy.
+                        await asyncio.gather(active, return_exceptions=True)
+                        active = active_session_task(session_id)
+                    if conn.research_running and conn.steer_research(text):
+                        # Research keeps the composer open: a message during a run
+                        # steers it ("focus more on X") instead of being refused.
+                        continue
+                    if (
+                        conn.busy
+                        or active is not None
+                        or (
+                            workspace is not None
+                            and workspace_mutation_active(workspace)
+                        )
+                    ):
+                        await conn.send_busy()
+                        continue
+                    if relay_task is not None:
+                        try:
+                            await asyncio.wait_for(
+                                asyncio.shield(relay_task),
+                                timeout=_RELAY_HANDOFF_TIMEOUT_S,
+                            )
+                        except TimeoutError:
+                            await conn.send(
+                                "error",
+                                {
+                                    "code": "session_sync_pending",
+                                    "message": (
+                                        "The previous run is still synchronizing. "
+                                        "Try the prompt again in a moment."
+                                    ),
+                                    "retryable": True,
+                                },
+                            )
+                            continue
+                        except Exception:
+                            await conn.send(
+                                "error",
+                                {
+                                    "code": "session_sync_failed",
+                                    "message": (
+                                        "The previous run could not be restored "
+                                        "safely. Reconnect before sending another "
+                                        "prompt."
+                                    ),
+                                    "retryable": True,
+                                },
+                            )
+                            continue
+                        relay_task = None
+                    # The registry can change while the final relay is awaited.
+                    # Recheck before replacing model history or reserving an ID.
+                    if active_session_task(session_id) is not None:
+                        await conn.send_busy()
+                        continue
+                    try:
+                        await conn.refresh_history_if_needed()
                     except Exception:
                         await conn.send(
                             "error",
@@ -3541,97 +3584,29 @@ async def chat_socket(ws: WebSocket) -> None:
                             },
                         )
                         continue
-                    relay_task = None
-                # The registry can change while the final relay is awaited.
-                # Recheck before replacing model history or reserving an ID.
-                if active_session_task(session_id) is not None:
-                    await conn.send_busy()
-                    continue
-                try:
-                    await conn.refresh_history_if_needed()
-                except Exception:
-                    await conn.send(
-                        "error",
-                        {
-                            "code": "session_sync_failed",
-                            "message": (
-                                "The previous run could not be restored safely. "
-                                "Reconnect before sending another prompt."
-                            ),
-                            "retryable": True,
-                        },
-                    )
-                    continue
-                prompt_content: list[ContentPart] | None = None
-                try:
-                    if message.branch_from is not None:
-                        await conn.begin_branch(message.branch_from)
-                    if message.attachments and store is not None and session_id:
-                        prompt_content = await attachment_service(store).prompt_parts(
-                            text, list(message.attachments), session_id=session_id
-                        )
-                except (BranchError, AttachmentError) as exc:
-                    await conn.send(
-                        "error",
-                        {
-                            "code": getattr(exc, "code", "branch_invalid"),
-                            "message": str(exc),
-                            "fatal": False,
-                        },
-                    )
-                    continue
-                conn.configure_research_run(message.research)
-                run_id = conn.reserve_run_identity()
-                task = asyncio.create_task(_guarded_run(conn, text, prompt_content))
-                if session_id:
+                    prompt_content: list[ContentPart] | None = None
                     try:
-                        register_session_run(
-                            session_id,
-                            task,
-                            workspace_root=workspace,
-                            cancel=conn.stop,
-                            approval=conn.resolve_approval,
-                            run_id=run_id,
-                        )
-                    except RuntimeError:
-                        task.cancel()
-                        await conn.send_busy()
-                        continue
-                conn.attach_task(task)
-            elif isinstance(message, ResearchControlMessage):
-                if message.action == "steer":
-                    if not conn.steer_research(message.text or ""):
+                        if message.branch_from is not None:
+                            await conn.begin_branch(message.branch_from)
+                        if message.attachments and store is not None and session_id:
+                            prompt_content = await attachment_service(
+                                store
+                            ).prompt_parts(
+                                text, list(message.attachments), session_id=session_id
+                            )
+                    except (BranchError, AttachmentError) as exc:
                         await conn.send(
                             "error",
                             {
-                                "code": "research_not_running",
-                                "message": "No research run is in progress to steer.",
+                                "code": getattr(exc, "code", "branch_invalid"),
+                                "message": str(exc),
                                 "fatal": False,
                             },
                         )
-                elif message.action == "confirm_plan":
-                    if not conn.confirm_research_plan(
-                        message.brief, list(message.sub_questions or [])
-                    ):
-                        await conn.send(
-                            "error",
-                            {
-                                "code": "research_plan_not_pending",
-                                "message": (
-                                    "There is no research plan waiting to start."
-                                ),
-                                "fatal": False,
-                            },
-                        )
-                elif message.action == "resume" and message.run_id:
-                    if conn.busy or active_session_task(session_id) is not None:
-                        await conn.send_busy()
                         continue
+                    conn.configure_research_run(message.research)
                     run_id = conn.reserve_run_identity()
-                    resume_target = message.run_id
-                    task = asyncio.create_task(
-                        _guarded_resume(conn, resume_target),
-                    )
+                    task = asyncio.create_task(_guarded_run(conn, text, prompt_content))
                     if session_id:
                         try:
                             register_session_run(
@@ -3647,174 +3622,259 @@ async def chat_socket(ws: WebSocket) -> None:
                             await conn.send_busy()
                             continue
                     conn.attach_task(task)
-            elif isinstance(message, SelectBranchMessage):
-                if conn.busy or active_session_task(session_id) is not None:
-                    await conn.send_busy()
-                    continue
-                try:
-                    await conn.select_branch(message.seq)
-                except BranchError as exc:
-                    await conn.send(
-                        "error",
-                        {"code": "branch_invalid", "message": str(exc), "fatal": False},
-                    )
-            elif isinstance(message, ApprovalMessage):
-                edited = message.edited_content
-                if edited is not None and len(edited.encode("utf-8")) > 2 * 1024 * 1024:
-                    await conn.send(
-                        "error",
-                        {
-                            "code": "approval_edit_too_large",
-                            "message": "Edited content limit is 2 MiB.",
-                        },
-                    )
-                    continue
-                if not resolve_session_approval(
-                    session_id,
-                    message.id,
-                    message.approved,
-                    edited,
-                    message.remember_session,
-                ):
-                    conn.resolve_approval(
+                elif isinstance(message, ResearchControlMessage):
+                    if message.action == "steer":
+                        if not conn.steer_research(message.text or ""):
+                            await conn.send(
+                                "error",
+                                {
+                                    "code": "research_not_running",
+                                    "message": (
+                                        "No research run is in progress to steer."
+                                    ),
+                                    "fatal": False,
+                                },
+                            )
+                    elif message.action == "confirm_plan":
+                        if not conn.confirm_research_plan(
+                            message.brief, list(message.sub_questions or [])
+                        ):
+                            await conn.send(
+                                "error",
+                                {
+                                    "code": "research_plan_not_pending",
+                                    "message": (
+                                        "There is no research plan waiting to start."
+                                    ),
+                                    "fatal": False,
+                                },
+                            )
+                    elif message.action == "resume" and message.run_id:
+                        if conn.busy or active_session_task(session_id) is not None:
+                            await conn.send_busy()
+                            continue
+                        run_id = conn.reserve_run_identity()
+                        resume_target = message.run_id
+                        task = asyncio.create_task(
+                            _guarded_resume(conn, resume_target),
+                        )
+                        if session_id:
+                            try:
+                                register_session_run(
+                                    session_id,
+                                    task,
+                                    workspace_root=workspace,
+                                    cancel=conn.stop,
+                                    approval=conn.resolve_approval,
+                                    run_id=run_id,
+                                )
+                            except RuntimeError:
+                                task.cancel()
+                                await conn.send_busy()
+                                continue
+                        conn.attach_task(task)
+                elif isinstance(message, SelectBranchMessage):
+                    if conn.busy or active_session_task(session_id) is not None:
+                        await conn.send_busy()
+                        continue
+                    try:
+                        await conn.select_branch(message.seq)
+                    except BranchError as exc:
+                        await conn.send(
+                            "error",
+                            {
+                                "code": "branch_invalid",
+                                "message": str(exc),
+                                "fatal": False,
+                            },
+                        )
+                elif isinstance(message, ApprovalMessage):
+                    edited = message.edited_content
+                    if (
+                        edited is not None
+                        and len(edited.encode("utf-8")) > 2 * 1024 * 1024
+                    ):
+                        await conn.send(
+                            "error",
+                            {
+                                "code": "approval_edit_too_large",
+                                "message": "Edited content limit is 2 MiB.",
+                            },
+                        )
+                        continue
+                    if not resolve_session_approval(
+                        session_id,
                         message.id,
                         message.approved,
                         edited,
                         message.remember_session,
+                    ):
+                        conn.resolve_approval(
+                            message.id,
+                            message.approved,
+                            edited,
+                            message.remember_session,
+                        )
+                elif isinstance(message, ArtifactUpdateMessage):
+                    artifact_id = message.artifact_id
+                    content = message.content
+                    if (
+                        len(content.encode("utf-8")) > 5 * 1024 * 1024
+                        or store is None
+                        or session_id is None
+                    ):
+                        await conn.send(
+                            "error",
+                            {
+                                "code": "invalid_artifact_update",
+                                "message": (
+                                    "Artifact updates require an id and at "
+                                    "most 5 MiB of text."
+                                ),
+                            },
+                        )
+                        continue
+                    existing_artifact = await store.artifact(artifact_id)
+                    if (
+                        existing_artifact is None
+                        or existing_artifact.session_id != session_id
+                    ):
+                        await conn.send(
+                            "error",
+                            {
+                                "code": "artifact_not_found",
+                                "message": "No such session artifact.",
+                            },
+                        )
+                        continue
+                    if existing_artifact.kind != "report":
+                        await conn.send(
+                            "error",
+                            {
+                                "code": "artifact_read_only",
+                                "message": "Only report artifacts can be edited.",
+                            },
+                        )
+                        continue
+                    existing_citations = await store.citations(artifact_id)
+                    edited_claims = _citation_claims(content)
+                    edited_numbers = sorted(
+                        {number for number, _claim in edited_claims}
                     )
-            elif isinstance(message, ArtifactUpdateMessage):
-                artifact_id = message.artifact_id
-                content = message.content
-                if (
-                    len(content.encode("utf-8")) > 5 * 1024 * 1024
-                    or store is None
-                    or session_id is None
-                ):
+                    source_count = int(
+                        existing_artifact.metadata.get("source_count", 0) or 0
+                    )
+                    known_numbers = {
+                        citation.citation_number for citation in existing_citations
+                    } or set(range(1, source_count + 1))
+                    invalid_numbers = [
+                        number
+                        for number in edited_numbers
+                        if number not in known_numbers
+                    ]
+                    if (source_count and not edited_numbers) or invalid_numbers:
+                        message_text = (
+                            "Grounded reports must retain at least one citation."
+                            if not edited_numbers
+                            else (
+                                "The edit cites source numbers that are "
+                                "not linked to this report: "
+                            )
+                            + ", ".join(str(number) for number in invalid_numbers)
+                            + "."
+                        )
+                        await conn.send(
+                            "error",
+                            {
+                                "code": "citation_validation_failed",
+                                "message": message_text,
+                            },
+                        )
+                        continue
+                    metadata = dict(existing_artifact.metadata)
+                    metadata["citation_numbers"] = edited_numbers
+                    metadata["citations_validated"] = True
+                    updated = await store.upsert_artifact(
+                        artifact_id,
+                        session_id,
+                        run_id=existing_artifact.run_id,
+                        kind=existing_artifact.kind,
+                        title=existing_artifact.title,
+                        content=content,
+                        metadata=metadata,
+                    )
+                    if existing_citations:
+                        targets = {
+                            citation.citation_number: citation
+                            for citation in existing_citations
+                        }
+                        await store.replace_citations(
+                            artifact_id,
+                            [
+                                {
+                                    "id": uuid.uuid4().hex,
+                                    "source_id": targets[number].source_id,
+                                    "note_id": targets[number].note_id,
+                                    "citation_number": number,
+                                    "locator": f"[{number}] occurrence {occurrence}",
+                                    "claim_text": claim,
+                                }
+                                for occurrence, (number, claim) in enumerate(
+                                    edited_claims, start=1
+                                )
+                            ],
+                        )
+                    await conn.send(
+                        "artifact_upserted",
+                        {
+                            "id": updated.id,
+                            "kind": updated.kind,
+                            "title": updated.title,
+                            "content": updated.content,
+                            "metadata": updated.metadata,
+                        },
+                    )
+                elif isinstance(message, TerminalInputMessage):
                     await conn.send(
                         "error",
                         {
-                            "code": "invalid_artifact_update",
+                            "code": "terminal_not_active",
                             "message": (
-                                "Artifact updates require an id and at "
-                                "most 5 MiB of text."
+                                "No approved interactive terminal is "
+                                "active for this session."
                             ),
                         },
                     )
-                    continue
-                existing_artifact = await store.artifact(artifact_id)
-                if (
-                    existing_artifact is None
-                    or existing_artifact.session_id != session_id
-                ):
-                    await conn.send(
-                        "error",
-                        {
-                            "code": "artifact_not_found",
-                            "message": "No such session artifact.",
-                        },
-                    )
-                    continue
-                if existing_artifact.kind != "report":
-                    await conn.send(
-                        "error",
-                        {
-                            "code": "artifact_read_only",
-                            "message": "Only report artifacts can be edited.",
-                        },
-                    )
-                    continue
-                existing_citations = await store.citations(artifact_id)
-                edited_claims = _citation_claims(content)
-                edited_numbers = sorted({number for number, _claim in edited_claims})
-                source_count = int(
-                    existing_artifact.metadata.get("source_count", 0) or 0
-                )
-                known_numbers = {
-                    citation.citation_number for citation in existing_citations
-                } or set(range(1, source_count + 1))
-                invalid_numbers = [
-                    number for number in edited_numbers if number not in known_numbers
-                ]
-                if (source_count and not edited_numbers) or invalid_numbers:
-                    message_text = (
-                        "Grounded reports must retain at least one citation."
-                        if not edited_numbers
-                        else (
-                            "The edit cites source numbers that are "
-                            "not linked to this report: "
-                        )
-                        + ", ".join(str(number) for number in invalid_numbers)
-                        + "."
-                    )
-                    await conn.send(
-                        "error",
-                        {
-                            "code": "citation_validation_failed",
-                            "message": message_text,
-                        },
-                    )
-                    continue
-                metadata = dict(existing_artifact.metadata)
-                metadata["citation_numbers"] = edited_numbers
-                metadata["citations_validated"] = True
-                updated = await store.upsert_artifact(
-                    artifact_id,
-                    session_id,
-                    run_id=existing_artifact.run_id,
-                    kind=existing_artifact.kind,
-                    title=existing_artifact.title,
-                    content=content,
-                    metadata=metadata,
-                )
-                if existing_citations:
-                    targets = {
-                        citation.citation_number: citation
-                        for citation in existing_citations
-                    }
-                    await store.replace_citations(
-                        artifact_id,
-                        [
-                            {
-                                "id": uuid.uuid4().hex,
-                                "source_id": targets[number].source_id,
-                                "note_id": targets[number].note_id,
-                                "citation_number": number,
-                                "locator": f"[{number}] occurrence {occurrence}",
-                                "claim_text": claim,
-                            }
-                            for occurrence, (number, claim) in enumerate(
-                                edited_claims, start=1
-                            )
-                        ],
-                    )
-                await conn.send(
-                    "artifact_upserted",
-                    {
-                        "id": updated.id,
-                        "kind": updated.kind,
-                        "title": updated.title,
-                        "content": updated.content,
-                        "metadata": updated.metadata,
-                    },
-                )
-            elif isinstance(message, TerminalInputMessage):
+                elif isinstance(message, CancelMessage):
+                    # The Stop button: cooperative cancel, handled here on the receive
+                    # loop so it lands even while a turn is running. On a reconnect
+                    # the active run may still belong to the detached connection, so
+                    # cancel through the process-wide registry first.
+                    if conn.session_id is None or not cancel_session_run(
+                        conn.session_id
+                    ):
+                        conn.stop()
+            except WebSocketDisconnect:
+                raise
+            except Exception:
+                # One message failed -- storage, a branch, an attachment.
+                # Only a disconnect was handled here, so anything else
+                # closed the socket with 1011 and the user was told
+                # nothing (B-074). Report it and keep the session.
+                _log.exception("Could not handle a %s message", type(message).__name__)
                 await conn.send(
                     "error",
                     {
-                        "code": "terminal_not_active",
+                        "code": "internal_error",
                         "message": (
-                            "No approved interactive terminal is "
-                            "active for this session."
+                            "That request could not be completed. Try it "
+                            "again; if it keeps failing, Settings > "
+                            "Diagnostics has the log."
                         ),
+                        "fatal": False,
+                        "retryable": True,
                     },
                 )
-            elif isinstance(message, CancelMessage):
-                # The Stop button: cooperative cancel, handled here on the receive
-                # loop so it lands even while a turn is running. On a reconnect
-                # the active run may still belong to the detached connection, so
-                # cancel through the process-wide registry first.
-                if conn.session_id is None or not cancel_session_run(conn.session_id):
-                    conn.stop()
     except WebSocketDisconnect:
         logging.getLogger(__name__).debug(
             "Handled failure in chat_socket", exc_info=True

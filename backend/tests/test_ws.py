@@ -16,6 +16,7 @@ payload}` — and the v2 names differ from the internal ones: a text chunk is
 
 from __future__ import annotations
 
+import sqlite3
 import warnings
 
 import pytest
@@ -26,6 +27,7 @@ warnings.filterwarnings("ignore", category=DeprecationWarning)
 from starlette.testclient import TestClient  # noqa: E402
 
 from app.main import app  # noqa: E402
+from app.memory.db import SessionStore  # noqa: E402
 
 
 def _session(client, mode: str = "skeleton") -> str:
@@ -415,6 +417,54 @@ def test_ws_malformed_message_is_rejected_without_wedging_the_socket():
             rejected = ws.receive_json()
         assert rejected["type"] == "error"
         assert rejected["payload"]["code"] == "invalid_message"
+
+        ws.send_json({"type": "prompt", "text": "hello"})
+        assert _drain_turn(ws)[-1]["type"] == "run_completed"
+
+
+def _answer(ws) -> dict:
+    """The next frame that is not the runtime's unprompted capability update."""
+
+    frame = ws.receive_json()
+    while frame["type"] == "capabilities_updated":
+        frame = ws.receive_json()
+    return frame
+
+
+@pytest.mark.usefixtures("scripted_headless")
+def test_a_frame_that_is_not_json_text_is_answered_and_the_socket_kept():
+    # B-074. Only a disconnect was caught around the receive loop, so a frame
+    # that was not JSON text ended the session with code 1011, unexplained.
+    client = TestClient(app)
+    session_id = _session(client)
+    with client.websocket_connect(f"/api/v2/ws?session_id={session_id}") as ws:
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_text("{not json")
+        assert _answer(ws)["payload"]["code"] == "invalid_message"
+        ws.send_bytes(b"\x00\x01")
+        assert _answer(ws)["payload"]["code"] == "invalid_message"
+
+        ws.send_json({"type": "prompt", "text": "hello"})
+        assert _drain_turn(ws)[-1]["type"] == "run_completed"
+
+
+@pytest.mark.usefixtures("scripted_headless")
+def test_a_storage_failure_handling_a_message_is_reported_not_fatal(monkeypatch):
+    client = TestClient(app)
+    session_id = _session(client)
+
+    async def broken(self, session_id, seq):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(SessionStore, "select_branch", broken)
+    with client.websocket_connect(f"/api/v2/ws?session_id={session_id}") as ws:
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_json({"type": "select_branch", "seq": 1})
+        failed = _answer(ws)
+        assert failed["type"] == "error"
+        assert failed["payload"]["code"] == "internal_error"
+        assert failed["payload"]["fatal"] is False
+        assert "disk I/O" not in failed["payload"]["message"]
 
         ws.send_json({"type": "prompt", "text": "hello"})
         assert _drain_turn(ws)[-1]["type"] == "run_completed"

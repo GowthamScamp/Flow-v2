@@ -78,6 +78,10 @@ ANTHROPIC_PRICES: dict[str, PriceRates] = {
 }
 
 
+#: What a model call was for, as the usage ledger books it.
+CallPurpose = Literal["conversation", "compaction", "title", "worker", "evaluation"]
+
+
 class ModelCallRecord(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: str
@@ -86,7 +90,7 @@ class ModelCallRecord(BaseModel):
     message_seq: int | None = None
     provider_id: str | None = None
     model: str
-    purpose: Literal["conversation", "compaction", "title", "worker", "evaluation"]
+    purpose: CallPurpose
     started_at: float
     duration_ms: int = Field(ge=0)
     outcome: Literal["completed", "failed", "cancelled"]

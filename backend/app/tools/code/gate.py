@@ -21,6 +21,24 @@ from ..base import (
 )
 
 
+def _denied(ctx: ToolContext, action: str, capability: str) -> ToolResult:
+    """A refusal naming the capability the workspace denies (B-077).
+
+    Every gate used to blame "read-only mode", which a workspace in Full auto
+    with one capability turned off is not.
+    """
+
+    ctx.current_decision = "denied"
+    return ToolResult.failure(
+        f"{action} refused: the '{capability}' capability is denied for this workspace."
+    )
+
+
+def _read_only(ctx: ToolContext, message: str) -> ToolResult:
+    ctx.current_decision = "denied"
+    return ToolResult.failure(message)
+
+
 async def gate_write(
     ctx: ToolContext,
     summary: str,
@@ -38,13 +56,13 @@ async def gate_write(
       (a ``str``) for the tool to write instead.
     """
     capability_decision = ctx.permission("filesystem_write")
-    if capability_decision == "deny" or (
-        capability_decision is None and ctx.approval_mode == ApprovalMode.READ_ONLY
-    ):
-        return ToolResult.failure(
-            "write refused: the agent is in "
-            "read-only mode. Switch to auto/full to "
-            "allow edits."
+    if capability_decision == "deny":
+        return _denied(ctx, "write", "filesystem_write")
+    if capability_decision is None and ctx.approval_mode == ApprovalMode.READ_ONLY:
+        return _read_only(
+            ctx,
+            "write refused: the agent is in read-only mode. Switch to auto/full to "
+            "allow edits.",
         )
 
     # Only interactive review (confirm_writes) gates a write; otherwise permit it so
@@ -82,13 +100,13 @@ async def gate_command(
 ) -> ToolResult | None:
     """Gate a command execution against the approval mode + policy verdict."""
     capability_decision = ctx.permission(capability)
-    if capability_decision == "deny" or (
-        capability_decision is None and ctx.approval_mode == ApprovalMode.READ_ONLY
-    ):
-        return ToolResult.failure(
-            "command refused: the agent is in "
-            "read-only mode, which cannot execute "
-            "commands."
+    if capability_decision == "deny":
+        return _denied(ctx, "command", capability)
+    if capability_decision is None and ctx.approval_mode == ApprovalMode.READ_ONLY:
+        return _read_only(
+            ctx,
+            "command refused: the agent is in read-only mode, which cannot execute "
+            "commands.",
         )
     if capability_decision == "allow":
         return None
@@ -117,11 +135,11 @@ async def gate_network(ctx: ToolContext, *, command: str) -> ToolResult | None:
     workspace is not implicit permission to transmit its data externally.
     """
     capability_decision = ctx.permission("external_apis")
-    if capability_decision == "deny" or (
-        capability_decision is None and ctx.approval_mode == ApprovalMode.READ_ONLY
-    ):
-        return ToolResult.failure(
-            "network command refused: read-only mode cannot execute commands."
+    if capability_decision == "deny":
+        return _denied(ctx, "network command", "external_apis")
+    if capability_decision is None and ctx.approval_mode == ApprovalMode.READ_ONLY:
+        return _read_only(
+            ctx, "network command refused: read-only mode cannot execute commands."
         )
     if capability_decision == "allow":
         return None
@@ -155,13 +173,13 @@ async def gate_unrecognized_command(
 ) -> ToolResult | None:
     """Always confirm opaque/unrecognized shell input, including in full mode."""
     capability_decision = ctx.permission(capability)
-    if capability_decision == "deny" or (
-        capability_decision is None and ctx.approval_mode == ApprovalMode.READ_ONLY
-    ):
-        return ToolResult.failure(
-            "command refused: the agent is in "
-            "read-only mode, which cannot execute "
-            "commands."
+    if capability_decision == "deny":
+        return _denied(ctx, "command", capability)
+    if capability_decision is None and ctx.approval_mode == ApprovalMode.READ_ONLY:
+        return _read_only(
+            ctx,
+            "command refused: the agent is in read-only mode, which cannot execute "
+            "commands.",
         )
     decision = await ctx.approve(
         ApprovalRequest(

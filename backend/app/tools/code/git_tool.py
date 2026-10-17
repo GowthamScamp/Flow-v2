@@ -185,6 +185,7 @@ async def _gate_git_write(
     if decision == "deny" or (
         decision is None and ctx.approval_mode == ApprovalMode.READ_ONLY
     ):
+        ctx.current_decision = "denied"
         return ToolResult.failure(
             f"refused: changing the repository is not allowed here ({summary})"
         )

@@ -44,7 +44,7 @@ from ..llm.base import LLMClient
 from ..tools.base import ToolContext
 from ..tools.registry import ToolRegistry
 from ..tools.research.notes import Note, NotesStore
-from ..usage import CallModel, ModelCallRecord
+from ..usage import CallModel, CallPurpose, ModelCallRecord
 from . import prompts
 from .presets import Preset, estimate_cost
 from .quality import AUTHORITY_LABEL, classify, relevance_score
@@ -387,6 +387,7 @@ class ResearchPipeline:
         history: list[ChatMessage] | None = None,
         stream_to_user: bool = False,
         on_progress: Callable[[int], None] | None = None,
+        purpose: CallPurpose = "conversation",
     ) -> str:
         """One orchestrator call with no tools, accounted like any other."""
 
@@ -398,6 +399,7 @@ class ResearchPipeline:
             max_tokens=max_tokens,
             budget=Budget(max_turns=2, max_tokens=self._config.context_window),
             initial_history=history,
+            call_purpose=purpose,
         )
         loop.configure_accounting(self._orchestrator_model, None, self._record)
         parts: list[str] = []
@@ -685,6 +687,7 @@ class ResearchPipeline:
                 max_turns=self._config.preset.worker_turns,
                 max_tokens=self._config.context_window,
             ),
+            call_purpose="worker",
         )
         loop.configure_accounting(self._worker_model, None, self._record)
         brief = self._state.brief
@@ -982,7 +985,9 @@ class ResearchPipeline:
             for claim_id, claim, excerpts in batch
         )
         reply = prompts.parse_json_object(
-            await self._ask(prompts.JUDGE_SYSTEM, items, max_tokens=2_000)
+            await self._ask(
+                prompts.JUDGE_SYSTEM, items, max_tokens=2_000, purpose="evaluation"
+            )
         )
         verdicts: dict[int, Verdict] = {}
         for entry in reply.get("verdicts") or []:
