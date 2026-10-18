@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Any, ClassVar
 
-from ...search.base import AnswerSearchProvider
+from ...search.base import AnswerSearchProvider, answer_with, search_with
 from ..base import Tool, ToolContext, ToolResult
 from .scholarly import ranked_search_lines
 
@@ -63,30 +63,58 @@ class WebSearchTool(Tool):
 
         answer: str | None = None
         provider_label = ctx.search_provider.name
+        policy = ctx.source_policy
+        if policy is not None and not policy.active:
+            policy = None
+        filters = policy.filters() if policy is not None else None
         try:
             if isinstance(ctx.search_provider, AnswerSearchProvider):
-                response = await ctx.search_provider.search_with_answer(
+                response = await answer_with(
+                    ctx.search_provider,
                     query,
                     max_results=max_results,
-                    **({"sources": scoped} if scoped else {}),
+                    sources=scoped or None,
+                    filters=filters,
                 )
                 results = response.results
                 answer = response.answer
                 provider_label = response.provider_name or provider_label
             else:
-                results = await ctx.search_provider.search(
-                    query, max_results=max_results
+                results = await search_with(
+                    ctx.search_provider, query, max_results=max_results, filters=filters
                 )
         except Exception as exc:  # e.g. SearchError — surface, don't crash the loop
             return ToolResult.failure(f"search failed: {exc}")
 
+        # The run's site and date rules, enforced whatever the engine did.
+        left_out = 0
+        if policy is not None:
+            results, left_out = policy.keep(results)
+        outside = (
+            f"\n({left_out} result{'s' if left_out != 1 else ''} outside this run's "
+            "source rules left out.)"
+            if left_out
+            else ""
+        )
+
         if not results and not answer:
+            if policy is not None and left_out:
+                return ToolResult.success(
+                    f"No results for “{query}” within this run's source rules "
+                    f"({left_out} outside them). {policy.instructions()}"
+                )
             return ToolResult.success(f"No results for “{query}”.")
 
         if answer is None:
             # Ordered by relevance, authority and recency, each labelled, so
-            # primary and recent sources are read first (spec 7.6).
-            return ToolResult.success("\n".join(ranked_search_lines(query, results)))
+            # primary and recent sources are read first (spec 7.6); sites the
+            # user prefers ahead of the rest.
+            lines = ranked_search_lines(
+                query,
+                results,
+                preferred=policy.preferred if policy is not None else None,
+            )
+            return ToolResult.success("\n".join(lines) + outside)
 
         # Answer path: register the cited sources so they are citeable evidence
         # candidates, mirroring the fetch_page provenance flow (including the
@@ -123,7 +151,7 @@ class WebSearchTool(Tool):
             parts.append("")
             parts.append("Sources (registered for citation):")
             parts.extend(source_lines)
-        return ToolResult.success("\n".join(parts))
+        return ToolResult.success("\n".join(parts) + outside)
 
 
 _KNOWN_SOURCES = ("web", "academic", "discussions")

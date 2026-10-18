@@ -16,9 +16,12 @@ from dataclasses import dataclass
 from .base import (
     AnswerSearchProvider,
     SearchError,
+    SearchFilters,
     SearchProvider,
     SearchResponse,
     SearchResult,
+    answer_with,
+    search_with,
 )
 
 
@@ -90,15 +93,32 @@ class FallbackSearchProvider:
             self._last_switch = (self._active, provider.name)
             self._active = provider.name
 
-    async def search(self, query: str, *, max_results: int = 5) -> list[SearchResult]:
-        response = await self._run(query, max_results=max_results, want_answer=False)
+    async def search(
+        self,
+        query: str,
+        *,
+        max_results: int = 5,
+        filters: SearchFilters | None = None,
+    ) -> list[SearchResult]:
+        response = await self._run(
+            query, max_results=max_results, want_answer=False, filters=filters
+        )
         return response.results
 
     async def search_with_answer(
-        self, query: str, *, max_results: int = 5, sources: list[str] | None = None
+        self,
+        query: str,
+        *,
+        max_results: int = 5,
+        sources: list[str] | None = None,
+        filters: SearchFilters | None = None,
     ) -> SearchResponse:
         return await self._run(
-            query, max_results=max_results, want_answer=True, sources=sources
+            query,
+            max_results=max_results,
+            want_answer=True,
+            sources=sources,
+            filters=filters,
         )
 
     async def _run(
@@ -108,6 +128,7 @@ class FallbackSearchProvider:
         max_results: int,
         want_answer: bool,
         sources: list[str] | None = None,
+        filters: SearchFilters | None = None,
     ) -> SearchResponse:
         now = time.monotonic()
         errors: list[str] = []
@@ -124,17 +145,19 @@ class FallbackSearchProvider:
                 if want_answer and isinstance(provider, AnswerSearchProvider):
                     # Only a provider with corpora is handed the narrowing; the
                     # DuckDuckGo fallback has none and answers the question as is.
-                    scoped = (
-                        {"sources": sources}
-                        if sources is not None
-                        and getattr(provider, "sources", None) is not None
-                        else {}
-                    )
-                    response = await provider.search_with_answer(
-                        query, max_results=max_results, **scoped
+                    response = await answer_with(
+                        provider,
+                        query,
+                        max_results=max_results,
+                        sources=sources
+                        if getattr(provider, "sources", None) is not None
+                        else None,
+                        filters=filters,
                     )
                 else:
-                    results = await provider.search(query, max_results=max_results)
+                    results = await search_with(
+                        provider, query, max_results=max_results, filters=filters
+                    )
                     response = SearchResponse(
                         results=results, answer=None, provider_name=provider.name
                     )

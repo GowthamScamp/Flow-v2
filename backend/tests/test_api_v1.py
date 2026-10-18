@@ -257,6 +257,66 @@ def test_report_export_is_escaped_ascii_named_and_non_sniffable(api_client):
     assert response.headers["cache-control"] == "no-store"
 
 
+def test_report_sources_export_as_bibtex_and_ris(api_client):
+    client, cfg = api_client
+    store = SessionStore(cfg.db_path)
+
+    async def seed():
+        session_id = await store.create_session("research", "Report")
+        await store.upsert_research_source(
+            "source-paper",
+            session_id,
+            run_id=None,
+            url="https://arxiv.org/abs/1706.03762",
+            title="Attention Is All You Need",
+            status="fetched",
+            metadata={"kind": "paper"},
+            content_hash=None,
+            retrieved_at=1_790_000_000.0,
+            error=None,
+            publisher="NeurIPS",
+            author="Ashish Vaswani, Noam Shazeer",
+            published_at="2017-06-12",
+        )
+        await store.upsert_artifact(
+            "report-cite",
+            session_id,
+            run_id=None,
+            kind="report",
+            title="Attention",
+            content=(
+                "# Findings\n\nTransformers [1], per notes [2].\n\n## Sources\n\n"
+                "[1] Attention Is All You Need — NeurIPS · academic. "
+                "<https://arxiv.org/abs/1706.03762>\n\n[2] notes.txt — your file.\n"
+            ),
+            metadata={"citation_sources": [{"number": 1, "source_id": "source-paper"}]},
+        )
+
+    asyncio.run(seed())
+    bib = client.post(
+        "/api/v1/reports/report-cite/export",
+        headers=_headers(),
+        json={"format": "bibtex"},
+    )
+    assert bib.status_code == 200
+    assert bib.headers["content-type"].startswith("application/x-bibtex")
+    assert bib.headers["content-disposition"].endswith('attention.bib"')
+    assert "@article{vaswani2017_1," in bib.text
+    assert "author = {Ashish Vaswani and Noam Shazeer}" in bib.text
+    assert "urldate = {2026-09-21}" in bib.text
+    assert "@misc{notes_2," in bib.text and "Provided by the user" in bib.text
+
+    ris = client.post(
+        "/api/v1/reports/report-cite/export",
+        headers=_headers(),
+        json={"format": "ris"},
+    )
+    assert ris.status_code == 200
+    assert ris.headers["content-type"].startswith("application/x-research-info")
+    assert ris.text.startswith("TY  - JOUR\nTI  - Attention Is All You Need\n")
+    assert "TY  - GEN\nTI  - notes.txt" in ris.text
+
+
 def test_research_source_and_note_lists_are_session_scoped_and_authenticated(
     api_client,
 ):

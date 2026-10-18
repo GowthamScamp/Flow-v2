@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from ..agent.plan import PlanStore
     from ..memory.vector import VectorStore
     from ..rag.service import LibraryService
+    from ..research.sources import SourcePolicy
     from ..sandbox.base import Sandbox
     from ..search.base import SearchProvider
     from .research.notes import Note, NotesStore, Source
@@ -187,6 +188,10 @@ class ToolContext:
     # Per-run research limits from persisted application settings.
     max_sources: int | None = None
     fetch_timeout_seconds: float | None = None
+    #: A research run's site and date rules (research/sources.py).
+    source_policy: SourcePolicy | None = None
+    #: Pages the user asked for by URL: their choice, not held to the rules.
+    user_source_urls: frozenset[str] = field(default_factory=frozenset)
     # Research workers: the sub-question this context's notes answer.
     question: str | None = None
     # Chat mode: the document library and the session's own past conversations.

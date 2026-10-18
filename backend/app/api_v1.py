@@ -15,7 +15,7 @@ import threading
 import time
 import weakref
 from collections import deque
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
@@ -46,11 +46,19 @@ from .diagnostics import export_diagnostics
 from .llm.errors import ProviderError
 from .llm.registry import provider_catalog
 from .logging_security import reported_failure
-from .memory.db import SessionRow, SessionStore
+from .memory.db import ArtifactRow, SessionRow, SessionStore
 from .memory.vector import build_vector_store, flush_vector_deletions
 from .rag.ingest import IngestError
 from .rag.service import LibraryService
-from .reports import markdown_to_html, render_docx, render_pdf
+from .reports import (
+    CitedSource,
+    listed_sources,
+    markdown_to_html,
+    render_bibtex,
+    render_docx,
+    render_pdf,
+    render_ris,
+)
 from .run_registry import (
     begin_workspace_mutation,
     cancel_session_run,
@@ -2274,6 +2282,46 @@ async def session_research_documents(
     return {"documents": await store.research_documents(source_id, limit)}
 
 
+async def _report_sources(artifact: ArtifactRow) -> list[CitedSource]:
+    """A report's sources, with what its run recorded about each (authors,
+    publisher, dates); the report's own list where nothing was kept."""
+
+    listed = {source.number: source for source in listed_sources(artifact.content)}
+    sources = dict(listed)
+    kept = artifact.metadata.get("citation_sources")
+    store = _store()
+    for item in kept if isinstance(kept, list) else []:
+        if not isinstance(item, dict):
+            continue
+        number, source_id = item.get("number"), item.get("source_id")
+        if not isinstance(number, int) or not isinstance(source_id, str):
+            continue
+        row = await store.research_source(source_id)
+        if row is None:
+            continue
+        kind = row.metadata.get("kind")
+        fallback = listed.get(number)
+        sources[number] = CitedSource(
+            number=number,
+            title=row.title or (fallback.title if fallback else row.url),
+            url=row.url
+            if row.url.lower().startswith(("http://", "https://"))
+            else None,
+            kind=kind if isinstance(kind, str) else "web",
+            authors=tuple(
+                name.strip() for name in (row.author or "").split(",") if name.strip()
+            ),
+            publisher=row.publisher,
+            published=row.published_at,
+            accessed=(
+                datetime.fromtimestamp(row.retrieved_at, UTC).date().isoformat()
+                if row.retrieved_at
+                else None
+            ),
+        )
+    return [sources[number] for number in sorted(sources)]
+
+
 @router.post("/reports/{artifact_id}/export", response_class=Response)
 async def export_report(
     request: ReportExport,
@@ -2295,6 +2343,12 @@ async def export_report(
     elif request.format == "html":
         content = markdown_to_html(report_title, artifact.content).encode("utf-8")
         media_type, extension = "text/html; charset=utf-8", "html"
+    elif request.format == "bibtex":
+        content = render_bibtex(await _report_sources(artifact)).encode("utf-8")
+        media_type, extension = "application/x-bibtex; charset=utf-8", "bib"
+    elif request.format == "ris":
+        content = render_ris(await _report_sources(artifact)).encode("utf-8")
+        media_type, extension = "application/x-research-info-systems", "ris"
     elif request.format == "docx":
         content = await asyncio.to_thread(render_docx, report_title, artifact.content)
         media_type = (

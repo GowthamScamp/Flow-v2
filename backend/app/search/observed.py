@@ -13,7 +13,15 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 
-from .base import AnswerSearchProvider, SearchProvider, SearchResponse, SearchResult
+from .base import (
+    AnswerSearchProvider,
+    SearchFilters,
+    SearchProvider,
+    SearchResponse,
+    SearchResult,
+    answer_with,
+    search_with,
+)
 
 #: Called with ``(healthy, error)`` after each query the wrapped adapter served
 #: or failed.
@@ -34,9 +42,17 @@ class ObservedSearchProvider:
         configured = getattr(self.inner, "sources", None)
         return None if configured is None else list(configured)
 
-    async def search(self, query: str, *, max_results: int = 5) -> list[SearchResult]:
+    async def search(
+        self,
+        query: str,
+        *,
+        max_results: int = 5,
+        filters: SearchFilters | None = None,
+    ) -> list[SearchResult]:
         try:
-            results = await self.inner.search(query, max_results=max_results)
+            results = await search_with(
+                self.inner, query, max_results=max_results, filters=filters
+            )
         except Exception as exc:
             await self._observer(False, str(exc))
             raise
@@ -52,12 +68,20 @@ class ObservedAnswerSearchProvider(ObservedSearchProvider):
         self._answering = inner
 
     async def search_with_answer(
-        self, query: str, *, max_results: int = 5, sources: list[str] | None = None
+        self,
+        query: str,
+        *,
+        max_results: int = 5,
+        sources: list[str] | None = None,
+        filters: SearchFilters | None = None,
     ) -> SearchResponse:
-        scoped = {"sources": sources} if sources is not None else {}
         try:
-            response = await self._answering.search_with_answer(
-                query, max_results=max_results, **scoped
+            response = await answer_with(
+                self._answering,
+                query,
+                max_results=max_results,
+                sources=sources,
+                filters=filters,
             )
         except Exception as exc:
             await self._observer(False, str(exc))

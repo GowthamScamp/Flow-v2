@@ -7,8 +7,18 @@ from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
-from .base import SearchError, SearchProvider, SearchResult
+from .base import (
+    SearchError,
+    SearchFilters,
+    SearchProvider,
+    SearchResult,
+    scoped_search,
+)
 from .http_limits import SearchResponseTooLarge, request_bounded
+
+#: SearXNG documents day, month and year; a week asks for the month and the
+#: caller's date filter does the rest.
+_TIME_RANGE = {"day": "day", "week": "month", "month": "month", "year": "year"}
 
 _TIMEOUT_S = 20.0
 _MAX_RESULTS = 10
@@ -48,8 +58,29 @@ class SearXNGSearchProvider(SearchProvider):
         self._timeout_seconds = timeout
         self._max_results = limit
 
-    async def search(self, query: str, *, max_results: int = 5) -> list[SearchResult]:
+    async def search(
+        self,
+        query: str,
+        *,
+        max_results: int = 5,
+        filters: SearchFilters | None = None,
+    ) -> list[SearchResult]:
         limit = max(1, min(int(max_results), self._max_results))
+        window = (
+            _TIME_RANGE.get(filters.recency) if filters and filters.recency else None
+        )
+
+        async def once(text: str, count: int) -> list[SearchResult]:
+            return await self._search_once(text, count, window)
+
+        return await scoped_search(once, query, limit, filters)
+
+    async def _search_once(
+        self, query: str, limit: int, window: str | None
+    ) -> list[SearchResult]:
+        params = {"q": query, "format": "json", "safesearch": "1"}
+        if window:
+            params["time_range"] = window
         try:
             async with asyncio.timeout(self._timeout_seconds):
                 async with httpx.AsyncClient(timeout=self._timeout_seconds) as client:
@@ -57,7 +88,7 @@ class SearXNGSearchProvider(SearchProvider):
                         client,
                         "GET",
                         self._endpoint,
-                        params={"q": query, "format": "json", "safesearch": "1"},
+                        params=params,
                         headers={
                             "Accept": "application/json",
                             "User-Agent": "flow-research/2.0",

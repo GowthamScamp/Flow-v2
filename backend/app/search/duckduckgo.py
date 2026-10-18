@@ -19,8 +19,13 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import httpx
 
-from .base import SearchError, SearchResult
+from .base import SearchError, SearchFilters, SearchResult, scoped_search
 from .http_limits import SearchResponseTooLarge, request_bounded
+
+#: DuckDuckGo's ``df`` window for each recency.
+_DATE_FILTER = {"day": "d", "week": "w", "month": "m", "year": "y"}
+#: Exclusions written into the query as ``-site:`` operators, at most.
+_MAX_EXCLUSIONS = 5
 
 _ENDPOINT = "https://html.duckduckgo.com/html/"
 _TIMEOUT_S = 15.0
@@ -121,8 +126,33 @@ class DuckDuckGoSearchProvider:
         self._timeout_seconds = timeout
         self._max_results = limit
 
-    async def search(self, query: str, *, max_results: int = 5) -> list[SearchResult]:
+    async def search(
+        self,
+        query: str,
+        *,
+        max_results: int = 5,
+        filters: SearchFilters | None = None,
+    ) -> list[SearchResult]:
         limit = max(1, min(int(max_results), self._max_results))
+        window = (
+            _DATE_FILTER.get(filters.recency) if filters and filters.recency else None
+        )
+        excluded = "".join(
+            f" -site:{domain}"
+            for domain in (filters.exclude_domains if filters else ())[:_MAX_EXCLUSIONS]
+        )
+
+        async def once(text: str, count: int) -> list[SearchResult]:
+            return await self._search_once(text + excluded, count, window)
+
+        return await scoped_search(once, query, limit, filters)
+
+    async def _search_once(
+        self, query: str, limit: int, window: str | None
+    ) -> list[SearchResult]:
+        form = {"q": query, "kl": "wt-wt"}
+        if window:
+            form["df"] = window
         try:
             async with asyncio.timeout(self._timeout_seconds):
                 async with httpx.AsyncClient(timeout=self._timeout_seconds) as client:
@@ -130,7 +160,7 @@ class DuckDuckGoSearchProvider:
                         client,
                         "POST",
                         _ENDPOINT,
-                        data={"q": query, "kl": "wt-wt"},
+                        data=form,
                         headers={
                             "User-Agent": _USER_AGENT,
                             "Accept": "text/html",

@@ -27,7 +27,10 @@ class SaveNoteTool(Tool):
             },
             "source": {
                 "type": "string",
-                "description": "The exact fetched source URL.",
+                "description": (
+                    "The exact fetched source URL, or the reference of one of "
+                    "the user's files (attachment:...)."
+                ),
             },
             "excerpt": {
                 "type": "string",

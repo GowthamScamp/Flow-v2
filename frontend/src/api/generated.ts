@@ -2805,7 +2805,7 @@ export interface components {
              * @default markdown
              * @enum {string}
              */
-            format: "markdown" | "html" | "pdf" | "docx";
+            format: "markdown" | "html" | "pdf" | "docx" | "bibtex" | "ris";
         };
         /** ResearchSettings */
         ResearchSettings: {

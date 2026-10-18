@@ -200,6 +200,24 @@ class AttachmentService:
     async def read(self, row: AttachmentRow) -> bytes:
         return await asyncio.to_thread(self._blob(row.sha256).read_bytes)
 
+    async def text_of(self, row: AttachmentRow) -> str:
+        """A file's text, for research to quote: the file itself, a PDF's
+        extracted text, or nothing for an image or a PDF without text."""
+
+        if row.kind == "text":
+            return (await self.read(row)).decode("utf-8", errors="replace")
+        if row.kind != "pdf":
+            return ""
+        sidecar = self._text_sidecar(row.sha256)
+
+        def read_text() -> str:
+            try:
+                return sidecar.read_text(encoding="utf-8")
+            except FileNotFoundError:
+                return ""
+
+        return await asyncio.to_thread(read_text)
+
     async def prompt_parts(
         self, text: str, attachment_ids: list[str], *, session_id: str
     ) -> list[ContentPart]:

@@ -21,7 +21,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
-from .base import SearchError, SearchResponse, SearchResult
+from .base import SearchError, SearchFilters, SearchResponse, SearchResult
 from .http_limits import SearchResponseTooLarge, request_bounded
 
 _TIMEOUT_S = 30.0
@@ -116,8 +116,18 @@ class PerplexicaSearchProvider:
 
         return list(self._sources)
 
-    async def search(self, query: str, *, max_results: int = 5) -> list[SearchResult]:
-        return (await self.search_with_answer(query, max_results=max_results)).results
+    async def search(
+        self,
+        query: str,
+        *,
+        max_results: int = 5,
+        filters: SearchFilters | None = None,
+    ) -> list[SearchResult]:
+        return (
+            await self.search_with_answer(
+                query, max_results=max_results, filters=filters
+            )
+        ).results
 
     async def search_with_answer(
         self,
@@ -125,8 +135,13 @@ class PerplexicaSearchProvider:
         *,
         max_results: int = 5,
         sources: list[str] | None = None,
+        filters: SearchFilters | None = None,
     ) -> SearchResponse:
         limit = max(1, min(int(max_results), self._max_results))
+        # Perplexica has no domain or date parameters. One "only" site scopes
+        # the question; anything else is filtered by the caller.
+        if filters is not None and len(filters.only_domains) == 1:
+            query = f"site:{filters.only_domains[0]} {query}"
         # A caller may narrow to a subset of the configured corpora for one
         # question; it may not widen past what the user enabled. The caller is
         # expected to have refused a widening already -- this is the backstop.

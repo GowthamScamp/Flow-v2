@@ -361,7 +361,7 @@ def test_parse_semantic_scholar_and_wikipedia():
 def test_search_papers_registers_abstracts_as_citeable_sources(monkeypatch):
     from app.tools.research.scholarly import SearchPapersTool
 
-    async def fake(query: str, limit: int):
+    async def fake(query: str, limit: int, since: object = None):
         return scholarly.parse_arxiv(ARXIV_XML)
 
     monkeypatch.setitem(scholarly.PAPER_SOURCES, "arxiv", fake)

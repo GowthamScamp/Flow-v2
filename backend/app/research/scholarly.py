@@ -15,8 +15,9 @@ from __future__ import annotations
 import asyncio
 import re
 import xml.etree.ElementTree as ET
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
 
@@ -144,10 +145,20 @@ def parse_arxiv(body: bytes) -> list[Paper]:
     return papers
 
 
-async def search_arxiv(query: str, limit: int = 5) -> list[Paper]:
+async def search_arxiv(
+    query: str, limit: int = 5, since: datetime | None = None
+) -> list[Paper]:
+    search = f"all:{query}"
+    if since is not None:
+        # arXiv's submittedDate range: [YYYYMMDDHHMM TO YYYYMMDDHHMM], in GMT.
+        now = datetime.now(UTC)
+        search += (
+            f" AND submittedDate:[{since.astimezone(UTC):%Y%m%d%H%M} "
+            f"TO {now:%Y%m%d%H%M}]"
+        )
     body = await _get(
         ARXIV_API,
-        {"search_query": f"all:{query}", "start": 0, "max_results": limit},
+        {"search_query": search, "start": 0, "max_results": limit},
         "arXiv",
     )
     try:
@@ -210,10 +221,15 @@ def parse_openalex(data: Any) -> list[Paper]:
     return papers
 
 
-async def search_openalex(query: str, limit: int = 5) -> list[Paper]:
+async def search_openalex(
+    query: str, limit: int = 5, since: datetime | None = None
+) -> list[Paper]:
     import json
 
-    body = await _get(OPENALEX_API, {"search": query, "per-page": limit}, "OpenAlex")
+    params: dict[str, Any] = {"search": query, "per-page": limit}
+    if since is not None:
+        params["filter"] = f"from_publication_date:{since:%Y-%m-%d}"
+    body = await _get(OPENALEX_API, params, "OpenAlex")
     try:
         return parse_openalex(json.loads(body))[:limit]
     except ValueError as exc:
@@ -252,20 +268,20 @@ def parse_semantic_scholar(data: Any) -> list[Paper]:
     return papers
 
 
-async def search_semantic_scholar(query: str, limit: int = 5) -> list[Paper]:
+async def search_semantic_scholar(
+    query: str, limit: int = 5, since: datetime | None = None
+) -> list[Paper]:
     import json
 
-    body = await _get(
-        SEMANTIC_SCHOLAR_API,
-        {
-            "query": query,
-            "limit": limit,
-            "fields": (
-                "title,abstract,year,authors,venue,url,publicationDate,externalIds"
-            ),
-        },
-        "Semantic Scholar",
-    )
+    params: dict[str, Any] = {
+        "query": query,
+        "limit": limit,
+        "fields": "title,abstract,year,authors,venue,url,publicationDate,externalIds",
+    }
+    if since is not None:
+        # Whole years ("2025-"); the caller drops papers dated before ``since``.
+        params["year"] = f"{since.year}-"
+    body = await _get(SEMANTIC_SCHOLAR_API, params, "Semantic Scholar")
     try:
         return parse_semantic_scholar(json.loads(body))[:limit]
     except ValueError as exc:
@@ -304,7 +320,10 @@ async def search_wikipedia(query: str, limit: int = 5) -> list[Article]:
         raise SourceUnavailable("Wikipedia returned unreadable JSON.") from exc
 
 
-PAPER_SOURCES = {
+#: ``(query, limit, published since)`` to papers.
+PaperSearch = Callable[[str, int, datetime | None], Awaitable[list[Paper]]]
+
+PAPER_SOURCES: dict[str, PaperSearch] = {
     "openalex": search_openalex,
     "arxiv": search_arxiv,
     "semantic_scholar": search_semantic_scholar,

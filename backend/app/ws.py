@@ -117,8 +117,15 @@ from .realtime import (
 # Re-exported for the schema regression tests, which assert the strict client
 # contract through the module that actually serves it. Not used in this file.
 from .realtime.schemas import CLIENT_MESSAGE_ADAPTER
-from .research.pipeline import PipelineConfig, ResearchPipeline, ResearchReport
+from .research.pipeline import (
+    PipelineConfig,
+    ResearchPipeline,
+    ResearchReport,
+    UserFile,
+    UserFileLoader,
+)
 from .research.presets import resolve as resolve_preset
+from .research.sources import SourcePolicy
 from .research.verify import citation_pairs
 from .run_registry import (
     active_session_run_id,
@@ -666,6 +673,34 @@ def repository_map_hook(
     return add
 
 
+def research_file_loader(store: SessionStore, session_id: str) -> UserFileLoader:
+    """The text of this conversation's attachments, for a research run to cite.
+
+    A file of another conversation, or one deleted since it was attached, is
+    left out; the run reports it as no longer available.
+    """
+
+    service = attachment_service(store)
+
+    async def load(ids: list[str]) -> list[UserFile]:
+        files: list[UserFile] = []
+        for attachment_id in ids:
+            row = await store.attachment(attachment_id)
+            if row is None or row.session_id != session_id:
+                continue
+            try:
+                text = await service.text_of(row)
+            except OSError:
+                _log.warning("An attached file could not be read", exc_info=True)
+                continue
+            files.append(
+                UserFile(id=row.id, name=row.filename, text=text, kind=row.kind)
+            )
+        return files
+
+    return load
+
+
 async def _standing_instructions(
     store: SessionStore | None,
     row: SessionRow | None,
@@ -888,11 +923,14 @@ class _Connection:
         return True
 
     def confirm_research_plan(
-        self, brief: str | None, sub_questions: list[str] | None
+        self,
+        brief: str | None,
+        sub_questions: list[str] | None,
+        source_urls: list[str] | None = None,
     ) -> bool:
         if self._research_pipeline is None:
             return False
-        return self._research_pipeline.confirm_plan(brief, sub_questions)
+        return self._research_pipeline.confirm_plan(brief, sub_questions, source_urls)
 
     def configure_research_run(self, options: ResearchOptions | None) -> None:
         """Apply the user's preset and budgets to the next research run."""
@@ -922,6 +960,14 @@ class _Connection:
                 limited_sources=self._research_limited,
                 web_search_available=self._search_provider is not None,
                 context_window=pipeline_context_window(self._loop),
+                style=(options.style if options else None) or "detailed",
+                source_policy=SourcePolicy.build(
+                    only=options.only_domains if options else (),
+                    prefer=options.prefer_domains if options else (),
+                    exclude=options.exclude_domains if options else (),
+                    recency=options.recency if options else None,
+                ),
+                source_urls=tuple(options.source_urls) if options else (),
             )
         )
 
@@ -2107,6 +2153,9 @@ class _Connection:
             "stopped_by_budget": report.stopped_by_budget,
             "source_count": len(report.sources),
             "citation_numbers": cited,
+            "style": report.style,
+            "follow_ups": report.follow_ups,
+            "source_rules": report.source_rules,
         }
         if citation_sources:
             metadata["citation_sources"] = citation_sources
@@ -3322,6 +3371,9 @@ async def chat_socket(ws: WebSocket) -> None:
                 context_window=pipeline_context_window(loop),
             ),
             save_state=conn.save_research_state,
+            load_files=(
+                research_file_loader(store, session_id) if store is not None else None
+            ),
         )
         conn.set_research_pipeline(
             pipeline,
@@ -3681,7 +3733,11 @@ async def chat_socket(ws: WebSocket) -> None:
                             )
                     elif message.action == "confirm_plan":
                         if not conn.confirm_research_plan(
-                            message.brief, list(message.sub_questions or [])
+                            message.brief,
+                            list(message.sub_questions or []),
+                            None
+                            if message.source_urls is None
+                            else list(message.source_urls),
                         ):
                             await conn.send(
                                 "error",

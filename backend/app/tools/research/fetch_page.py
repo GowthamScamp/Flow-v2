@@ -20,6 +20,7 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 import httpx
 
 from ...logging_security import reported_failure
+from ...research.quality import normalize_url
 from ...research.web import USER_AGENT, CachedPage, current_policy
 from ..base import Tool, ToolContext, ToolResult
 from .extract import (
@@ -162,6 +163,15 @@ class FetchPageTool(Tool):
         max_chars = max(
             1, min(_int(args.get("max_chars"), _MAX_TEXT_CHARS), _MAX_RETURN_CHARS)
         )
+        # The run's site rules, except for pages the user asked for by URL.
+        policy = ctx.source_policy
+        if policy is not None and not policy.active:
+            policy = None
+        chosen = {normalize_url(url) for url in ctx.user_source_urls}
+        if policy is not None and normalize_url(requested_url) in chosen:
+            policy = None
+        if policy is not None and (refused := policy.refusal(requested_url)):
+            return ToolResult.failure(refused)
         if ctx.notes is not None and ctx.max_sources is not None:
             existing_source = ctx.notes.source_for(requested_url)
             already_fetched_this_run = bool(
@@ -205,6 +215,8 @@ class FetchPageTool(Tool):
             except (httpx.HTTPError, UrlError) as exc:
                 return ToolResult.failure(f"could not fetch page: {exc}")
 
+        if policy is not None and (refused := policy.refusal(fetched.url)):
+            return ToolResult.failure(f"the page redirected to another site: {refused}")
         if _is_unsupported_binary(fetched.content_type):
             return ToolResult.failure(
                 f"unsupported content type '{fetched.content_type}' "
@@ -246,6 +258,11 @@ class FetchPageTool(Tool):
             title = None
             meta = SourceMeta()
         text = text.strip()
+        if policy is not None and policy.too_old(meta.published_at):
+            return ToolResult.failure(
+                f"this page is dated {meta.published_at}, before this research run's "
+                "recency window; find a more recent source."
+            )
 
         if ctx.notes is not None:
             source = ctx.notes.register_source(
@@ -262,7 +279,9 @@ class FetchPageTool(Tool):
         if len(shown) > max_chars:
             shown = (
                 shown[:max_chars]
-                + f"\n[truncated — {len(shown) - max_chars} more chars]"
+                + f"\n[truncated — {len(shown) - max_chars} more chars. Read on with "
+                f'read_source(source="{fetched.url}", offset={max_chars}), or jump to '
+                f'a passage with read_source(source="{fetched.url}", find="...").]'
             )
         title_line = f"# {title}\n" if title else ""
         about = "; ".join(

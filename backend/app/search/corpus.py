@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from .base import SearchProvider, SearchResult
+from .base import SearchFilters, SearchProvider, SearchResult
 
 
 @dataclass
@@ -115,7 +115,14 @@ class CorpusSearchProvider(SearchProvider):
     def __init__(self, corpus: ResearchCorpus) -> None:
         self._corpus = corpus
 
-    async def search(self, query: str, *, max_results: int = 5) -> list[SearchResult]:
+    async def search(
+        self,
+        query: str,
+        *,
+        max_results: int = 5,
+        filters: SearchFilters | None = None,
+    ) -> list[SearchResult]:
+        del filters  # an offline corpus has nothing to scope; the caller filters
         pages = self._corpus.results_for(query, max_results)
         if not pages:
             # No canned hits for this query — return nothing (the tool reports it).

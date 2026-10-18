@@ -1,4 +1,5 @@
-"""Report export: Markdown, HTML, PDF and DOCX from one block parser.
+"""Report export: Markdown, HTML, PDF and DOCX from one block parser, and the
+report's sources as BibTeX or RIS for a reference manager.
 
 Reports are Markdown the model wrote and the pipeline checked. One small
 parser turns them into blocks -- headings, paragraphs, lists, block quotes,
@@ -445,4 +446,178 @@ def render_docx(title: str, markdown: str) -> bytes:
     return output.getvalue()
 
 
-__all__ = ["markdown_to_html", "parse_blocks", "render_docx", "render_pdf"]
+# -- citations, for reference managers (Zotero, EndNote, Mendeley...) -----------
+
+
+@dataclass(frozen=True)
+class CitedSource:
+    """One source of a report, as a reference manager needs it."""
+
+    number: int
+    title: str
+    url: str | None = None
+    #: ``paper``, ``web``, ``file`` (the user's own), ...
+    kind: str = "web"
+    authors: tuple[str, ...] = ()
+    publisher: str | None = None
+    #: When it was published, as the source gave it (ISO or a year).
+    published: str | None = None
+    #: The day it was read, ``YYYY-MM-DD``.
+    accessed: str | None = None
+
+
+_SOURCES_HEADING = re.compile(r"^##\s+Sources\s*$", re.MULTILINE)
+_LISTED = re.compile(r"^\[(\d{1,4})\]\s+(.+?)(?:\s+<(\S+)>)?\s*$")
+_DATE = re.compile(r"\b((?:19|20)\d{2})(?:-(\d{2}))?(?:-(\d{2}))?\b")
+_BIB_SPECIAL = {
+    "\\": r"\textbackslash{}",
+    "{": r"\{",
+    "}": r"\}",
+    "&": r"\&",
+    "%": r"\%",
+    "$": r"\$",
+    "#": r"\#",
+    "_": r"\_",
+    "~": r"\textasciitilde{}",
+    "^": r"\textasciicircum{}",
+}
+
+
+def listed_sources(markdown: str) -> list[CitedSource]:
+    """The sources a report lists under its "## Sources" heading, as the
+    pipeline writes them: ``[n] Title — details. <url>``."""
+
+    match = _SOURCES_HEADING.search(markdown)
+    if match is None:
+        return []
+    sources: list[CitedSource] = []
+    for line in markdown[match.end() :].splitlines():
+        if line.startswith("#"):
+            break
+        item = _LISTED.match(line.strip())
+        if item is None:
+            continue
+        number, text, url = item.groups()
+        head, separator, details = text.rpartition(" — ")
+        title = head if separator else text
+        details = details if separator else ""
+        date = _DATE.search(details)
+        sources.append(
+            CitedSource(
+                number=int(number),
+                title=title.strip() or f"Source {number}",
+                url=url if url and url.lower().startswith("http") else None,
+                kind="file" if details.strip().rstrip(".") == "your file" else "web",
+                published=date.group(0) if date else None,
+            )
+        )
+    return sources
+
+
+def _year(source: CitedSource) -> str | None:
+    match = _DATE.search(source.published or "")
+    return match.group(1) if match else None
+
+
+def _one_line(value: str) -> str:
+    return " ".join(value.split())
+
+
+def _bib_text(value: str) -> str:
+    return "".join(_BIB_SPECIAL.get(char, char) for char in _one_line(value))
+
+
+def _bib_key(source: CitedSource) -> str:
+    stem = source.authors[0].split()[-1] if source.authors else source.title
+    words = [
+        word
+        for word in re.findall(r"[A-Za-z0-9]+", stem.split(",")[0])
+        if re.search(r"[A-Za-z]", word)
+    ]
+    slug = (words[0] if words else "source").lower()[:24]
+    return f"{slug}{_year(source) or ''}_{source.number}"
+
+
+def render_bibtex(sources: list[CitedSource]) -> str:
+    """The sources as BibTeX: a paper with a venue is an ``@article``, the
+    rest ``@misc`` with its address and the day it was read."""
+
+    entries: list[str] = []
+    for source in sources:
+        article = source.kind == "paper" and bool(source.publisher)
+        fields: list[tuple[str, str]] = [("title", "{" + _bib_text(source.title) + "}")]
+        if source.authors:
+            fields.append(
+                ("author", " and ".join(_bib_text(name) for name in source.authors))
+            )
+        if source.publisher:
+            fields.append(
+                ("journal" if article else "publisher", _bib_text(source.publisher))
+            )
+        if year := _year(source):
+            fields.append(("year", year))
+        if source.url:
+            # Kept verbatim: biblatex and the url package read it as is.
+            fields.append(("url", re.sub(r"[\s{}]", "", source.url)))
+        if source.accessed:
+            fields.append(("urldate", source.accessed))
+        note = (
+            "Provided by the user"
+            if source.kind == "file"
+            else f"Accessed {source.accessed}"
+            if source.accessed and source.url
+            else ""
+        )
+        if note:
+            fields.append(("note", note))
+        body = ",\n".join(f"  {name} = {{{value}}}" for name, value in fields)
+        entries.append(
+            f"@{'article' if article else 'misc'}{{{_bib_key(source)},\n{body}\n}}"
+        )
+    return "\n\n".join(entries) + ("\n" if entries else "")
+
+
+def render_ris(sources: list[CitedSource]) -> str:
+    """The sources as RIS: ``JOUR`` for a paper, ``ELEC`` for a page and
+    ``GEN`` for the user's own file."""
+
+    records: list[str] = []
+    for source in sources:
+        kind = (
+            "JOUR"
+            if source.kind == "paper"
+            else "GEN"
+            if source.kind == "file"
+            else "ELEC"
+        )
+        lines = [f"TY  - {kind}", f"TI  - {_one_line(source.title)}"]
+        lines.extend(f"AU  - {_one_line(name)}" for name in source.authors)
+        if source.publisher:
+            tag = "JO" if source.kind == "paper" else "PB"
+            lines.append(f"{tag}  - {_one_line(source.publisher)}")
+        if year := _year(source):
+            lines.append(f"PY  - {year}")
+        date = _DATE.search(source.published or "")
+        if date and date.group(2):
+            lines.append(f"DA  - {date.group(1)}/{date.group(2)}/{date.group(3) or ''}")
+        if source.url:
+            lines.append(f"UR  - {source.url}")
+        if source.accessed:
+            lines.append(f"Y2  - {source.accessed.replace('-', '/')}")
+        if source.kind == "file":
+            lines.append("N1  - Provided by the user")
+        lines.append("ER  - ")
+        records.append("\n".join(lines))
+    return "\n\n".join(records) + ("\n" if records else "")
+
+
+__all__ = [
+    "CitedSource",
+    "listed_sources",
+    "markdown_to_html",
+    "parse_blocks",
+    "render_bibtex",
+    "render_docx",
+    "render_pdf",
+    "render_ris",
+]

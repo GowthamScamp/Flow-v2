@@ -98,7 +98,8 @@ class SessionImport(StrictRequest):
 
 
 class ReportExport(StrictRequest):
-    format: Literal["markdown", "html", "pdf", "docx"] = "markdown"
+    #: The report, or (bibtex, ris) its sources for a reference manager.
+    format: Literal["markdown", "html", "pdf", "docx", "bibtex", "ris"] = "markdown"
 
 
 class OllamaPullRequest(StrictRequest):

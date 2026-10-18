@@ -14,7 +14,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
-from .base import SearchError, SearchProvider, SearchResult
+from .base import SearchError, SearchFilters, SearchProvider, SearchResult
 from .http_limits import SearchResponseTooLarge, request_bounded
 
 _ENDPOINT = "https://api.tavily.com/search"
@@ -66,14 +66,32 @@ class TavilySearchProvider(SearchProvider):
         self._timeout_seconds = timeout
         self._max_results = limit
 
-    async def search(self, query: str, *, max_results: int = 5) -> list[SearchResult]:
+    async def search(
+        self,
+        query: str,
+        *,
+        max_results: int = 5,
+        filters: SearchFilters | None = None,
+    ) -> list[SearchResult]:
         limit = max(1, min(int(max_results), self._max_results))
-        payload = {
+        payload: dict[str, object] = {
             "api_key": self._api_key,
             "query": query,
             "max_results": limit,
             "search_depth": "basic",
         }
+        if filters is not None and not filters.empty:
+            # Dates let the caller drop what falls outside the window.
+            payload["include_published_date"] = True
+            if filters.recency:
+                payload["time_range"] = filters.recency
+            if filters.only_domains:
+                payload["include_domains"] = list(filters.only_domains)[:300]
+            elif filters.prefer_domains:
+                payload["include_domains"] = list(filters.prefer_domains)[:300]
+                payload["include_domains_mode"] = "prefer"
+            if filters.exclude_domains:
+                payload["exclude_domains"] = list(filters.exclude_domains)[:150]
         try:
             # HTTPX's read timeout is an inactivity timeout, not a total wall-clock
             # deadline. A service sending one byte at a time could otherwise hold a
@@ -123,6 +141,9 @@ class TavilySearchProvider(SearchProvider):
                 snippet=str(r.get("content") or r.get("snippet") or "")[
                     :_MAX_SNIPPET_CHARS
                 ],
+                published=str(r["published_date"])[:40]
+                if r.get("published_date")
+                else None,
             )
             for r in results[:limit]
             if isinstance(r, dict)

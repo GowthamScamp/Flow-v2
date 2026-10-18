@@ -11,8 +11,17 @@ import re
 
 import httpx
 
-from .base import SearchError, SearchProvider, SearchResult
+from .base import (
+    SearchError,
+    SearchFilters,
+    SearchProvider,
+    SearchResult,
+    scoped_search,
+)
 from .http_limits import SearchResponseTooLarge, request_bounded
+
+#: Brave's ``freshness`` window for each recency.
+_FRESHNESS = {"day": "pd", "week": "pw", "month": "pm", "year": "py"}
 
 _ENDPOINT = "https://api.search.brave.com/res/v1/web/search"
 _MAX_RESPONSE_BYTES = 3_000_000
@@ -67,8 +76,29 @@ class BraveSearchProvider(SearchProvider):
         # The API caps one page at 20 results.
         self._max_results = max(1, min(int(max_results), 20))
 
-    async def search(self, query: str, *, max_results: int = 5) -> list[SearchResult]:
+    async def search(
+        self,
+        query: str,
+        *,
+        max_results: int = 5,
+        filters: SearchFilters | None = None,
+    ) -> list[SearchResult]:
         limit = max(1, min(int(max_results), self._max_results))
+        window = (
+            _FRESHNESS.get(filters.recency) if filters and filters.recency else None
+        )
+
+        async def once(text: str, count: int) -> list[SearchResult]:
+            return await self._search_once(text, count, window)
+
+        return await scoped_search(once, query, limit, filters)
+
+    async def _search_once(
+        self, query: str, limit: int, window: str | None
+    ) -> list[SearchResult]:
+        params = {"q": query, "count": str(limit), "extra_snippets": "true"}
+        if window:
+            params["freshness"] = window
         try:
             async with asyncio.timeout(self._timeout):
                 async with httpx.AsyncClient(timeout=self._timeout) as client:
@@ -76,7 +106,7 @@ class BraveSearchProvider(SearchProvider):
                         client,
                         "GET",
                         _ENDPOINT,
-                        params={"q": query, "count": limit, "extra_snippets": "true"},
+                        params=params,
                         headers={
                             "X-Subscription-Token": self._api_key,
                             "Accept": "application/json",

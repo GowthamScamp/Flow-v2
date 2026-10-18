@@ -7,13 +7,20 @@ mistaken for real sources.
 
 from __future__ import annotations
 
-from .base import SearchProvider, SearchResult
+from .base import SearchFilters, SearchProvider, SearchResult
 
 
 class MockSearchProvider(SearchProvider):
     name = "mock"
 
-    async def search(self, query: str, *, max_results: int = 5) -> list[SearchResult]:
+    async def search(
+        self,
+        query: str,
+        *,
+        max_results: int = 5,
+        filters: SearchFilters | None = None,
+    ) -> list[SearchResult]:
+        del filters
         slug = "-".join(query.lower().split())[:60] or "query"
         n = max(1, min(max_results, 5))
         return [

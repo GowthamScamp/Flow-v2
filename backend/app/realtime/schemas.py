@@ -9,20 +9,48 @@ from __future__ import annotations
 
 from typing import Annotated, Literal, TypeAlias
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, TypeAdapter
+
+from ..research.sources import MAX_DOMAINS, normalize_domain
 
 
 class ClientMessageBase(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
 
+def _site(value: str) -> str:
+    # Refused rather than dropped: an "only these sites" list whose entries
+    # all vanished would let the run read the whole web.
+    domain = normalize_domain(value)
+    if domain is None:
+        raise ValueError(f"{value!r} is not a site name such as example.com")
+    return domain
+
+
+Site = Annotated[str, Field(min_length=1, max_length=253), AfterValidator(_site)]
+SourceUrl = Annotated[
+    str, Field(min_length=8, max_length=2_048, pattern=r"^[Hh][Tt][Tt][Pp][Ss]?://\S+$")
+]
+
+
 class ResearchOptions(ClientMessageBase):
-    """One research run's depth and budgets; limits only tighten the preset."""
+    """One research run's depth, budgets, report style and source rules;
+    limits only tighten the preset."""
 
     preset: Literal["quick", "standard", "deep"] | None = None
     max_sources: int | None = Field(default=None, ge=1, le=200)
     max_minutes: float | None = Field(default=None, ge=1, le=120)
     max_cost_usd: float | None = Field(default=None, ge=0, le=50)
+    style: (
+        Literal["detailed", "brief", "comparison", "literature", "fact_check"] | None
+    ) = None
+    #: Only material from this recent a period.
+    recency: Literal["day", "week", "month", "year"] | None = None
+    only_domains: list[Site] = Field(default_factory=list, max_length=MAX_DOMAINS)
+    prefer_domains: list[Site] = Field(default_factory=list, max_length=MAX_DOMAINS)
+    exclude_domains: list[Site] = Field(default_factory=list, max_length=MAX_DOMAINS)
+    #: Pages to read first, with any links in the question.
+    source_urls: list[SourceUrl] = Field(default_factory=list, max_length=10)
 
 
 class PromptMessage(ClientMessageBase):
@@ -50,6 +78,8 @@ class ResearchControlMessage(ClientMessageBase):
     )
     text: str | None = Field(default=None, max_length=1_000)
     run_id: str | None = Field(default=None, min_length=1, max_length=64)
+    #: confirm_plan: the pages to read first, as edited (omitted: unchanged).
+    source_urls: list[SourceUrl] | None = Field(default=None, max_length=10)
 
 
 class SelectBranchMessage(ClientMessageBase):

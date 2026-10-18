@@ -9,12 +9,15 @@ with fetch_page.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any, ClassVar
 
 from ...research import scholarly
 from ...research.quality import AUTHORITY_LABEL, classify
 from ..base import Tool, ToolContext, ToolResult
 from .notes import SourceMeta
+
+_WIKIPEDIA = "https://en.wikipedia.org/"
 
 
 def _limit(value: Any, default: int = 5) -> int:
@@ -53,10 +56,20 @@ class SearchPapersTool(Tool):
         search = scholarly.PAPER_SOURCES.get(source)
         if search is None:
             return ToolResult.failure(f"unknown source {source!r}.")
+        policy = ctx.source_policy
+        since = policy.filters().since() if policy is not None else None
         try:
-            papers = await search(query, _limit(args.get("max_results")))
+            papers = await search(query, _limit(args.get("max_results")), since)
         except scholarly.SourceUnavailable as exc:
             return ToolResult.failure(str(exc))
+        if policy is not None and policy.active:
+            # The run's site and date rules hold for papers too.
+            papers = [
+                paper
+                for paper in papers
+                if policy.refusal(paper.url) is None
+                and not policy.too_old(paper.published)
+            ]
         if not papers:
             return ToolResult.success(f"No papers found for “{query}”.")
         lines = []
@@ -118,10 +131,13 @@ class SearchWikipediaTool(Tool):
     }
 
     async def execute(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
-        del ctx
         query = str(args.get("query") or "").strip()
         if not query:
             return ToolResult.failure("query must not be empty.")
+        policy = ctx.source_policy
+        refused = policy.refusal(_WIKIPEDIA) if policy is not None else None
+        if refused is not None:
+            return ToolResult.failure(refused)
         try:
             articles = await scholarly.search_wikipedia(
                 query, _limit(args.get("max_results"))
@@ -139,8 +155,14 @@ class SearchWikipediaTool(Tool):
         )
 
 
-def ranked_search_lines(question: str, results: list[Any]) -> list[str]:
-    """Search results ordered by quality, each labelled with its authority."""
+def ranked_search_lines(
+    question: str,
+    results: list[Any],
+    *,
+    preferred: Callable[[str], bool] | None = None,
+) -> list[str]:
+    """Search results ordered by quality, each labelled with its authority;
+    sites the user prefers first, in their own quality order."""
 
     from ...research.quality import rank
 
@@ -148,9 +170,16 @@ def ranked_search_lines(question: str, results: list[Any]) -> list[str]:
         question,
         [(r.url, r.title, r.snippet, getattr(r, "published", None)) for r in results],
     )
+    if preferred is not None:
+        ordered.sort(key=lambda item: not preferred(item.url))
+
+    def label(url: str) -> str:
+        authority = AUTHORITY_LABEL[classify(url)]
+        return f"preferred · {authority}" if preferred and preferred(url) else authority
+
     return [
         f"{index}. {item.title}\n   {item.url}\n"
-        f"   [{AUTHORITY_LABEL[classify(item.url)]}"
+        f"   [{label(item.url)}"
         + (f" · {item.published}" if item.published else "")
         + f"] {item.snippet}"
         for index, item in enumerate(ordered, start=1)

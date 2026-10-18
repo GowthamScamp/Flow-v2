@@ -5,6 +5,7 @@ from __future__ import annotations
 from ..base import Tool, ToolContext
 from ..registry import ToolRegistry
 from .fetch_page import FetchPageTool
+from .read_source import ReadSourceTool
 from .save_note import SaveNoteTool
 from .scholarly import SearchPapersTool, SearchWikipediaTool
 from .synthesize import SynthesizeTool
@@ -16,6 +17,7 @@ def research_tools() -> list[Tool]:
     return [
         WebSearchTool(),
         FetchPageTool(),
+        ReadSourceTool(),
         SaveNoteTool(),
         SynthesizeTool(),
     ]
@@ -35,6 +37,7 @@ def worker_registry(ctx: ToolContext) -> ToolRegistry:
         SearchPapersTool(),
         SearchWikipediaTool(),
         FetchPageTool(),
+        ReadSourceTool(),
         SaveNoteTool(),
     ):
         registry.register(tool)
@@ -43,5 +46,12 @@ def worker_registry(ctx: ToolContext) -> ToolRegistry:
 
 #: The only tools a research worker may ever hold.
 WORKER_TOOL_NAMES = frozenset(
-    {"web_search", "search_papers", "search_wikipedia", "fetch_page", "save_note"}
+    {
+        "web_search",
+        "search_papers",
+        "search_wikipedia",
+        "fetch_page",
+        "read_source",
+        "save_note",
+    }
 )

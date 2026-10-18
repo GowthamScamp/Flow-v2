@@ -11,7 +11,7 @@ import asyncio
 
 import httpx
 
-from .base import SearchError, SearchProvider, SearchResult
+from .base import SearchError, SearchFilters, SearchProvider, SearchResult
 from .http_limits import SearchResponseTooLarge, request_bounded
 
 _ENDPOINT = "https://api.exa.ai/search"
@@ -63,14 +63,28 @@ class ExaSearchProvider(SearchProvider):
         self._timeout = float(timeout_seconds)
         self._max_results = max(1, min(int(max_results), 100))
 
-    async def search(self, query: str, *, max_results: int = 5) -> list[SearchResult]:
+    async def search(
+        self,
+        query: str,
+        *,
+        max_results: int = 5,
+        filters: SearchFilters | None = None,
+    ) -> list[SearchResult]:
         limit = max(1, min(int(max_results), self._max_results))
-        payload = {
+        payload: dict[str, object] = {
             "query": query,
             "numResults": limit,
             "type": "auto",
             "contents": {"text": {"maxCharacters": _SNIPPET_CHARS}},
         }
+        if filters is not None:
+            if filters.only_domains:
+                payload["includeDomains"] = list(filters.only_domains)
+            if filters.exclude_domains:
+                payload["excludeDomains"] = list(filters.exclude_domains)
+            since = filters.since()
+            if since is not None:
+                payload["startPublishedDate"] = since.strftime("%Y-%m-%dT%H:%M:%S.000Z")
         try:
             async with asyncio.timeout(self._timeout):
                 async with httpx.AsyncClient(timeout=self._timeout) as client:
