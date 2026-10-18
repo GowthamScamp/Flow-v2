@@ -656,3 +656,82 @@ Short ADR-style records of significant choices made during the production overha
   (`backend/tests/test_rename_compat.py`). A Windows install made under the old appId is a
   separate entry in Apps & features; the data folder is shared, so uninstalling the old entry
   leaves conversations intact. Historical records (audit defect B-001) keep quoting the old name.
+
+## ADR-032 — Code map: what connects, and why (extends ADR-029)
+
+- **Status:** Implemented (2026-10-17), at the owner's request for a map that makes a codebase "completely
+  understandable".
+- **Context:** The map showed that two files were linked, but not by what. Imports recorded only the
+  module, calls resolved by bare name (`services.search()` linked to any `search`, B-088), TypeScript path
+  aliases became packages, and every request copied the graph and recomputed its analyses (B-087). The
+  map lived in a narrow side tab.
+- **Decision:** each reference records its **names** (original and local alias; `""` for a module,
+  `"*"` for a wildcard, `"default"` for a JS default), its **receiver** (`a.b` in `a.b.c()`) and up to 20
+  **lines**. `INDEX_VERSION` 3 makes cached indexes re-parse once.
+- **Decision:** names resolve through each file's own import table first, following re-exports up to
+  three hops, with tsconfig/jsconfig `paths` and `baseUrl` (JSONC, one relative `extends`), `go.mod`
+  module prefixes and ES-module `.js` → `.ts` specifiers. The bare-name fallback is per language: never
+  across files for Python, JS/TS and Rust; within the package (folder) for Go and Java; global for C/C++.
+  It never crosses languages, and never links production code into tests.
+- **Decision:** one frozen snapshot (`nx.freeze`) per graph version; PageRank, communities and the
+  file graph are memoised per snapshot.
+- **Decision:** new queries: a folders level; connection details for any link (kinds, names, call pairs,
+  and up to 30 code lines read through the workspace jail, links refused); file outlines and metrics;
+  hotspots (churn × size); the dependents of a set of files, for the changes overlay.
+- **Decision:** the map opens over the whole window in place (same component, so the camera and
+  selection survive) as a dialog with a focus trap; links are clickable; edge kinds have a legend with
+  toggles.
+- **Consequences:** resolution is still by name and import, not by type: a dynamic call or a
+  re-assigned name can link to the wrong target or to none, and the agent is still told to confirm with
+  `grep` or `read_file`. Measured on this repository: the first view 0.44 s, then 0.013 s.
+
+## ADR-033 — A repository map in the coding agent's instructions
+
+- **Status:** Implemented (2026-10-17).
+- **Context:** A coding agent spends its first tool calls finding its way around (listing folders,
+  grepping for entry points). The code graph already knows the layout.
+- **Decision:** when the graph is ready at the first turn (waiting at most 2.5 s), the agent's system
+  prompt gains a repository map in the style of Aider's: the most-connected files by PageRank with their
+  main exported symbols and short signatures, within 6,000 characters (about 1,500 tokens). It is added
+  once per conversation through `extend_system_prompt`, so the prefix stays stable and prompt caching
+  keeps working.
+- **Decision:** on by default; Settings › Code graph switches it off and states its cost per request.
+- **Consequences:** every request of a coding conversation carries the map. A graph that is still
+  building when the conversation starts means that conversation goes without; `graph_query` still
+  answers.
+
+## ADR-034 — Research: the user's rules and the user's sources (extends ADR-030)
+
+- **Status:** Implemented (2026-10-18), from the features the owner chose after a survey of current
+  research tools: source controls, files as sources, report styles and follow-ups.
+- **Decision:** a run's **source rules** (only these sites, prefer, never use, a recency window) are a
+  `SourcePolicy` stored with the run, so a resumed run keeps them.
+  - Each search engine gets them as its own filters, checked against its API documentation: Tavily
+    `time_range` and domain lists, Exa domains and `startPublishedDate`, Brave `freshness`, SearXNG
+    `time_range`, DuckDuckGo `df` and `-site:`, `site:` scoping where an engine has no domain
+    parameter, and the date filters of OpenAlex, arXiv and Semantic Scholar.
+  - Every result, page (again after a redirect) and paper is checked against the rules regardless, so an
+    engine that ignores a filter cannot let a source through.
+  - A site name that does not parse is refused by the protocol, never dropped: an "only" list that lost
+    its entries would let the run read the whole web.
+  - The rules are given to the planner and the workers, and recorded under "Limitations and
+    confidence".
+- **Decision:** **the user's own sources** are their explicit choice and are exempt from the rules.
+  - Text and PDF attachments are registered as sources of the run (`attachment:<id>`), quoted like any
+    page, and listed as "your file" without an address. Images and PDFs without text are reported, not
+    skipped silently.
+  - Links in the question, and pages added in the plan review, are fetched before the workers start,
+    through the worker tools, so the address checks, robots.txt, pacing and the user's permissions apply
+    as for any fetch.
+  - Workers get `read_source`, which reads on from an offset, or finds the best-matching passages, in any
+    source this run has read, without network access.
+- **Decision:** report **styles** (detailed, brief, comparison, literature review, fact-check) change the
+  planning hint, the outline and the length cap; every style keeps the enforced Limitations section and
+  the claim check.
+- **Decision:** **follow-ups** are taken from the report's next-steps section, or the last reflection's
+  gaps, without another model call; at most three.
+- **Decision:** the report's sources export as BibTeX and RIS, with authors, venue and dates from the
+  stored sources where the run kept them.
+- **Consequences:** Tavily, Exa and Brave filters are verified against mocked transports and their
+  documentation, not live. Only pages with a known date can be held to a recency window; undated pages
+  are read.

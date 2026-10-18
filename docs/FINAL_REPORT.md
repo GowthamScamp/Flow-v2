@@ -25,6 +25,7 @@ All work is in local commits on `overhaul/production` (40 commits from
 | 8 Hardening | Performance and accessibility suites, security gates, packaging (ripgrep, self-check, opt-in updates, notices), documentation | `5a63f10` |
 | 9 Verification | Rename to Flow with a new icon; fresh-clone install; full suites; live provider runs; packaging; fixes for what they found | `937d609`, `1674478`, `b9bfd9e` |
 | Final review | A pass over the whole codebase against the spec and every task's acceptance criteria: fixes B-060 – B-065 and the tests the criteria asked for (section 2.7) | final commit |
+| Code map and research | A full-window code map that shows what each link carries; a repository map for the coding agent; research source rules, the user's files and links as sources, report styles, follow-ups and citation exports; B-083 – B-090 fixed (section 2.9) | `6193e55`…`39fa9e8` |
 
 ## 2. Verification
 
@@ -194,6 +195,35 @@ rules out the extractor and the other candidates; the watchdog's stack dump will
 `scripts/verify.py --browser` now also runs the development-build acceptance specs in CI, on Windows and
 Linux. The Windows runs pass here; Linux has not been run.
 
+### 2.9 Code map, coding extras and research features (2026-10-17 – 18)
+
+The owner asked for a code map that makes a codebase understandable, for anything else that helps coding,
+and for research features chosen from a survey of current tools (ChatGPT and Gemini deep research,
+Perplexity, NotebookLM, STORM, GPT Researcher). The owner picked source controls, files as sources, and
+report styles with follow-ups. Built in six commits (ADR-032 – ADR-034):
+
+- **Code map.** Every import records what it brings in and every reference the lines that use it, so a
+  link between two files can be opened to show the names, the calls and the code lines behind it. Calls
+  resolve through each file's own imports. The map opens over the whole window with a folders level, a
+  code preview, a call hierarchy, file outlines, churn and change colouring, and "Ask in chat".
+- **Coding.** A repository map in the agent's instructions (about 1,500 tokens, switchable),
+  `graph_query` imports/importers/hotspots, `/fix` `/review` `/explain` `/tour`, and desktop
+  notifications for long runs.
+- **Research.** Site and date rules applied by every engine and enforced on every result, page and paper;
+  attached files and pasted links read first and cited as the user's own; `read_source` for long
+  documents; five report styles; follow-up suggestions; BibTeX and RIS.
+
+Eight defects were found on the way (AUDIT B-083 – B-090), each reproduced first:
+
+- **Lost input (P1):** in every mode, Enter pressed while a file was uploading to a new conversation was
+  ignored, and the typed question was then erased (B-089).
+- **Research (P2):** a clarifying answer that began "No preference -- …" counted as "skip" (B-083); a
+  follow-up that earlier evidence could not answer was answered from model knowledge (B-084).
+- **Code graph (P2):** calls through a module linked to same-named functions anywhere, tests and other
+  languages included (B-088); every map request copied the graph and recomputed its analyses (B-087).
+- **Smaller:** attachment references in the research question's text (B-085), `lstrip("./")` (B-086),
+  and three layout faults (B-090).
+
 ## 3. Measured performance
 
 | Measure | Result | How |
@@ -205,6 +235,7 @@ Linux. The Windows runs pass here; Linux has not been run.
 | JS heap after scrolling | 23.4 MB used | same |
 | Code graph, this repository (434 files, 131k LOC) | cold build 13.9 s, warm 0.57 s, one changed file 90 ms; search 9 ms, impact 17 ms | Phase 6 measurement |
 | Code map at its node cap (3,030 generated files, 6,001 symbols, 15,060 edges) | cold index 38.7 s; 1,500 nodes drawn; pan and zoom at a median 30 fps (frame p50 33.3 ms, p95 33.4 ms) | same suite, headless Chromium with software WebGL; a GPU-backed window should do at least as well |
+| Code map view, this repository | first view 0.44 s, then 0.013 s (one frozen snapshot per graph version) | 2026-10-17, backend timing |
 | Bundle | entry 71.9 KiB; largest lazy chunk 622.6 KiB (budgets 500 / 700) | `check-bundle-size.mjs` |
 
 ## 4. Known limitations and what is left
@@ -230,7 +261,8 @@ Linux. The Windows runs pass here; Linux has not been run.
 - **Live OpenRouter fixtures** (task 1.4) and the live OpenAI-compatible check (task 2.3).
 - **Recorded fixtures only, never live:**
   - the native Anthropic adapter;
-  - the Tavily, Exa and Brave search adapters.
+  - the Tavily, Exa and Brave search adapters, including the site and date filters research now sends
+    them (checked against mocked transports and each API's documentation).
 - **The Ubuntu build:** defined in CI, never built here.
 
 **Known limitations**
@@ -249,6 +281,9 @@ Linux. The Windows runs pass here; Linux has not been run.
     knowledge".
   - Research quality needs a stronger model.
 - **Code map frame rates** were measured with software WebGL in headless Chromium.
+- **Code map links** are resolved by name and import, not by type: a dynamic call or a re-assigned name
+  can link to the wrong target or to none (ADR-032).
+- **Research date rules** hold only for pages that state their date; undated pages are still read.
 - **Checkpoints** skip ignored files and cache folders (`.pytest_cache` and the like) by design, so
   rollback leaves them in place.
 - **MCP client:** deferred (ADR-005).

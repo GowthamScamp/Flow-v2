@@ -21,10 +21,10 @@ UX · **P3** polish. Every issue has an ID; `Status` is updated as phases land.
   The largest missing pieces are the Anthropic provider, chat branching and attachments, the real terminal and
   per-hunk review, the WebGL code graph, and the orchestrated research pipeline.
 
-**Status at the end of the overhaul (2026-10-17).** 82 defects are logged (B-001 – B-082). All are fixed except
+**Status at the end of the overhaul (2026-10-18).** 90 defects are logged (B-001 – B-090). All are fixed except
 B-029 (the LICENSE, the owner's decision) and B-059 (an event-loop freeze seen twice on live Ollama; open, and
 instrumented to name its cause next time). B-066 – B-082 came from a second review of the code itself
-(2026-10-17). Every spec gap is implemented, except the MCP client (deferred,
+(2026-10-17), and B-083 – B-090 were found while building the code map and the research features. Every spec gap is implemented, except the MCP client (deferred,
 ADR-005); items that need a live model or the owner's accounts are marked as such. The summary above is the
 Phase 0 starting point, kept for comparison.
 
@@ -372,6 +372,20 @@ address), authentication and the origin check, migration backups for both databa
 validation, attachment checks, the desktop IPC trust checks and navigation guards, the research pipeline's
 cancellation and budgets, the composer's input guards, and the price table (re-checked against the live pricing
 page: Sonnet 5.5 cache reads are $0.10, 0.05× input).
+
+Found while building the code map and the research features (2026-10-17 – 18). Each was reproduced first:
+by a test that failed before the fix, or, for B-089, in the production build.
+
+| ID | Sev | Area | Defect | Repro / evidence | Verified | Status | Task |
+| ----- | --- | -------- | ------ | ---------------- | -------- | ------ | ---- |
+| B-083 | P2 | Research | An answer to the clarifying questions that began with a skip word ("No preference -- but it must run on Windows") counted as "skip": the pattern matched a prefix, so the answer was dropped and the plan ignored it. | `test_research_user_sources.py` | code | Fixed (2026-10-18: only a whole skip reply skips) | 7.2 |
+| B-084 | P2 | Research | A follow-up the router sent to "answer from existing evidence", when none of that evidence bore on it, was answered from model knowledge and labelled unverified, instead of being researched. | `test_research_user_sources.py` | code | Fixed (2026-10-18: it is researched) | 7.2 |
+| B-085 | P3 | Research | A research question's attachment references (`attachment:<id>` and the file name) were part of the text the router and the planner read, while the files themselves never reached the workers. | `pipeline.py` `_drive` | code | Fixed (2026-10-18: the question is what was typed; text and PDF attachments are sources of the run) | 7.2 |
+| B-086 | P3 | Code graph | `graph_query`'s module summary removed a leading "./" with `lstrip("./")`, which strips characters, not a prefix: `.github/workflows` became `github/workflows` and matched nothing. | `graph_query.py` | code | Fixed (2026-10-17: removed as a prefix) | 6.6 |
+| B-087 | P2 | Code graph | Every map request copied the whole graph and recomputed PageRank and the communities: 0.44 s per view on this repository, for every change of level or focus. | timing on this repository | tool | Fixed (2026-10-17: one frozen snapshot per graph version, analyses cached per snapshot; 0.013 s after the first view) | 6.3 |
+| B-088 | P2 | Code graph | A call through an imported module (`services.search()`) linked by bare name to any `search` in the codebase, including one in another language or in a test; TypeScript path aliases (`@/x`) showed as external packages. | `test_codegraph_connections.py` | code | Fixed (2026-10-17: calls resolve through each file's imports, re-exports, tsconfig/jsconfig paths and go.mod; the bare-name fallback never crosses languages, nor from code into tests) | 6.2 |
+| B-089 | P1 | Chat | In any mode, Enter pressed while a file was still uploading to a new conversation was dropped without a word, and the draft copied before the upload then overwrote the question typed meanwhile; the conversation sat on "Restoring this conversation…" with an empty box. | `acceptance.spec.ts` "a message sent while its file uploads…"; `Composer.test.tsx` | run | Fixed (2026-10-18: the send waits for the files and goes out once they are in; a refused file holds it and says so; the draft is carried from the store) | 4.4 |
+| B-090 | P3 | Layout | The research options ran the full width of the panel instead of the composer's measure, a chip in the report toolbar ("Limited sources") stretched across it, and a long plan scrolled its Start button out of the run dock. | Screenshots at 1280 and 760 px, both themes | run | Fixed (2026-10-18) | 7.9 |
 
 ## 6. Spec gaps
 

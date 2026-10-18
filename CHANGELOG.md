@@ -34,6 +34,32 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
   budgets; steering mid-run; resume after interruption; Exa, Brave, arXiv,
   OpenAlex, Semantic Scholar and Wikipedia sources; DOCX export; URL and DOCX
   library ingest.
+- **Code map:** what each import brings in (names, aliases and the lines
+  that use them); calls resolved through each file's imports, module
+  aliases, re-exports, TypeScript path aliases and Go modules. A full-window
+  map with an Areas · Folders · Files level; click a link to see the names
+  and calls behind it with their code lines; a code preview, call hierarchy
+  and outline for any file or symbol; colour by churn or by what this
+  conversation changed, with the files that depend on those changes; "Ask in
+  chat" for any node. Open it from the top bar or the command palette.
+- **Coding agent:** a repository map (the most-connected files and their main
+  symbols, about 1,500 tokens) in the agent's instructions once the code graph
+  is ready, switchable in Settings › Code graph; `graph_query` answers
+  imports, importers and hotspots; `/fix`, `/review`, `/explain` and `/tour`
+  commands; a desktop notification when a long run ends or a research plan
+  waits while the window is in the background.
+- **Research:**
+  - report styles: detailed, brief, comparison, literature review and
+    fact-check;
+  - source rules per run (only these sites, prefer, never use, how recent),
+    passed to every search engine as its own filters and enforced again on
+    every result, page and paper;
+  - attached text and PDF files, and links in the question or added in the
+    plan review, read first as sources and cited ("your file");
+  - a `read_source` tool that reads on in a long document or finds the
+    passage that answers;
+  - up to three follow-up suggestions from the report's open questions;
+  - the report's sources as BibTeX and RIS.
 - **Shell:** a mode switcher on every screen with per-mode state, a command
   palette and shortcut reference, design tokens, and shared dialog, menu,
   toast and tooltip primitives.
@@ -68,6 +94,11 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
   re-inked so every theme meets WCAG AA contrast (4.5:1).
 - Long conversation lists render in pages; file-tree folders render their
   contents only when opened.
+- Research plans cover the main perspectives on a question, and reports are
+  written in the question's language. The plan review lists the files and
+  pages to be read and states the run's source rules.
+- A code map view is computed once per graph version: 0.44 s for the first
+  view of this repository, 0.013 s after.
 
 ### Fixed
 
@@ -132,6 +163,17 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
   titles, research workers and the claim check as themselves.
 - A second prompt that fails the same way as an earlier one shows its own
   error.
+- A message sent while its file is still uploading to a new conversation is
+  sent once the file is in; the press was ignored and the typed question
+  erased (B-089).
+- Answering research's clarifying questions with "No preference -- but…" no
+  longer counts as "skip" (B-083), and a follow-up that earlier evidence
+  cannot answer is researched instead of answered from model knowledge
+  (B-084).
+- The code map links calls through a module to the right function, never to
+  a same-named one in another language or a test, and shows TypeScript path
+  aliases as code, not packages (B-088); `graph_query` no longer turns
+  `.github/…` into `github/…` (B-086).
 
 ### Security
 

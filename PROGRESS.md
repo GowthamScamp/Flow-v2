@@ -13,7 +13,9 @@ implementation first across all phases, then consolidated testing in Phase 9.
 
 A final review on 2026-10-13 checked the codebase against the spec and every task's acceptance criteria. It
 fixed B-060 – B-065 and added the tests those criteria asked for (FINAL_REPORT section 2.7). A second review
-on 2026-10-17 read the code itself and fixed B-066 – B-082 (FINAL_REPORT section 2.8).
+on 2026-10-17 read the code itself and fixed B-066 – B-082 (FINAL_REPORT section 2.8). On 2026-10-17 – 18
+the owner asked for a code map that explains how the code connects, coding extras, and research features;
+they are built, with B-083 – B-090 fixed on the way (FINAL_REPORT section 2.9).
 
 Open items need the owner: a LICENSE (B-029), the version bump, a code-signing certificate, a push for
 hosted CI, and OpenRouter credit for the strong-model live run (tasks 1.4 and 2.3 live checks). B-059 stays
@@ -23,6 +25,27 @@ open until it recurs under the stall watchdog.
 
 ### Implemented, awaiting consolidated verification
 
+- **Code map, coding extras and research features (2026-10-17 – 18):** single agent, from the plan the
+  owner approved (survey of current research tools; the owner chose source controls, files as sources,
+  report styles and follow-ups).
+  - **Commits:**
+    - `6193e55` code graph: names, receivers and lines for every reference; calls through each file's
+      imports; tsconfig paths and go.mod; folders level, connection details, outlines, hotspots, batch
+      impact; one frozen snapshot per version (ADR-032; B-086 – B-088).
+    - `d7aa719`, `3b6ee7d` the full-window code map: clickable links with their code lines, code preview,
+      call hierarchy, outline, edge legend, churn and changes colouring, "Ask in chat".
+    - `55e549c` the repository map in the coding agent's instructions (ADR-033), `/fix`, `/review`,
+      `/explain`, `/tour`, and desktop notifications for long runs and waiting plans.
+    - `6af692a` research backend: source rules in every engine and tool, the user's files and links as
+      sources, `read_source`, report styles, follow-ups, BibTeX/RIS (ADR-034; B-083 – B-085).
+    - `4b411ee` a message sent while its file uploads is sent, not lost (B-089).
+    - `39fa9e8` research UI: style, source rules, the plan's pages, the user's sources, follow-ups,
+      citation exports (B-090).
+  - **Tests added:** backend `test_codegraph_connections.py`, `test_repo_map.py`,
+    `test_research_source_rules.py`, `test_research_user_sources.py`, `test_report_citations.py` and the
+    export route; frontend code map, dock, options, report and composer cases; e2e scenarios for the
+    code map, the repository map, an attached file cited as the user's own, site rules reaching the
+    search engine, and the upload race; the accessibility scan covers the code map and the source rules.
 - **Second review (2026-10-17):** a single-agent read of the code itself (the uncommitted previous pass,
   the socket and agent loop, tools, sandbox, checkpoints, research, storage, providers, the desktop shell
   and the frontend store). Every runtime defect was reproduced in a throwaway folder before it was fixed;
@@ -726,6 +749,9 @@ Full records in [docs/DECISIONS.md](docs/DECISIONS.md):
 - ADR-003 hybrid graph engine — superseded by ADR-029
 - ADR-029 own tree-sitter code graph index — implemented (Phase 6)
 - ADR-030 orchestrated, verified research pipeline — implemented (Phase 7)
+- ADR-032 code map: what connects, and why — implemented (2026-10-17)
+- ADR-033 repository map in the coding agent's instructions — implemented (2026-10-17)
+- ADR-034 research source rules and the user's own sources — implemented (2026-10-18)
 - ADR-004 Sigma.js + graphology renderer — accepted (dagre default)
 - ADR-005 should-haves in scope (chat web tools, canvas, projects; MCP deferred) — accepted
 - ADR-006 live verification on Ollama + OpenRouter, fixtures for the rest — accepted

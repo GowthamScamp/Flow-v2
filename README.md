@@ -262,9 +262,9 @@ rather than a single chat loop:
    depends on them. Reply "skip" to start with stated defaults.
 3. **Plan.** A short brief and a list of sub-questions appear in the run dock
    above the composer. With the Standard and Deep presets you can edit, add or
-   remove sub-questions, then press **Start research**. Starting is your
-   consent for that run's searches and page reads; a permission set to *deny*
-   still wins.
+   remove sub-questions and the **pages to read first**, then press **Start
+   research**. Starting is your consent for that run's searches and page reads;
+   a permission set to *deny* still wins.
 4. **Investigate.** One worker per sub-question searches, reads pages
    (main content only, via trafilatura) and records evidence notes. Each note
    holds a claim, the URL, a verbatim excerpt that is checked against the page,
@@ -284,8 +284,28 @@ do. A message sent while a run is going steers it ("prefer official sources")
 instead of starting another. An interrupted run — app closed, connection lost —
 is offered for **Resume** when you reopen the conversation. Hovering a `[n]`
 citation shows the excerpt behind it. Reports export as Markdown, HTML, PDF or
-DOCX, tables included. URLs and DOCX files can also be added to the document
-library.
+DOCX, tables included, and their sources as BibTeX or RIS for a reference
+manager. URLs and DOCX files can also be added to the document library.
+
+Next to the depth, choose how the run reports and where it may look:
+
+- **Report:** a detailed report, a brief, a comparison (a table of options
+  against criteria), a literature review, or a fact-check (a verdict with the
+  evidence for and against). Every style ends with Limitations and confidence.
+- **Sources:** only these sites, sites to prefer, sites never to use, and how
+  recent the material must be. Each search engine receives the rules as its own
+  filters, and every result, page and paper is checked against them again; the
+  report states which rules applied. A site name that is not one is refused as
+  you type it.
+- **Your own sources:** attach text or PDF files to the question, or paste
+  links in it, and the run reads them first. They are cited like any source
+  (a file as "your file") and are always read, whatever the site rules say. A
+  long document is read on, or searched for the passage that answers, rather
+  than cut at its first page.
+
+When the report is in, the dock and the end of the Report tab suggest up to
+three questions to research next, taken from the report's open questions; one
+click starts that run.
 
 **Web access outside research.** In coding and chat, every permission preset
 asks before external network access. The review dialog names the query or URL,
@@ -300,17 +320,29 @@ no model and no network are involved. The index lives in the app's data folder,
 never in the repository. A file watcher keeps it current; you can switch that off
 in Settings > Code graph, and the agent's own edits are applied either way. The
 agent gains a `graph_query` tool for structural questions — where something is
-defined, what calls it, how two things connect, what breaks if it changes — and
-prefers it over repeated text searches. The Graph panel has three tabs:
+defined, what calls it, what a file imports and who imports it, how two things
+connect, what breaks if it changes, where the churn is — and prefers it over
+repeated text searches. Once the graph is ready, each coding conversation also
+starts with a short **repository map** (the most-connected files and their main
+definitions, about 1,500 tokens), so the agent knows the layout before it reads
+anything; Settings > Code graph switches it off. The coding composer offers
+`/fix`, `/review`, `/explain` and `/tour`. The Graph panel has three tabs:
 
-- **Map** draws the graph with WebGL. You can:
-  - zoom from areas to files to symbols;
-  - search, and select a node for its signature, callers, callees, imports and
-    tests;
-  - double-click to open a symbol at its line;
+- **Map** draws the graph with WebGL. **Open the code map** in the top bar (or
+  the command palette) opens it over the whole window. You can:
+  - zoom from areas to folders to files to symbols;
+  - search, and select a node for its code, signature, outline, callers,
+    callees, the names it imports and who imports it, its call hierarchy and
+    its tests;
+  - click a link, or "How it connects to …", to see what it carries: the
+    imported names, the calls, and the code lines behind them, each opening at
+    its line;
+  - double-click to open a symbol at its line, or ask about any node in chat;
   - trace a path between two nodes, or highlight everything a change would
-    affect;
-  - hide tests or vendored and generated code;
+    affect; colour by churn, or by what this conversation changed and what
+    depends on it;
+  - show or hide each kind of link, tests, packages, and vendored or generated
+    code;
   - export PNG, SVG, JSON or GraphML.
 - **Insights** lists import cycles (which can be shown on the map), hubs, entry
   points, areas and unreferenced symbols.
