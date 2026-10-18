@@ -14820,7 +14820,7 @@ export interface operations {
                 level?: "clusters" | "folders" | "files" | "symbols";
                 focus?: string | null;
                 depth?: number;
-                hide?: ("tests" | "vendored" | "generated")[] | null;
+                hide?: ("tests" | "vendored" | "generated" | "external")[] | null;
                 limit?: number;
             };
             header?: {
