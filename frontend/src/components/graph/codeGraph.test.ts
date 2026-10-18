@@ -8,7 +8,16 @@ import {
   seedPositions,
   type LayoutRequest,
 } from "./codeGraphLayout";
-import { buildLegend, mix, sizeScale, toSvg, type GraphTheme } from "./graphStyle";
+import { fenced, fenceLanguage, sliceLines } from "./CodePreview";
+import {
+  buildLegend,
+  edgeGroupOf,
+  mix,
+  sizeScale,
+  themedHover,
+  toSvg,
+  type GraphTheme,
+} from "./graphStyle";
 
 const theme: GraphTheme = {
   palette: ["#111111", "#222222", "#333333", "#444444", "#555555", "#666666", "#777777", "#888888"],
@@ -135,5 +144,103 @@ describe("graph style", () => {
     expect(
       new DOMParser().parseFromString(svg, "image/svg+xml").querySelector("parsererror"),
     ).toBeNull();
+  });
+});
+
+describe("churn, changes and connection kinds", () => {
+  it("colours churn as a heat scale relative to the busiest node", () => {
+    const nodes = [
+      node("quiet", { churn: 0 }),
+      node("some", { churn: 2 }),
+      node("often", { churn: 6 }),
+      node("most", { churn: 9 }),
+    ];
+    const legend = buildLegend(nodes, "churn", theme);
+    expect(legend.entries.map((entry) => entry.label)).toEqual([
+      "Changed most",
+      "Changed often",
+      "Changed sometimes",
+      "No recent commits",
+    ]);
+    expect(legend.colorOf(nodes[3])).toBe(theme.danger);
+    expect(legend.colorOf(nodes[2])).toBe(theme.warning);
+    expect(legend.colorOf(nodes[0])).toBe(theme.faint);
+  });
+
+  it("colours what this conversation changed", () => {
+    const nodes = [node("a.py", { path: "a.py" }), node("b.py", { path: "b.py" })];
+    const legend = buildLegend(nodes, "changed", theme, { changed: new Set(["a.py"]) });
+    expect(legend.colorOf(nodes[0])).toBe(theme.accent);
+    expect(legend.colorOf(nodes[1])).toBe(theme.faint);
+    expect(legend.entries.map((entry) => entry.count)).toEqual([1, 1]);
+  });
+
+  it("groups edge kinds the way the legend toggles them", () => {
+    expect(edgeGroupOf("extends")).toBe("inherits");
+    expect(edgeGroupOf("implements")).toBe("inherits");
+    expect(edgeGroupOf("depends")).toBe("depends");
+    expect(edgeGroupOf("contains")).toBeNull();
+  });
+});
+
+describe("code preview", () => {
+  const source = Array.from({ length: 500 }, (_, index) => `line ${index + 1}`).join("\n");
+
+  it("shows a symbol's own lines", () => {
+    const slice = sliceLines(source, 10, 12);
+    expect(slice.text).toBe("line 10\nline 11\nline 12");
+    expect([slice.first, slice.last, slice.truncated]).toEqual([10, 12, false]);
+  });
+
+  it("cuts a very long symbol and says so", () => {
+    const slice = sliceLines(source, 1, 500, 400);
+    expect(slice.last).toBe(400);
+    expect(slice.truncated).toBe(true);
+  });
+
+  it("shows the top of a whole file", () => {
+    const slice = sliceLines(source, null, null);
+    expect([slice.first, slice.last, slice.truncated, slice.total]).toEqual([1, 120, true, 500]);
+    expect(sliceLines("a\r\nb\r\n", null, null)).toMatchObject({ text: "a\nb", truncated: false });
+  });
+
+  it("fences code that itself contains fences", () => {
+    expect(fenced("x = '```'", "python")).toBe("````python\nx = '```'\n````");
+    expect(fenceLanguage("src/app.tsx")).toBe("tsx");
+    expect(fenceLanguage("README")).toBe("");
+  });
+});
+
+describe("the hover label", () => {
+  it("draws in the theme's colours, never a white box", () => {
+    const dark: GraphTheme = { ...theme, surface: "#101010", text: "#eeeeee" };
+    const fills: string[] = [];
+    const context = {
+      font: "",
+      shadowOffsetX: 0,
+      shadowOffsetY: 0,
+      shadowBlur: 0,
+      shadowColor: "",
+      set fillStyle(value: string) {
+        fills.push(value);
+      },
+      measureText: () => ({ width: 40 }),
+      beginPath: () => undefined,
+      moveTo: () => undefined,
+      lineTo: () => undefined,
+      arc: () => undefined,
+      closePath: () => undefined,
+      fill: () => undefined,
+      fillText: () => undefined,
+    } as unknown as CanvasRenderingContext2D;
+    const settings = { labelSize: 12, labelWeight: "normal", labelFont: "sans-serif" };
+    themedHover(dark)(
+      context,
+      { x: 0, y: 0, size: 4, label: "app.py", color: "#ff0000" },
+      settings as unknown as Parameters<ReturnType<typeof themedHover>>[2],
+    );
+    expect(fills).not.toContain("#FFF");
+    expect(fills[0]).toBe(mix("#101010", "#eeeeee", 0.08));
+    expect(fills[fills.length - 1]).toBe("#eeeeee");
   });
 });

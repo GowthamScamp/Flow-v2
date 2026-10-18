@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { backend } from "../api/client";
-import { useComposer } from "../store/composer";
+import { composeDraft, useComposer } from "../store/composer";
 import { useSession } from "../store/session";
 import { Composer } from "./Composer";
 
@@ -198,6 +198,16 @@ describe("Composer", () => {
 
     expect(input).toHaveValue("keep this draft");
     await waitFor(() => expect(screen.getByText(/draft is preserved/i)).toBeInTheDocument());
+  });
+
+  it("takes a question another surface prepared, focused and unsent", async () => {
+    render(<Composer />);
+    composeDraft("Explain app/core.py");
+    const input = screen.getByRole("textbox");
+    await waitFor(() => expect(input).toHaveFocus());
+    expect(input).toHaveValue("Explain app/core.py");
+    expect((input as HTMLTextAreaElement).selectionStart).toBe("Explain app/core.py".length);
+    expect(sendPrompt).not.toHaveBeenCalled();
   });
 
   it("states what Enter does, rather than leaving it to be discovered", () => {

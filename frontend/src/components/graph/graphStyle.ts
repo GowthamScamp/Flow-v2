@@ -1,3 +1,4 @@
+import type { NodeHoverDrawingFunction } from "sigma/rendering";
 import type { CodeGraphViewNode } from "../../api/types";
 
 /**
@@ -5,8 +6,37 @@ import type { CodeGraphViewNode } from "../../api/types";
  * directly and shared by the WebGL renderer, the legend and the SVG export.
  */
 
-export type ColorBy = "community" | "directory" | "language";
+export type ColorBy = "community" | "directory" | "language" | "churn" | "changed";
 export type SizeBy = "degree" | "rank" | "loc";
+
+/** Edge kinds as the legend groups them; each can be shown or hidden. */
+export type EdgeGroup = "imports" | "calls" | "inherits" | "tests" | "depends";
+
+export const EDGE_GROUPS: { group: EdgeGroup; label: string; hint: string }[] = [
+  { group: "imports", label: "Imports", hint: "A file imports another (or a package)" },
+  { group: "calls", label: "Calls", hint: "Code calls a function or method" },
+  { group: "inherits", label: "Inherits", hint: "A class extends or implements another" },
+  { group: "tests", label: "Tests", hint: "A test file imports the code it tests" },
+  { group: "depends", label: "Depends on", hint: "Code in one area or folder uses another" },
+];
+
+export function edgeGroupOf(kind: string | null): EdgeGroup | null {
+  switch (kind) {
+    case "imports":
+      return "imports";
+    case "calls":
+      return "calls";
+    case "extends":
+    case "implements":
+      return "inherits";
+    case "tests":
+      return "tests";
+    case "depends":
+      return "depends";
+    default:
+      return null;
+  }
+}
 
 export interface GraphTheme {
   palette: string[];
@@ -79,7 +109,36 @@ export function mix(color: string, background: string, amount: number): string {
   return `rgb(${channel(0)}, ${channel(1)}, ${channel(2)})`;
 }
 
-export function categoryOf(node: CodeGraphViewNode, colorBy: ColorBy): string {
+/** Where a node's churn sits against the busiest node in view, in thirds. */
+function churnBand(node: CodeGraphViewNode, most: number): string {
+  if (!node.churn || most <= 0) return "churn-0";
+  const ratio = node.churn / most;
+  return ratio > 2 / 3 ? "churn-3" : ratio > 1 / 3 ? "churn-2" : "churn-1";
+}
+
+const CHURN_LABEL: Record<string, string> = {
+  "churn-0": "No recent commits",
+  "churn-1": "Changed sometimes",
+  "churn-2": "Changed often",
+  "churn-3": "Changed most",
+};
+
+export interface ColorContext {
+  /** Workspace paths changed in this conversation ("changed" colouring). */
+  changed?: ReadonlySet<string>;
+  /** The most churn of any node in view ("churn" colouring). */
+  mostChurn?: number;
+}
+
+export function categoryOf(
+  node: CodeGraphViewNode,
+  colorBy: ColorBy,
+  context: ColorContext = {},
+): string {
+  if (colorBy === "churn") return churnBand(node, context.mostChurn ?? 0);
+  if (colorBy === "changed") {
+    return node.path && context.changed?.has(node.path) ? "changed" : "unchanged";
+  }
   if (colorBy === "language") return node.language ?? (node.kind === "package" ? "external" : "—");
   if (colorBy === "directory") {
     if (node.kind === "package") return "external";
@@ -104,7 +163,14 @@ export function buildLegend(
   nodes: CodeGraphViewNode[],
   colorBy: ColorBy,
   theme: GraphTheme,
+  options: { changed?: ReadonlySet<string> } = {},
 ): { entries: LegendEntry[]; colorOf: (node: CodeGraphViewNode) => string } {
+  const context: ColorContext = {
+    changed: options.changed,
+    mostChurn: Math.max(0, ...nodes.map((node) => node.churn ?? 0)),
+  };
+  if (colorBy === "churn" || colorBy === "changed")
+    return scaleLegend(nodes, colorBy, theme, context);
   const counts = new Map<string, number>();
   const directories = new Map<string, Map<string, number>>();
   for (const node of nodes) {
@@ -147,6 +213,50 @@ export function buildLegend(
   };
 }
 
+/** Ordered categories (a heat scale, or changed versus not) with fixed colours. */
+function scaleLegend(
+  nodes: CodeGraphViewNode[],
+  colorBy: "churn" | "changed",
+  theme: GraphTheme,
+  context: ColorContext,
+): { entries: LegendEntry[]; colorOf: (node: CodeGraphViewNode) => string } {
+  const order =
+    colorBy === "churn"
+      ? [
+          ["churn-3", theme.danger],
+          ["churn-2", theme.warning],
+          ["churn-1", mix(theme.warning, theme.surface, 0.55)],
+          ["churn-0", theme.faint],
+        ]
+      : [
+          ["changed", theme.accent],
+          ["unchanged", theme.faint],
+        ];
+  const colors = new Map(order.map(([key, color]) => [key, color]));
+  const counts = new Map<string, number>();
+  for (const node of nodes) {
+    const key = categoryOf(node, colorBy, context);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const entries = order
+    .filter(([key]) => counts.has(key))
+    .map(([key, color]) => ({
+      key,
+      label:
+        colorBy === "churn"
+          ? CHURN_LABEL[key]
+          : key === "changed"
+            ? "Changed in this conversation"
+            : "Not changed",
+      color,
+      count: counts.get(key) ?? 0,
+    }));
+  return {
+    entries,
+    colorOf: (node) => colors.get(categoryOf(node, colorBy, context)) ?? theme.faint,
+  };
+}
+
 export function sizeScale(nodes: CodeGraphViewNode[], sizeBy: SizeBy) {
   const valueOf = (node: CodeGraphViewNode) =>
     sizeBy === "rank" ? node.rank : sizeBy === "loc" ? node.loc : node.degree;
@@ -154,6 +264,49 @@ export function sizeScale(nodes: CodeGraphViewNode[], sizeBy: SizeBy) {
   return (node: CodeGraphViewNode) => {
     const base = node.kind === "community" ? 6 : node.kind === "package" ? 2.5 : 3;
     return base + Math.sqrt(Math.max(0, valueOf(node)) / max) * 13;
+  };
+}
+
+/**
+ * Sigma's label box for a hovered or selected node, in the theme's colours.
+ * Its default is a white box with the label in ``labelColor``, which in a dark
+ * theme is light text on white: unreadable exactly where attention goes.
+ */
+export function themedHover(theme: GraphTheme): NodeHoverDrawingFunction {
+  return (context, data, settings) => {
+    const size = settings.labelSize;
+    context.font = `${settings.labelWeight} ${size}px ${settings.labelFont}`;
+    context.fillStyle = mix(theme.surface, theme.text, 0.08);
+    context.shadowOffsetX = 0;
+    context.shadowOffsetY = 0;
+    context.shadowBlur = 8;
+    context.shadowColor = mix(theme.text, theme.surface, 0.6);
+    const padding = 2;
+    const radius = Math.max(data.size, size / 2) + padding;
+    if (typeof data.label === "string" && data.label) {
+      const boxWidth = Math.round(context.measureText(data.label).width + 5);
+      const boxHeight = Math.round(size + 2 * padding);
+      const angle = Math.asin(Math.min(1, boxHeight / 2 / radius));
+      const xDelta = Math.sqrt(Math.abs(radius ** 2 - (boxHeight / 2) ** 2));
+      context.beginPath();
+      context.moveTo(data.x + xDelta, data.y + boxHeight / 2);
+      context.lineTo(data.x + radius + boxWidth, data.y + boxHeight / 2);
+      context.lineTo(data.x + radius + boxWidth, data.y - boxHeight / 2);
+      context.lineTo(data.x + xDelta, data.y - boxHeight / 2);
+      context.arc(data.x, data.y, radius, angle, -angle);
+      context.closePath();
+      context.fill();
+    } else {
+      context.beginPath();
+      context.arc(data.x, data.y, radius, 0, Math.PI * 2);
+      context.closePath();
+      context.fill();
+    }
+    context.shadowBlur = 0;
+    if (typeof data.label === "string" && data.label) {
+      context.fillStyle = theme.text;
+      context.fillText(data.label, data.x + data.size + 3, data.y + size / 3);
+    }
   };
 }
 

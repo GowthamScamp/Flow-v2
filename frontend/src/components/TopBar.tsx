@@ -7,6 +7,7 @@ import {
   FolderKanban,
   GitBranch,
   Menu,
+  Network,
   PanelRight,
   Search,
   SlidersHorizontal,
@@ -44,6 +45,8 @@ interface Props {
   onConversationSettings?: () => void;
   /** Switch this conversation's permission mode (coding conversations). */
   onPermissionChange?: (mode: PermissionMode) => void;
+  /** Open the code map over the whole window (coding with a workspace). */
+  onOpenCodeMap?: () => void;
 }
 
 /**
@@ -187,6 +190,17 @@ export function TopBar(props: Props) {
             </span>
           ))}
         {props.taskCenter}
+        {props.onOpenCodeMap && (
+          <Tip label="Code map: how this codebase connects">
+            <button
+              className="icon-button"
+              onClick={props.onOpenCodeMap}
+              aria-label="Open the code map"
+            >
+              <Network aria-hidden size={16} />
+            </button>
+          </Tip>
+        )}
         {props.onConversationSettings && (
           <Tip label="Conversation settings, usage and export">
             <button

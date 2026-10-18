@@ -92,4 +92,24 @@ describe("CommandPalette", () => {
     fireEvent.click(screen.getByText("sample-repo"));
     expect(onSelectWorkspace).toHaveBeenCalledWith("w1");
   });
+
+  it("opens the code map over the whole window from a coding conversation", () => {
+    const onOpenCodeMap = vi.fn();
+    const onOpenChange = vi.fn();
+    render(
+      <CommandPalette {...baseProps} onOpenChange={onOpenChange} onOpenCodeMap={onOpenCodeMap} />,
+    );
+    fireEvent.change(
+      screen.getByPlaceholderText("Search conversations, workspaces, and commands…"),
+      { target: { value: "dependencies" } },
+    );
+    fireEvent.click(screen.getByText("Open the code map (full window)"));
+    expect(onOpenCodeMap).toHaveBeenCalled();
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("offers no code map without a coding workspace", () => {
+    render(<CommandPalette {...baseProps} onOpenChange={vi.fn()} />);
+    expect(screen.queryByText("Open the code map (full window)")).not.toBeInTheDocument();
+  });
 });

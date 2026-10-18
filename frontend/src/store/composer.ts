@@ -1,6 +1,15 @@
 import { create } from "zustand";
 
 const DRAFT_PREFIX = "flow:prompt-draft:";
+
+/** Asks the composer to take focus (another surface just filled its draft). */
+export const FOCUS_COMPOSER_EVENT = "flow:focus-composer";
+
+/** Put ``text`` in the composer, unsent, and move focus there. */
+export function composeDraft(text: string): void {
+  useComposer.getState().setDraft(text);
+  window.dispatchEvent(new CustomEvent(FOCUS_COMPOSER_EVENT));
+}
 const DEFAULT_CONTEXT = "draft:coding";
 
 function storageKey(context: string): string {

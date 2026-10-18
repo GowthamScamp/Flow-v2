@@ -70,6 +70,7 @@ export function GraphInsights({
   const { value, error } = useLoad<CodeGraphInsights>(loadInsights, workspaceId, version);
   if (error) return <p className="graph-panel-error">{error}</p>;
   if (!value) return <Loading what="insights" />;
+  const topRank = Math.max(1e-9, ...value.hubs.map((hub) => hub.rank ?? 0));
   return (
     <div className="cg-insights">
       <section>
@@ -92,15 +93,44 @@ export function GraphInsights({
       </section>
       <section>
         <h4>Hubs</h4>
-        <p className="cg-note">The files the rest of the code leans on most.</p>
-        <ul className="cg-insight-list">
+        <p className="cg-note">
+          The files the rest of the code leans on most, ranked by how much depends on them.
+        </p>
+        <ul className="cg-insight-list cg-hotspots">
           {value.hubs.map((hub) => (
             <li key={hub.id}>
               <FileButton path={hub.path ?? hub.id} onFocus={onFocus} />
+              <span className="cg-bar" aria-hidden>
+                <span style={{ width: `${Math.max(4, ((hub.rank ?? 0) / topRank) * 100)}%` }} />
+              </span>
               <span className="cg-node-meta">{hub.degree ?? 0} links</span>
             </li>
           ))}
         </ul>
+      </section>
+      <section>
+        <h4>Hotspots</h4>
+        <p className="cg-note">
+          Files that change most and are largest: where bugs and reviews tend to cluster (from the
+          last 1,000 commits).
+        </p>
+        {value.hotspots.length === 0 ? (
+          <p className="cg-note">There is no git history to rank by.</p>
+        ) : (
+          <ul className="cg-insight-list cg-hotspots">
+            {value.hotspots.map((spot) => (
+              <li key={spot.path}>
+                <FileButton path={spot.path} onFocus={onFocus} />
+                <span className="cg-bar" aria-hidden>
+                  <span style={{ width: `${Math.max(4, spot.score * 100)}%` }} />
+                </span>
+                <span className="cg-node-meta">
+                  {spot.churn} commits · {spot.loc.toLocaleString()} lines
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
       <section>
         <h4>Entry points</h4>

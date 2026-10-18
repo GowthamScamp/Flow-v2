@@ -191,7 +191,7 @@ describe("GraphPanel", () => {
     await waitFor(() =>
       expect(backend.codeGraphView).toHaveBeenLastCalledWith(
         "ws-1",
-        expect.objectContaining({ hide: ["vendored", "generated", "tests"] }),
+        expect.objectContaining({ hide: ["vendored", "generated", "external", "tests"] }),
       ),
     );
   });

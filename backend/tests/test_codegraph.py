@@ -315,12 +315,19 @@ def test_areas_are_named_after_their_dominant_folder(index: WorkspaceIndex):
     # reader nothing about the code.
     graph = index.snapshot()
     areas = services.communities(graph)
+    names = [area["name"] for area in areas]
+    # Two areas in one folder are told apart by their central file.
+    assert len(set(names)) == len(names)
     for area in areas:
         folders = [path.rpartition("/")[0] or "root" for path in area["files"]]
         most = max(folders.count(folder) for folder in folders)
-        assert folders.count(area["name"]) == most
+        if area["size"] == 1 and "/" in area["name"]:
+            assert area["name"] == area["files"][0]
+            continue
+        base = area["name"].split(" (", 1)[0]
+        assert folders.count(base) == most
         assert not area["name"].startswith("Community")
-    assert {area["name"] for area in areas} <= {"pkg", "tests", "web", "root"}
+        assert base in {"pkg", "tests", "web", "root"}
     clusters = services.view(graph, level="clusters")
     assert [node["label"] for node in clusters["nodes"]] == [a["name"] for a in areas]
 
@@ -369,6 +376,10 @@ def test_views_are_bounded_and_can_hide_tests(index: WorkspaceIndex):
     assert all(
         e["source"] in node_ids and e["target"] in node_ids for e in hidden["edges"]
     )
+
+    external = services.view(graph, level="files", hide=["external"])
+    assert "pkg:requests" not in {node["id"] for node in external["nodes"]}
+    assert "file:pkg/app.py" in {node["id"] for node in external["nodes"]}
 
     limited = services.view(graph, level="files", limit=2)
     assert limited["truncated"] and len(limited["nodes"]) == 2

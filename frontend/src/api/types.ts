@@ -728,7 +728,7 @@ export interface CodeGraphEdgeDetails {
 }
 
 export type CodeGraphLevel = "clusters" | "folders" | "files" | "symbols";
-export type CodeGraphHidden = "tests" | "vendored" | "generated";
+export type CodeGraphHidden = "tests" | "vendored" | "generated" | "external";
 
 export interface CodeGraphViewNode {
   id: string;

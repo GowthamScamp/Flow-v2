@@ -148,6 +148,13 @@ test.describe("accessibility", () => {
       for (const tab of ["Plan", "Files", "Changes", "Graph", "Trace"]) {
         await check(`coding-${tab.toLowerCase()}`, () => openTab(page, tab));
       }
+      await check("coding-code-map", async () => {
+        await page.getByRole("button", { name: "Open the code map" }).click();
+        const map = page.getByRole("dialog", { name: "Code map" });
+        await map.getByRole("list", { name: /Nodes/ }).getByRole("button").first().click();
+        await map.getByRole("region", { name: /Details for/ }).waitFor();
+      });
+      await page.keyboard.press("Escape");
 
       await check("research-conversation", () => settle(page, sessions.research));
       await check("research-sources", () => openTab(page, "Sources"));

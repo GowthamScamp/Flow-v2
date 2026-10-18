@@ -21,6 +21,7 @@ import type {
   ArtifactRecord,
   DocumentCreateInput,
   CodeGraphDetails,
+  CodeGraphEdgeDetails,
   CodeGraphExport,
   CodeGraphHidden,
   CodeGraphImpact,
@@ -394,6 +395,17 @@ export const backend = {
   codeGraphImpact: (id: string, node: string) =>
     api<CodeGraphImpact>(
       `/workspaces/${encodeURIComponent(id)}/codegraph/impact?id=${encodeURIComponent(node)}`,
+    ),
+  /** What depends on any of these files: the blast radius of a set of edits. */
+  codeGraphImpactOfFiles: (id: string, paths: string[]) =>
+    api<CodeGraphImpact>(`/workspaces/${encodeURIComponent(id)}/codegraph/impact`, {
+      method: "POST",
+      body: JSON.stringify({ paths }),
+    }),
+  /** Why two drawn nodes connect: imports with their names, calls, lines. */
+  codeGraphEdge: (id: string, source: string, target: string) =>
+    api<CodeGraphEdgeDetails>(
+      `/workspaces/${encodeURIComponent(id)}/codegraph/edge?source=${encodeURIComponent(source)}&target=${encodeURIComponent(target)}`,
     ),
   codeGraphInsights: (id: string) =>
     api<CodeGraphInsights>(`/workspaces/${encodeURIComponent(id)}/codegraph/insights`, {}, 60_000),

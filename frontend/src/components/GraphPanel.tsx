@@ -1,8 +1,12 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
-import { Loader2, Network, RefreshCw } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Loader2, Maximize, Minimize, Network, RefreshCw } from "lucide-react";
 import { backend } from "../api/client";
 import type { CodeGraphStatus } from "../api/types";
+import { useFocusTrap } from "../hooks/useFocusTrap";
+import { useApp } from "../store/app";
 import { useCodeGraphLive } from "../store/codeGraphLive";
+import { composeDraft } from "../store/composer";
+import { useSession } from "../store/session";
 import type { GraphHighlight } from "./graph/CodeGraphMap";
 import { GraphInsights, GraphOverviewPanel } from "./graph/GraphInsights";
 import { handleTabKeyDown } from "./tabKeyboard";
@@ -36,7 +40,8 @@ function builtAgo(seconds: number | null | undefined): string {
  *
  * The graph is parsed locally with tree-sitter into the app's data folder and
  * kept current by a file watcher; this panel shows its state and three views
- * of it. Nothing here runs a model or touches the repository.
+ * of it, in the side panel or over the whole window. Nothing here runs a model
+ * or touches the repository.
  */
 export function GraphPanel({
   workspaceId,
@@ -46,6 +51,45 @@ export function GraphPanel({
   onOpenFile?: (path: string, line: number | null) => void;
 }) {
   const [tab, setTab] = useState<GraphTab>("map");
+  const expanded = useCodeGraphLive((state) => state.expanded);
+  const setExpanded = useCodeGraphLive((state) => state.setExpanded);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const collapse = useCallback(() => setExpanded(false), [setExpanded]);
+  useFocusTrap(panelRef, expanded, collapse);
+  // The files this conversation changed, newest checkpoint per path.
+  const artifacts = useSession((state) => state.artifacts);
+  const changedFiles = useMemo(
+    () => [
+      ...new Set(
+        artifacts
+          .filter((item) => item.kind === "file_checkpoint")
+          .map((item) => String(item.metadata.path ?? item.title).replace(/\\/g, "/")),
+      ),
+    ],
+    [artifacts],
+  );
+  const openFile = useMemo(
+    () =>
+      onOpenFile
+        ? (path: string, line: number | null) => {
+            // The editor lives in the side panel: step out of the full window first.
+            setExpanded(false);
+            onOpenFile(path, line);
+          }
+        : undefined,
+    [onOpenFile, setExpanded],
+  );
+  const ask = useCallback(
+    (text: string) => {
+      setExpanded(false);
+      // Below 1100px the panel is a sheet over the composer: step out of it.
+      if (window.matchMedia?.("(max-width: 1100px)").matches) {
+        useApp.getState().setArtifactOpen(false);
+      }
+      composeDraft(text);
+    },
+    [setExpanded],
+  );
   const [status, setStatus] = useState<CodeGraphStatus | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [highlight, setHighlight] = useState<GraphHighlight | null>(null);
@@ -94,7 +138,7 @@ export function GraphPanel({
 
   if (status === null && statusError === null) {
     return (
-      <div className="graph-panel">
+      <div className="graph-panel" ref={panelRef}>
         <div className="graph-panel-loading">
           <Loader2 className="spin" size={16} aria-hidden /> Loading the code graph…
         </div>
@@ -106,10 +150,17 @@ export function GraphPanel({
   const ready = status?.state === "ready";
 
   return (
-    <div className="graph-panel">
+    <div
+      ref={panelRef}
+      className={`graph-panel${expanded ? " graph-panel-expanded" : ""}`}
+      role={expanded ? "dialog" : undefined}
+      aria-modal={expanded || undefined}
+      aria-label={expanded ? "Code map" : undefined}
+      tabIndex={expanded ? -1 : undefined}
+    >
       <div className="graph-panel-header">
         <Network size={16} aria-hidden />
-        <h3>Code graph</h3>
+        <h3>{expanded ? "Code map" : "Code graph"}</h3>
         <span className="graph-panel-state" role="status">
           {ready
             ? `${(status?.files ?? 0).toLocaleString()} files · ${(status?.symbols ?? 0).toLocaleString()} symbols · ${(status?.edges ?? 0).toLocaleString()} links`
@@ -126,6 +177,16 @@ export function GraphPanel({
           title={ready && status?.built_at ? `Built ${builtAgo(status.built_at)}` : undefined}
         >
           <RefreshCw size={13} aria-hidden />
+        </button>
+        <button
+          type="button"
+          className="graph-refresh graph-expand"
+          onClick={() => setExpanded(!expanded)}
+          aria-label={expanded ? "Back to the side panel" : "Show the map over the whole window"}
+          aria-pressed={expanded}
+          title={expanded ? "Back to the side panel (Esc)" : "Full window"}
+        >
+          {expanded ? <Minimize size={13} aria-hidden /> : <Maximize size={13} aria-hidden />}
         </button>
       </div>
 
@@ -190,9 +251,11 @@ export function GraphPanel({
               <CodeGraphMap
                 workspaceId={workspaceId}
                 initialLevel={(status?.files ?? 0) > AREAS_FIRST_FILES ? "clusters" : "files"}
-                onOpenFile={onOpenFile}
+                onOpenFile={openFile}
                 highlight={highlight}
                 onHighlightShown={() => setHighlight(null)}
+                changedFiles={changedFiles}
+                onAsk={ask}
               />
             </Suspense>
           </div>
@@ -207,7 +270,7 @@ export function GraphPanel({
                 workspaceId={workspaceId}
                 version={status?.version ?? version}
                 onFocus={focusOnMap}
-                onOpenFile={onOpenFile}
+                onOpenFile={openFile}
                 onShowCycle={(paths) => {
                   setHighlight({
                     kind: "cycle",

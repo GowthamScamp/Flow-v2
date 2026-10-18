@@ -29,11 +29,14 @@ interface CodeGraphLiveState {
   /** Path -> when it was last touched (ms since epoch). */
   touched: Record<string, number>;
   focus: GraphFocusRequest | null;
+  /** The map is shown over the whole window rather than in its panel. */
+  expanded: boolean;
   progressed: (progress: { phase: string | null; done: number; total: number }) => void;
   statusChanged: (state: CodeGraphState, error: string | null) => void;
   updated: (files: string[], version: number) => void;
   requestFocus: (target: string) => void;
   forgetTouched: (before: number) => void;
+  setExpanded: (expanded: boolean) => void;
   reset: () => void;
 }
 
@@ -46,6 +49,7 @@ export const useCodeGraphLive = create<CodeGraphLiveState>((set) => ({
   version: 0,
   touched: {},
   focus: null,
+  expanded: false,
   progressed: (progress) =>
     set({ progress, state: progress.phase === "ready" ? "ready" : "building" }),
   statusChanged: (state, error) =>
@@ -65,6 +69,15 @@ export const useCodeGraphLive = create<CodeGraphLiveState>((set) => ({
     set((current) => ({
       touched: Object.fromEntries(Object.entries(current.touched).filter(([, at]) => at >= before)),
     })),
+  setExpanded: (expanded) => set({ expanded }),
   reset: () =>
-    set({ state: null, progress: null, error: null, version: 0, touched: {}, focus: null }),
+    set({
+      state: null,
+      progress: null,
+      error: null,
+      version: 0,
+      touched: {},
+      focus: null,
+      expanded: false,
+    }),
 }));

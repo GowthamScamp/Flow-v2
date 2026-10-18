@@ -10,6 +10,7 @@ import { forgetSession, rememberModeSession } from "../lib/modeMemory";
 import { rememberWorkspace } from "../lib/recentWorkspaces";
 import { formatShortcut, matchesShortcut, modalIsOpen } from "../lib/shortcuts";
 import { useApp } from "../store/app";
+import { useCodeGraphLive } from "../store/codeGraphLive";
 import { isProblem, useSession } from "../store/session";
 import { toast } from "../store/toasts";
 import { ArtifactPanel } from "./ArtifactPanel";
@@ -80,6 +81,7 @@ export function Workbench({
   const setArtifactOpen = useApp((state) => state.setArtifactOpen);
   const setRuntimeOpen = useApp((state) => state.setRuntimeOpen);
   const setArtifactTab = useApp((state) => state.setArtifactTab);
+  const setGraphExpanded = useCodeGraphLive((state) => state.setExpanded);
   const setShortcutsOpen = useApp((state) => state.setShortcutsOpen);
   const busy = useSession((state) => state.busy);
   const stop = useSession((state) => state.stop);
@@ -307,6 +309,15 @@ export function Workbench({
   }
 
   /** Change how the agent may act in this conversation, from the header. */
+  // The code map over the whole window: a coding conversation with a folder.
+  const openCodeMap =
+    mode === "coding" && workspace
+      ? () => {
+          setArtifactTab("graph");
+          setGraphExpanded(true);
+        }
+      : undefined;
+
   async function changePermission(permission_mode: PermissionMode): Promise<void> {
     if (!sessionId || busy) {
       toast({
@@ -513,6 +524,7 @@ export function Workbench({
         taskCenter={<TaskCenter sessions={bootstrap.sessions} variant="toolbar" />}
         onConversationSettings={sessionId ? () => setConversationSettingsOpen(true) : undefined}
         onPermissionChange={mode === "coding" ? (next) => void changePermission(next) : undefined}
+        onOpenCodeMap={openCodeMap}
       />
       {sessionId && conversationSettingsOpen && (
         <ConversationSettingsDialog
@@ -636,6 +648,7 @@ export function Workbench({
         onSelectWorkspace={(id) => void selectWorkspace(id)}
         onNavigate={goto}
         onArtifactTab={setArtifactTab}
+        onOpenCodeMap={openCodeMap}
         currentMode={requestedMode}
         onShowShortcuts={() => setShortcutsOpen(true)}
         onStartConversation={(next) => {

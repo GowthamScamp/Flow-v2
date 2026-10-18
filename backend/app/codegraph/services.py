@@ -34,6 +34,8 @@ MAX_EDGE_ITEMS = 30
 MAX_OUTLINE_ITEMS = 300
 #: Characters the agent's repository map may take (about 1,500 tokens).
 REPO_MAP_CHARS = 6_000
+#: File names that say little about what an area does.
+_PLAIN_STEMS = frozenset({"__init__", "index", "mod", "main", "lib"})
 
 _T = TypeVar("_T")
 _cache_lock = threading.Lock()
@@ -698,14 +700,32 @@ def communities(graph: CodeGraph) -> list[dict[str, Any]]:
                 str(files.nodes[m].get("directory") or ".") for m in members
             )
             top_dir, _ = directories.most_common(1)[0]
+            # The file most of the area leans on -- a real module rather than
+            # a package's __init__ where there is one -- to tell apart two
+            # areas in the same folder.
+            ordered = sorted(members, key=lambda m: (-files.degree(m), str(m)))
+            central = next(
+                (m for m in ordered if PurePosixPath(str(m)).stem not in _PLAIN_STEMS),
+                ordered[0],
+            )
             result.append(
                 {
                     "id": f"community:{index}",
                     "name": top_dir if top_dir != "." else "root",
                     "size": len(members),
                     "files": sorted(str(m)[5:] for m in members),
+                    "central": str(central)[5:],
                 }
             )
+        named = Counter(item["name"] for item in result)
+        for item in result:
+            central = str(item.pop("central"))
+            if named[item["name"]] > 1:
+                item["name"] = (
+                    central
+                    if item["size"] == 1
+                    else f"{item['name']} ({PurePosixPath(central).stem})"
+                )
         return result
 
     return _memo(_COMMUNITIES, graph, compute)
@@ -973,6 +993,7 @@ def _hidden(data: dict[str, Any], hide: set[str]) -> bool:
         ("tests" in hide and data.get("test"))
         or ("vendored" in hide and data.get("vendored"))
         or ("generated" in hide and data.get("generated"))
+        or ("external" in hide and data.get("kind") == "package")
     )
 
 
@@ -1055,6 +1076,12 @@ def _folder_view(
             edges.append(
                 {"source": a, "target": b, "kind": "depends", "weight": weight}
             )
+    # Each folder its own colour; the files beside them share one.
+    colour: dict[str, int] = {}
+    for group in shown:
+        if not groups[group]["context"]:
+            key = group if group.startswith("dir:") else "files"
+            colour.setdefault(key, len(colour))
     nodes = []
     for group in shown:
         entry = groups[group]
@@ -1079,7 +1106,9 @@ def _folder_view(
                 "line": None,
                 "language": language or None,
                 "directory": directory or None,
-                "community": None,
+                "community": None
+                if entry["context"]
+                else colour[group if group.startswith("dir:") else "files"],
                 "degree": degree[group],
                 "rank": float(entry["files"]),
                 "loc": entry["loc"],

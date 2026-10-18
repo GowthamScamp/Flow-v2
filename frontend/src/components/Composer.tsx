@@ -4,7 +4,7 @@ import { toBase64 } from "../api/base64";
 import { backend } from "../api/client";
 import { useSession } from "../store/session";
 import { ResearchOptions } from "./research/ResearchOptions";
-import { useComposer } from "../store/composer";
+import { FOCUS_COMPOSER_EVENT, useComposer } from "../store/composer";
 import type { AttachmentInfo } from "../ws/events";
 import { AttachmentChip } from "./MessageControls";
 import { usageLabel } from "./UsageDetails";
@@ -231,6 +231,20 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
     setAttachmentStatus("");
     setLibraryCandidates([]);
   }, [draftContext, setDraftContext]);
+
+  // Another surface (the code map's "Ask in chat") filled the draft: take
+  // focus, caret at the end, so the question can be edited or sent.
+  useEffect(() => {
+    const focusDraft = () =>
+      requestAnimationFrame(() => {
+        const element = inputRef.current;
+        if (!element) return;
+        element.focus();
+        element.setSelectionRange(element.value.length, element.value.length);
+      });
+    window.addEventListener(FOCUS_COMPOSER_EVENT, focusDraft);
+    return () => window.removeEventListener(FOCUS_COMPOSER_EVENT, focusDraft);
+  }, []);
 
   // Editing an earlier prompt loads it, with its files, into the box.
   useEffect(() => {

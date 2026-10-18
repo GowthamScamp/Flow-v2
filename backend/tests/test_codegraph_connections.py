@@ -430,6 +430,13 @@ def test_folders_view_shows_top_level_folders_and_their_dependencies(graph):
     hidden = services.view(graph, level="folders", hide=["tests"])
     assert "dir:tests" not in {node["id"] for node in hidden["nodes"]}
 
+    # Each folder has a colour of its own; context folders stay neutral.
+    colours = [
+        node["community"] for node in root["nodes"] if node["kind"] == "directory"
+    ]
+    assert len(set(colours)) == len(colours) and None not in colours
+    assert inside["dir:tests"]["community"] is None
+
 
 # -- impact, hotspots, repo map --------------------------------------------------------
 

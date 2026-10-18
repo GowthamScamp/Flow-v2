@@ -365,6 +365,61 @@ test.describe("acceptance (scripted model)", () => {
     await context.close();
   });
 
+  test("code map: over the whole window, explaining how two files connect", async ({
+    browser,
+    request,
+  }) => {
+    test.setTimeout(180_000);
+    await expect
+      .poll(
+        async () =>
+          (await api<{ state: string }>(request, "GET", "/workspaces/demo/codegraph/status")).state,
+        { timeout: 120_000, intervals: [1_000] },
+      )
+      .toBe("ready");
+    const { context, page, problems } = await openApp(
+      browser,
+      { width: 1280, height: 800 },
+      "light",
+    );
+    await page.goto("/coding/new");
+    await page.getByRole("button", { name: "Open the code map" }).click();
+
+    const map = page.getByRole("dialog", { name: "Code map" });
+    await expect(map).toBeVisible();
+    // It covers the window, not just the side panel it lives in.
+    const box = await map.boundingBox();
+    expect(box).toMatchObject({ x: 0, y: 0, width: 1280, height: 800 });
+
+    await map
+      .getByRole("list", { name: /Nodes/ })
+      .getByRole("button", { name: /util\.py/ })
+      .click();
+    const details = map.getByRole("region", { name: "Details for util.py" });
+    await expect(details.getByText("greet", { exact: true })).toBeVisible();
+    await details.getByRole("button", { name: "How it connects to hello.py" }).click();
+    const connection = map.getByRole("region", { name: /How util\.py → hello\.py connect/ });
+    await expect(connection.getByText("from hello import greet")).toBeVisible();
+    await expect(connection.getByText("return greet(name).upper()")).toBeVisible();
+
+    // The map stays mounted, hidden, behind the other views: switching to them
+    // and back must not break it (a zero-size canvas once took the panel down).
+    await map.getByRole("tab", { name: "Insights" }).click();
+    await expect(map.getByRole("heading", { name: "Hubs" })).toBeVisible();
+    await map.getByRole("tab", { name: "Overview" }).click();
+    await expect(map.getByRole("heading", { name: "Languages" })).toBeVisible();
+    await map.getByRole("tab", { name: "Map" }).click();
+    // ...and the map comes back as it was left, the connection still open.
+    await expect(connection.getByText("from hello import greet")).toBeVisible();
+    await expect(page.getByText("Artifacts could not be displayed")).toHaveCount(0);
+
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog", { name: "Code map" })).toHaveCount(0);
+    await expect(page.getByRole("tab", { name: "Graph" })).toHaveAttribute("aria-selected", "true");
+    expect(problems.filter((problem) => problem.kind !== "http")).toEqual([]);
+    await context.close();
+  });
+
   test("code graph: a real codebase indexes, answers queries and follows edits", async ({
     request,
   }) => {
@@ -445,6 +500,24 @@ test.describe("acceptance (scripted model)", () => {
     // Module level: the overview names the main areas without a model.
     const view = await api<{ nodes: unknown[] }>(request, "GET", "/workspaces/real/codegraph/view");
     expect(view.nodes.length).toBeGreaterThan(0);
+
+    // The folder tree as an architecture diagram, and why two files connect:
+    // the routes call into the graph services through the imported module.
+    const folders = await api<{ nodes: { id: string }[] }>(
+      request,
+      "GET",
+      "/workspaces/real/codegraph/view?level=folders&focus=dir%3Aapp",
+    );
+    expect(folders.nodes.map((node) => node.id)).toContain("dir:app/codegraph");
+    const link = await api<{ kinds: string[]; pairs: { target: { id: string } }[] }>(
+      request,
+      "GET",
+      `/workspaces/real/codegraph/edge?source=${encodeURIComponent("file:app/api_graph.py")}&target=${encodeURIComponent("file:app/codegraph/services.py")}`,
+    );
+    expect(link.kinds).toEqual(expect.arrayContaining(["imports", "calls"]));
+    expect(link.pairs.map((pair) => pair.target.id)).toContain(
+      "sym:app/codegraph/services.py#resolve",
+    );
 
     // An edit is picked up by the watcher and the new symbol becomes searchable.
     const target = path.join(repo, "app", "clock.py");

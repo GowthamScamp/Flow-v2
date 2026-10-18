@@ -58,6 +58,8 @@ interface Props {
   onShowShortcuts?: () => void;
   /** Workbench-only actions: omitted on the landing and mode-home screens. */
   onArtifactTab?: (tab: ArtifactTab) => void;
+  /** Open the code map over the whole window (coding with a workspace). */
+  onOpenCodeMap?: () => void;
   onToggleSidebar?: () => void;
   onToggleArtifact?: () => void;
   onToggleRuntime?: () => void;
@@ -79,6 +81,7 @@ export function CommandPalette({
   currentMode = "chat",
   onShowShortcuts,
   onArtifactTab,
+  onOpenCodeMap,
   onToggleSidebar,
   onToggleArtifact,
   onToggleRuntime,
@@ -226,6 +229,15 @@ export function CommandPalette({
   });
 
   const view: PaletteAction[] = [];
+  if (onOpenCodeMap) {
+    view.push({
+      id: "code-map",
+      label: "Open the code map (full window)",
+      keywords: ["graph", "dependencies", "imports", "architecture", "calls"],
+      icon: Network,
+      run: onOpenCodeMap,
+    });
+  }
   if (onToggleSidebar) {
     view.push({
       id: "sidebar",

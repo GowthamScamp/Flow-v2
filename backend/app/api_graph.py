@@ -34,7 +34,7 @@ from .codegraph.schemas import (
 from .codegraph.source import read_lines
 
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_http_auth)])
-_Hidden = Literal["tests", "vendored", "generated"]
+_Hidden = Literal["tests", "vendored", "generated", "external"]
 
 
 async def _root(workspace_id: str) -> Path:
