@@ -471,7 +471,11 @@ def test_retired_graphify_settings_still_load():
             "build_timeout_seconds": 600.0,
         }
     )
-    assert loaded.model_dump() == {"enabled": False, "auto_update": True}
+    assert loaded.model_dump() == {
+        "enabled": False,
+        "auto_update": True,
+        "repo_map": True,
+    }
 
 
 def test_runtime_entries_follow_the_event_loop(tmp_path: Path):

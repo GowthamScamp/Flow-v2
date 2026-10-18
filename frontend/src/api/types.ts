@@ -321,6 +321,8 @@ export interface AppSettings {
   code_graph: {
     enabled: boolean;
     auto_update: boolean;
+    /** Give the coding agent a compact map of the repository at the start. */
+    repo_map: boolean;
   };
   privacy: {
     retain_history: boolean;
@@ -403,6 +405,8 @@ export interface DesktopPreferences {
   launch_on_startup: boolean;
   restore_window: boolean;
   open_logs_on_error: boolean;
+  /** A system notification when a long run ends while Flow is in the background. */
+  notify_when_done: boolean;
 }
 
 export interface SessionSummary {

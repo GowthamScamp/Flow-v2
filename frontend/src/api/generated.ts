@@ -2123,6 +2123,11 @@ export interface components {
              * @default true
              */
             auto_update: boolean;
+            /**
+             * Repo Map
+             * @default true
+             */
+            repo_map: boolean;
         };
         /** CodeGraphStatus */
         CodeGraphStatus: {
@@ -2274,6 +2279,11 @@ export interface components {
              * @default false
              */
             open_logs_on_error: boolean;
+            /**
+             * Notify When Done
+             * @default true
+             */
+            notify_when_done: boolean;
         };
         /**
          * DocumentCreate

@@ -86,6 +86,7 @@ const bootstrap: Bootstrap = {
     code_graph: {
       enabled: true,
       auto_update: true,
+      repo_map: true,
     },
     privacy: {
       retain_history: true,
@@ -115,6 +116,7 @@ const bootstrap: Bootstrap = {
       launch_on_startup: false,
       restore_window: true,
       open_logs_on_error: true,
+      notify_when_done: true,
     },
     keyboard_shortcuts: {},
     updated_at: "2026-07-23T00:00:00Z",

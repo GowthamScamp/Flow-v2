@@ -28,6 +28,16 @@ export function CodeGraphSection({ draft, setDraft }: DraftProps) {
         With this off, the graph still picks up the agent&apos;s own edits; other changes arrive
         when you rebuild it from the Graph panel.
       </p>
+      <ToggleRow
+        label="Give the agent a map of the repository"
+        checked={graph.repo_map}
+        onChange={(repo_map) => patch({ repo_map })}
+      />
+      <p className="settings-hint">
+        At the start of each coding conversation the agent receives the most connected files and
+        their main definitions, so it knows the layout before it reads anything. It adds about 1,500
+        tokens to each request; the graph tool answers either way.
+      </p>
       <div className="safety-callout">
         <strong>Where the graph lives</strong>
         <p>

@@ -123,6 +123,15 @@ export function DesktopSection({
             checked={draft.desktop.open_logs_on_error}
             onChange={(open_logs_on_error) => patch({ open_logs_on_error })}
           />
+          <ToggleRow
+            label="Notify me when a long run finishes"
+            checked={draft.desktop.notify_when_done}
+            onChange={(notify_when_done) => patch({ notify_when_done })}
+          />
+          <p className="settings-hint">
+            While Flow is in the background: a run of more than a minute that ends, or a research
+            plan waiting for you to review it.
+          </p>
         </>
       )}
 

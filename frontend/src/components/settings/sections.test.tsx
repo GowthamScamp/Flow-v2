@@ -18,6 +18,7 @@ function settings(over: Partial<AppSettings> = {}): AppSettings {
     code_graph: {
       enabled: true,
       auto_update: true,
+      repo_map: true,
     },
     agent: {
       max_turns: 40,
@@ -39,6 +40,20 @@ describe("CodeGraphSection", () => {
     expect(setDraft).toHaveBeenCalledWith(
       expect.objectContaining({
         code_graph: expect.objectContaining({ auto_update: false }),
+      }),
+    );
+  });
+
+  it("lets the repository map be switched off, saying what it costs", () => {
+    const setDraft = vi.fn();
+    render(<CodeGraphSection draft={settings()} setDraft={setDraft} />);
+
+    expect(screen.getByText(/about 1,500\s+tokens to each request/)).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("Give the agent a map of the repository"));
+
+    expect(setDraft).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code_graph: expect.objectContaining({ repo_map: false }),
       }),
     );
   });
@@ -85,6 +100,7 @@ describe("DesktopSection", () => {
       launch_on_startup: false,
       restore_window: true,
       open_logs_on_error: false,
+      notify_when_done: true,
     },
   });
   const bootstrap = {

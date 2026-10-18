@@ -1161,6 +1161,10 @@ class CodeGraphSettings(StrictModel):
 
     enabled: bool = True
     auto_update: bool = True
+    #: Give the coding agent a compact map of the repository (its most
+    #: connected files and their main definitions) at the start of each
+    #: conversation; about 1,500 tokens per request.
+    repo_map: bool = True
 
     @model_validator(mode="before")
     @classmethod
@@ -1297,6 +1301,9 @@ class DesktopSettings(StrictModel):
     launch_on_startup: bool = False
     restore_window: bool = True
     open_logs_on_error: bool = False
+    #: A system notification when a run of more than a minute ends, or a
+    #: research plan waits for review, while Flow is in the background.
+    notify_when_done: bool = True
 
 
 class ConversationSettings(StrictModel):

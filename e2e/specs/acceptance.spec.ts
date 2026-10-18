@@ -420,6 +420,33 @@ test.describe("acceptance (scripted model)", () => {
     await context.close();
   });
 
+  test("code: the agent starts with a map of the repository", async ({ browser, request }) => {
+    await expect
+      .poll(
+        async () =>
+          (await api<{ state: string }>(request, "GET", "/workspaces/demo/codegraph/status")).state,
+        { timeout: 120_000, intervals: [1_000] },
+      )
+      .toBe("ready");
+    type Logged = { tools: string[]; text: string; repo_map: boolean };
+    const modelLog = async () =>
+      (await (await request.get(`${LLM_BASE_URL.slice(0, -3)}/log`)).json()) as Logged[];
+    const before = (await modelLog()).length;
+
+    const { context, page } = await openApp(browser, { width: 1280, height: 800 }, "light");
+    await page.goto("/coding/new");
+    await sendPrompt(page, "List the files.");
+    await waitForRunToFinish(page);
+
+    // Every model request of this coding run carried the repository map.
+    const coding = (await modelLog())
+      .slice(before)
+      .filter((entry) => entry.tools.includes("graph_query"));
+    expect(coding.length).toBeGreaterThan(0);
+    expect(coding.every((entry) => entry.repo_map)).toBe(true);
+    await context.close();
+  });
+
   test("code graph: a real codebase indexes, answers queries and follows edits", async ({
     request,
   }) => {

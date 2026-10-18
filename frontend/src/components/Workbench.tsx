@@ -6,6 +6,7 @@ import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import type { Bootstrap, PermissionMode, SessionSummary } from "../api/types";
 import { backend } from "../api/client";
 import { useMediaQuery } from "../hooks/useMediaQuery";
+import { useRunNotifications } from "../hooks/useRunNotifications";
 import { forgetSession, rememberModeSession } from "../lib/modeMemory";
 import { rememberWorkspace } from "../lib/recentWorkspaces";
 import { formatShortcut, matchesShortcut, modalIsOpen } from "../lib/shortcuts";
@@ -82,6 +83,7 @@ export function Workbench({
   const setRuntimeOpen = useApp((state) => state.setRuntimeOpen);
   const setArtifactTab = useApp((state) => state.setArtifactTab);
   const setGraphExpanded = useCodeGraphLive((state) => state.setExpanded);
+  useRunNotifications(bootstrap.settings.desktop?.notify_when_done !== false);
   const setShortcutsOpen = useApp((state) => state.setShortcutsOpen);
   const busy = useSession((state) => state.busy);
   const stop = useSession((state) => state.stop);

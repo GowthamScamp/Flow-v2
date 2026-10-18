@@ -741,6 +741,10 @@ const SLASH_COMMANDS: Record<string, readonly (readonly [string, string])[]> = {
   coding: [
     ["/plan", "Create or update the run plan"],
     ["/test", "Run configured repository checks"],
+    ["/fix", "Run the checks and fix what fails"],
+    ["/review", "Review the uncommitted changes for bugs"],
+    ["/explain", "Explain a file, a function, or the project"],
+    ["/tour", "A guided tour of this codebase"],
   ],
   research: [
     ["/research", "Request sourced research"],
@@ -762,5 +766,15 @@ function expandSlashCommand(
     return `Research this question using fetched, cited sources: ${request || "Ask me for the research question."}`;
   if (command === "/test")
     return `Run the appropriate repository tests${request ? ` for ${request}` : ""}, diagnose failures, and report the exact results.`;
+  if (command === "/fix")
+    return `Run the project's checks${request ? ` for ${request}` : ""}, find what fails, fix the causes (not the checks), and run them again until they pass. Report what you changed and the final results.`;
+  if (command === "/review")
+    return `Review the uncommitted changes in this workspace${request ? `, focusing on ${request}` : ""}. Read the diff with git, then list concrete problems by severity -- bugs, risky changes, missing tests, unclear code -- each with its file and line and a suggested fix. Do not edit files.`;
+  if (command === "/explain")
+    return request
+      ? `Explain ${request}: what it does, how it fits into the codebase, what uses it and what it depends on. Use graph_query (find_symbol, imports, importers, callers, callees) and read the code before answering.`
+      : "Explain how this project is structured: its main parts, how they connect, and where a change usually starts. Use graph_query overview and read the key files.";
+  if (command === "/tour")
+    return "Give me a guided tour of this codebase. Start with graph_query overview, then walk the entry points, the main areas and the hub files: for each, say what it does and how it connects to the rest, citing file paths. End with where to start reading.";
   return value;
 }

@@ -174,6 +174,37 @@ describe("Composer", () => {
     );
   });
 
+  it("turns the coding shortcuts into instructions the agent can follow", () => {
+    render(<Composer />);
+    const input = screen.getByLabelText("Message");
+    const send = (text: string) => {
+      fireEvent.change(input, { target: { value: text } });
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+      return String(sendPrompt.mock.calls.at(-1)?.[0]);
+    };
+
+    expect(send("/review error handling")).toMatch(
+      /^Review the uncommitted changes in this workspace, focusing on error handling\..*Do not edit files\.$/,
+    );
+    expect(send("/explain backend/app/ws.py")).toMatch(
+      /^Explain backend\/app\/ws\.py: what it does.*graph_query/,
+    );
+    expect(send("/explain")).toMatch(/^Explain how this project is structured/);
+    expect(send("/tour")).toMatch(
+      /^Give me a guided tour of this codebase\. Start with graph_query overview/,
+    );
+    expect(send("/fix")).toMatch(/^Run the project's checks, find what fails, fix the causes/);
+  });
+
+  it("lists every coding shortcut while a slash is being typed", () => {
+    render(<Composer />);
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "/" } });
+    const menu = screen.getByRole("listbox", { name: "Slash commands" });
+    for (const command of ["/plan", "/test", "/fix", "/review", "/explain", "/tour"]) {
+      expect(menu).toHaveTextContent(command);
+    }
+  });
+
   it("offers no coding shortcuts in a chat and sends a slash verbatim", () => {
     // One command list for every mode offered `/test` in a chat that has no
     // workspace, and expanded it into instructions the model could not follow.

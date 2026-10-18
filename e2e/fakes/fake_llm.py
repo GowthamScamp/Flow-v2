@@ -169,7 +169,15 @@ async def completions(request: Request):  # noqa: ANN201 - returns either respon
     text = _text(messages[last_user].get("content")) if last_user >= 0 else ""
     system = _text(messages[0].get("content")) if messages and messages[0].get("role") == "system" else ""
     rounds = sum(1 for m in messages[last_user + 1 :] if m.get("role") == "tool")
-    LOG.append({"tools": sorted(tools), "rounds": rounds, "text": text[:200]})
+    # repo_map: whether the coding agent was handed the code graph's repository map.
+    LOG.append(
+        {
+            "tools": sorted(tools),
+            "rounds": rounds,
+            "text": text[:200],
+            "repo_map": "Repository map (from the code graph" in system,
+        }
+    )
     lower = text.lower()
     research = _research_role(system, text, rounds)
 

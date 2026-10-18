@@ -47,7 +47,7 @@ import re
 import sqlite3
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable, Coroutine
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
@@ -75,6 +75,7 @@ from .attachments import AttachmentError
 from .audit import AuditLog, get_audit_log, redact_sensitive
 from .auth import auth_required, authorize_websocket, websocket_subprotocol
 from .checkpoints import CheckpointError, TurnCheckpoints, git_available
+from .codegraph import services as codegraph_services
 from .codegraph.runtime import CodeGraphRuntime, get_codegraph_runtime
 from .errors import ErrorCode, error_fields, resolve_error_code
 from .llm.base import LLMClient
@@ -638,6 +639,33 @@ def _conversation_settings(row: SessionRow | None) -> ConversationSettings | Non
         return None
 
 
+#: How long a coding session's first turn waits for its code graph to finish
+#: building before going ahead without a repository map.
+REPO_MAP_WAIT_S = 2.5
+
+
+def repository_map_hook(
+    runtime: CodeGraphRuntime, workspace: str, loop: AgentLoop
+) -> Callable[[], Awaitable[None]]:
+    """Add the repository map to ``loop``'s instructions once the graph is ready.
+
+    Run before the first turn: the agent starts out knowing the codebase's
+    layout instead of spending its first tool calls finding it. A graph still
+    building after a short wait means this conversation goes without; the
+    graph_query tool still answers.
+    """
+
+    async def add() -> None:
+        graph = await runtime.graph(workspace, wait=REPO_MAP_WAIT_S)
+        if graph is None:
+            return
+        text = await asyncio.to_thread(codegraph_services.repo_map, graph)
+        if text:
+            loop.extend_system_prompt(text)
+
+    return add
+
+
 async def _standing_instructions(
     store: SessionStore | None,
     row: SessionRow | None,
@@ -809,6 +837,10 @@ class _Connection:
         self._verify: _VerifySetup | None = None
         self._files_changed = 0
         self._verify_remembered = False
+        # Run once, right before this connection's first turn (the coding
+        # agent's repository map): late enough not to delay the ready frame,
+        # early enough that the whole conversation sees the same prompt.
+        self._before_first_turn: Callable[[], Awaitable[None]] | None = None
         # Turn checkpoints (5.8): set for coding sessions with a workspace.
         self._checkpoints: TurnCheckpoints | None = None
         # Library documents cited during this connection, mapped to the [n]
@@ -1058,11 +1090,17 @@ class _Connection:
         )
         return results
 
+    def set_before_first_turn(self, hook: Callable[[], Awaitable[None]]) -> None:
+        self._before_first_turn = hook
+
     async def _turns(
         self, prompt: str | list[ContentPart]
     ) -> AsyncIterator[AgentEvent]:
         """The user's turn, then any automatic verification rounds after it."""
 
+        hook, self._before_first_turn = self._before_first_turn, None
+        if hook is not None:
+            await hook()
         self._files_changed = 0
         healthy = True
         if self._mode == "research" and self._research_pipeline is not None:
@@ -3205,6 +3243,12 @@ async def chat_socket(ws: WebSocket) -> None:
     instructions = await _standing_instructions(store, session_row, app_settings)
     if instructions:
         loop.extend_system_prompt(instructions)
+    if (
+        graph_runtime is not None
+        and workspace
+        and (app_settings is None or app_settings.code_graph.repo_map)
+    ):
+        conn.set_before_first_turn(repository_map_hook(graph_runtime, workspace, loop))
     if conversation is not None and conversation.effort is not None:
         loop.set_reasoning(ReasoningOptions(effort=conversation.effort))
     if store is not None:
