@@ -46,6 +46,17 @@ open until it recurs under the stall watchdog.
     export route; frontend code map, dock, options, report and composer cases; e2e scenarios for the
     code map, the repository map, an attached file cited as the user's own, site rules reaching the
     search engine, and the upload race; the accessibility scan covers the code map and the source rules.
+  - **Checks (2026-10-18):**
+    - backend 1483 passed, 4 skipped (the same four as before); frontend 71 files, 561 tests; desktop
+      helpers 23/23;
+    - Ruff, format, strict mypy (176 modules), ESLint, Prettier and `tsc` clean;
+    - secret scan 641 files clean; API contracts regenerate unchanged;
+    - e2e 45 passed (23.7 min), axe included; development build 22 passed (3.0 min) with no console
+      errors or warnings;
+    - bundle: entry 72.0 KiB, largest lazy chunk 622.6 KiB, the code map still lazy;
+    - npm audit (3 packages) and pip-audit: no known vulnerabilities;
+    - `npm run dist:win`: installer and portable built, 7 fuses and checksums verified; `smoke:packaged`,
+      `smoke:portable` and the frozen backend's `--self-check` (6/6) pass.
 - **Second review (2026-10-17):** a single-agent read of the code itself (the uncommitted previous pass,
   the socket and agent loop, tools, sandbox, checkpoints, research, storage, providers, the desktop shell
   and the frontend store). Every runtime defect was reproduced in a throwaway folder before it was fixed;

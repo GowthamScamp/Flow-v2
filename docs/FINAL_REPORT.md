@@ -6,7 +6,7 @@ model providers. This report closes the overhaul specified in
 [OVERHAUL_SPEC.md](OVERHAUL_SPEC.md): what was built and fixed, how it was
 verified, the numbers measured, and what is left.
 
-All work is in local commits on `overhaul/production` (40 commits from
+All work is in local commits on `overhaul/production` (49 commits from
 `712c441`); nothing has been pushed, tagged or released. The version is still
 2.1.3.
 
@@ -224,6 +224,19 @@ Eight defects were found on the way (AUDIT B-083 – B-090), each reproduced fir
 - **Smaller:** attachment references in the research question's text (B-085), `lstrip("./")` (B-086),
   and three layout faults (B-090).
 
+Verified on 2026-10-18, Windows 11 x64:
+
+- **Suites:** backend 1483 passed, 4 skipped (the same four as before); frontend 71 files, 561 tests;
+  desktop helpers 23/23.
+- **Static checks:** Ruff, format, strict mypy, ESLint, Prettier, `tsc` and the secret scan are clean,
+  and the API contracts regenerate unchanged.
+- **Browser:** e2e 45 passed in 23.7 min, with the axe scan of the code map and the source rules; the
+  development build passed 22 specs with no console errors or warnings.
+- **Bundle:** entry 72.0 KiB; the code map is still in its lazy chunk.
+- **Dependencies:** npm audit (3 packages) and pip-audit find no known vulnerabilities.
+- **Packaging:** `dist:win` built the installer and the portable app with 7 fuses and checksums
+  verified. Both pass their smoke tests, and the frozen backend's `--self-check` passes 6/6.
+
 ## 3. Measured performance
 
 | Measure | Result | How |
@@ -236,7 +249,7 @@ Eight defects were found on the way (AUDIT B-083 – B-090), each reproduced fir
 | Code graph, this repository (434 files, 131k LOC) | cold build 13.9 s, warm 0.57 s, one changed file 90 ms; search 9 ms, impact 17 ms | Phase 6 measurement |
 | Code map at its node cap (3,030 generated files, 6,001 symbols, 15,060 edges) | cold index 38.7 s; 1,500 nodes drawn; pan and zoom at a median 30 fps (frame p50 33.3 ms, p95 33.4 ms) | same suite, headless Chromium with software WebGL; a GPU-backed window should do at least as well |
 | Code map view, this repository | first view 0.44 s, then 0.013 s (one frozen snapshot per graph version) | 2026-10-17, backend timing |
-| Bundle | entry 71.9 KiB; largest lazy chunk 622.6 KiB (budgets 500 / 700) | `check-bundle-size.mjs` |
+| Bundle | entry 72.0 KiB; largest lazy chunk 622.6 KiB (budgets 500 / 700) | `check-bundle-size.mjs`, 2026-10-18 |
 
 ## 4. Known limitations and what is left
 
