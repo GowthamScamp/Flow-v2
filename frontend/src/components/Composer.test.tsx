@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { backend } from "../api/client";
 import { composeDraft, useComposer } from "../store/composer";
@@ -561,5 +561,83 @@ describe("Composer attachments", () => {
 
     expect(screen.queryByText("notes.md")).not.toBeInTheDocument();
     expect(backend.deleteAttachment).toHaveBeenCalledWith("att-notes.md");
+  });
+
+  function slowUpload() {
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    vi.mocked(backend.uploadAttachment).mockImplementation(async (value) => {
+      await gate;
+      return {
+        id: `att-${value.filename}`,
+        filename: value.filename,
+        media_type: "text/plain",
+        kind: "text",
+        byte_size: 4,
+      };
+    });
+    return finish;
+  }
+
+  it("sends a message asked for while its file uploads, once the file is in", async () => {
+    // Enter during an upload did nothing, silently: the question sat unsent.
+    const finish = slowUpload();
+    const { container } = render(<Composer />);
+    choose(container, file("notes.md", "text"));
+    const box = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(box, { target: { value: "What do the notes say?" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+
+    expect(await screen.findByText("Sends when the files finish uploading…")).toBeInTheDocument();
+    expect(sendPrompt).not.toHaveBeenCalled();
+    await act(async () => finish());
+    await waitFor(() =>
+      expect(sendPrompt).toHaveBeenCalledWith("What do the notes say?", {
+        attachments: [expect.objectContaining({ id: "att-notes.md" })],
+      }),
+    );
+  });
+
+  it("holds a waiting message when its file is refused, and says so", async () => {
+    let refuse!: () => void;
+    vi.mocked(backend.uploadAttachment).mockImplementation(
+      () =>
+        new Promise((_resolve, reject) => {
+          refuse = () => reject(new Error("This file type can't be attached."));
+        }),
+    );
+    const { container } = render(<Composer />);
+    choose(container, file("archive.zip", "PK"));
+    const box = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(box, { target: { value: "Summarise the archive" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(backend.uploadAttachment).toHaveBeenCalled());
+    await act(async () => refuse());
+
+    expect(await screen.findByText(/Your message was not sent\./)).toBeInTheDocument();
+    expect(sendPrompt).not.toHaveBeenCalled();
+    expect(box).toHaveValue("Summarise the archive");
+  });
+});
+
+describe("carrying a draft into a new conversation", () => {
+  it("keeps everything typed, up to the last keystroke", () => {
+    act(() => {
+      useComposer.getState().setContext("draft:research");
+      useComposer.getState().setDraft("What did the pilot");
+    });
+    // The conversation is created: the composer moves to its context, where
+    // typing went on before the carry-over ran.
+    act(() => {
+      useComposer.getState().setContext("session:new");
+      useComposer.getState().setDraft(" change?");
+      useComposer.getState().carryDraft("draft:research");
+    });
+    expect(useComposer.getState().draft).toBe("What did the pilot change?");
+
+    act(() => useComposer.getState().setContext("draft:research"));
+    expect(useComposer.getState().draft).toBe("");
   });
 });

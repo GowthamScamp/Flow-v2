@@ -87,9 +87,18 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
   const text = useComposer((state) => state.draft);
   const setText = useComposer((state) => state.setDraft);
   const clearDraft = useComposer((state) => state.clearDraft);
+  const carryDraft = useComposer((state) => state.carryDraft);
   const setDraftContext = useComposer((state) => state.setContext);
   const [attachments, setAttachments] = useState<AttachmentInfo[]>([]);
   const [uploading, setUploading] = useState(0);
+  /** A send asked for while files were still uploading (the ref for the
+   * upload in flight, which closes over an older render). */
+  const [sendQueued, setSendQueued] = useState(false);
+  const sendQueuedRef = useRef(false);
+  const queueSend = (queued: boolean) => {
+    sendQueuedRef.current = queued;
+    setSendQueued(queued);
+  };
   const [dragging, setDragging] = useState(false);
   const [attachmentStatus, setAttachmentStatus] = useState("");
   // Files the prompt could not carry whole -- binary, or larger than the inline
@@ -271,6 +280,13 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
       }
       return;
     }
+    if (uploading && text.trim() && !busy) {
+      // Sent the moment the files are in: dropping the press silently left a
+      // typed question unsent with nothing on screen saying why.
+      queueSend(true);
+      setAttachmentStatus("Sends when the files finish uploading…");
+      return;
+    }
     if ((!text.trim() && !attachments.length) || busy || submitting || uploading) return;
     const typedIn = useComposer.getState().context;
     const typed = text;
@@ -327,7 +343,6 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
       return;
     }
     const typedIn = useComposer.getState().context;
-    const typed = text;
     sendingRef.current = true;
     setUploading((count) => count + selected.length);
     const added: AttachmentInfo[] = [];
@@ -339,12 +354,9 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
         return;
       }
       // Creating the conversation moved the draft to its own context; carry
-      // what was typed across, as a first send does.
+      // what was typed across -- all of it, up to the last keystroke.
       await new Promise((resolve) => requestAnimationFrame(resolve));
-      if (useComposer.getState().context !== typedIn) {
-        clearDraft(typedIn);
-        setText(typed);
-      }
+      carryDraft(typedIn);
       for (const file of selected) {
         if (file.size > MAX_UPLOAD_BYTES) {
           notes.push(`${file.name} is larger than 32 MB.`);
@@ -373,9 +385,25 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
     setAttachments((items) => [...items, ...added]);
     // A file the prompt cannot carry may still belong in the library.
     setLibraryCandidates(refused);
-    if (refused.length) notes.push("Add to the library to keep it searchable instead.");
+    if (refused.length) {
+      notes.push("Add to the library to keep it searchable instead.");
+      // A send waiting on these files waits for the user instead: the
+      // message would otherwise go without them, and this note with it.
+      if (sendQueuedRef.current) notes.push("Your message was not sent.");
+      queueSend(false);
+    }
     setAttachmentStatus(notes.join(" "));
   }
+
+  // The send asked for during an upload, once the files are in.
+  const submitRef = useRef(submit);
+  submitRef.current = submit;
+  useEffect(() => {
+    if (!sendQueued || uploading) return;
+    sendQueuedRef.current = false;
+    setSendQueued(false);
+    void submitRef.current();
+  }, [sendQueued, uploading]);
 
   async function removeAttachment(item: AttachmentInfo) {
     setAttachments((items) => items.filter((entry) => entry.id !== item.id));

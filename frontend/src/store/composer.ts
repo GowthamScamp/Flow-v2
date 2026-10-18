@@ -48,6 +48,16 @@ interface ComposerState {
    * and it reappeared in the next new conversation.
    */
   clearDraft: (context?: string) => void;
+  /**
+   * Move what was typed under ``from`` into the current, new context, ahead
+   * of anything typed here since the switch.
+   *
+   * Attaching a file creates the conversation, which switches contexts while
+   * the user may still be typing. A copy taken before that switch is stale:
+   * written back afterwards, it erased everything typed in the meantime. The
+   * stored draft is current to the last keystroke.
+   */
+  carryDraft: (from: string) => void;
 }
 
 /**
@@ -73,5 +83,11 @@ export const useComposer = create<ComposerState>((set, get) => ({
     const target = context ?? get().context;
     persistDraft(target, "");
     if (target === get().context) set({ draft: "" });
+  },
+  carryDraft: (from) => {
+    if (from === get().context) return;
+    const typed = readDraft(from);
+    persistDraft(from, "");
+    if (typed) get().setDraft(typed + get().draft);
   },
 }));
