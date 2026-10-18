@@ -60,7 +60,17 @@ describe("run notifications", () => {
     renderHook(() => useRunNotifications(true));
     act(() =>
       useResearchRun.setState((state) => ({
-        run: { ...state.run, plan: { brief: "b", subQuestions: [], awaiting: true } },
+        run: {
+          ...state.run,
+          plan: {
+            brief: "b",
+            subQuestions: [],
+            awaiting: true,
+            sourceUrls: [],
+            style: "detailed",
+            rules: "",
+          },
+        },
       })),
     );
     expect(notify).toHaveBeenCalledWith(

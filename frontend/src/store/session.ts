@@ -320,7 +320,7 @@ export interface SessionState {
   stop: () => void;
   updateArtifact: (artifactId: string, content: string) => boolean;
   /** Research: start the workers on the (possibly edited) plan. */
-  confirmResearchPlan: (brief: string, subQuestions: string[]) => boolean;
+  confirmResearchPlan: (brief: string, subQuestions: string[], sourceUrls?: string[]) => boolean;
   /** Research: direction for the run in progress ("focus more on X"). */
   steerResearch: (text: string) => boolean;
   /** Research: continue an interrupted run. */
@@ -1001,13 +1001,14 @@ export const useSession = create<SessionState>((set, get) => {
     updateArtifact: (artifactId, content) =>
       Boolean(socket?.send({ type: "artifact_update", artifact_id: artifactId, content })),
 
-    confirmResearchPlan: (brief, subQuestions) =>
+    confirmResearchPlan: (brief, subQuestions, sourceUrls) =>
       Boolean(
         socket?.send({
           type: "research_control",
           action: "confirm_plan",
           brief,
           sub_questions: subQuestions.map((item) => item.trim()).filter(Boolean),
+          ...(sourceUrls ? { source_urls: sourceUrls } : {}),
         }),
       ),
 

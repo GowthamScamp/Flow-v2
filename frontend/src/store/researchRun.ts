@@ -11,6 +11,85 @@ import type { ResearchRunOptions, ResumableResearch } from "../ws/events";
  */
 
 export type ResearchPreset = "quick" | "standard" | "deep";
+export type ReportStyle = NonNullable<ResearchRunOptions["style"]>;
+export type Recency = NonNullable<ResearchRunOptions["recency"]>;
+
+/** The sites and dates a run may use; each list holds at most `MAX_SITES`. */
+export interface SourceRules {
+  recency: Recency | null;
+  only: string[];
+  prefer: string[];
+  exclude: string[];
+}
+
+export const MAX_SITES = 20;
+/** Pages the user may name for one run. */
+export const MAX_SOURCE_URLS = 10;
+
+export const NO_RULES: SourceRules = { recency: null, only: [], prefer: [], exclude: [] };
+
+const STYLES: readonly ReportStyle[] = [
+  "detailed",
+  "brief",
+  "comparison",
+  "literature",
+  "fact_check",
+];
+const RECENCIES: readonly Recency[] = ["day", "week", "month", "year"];
+const LABEL = /^(?!-)[a-z0-9-]{1,63}(?<!-)$/;
+
+/**
+ * `example.com` from `https://www.example.com/docs`, `*.example.com` or
+ * `Example.com`; null for anything that is not a site name. The server
+ * applies the same rule and refuses what fails it.
+ */
+export function normalizeSite(value: string): string | null {
+  let text = value.trim().toLowerCase();
+  if (!text) return null;
+  if (text.includes("://")) {
+    try {
+      text = new URL(text).hostname;
+    } catch {
+      return null;
+    }
+  } else {
+    text = text.split("/", 1)[0].split(":", 1)[0];
+  }
+  text = text
+    .replace(/^\*\./, "")
+    .replace(/^www\./, "")
+    .replace(/\.$/, "");
+  const labels = text.split(".");
+  if (text.length > 253 || labels.length < 2) return null;
+  return labels.every((label) => LABEL.test(label)) ? text : null;
+}
+
+/** An http(s) address, as the server accepts one for a page to read first. */
+export function isPageUrl(value: string): boolean {
+  const text = value.trim();
+  if (text.length > 2048 || !/^https?:\/\/\S+$/i.test(text)) return false;
+  try {
+    return Boolean(new URL(text).hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** Whether any site or date rule is set. */
+export function hasRules(rules: SourceRules): boolean {
+  return Boolean(rules.recency || rules.only.length || rules.prefer.length || rules.exclude.length);
+}
+
+/** One of the user's own sources -- an attached file or a page they named --
+ * and whether the run could read it. */
+export interface UserSourceView {
+  kind: "file" | "link";
+  source: string;
+  name: string;
+  status: "read" | "skipped" | "failed";
+  detail: string | null;
+  chars: number | null;
+}
 
 export interface SubQuestionView {
   id: number;
@@ -37,7 +116,16 @@ export interface ResearchRunView {
   stage: string | null;
   done: string[];
   estimate: { costUsd: number | null; limitedSources: boolean } | null;
-  plan: { brief: string; subQuestions: SubQuestionView[]; awaiting: boolean } | null;
+  plan: {
+    brief: string;
+    subQuestions: SubQuestionView[];
+    awaiting: boolean;
+    /** The pages the run will read first (editable while awaiting). */
+    sourceUrls: string[];
+    style: string;
+    /** The site and date rules, as sentences ("" for none). */
+    rules: string;
+  } | null;
   progress: ResearchProgress | null;
   reflection: {
     saturated: boolean;
@@ -56,6 +144,9 @@ export interface ResearchRunView {
   limit: string | null;
   draftChars: number;
   resumed: boolean;
+  userSources: UserSourceView[];
+  /** What to research next, once the report is delivered. */
+  followUps: string[];
 }
 
 export interface ResearchBudgets {
@@ -77,14 +168,49 @@ const EMPTY_RUN: ResearchRunView = {
   limit: null,
   draftChars: 0,
   resumed: false,
+  userSources: [],
+  followUps: [],
 };
 
 const STORAGE_KEY = "flow.research.options";
 
-function loadOptions(): { preset: ResearchPreset; budgets: ResearchBudgets } {
+interface StoredOptions {
+  preset: ResearchPreset;
+  budgets: ResearchBudgets;
+  style: ReportStyle;
+  rules: SourceRules;
+}
+
+function sites(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const found = value
+    .map((item) => (typeof item === "string" ? normalizeSite(item) : null))
+    .filter((item): item is string => item !== null);
+  return [...new Set(found)].slice(0, MAX_SITES);
+}
+
+function storedRules(value: unknown): SourceRules {
+  if (!value || typeof value !== "object") return NO_RULES;
+  const item = value as Record<string, unknown>;
+  return {
+    recency: RECENCIES.includes(item.recency as Recency) ? (item.recency as Recency) : null,
+    only: sites(item.only),
+    prefer: sites(item.prefer),
+    exclude: sites(item.exclude),
+  };
+}
+
+function loadOptions(): StoredOptions {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    const parsed = raw ? (JSON.parse(raw) as { preset?: unknown; budgets?: unknown }) : {};
+    const parsed = raw
+      ? (JSON.parse(raw) as {
+          preset?: unknown;
+          budgets?: unknown;
+          style?: unknown;
+          rules?: unknown;
+        })
+      : {};
     const preset =
       parsed.preset === "quick" || parsed.preset === "deep" || parsed.preset === "standard"
         ? parsed.preset
@@ -93,19 +219,37 @@ function loadOptions(): { preset: ResearchPreset; budgets: ResearchBudgets } {
       parsed.budgets && typeof parsed.budgets === "object"
         ? (parsed.budgets as ResearchBudgets)
         : {};
-    return { preset, budgets };
+    const style = STYLES.includes(parsed.style as ReportStyle)
+      ? (parsed.style as ReportStyle)
+      : "detailed";
+    return { preset, budgets, style, rules: storedRules(parsed.rules) };
   } catch {
     // Storage can be unavailable (private window, blocked site data).
-    return { preset: "standard", budgets: {} };
+    return { preset: "standard", budgets: {}, style: "detailed", rules: NO_RULES };
   }
 }
 
-function saveOptions(preset: ResearchPreset, budgets: ResearchBudgets): void {
+function saveOptions(options: StoredOptions): void {
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ preset, budgets }));
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(options));
   } catch {
     // A preference that cannot be stored simply resets next time.
   }
+}
+
+function userSource(value: unknown): UserSourceView | null {
+  if (!value || typeof value !== "object") return null;
+  const item = value as Record<string, unknown>;
+  const status = String(item.status ?? "");
+  if (status !== "read" && status !== "skipped" && status !== "failed") return null;
+  return {
+    kind: item.kind === "file" ? "file" : "link",
+    source: String(item.source ?? ""),
+    name: String(item.name ?? item.source ?? ""),
+    status,
+    detail: typeof item.detail === "string" ? item.detail : null,
+    chars: typeof item.chars === "number" ? item.chars : null,
+  };
 }
 
 function num(value: unknown, fallback = 0): number {
@@ -165,6 +309,9 @@ export function applyResearchUpdate(
           brief: String(data.brief ?? ""),
           subQuestions,
           awaiting: Boolean(data.awaiting_confirmation),
+          sourceUrls: strings(data.source_urls),
+          style: typeof data.style === "string" ? data.style : "detailed",
+          rules: typeof data.source_rules === "string" ? data.source_rules : "",
         },
       };
     }
@@ -235,6 +382,15 @@ export function applyResearchUpdate(
       return { ...run, draftChars: num(data.chars) };
     case "resumed":
       return { ...run, resumed: true };
+    case "user_sources":
+      return {
+        ...run,
+        userSources: (Array.isArray(data.sources) ? data.sources : [])
+          .map(userSource)
+          .filter((item): item is UserSourceView => item !== null),
+      };
+    case "follow_ups":
+      return { ...run, followUps: strings(data.questions).slice(0, 3) };
     default:
       return run;
   }
@@ -243,10 +399,14 @@ export function applyResearchUpdate(
 interface ResearchRunState {
   preset: ResearchPreset;
   budgets: ResearchBudgets;
+  style: ReportStyle;
+  rules: SourceRules;
   run: ResearchRunView;
   resumable: ResumableResearch | null;
   setPreset: (preset: ResearchPreset) => void;
   setBudgets: (budgets: ResearchBudgets) => void;
+  setStyle: (style: ReportStyle) => void;
+  setRules: (rules: SourceRules) => void;
   apply: (kind: string, data: Record<string, unknown>) => void;
   startRun: () => void;
   setResumable: (value: ResumableResearch | null) => void;
@@ -256,29 +416,49 @@ interface ResearchRunState {
 
 const initial = loadOptions();
 
+function stored(state: StoredOptions): StoredOptions {
+  const { preset, budgets, style, rules } = state;
+  return { preset, budgets, style, rules };
+}
+
 export const useResearchRun = create<ResearchRunState>((set, get) => ({
   preset: initial.preset,
   budgets: initial.budgets,
+  style: initial.style,
+  rules: initial.rules,
   run: EMPTY_RUN,
   resumable: null,
   setPreset: (preset) => {
     set({ preset });
-    saveOptions(preset, get().budgets);
+    saveOptions({ ...stored(get()), preset });
   },
   setBudgets: (budgets) => {
     set({ budgets });
-    saveOptions(get().preset, budgets);
+    saveOptions({ ...stored(get()), budgets });
+  },
+  setStyle: (style) => {
+    set({ style });
+    saveOptions({ ...stored(get()), style });
+  },
+  setRules: (rules) => {
+    set({ rules });
+    saveOptions({ ...stored(get()), rules });
   },
   apply: (kind, data) => set((state) => ({ run: applyResearchUpdate(state.run, kind, data) })),
   startRun: () => set({ run: EMPTY_RUN, resumable: null }),
   setResumable: (resumable) => set({ resumable }),
   options: () => {
-    const { preset, budgets } = get();
+    const { preset, budgets, style, rules } = get();
     return {
       preset,
       ...(budgets.maxSources ? { max_sources: budgets.maxSources } : {}),
       ...(budgets.maxMinutes ? { max_minutes: budgets.maxMinutes } : {}),
       ...(budgets.maxCostUsd !== undefined ? { max_cost_usd: budgets.maxCostUsd } : {}),
+      ...(style !== "detailed" ? { style } : {}),
+      ...(rules.recency ? { recency: rules.recency } : {}),
+      ...(rules.only.length ? { only_domains: rules.only } : {}),
+      ...(rules.prefer.length ? { prefer_domains: rules.prefer } : {}),
+      ...(rules.exclude.length ? { exclude_domains: rules.exclude } : {}),
     };
   },
 }));

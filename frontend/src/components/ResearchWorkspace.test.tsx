@@ -194,6 +194,66 @@ describe("ResearchWorkspace", () => {
     expect(inertUrl).toHaveTextContent("javascript:alert(1)");
     expect(screen.queryByRole("link", { name: /javascript:alert/ })).not.toBeInTheDocument();
   });
+
+  it("downloads the report's sources for a reference manager", async () => {
+    const exportReport = vi.spyOn(backend, "exportReport").mockResolvedValue(undefined);
+    render(<ResearchWorkspace view="report" sessionId="session-1" />);
+
+    const citations = screen.getByRole("group", { name: "Download the citations" });
+    fireEvent.click(screen.getByRole("button", { name: /^BIB: .*BibTeX/ }));
+    await screen.findByText("Export downloaded.");
+    expect(exportReport).toHaveBeenCalledWith("report-1", "bibtex");
+    fireEvent.click(screen.getByRole("button", { name: /^RIS: .*EndNote/ }));
+    await waitFor(() => expect(exportReport).toHaveBeenCalledWith("report-1", "ris"));
+    expect(citations).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Download the report" })).toBeInTheDocument();
+  });
+
+  it("ends the report with what to research next and shows its style", async () => {
+    const sendPrompt = vi.fn().mockResolvedValue(true);
+    useSession.setState({
+      busy: false,
+      sendPrompt,
+      artifacts: [
+        {
+          ...report("report-3", "session-1", "# Verdict\n\nMostly true [1]."),
+          metadata: {
+            grounded: true,
+            style: "fact_check",
+            follow_ups: ["Which study first made the claim?", "", 7],
+          },
+        },
+      ],
+    });
+    render(<ResearchWorkspace view="report" sessionId="session-1" />);
+
+    expect(screen.getByText("Fact-check")).toBeInTheDocument();
+    const next = screen.getByRole("region", { name: "Research next" });
+    expect(next.querySelectorAll("li")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Which study first made the claim?" }));
+    expect(sendPrompt).toHaveBeenCalledWith("Which study first made the claim?");
+
+    act(() => useSession.setState({ busy: true }));
+    expect(
+      screen.getByRole("button", { name: "Which study first made the claim?" }),
+    ).toBeDisabled();
+  });
+
+  it("shows the user's own file as their file, not as a broken link", async () => {
+    vi.mocked(backend.sources).mockResolvedValue([
+      {
+        ...source("source-file", "session-1", "notes.txt", "attachment:abc"),
+        metadata: { media_type: "text/plain", kind: "file", authority: "unknown" },
+      },
+    ]);
+    render(<ResearchWorkspace view="sources" sessionId="session-1" />);
+
+    expect(await screen.findByText("Your file, attached to this conversation")).toBeInTheDocument();
+    expect(screen.getByText("Attached to this conversation")).toBeInTheDocument();
+    expect(screen.getByText("your file")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Source URL is not an HTTP link")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Copy source URL" })).toBeNull();
+  });
 });
 
 function report(id: string, sessionId: string, content: string): ArtifactRecord {

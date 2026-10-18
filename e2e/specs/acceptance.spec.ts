@@ -17,7 +17,7 @@ import { expect, test, type APIRequestContext, type Locator, type Page } from "@
 import { cpSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { api, ensureSeeded, openApp, sendPrompt, waitForRunToFinish } from "../support/app";
-import { LLM_BASE_URL } from "../support/ports";
+import { LLM_BASE_URL, SEARCH_BASE_URL } from "../support/ports";
 
 function runDir(): string {
   const dir = process.env.E2E_RUN_DIR;
@@ -195,6 +195,29 @@ test.describe("acceptance (scripted model)", () => {
     } finally {
       await api(request, "PUT", "/settings", settings);
     }
+  });
+
+  test("chat: a message sent while its file uploads is sent, not lost", async ({ browser }) => {
+    // Attaching creates the conversation; Enter pressed before the upload
+    // finished used to do nothing, and the typed question was then erased.
+    const { context, page, problems } = await openApp(
+      browser,
+      { width: 1280, height: 800 },
+      "light",
+    );
+    await page.goto("/chat/new");
+    await page.locator("textarea.composer-input").waitFor();
+    await page
+      .locator('input[type="file"][aria-label="Attach files"]')
+      .setInputFiles([
+        { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("Some notes.") },
+      ]);
+    await sendPrompt(page, "What do the notes say?");
+    await expect(page.locator(".user-message").first()).toContainText("What do the notes say?");
+    await waitForRunToFinish(page);
+    await expect(page.locator('[aria-label="Attached files"]').first()).toContainText("notes.txt");
+    expect(problems.filter((problem) => problem.kind !== "http")).toEqual([]);
+    await context.close();
   });
 
   test("chat: search finds an old message and export writes it out", async ({
@@ -444,6 +467,97 @@ test.describe("acceptance (scripted model)", () => {
       .filter((entry) => entry.tools.includes("graph_query"));
     expect(coding.length).toBeGreaterThan(0);
     expect(coding.every((entry) => entry.repo_map)).toBe(true);
+    await context.close();
+  });
+
+  test("research: an attached file is read, cited as the user's own, with a follow-up", async ({
+    browser,
+  }) => {
+    test.setTimeout(150_000);
+    const { context, page, problems } = await openApp(
+      browser,
+      { width: 1280, height: 800 },
+      "light",
+    );
+    await page.goto("/research/new");
+    await page.locator("textarea.composer-input").waitFor();
+    // The answer sits deep in the file: past what a first read shows.
+    const notes = `Pilot review.\n${"Background on the support desk. ".repeat(60)}\nThe pilot cut ticket volume by 18 percent in the third quarter.\n`;
+    await page
+      .locator('input[type="file"][aria-label="Attach files"]')
+      .setInputFiles([
+        { name: "pilot-notes.txt", mimeType: "text/plain", buffer: Buffer.from(notes) },
+      ]);
+    await expect(page.locator(".attachment-strip")).toContainText("pilot-notes.txt");
+    await sendPrompt(page, "What did the pilot change?");
+
+    const dock = page.getByRole("region", { name: "Research run" });
+    await expect(dock.getByRole("list", { name: "Your files" })).toContainText("pilot-notes.txt");
+    await dock.getByRole("button", { name: /Start research/ }).click();
+    await waitForRunToFinish(page, 120_000);
+
+    const report = page.locator(".assistant-message .markdown-message").last();
+    await expect(report).toContainText("The pilot cut ticket volume by 18 percent");
+    // Listed as the user's own file, with no address to open.
+    await expect(report).toContainText("pilot-notes.txt — your file.");
+    await expect(report.locator('a[href^="attachment:"]')).toHaveCount(0);
+    await expect(dock.getByRole("list", { name: "Your sources" })).toContainText("read");
+
+    const followUp = dock.getByRole("button", {
+      name: "Which teams saw the largest drop in ticket volume?",
+    });
+    await expect(followUp).toBeVisible();
+    // The report view, in the artifact panel (closed until opened).
+    const tabs = page.getByRole("tablist", { name: "Artifact views" });
+    if (!(await tabs.isVisible().catch(() => false))) {
+      await page.getByRole("button", { name: "Toggle artifact panel" }).click();
+    }
+    await tabs.getByRole("tab", { name: /^Report/ }).click();
+    await expect(
+      page.getByRole("region", { name: "Research next" }).getByRole("button", {
+        name: "Which teams saw the largest drop in ticket volume?",
+      }),
+    ).toBeVisible();
+    expect(problems.filter((problem) => problem.kind !== "http")).toEqual([]);
+    await context.close();
+  });
+
+  test("research: site rules reach the search engine and the report", async ({
+    browser,
+    request,
+  }) => {
+    test.setTimeout(150_000);
+    const { context, page, problems } = await openApp(
+      browser,
+      { width: 1280, height: 800 },
+      "light",
+    );
+    await page.goto("/research/new");
+    await page.locator("textarea.composer-input").waitFor();
+    await page.locator(".research-source-rules > summary").click();
+    const only = page.getByLabel("Add a site to Only these sites");
+    await only.fill("https://www.example.org/docs");
+    await only.press("Enter");
+    await expect(page.locator(".research-site-chip")).toHaveText("example.org");
+    await expect(page.locator(".research-rules-badge")).toHaveText("1 site");
+
+    const before = (await (await request.get(`${SEARCH_BASE_URL}/calls`)).json()) as unknown[];
+    await sendPrompt(page, "What is example.com used for?");
+    const dock = page.getByRole("region", { name: "Research run" });
+    await expect(dock.getByText("Use only these sites: example.org.")).toBeVisible();
+    await dock.getByRole("button", { name: /Start research/ }).click();
+    await waitForRunToFinish(page, 120_000);
+
+    // The engine was asked within the site, and example.com was never read.
+    const calls = (
+      (await (await request.get(`${SEARCH_BASE_URL}/calls`)).json()) as { q?: string }[]
+    ).slice(before.length);
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.every((call) => call.q?.startsWith("site:example.org "))).toBe(true);
+    const answer = page.locator(".assistant-message .markdown-message").last();
+    await expect(answer).toContainText("Only these sites were used: example.org.");
+    await expect(answer).not.toContainText("[1] Example Domain");
+    expect(problems.filter((problem) => problem.kind !== "http")).toEqual([]);
     await context.close();
   });
 

@@ -403,12 +403,20 @@ export type ServerEvent =
   | GraphUpdatedEvent
   | ResearchUpdateEvent;
 
-/** A research run's depth and limits, sent with its first prompt. */
+/** A research run's depth, limits, report style and source rules, sent with
+ * its first prompt. */
 export interface ResearchRunOptions {
   preset?: "quick" | "standard" | "deep";
   max_sources?: number;
   max_minutes?: number;
   max_cost_usd?: number;
+  style?: "detailed" | "brief" | "comparison" | "literature" | "fact_check";
+  recency?: "day" | "week" | "month" | "year";
+  only_domains?: string[];
+  prefer_domains?: string[];
+  exclude_domains?: string[];
+  /** Pages to read first, with any links in the question. */
+  source_urls?: string[];
 }
 
 // Client -> server messages.
@@ -430,6 +438,8 @@ export type ClientMessage =
       sub_questions?: string[];
       text?: string;
       run_id?: string;
+      /** confirm_plan: the pages to read first, as edited. */
+      source_urls?: string[];
     }
   | { type: "select_branch"; seq: number }
   // `edited_content` set => the "Edit" path: apply this instead of the proposal.

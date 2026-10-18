@@ -137,6 +137,18 @@ test.describe("accessibility", () => {
       await check("chat-home", () => settle(page, "/chat"));
       await check("coding-home", () => settle(page, "/coding"));
       await check("research-home", () => settle(page, "/research"));
+      await check("research-source-rules", async () => {
+        await settle(page, "/research/new");
+        await page.locator(".research-source-rules > summary").click();
+        const only = page.getByLabel("Add a site to Only these sites");
+        await only.fill("who.int");
+        await only.press("Enter");
+        // The refusal state as well: its message must be read out and legible.
+        const never = page.getByLabel("Add a site to Never use");
+        await never.fill("intranet");
+        await never.press("Enter");
+        await page.getByRole("alert").waitFor();
+      });
 
       await check("chat-conversation", async () => {
         await settle(page, sessions.chat);

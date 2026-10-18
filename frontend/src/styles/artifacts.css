@@ -1001,6 +1001,11 @@
   font-size: var(--text-xs);
 }
 
+/* A chip is its own width; only the status line takes the spare room. */
+.research-toolbar > .research-chip {
+  flex: 0 0 auto;
+}
+
 .research-toolbar button {
   flex: 0 0 auto;
   white-space: nowrap;
@@ -1016,6 +1021,71 @@
 
 .research-toolbar button:disabled {
   opacity: 0.4;
+}
+
+/* The report's formats and its citations' formats: two small sets, kept
+   together when the toolbar wraps. */
+.report-exports {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: 2px;
+}
+
+.report-follow-ups {
+  max-width: var(--chat-measure);
+  margin: var(--flow-space-6) auto 0;
+  padding-top: var(--flow-space-4);
+  border-top: 1px solid var(--line);
+}
+
+.report-follow-ups h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--text-md);
+}
+
+.report-follow-ups p {
+  margin: 4px 0 var(--flow-space-2);
+  color: var(--text-faint);
+  font-size: var(--text-sm);
+}
+
+.report-follow-ups ul {
+  display: grid;
+  gap: var(--flow-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.report-follow-ups button {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--flow-space-2);
+  width: 100%;
+  padding: var(--flow-space-2) var(--flow-space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--flow-radius-md);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--text-md);
+  line-height: var(--leading-snug);
+  text-align: left;
+}
+
+.report-follow-ups button svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--accent);
+}
+
+.report-follow-ups button:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.report-follow-ups button:disabled {
+  color: var(--text-faint);
 }
 
 .report-editor {

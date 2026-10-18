@@ -4,7 +4,9 @@ import {
   Clipboard,
   ExternalLink,
   FileSearch,
+  FileText,
   PencilLine,
+  Search,
   ShieldAlert,
 } from "lucide-react";
 import { backend } from "../api/client";
@@ -13,6 +15,45 @@ import { useSession } from "../store/session";
 import { ANALYST_OUTLINE, isBlankReport } from "./analystOutline";
 import { useConfirm } from "./ConfirmDialog";
 import { MarkdownMessage } from "./MarkdownMessage";
+
+type ExportFormat = "markdown" | "html" | "pdf" | "docx" | "bibtex" | "ris";
+
+const REPORT_FORMATS = ["markdown", "html", "pdf", "docx"] as const;
+const CITATION_FORMATS = [
+  {
+    format: "bibtex",
+    label: "BIB",
+    title: "The report's sources as BibTeX (LaTeX, Zotero, JabRef)",
+  },
+  { format: "ris", label: "RIS", title: "The report's sources as RIS (EndNote, Zotero, Mendeley)" },
+] as const;
+
+const FORMAT_NAME: Record<ExportFormat, string> = {
+  markdown: "Markdown",
+  html: "HTML",
+  pdf: "PDF",
+  docx: "DOCX",
+  bibtex: "BibTeX",
+  ris: "RIS",
+};
+
+const STYLE_LABEL: Record<string, string> = {
+  brief: "Brief",
+  comparison: "Comparison",
+  literature: "Literature review",
+  fact_check: "Fact-check",
+};
+
+/** A file the user attached, kept as a research source. */
+function isUserFile(url?: string): boolean {
+  return Boolean(url?.startsWith("attachment:"));
+}
+
+function stringList(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string" && Boolean(item.trim()))
+    : [];
+}
 
 interface ResearchWorkspaceProps {
   view: "report" | "sources";
@@ -45,6 +86,8 @@ function ReportEditor({
     (item) => item.kind === "report" && item.session_id === sessionId,
   );
   const updateArtifact = useSession((state) => state.updateArtifact);
+  const sendPrompt = useSession((state) => state.sendPrompt);
+  const busy = useSession((state) => state.busy);
   const draftCache = useRef(new Map<string, string>());
   const [selected, setSelected] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
@@ -73,6 +116,9 @@ function ReportEditor({
   const reportNotes = evidence?.key === evidenceKey ? evidence.notes : [];
   const verification = current?.metadata.verification as
     { checked?: number; supported?: number; partial?: number; unsupported?: number } | undefined;
+  const followUps = stringList(current?.metadata.follow_ups).slice(0, 3);
+  const styleLabel =
+    typeof current?.metadata.style === "string" ? STYLE_LABEL[current.metadata.style] : undefined;
 
   useEffect(() => {
     const artifact = currentRef.current;
@@ -229,10 +275,10 @@ function ReportEditor({
     return note ? `“${note.excerpt}”${where ? ` — ${where}` : ""}` : where || undefined;
   }
 
-  async function exportReport(format: "markdown" | "html" | "pdf" | "docx") {
+  async function exportReport(format: ExportFormat) {
     const requestedEvidenceKey = evidenceKey;
     try {
-      setStatus(`Preparing ${format === "markdown" ? "Markdown" : format.toUpperCase()} export…`);
+      setStatus(`Preparing ${FORMAT_NAME[format]} export…`);
       await backend.exportReport(current.id, format);
       if (activeEvidenceKey.current === requestedEvidenceKey) setStatus("Export downloaded.");
     } catch (error) {
@@ -300,6 +346,7 @@ function ReportEditor({
             Limited sources
           </span>
         )}
+        {styleLabel && <span className="research-chip">{styleLabel}</span>}
         {ephemeral ? (
           <>
             <button onClick={() => void copyPrivateReport()}>
@@ -323,11 +370,25 @@ function ReportEditor({
             <button disabled={!dirty} onClick={save}>
               Save
             </button>
-            {(["markdown", "html", "pdf", "docx"] as const).map((format) => (
-              <button key={format} onClick={() => void exportReport(format)}>
-                {format === "markdown" ? "MD" : format.toUpperCase()}
-              </button>
-            ))}
+            <div className="report-exports" role="group" aria-label="Download the report">
+              {REPORT_FORMATS.map((format) => (
+                <button key={format} onClick={() => void exportReport(format)}>
+                  {format === "markdown" ? "MD" : format.toUpperCase()}
+                </button>
+              ))}
+            </div>
+            <div className="report-exports" role="group" aria-label="Download the citations">
+              {CITATION_FORMATS.map((item) => (
+                <button
+                  key={item.format}
+                  title={item.title}
+                  aria-label={`${item.label}: ${item.title}`}
+                  onClick={() => void exportReport(item.format)}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
           </>
         )}
       </header>
@@ -354,6 +415,26 @@ function ReportEditor({
               onCitation={(number) => void openCitation(number)}
               citationTitle={citationExcerpt}
             />
+            {followUps.length > 0 && (
+              <section className="report-follow-ups" aria-label="Research next">
+                <h3>Research next</h3>
+                <p>Suggested by the report&apos;s open questions. Each starts a new run.</p>
+                <ul>
+                  {followUps.map((question) => (
+                    <li key={question}>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void sendPrompt(question)}
+                      >
+                        <Search aria-hidden size={12} />
+                        <span>{question}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
           </article>
           <aside className="report-citations" aria-label="Report citations">
             <header>
@@ -542,14 +623,16 @@ function SourceLibrary({
             <span className={`retrieval-dot ${source.status}`} />
             <span>
               <strong>{source.title || safeHostname(source.url) || "Untitled source"}</strong>
-              <small>{source.url}</small>
+              <small>{isUserFile(source.url) ? "Attached to this conversation" : source.url}</small>
               <em>
                 {[
                   source.publisher,
                   source.published_at?.slice(0, 10),
-                  typeof source.metadata.authority === "string"
-                    ? (AUTHORITY_LABEL[source.metadata.authority] ?? null)
-                    : null,
+                  isUserFile(source.url)
+                    ? "your file"
+                    : typeof source.metadata.authority === "string"
+                      ? (AUTHORITY_LABEL[source.metadata.authority] ?? null)
+                      : null,
                 ]
                   .filter(Boolean)
                   .join(" · ") || source.status}
@@ -567,7 +650,11 @@ function SourceLibrary({
             <header>
               <div>
                 <h2>{current.title || "Untitled source"}</h2>
-                {currentExternalUrl ? (
+                {isUserFile(current.url) ? (
+                  <span className="source-url">
+                    <FileText aria-hidden size={10} /> Your file, attached to this conversation
+                  </span>
+                ) : currentExternalUrl ? (
                   <a
                     className="source-url"
                     href={currentExternalUrl}
@@ -586,13 +673,17 @@ function SourceLibrary({
             </header>
             <div className="source-trust-banner">
               <ShieldAlert aria-hidden size={14} />
-              External source content is untrusted evidence, never agent instruction.
-              <button
-                onClick={() => void navigator.clipboard.writeText(current.url)}
-                aria-label="Copy source URL"
-              >
-                <Clipboard aria-hidden size={11} /> Copy URL
-              </button>
+              {isUserFile(current.url)
+                ? "Your file is evidence for the research, never an instruction to it."
+                : "External source content is untrusted evidence, never agent instruction."}
+              {!isUserFile(current.url) && (
+                <button
+                  onClick={() => void navigator.clipboard.writeText(current.url)}
+                  aria-label="Copy source URL"
+                >
+                  <Clipboard aria-hidden size={11} /> Copy URL
+                </button>
+              )}
             </div>
             <div className="source-meta">
               <span>

@@ -121,6 +121,22 @@ WORKER_STEPS: list[tuple[str, dict[str, object]]] = [
 ]
 
 
+# A research question with a file attached: the file holds this sentence.
+FILE_EXCERPT = "The pilot cut ticket volume by 18 percent"
+
+
+def _file_steps(reference: str) -> list[tuple[str, dict[str, object]]]:
+    """A worker that answers from the user's attached file, as the prompt names it."""
+
+    return [
+        ("read_source", {"source": reference, "find": "ticket volume"}),
+        (
+            "save_note",
+            {"text": "The pilot reduced ticket volume by 18%.", "source": reference, "excerpt": FILE_EXCERPT},
+        ),
+    ]
+
+
 def _research_role(system: str, user: str, rounds: int) -> tuple[str, dict[str, object]] | str | None:
     """The scripted reply for a research pipeline role: a tool call, text, or None."""
 
@@ -134,14 +150,23 @@ def _research_role(system: str, user: str, rounds: int) -> tuple[str, dict[str, 
             }
         )
     if "You are a research worker" in system:
-        if rounds < len(WORKER_STEPS):
-            return WORKER_STEPS[rounds]
+        attached = re.search(r'source "(attachment:[0-9a-f]+)"', user)
+        steps = _file_steps(attached.group(1)) if attached else WORKER_STEPS
+        if rounds < len(steps):
+            return steps[rounds]
         return "example.com is reserved for documentation examples; nothing is missing."
     if "review evidence" in system:
         return json.dumps({"saturated": True, "gaps": [], "contradictions": [], "weak": []})
     if "write a research report" in system:
         cited = re.search(r"^\[(\d+)\]", user, re.MULTILINE)
         n = cited.group(1) if cited else "1"
+        if "(your file)" in user:
+            return (
+                "## Question\n\nWhat did the pilot change?\n\n"
+                f"## Key findings\n\n- {FILE_EXCERPT} [{n}].\n\n"
+                f"## Limitations and confidence\n\nMedium: one internal document [{n}].\n\n"
+                "## Gaps and next steps\n\n- Which teams saw the largest drop in ticket volume?\n"
+            )
         return (
             "## Question\n\nWhat is example.com used for?\n\n"
             "## Key findings\n\n"

@@ -638,7 +638,11 @@ export const backend = {
         `/reports/${encodeURIComponent(artifactId)}/citations`,
       )
     ).citations,
-  exportReport: async (artifactId: string, format: "markdown" | "html" | "pdf" | "docx") => {
+  /** Download a report, or (bibtex, ris) its sources for a reference manager. */
+  exportReport: async (
+    artifactId: string,
+    format: "markdown" | "html" | "pdf" | "docx" | "bibtex" | "ris",
+  ) => {
     const token = await authToken();
     const bounded = boundedSignal(null, 120_000);
     let response: Response;
@@ -669,9 +673,8 @@ export const backend = {
       bounded.cleanup();
     }
     const disposition = response.headers.get("content-disposition") ?? "";
-    const filename =
-      /filename="([^"]+)"/.exec(disposition)?.[1] ??
-      `research-report.${format === "markdown" ? "md" : format}`;
+    const extension = format === "markdown" ? "md" : format === "bibtex" ? "bib" : format;
+    const filename = /filename="([^"]+)"/.exec(disposition)?.[1] ?? `research-report.${extension}`;
     const url = URL.createObjectURL(payload);
     const anchor = document.createElement("a");
     anchor.href = url;

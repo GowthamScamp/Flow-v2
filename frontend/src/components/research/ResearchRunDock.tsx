@@ -5,17 +5,26 @@ import {
   ChevronDown,
   Circle,
   CircleDashed,
+  FileText,
   Globe,
+  Link2,
   Loader2,
   Play,
   Plus,
   RotateCcw,
+  Search,
   ShieldCheck,
   X,
   XCircle,
 } from "lucide-react";
 import { backend } from "../../api/client";
-import { useResearchRun, type SubQuestionView } from "../../store/researchRun";
+import {
+  isPageUrl,
+  MAX_SOURCE_URLS,
+  useResearchRun,
+  type SubQuestionView,
+  type UserSourceView,
+} from "../../store/researchRun";
 import { useSession } from "../../store/session";
 
 /**
@@ -40,10 +49,15 @@ const STAGE_LABEL: Record<string, string> = {
 
 function hostOf(url: string): string {
   try {
-    return new URL(url).hostname.replace(/^www\./, "");
+    return new URL(url).hostname.replace(/^www\./, "") || url;
   } catch {
     return url;
   }
+}
+
+/** A file the user attached, registered as a source of the run. */
+function isUserFile(url: string): boolean {
+  return url.startsWith("attachment:");
 }
 
 function Favicon({ host }: { host: string }) {
@@ -97,23 +111,100 @@ function Meter({
 
 const money = (value: number) => `$${value.toFixed(value < 1 ? 3 : 2)}`;
 
+/** The pages to read before the workers start: found in the question,
+ * editable here. */
+function PagesToRead({ urls, onChange }: { urls: string[]; onChange: (urls: string[]) => void }) {
+  const [text, setText] = useState("");
+  const [error, setError] = useState("");
+
+  function add(): void {
+    const url = text.trim();
+    if (!url) return;
+    if (!isPageUrl(url)) {
+      setError("Enter a web address that starts with http:// or https://.");
+      return;
+    }
+    if (!urls.includes(url)) onChange([...urls, url]);
+    setText("");
+    setError("");
+  }
+
+  return (
+    <fieldset className="research-pages">
+      <legend>Pages to read first</legend>
+      {urls.map((url, index) => (
+        <div className="research-plan-row" key={url}>
+          <Link2 aria-hidden size={12} />
+          <span className="research-page-url" title={url}>
+            {url}
+          </span>
+          <button
+            type="button"
+            aria-label={`Remove page ${index + 1}`}
+            onClick={() => onChange(urls.filter((item) => item !== url))}
+          >
+            <X aria-hidden size={12} />
+          </button>
+        </div>
+      ))}
+      {urls.length < MAX_SOURCE_URLS && (
+        <div className="research-plan-row">
+          <input
+            type="url"
+            value={text}
+            placeholder="https://… a page the research should read"
+            aria-label="Add a page to read first"
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? "research-page-error" : undefined}
+            onChange={(event) => {
+              setText(event.target.value);
+              if (error) setError("");
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                add();
+              }
+            }}
+          />
+          <button type="button" onClick={add} disabled={!text.trim()}>
+            <Plus aria-hidden size={12} /> Add
+          </button>
+        </div>
+      )}
+      {error && (
+        <p id="research-page-error" className="research-site-error" role="alert">
+          {error}
+        </p>
+      )}
+    </fieldset>
+  );
+}
+
 function PlanEditor({
   brief: initialBrief,
   subQuestions,
+  sourceUrls,
+  rules,
+  files,
   onStart,
 }: {
   brief: string;
   subQuestions: SubQuestionView[];
-  onStart: (brief: string, subQuestions: string[]) => void;
+  sourceUrls: string[];
+  rules: string;
+  files: UserSourceView[];
+  onStart: (brief: string, subQuestions: string[], sourceUrls: string[]) => void;
 }) {
   const [brief, setBrief] = useState(initialBrief);
   const [items, setItems] = useState(subQuestions.map((item) => item.text));
+  const [pages, setPages] = useState(sourceUrls);
   return (
     <form
       className="research-plan-editor"
       onSubmit={(event) => {
         event.preventDefault();
-        onStart(brief, items);
+        onStart(brief, items, pages);
       }}
     >
       <label>
@@ -153,18 +244,67 @@ function PlanEditor({
           </button>
         )}
       </fieldset>
-      <p className="research-note">
-        Starting lets the workers search and read public pages for this run without asking at each
-        step.
-      </p>
-      <button
-        type="submit"
-        className="research-start"
-        disabled={!items.some((item) => item.trim())}
-      >
-        <Play aria-hidden size={13} /> Start research
-      </button>
+      {files.length > 0 && <UserSources sources={files} label="Your files" />}
+      <PagesToRead urls={pages} onChange={setPages} />
+      {rules && (
+        <p className="research-rules-line">
+          <ShieldCheck aria-hidden size={12} /> {rules}
+        </p>
+      )}
+      {/* Pinned to the bottom of the dock's scroll area: a long plan must not
+          scroll its one action out of sight. */}
+      <div className="research-plan-actions">
+        <button
+          type="submit"
+          className="research-start"
+          disabled={!items.some((item) => item.trim())}
+        >
+          <Play aria-hidden size={13} /> Start research
+        </button>
+        <p className="research-note">
+          Starting lets the workers search and read public pages for this run without asking at each
+          step.
+        </p>
+      </div>
     </form>
+  );
+}
+
+const SOURCE_STATUS: Record<UserSourceView["status"], string> = {
+  read: "read",
+  skipped: "not read",
+  failed: "could not be read",
+};
+
+/** The user's own files and pages, and whether the run could read each. */
+function UserSources({ sources, label }: { sources: UserSourceView[]; label: string }) {
+  return (
+    <div className="research-user-sources">
+      <strong>{label}</strong>
+      <ul aria-label={label}>
+        {sources.map((item) => (
+          <li key={item.source} className={item.status}>
+            {item.kind === "file" ? (
+              <FileText aria-hidden size={13} />
+            ) : (
+              <Link2 aria-hidden size={13} />
+            )}
+            <span className="research-user-source-name" title={item.source}>
+              {item.name}
+            </span>
+            <span className="research-user-source-status">
+              {item.status === "read" ? (
+                <CheckCircle2 aria-hidden size={12} />
+              ) : (
+                <AlertTriangle aria-hidden size={12} />
+              )}
+              {SOURCE_STATUS[item.status]}
+              {item.detail ? ` — ${item.detail}` : ""}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -244,8 +384,14 @@ export function ResearchRunDock() {
               key={run.plan.brief + run.plan.subQuestions.length}
               brief={run.plan.brief}
               subQuestions={run.plan.subQuestions}
-              onStart={(brief, items) => confirmPlan(brief, items)}
+              sourceUrls={run.plan.sourceUrls}
+              rules={run.plan.rules}
+              files={run.userSources.filter((item) => item.kind === "file")}
+              onStart={(brief, items, pages) => confirmPlan(brief, items, pages)}
             />
+          )}
+          {!awaiting && run.userSources.length > 0 && (
+            <UserSources sources={run.userSources} label="Your sources" />
           )}
           {run.plan && !awaiting && (
             <ol className="research-subquestions">
@@ -287,8 +433,12 @@ export function ResearchRunDock() {
           {sources.length > 0 && (
             <ul className="research-sources-live" aria-label="Sources read">
               {sources.map((source) => (
-                <li key={source.url} title={source.url}>
-                  <Favicon host={hostOf(source.url)} />
+                <li key={source.url} title={isUserFile(source.url) ? "Your file" : source.url}>
+                  {isUserFile(source.url) ? (
+                    <FileText className="research-favicon" aria-hidden size={14} />
+                  ) : (
+                    <Favicon host={hostOf(source.url)} />
+                  )}
                   <span>{source.title || hostOf(source.url)}</span>
                 </li>
               ))}
@@ -319,6 +469,21 @@ export function ResearchRunDock() {
           )}
           {run.limit && (
             <p className="research-note">Stopped early: the run reached its {run.limit}.</p>
+          )}
+          {finished && run.followUps.length > 0 && (
+            <div className="research-follow-ups">
+              <strong>Research next</strong>
+              <ul aria-label="Suggested follow-up research">
+                {run.followUps.map((question) => (
+                  <li key={question}>
+                    <button type="button" onClick={() => void sendPrompt(question)}>
+                      <Search aria-hidden size={12} />
+                      <span>{question}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
           {run.steering.length > 0 && (
             <div className="research-steering">
