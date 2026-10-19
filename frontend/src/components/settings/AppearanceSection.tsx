@@ -1,3 +1,4 @@
+import { Check } from "lucide-react";
 import { configuredShortcut, SHORTCUT_DEFINITIONS, type ShortcutAction } from "../../lib/shortcuts";
 import { THEME_ACCENTS, THEME_FAMILIES, useTheme } from "../../store/theme";
 import type { AppSettings } from "../../api/types";
@@ -33,7 +34,7 @@ export function ThemePalettePicker({ draft, setDraft }: DraftProps) {
               <span className="theme-family-swatches" data-theme-family={item.id} aria-hidden>
                 <i style={{ background: "var(--surface-raised)" }} />
                 <i style={{ background: "var(--surface-subtle)" }} />
-                <i style={{ background: "var(--accent)" }} />
+                <i className="theme-family-accent" />
                 <i style={{ background: "var(--text-soft)" }} />
               </span>
               <strong>{item.label}</strong>
@@ -69,6 +70,7 @@ export function ThemePalettePicker({ draft, setDraft }: DraftProps) {
                 aria-hidden
               />
               {item.label}
+              {accent === item.id && <Check className="accent-check" size={14} aria-hidden />}
             </button>
           ))}
         </div>

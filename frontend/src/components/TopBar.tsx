@@ -6,8 +6,8 @@ import {
   ChevronDown,
   FolderKanban,
   GitBranch,
-  Menu,
   Network,
+  PanelLeftOpen,
   PanelRight,
   Search,
   SlidersHorizontal,
@@ -31,7 +31,6 @@ interface Props {
   healthy: boolean;
   connected: boolean;
   permission: string;
-  usage: { context: number; budget: number } | null;
   paletteShortcut: string;
   onOpenPalette: () => void;
   onToggleSidebar: () => void;
@@ -55,9 +54,6 @@ interface Props {
  * or a picker — no destructive control lives in the topbar.
  */
 export function TopBar(props: Props) {
-  const contextPercent = props.usage?.budget
-    ? Math.min(100, Math.round((props.usage.context / props.usage.budget) * 100))
-    : 0;
   // Three modes, not two. Collapsing "not research" to code badged every chat
   // conversation "code" and described it as exploring and editing a repository.
   const badge =
@@ -86,13 +82,14 @@ export function TopBar(props: Props) {
       {/* Always reachable, also when the sidebar (and its switcher) is hidden. */}
       {props.showSidebarToggle && isAppMode(props.mode) && <ModeSwitcher current={props.mode} />}
       {props.showSidebarToggle && (
-        <Tip label="Toggle sidebar">
+        <Tip label="Open sidebar">
           <button
             className="icon-button"
             onClick={props.onToggleSidebar}
-            aria-label="Toggle sidebar"
+            aria-label="Open sidebar"
+            data-sidebar-toggle
           >
-            <Menu aria-hidden size={17} />
+            <PanelLeftOpen aria-hidden size={17} />
           </button>
         </Tip>
       )}
@@ -157,15 +154,6 @@ export function TopBar(props: Props) {
         </button>
         <span className={`health-dot ${props.connected && props.healthy ? "ok" : ""}`} />
         <span className="provider-label">{props.provider}</span>
-        {props.usage && (
-          <span
-            className="context-meter"
-            title={`${props.usage.context.toLocaleString()} of ${props.usage.budget.toLocaleString()} context tokens`}
-          >
-            <i style={{ width: `${contextPercent}%` }} />
-            {contextPercent}%
-          </span>
-        )}
         {!chat &&
           (props.onPermissionChange ? (
             <label className={`posture-picker posture-${props.permission}`}>

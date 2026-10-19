@@ -13,10 +13,13 @@ import type Sigma from "sigma";
 import type { Attributes } from "graphology-types";
 import {
   ChevronRight,
+  CircleHelp,
   Download,
   GitPullRequestDraft,
   Loader2,
   Maximize2,
+  PanelBottomClose,
+  PanelBottomOpen,
   Search,
   SlidersHorizontal,
   X,
@@ -45,13 +48,16 @@ import {
 import { EdgeDetails } from "./EdgeDetails";
 import {
   buildLegend,
+  directionColor,
   downloadBlob,
   EDGE_GROUPS,
+  edgeDirection,
   edgeGroupOf,
   mix,
   readGraphTheme,
   sizeScale,
   themedHover,
+  themedLabel,
   toSvg,
   type ColorBy,
   type EdgeGroup,
@@ -100,8 +106,39 @@ interface EdgeRef {
   kind?: string | null;
 }
 
+interface HoverCard {
+  id: string;
+  /** Where the node sits on the canvas, in pixels. */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 const SYNC_ITERATIONS = 80;
 const LIST_LIMIT = 300;
+/** Below this width the list and details go under the map instead of beside it. */
+const NARROW_MAP_PX = 720;
+const KEY_CHOICE = "flow:code-map-key";
+
+/** Whether the colour key was last left open; null until the reader chooses. */
+function readKeyChoice(): boolean | null {
+  try {
+    const value = window.localStorage.getItem(KEY_CHOICE);
+    return value === "open" ? true : value === "closed" ? false : null;
+  } catch {
+    // Storage can be blocked (private windows, hardened profiles).
+    return null;
+  }
+}
+
+function rememberKeyChoice(open: boolean): void {
+  try {
+    window.localStorage.setItem(KEY_CHOICE, open ? "open" : "closed");
+  } catch {
+    // Not remembered; the key still opens and closes for this session.
+  }
+}
 /** Above this many edges, pointer picking of edges costs more than it gives. */
 const MAX_EDGE_EVENTS = 5_000;
 const HIDDEN_OPTIONS: { value: CodeGraphHidden; label: string; hint: string }[] = [
@@ -247,19 +284,26 @@ export function CodeGraphMap({
   const [pendingSelect, setPendingSelect] = useState<string | null>(null);
   const [theme, setTheme] = useState<GraphTheme>(() => readGraphTheme(document.documentElement));
   const [refreshKey, setRefreshKey] = useState(0);
+  const [narrow, setNarrow] = useState(false);
+  const [sideCollapsed, setSideCollapsed] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [hoverCard, setHoverCard] = useState<HoverCard | null>(null);
 
   const liveVersion = useCodeGraphLive((state) => state.version);
   // Over the whole window there is room to show the display options and the
   // key at once; in the side panel they start folded away, giving the map the
-  // space. Either can be toggled; the choice then sticks for this map.
+  // space. Either can be toggled; the key's choice is remembered.
   const expanded = useCodeGraphLive((state) => state.expanded);
   const [displayChoice, setDisplayChoice] = useState<boolean | null>(null);
-  const [keyChoice, setKeyChoice] = useState<boolean | null>(null);
+  const [keyChoice, setKeyChoice] = useState<boolean | null>(readKeyChoice);
   const displayOpen = displayChoice ?? expanded;
   const keyOpen = keyChoice ?? expanded;
   const touched = useCodeGraphLive((state) => state.touched);
   const focusRequest = useCodeGraphLive((state) => state.focus);
 
+  const mapRef = useRef<HTMLDivElement | null>(null);
+  const displayRef = useRef<HTMLDivElement | null>(null);
+  const helpRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const minimapRef = useRef<HTMLCanvasElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
@@ -284,6 +328,45 @@ export function CodeGraphMap({
       attributeFilter: ["class", "data-theme-family", "data-accent"],
     });
     return () => observer.disconnect();
+  }, []);
+
+  // -- size -----------------------------------------------------------------
+
+  // Measured rather than a CSS query: the layout decides what the side region
+  // holds (and whether it can fold away), not only how it is drawn.
+  useEffect(() => {
+    const element = mapRef.current;
+    if (!element || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => {
+      const width = entry?.contentRect.width ?? 0;
+      if (width > 0) setNarrow(width < NARROW_MAP_PX);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  // The floating cards close on Escape before anything else hears it (over the
+  // whole window, an Escape nothing used closes the map), and hand focus back
+  // to the button that opened them.
+  useEffect(() => {
+    const cards: [HTMLDivElement | null, () => void, string][] = [
+      [displayRef.current, () => setDisplayChoice(false), "[data-cg-display]"],
+      [helpRef.current, () => setHelpOpen(false), "[data-cg-help]"],
+    ];
+    const cleanups = cards.map(([element, close, opener]) => {
+      if (!element) return () => undefined;
+      const onKeyDown = (event: globalThis.KeyboardEvent) => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        close();
+        mapRef.current?.querySelector<HTMLElement>(opener)?.focus();
+      };
+      element.addEventListener("keydown", onKeyDown);
+      return () => element.removeEventListener("keydown", onKeyDown);
+    });
+    return () => {
+      for (const cleanup of cleanups) cleanup();
+    };
   }, []);
 
   // -- data -----------------------------------------------------------------
@@ -469,6 +552,8 @@ export function CodeGraphMap({
         label: node.label ?? node.id,
         kind: node.kind,
         path: node.path,
+        // Areas and folders label themselves with how many files they hold.
+        files: node.kind === "community" || node.kind === "directory" ? (node.size ?? 0) : 0,
       });
     }
     for (const edge of view.edges) {
@@ -496,6 +581,7 @@ export function CodeGraphMap({
     () => undefined,
   );
   const minimapDrawRef = useRef<() => void>(() => undefined);
+  const hoverCardRef = useRef<(node: string | null) => void>(() => undefined);
 
   const [rendererReady, setRendererReady] = useState(false);
   useEffect(() => {
@@ -526,8 +612,14 @@ export function CodeGraphMap({
       });
       created = renderer;
       sigmaRef.current = renderer;
-      renderer.on("enterNode", ({ node }) => setHovered(node));
-      renderer.on("leaveNode", () => setHovered(null));
+      renderer.on("enterNode", ({ node }) => {
+        setHovered(node);
+        hoverCardRef.current(node);
+      });
+      renderer.on("leaveNode", () => {
+        setHovered(null);
+        hoverCardRef.current(null);
+      });
       renderer.on("clickNode", ({ node }) => selectRef.current(node));
       renderer.on("doubleClickNode", (event) => {
         event.preventSigmaDefault();
@@ -537,7 +629,11 @@ export function CodeGraphMap({
       renderer.on("leaveEdge", ({ edge }) => edgeRef.current(edge, "leave"));
       renderer.on("clickEdge", ({ edge }) => edgeRef.current(edge, "click"));
       renderer.on("clickStage", () => selectRef.current(null));
-      renderer.getCamera().on("updated", () => minimapDrawRef.current());
+      renderer.getCamera().on("updated", () => {
+        minimapDrawRef.current();
+        // A card left behind while the map pans would point at nothing.
+        hoverCardRef.current(null);
+      });
       // The panel can grow to the whole window and back; the canvas follows.
       if (typeof ResizeObserver !== "undefined") {
         resizeObserver = new ResizeObserver(([entry]) => {
@@ -565,6 +661,7 @@ export function CodeGraphMap({
     if (!renderer) return;
     renderer.setSetting("labelColor", { color: theme.text });
     renderer.setSetting("defaultDrawNodeHover", themedHover(theme));
+    renderer.setSetting("defaultDrawNodeLabel", themedLabel(theme));
     renderer.setSetting("enableEdgeEvents", graph.size <= MAX_EDGE_EVENTS);
     renderer.setGraph(graph);
     renderer.refresh();
@@ -677,8 +774,13 @@ export function CodeGraphMap({
         return result;
       }
       if (neighbours && focusNode) {
-        if (source !== focusNode && target !== focusNode) result.hidden = true;
-        else result.size = Number(data.size ?? 1) * 1.6;
+        const direction = edgeDirection(source, target, focusNode);
+        if (!direction) {
+          result.hidden = true;
+        } else {
+          result.color = directionColor(direction, theme);
+          result.size = Number(data.size ?? 1) * 1.6;
+        }
       } else if (overlay) {
         const keep =
           inOverlay(source, drawn.getNodeAttributes(source)) &&
@@ -770,6 +872,18 @@ export function CodeGraphMap({
     void renderer.getCamera().animate({ x: framed.x, y: framed.y }, { duration });
   };
 
+  hoverCardRef.current = (node) => {
+    const renderer = sigmaRef.current;
+    const display = node ? renderer?.getNodeDisplayData(node) : undefined;
+    if (!node || !renderer || !display) {
+      setHoverCard(null);
+      return;
+    }
+    const point = renderer.framedGraphToViewport({ x: display.x, y: display.y });
+    const { width, height } = renderer.getDimensions();
+    setHoverCard({ id: node, x: point.x, y: point.y, width, height });
+  };
+
   // -- selection, navigation ------------------------------------------------
 
   const resetSelection = useCallback(() => {
@@ -833,6 +947,7 @@ export function CodeGraphMap({
     (node: string | null) => {
       setSelected(node);
       setSelectedEdge(null);
+      if (node) setSideCollapsed(false);
       if (node && pathSource && node !== pathSource) {
         const source = pathSource;
         setPathSource(null);
@@ -1170,24 +1285,18 @@ export function CodeGraphMap({
     return node?.label ?? id.replace(/^(file|sym|dir|pkg|community):/, "");
   };
   const onlyRoot = trail.length === 1;
+  const focusNode = hovered ?? selected;
+  const hoverNode = hoverCard ? nodesById.get(hoverCard.id) : undefined;
+  const showDetails = Boolean(selectedEdge || (selected && (selectedNode || details)));
+  const sideFolded = narrow && sideCollapsed;
+  const toggleKey = () => {
+    setKeyChoice(!keyOpen);
+    rememberKeyChoice(!keyOpen);
+  };
 
   return (
-    <div className="cg-map">
+    <div ref={mapRef} className={`cg-map${narrow ? " cg-map-narrow" : ""}`}>
       <div className="cg-toolbar">
-        <nav className="cg-breadcrumb" aria-label="Map level">
-          {trail.map((item, index) => (
-            <span key={`${item.level}:${item.focus ?? ""}:${index}`} className="cg-crumb">
-              {index > 0 && <ChevronRight size={12} aria-hidden />}
-              {index === trail.length - 1 ? (
-                <span aria-current="page">{item.label}</span>
-              ) : (
-                <button type="button" onClick={() => goBackTo(index)}>
-                  {item.label}
-                </button>
-              )}
-            </span>
-          ))}
-        </nav>
         <div className="cg-levels" role="group" aria-label="Zoom level">
           {(["clusters", "folders", "files"] as const).map((root) => (
             <button
@@ -1246,110 +1355,83 @@ export function CodeGraphMap({
             </ul>
           )}
         </div>
-      </div>
-
-      <div className="cg-controls">
-        <button
-          type="button"
-          className="cg-tool"
-          aria-expanded={displayOpen}
-          aria-controls="cg-display"
-          onClick={() => setDisplayChoice(!displayOpen)}
-        >
-          <SlidersHorizontal size={13} aria-hidden /> Display
-        </button>
-        {changedFiles.length > 0 && (
+        <div className="cg-actions">
           <button
             type="button"
-            className="cg-tool cg-changes"
-            aria-pressed={overlay?.kind === "changes"}
-            onClick={() => void showChanges()}
-            title="Light up the files this conversation changed and everything that depends on them"
-          >
-            <GitPullRequestDraft size={13} aria-hidden /> Changes ({changedFiles.length})
-          </button>
-        )}
-        <label className="cg-export">
-          <Download size={13} aria-hidden />
-          <select
-            aria-label="Export the graph"
-            value=""
-            onChange={(event) => {
-              const format = event.target.value;
-              event.target.value = "";
-              if (format) void exportAs(format);
+            className="cg-tool"
+            data-cg-display
+            aria-expanded={displayOpen}
+            aria-controls="cg-display"
+            onClick={() => {
+              setDisplayChoice(!displayOpen);
+              setHelpOpen(false);
             }}
           >
-            <option value="">Export…</option>
-            {webgl && <option value="png">PNG image</option>}
-            <option value="svg">SVG image</option>
-            <option value="json">JSON</option>
-            <option value="graphml">GraphML</option>
-          </select>
-        </label>
-      </div>
-      <div id="cg-display" className="cg-display" hidden={!displayOpen}>
-        <label>
-          Layout
-          <select
-            value={layoutMode}
-            onChange={(event) => setLayoutMode(event.target.value as LayoutMode)}
-          >
-            <option value="force">Force</option>
-            <option value="hierarchy">Hierarchy</option>
-            <option value="radial">Radial</option>
-          </select>
-        </label>
-        <label>
-          Colour
-          <select value={colorBy} onChange={(event) => setColorBy(event.target.value as ColorBy)}>
-            <option value="community">Community</option>
-            <option value="directory">Folder</option>
-            <option value="language">Language</option>
-            <option value="churn">Churn (git)</option>
-            {changedFiles.length > 0 && <option value="changed">Changed here</option>}
-          </select>
-        </label>
-        <label>
-          Size
-          <select value={sizeBy} onChange={(event) => setSizeBy(event.target.value as SizeBy)}>
-            <option value="degree">Links</option>
-            <option value="rank">Importance</option>
-            <option value="loc">Lines of code</option>
-          </select>
-        </label>
-        {focusIsNode && (
-          <label>
-            Hops
-            <select value={depth} onChange={(event) => setDepth(Number(event.target.value))}>
-              {[1, 2, 3].map((value) => (
-                <option key={value} value={value}>
-                  {value}
-                </option>
-              ))}
+            <SlidersHorizontal size={13} aria-hidden /> Display
+          </button>
+          {changedFiles.length > 0 && (
+            <button
+              type="button"
+              className="cg-tool cg-changes"
+              aria-pressed={overlay?.kind === "changes"}
+              onClick={() => void showChanges()}
+              title="Light up the files this conversation changed and everything that depends on them"
+            >
+              <GitPullRequestDraft size={13} aria-hidden /> Changes ({changedFiles.length})
+            </button>
+          )}
+          <label className="cg-export">
+            <Download size={13} aria-hidden />
+            <select
+              aria-label="Export the graph"
+              value=""
+              onChange={(event) => {
+                const format = event.target.value;
+                event.target.value = "";
+                if (format) void exportAs(format);
+              }}
+            >
+              <option value="">Export…</option>
+              {webgl && <option value="png">PNG image</option>}
+              <option value="svg">SVG image</option>
+              <option value="json">JSON</option>
+              <option value="graphml">GraphML</option>
             </select>
           </label>
-        )}
-        <fieldset className="cg-hide">
-          <legend>Hide</legend>
-          {HIDDEN_OPTIONS.map((option) => (
-            <label key={option.value} title={option.hint}>
-              <input
-                type="checkbox"
-                checked={hide.includes(option.value)}
-                onChange={(event) =>
-                  setHide((current) =>
-                    event.target.checked
-                      ? [...current, option.value]
-                      : current.filter((value) => value !== option.value),
-                  )
-                }
-              />
-              {option.label}
-            </label>
-          ))}
-        </fieldset>
+          <button
+            type="button"
+            className="cg-tool cg-icon-tool"
+            data-cg-help
+            aria-expanded={helpOpen}
+            aria-controls="cg-help"
+            aria-label="How to read and use the map"
+            title="How to read and use the map"
+            onClick={() => {
+              setHelpOpen(!helpOpen);
+              if (!helpOpen) setDisplayChoice(false);
+            }}
+          >
+            <CircleHelp size={14} aria-hidden />
+          </button>
+        </div>
       </div>
+
+      {trail.length > 1 && (
+        <nav className="cg-breadcrumb" aria-label="Map level">
+          {trail.map((item, index) => (
+            <span key={`${item.level}:${item.focus ?? ""}:${index}`} className="cg-crumb">
+              {index > 0 && <ChevronRight size={12} aria-hidden />}
+              {index === trail.length - 1 ? (
+                <span aria-current="page">{item.label}</span>
+              ) : (
+                <button type="button" onClick={() => goBackTo(index)}>
+                  {item.label}
+                </button>
+              )}
+            </span>
+          ))}
+        </nav>
+      )}
 
       {(status || overlay || pathSource) && (
         <div className="cg-status" role="status">
@@ -1372,7 +1454,7 @@ export function CodeGraphMap({
         </div>
       )}
 
-      <div className="cg-body">
+      <div className={`cg-body${sideFolded ? " cg-body-folded" : ""}`}>
         <div className="cg-stage">
           {webgl ? (
             <div className="cg-canvas" ref={containerRef} aria-hidden />
@@ -1382,8 +1464,15 @@ export function CodeGraphMap({
             </p>
           )}
           {loading && (
-            <div className="cg-overlay">
-              <Loader2 className="spin" size={16} aria-hidden /> Loading the map…
+            // A sketch of a graph while the real one loads: it holds the space,
+            // so the map does not jump when it arrives.
+            <div className="cg-overlay cg-skeleton" role="status">
+              <span className="sr-only">Loading the map…</span>
+              <i aria-hidden />
+              <i aria-hidden />
+              <i aria-hidden />
+              <i aria-hidden />
+              <i aria-hidden />
             </div>
           )}
           {!loading && error && (
@@ -1407,6 +1496,53 @@ export function CodeGraphMap({
               {labelOf(hoveredEdge.source)} {VERB[hoveredEdge.kind ?? ""] ?? "→"}{" "}
               {labelOf(hoveredEdge.target)} — click for how
             </span>
+          )}
+          {webgl && focusNode && graph.hasNode(focusNode) && !hoveredEdge && (
+            <span className="cg-direction-key" aria-hidden>
+              <span>
+                <i style={{ background: directionColor("uses", theme) }} />
+                Uses
+              </span>
+              <span>
+                <i style={{ background: directionColor("used-by", theme) }} />
+                Used by
+              </span>
+            </span>
+          )}
+          {hoverCard && hoverNode && graph.hasNode(hoverCard.id) && (
+            <div
+              className="cg-hover-card"
+              aria-hidden
+              style={{
+                left: Math.min(hoverCard.x + 14, Math.max(8, hoverCard.width - 248)),
+                top:
+                  hoverCard.y + 120 > hoverCard.height
+                    ? Math.max(8, hoverCard.y - 104)
+                    : hoverCard.y + 14,
+              }}
+            >
+              <strong>{nodeName(hoverNode)}</strong>
+              <span className="cg-hover-meta">
+                {hoverNode.kind}
+                {hoverNode.path && hoverNode.kind !== "directory" ? ` · ${hoverNode.path}` : ""}
+                {hoverNode.line ? `:${hoverNode.line}` : ""}
+              </span>
+              <span className="cg-hover-links">
+                <span>
+                  <i style={{ background: directionColor("uses", theme) }} />
+                  Uses {graph.outDegree(hoverCard.id)}
+                </span>
+                <span>
+                  <i style={{ background: directionColor("used-by", theme) }} />
+                  Used by {graph.inDegree(hoverCard.id)}
+                </span>
+              </span>
+              <span className="cg-hover-hint">
+                {hoverNode.kind === "package"
+                  ? "Click for details"
+                  : "Click for details · Double-click to open"}
+              </span>
+            </div>
           )}
           {webgl && (
             <div className="cg-zoom" role="group" aria-label="Zoom">
@@ -1436,7 +1572,7 @@ export function CodeGraphMap({
               </button>
             </div>
           )}
-          {webgl && (
+          {webgl && !narrow && (
             <canvas
               ref={minimapRef}
               className="cg-minimap"
@@ -1451,7 +1587,7 @@ export function CodeGraphMap({
               type="button"
               className="cg-key-toggle"
               aria-expanded={keyOpen}
-              onClick={() => setKeyChoice(!keyOpen)}
+              onClick={toggleKey}
             >
               {keyOpen ? "Hide key" : "Key"}
             </button>
@@ -1495,16 +1631,150 @@ export function CodeGraphMap({
               </ul>
             )}
           </div>
+
+          {/* Display options float over the map instead of pushing it down. */}
+          <div
+            id="cg-display"
+            className="cg-display cg-card"
+            ref={displayRef}
+            role="dialog"
+            aria-labelledby="cg-display-title"
+            hidden={!displayOpen}
+          >
+            <div className="cg-card-head">
+              <strong id="cg-display-title">Display</strong>
+              <button
+                type="button"
+                aria-label="Close the display options"
+                onClick={() => setDisplayChoice(false)}
+              >
+                <X size={12} aria-hidden />
+              </button>
+            </div>
+            <label>
+              Layout
+              <select
+                value={layoutMode}
+                onChange={(event) => setLayoutMode(event.target.value as LayoutMode)}
+              >
+                <option value="force">Force</option>
+                <option value="hierarchy">Hierarchy</option>
+                <option value="radial">Radial</option>
+              </select>
+            </label>
+            <label>
+              Colour
+              <select
+                value={colorBy}
+                onChange={(event) => setColorBy(event.target.value as ColorBy)}
+              >
+                <option value="community">Community</option>
+                <option value="directory">Folder</option>
+                <option value="language">Language</option>
+                <option value="churn">Churn (git)</option>
+                {changedFiles.length > 0 && <option value="changed">Changed here</option>}
+              </select>
+            </label>
+            <label>
+              Size
+              <select value={sizeBy} onChange={(event) => setSizeBy(event.target.value as SizeBy)}>
+                <option value="degree">Links</option>
+                <option value="rank">Importance</option>
+                <option value="loc">Lines of code</option>
+              </select>
+            </label>
+            {focusIsNode && (
+              <label>
+                Hops
+                <select value={depth} onChange={(event) => setDepth(Number(event.target.value))}>
+                  {[1, 2, 3].map((value) => (
+                    <option key={value} value={value}>
+                      {value}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <fieldset className="cg-hide">
+              <legend>Hide</legend>
+              {HIDDEN_OPTIONS.map((option) => (
+                <label key={option.value} title={option.hint}>
+                  <input
+                    type="checkbox"
+                    checked={hide.includes(option.value)}
+                    onChange={(event) =>
+                      setHide((current) =>
+                        event.target.checked
+                          ? [...current, option.value]
+                          : current.filter((value) => value !== option.value),
+                      )
+                    }
+                  />
+                  {option.label}
+                </label>
+              ))}
+            </fieldset>
+          </div>
+
+          <div
+            id="cg-help"
+            className="cg-help cg-card"
+            ref={helpRef}
+            role="dialog"
+            aria-labelledby="cg-help-title"
+            hidden={!helpOpen}
+          >
+            <div className="cg-card-head">
+              <strong id="cg-help-title">Reading the map</strong>
+              <button type="button" aria-label="Close the help" onClick={() => setHelpOpen(false)}>
+                <X size={12} aria-hidden />
+              </button>
+            </div>
+            <ul>
+              <li>A dot is a file, a symbol, a folder or an area; bigger means more connected.</li>
+              <li>
+                Point at one to see what it <em>uses</em> and what <em>uses it</em>; click for its
+                details, double-click to open it.
+              </li>
+              <li>Click a line between two dots to see exactly how they connect.</li>
+              <li>Drag to move around, scroll or pinch to zoom.</li>
+              <li>
+                In the list: arrow keys walk it and light each node on the map, Enter opens it, +
+                and − zoom, 0 fits, / searches.
+              </li>
+            </ul>
+          </div>
         </div>
 
         <aside className="cg-side" aria-label="Graph details">
-          {view?.truncated && (
+          {narrow && (
+            <button
+              type="button"
+              className="cg-side-toggle"
+              aria-expanded={!sideCollapsed}
+              onClick={() => setSideCollapsed((value) => !value)}
+            >
+              {sideCollapsed ? (
+                <PanelBottomOpen size={14} aria-hidden />
+              ) : (
+                <PanelBottomClose size={14} aria-hidden />
+              )}
+              {sideCollapsed
+                ? showDetails
+                  ? "Show details"
+                  : "Show the list"
+                : showDetails
+                  ? "Hide details"
+                  : "Hide the list"}
+            </button>
+          )}
+          {!sideFolded && view?.truncated && (
             <p className="cg-note">
               Showing the {plural(view.nodes.length, "most connected node")}. Narrow it by opening
               an area, a folder or a file.
             </p>
           )}
-          {selectedEdge ? (
+          {sideFolded ? null : selectedEdge ? (
             <EdgeDetails
               workspaceId={workspaceId}
               source={selectedEdge.source}
@@ -1568,10 +1838,6 @@ export function CodeGraphMap({
             />
           ) : (
             <>
-              <p className="cg-note">
-                Arrow keys walk the list and light each node on the map; Enter opens it; + and −
-                zoom, 0 fits, / searches. Click a line between two nodes to see how they connect.
-              </p>
               <h4 id="cg-node-list-label">
                 {step.level === "clusters"
                   ? "Areas"

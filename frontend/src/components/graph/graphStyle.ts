@@ -1,4 +1,4 @@
-import type { NodeHoverDrawingFunction } from "sigma/rendering";
+import type { NodeHoverDrawingFunction, NodeLabelDrawingFunction } from "sigma/rendering";
 import type { CodeGraphViewNode } from "../../api/types";
 
 /**
@@ -264,6 +264,58 @@ export function sizeScale(nodes: CodeGraphViewNode[], sizeBy: SizeBy) {
   return (node: CodeGraphViewNode) => {
     const base = node.kind === "community" ? 6 : node.kind === "package" ? 2.5 : 3;
     return base + Math.sqrt(Math.max(0, valueOf(node)) / max) * 13;
+  };
+}
+
+/** How an edge relates to the node in focus: what it uses, or what uses it. */
+export type EdgeDirection = "uses" | "used-by";
+
+export function edgeDirection(
+  source: string,
+  target: string,
+  focus: string | null,
+): EdgeDirection | null {
+  if (!focus) return null;
+  if (source === focus) return "uses";
+  if (target === focus) return "used-by";
+  return null;
+}
+
+/**
+ * The two directions get two hues that stay apart for the common colour-vision
+ * deficiencies (the accent's blue-violet against amber), so "what this needs"
+ * and "what needs this" read at a glance instead of from the arrowheads.
+ */
+export function directionColor(direction: EdgeDirection, theme: GraphTheme): string {
+  return direction === "uses" ? theme.accent : theme.warning;
+}
+
+/** Areas and folders are groups: they draw in bold, with how many files they hold. */
+function groupLabel(data: Record<string, unknown>): { text: string; strong: boolean } {
+  const label = typeof data.label === "string" ? data.label : "";
+  const strong = data.kind === "community" || data.kind === "directory";
+  const files = typeof data.files === "number" && data.files > 0 ? data.files : null;
+  return { text: strong && files ? `${label} · ${files}` : label, strong };
+}
+
+/**
+ * Node labels with a halo in the surface colour, so a label stays readable
+ * where it crosses edges and other nodes in both themes.
+ */
+export function themedLabel(theme: GraphTheme): NodeLabelDrawingFunction {
+  return (context, data, settings) => {
+    if (!data.label) return;
+    const { text, strong } = groupLabel(data as Record<string, unknown>);
+    const size = settings.labelSize + (strong ? 1 : 0);
+    context.font = `${strong ? 650 : settings.labelWeight} ${size}px ${settings.labelFont}`;
+    const x = data.x + data.size + 3;
+    const y = data.y + size / 3;
+    context.lineJoin = "round";
+    context.lineWidth = 3;
+    context.strokeStyle = theme.surface;
+    context.strokeText(text, x, y);
+    context.fillStyle = strong ? theme.text : mix(theme.text, theme.surface, 0.12);
+    context.fillText(text, x, y);
   };
 }
 

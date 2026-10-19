@@ -11,10 +11,13 @@ import {
 import { fenced, fenceLanguage, sliceLines } from "./CodePreview";
 import {
   buildLegend,
+  directionColor,
+  edgeDirection,
   edgeGroupOf,
   mix,
   sizeScale,
   themedHover,
+  themedLabel,
   toSvg,
   type GraphTheme,
 } from "./graphStyle";
@@ -242,5 +245,69 @@ describe("the hover label", () => {
     expect(fills).not.toContain("#FFF");
     expect(fills[0]).toBe(mix("#101010", "#eeeeee", 0.08));
     expect(fills[fills.length - 1]).toBe("#eeeeee");
+  });
+});
+
+describe("reading connections", () => {
+  it("tells what the node in focus uses from what uses it", () => {
+    expect(edgeDirection("a", "b", "a")).toBe("uses");
+    expect(edgeDirection("b", "a", "a")).toBe("used-by");
+    expect(edgeDirection("b", "c", "a")).toBeNull();
+    expect(edgeDirection("a", "b", null)).toBeNull();
+  });
+
+  it("gives the two directions two different hues", () => {
+    expect(directionColor("uses", theme)).toBe(theme.accent);
+    expect(directionColor("used-by", theme)).toBe(theme.warning);
+    expect(directionColor("uses", theme)).not.toBe(directionColor("used-by", theme));
+  });
+});
+
+describe("node labels", () => {
+  const settings = { labelSize: 12, labelWeight: "normal", labelFont: "sans-serif" };
+  type LabelSettings = Parameters<ReturnType<typeof themedLabel>>[2];
+
+  function draw(data: Record<string, unknown>) {
+    const calls: { op: string; text: string; style: string; font: string }[] = [];
+    const context = {
+      font: "",
+      fillStyle: "",
+      strokeStyle: "",
+      lineWidth: 0,
+      lineJoin: "",
+      strokeText(text: string) {
+        calls.push({ op: "stroke", text, style: this.strokeStyle, font: this.font });
+      },
+      fillText(text: string) {
+        calls.push({ op: "fill", text, style: this.fillStyle, font: this.font });
+      },
+    };
+    themedLabel(theme)(
+      context as unknown as CanvasRenderingContext2D,
+      { x: 0, y: 0, size: 4, color: "#ff0000", label: null, ...data } as Parameters<
+        ReturnType<typeof themedLabel>
+      >[1],
+      settings as unknown as LabelSettings,
+    );
+    return calls;
+  }
+
+  it("draws a halo in the surface colour under every label", () => {
+    const calls = draw({ label: "core.py", kind: "file" });
+
+    expect(calls.map((call) => call.op)).toEqual(["stroke", "fill"]);
+    expect(calls[0].style).toBe(theme.surface);
+    expect(calls[1].text).toBe("core.py");
+  });
+
+  it("sets folders and areas in bold with how many files they hold", () => {
+    const calls = draw({ label: "backend", kind: "directory", files: 12 });
+
+    expect(calls[1].text).toBe("backend · 12");
+    expect(calls[1].font).toMatch(/^650 13px/);
+  });
+
+  it("draws nothing for a node without a label", () => {
+    expect(draw({ label: null })).toEqual([]);
   });
 });

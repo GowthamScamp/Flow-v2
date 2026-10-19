@@ -13,6 +13,16 @@ import { Composer } from "./Composer";
 import { ResearchRunDock } from "./research/ResearchRunDock";
 import { MarkdownMessage } from "./MarkdownMessage";
 
+/** Within this of the end, the reader is "at the latest" and it follows again. */
+const RESUME_PX = 8;
+
+function prefersReducedMotion(): boolean {
+  return (
+    document.documentElement.classList.contains("reduced-motion") ||
+    window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true
+  );
+}
+
 const STARTERS: Record<"chat" | "coding" | "research", string[]> = {
   chat: [
     "Help me think through a decision I am weighing",
@@ -48,7 +58,22 @@ export function Conversation({ workspaceId }: { workspaceId?: string }) {
   const contextSummary = useSession((state) => state.contextSummary);
   const contextSummarySource = useSession((state) => state.contextSummarySource);
   const scrollerRef = useRef<HTMLDivElement>(null);
-  const [following, setFollowing] = useState(true);
+  const transcriptRef = useRef<HTMLDivElement>(null);
+  // Whether new output keeps the view pinned to the end. The ref is the truth:
+  // the input handlers below change it synchronously, so a frame already
+  // scheduled to follow the tail sees the reader's scroll before it runs. The
+  // state only drives the "Jump to latest" button.
+  const followingRef = useRef(true);
+  const [following, setFollowingState] = useState(true);
+  const setFollowing = useCallback((next: boolean) => {
+    followingRef.current = next;
+    setFollowingState(next);
+  }, []);
+  // The offset this component last scrolled to itself: that scroll event is
+  // ours, not the reader's.
+  const ownScrollRef = useRef<number | null>(null);
+  const lastTopRef = useRef(0);
+  const frameRef = useRef(0);
   const contextRatio = usage?.budget ? usage.context / usage.budget : 0;
   const rows = useVirtualizer({
     count: itemIds.length,
@@ -67,15 +92,9 @@ export function Conversation({ workspaceId }: { workspaceId?: string }) {
     overscan: 8,
   });
 
-  // `useVirtualizer` returns a fresh object on every render, so it must never be
-  // an effect dependency — the effect would then run on every render, including
-  // the renders caused by scrolling itself.
-  const rowsRef = useRef(rows);
-  rowsRef.current = rows;
-
   useEffect(() => {
     setFollowing(true);
-  }, [sessionId]);
+  }, [sessionId, setFollowing]);
 
   // Coming back to a conversation (mode switch, reopen) lands where you were,
   // unless you were following the latest output, which stays the default.
@@ -87,36 +106,120 @@ export function Conversation({ workspaceId }: { workspaceId?: string }) {
     if (!memory || memory.atBottom) return;
     setFollowing(false);
     const frame = window.requestAnimationFrame(() => {
-      if (scrollerRef.current) scrollerRef.current.scrollTop = memory.top;
+      if (!scrollerRef.current) return;
+      ownScrollRef.current = memory.top;
+      scrollerRef.current.scrollTop = memory.top;
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [sessionId, itemIds.length]);
+  }, [sessionId, itemIds.length, setFollowing]);
 
+  /**
+   * Pin the view to the end, at most once per frame.
+   *
+   * This used to call the virtualizer's `scrollToIndex` on every token. That
+   * re-anchors over several frames while it measures, and each call cancelled
+   * the browser's smooth wheel scroll -- so a reader scrolling up mid-answer was
+   * pulled straight back down. Setting the offset directly, after the reader's
+   * input has had its say, cannot fight them.
+   */
   const followTail = useCallback(() => {
-    const count = useSession.getState().timeline.length;
-    if (count) rowsRef.current.scrollToIndex(count - 1, { align: "end" });
+    if (frameRef.current) return;
+    frameRef.current = window.requestAnimationFrame(() => {
+      frameRef.current = 0;
+      const element = scrollerRef.current;
+      if (!element || !followingRef.current) return;
+      const end = Math.max(0, element.scrollHeight - element.clientHeight);
+      if (Math.abs(element.scrollTop - end) < 1) return;
+      ownScrollRef.current = end;
+      element.scrollTop = end;
+    });
   }, []);
+
+  useEffect(() => () => window.cancelAnimationFrame(frameRef.current), []);
+
+  // Rows are measured after they render, so the transcript keeps growing after
+  // the update that added the text; follow every change of its height.
+  useEffect(() => {
+    const element = transcriptRef.current;
+    if (!element || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (followingRef.current) followTail();
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [followTail]);
+
+  // The reader's intent to look back releases the tail at once, however close
+  // to the end they still are: a wheel or trackpad flick moves only a few
+  // pixels before the next token would otherwise pull the view down again.
+  useEffect(() => {
+    const element = scrollerRef.current;
+    if (!element) return;
+    let touchY: number | null = null;
+    const release = () => {
+      if (followingRef.current) setFollowing(false);
+    };
+    const onWheel = (event: WheelEvent) => {
+      if (event.deltaY < 0) release();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "PageUp" || event.key === "ArrowUp" || event.key === "Home") release();
+    };
+    const onTouchStart = (event: TouchEvent) => {
+      touchY = event.touches[0]?.clientY ?? null;
+    };
+    const onTouchMove = (event: TouchEvent) => {
+      const y = event.touches[0]?.clientY;
+      // The finger moving down drags the content down: back through the answer.
+      if (touchY !== null && y !== undefined && y > touchY + 4) release();
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      // Past the content box is the scrollbar: its thumb or arrows.
+      if (event.offsetX >= element.clientWidth) release();
+    };
+    element.addEventListener("wheel", onWheel, { passive: true });
+    element.addEventListener("keydown", onKeyDown);
+    element.addEventListener("touchstart", onTouchStart, { passive: true });
+    element.addEventListener("touchmove", onTouchMove, { passive: true });
+    element.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      element.removeEventListener("wheel", onWheel);
+      element.removeEventListener("keydown", onKeyDown);
+      element.removeEventListener("touchstart", onTouchStart);
+      element.removeEventListener("touchmove", onTouchMove);
+      element.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [setFollowing]);
 
   function onScroll() {
     const element = scrollerRef.current;
     if (!element) return;
-    const atBottom = element.scrollHeight - element.scrollTop - element.clientHeight < 96;
-    // Only re-render on an actual edge crossing. Setting state on every scroll
-    // event would re-render mid-gesture and stutter the scroll.
-    setFollowing((current) => (current === atBottom ? current : atBottom));
+    const top = element.scrollTop;
+    const distance = element.scrollHeight - top - element.clientHeight;
+    const own = ownScrollRef.current !== null && Math.abs(top - ownScrollRef.current) < 2;
+    if (own) {
+      ownScrollRef.current = null;
+    } else if (followingRef.current) {
+      // Any other way of moving back (scrollbar arrows, autoscroll, find in
+      // page) also lets go. A shrinking row clamps the offset upward too, but
+      // leaves the view at the end, which is not a reason to stop following.
+      if (top < lastTopRef.current - 2 && distance > RESUME_PX) setFollowing(false);
+    } else if (distance <= RESUME_PX) {
+      setFollowing(true);
+    }
+    lastTopRef.current = top;
     if (sessionId && restoredFor.current === sessionId) {
-      rememberScroll(sessionId, { top: element.scrollTop, atBottom });
+      rememberScroll(sessionId, { top, atBottom: distance <= RESUME_PX });
     }
   }
 
   function jumpToLatest() {
     setFollowing(true);
-    if (itemIds.length) {
-      rows.scrollToIndex(itemIds.length - 1, {
-        align: "end",
-        behavior: "smooth",
-      });
-    }
+    const element = scrollerRef.current;
+    if (!element) return;
+    const end = Math.max(0, element.scrollHeight - element.clientHeight);
+    ownScrollRef.current = end;
+    element.scrollTo({ top: end, behavior: prefersReducedMotion() ? "auto" : "smooth" });
   }
 
   return (
@@ -165,6 +268,7 @@ export function Conversation({ workspaceId }: { workspaceId?: string }) {
       )}
       <div className="conversation-scroll" ref={scrollerRef} onScroll={onScroll}>
         <div
+          ref={transcriptRef}
           className={`transcript ${itemIds.length ? "virtual-transcript" : ""}`}
           style={itemIds.length ? { height: rows.getTotalSize() } : undefined}
         >

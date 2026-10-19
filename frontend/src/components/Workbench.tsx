@@ -61,7 +61,6 @@ export function Workbench({
   const mode = useSession((state) => state.mode);
   const sessionId = useSession((state) => state.sessionId);
   const connected = useSession((state) => state.connected);
-  const usage = useSession((state) => state.usage);
   const startConversation = useSession((state) => state.startConversation);
   const runtimeSignal = useSession(
     (state) =>
@@ -77,6 +76,7 @@ export function Workbench({
   const artifactOpen = useApp((state) => state.artifactOpen);
   const runtimeOpen = useApp((state) => state.runtimeOpen);
   const toggleSidebar = useApp((state) => state.toggleSidebar);
+  const setSidebarOpen = useApp((state) => state.setSidebarOpen);
   const toggleArtifact = useApp((state) => state.toggleArtifact);
   const toggleRuntime = useApp((state) => state.toggleRuntime);
   const setArtifactOpen = useApp((state) => state.setArtifactOpen);
@@ -98,6 +98,15 @@ export function Workbench({
     if (compact) setDrawerOpen((open) => !open);
     else toggleSidebar();
   }, [compact, toggleSidebar]);
+  // The sidebar's own close button. It unmounts with the column, so focus moves
+  // to the top bar's button that brings it back rather than being dropped.
+  const closeSidebar = useCallback(() => {
+    if (compact) setDrawerOpen(false);
+    else setSidebarOpen(false);
+    window.requestAnimationFrame(() =>
+      document.querySelector<HTMLButtonElement>("[data-sidebar-toggle]")?.focus(),
+    );
+  }, [compact, setSidebarOpen]);
   const [palette, setPalette] = useState(false);
   const [conversationSettingsOpen, setConversationSettingsOpen] = useState(false);
   const [branch, setBranch] = useState<string | null>(null);
@@ -422,6 +431,8 @@ export function Workbench({
           if (id === requestedSessionId || id === sessionId) newConversation();
         }}
         newSessionShortcut={formatShortcut(shortcuts, "new_session")}
+        onClose={closeSidebar}
+        closeShortcut={formatShortcut(shortcuts, "toggle_sidebar")}
       />
     </ErrorBoundary>
   );
@@ -515,7 +526,6 @@ export function Workbench({
           workspace?.permission_mode ??
           bootstrap.settings.default_permission_mode
         }
-        usage={usage}
         paletteShortcut={formatShortcut(shortcuts, "command_palette")}
         onOpenPalette={() => setPalette(true)}
         onToggleSidebar={toggleSidebarForLayout}

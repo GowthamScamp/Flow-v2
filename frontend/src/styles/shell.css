@@ -544,28 +544,6 @@
   white-space: nowrap;
 }
 
-.context-meter {
-  position: relative;
-  isolation: isolate;
-  min-width: 3.25rem;
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: 99px;
-  padding: 2px var(--flow-space-2);
-  background: var(--surface-subtle);
-  color: var(--text-faint);
-  text-align: center;
-  font-family: var(--flow-font-code);
-  font-size: var(--text-xs);
-}
-
-.context-meter i {
-  position: absolute;
-  z-index: var(--z-below);
-  inset: 0 auto 0 0;
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
-}
-
 .posture {
   border: 1px solid var(--line);
   border-radius: 99px;

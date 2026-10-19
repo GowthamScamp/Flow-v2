@@ -1729,10 +1729,13 @@
    The index is built locally and drawn with WebGL (Sigma). The canvas is
    `aria-hidden`; the node list and details beside it are the map's keyboard
    and screen-reader interface and carry every action a click offers. */
+/* The graph fills the panel's height: a map squeezed into a fixed band left
+   the canvas small in a tall panel and short of the window when expanded. */
 .graph-panel {
-  display: grid;
-  gap: var(--flow-space-3);
-  align-content: start;
+  display: flex;
+  flex-direction: column;
+  gap: var(--flow-space-2);
+  height: 100%;
   min-height: 0;
 }
 
@@ -1847,6 +1850,18 @@
   min-height: 0;
 }
 
+.graph-tabpanel:not([hidden]) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  overflow: auto;
+}
+
+/* The map scrolls nothing itself: its regions do. */
+#graph-panel-map:not([hidden]) {
+  overflow: hidden;
+}
+
 .graph-map-loading {
   display: flex;
   align-items: center;
@@ -1862,19 +1877,36 @@
 }
 
 .cg-map {
-  display: grid;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
   gap: var(--flow-space-2);
   min-height: 0;
 }
 
-.cg-toolbar,
-.cg-controls {
+/* One row: what to look at, finding something, and the tools. */
+.cg-toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--flow-space-2) var(--flow-space-3);
+  gap: var(--flow-space-2);
   color: var(--text-soft);
   font-size: var(--text-sm);
+}
+
+.cg-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--flow-space-2);
+  margin-left: auto;
+}
+
+.cg-icon-tool {
+  justify-content: center;
+  width: var(--row-md);
+  height: var(--row-md);
+  padding: 0;
 }
 
 .cg-breadcrumb {
@@ -2006,13 +2038,7 @@
   white-space: nowrap;
 }
 
-.cg-controls label {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.cg-controls select {
+.cg-export select {
   height: var(--row-md);
   padding: 0 var(--flow-space-1);
   border: 1px solid var(--line);
@@ -2081,7 +2107,6 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  margin-left: auto;
 }
 
 .cg-tool {
@@ -2106,28 +2131,73 @@
   color: var(--text);
 }
 
-/* Layout, colour, size and what to hide: folded behind "Display". */
-.cg-display {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--flow-space-2) var(--flow-space-3);
-  padding: var(--flow-space-2);
+/* Cards over the map's top right: the display options and the help. They
+   float, so opening one never pushes the canvas down. */
+.cg-card {
+  position: absolute;
+  top: var(--flow-space-2);
+  right: var(--flow-space-2);
+  z-index: var(--z-floating);
+  display: grid;
+  gap: var(--flow-space-2);
+  width: min(19rem, calc(100% - 4rem));
+  max-height: calc(100% - var(--flow-space-4));
+  overflow-y: auto;
+  padding: var(--flow-space-2) var(--flow-space-3) var(--flow-space-3);
   border: 1px solid var(--line);
   border-radius: var(--flow-radius-sm);
-  background: var(--surface-subtle);
+  background: var(--surface-raised);
   color: var(--text-soft);
   font-size: var(--text-sm);
+  box-shadow: var(--shadow-menu);
 }
 
-.cg-display[hidden] {
+.cg-card[hidden] {
   display: none;
 }
 
-.cg-display label {
-  display: inline-flex;
+.cg-card-head {
+  display: flex;
   align-items: center;
-  gap: 4px;
+  justify-content: space-between;
+  gap: var(--flow-space-2);
+  color: var(--text);
+}
+
+.cg-card-head button {
+  display: grid;
+  place-items: center;
+  padding: 3px;
+  border: 0;
+  border-radius: var(--flow-radius-xs);
+  background: transparent;
+  color: var(--text-soft);
+}
+
+.cg-card-head button:hover {
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+
+.cg-display label {
+  display: grid;
+  grid-template-columns: 4.5rem minmax(0, 1fr);
+  align-items: center;
+  gap: var(--flow-space-2);
+}
+
+.cg-help ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 1.1rem;
+  line-height: var(--leading-snug);
+}
+
+.cg-help em {
+  color: var(--text);
+  font-style: normal;
+  font-weight: 600;
 }
 
 .cg-display select {
@@ -2170,19 +2240,189 @@
 
 .cg-body {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 15rem;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr) clamp(16rem, 30%, 22rem);
   gap: var(--flow-space-2);
-  min-height: 0;
+  min-height: 18rem;
 }
 
 .cg-stage {
   position: relative;
-  height: clamp(22rem, 60vh, 48rem);
   min-width: 0;
+  min-height: 16rem;
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: var(--flow-radius-sm);
   background: var(--surface);
+}
+
+/* A narrow map (the side panel): the list and details go under the map, at
+   full width, instead of squeezing it into a third of the panel. They can
+   fold away to give the map the whole height. */
+.cg-map.cg-map-narrow .cg-body {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(14rem, 3fr) minmax(0, 2fr);
+}
+
+.cg-map.cg-map-narrow .cg-body-folded {
+  grid-template-rows: minmax(14rem, 1fr) auto;
+}
+
+.cg-side-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 6px;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--flow-radius-xs);
+  background: var(--surface);
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+}
+
+.cg-side-toggle:hover {
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+
+/* While the graph loads: a few faint nodes where the map will be. */
+.cg-skeleton {
+  background: transparent;
+}
+
+.cg-skeleton i {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--surface-subtle);
+  box-shadow: 0 0 0 1px var(--line);
+  animation: cg-pulse 1.4s var(--ease-standard) infinite;
+}
+
+.cg-skeleton i:nth-of-type(1) {
+  top: 32%;
+  left: 28%;
+  width: 22px;
+  height: 22px;
+}
+
+.cg-skeleton i:nth-of-type(2) {
+  top: 52%;
+  left: 46%;
+  animation-delay: 0.2s;
+}
+
+.cg-skeleton i:nth-of-type(3) {
+  top: 28%;
+  left: 62%;
+  width: 18px;
+  height: 18px;
+  animation-delay: 0.4s;
+}
+
+.cg-skeleton i:nth-of-type(4) {
+  top: 66%;
+  left: 30%;
+  animation-delay: 0.6s;
+}
+
+.cg-skeleton i:nth-of-type(5) {
+  top: 64%;
+  left: 68%;
+  width: 10px;
+  height: 10px;
+  animation-delay: 0.8s;
+}
+
+@keyframes cg-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cg-skeleton i {
+    animation: none;
+  }
+}
+
+/* What a hovered node uses and what uses it, without leaving the map. */
+.cg-hover-card {
+  position: absolute;
+  z-index: var(--z-floating);
+  display: grid;
+  gap: 3px;
+  width: max-content;
+  max-width: 15rem;
+  padding: 6px var(--flow-space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--flow-radius-sm);
+  background: var(--surface-raised);
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+  box-shadow: var(--shadow-menu);
+  pointer-events: none;
+}
+
+.cg-hover-card strong {
+  overflow: hidden;
+  color: var(--text);
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cg-hover-meta {
+  overflow: hidden;
+  font-family: var(--flow-font-code);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cg-hover-links,
+.cg-direction-key {
+  display: flex;
+  gap: var(--flow-space-2);
+}
+
+.cg-hover-links span,
+.cg-direction-key span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cg-hover-links i,
+.cg-direction-key i {
+  width: 12px;
+  height: 3px;
+  border-radius: 2px;
+}
+
+.cg-hover-hint {
+  color: var(--text-faint);
+}
+
+.cg-direction-key {
+  position: absolute;
+  top: var(--flow-space-2);
+  left: 50%;
+  z-index: var(--z-raised);
+  padding: 2px var(--flow-space-2);
+  transform: translateX(-50%);
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: var(--surface-raised);
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+  pointer-events: none;
+  box-shadow: var(--shadow-1);
 }
 
 .cg-stage:focus-visible {
@@ -2288,7 +2528,7 @@
   align-content: start;
   gap: var(--flow-space-2);
   min-width: 0;
-  max-height: clamp(22rem, 60vh, 48rem);
+  min-height: 0;
   overflow-y: auto;
 }
 
@@ -2643,32 +2883,6 @@
 .graph-panel-expanded .cg-insights > section:first-child,
 .graph-panel-expanded .cg-insights > .cg-note {
   grid-column: 1 / -1;
-}
-
-/* A narrow window: the list goes under the map, which keeps most of the
-   height; the minimap would only cover nodes. */
-@container artifact (max-width: 52rem) {
-  .graph-panel-expanded .cg-body {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(16rem, 1fr) minmax(0, 14rem);
-  }
-
-  .graph-panel-expanded .cg-side {
-    overflow-y: auto;
-  }
-
-  .cg-minimap {
-    display: none;
-  }
-}
-
-.graph-panel-expanded .cg-stage {
-  height: auto;
-  min-height: 16rem;
-}
-
-.graph-panel-expanded .cg-side {
-  max-height: none;
 }
 
 .graph-expand {

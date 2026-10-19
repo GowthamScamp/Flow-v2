@@ -7,7 +7,6 @@ import { ResearchOptions } from "./research/ResearchOptions";
 import { FOCUS_COMPOSER_EVENT, useComposer } from "../store/composer";
 import type { AttachmentInfo } from "../ws/events";
 import { AttachmentChip } from "./MessageControls";
-import { usageLabel } from "./UsageDetails";
 import {
   applyMention,
   completedMentions,
@@ -109,8 +108,6 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const busy = useSession((s) => s.busy);
-  const usage = useSession((s) => s.usage);
-  const usageTotals = useSession((s) => s.usageTotals);
   const submitting = useSession((s) => s.submitting);
   const stopping = useSession((s) => s.stopping);
   const connected = useSession((s) => s.connected);
@@ -742,19 +739,6 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
       <p className="composer-hint" aria-hidden>
         <kbd>Enter</kbd> to send · <kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line
       </p>
-      {usageTotals && usageTotals.calls > 0 && (
-        <p className="composer-context">Run: {usageLabel(usageTotals)}</p>
-      )}
-      {usage && (
-        <p className="composer-context" role="status">
-          Context {usage.estimated || text.length ? "≈ " : ""}
-          {(
-            usage.context + Math.ceil(new TextEncoder().encode(text).length / 3.5)
-          ).toLocaleString()}{" "}
-          / {usage.budget.toLocaleString()} tokens
-          {usage.reserve ? ` · ${usage.reserve.toLocaleString()} reserved for the answer` : ""}
-        </p>
-      )}
     </div>
   );
 }

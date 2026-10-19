@@ -1,8 +1,9 @@
-import { Plus, Settings, ShieldCheck } from "lucide-react";
+import { PanelLeftClose, Plus, Settings, ShieldCheck } from "lucide-react";
 import { FlowLogo } from "./brand/FlowLogo";
 import { ModeSwitcher } from "./ModeSwitcher";
 import { SessionList } from "./SessionList";
 import { ThemeToggle } from "./ThemeToggle";
+import { Tip } from "./Tip";
 
 export type SidebarMode = "coding" | "research" | "chat";
 
@@ -23,6 +24,8 @@ export function SessionSidebar({
   auditActive,
   newSessionShortcut,
   workspace,
+  onClose,
+  closeShortcut,
 }: {
   onNewConversation: () => void;
   mode: SidebarMode;
@@ -35,6 +38,9 @@ export function SessionSidebar({
   newSessionShortcut: string;
   /** The coding workspace in view; its history can be shown on its own. */
   workspace?: { id: string; name: string };
+  /** Hides the column (or the drawer below 1100px); the top bar brings it back. */
+  onClose?: () => void;
+  closeShortcut?: string;
 }) {
   return (
     <aside className="app-sidebar" aria-label="Conversations">
@@ -44,6 +50,18 @@ export function SessionSidebar({
           Flow
         </span>
         <ThemeToggle compact />
+        {onClose && (
+          <Tip label={closeShortcut ? `Close sidebar (${closeShortcut})` : "Close sidebar"}>
+            <button
+              type="button"
+              className="icon-button sidebar-close"
+              onClick={onClose}
+              aria-label="Close sidebar"
+            >
+              <PanelLeftClose aria-hidden size={16} />
+            </button>
+          </Tip>
+        )}
       </div>
 
       <ModeSwitcher current={mode} variant="sidebar" />

@@ -696,6 +696,22 @@
   border-radius: var(--flow-radius-xs);
 }
 
+/* A preview cannot paint with `var(--accent)`: that alias is computed where it
+   is declared, on :root, and children inherit the resulting colour. The
+   `--flow-accent-*` ramp a preview element carries (from its data-theme-family
+   or data-accent) never reached it, so every swatch showed the active accent.
+   Each preview resolves the alias itself, with the same step the page uses. */
+.theme-family-swatches .theme-family-accent,
+.accent-swatch {
+  --swatch: var(--flow-accent-600);
+  background: var(--swatch);
+}
+
+.dark .theme-family-swatches .theme-family-accent,
+.dark .accent-swatch {
+  --swatch: var(--flow-accent-400);
+}
+
 /* Accent picker. The swatch carries both data-theme-family and data-accent so
    it resolves the hue exactly as the page would -- including "Family default",
    which sets no accent attribute and shows whatever the family itself picks. */
@@ -735,7 +751,11 @@
   flex: 0 0 auto;
   border: 1px solid color-mix(in srgb, var(--text) 18%, transparent);
   border-radius: 50%;
-  background: var(--accent);
+}
+
+.accent-card .accent-check {
+  margin-left: calc(var(--flow-space-1) * -1);
+  color: var(--accent);
 }
 
 .settings-hint {

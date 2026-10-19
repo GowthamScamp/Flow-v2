@@ -41,14 +41,20 @@ vi.mock("./SessionSidebar", () => ({
     onSessionDeleted,
     settingsActive,
     auditActive,
+    onClose,
+    closeShortcut,
   }: {
     onOpenSettings: () => void;
     onOpenAudit: () => void;
     onSessionDeleted?: (id: string) => void;
     settingsActive: boolean;
     auditActive: boolean;
+    onClose?: () => void;
+    closeShortcut?: string;
   }) => (
     <div>
+      <button onClick={onClose}>stub close sidebar</button>
+      <span data-testid="close-shortcut">{closeShortcut}</span>
       <button onClick={onOpenSettings}>stub settings</button>
       <button onClick={onOpenAudit}>stub audit</button>
       <button onClick={() => onSessionDeleted?.("open-session")}>stub delete open</button>
@@ -385,6 +391,15 @@ describe("Workbench sidebar wiring", () => {
     fireEvent.click(screen.getByText("stub delete open"));
 
     expect(startConversation).toHaveBeenCalledWith("coding");
+  });
+
+  it("closes the sidebar from its own button, and names the shortcut", () => {
+    renderWorkbench();
+
+    expect(screen.getByTestId("close-shortcut")).toHaveTextContent(/B$/);
+    fireEvent.click(screen.getByText("stub close sidebar"));
+
+    expect(useApp.getState().sidebarOpen).toBe(false);
   });
 
   it("stays put when a different conversation is deleted", () => {

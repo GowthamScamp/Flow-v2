@@ -209,6 +209,8 @@ async function openFirstNode() {
 
 describe("the code map", () => {
   beforeEach(() => {
+    // The key's open/closed choice is remembered between maps.
+    window.localStorage.removeItem("flow:code-map-key");
     useCodeGraphLive.getState().reset();
     useSession.setState({ artifacts: [] });
     useComposer.getState().setDraft("");
@@ -324,7 +326,9 @@ describe("the code map", () => {
     fireEvent.click(within(symbol).getByRole("button", { name: "Expand main" }));
     expect(await within(symbol).findByRole("button", { name: "run" })).toBeInTheDocument();
     expect(backend.codeGraphNode).toHaveBeenCalledWith("ws-1", "sym:app/main.py#main");
-  });
+    // The preview's highlighter is a lazy chunk; the wait above allows it ten
+    // seconds, so the test as a whole must allow more than the 5 s default.
+  }, 20_000);
 
   it("opens the folders level and toggles kinds of connection", async () => {
     render(<GraphPanel workspaceId="ws-1" />);
@@ -346,6 +350,72 @@ describe("the code map", () => {
         expect.objectContaining({ level: "folders", focus: undefined }),
       ),
     );
+  });
+
+  it("puts the list under a narrow map and folds it away", async () => {
+    // jsdom does no layout: report the side panel's width to the map.
+    const original = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class {
+      constructor(private readonly callback: ResizeObserverCallback) {}
+      observe(target: Element) {
+        this.callback(
+          [{ target, contentRect: { width: 480, height: 700 } } as ResizeObserverEntry],
+          this as unknown as ResizeObserver,
+        );
+      }
+      unobserve() {}
+      disconnect() {}
+    };
+    try {
+      const { container } = render(<GraphPanel workspaceId="ws-1" />);
+      await screen.findByRole("list", { name: /Nodes/ });
+      expect(container.querySelector(".cg-map")).toHaveClass("cg-map-narrow");
+
+      fireEvent.click(screen.getByRole("button", { name: "Hide the list" }));
+      expect(screen.queryByRole("list", { name: /Nodes/ })).not.toBeInTheDocument();
+      const show = screen.getByRole("button", { name: "Show the list" });
+      expect(show).toHaveAttribute("aria-expanded", "false");
+
+      fireEvent.click(show);
+      const list = await screen.findByRole("list", { name: /Nodes/ });
+      // Selecting a node shows its details in the same place.
+      fireEvent.click(within(list).getAllByRole("button")[0]);
+      expect(await screen.findByRole("region", { name: "Details for core.py" })).toBeVisible();
+      expect(screen.getByRole("button", { name: "Hide details" })).toBeInTheDocument();
+    } finally {
+      globalThis.ResizeObserver = original;
+    }
+  });
+
+  it("explains how to read the map, and closes the help on Escape", async () => {
+    render(<GraphPanel workspaceId="ws-1" />);
+    await screen.findByRole("list", { name: /Nodes/ });
+    const help = screen.getByRole("button", { name: "How to read and use the map" });
+
+    fireEvent.click(help);
+    expect(help).toHaveAttribute("aria-expanded", "true");
+    const card = screen.getByText("Reading the map").closest(".cg-card") as HTMLElement;
+    expect(card).toBeVisible();
+    expect(card).toHaveTextContent("Click a line between two dots");
+
+    fireEvent.keyDown(within(card).getByRole("button", { name: "Close the help" }), {
+      key: "Escape",
+    });
+    expect(card).not.toBeVisible();
+    expect(document.activeElement).toBe(help);
+  });
+
+  it("remembers whether the colour key was left open", async () => {
+    const first = render(<GraphPanel workspaceId="ws-1" />);
+    await screen.findByRole("list", { name: /Nodes/ });
+    fireEvent.click(screen.getByRole("button", { name: "Key" }));
+    expect(screen.getByRole("button", { name: "Hide key" })).toBeInTheDocument();
+    first.unmount();
+
+    render(<GraphPanel workspaceId="ws-1" />);
+    await screen.findByRole("list", { name: /Nodes/ });
+
+    expect(screen.getByRole("button", { name: "Hide key" })).toBeInTheDocument();
   });
 
   it("lights this conversation's changes and what depends on them", async () => {
