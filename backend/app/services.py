@@ -37,7 +37,11 @@ def get_provider_runtime() -> ProviderRuntimeService:
     global _provider_runtime, _provider_runtime_path
     path = Path(config_module.config.settings_db_path)
     if _provider_runtime is None or _provider_runtime_path != path:
-        _provider_runtime = ProviderRuntimeService(get_settings_service())
+        _provider_runtime = ProviderRuntimeService(
+            get_settings_service(),
+            data_dir=Path(config_module.config.data_dir),
+            manage_local_models=config_module.config.manage_local_models,
+        )
         _provider_runtime_path = path
     return _provider_runtime
 

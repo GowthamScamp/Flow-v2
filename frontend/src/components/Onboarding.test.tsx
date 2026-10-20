@@ -82,6 +82,13 @@ const bootstrap: Bootstrap = {
       clarify: true,
       worker_provider_id: null,
     },
+    local_models: {
+      start_ollama: true,
+      load_on_start: true,
+      keep_loaded: "until_close",
+      prepare_conversations: true,
+      think_by_default: false,
+    },
     code_graph: {
       enabled: true,
       auto_update: true,

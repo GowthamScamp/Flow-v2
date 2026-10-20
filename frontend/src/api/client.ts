@@ -2,6 +2,7 @@ import type {
   AppSettings,
   Bootstrap,
   ModelInfo,
+  ModelRuntimeStatus,
   OperationRecord,
   ProviderProfile,
   ProviderProfileCreateInput,
@@ -216,6 +217,22 @@ export const backend = {
         MODEL_LOAD_TIMEOUT_MS,
       )
     ).models,
+  providerRuntime: (id: string) =>
+    api<ModelRuntimeStatus>(`/providers/${encodeURIComponent(id)}/runtime`),
+  loadModel: (id: string) =>
+    api<ModelRuntimeStatus>(
+      `/providers/${encodeURIComponent(id)}/runtime/load`,
+      { method: "POST" },
+      MODEL_LOAD_TIMEOUT_MS,
+    ),
+  unloadModel: (id: string) =>
+    api<ModelRuntimeStatus>(`/providers/${encodeURIComponent(id)}/runtime/unload`, {
+      method: "POST",
+    }),
+  providerRuntimeLogs: (id: string, limit = 200) =>
+    api<{ provider_id: string; lines: string[] }>(
+      `/providers/${encodeURIComponent(id)}/runtime/logs?limit=${limit}`,
+    ),
   providerCatalog: async () =>
     (await api<{ presets: ProviderCatalogPreset[] }>("/providers/catalog")).presets,
   pullOllamaModel: (id: string, model: string) =>

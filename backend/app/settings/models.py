@@ -1111,6 +1111,9 @@ class ConversationSettings(StrictModel):
     #: A model id from the conversation's provider; None keeps the profile default.
     model: str | None = Field(default=None, min_length=1, max_length=200)
     effort: ReasoningEffort | None = None
+    #: The composer's Think toggle, for a local model that can think; None
+    #: follows ``LocalModelSettings.think_by_default``.
+    thinking: bool | None = None
     #: Added after the mode's own instructions, never replacing them.
     system_prompt: str | None = Field(default=None, max_length=16_000)
     preset_id: str | None = Field(default=None, max_length=64)
@@ -1139,6 +1142,22 @@ class ChatSettings(StrictModel):
         return value
 
 
+class LocalModelSettings(StrictModel):
+    """How Flow runs a model on this computer with Ollama (ADR-036)."""
+
+    #: Start `ollama serve` when nothing answers at the profile's loopback URL.
+    start_ollama: bool = True
+    #: Load the selected Ollama model into memory as Flow starts.
+    load_on_start: bool = True
+    #: How long a loaded model stays in memory. "until_close" keeps it while
+    #: Flow runs and unloads it when Flow exits.
+    keep_loaded: Literal["until_close", "until_unloaded", "30m", "5m"] = "until_close"
+    #: Read an open conversation into the model's cache before the next message.
+    prepare_conversations: bool = True
+    #: Let models that can think do so in conversations with no preference.
+    think_by_default: bool = False
+
+
 class AppSettings(StrictModel):
     schema_version: Literal[1] = 1
     onboarding_completed: bool = False
@@ -1150,6 +1169,7 @@ class AppSettings(StrictModel):
     permissions: PermissionSettings = Field(default_factory=PermissionSettings)
     agent: AgentLimits = Field(default_factory=AgentLimits)
     research: ResearchSettings = Field(default_factory=ResearchSettings)
+    local_models: LocalModelSettings = Field(default_factory=LocalModelSettings)
     code_graph: CodeGraphSettings = Field(default_factory=CodeGraphSettings)
     privacy: PrivacySettings = Field(default_factory=PrivacySettings)
     memory: VectorMemorySettings = Field(default_factory=VectorMemorySettings)
@@ -1261,6 +1281,7 @@ __all__ = [
     "CodeGraphSettings",
     "DesktopSettings",
     "ExecutionProfile",
+    "LocalModelSettings",
     "MemorySecretUpdate",
     "ModelInfo",
     "PermissionCapability",

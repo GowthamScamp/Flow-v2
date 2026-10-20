@@ -44,6 +44,7 @@ from .audit import get_audit_log, redact_sensitive
 from .auth import auth_required, require_http_auth
 from .diagnostics import export_diagnostics
 from .llm.errors import ProviderError
+from .llm.ollama_runtime import ModelRuntimeStatus, RuntimeLogTail
 from .llm.registry import provider_catalog
 from .logging_security import reported_failure
 from .memory.db import ArtifactRow, SessionRow, SessionStore
@@ -453,6 +454,49 @@ async def pull_provider_model(
         return await get_operation_manager().start_ollama_pull(
             provider_id, request.model
         )
+    except Exception as exc:
+        raise _http_error(exc) from exc
+
+
+@router.get("/providers/{provider_id}/runtime", response_model=ModelRuntimeStatus)
+async def provider_runtime_status(provider_id: str) -> ModelRuntimeStatus:
+    """Whether the model is running, loading, in memory, or not (ADR-036)."""
+
+    try:
+        return await get_provider_runtime().runtime_status(provider_id)
+    except Exception as exc:
+        raise _http_error(exc) from exc
+
+
+@router.post("/providers/{provider_id}/runtime/load", response_model=ModelRuntimeStatus)
+async def load_provider_model(provider_id: str) -> ModelRuntimeStatus:
+    try:
+        return await get_provider_runtime().load_model(provider_id)
+    except Exception as exc:
+        raise _http_error(exc) from exc
+
+
+@router.post(
+    "/providers/{provider_id}/runtime/unload", response_model=ModelRuntimeStatus
+)
+async def unload_provider_model(provider_id: str) -> ModelRuntimeStatus:
+    try:
+        return await get_provider_runtime().unload_model(provider_id)
+    except Exception as exc:
+        raise _http_error(exc) from exc
+
+
+@router.get("/providers/{provider_id}/runtime/logs", response_model=RuntimeLogTail)
+async def provider_runtime_logs(
+    provider_id: str, limit: int = Query(default=200, ge=1, le=2_000)
+) -> RuntimeLogTail:
+    """The end of the log of an Ollama server Flow started, redacted."""
+
+    try:
+        lines = await asyncio.to_thread(
+            get_provider_runtime().runtime_logs, provider_id, limit=limit
+        )
+        return RuntimeLogTail(provider_id=provider_id, lines=lines)
     except Exception as exc:
         raise _http_error(exc) from exc
 

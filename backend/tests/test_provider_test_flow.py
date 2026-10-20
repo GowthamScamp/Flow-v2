@@ -71,6 +71,54 @@ async def test_ollama_test_now_runs_an_inference_probe(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_the_probe_loads_the_model_the_way_a_conversation_does(
+    tmp_path, monkeypatch
+):
+    """A test sending the model's own maximum context made Ollama load it a
+    second time, at 262k, before the first message (ADR-036)."""
+
+    service = _service(tmp_path)
+    created = service.create_provider(
+        ProviderProfileCreate(
+            id="ollama",
+            name="Ollama",
+            kind="ollama",
+            model="qwen3:8b",
+            context_window=262_144,
+        )
+    )
+    built: list[dict[str, object]] = []
+
+    class FakeOllamaClient:
+        async def list_models(self):
+            return [ModelInfo(id="qwen3:8b", name="qwen3:8b")]
+
+        async def show_model(self, model=None):
+            return ModelInfo(id="qwen3:8b", name="qwen3:8b")
+
+        async def probe_chat(self):
+            return None
+
+        async def aclose(self):
+            return None
+
+    def build(*args, **kwargs):
+        built.append(kwargs)
+        return FakeOllamaClient()
+
+    monkeypatch.setattr("app.llm.provider_service.build_provider_client", build)
+
+    result = await ProviderRuntimeService(service).test_provider(created.id)
+
+    assert result.ok is True
+    probe = built[-1]
+    settings = service.get_settings()
+    assert probe["context_limit"] == settings.agent.context_window
+    assert probe["keep_alive"] == -1
+    assert probe["think_by_default"] is False
+
+
+@pytest.mark.asyncio
 async def test_a_failing_ollama_probe_fails_the_test(tmp_path, monkeypatch):
     service = _service(tmp_path)
     created = service.create_provider(

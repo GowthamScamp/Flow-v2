@@ -277,6 +277,8 @@ export interface AppSettings {
     clarify: boolean;
     worker_provider_id: string | null;
   };
+  /** How Flow runs a model on this computer with Ollama (ADR-036). */
+  local_models: LocalModelSettings;
   code_graph: {
     enabled: boolean;
     auto_update: boolean;
@@ -320,8 +322,42 @@ export type ConversationEffort = "none" | "minimal" | "low" | "medium" | "high" 
 export interface ConversationSettings {
   model?: string | null;
   effort?: ConversationEffort | null;
+  /** The composer's Think toggle for a local model; null follows the default. */
+  thinking?: boolean | null;
   system_prompt?: string | null;
   preset_id?: string | null;
+}
+
+export interface LocalModelSettings {
+  /** Start `ollama serve` when nothing answers at the profile's address. */
+  start_ollama: boolean;
+  /** Load the selected Ollama model as Flow starts. */
+  load_on_start: boolean;
+  /** How long a loaded model stays in memory. */
+  keep_loaded: "until_close" | "until_unloaded" | "30m" | "5m";
+  /** Read an open conversation into the model's cache before the next message. */
+  prepare_conversations: boolean;
+  /** Let models that can think do so in conversations with no preference. */
+  think_by_default: boolean;
+}
+
+export type ModelRuntimeState = "offline" | "starting" | "loading" | "ready" | "unloaded" | "error";
+
+/** Where the selected model is: running, loading, in memory, or not. */
+export interface ModelRuntimeStatus {
+  provider_id: string;
+  kind: ProviderKind;
+  model: string;
+  state: ModelRuntimeState;
+  /** Flow started this Ollama server and stops it when Flow exits. */
+  managed: boolean;
+  message?: string | null;
+  size_bytes?: number | null;
+  vram_bytes?: number | null;
+  context_length?: number | null;
+  expires_at?: string | null;
+  /** The user unloaded it; only a message or Load brings it back. */
+  unloaded_by_user: boolean;
 }
 
 export interface ConversationPreset extends ConversationSettings {

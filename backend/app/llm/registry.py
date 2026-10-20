@@ -26,6 +26,10 @@ class ProviderBuildContext:
     api_key: str | None
     http_client: httpx.AsyncClient | None
     max_retries: int | None
+    #: Ollama only: how long the model stays loaded, and whether models that
+    #: can think do so by default (ADR-036).
+    keep_alive: int | str | None = None
+    think_by_default: bool = False
 
 
 ProviderBuilder = Callable[[ProviderBuildContext], LLMClient]
@@ -98,6 +102,8 @@ def _ollama(context: ProviderBuildContext) -> LLMClient:
         supports_reasoning=profile.capabilities.reasoning,
         max_retries=1 if context.max_retries is None else context.max_retries,
         client=context.http_client,
+        keep_alive=context.keep_alive,
+        think_by_default=context.think_by_default,
     )
 
 

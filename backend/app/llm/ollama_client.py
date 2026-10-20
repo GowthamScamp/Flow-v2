@@ -54,6 +54,10 @@ _MAX_JSON_RESPONSE_BYTES = 5_000_000
 _MAX_ERROR_RESPONSE_BYTES = 1_000_000
 _MAX_STREAM_LINE_BYTES = 1_000_000
 _MAX_STREAM_BYTES = 16_000_000
+#: How long a stream may stay silent. Ollama sends nothing while it reads the
+#: prompt, and on a CPU a long conversation takes minutes to read; the old 90 s
+#: read timeout ended such a turn as a failure, then retried it from scratch.
+STREAM_SILENCE_SECONDS = 600.0
 
 
 class OllamaClient:
@@ -73,8 +77,14 @@ class OllamaClient:
         base_backoff: float = 0.5,
         timeout: float = 90.0,
         client: httpx.AsyncClient | None = None,
+        keep_alive: int | str | None = None,
+        think_by_default: bool = False,
+        stream_timeout: float = STREAM_SILENCE_SECONDS,
     ) -> None:
         self._base_url = normalize_provider_base_url(ProviderKind.OLLAMA, base_url)
+        self._keep_alive = keep_alive
+        self._think_by_default = think_by_default
+        self._stream_timeout = max(1.0, float(stream_timeout))
         self._model = model.strip()
         self._context_window = context_window
         self._default_max_tokens = default_max_tokens
@@ -185,6 +195,32 @@ class OllamaClient:
             "Ollama inference health check ended without a completion.",
             code="provider_inference_probe_failed",
         )
+
+    async def prefill(self, request: CompletionRequest) -> int | None:
+        """Read ``request``'s prompt into Ollama's cache, generating one token.
+
+        Ollama keeps one prompt cache per loaded model and reuses the longest
+        prefix a new request shares with it. Sent with exactly the payload a
+        turn would send -- same options, tools and thinking -- a conversation's
+        system prompt, tools and history are read before the next message, and
+        that message starts from them. Returns how many prompt tokens Ollama
+        read, or None when it did not say.
+        """
+
+        if not self._model:
+            return None
+        request = prepare_request(
+            request, self._capabilities, self._reasoning, self._default_max_tokens
+        )
+        if request.tools and self._supports_tools is False:
+            return None
+        payload = self._chat_payload(request)
+        payload["stream"] = False
+        payload["options"]["num_predict"] = 1
+        body = await self._request_json(
+            "POST", "/api/chat", json_body=payload, time_limit=self._stream_timeout
+        )
+        return token_count(body.get("prompt_eval_count"))
 
     async def pull_model(
         self,
@@ -297,12 +333,9 @@ class OllamaClient:
             async for event in stream:
                 yield event
 
-    async def _stream_once(
-        self, request: CompletionRequest
-    ) -> AsyncGenerator[StreamEvent, None]:
-        request = prepare_request(
-            request, self._capabilities, self._reasoning, self._default_max_tokens
-        )
+    def _chat_payload(self, request: CompletionRequest) -> dict[str, Any]:
+        """The /api/chat body for a prepared request, shared with prefill()."""
+
         options: dict[str, Any] = {
             "temperature": request.temperature
             if request.temperature is not None
@@ -326,12 +359,27 @@ class OllamaClient:
             )
         if request.tools and request.tool_choice != "none":
             payload["tools"] = to_openai_tools(request.tools)
-        if self._supports_reasoning and not self._capabilities.reasoning_efforts:
-            # Opt in explicitly: Ollama returns thinking in its own field rather
-            # than inline, but only when asked, and it rejects the flag outright
-            # on models without the capability -- so this is gated on /api/show
-            # having reported it, never sent speculatively.
-            payload["think"] = True
+        efforts = self._capabilities.reasoning_efforts
+        if self._supports_reasoning and not efforts:
+            # Ollama returns thinking in its own field, but only when asked, and
+            # rejects the flag on models without the capability -- so it is
+            # sent only once /api/show has reported it. Thinking is off unless
+            # the conversation turns it on (any reasoning option does) or the
+            # user wants it everywhere: on a CPU the thinking is most of the
+            # wait for an answer (ADR-036).
+            payload["think"] = request.reasoning is not None or self._think_by_default
+        elif (
+            self._supports_reasoning
+            and efforts
+            and "none" in efforts
+            and request.reasoning is None
+            and not self._think_by_default
+        ):
+            payload["think"] = False
+        if self._keep_alive is not None:
+            # Without it Ollama applies its own five-minute default, and the
+            # model leaves memory between two messages.
+            payload["keep_alive"] = self._keep_alive
         if request.reasoning is not None:
             if request.reasoning.thinking_budget is not None or (
                 request.reasoning.effort not in {None, "none"}
@@ -350,6 +398,15 @@ class OllamaClient:
                 payload["think"] = False
             elif request.reasoning.effort is not None:
                 payload["think"] = request.reasoning.effort
+        return payload
+
+    async def _stream_once(
+        self, request: CompletionRequest
+    ) -> AsyncGenerator[StreamEvent, None]:
+        request = prepare_request(
+            request, self._capabilities, self._reasoning, self._default_max_tokens
+        )
+        payload = self._chat_payload(request)
 
         content_parts: list[str] = []
         reasoning_parts: list[str] = []
@@ -365,6 +422,7 @@ class OllamaClient:
             self._url("/api/chat"),
             json=payload,
             headers=self._headers("application/x-ndjson"),
+            timeout=httpx.Timeout(self._stream_timeout, connect=10.0),
         ) as response:
             if response.status_code >= 400:
                 body = await _bounded_response_json(response)
@@ -506,15 +564,22 @@ class OllamaClient:
         )
 
     async def _request_json(
-        self, method: str, path: str, *, json_body: dict[str, Any] | None = None
+        self,
+        method: str,
+        path: str,
+        *,
+        json_body: dict[str, Any] | None = None,
+        time_limit: float | None = None,
     ) -> dict[str, Any]:
+        limit = self._total_timeout if time_limit is None else time_limit
         try:
-            async with asyncio.timeout(self._total_timeout):
+            async with asyncio.timeout(limit):
                 async with self._client.stream(
                     method,
                     self._url(path),
                     json=json_body,
                     headers=self._headers("application/json"),
+                    timeout=httpx.Timeout(limit, connect=10.0),
                 ) as response:
                     if response.status_code >= 400:
                         body = await _bounded_response_json(response)

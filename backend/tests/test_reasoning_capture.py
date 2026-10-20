@@ -14,6 +14,7 @@ later-turn history is used.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 import httpx
 import pytest
@@ -27,6 +28,7 @@ from app.llm.base import (
     StreamReasoningDelta,
     StreamTextDelta,
 )
+from app.llm.controls import ReasoningOptions
 from app.llm.ollama_client import OllamaClient
 from app.llm.openai_compatible_client import OpenAICompatibleClient
 from app.settings.models import ProviderKind
@@ -304,11 +306,24 @@ async def test_ollama_asks_for_thinking_only_from_a_capable_model():
         await _collect(capable, REQUEST)
         plain = OllamaClient(model="llama3:8b", client=http, max_retries=0)
         await _collect(plain, REQUEST)
+        everywhere = OllamaClient(
+            model="qwen3:8b",
+            client=http,
+            max_retries=0,
+            supports_reasoning=True,
+            think_by_default=True,
+        )
+        await _collect(everywhere, REQUEST)
+        await _collect(capable, replace(REQUEST, reasoning=ReasoningOptions()))
 
-    assert seen[0]["think"] is True
+    # Off by default (ADR-036): on a CPU the thinking is most of the wait.
+    assert seen[0]["think"] is False
     # Ollama rejects the flag outright on a model without the capability, so an
     # unknown or absent capability must not send it speculatively.
     assert "think" not in seen[1]
+    # On when the user wants it everywhere, or the conversation asks for it.
+    assert seen[2]["think"] is True
+    assert seen[3]["think"] is True
 
 
 @pytest.mark.asyncio

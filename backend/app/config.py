@@ -27,6 +27,7 @@ _PREFIXED_FIELDS = {
     "allow_no_auth",
     "enable_demos",
     "enable_mock_search",
+    "manage_local_models",
     "desktop_log_path",
 }
 
@@ -97,6 +98,9 @@ class Config(BaseModel):
     allow_no_auth: bool = False
     enable_demos: bool = False
     enable_mock_search: bool = False
+    #: Start Ollama, preload the selected local model and unload it at exit
+    #: (ADR-036). Off for tests, which must never touch a real Ollama.
+    manage_local_models: bool = True
     qdrant_url: str = "http://127.0.0.1:6333"
     qdrant_api_key: str | None = Field(default=None, repr=False)
     qdrant_collection_prefix: str = "flow_live_test"
@@ -134,6 +138,7 @@ class Config(BaseModel):
         "allow_host_execution",
         "enable_demos",
         "enable_mock_search",
+        "manage_local_models",
         mode="before",
     )
     @classmethod

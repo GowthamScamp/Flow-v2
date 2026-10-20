@@ -23,7 +23,7 @@ from .models import (
     utc_now,
 )
 
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 
 #: Columns added in v7 for the Perplexica model overrides. `optimization_mode`
 #: is non-nullable in the model, so existing rows need a value rather than NULL.
@@ -682,6 +682,17 @@ class SettingsStore:
                     (13, utc_now().isoformat()),
                 )
                 conn.execute("PRAGMA user_version = 13")
+                current = 13
+            if current < 14:
+                # No DDL: a fence, as v6 was. The settings payload gained
+                # `local_models` (ADR-036), which an older binary's strict
+                # model would reject at load instead of failing with the clear
+                # "newer than supported" error.
+                conn.execute(
+                    "INSERT OR REPLACE INTO settings_migrations VALUES (?, ?)",
+                    (14, utc_now().isoformat()),
+                )
+                conn.execute("PRAGMA user_version = 14")
 
     # -- global application settings -------------------------------------
 

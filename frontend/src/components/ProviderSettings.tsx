@@ -31,6 +31,9 @@ interface Props {
 const TEST_FAILURE_HINTS: Record<string, string> = {
   provider_configuration_error: "Check the model, endpoint and generation controls in Edit.",
   ollama_unavailable: "Start the Ollama daemon, then test again.",
+  ollama_not_installed: "Install Ollama from ollama.com; Flow starts it for you after that.",
+  ollama_start_failed:
+    "Ollama would not start. Its own message is above; Diagnostics has the full log.",
   ollama_error: "Ollama answered with an error. Its own message is above.",
   model_missing: "Pull the model first - use Pull below, or `ollama pull <model>`.",
   provider_authentication_failed: "The provider rejected this API key. Check it in Edit.",

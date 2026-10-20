@@ -3,21 +3,34 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import logging
+from pathlib import Path
 from typing import Protocol, cast, runtime_checkable
 
 from ..audit import redact_sensitive
 from ..settings.models import (
+    AppSettings,
     ModelInfo,
     ProviderKind,
     ProviderProfile,
     ProviderTestResult,
 )
 from ..settings.service import SettingsService
+from ..settings.store import SettingsStoreError
 from .base import LLMClient
 from .errors import ProviderError
-from .factory import build_provider_client
+from .factory import build_provider_client, client_options
 from .ollama_client import OllamaClient
+from .ollama_runtime import (
+    LoadReason,
+    ModelRuntimeStatus,
+    OllamaRuntime,
+    StatusCallback,
+    local_options,
+)
+
+_log = logging.getLogger(__name__)
 
 
 @runtime_checkable
@@ -31,8 +44,98 @@ class ModelInspectionClient(Protocol):
 
 
 class ProviderRuntimeService:
-    def __init__(self, settings: SettingsService) -> None:
+    def __init__(
+        self,
+        settings: SettingsService,
+        *,
+        data_dir: Path | None = None,
+        manage_local_models: bool = False,
+    ) -> None:
         self.settings = settings
+        #: Off in tests: never start, load or unload a real Ollama (ADR-036).
+        self.manage_local_models = manage_local_models
+        self.ollama = OllamaRuntime(data_dir or Path.cwd() / "data")
+
+    def _app_settings(self) -> AppSettings | None:
+        try:
+            return self.settings.get_settings()
+        except SettingsStoreError:
+            _log.warning("Settings unavailable; using model defaults", exc_info=True)
+            return None
+
+    async def _ensure_ollama(self, profile: ProviderProfile) -> None:
+        """Start Ollama for a test or a discovery, when the user allows it."""
+
+        if profile.kind is not ProviderKind.OLLAMA or not self.manage_local_models:
+            return
+        settings = self._app_settings()
+        start = settings is not None and settings.local_models.start_ollama
+        await self.ollama.ensure_server(profile, start=start)
+
+    async def runtime_status(self, provider_id: str) -> ModelRuntimeStatus:
+        profile = self.settings.get_provider_profile(provider_id)
+        settings = self._app_settings()
+        start = bool(
+            self.manage_local_models
+            and (settings is None or settings.local_models.start_ollama)
+        )
+        return await self.ollama.status(profile, start_server=start)
+
+    async def ensure_model(
+        self,
+        profile: ProviderProfile,
+        *,
+        reason: LoadReason,
+        on_status: StatusCallback | None = None,
+    ) -> bool:
+        """Load ``profile``'s model with the options its requests will carry."""
+
+        settings = self._app_settings()
+        if settings is None or profile.kind is not ProviderKind.OLLAMA:
+            return False
+        options = local_options(profile, settings)
+        if not self.manage_local_models:
+            options = dataclasses.replace(options, start_server=False)
+        return await self.ollama.ensure_loaded(
+            profile, options, reason=reason, on_status=on_status
+        )
+
+    async def load_model(self, provider_id: str) -> ModelRuntimeStatus:
+        """Load now, for the Load button; a failure is a status, not an error."""
+
+        profile = self.settings.get_provider_profile(provider_id)
+        try:
+            await self.ensure_model(profile, reason="user")
+        except ProviderError as exc:
+            status = await self.ollama.status(profile)
+            return status.model_copy(update={"state": "error", "message": str(exc)})
+        return await self.ollama.status(profile)
+
+    async def unload_model(self, provider_id: str) -> ModelRuntimeStatus:
+        return await self.ollama.unload(self.settings.get_provider_profile(provider_id))
+
+    def runtime_logs(self, provider_id: str, *, limit: int = 200) -> list[str]:
+        profile = self.settings.get_provider_profile(provider_id)
+        return self.ollama.log_tail(profile.base_url or "", limit=limit)
+
+    async def preload_selected(self) -> None:
+        """At startup: load the selected local model, so the first message
+        does not wait for the weights to be read from disk."""
+
+        if not self.manage_local_models:
+            return
+        settings = self._app_settings()
+        if (
+            settings is None
+            or not settings.local_models.load_on_start
+            or settings.selected_provider_id is None
+        ):
+            return
+        try:
+            profile = self.settings.get_provider_profile(settings.selected_provider_id)
+            await self.ensure_model(profile, reason="startup")
+        except (ProviderError, SettingsStoreError, ValueError, LookupError):
+            _log.warning("Preloading the local model failed", exc_info=True)
 
     def build_client(self, provider_id: str) -> LLMClient:
         profile = self.settings.get_provider_profile(provider_id)
@@ -40,6 +143,7 @@ class ProviderRuntimeService:
 
     async def list_models(self, provider_id: str) -> list[ModelInfo]:
         profile = self.settings.get_provider_profile(provider_id)
+        await self._ensure_ollama(profile)
         client = build_provider_client(
             profile, secrets=self.settings.secrets, require_model=False
         )
@@ -101,6 +205,7 @@ class ProviderRuntimeService:
             await self._verify_credentials(profile)
 
             models = await self.list_models(provider_id)
+            settings = self._app_settings()
             inference_verified = False
             tools_verified = False
             if profile.model:
@@ -132,10 +237,17 @@ class ProviderRuntimeService:
                 # model, so an Ollama profile used to pass a test it had never
                 # generated a single token for.
                 if profile.kind in {ProviderKind.OLLAMA, ProviderKind.OPENROUTER}:
+                    if profile.kind is ProviderKind.OLLAMA and self.manage_local_models:
+                        # Loaded the way a conversation loads it, so the test
+                        # reports a load failure as one and leaves it ready.
+                        await self.ensure_model(profile, reason="user")
+                    # The options a conversation sends: a test with any other
+                    # num_ctx made Ollama load the model a second time.
                     client = build_provider_client(
                         profile,
                         secrets=self.settings.secrets,
                         max_retries=1,
+                        **client_options(settings),
                     )
                     try:
                         probe = getattr(client, "probe_chat", None)
@@ -221,7 +333,14 @@ class ProviderRuntimeService:
             )
 
     async def aclose(self) -> None:
-        """Stop work this service owns; nothing is process-owned yet."""
+        """At exit: unload what Flow kept loaded, if the user asked for that,
+        and stop any Ollama server Flow started."""
+
+        settings = self._app_settings() if self.manage_local_models else None
+        unload = settings is not None and settings.local_models.keep_loaded == (
+            "until_close"
+        )
+        await self.ollama.shutdown(unload=unload)
 
 
 async def _close(client: LLMClient) -> None:

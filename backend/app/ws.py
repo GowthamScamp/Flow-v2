@@ -81,7 +81,10 @@ from .errors import ErrorCode, error_fields, resolve_error_code
 from .llm.base import LLMClient
 from .llm.controls import ReasoningOptions
 from .llm.errors import ProviderError
-from .llm.factory import build_provider_client
+from .llm.factory import build_provider_client, client_options
+from .llm.ollama_client import OllamaClient
+from .llm.ollama_runtime import RuntimeState
+from .llm.provider_service import ProviderRuntimeService
 from .llm.select import active_backend_name
 from .logging_security import reported_failure
 from .logging_setup import log_context
@@ -145,10 +148,15 @@ from .search.select import (
     build_profile_search_provider,
     wrap_with_fallback,
 )
-from .services import get_library_service, get_settings_service
+from .services import (
+    get_library_service,
+    get_provider_runtime,
+    get_settings_service,
+)
 from .settings import (
     AppSettings,
     ConversationSettings,
+    ProviderKind,
     ProviderProfile,
     ResearchSettings,
     SearchProfile,
@@ -628,6 +636,50 @@ def _message_to_wire(m: ChatMessage) -> dict[str, Any]:
     }
 
 
+#: A prompt sent this soon after a conversation opens needs no preparation:
+#: its own turn reads the conversation.
+PREPARE_DELAY_S = 1.0
+
+
+@dataclass(frozen=True, slots=True)
+class _LocalModel:
+    """The Ollama model a connection keeps loaded and prepared (ADR-036)."""
+
+    profile: ProviderProfile
+    service: ProviderRuntimeService
+    client: OllamaClient
+    prepare: bool
+
+
+def _conversation_reasoning(
+    conversation: ConversationSettings | None, profile: ProviderProfile | None
+) -> ReasoningOptions | None:
+    """The reasoning a conversation asks for, its Think toggle included."""
+
+    if conversation is None:
+        return None
+    capabilities = profile.capabilities if profile is not None else None
+    if (
+        conversation.thinking is not None
+        and profile is not None
+        and profile.kind is ProviderKind.OLLAMA
+        and capabilities is not None
+        and capabilities.reasoning
+    ):
+        if conversation.thinking:
+            # Any reasoning option turns a local model's thinking on.
+            return ReasoningOptions(effort=conversation.effort)
+        efforts = capabilities.reasoning_efforts
+        if not capabilities.reasoning_mandatory and (
+            efforts is None or "none" in efforts
+        ):
+            return ReasoningOptions(effort="none")
+        return None
+    if conversation.effort is not None:
+        return ReasoningOptions(effort=conversation.effort)
+    return None
+
+
 def _conversation_settings(row: SessionRow | None) -> ConversationSettings | None:
     if row is None or not row.settings:
         return None
@@ -887,10 +939,109 @@ class _Connection:
         self._research_resume: tuple[dict[str, Any], list[Note]] | None = None
         self._research_limited = False
         self._extra_clients: list[LLMClient] = []
+        # A local model kept loaded and read ahead (ADR-036), and the shared
+        # first-turn setup a preparation and a turn may both wait on.
+        self._local_model: _LocalModel | None = None
+        self._prepare_task: asyncio.Task[None] | None = None
+        self._first_turn_task: asyncio.Future[None] | None = None
+        # Off for a local model: the title request would push the conversation
+        # out of Ollama's one prompt cache right before the next message.
+        self._model_titles = True
 
     @property
     def session_id(self) -> str | None:
         return self._session_id
+
+    # -- local model -------------------------------------------------------------
+
+    def configure_local_model(
+        self,
+        profile: ProviderProfile,
+        service: ProviderRuntimeService,
+        client: OllamaClient,
+        *,
+        prepare: bool,
+    ) -> None:
+        self._local_model = _LocalModel(profile, service, client, prepare)
+
+    def disable_model_titles(self) -> None:
+        self._model_titles = False
+
+    async def _first_turn_setup(self) -> None:
+        """Run the before-first-turn hook once, for a turn or a preparation."""
+
+        if self._first_turn_task is None:
+            hook, self._before_first_turn = self._before_first_turn, None
+            if hook is None:
+                return
+            self._first_turn_task = asyncio.ensure_future(hook())
+        await asyncio.shield(self._first_turn_task)
+
+    async def _ensure_local_model(self) -> None:
+        """Load the model before the turn's first call, saying what the wait is."""
+
+        local = self._local_model
+        if local is None:
+            return
+
+        async def report(state: RuntimeState, message: str) -> None:
+            await self.send(
+                "model_status",
+                {"state": state, "model": local.profile.model, "message": message},
+            )
+
+        try:
+            await local.service.ensure_model(
+                local.profile, reason="turn", on_status=report
+            )
+        except ProviderError as exc:
+            # The model call that follows fails the turn with the real reason.
+            await report("error", str(exc))
+
+    def start_preparing(self) -> None:
+        """Read this conversation into the local model's cache in the
+        background, so the next message starts from it."""
+
+        local = self._local_model
+        if (
+            local is None
+            or not local.prepare
+            or self._mode not in {"chat", "coding"}
+            or self._prepare_task is not None
+        ):
+            return
+        self._prepare_task = asyncio.create_task(
+            self._prepare(local), name=f"flow-prepare-{self._session_id}"
+        )
+
+    async def _prepare(self, local: _LocalModel) -> None:
+        await asyncio.sleep(PREPARE_DELAY_S)
+        if self.busy:
+            return
+        try:
+            if not await local.service.ensure_model(local.profile, reason="prepare"):
+                return
+            await self._first_turn_setup()
+            if self.busy:
+                return
+            request = await self._loop.prefill_request()
+            if request is None:
+                return
+            started = time.monotonic()
+            tokens = await local.client.prefill(request)
+            _log.info(
+                "Prepared the conversation: %s prompt tokens in %.1f s",
+                tokens,
+                time.monotonic() - started,
+            )
+        except ProviderError:
+            _log.info("Preparing the local model failed", exc_info=True)
+
+    async def stop_preparing(self) -> None:
+        task, self._prepare_task = self._prepare_task, None
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
     # -- research pipeline -------------------------------------------------------
 
@@ -1138,9 +1289,7 @@ class _Connection:
     ) -> AsyncIterator[AgentEvent]:
         """The user's turn, then any automatic verification rounds after it."""
 
-        hook, self._before_first_turn = self._before_first_turn, None
-        if hook is not None:
-            await hook()
+        await self._first_turn_setup()
         self._files_changed = 0
         healthy = True
         if self._mode == "research" and self._research_pipeline is not None:
@@ -1690,7 +1839,8 @@ class _Connection:
         """Replace a first-line title with a model-written one (4.5)."""
 
         if (
-            not self._retain_history
+            not self._model_titles
+            or not self._retain_history
             or self._store is None
             or self._session_id is None
             or self._settings_service is None
@@ -1846,6 +1996,7 @@ class _Connection:
                         "message": "Preparing context and plan",
                     },
                 )
+                await self._ensure_local_model()
                 if audit is not None:
                     await audit.turn(
                         self._session_id,
@@ -2960,9 +3111,7 @@ async def chat_socket(ws: WebSocket) -> None:
                     max_retries=(
                         app_settings.agent.retry_count if app_settings else None
                     ),
-                    context_limit=(
-                        app_settings.agent.context_window if app_settings else None
-                    ),
+                    **client_options(app_settings),
                 )
                 provider_name = (
                     f"{selected_profile.kind.value}:{selected_profile.model}"
@@ -3122,7 +3271,10 @@ async def chat_socket(ws: WebSocket) -> None:
                     compaction_id
                 )
                 compaction_client = build_provider_client(
-                    compaction_profile, secrets=settings_service.secrets, max_retries=1
+                    compaction_profile,
+                    secrets=settings_service.secrets,
+                    max_retries=1,
+                    **client_options(app_settings),
                 )
         loop.configure_context(
             selected_profile.kind.value if selected_profile else "unknown",
@@ -3292,8 +3444,26 @@ async def chat_socket(ws: WebSocket) -> None:
         and (app_settings is None or app_settings.code_graph.repo_map)
     ):
         conn.set_before_first_turn(repository_map_hook(graph_runtime, workspace, loop))
-    if conversation is not None and conversation.effort is not None:
-        loop.set_reasoning(ReasoningOptions(effort=conversation.effort))
+    conversation_reasoning = _conversation_reasoning(conversation, selected_profile)
+    if conversation_reasoning is not None:
+        loop.set_reasoning(conversation_reasoning)
+    if (
+        isinstance(provider_client, OllamaClient)
+        and selected_profile is not None
+        and config_module.config.manage_local_models
+    ):
+        conn.configure_local_model(
+            selected_profile,
+            get_provider_runtime(),
+            provider_client,
+            prepare=(
+                app_settings.local_models.prepare_conversations
+                if app_settings
+                else True
+            ),
+        )
+    if isinstance(compaction_client, OllamaClient):
+        conn.disable_model_titles()
     if store is not None:
         capabilities = selected_profile.capabilities if selected_profile else None
         loop.set_content_resolver(
@@ -3316,6 +3486,7 @@ async def chat_socket(ws: WebSocket) -> None:
         )
         worker_client: LLMClient | None = None
         worker_model = orchestrator_model
+        worker_local = isinstance(provider_client, OllamaClient)
         worker_profile_id = (
             app_settings.research.worker_provider_id if app_settings else None
         )
@@ -3331,13 +3502,12 @@ async def chat_socket(ws: WebSocket) -> None:
                         max_retries=(
                             app_settings.agent.retry_count if app_settings else None
                         ),
-                        context_limit=(
-                            app_settings.agent.context_window if app_settings else None
-                        ),
+                        **client_options(app_settings),
                     )
                     worker_model = _call_model(
                         worker_profile, settings_service, app_settings, demo=demo
                     )
+                    worker_local = isinstance(worker_client, OllamaClient)
             except (SettingsNotFoundError, SettingsValidationError, ValueError):
                 _log.warning(
                     "Research worker model unavailable; using the session model",
@@ -3363,6 +3533,11 @@ async def chat_socket(ws: WebSocket) -> None:
                 limited_sources=research_limited,
                 web_search_available=selected_search_provider is not None,
                 context_window=pipeline_context_window(loop),
+                # Ollama has one prompt cache per model: workers taking turns
+                # each reuse their own, where three at once evicted each other.
+                worker_concurrency=(
+                    1 if worker_local else PipelineConfig.worker_concurrency
+                ),
             ),
             save_state=conn.save_research_state,
             load_files=(
@@ -3543,6 +3718,7 @@ async def chat_socket(ws: WebSocket) -> None:
                 # its busy state without restoring any discarded content.
                 await _forward_terminal_summary(conn, completed, cursor)
 
+    conn.start_preparing()
     try:
         if subscribe_graph is not None:
             # Only after ``ready``: the client treats the first frame as the
@@ -3974,6 +4150,7 @@ async def chat_socket(ws: WebSocket) -> None:
             "Handled failure in chat_socket", exc_info=True
         )
     finally:
+        await conn.stop_preparing()
         if unsubscribe_graph is not None:
             unsubscribe_graph()
         if relay_task is not None:

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import hashlib
 import re
 from collections.abc import AsyncIterator
@@ -56,7 +57,7 @@ from .research.web import default_policy, install_policy
 from .run_registry import shutdown_session_runs
 from .sandbox.select import active_sandbox_name
 from .search.select import active_search_name
-from .services import shutdown_services
+from .services import get_provider_runtime, shutdown_services
 from .stall_watchdog import LoopWatchdog
 from .terminal import terminal_socket
 from .tools.research.fetch_page import fetch_robots
@@ -88,9 +89,15 @@ async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
         # Research reads the web politely: paced per host, robots.txt honoured,
         # pages cached in app data (ADR-030).
         install_policy(default_policy(config_module.config.data_dir, fetch_robots))
+        # The selected local model loads while the window opens (ADR-036); the
+        # first message then waits for nothing but the model's reading.
+        preload = asyncio.create_task(get_provider_runtime().preload_selected())
         try:
             yield
         finally:
+            preload.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await preload
             # Reap process-owned work before closing its diagnostic handlers.
             install_policy(None)
             await shutdown_session_runs()

@@ -36,6 +36,10 @@ if not os.getenv("DATA_DIR") or not os.getenv("WORKSPACE_DIR"):
 # this with a launch token.
 os.environ.setdefault("FLOW_ALLOW_NO_AUTH", "1")
 
+# Never start, load or unload a real Ollama from a test: this machine may run
+# one, and a preload would read gigabytes into memory behind the suite.
+os.environ.setdefault("FLOW_MANAGE_LOCAL_MODELS", "0")
+
 
 @pytest.fixture
 def scripted_headless(monkeypatch):
