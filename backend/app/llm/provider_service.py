@@ -70,7 +70,13 @@ class ProviderRuntimeService:
             return
         settings = self._app_settings()
         start = settings is not None and settings.local_models.start_ollama
-        await self.ollama.ensure_server(profile, start=start)
+        await self.ollama.ensure_server(
+            profile,
+            start=start,
+            integrated_gpu=(
+                settings is not None and settings.local_models.use_integrated_gpu
+            ),
+        )
 
     async def runtime_status(self, provider_id: str) -> ModelRuntimeStatus:
         profile = self.settings.get_provider_profile(provider_id)

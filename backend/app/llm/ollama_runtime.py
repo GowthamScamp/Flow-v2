@@ -93,6 +93,8 @@ class LocalOptions:
     num_ctx: int
     keep_alive: int | str
     start_server: bool
+    #: Only for a server Flow starts: OLLAMA_IGPU_ENABLE=1.
+    integrated_gpu: bool = False
 
 
 def local_options(profile: ProviderProfile, settings: AppSettings) -> LocalOptions:
@@ -100,6 +102,7 @@ def local_options(profile: ProviderProfile, settings: AppSettings) -> LocalOptio
         num_ctx=min(profile.context_window, settings.agent.context_window),
         keep_alive=keep_alive_for(settings),
         start_server=settings.local_models.start_ollama,
+        integrated_gpu=settings.local_models.use_integrated_gpu,
     )
 
 
@@ -296,6 +299,7 @@ class OllamaRuntime:
         profile: ProviderProfile,
         *,
         start: bool,
+        integrated_gpu: bool = False,
         on_status: StatusCallback | None = None,
     ) -> None:
         """Make sure an Ollama server answers at the profile's base URL."""
@@ -310,13 +314,15 @@ class OllamaRuntime:
             )
         task = self._starts.get(base_url)
         if task is None or task.done():
-            task = asyncio.create_task(self._start_server(base_url))
+            task = asyncio.create_task(
+                self._start_server(base_url, integrated_gpu=integrated_gpu)
+            )
             self._starts[base_url] = task
         if on_status is not None:
             await on_status("starting", "Starting Ollama…")
         await asyncio.shield(task)
 
-    async def _start_server(self, base_url: str) -> None:
+    async def _start_server(self, base_url: str, *, integrated_gpu: bool) -> None:
         executable = self._locate()
         if executable is None:
             raise ProviderConnectionError(
@@ -328,6 +334,8 @@ class OllamaRuntime:
         port = parts.port or 11434
         environment = dict(os.environ)
         environment["OLLAMA_HOST"] = f"{host}:{port}"
+        if integrated_gpu:
+            environment["OLLAMA_IGPU_ENABLE"] = "1"
         logs = self._data_dir / "logs"
         logs.mkdir(parents=True, exist_ok=True)
         log_path = logs / "ollama-serve.log"
@@ -392,7 +400,10 @@ class OllamaRuntime:
         if reason in {"turn", "user"}:
             self._unloaded.discard(key)
         await self.ensure_server(
-            profile, start=options.start_server, on_status=on_status
+            profile,
+            start=options.start_server,
+            integrated_gpu=options.integrated_gpu,
+            on_status=on_status,
         )
         entry = await self._loaded(base_url, profile.model)
         if entry is not None and _as_int(entry.get("context_length")) in {

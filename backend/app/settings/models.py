@@ -1147,6 +1147,10 @@ class LocalModelSettings(StrictModel):
 
     #: Start `ollama serve` when nothing answers at the profile's loopback URL.
     start_ollama: bool = True
+    #: Let an Ollama that Flow starts use an integrated GPU, which Ollama
+    #: leaves off by default. On an Intel Arc it read prompts four times as
+    #: fast as the CPU (ADR-036); a separately run Ollama is not affected.
+    use_integrated_gpu: bool = True
     #: Load the selected Ollama model into memory as Flow starts.
     load_on_start: bool = True
     #: How long a loaded model stays in memory. "until_close" keeps it while

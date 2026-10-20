@@ -2438,6 +2438,11 @@ export interface components {
              */
             start_ollama: boolean;
             /**
+             * Use Integrated Gpu
+             * @default true
+             */
+            use_integrated_gpu: boolean;
+            /**
              * Load On Start
              * @default true
              */

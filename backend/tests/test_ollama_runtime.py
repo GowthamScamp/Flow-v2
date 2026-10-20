@@ -278,6 +278,27 @@ async def test_a_server_that_exits_at_once_is_reported_with_its_log(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_a_server_flow_starts_gets_its_address_and_the_gpu(tmp_path, monkeypatch):
+    # `python serve` runs ./serve: a stand-in that prints what it was given.
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "serve").write_text(
+        "import os\n"
+        "print('HOST=' + os.environ.get('OLLAMA_HOST', ''))\n"
+        "print('IGPU=' + os.environ.get('OLLAMA_IGPU_ENABLE', ''))\n",
+        encoding="utf-8",
+    )
+    fake = FakeOllama(running=False)
+    runtime = _runtime(tmp_path / "data", fake, locate=lambda: sys.executable)
+
+    with pytest.raises(ProviderConnectionError):
+        await runtime.ensure_server(PROFILE, start=True, integrated_gpu=True)
+
+    log = (tmp_path / "data" / "logs" / "ollama-serve.log").read_text(encoding="utf-8")
+    assert "HOST=127.0.0.1:11434" in log
+    assert "IGPU=1" in log
+
+
+@pytest.mark.asyncio
 async def test_a_remote_address_is_never_started(tmp_path):
     fake = FakeOllama(running=False)
     remote = PROFILE.model_copy(update={"base_url": "http://192.0.2.10:11434"})

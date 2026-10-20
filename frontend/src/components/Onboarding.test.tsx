@@ -84,6 +84,7 @@ const bootstrap: Bootstrap = {
     },
     local_models: {
       start_ollama: true,
+      use_integrated_gpu: true,
       load_on_start: true,
       keep_loaded: "until_close",
       prepare_conversations: true,

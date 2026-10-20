@@ -331,6 +331,8 @@ export interface ConversationSettings {
 export interface LocalModelSettings {
   /** Start `ollama serve` when nothing answers at the profile's address. */
   start_ollama: boolean;
+  /** Let an Ollama that Flow starts use an integrated GPU. */
+  use_integrated_gpu: boolean;
   /** Load the selected Ollama model as Flow starts. */
   load_on_start: boolean;
   /** How long a loaded model stays in memory. */
