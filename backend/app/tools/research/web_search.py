@@ -33,6 +33,10 @@ class WebSearchTool(Tool):
         "required": ["query"],
     }
 
+    def __init__(self) -> None:
+        # Searches this tool already ran: one worker's, or one conversation's.
+        self._searched: set[str] = set()
+
     async def execute(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         if ctx.search_provider is None:
             return ToolResult.failure("no search provider is configured for this run.")
@@ -40,6 +44,15 @@ class WebSearchTool(Tool):
         if not query:
             return ToolResult.failure("query must not be empty.")
         max_results = _int(args.get("max_results"), 5)
+        key = " ".join(query.lower().split())
+        if key in self._searched:
+            # A small local model ran the same search five times and read none
+            # of its results; asking again only spends the run and the engine.
+            return ToolResult.success(
+                f"You already searched for “{query}”; its results are above. "
+                "Read the most relevant one with fetch_page, or search for "
+                "something different."
+            )
 
         policy = ctx.source_policy
         if policy is not None and not policy.active:
@@ -51,6 +64,8 @@ class WebSearchTool(Tool):
             )
         except Exception as exc:  # e.g. SearchError — surface, don't crash the loop
             return ToolResult.failure(f"search failed: {exc}")
+        # Only a search that answered: a failed one may be asked again later.
+        self._searched.add(key)
 
         # The run's site and date rules, enforced whatever the engine did.
         left_out = 0

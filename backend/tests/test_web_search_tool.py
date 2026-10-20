@@ -68,3 +68,48 @@ def test_an_empty_answer_says_so():
     result = asyncio.run(WebSearchTool().execute({"query": "nothing"}, ctx))
     assert result.ok
     assert result.output == "No results for “nothing”."
+
+
+def test_a_repeated_search_points_to_its_results_instead_of_asking_again():
+    """Live, a 2B worker ran one search five times and read none of it."""
+
+    calls: list[str] = []
+
+    class _Counting(_PlainProvider):
+        async def search(self, query: str, *, max_results: int = 5):
+            calls.append(query)
+            return await super().search(query, max_results=max_results)
+
+    tool = WebSearchTool()
+    ctx = ToolContext(search_provider=_Counting(), notes=NotesStore())
+    asyncio.run(tool.execute({"query": "Rust 1.0 release"}, ctx))
+
+    again = asyncio.run(tool.execute({"query": "  rust 1.0   RELEASE "}, ctx))
+
+    assert calls == ["Rust 1.0 release"]
+    assert again.ok
+    assert "fetch_page" in again.output
+    assert asyncio.run(tool.execute({"query": "Rust 2.0"}, ctx)).ok
+    assert calls == ["Rust 1.0 release", "Rust 2.0"]
+
+
+def test_a_failed_search_can_be_asked_again():
+    class _Flaky(_PlainProvider):
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def search(self, query: str, *, max_results: int = 5):
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError("rate-limited")
+            return await super().search(query, max_results=max_results)
+
+    provider = _Flaky()
+    tool = WebSearchTool()
+    ctx = ToolContext(search_provider=provider, notes=NotesStore())
+
+    assert not asyncio.run(tool.execute({"query": "q"}, ctx)).ok
+    retried = asyncio.run(tool.execute({"query": "q"}, ctx))
+
+    assert retried.ok and retried.output.startswith("1. Alpha")
+    assert provider.calls == 2
