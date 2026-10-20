@@ -173,8 +173,6 @@ from .tools.research.notes import Note, NotesStore, Source
 from .tools.research.synthesize import invalid_citations
 from .transcript_wire import last_prompt_wire, path_wire
 from .usage import (
-    ANTHROPIC_PRICES,
-    ANTHROPIC_PRICES_DATE,
     CallModel,
     ModelCallRecord,
     PriceRates,
@@ -567,7 +565,7 @@ def _call_model(
         else None
     )
     source = "override" if prices is not None else "unknown"
-    if prices is None and profile.kind.value in {"ollama", "vllm"}:
+    if prices is None and profile.kind.value == "ollama":
         prices = PriceRates(
             input=Decimal(0),
             output=Decimal(0),
@@ -575,10 +573,6 @@ def _call_model(
             cache_write=Decimal(0),
         )
         source = "local"
-    if prices is None and profile.kind.value == "anthropic":
-        prices = ANTHROPIC_PRICES.get(profile.model)
-        if prices is not None:
-            source = "anthropic-" + ANTHROPIC_PRICES_DATE
     if prices is None and service is not None:
         model = service.store.get_model(
             profile.id, profile.base_url or "", profile.model

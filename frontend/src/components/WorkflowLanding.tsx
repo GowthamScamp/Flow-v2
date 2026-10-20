@@ -48,7 +48,7 @@ export function WorkflowLanding({
   // last check rather than of the present. Three states, said plainly: an
   // unverified profile is not a broken one, and the old two-state pill reported
   // both as "Model not connected". Re-testing stays a click, never automatic --
-  // a managed vLLM profile would launch a GPU process on app start.
+  // a test streams a real reply, which costs a cloud key and a local model's RAM.
   const health: "ready" | "failed" | "unverified" | "unconfigured" = !configured
     ? "unconfigured"
     : provider?.last_health === "healthy"

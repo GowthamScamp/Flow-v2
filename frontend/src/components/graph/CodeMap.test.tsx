@@ -312,9 +312,10 @@ describe("the code map", () => {
 
     const symbol = await screen.findByRole("region", { name: "Details for helper" });
     // The code of the symbol, highlighted, with where it comes from. The
-    // preview (and its highlighter) loads on first use, which takes a moment.
+    // preview (and its highlighter) loads on first use, which takes a moment --
+    // over ten seconds when the whole suite is transforming files at once.
     expect(
-      await within(symbol).findByText("app/core.py:3–5", {}, { timeout: 10_000 }),
+      await within(symbol).findByText("app/core.py:3–5", {}, { timeout: 30_000 }),
     ).toBeInTheDocument();
     expect(backend.readFile).toHaveBeenCalledWith("ws-1", "app/core.py");
 
@@ -326,9 +327,9 @@ describe("the code map", () => {
     fireEvent.click(within(symbol).getByRole("button", { name: "Expand main" }));
     expect(await within(symbol).findByRole("button", { name: "run" })).toBeInTheDocument();
     expect(backend.codeGraphNode).toHaveBeenCalledWith("ws-1", "sym:app/main.py#main");
-    // The preview's highlighter is a lazy chunk; the wait above allows it ten
-    // seconds, so the test as a whole must allow more than the 5 s default.
-  }, 20_000);
+    // The preview's highlighter is a lazy chunk; the wait above allows it
+    // thirty seconds, so the test as a whole must allow more than that.
+  }, 45_000);
 
   it("opens the folders level and toggles kinds of connection", async () => {
     render(<GraphPanel workspaceId="ws-1" />);

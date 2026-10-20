@@ -6,7 +6,7 @@ import json
 import logging
 import sqlite3
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -23,7 +23,7 @@ from .models import (
     utc_now,
 )
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 #: Columns added in v7 for the Perplexica model overrides. `optimization_mode`
 #: is non-nullable in the model, so existing rows need a value rather than NULL.
@@ -42,6 +42,51 @@ _SEARCH_PROFILE_V9_COLUMNS: tuple[tuple[str, str], ...] = (
     ("sources", "sources TEXT"),
     ("system_instructions", "system_instructions TEXT"),
 )
+
+
+def _clear_retired_provider_choices(conn: sqlite3.Connection) -> None:
+    """Forget settings that name a provider profile which is now archived.
+
+    The selected provider, the compaction model and the research worker model
+    are each a profile id in the settings payload; left pointing at an archived
+    profile, the next save would be refused and a conversation would fail to
+    start instead of asking for a model.
+    """
+
+    row = conn.execute(
+        "SELECT payload_json FROM app_settings WHERE singleton_id = 1"
+    ).fetchone()
+    if row is None:
+        return
+    try:
+        payload = json.loads(row["payload_json"])
+    except (TypeError, ValueError):
+        return
+    if not isinstance(payload, dict):
+        return
+    active = {
+        str(item["id"])
+        for item in conn.execute(
+            "SELECT id FROM provider_profiles WHERE archived = 0"
+        ).fetchall()
+    }
+    changed = False
+    if payload.get("selected_provider_id") not in (None, *active):
+        payload["selected_provider_id"] = None
+        changed = True
+    for section, key in (
+        ("agent", "compaction_provider_id"),
+        ("research", "worker_provider_id"),
+    ):
+        values = payload.get(section)
+        if isinstance(values, dict) and values.get(key) not in (None, *active):
+            values[key] = None
+            changed = True
+    if changed:
+        conn.execute(
+            "UPDATE app_settings SET payload_json = ? WHERE singleton_id = 1",
+            (json.dumps(payload),),
+        )
 
 
 class SettingsStoreError(RuntimeError):
@@ -553,6 +598,30 @@ class SettingsStore:
                     (11, utc_now().isoformat()),
                 )
                 conn.execute("PRAGMA user_version = 11")
+                current = 11
+            if current < 12:
+                # Two model providers remain, Ollama and OpenRouter (ADR-035).
+                # Profiles of any other kind are archived rather than deleted,
+                # as v4 did: the conversations that used them still open and
+                # ask to be rebound. The vLLM runtime settings go with vLLM.
+                conn.execute(
+                    "UPDATE provider_profiles SET archived = 1, enabled = 0 "
+                    "WHERE kind NOT IN ('ollama', 'openrouter')"
+                )
+                columns = {
+                    row["name"]
+                    for row in conn.execute("PRAGMA table_info(provider_profiles)")
+                }
+                if "runtime_config_json" in columns:
+                    conn.execute(
+                        "ALTER TABLE provider_profiles DROP COLUMN runtime_config_json"
+                    )
+                _clear_retired_provider_choices(conn)
+                conn.execute(
+                    "INSERT OR REPLACE INTO settings_migrations VALUES (?, ?)",
+                    (12, utc_now().isoformat()),
+                )
+                conn.execute("PRAGMA user_version = 12")
 
     # -- global application settings -------------------------------------
 
@@ -622,7 +691,6 @@ class SettingsStore:
             saved.temperature,
             saved.capabilities.model_dump_json(),
             saved.reasoning.model_dump_json() if saved.reasoning else None,
-            saved.runtime.model_dump_json() if saved.runtime else None,
             int(saved.enabled),
             int(saved.archived),
             saved.last_health.value,
@@ -655,12 +723,12 @@ class SettingsStore:
                         "                        context_window, "
                         "max_output_tokens, temperature,\n"
                         "                        capabilities_json, reasoning_json, "
-                        "runtime_config_json, enabled, archived, last_health, "
+                        "enabled, archived, last_health, "
                         "last_error,\n"
                         "                        last_checked_at, created_at, "
                         "updated_at\n"
                         "                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, "
-                        "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\n"
+                        "?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\n"
                         "                    ON CONFLICT(id) DO UPDATE SET\n"
                         "                        name=excluded.name,\n"
                         "                        kind=excluded.kind,\n"
@@ -677,8 +745,6 @@ class SettingsStore:
                         "                        "
                         "capabilities_json=excluded.capabilities_json,\n"
                         "reasoning_json=excluded.reasoning_json,\n"
-                        "                        "
-                        "runtime_config_json=excluded.runtime_config_json,\n"
                         "                        enabled=excluded.enabled,\n"
                         "                        archived=excluded.archived,\n"
                         "                        "
@@ -703,6 +769,28 @@ class SettingsStore:
         with self._lock, self._connect() as conn:
             conn.execute("DELETE FROM provider_profiles WHERE id = ?", (provider_id,))
         return profile
+
+    def retired_provider_secrets(
+        self, active_kinds: Iterable[str]
+    ) -> list[tuple[str, str]]:
+        """(profile id, credential reference) of archived profiles of retired kinds."""
+
+        kinds = sorted(active_kinds)
+        marks = ", ".join("?" for _ in kinds)
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id, secret_ref FROM provider_profiles WHERE archived = 1 "
+                f"AND secret_ref IS NOT NULL AND kind NOT IN ({marks})",
+                kinds,
+            ).fetchall()
+        return [(str(row["id"]), str(row["secret_ref"])) for row in rows]
+
+    def clear_provider_secret(self, provider_id: str) -> None:
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "UPDATE provider_profiles SET secret_ref = NULL WHERE id = ?",
+                (provider_id,),
+            )
 
     def save_models(
         self, provider_id: str, base_url: str, models: list[ModelInfo]
@@ -1075,11 +1163,6 @@ class SettingsStore:
                     "reasoning": json.loads(row["reasoning_json"])
                     if row["reasoning_json"]
                     else None,
-                    "runtime": (
-                        json.loads(row["runtime_config_json"])
-                        if row["runtime_config_json"]
-                        else None
-                    ),
                     "enabled": bool(row["enabled"]),
                     "archived": bool(row["archived"]),
                     "last_health": row["last_health"],

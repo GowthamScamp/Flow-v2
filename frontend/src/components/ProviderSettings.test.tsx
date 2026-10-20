@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { backend } from "../api/client";
 import { ProviderSettingsPanel } from "./ProviderSettings";
@@ -13,7 +13,6 @@ import type { Bootstrap, ProviderProfile } from "../api/types";
 vi.mock("../api/client", () => ({
   backend: {
     testProvider: vi.fn(),
-    providerRuntime: vi.fn(async () => ({ state: "stopped" })),
     providerCatalog: vi.fn(async () => []),
     models: vi.fn(async () => []),
     updateProvider: vi.fn(),
@@ -78,7 +77,6 @@ function provider(over: Partial<ProviderProfile> = {}): ProviderProfile {
     max_output_tokens: 4_096,
     temperature: 0.2,
     capabilities: { tool_calling: null, vision: null, json_mode: null, reasoning: null, raw: [] },
-    runtime: null,
     enabled: true,
     last_health: "unknown",
     last_error: null,
@@ -108,17 +106,17 @@ function renderPanel(refresh = vi.fn(async () => {})) {
   return refresh;
 }
 
-it("edits Anthropic credentials and discovers its model catalog", async () => {
+it("edits the OpenRouter key and discovers its model catalog", async () => {
   render(
     <ProviderSettingsPanel
       bootstrap={bootstrap({
         providers: [
           provider({
-            id: "anthropic",
-            kind: "anthropic",
-            name: "Anthropic",
-            base_url: "https://api.anthropic.com",
-            model: "claude-haiku-4-5",
+            id: "openrouter",
+            kind: "openrouter",
+            name: "OpenRouter",
+            base_url: "https://openrouter.ai/api/v1",
+            model: "openrouter/free",
             api_key_configured: true,
           }),
         ],
@@ -129,9 +127,22 @@ it("edits Anthropic credentials and discovers its model catalog", async () => {
     />,
   );
   fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-  expect(screen.getByLabelText("Anthropic API key")).toHaveAttribute("type", "password");
+  expect(screen.getByLabelText("OpenRouter API key")).toHaveAttribute("type", "password");
+  expect(screen.queryByLabelText("Base URL")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Discover" }));
-  await waitFor(() => expect(backend.models).toHaveBeenCalledWith("anthropic"));
+  await waitFor(() => expect(backend.models).toHaveBeenCalledWith("openrouter"));
+});
+
+it("offers exactly two providers, and asks Ollama for no key", () => {
+  renderPanel();
+  fireEvent.click(screen.getByRole("button", { name: /Add provider profile/ }));
+  const options = within(screen.getByLabelText("Provider"))
+    .getAllByRole("option")
+    .map((option) => option.textContent);
+  expect(options).toEqual(["Ollama", "OpenRouter"]);
+  expect(screen.queryByLabelText(/API key/)).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Provider"), { target: { value: "openrouter" } });
+  expect(screen.getByLabelText("OpenRouter API key")).toBeInTheDocument();
 });
 
 describe("ProviderSettingsPanel connection test", () => {

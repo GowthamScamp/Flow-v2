@@ -314,7 +314,6 @@ async def bootstrap() -> dict[str, Any]:
             "research": True,
             "ollama": True,
             "openrouter": True,
-            "vllm": True,
             "desktop": True,
             "demo": False,
         },
@@ -441,49 +440,6 @@ async def provider_models(provider_id: str) -> ModelCatalog:
         return ModelCatalog(
             models=await get_provider_runtime().list_models(provider_id)
         )
-    except Exception as exc:
-        raise _http_error(exc) from exc
-
-
-@router.get("/providers/{provider_id}/runtime")
-async def provider_runtime(provider_id: str) -> dict[str, object]:
-    try:
-        return await get_provider_runtime().runtime_status(provider_id)
-    except Exception as exc:
-        raise _http_error(exc) from exc
-
-
-@router.post("/providers/{provider_id}/runtime/start")
-async def start_provider_runtime(provider_id: str) -> dict[str, object]:
-    try:
-        return await get_provider_runtime().start_runtime(provider_id)
-    except Exception as exc:
-        raise _http_error(exc) from exc
-
-
-@router.post("/providers/{provider_id}/runtime/stop")
-async def stop_provider_runtime(provider_id: str) -> dict[str, object]:
-    try:
-        return await get_provider_runtime().stop_runtime(provider_id)
-    except Exception as exc:
-        raise _http_error(exc) from exc
-
-
-@router.post("/providers/{provider_id}/runtime/restart")
-async def restart_provider_runtime(provider_id: str) -> dict[str, object]:
-    try:
-        return await get_provider_runtime().restart_runtime(provider_id)
-    except Exception as exc:
-        raise _http_error(exc) from exc
-
-
-@router.get("/providers/{provider_id}/runtime/logs")
-async def provider_runtime_logs(
-    provider_id: str,
-    limit: int = Query(default=300, ge=1, le=1_000),
-) -> dict[str, object]:
-    try:
-        return await get_provider_runtime().runtime_logs(provider_id, limit)
     except Exception as exc:
         raise _http_error(exc) from exc
 

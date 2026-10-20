@@ -6,12 +6,11 @@ import asyncio
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
-from app.config import Config
-from app.llm.anthropic_client import AnthropicClient
+from app.config import Config, load_config
 from app.llm.errors import ProviderConfigurationError
 from app.llm.ollama_client import OllamaClient
-from app.llm.openai_compatible_client import OpenAICompatibleClient
 from app.llm.openrouter_client import OpenRouterClient
 from app.llm.select import active_backend_name, build_llm_client
 
@@ -61,39 +60,11 @@ def test_explicit_openrouter_selection_uses_dedicated_client():
     assert active_backend_name(configured) == "openrouter"
 
 
-def test_explicit_vllm_selection_uses_openai_compatible_wire_adapter():
-    configured = Config(
-        tavily_api_key=None,
-        workspace_dir=Path("."),
-        llm_provider="vllm",
-        vllm_model="local-model",
-    )
-    client = build_llm_client(configured)
-    assert isinstance(client, OpenAICompatibleClient)
-    asyncio.run(client.aclose())
-    assert active_backend_name(configured) == "vllm"
-
-
-def test_explicit_anthropic_selection_uses_native_messages_adapter():
-    configured = Config(
-        llm_provider="anthropic",
-        anthropic_api_key="fixture-key",
-        anthropic_model="claude-haiku-4-5",
-    )
-    client = build_llm_client(configured)
-    assert isinstance(client, AnthropicClient)
-    asyncio.run(client.aclose())
-    assert active_backend_name(configured) == "anthropic"
-
-
-@pytest.mark.parametrize(
-    "values, code",
-    [
-        ({}, "provider_secret_missing"),
-        ({"anthropic_api_key": "fixture-key"}, "model_missing"),
-    ],
-)
-def test_anthropic_headless_inputs_are_required(values, code):
-    with pytest.raises(ProviderConfigurationError) as raised:
-        build_llm_client(Config(llm_provider="anthropic", **values))
-    assert raised.value.code == code
+@pytest.mark.parametrize("retired", ["vllm", "anthropic", "openai_compatible"])
+def test_retired_providers_are_refused_by_name(retired):
+    # Ollama and OpenRouter are the two providers (ADR-035); a headless setup
+    # still naming another fails at startup, saying which values are valid.
+    with pytest.raises(ValidationError):
+        Config(llm_provider=retired)
+    with pytest.raises(ValueError, match="LLM_PROVIDER"):
+        load_config({"LLM_PROVIDER": retired})

@@ -7,7 +7,6 @@ interface FlowDesktopBridge {
   getAuthToken: () => Promise<string | null>;
   rendererReady: () => void;
   selectWorkspace: () => Promise<string | null>;
-  selectModelFolder: () => Promise<string | null>;
   restartBackend: () => Promise<{ ok: boolean; origin: string }>;
   openLogs: () => Promise<boolean>;
   getDiagnostics: () => Promise<FlowDesktopDiagnostics>;

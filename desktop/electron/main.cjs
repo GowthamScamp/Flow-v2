@@ -157,7 +157,6 @@ function nativeLogSecrets() {
     process.env.FLOW_AUTH_TOKEN,
     process.env.OPENROUTER_API_KEY,
     process.env.TAVILY_API_KEY,
-    process.env.VLLM_API_KEY,
     process.env.QDRANT_API_KEY,
   ];
 }
@@ -853,15 +852,6 @@ ipcMain.handle("flow:select-workspace", async (event) => {
   const result = await dialog.showOpenDialog(win, {
     title: "Select a workspace",
     properties: ["openDirectory", "createDirectory"],
-  });
-  return result.canceled ? null : result.filePaths[0] || null;
-});
-
-ipcMain.handle("flow:select-model-folder", async (event) => {
-  if (!trustedRenderer(event)) throw new Error("untrusted renderer");
-  const result = await dialog.showOpenDialog(win, {
-    title: "Select a vLLM model folder",
-    properties: ["openDirectory"],
   });
   return result.canceled ? null : result.filePaths[0] || null;
 });

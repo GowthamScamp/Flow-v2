@@ -8,7 +8,6 @@ import type {
   ProviderProfileUpdateInput,
   ProviderCatalogPreset,
   ProviderTestResult,
-  ProviderRuntimeStatus,
   LibraryChunk,
   LibraryDocument,
   MemoryHealth,
@@ -75,16 +74,15 @@ export function authToken(): Promise<string | null> {
 const DEFAULT_API_TIMEOUT_MS = 30_000;
 
 /**
- * Anything that can start or wait on a managed vLLM server.
+ * Anything that can wait on a model loading into memory.
  *
- * The supervisor gives vLLM 180s to load weights and advertise the model
- * (_READY_DEADLINE_SECONDS in llm/vllm_runtime.py). The client used to abort a
- * test at 90s and model discovery at 30s -- both of which can trigger that same
- * start -- so a cold managed profile reliably reported a client-side timeout
- * while the server was still doing exactly what it was asked to. This must stay
- * above the server deadline so the server's own, specific error wins the race.
+ * A connection test streams a real reply, and a local model read from disk on
+ * the CPU can take minutes on a cold start. The client used to abort a test at
+ * 90s, reporting a client-side timeout while the server was still doing exactly
+ * what it was asked to; this stays above the server's own deadlines so its
+ * specific error wins the race.
  */
-const RUNTIME_START_TIMEOUT_MS = 200_000;
+const MODEL_LOAD_TIMEOUT_MS = 200_000;
 
 function boundedSignal(source: AbortSignal | null | undefined, timeoutMs: number) {
   const controller = new AbortController();
@@ -208,44 +206,18 @@ export const backend = {
     api<ProviderTestResult>(
       `/providers/${encodeURIComponent(id)}/test`,
       { method: "POST" },
-      RUNTIME_START_TIMEOUT_MS,
+      MODEL_LOAD_TIMEOUT_MS,
     ),
   models: async (id: string) =>
     (
       await api<{ models: ModelInfo[] }>(
         `/providers/${encodeURIComponent(id)}/models`,
         {},
-        RUNTIME_START_TIMEOUT_MS,
+        MODEL_LOAD_TIMEOUT_MS,
       )
     ).models,
   providerCatalog: async () =>
     (await api<{ presets: ProviderCatalogPreset[] }>("/providers/catalog")).presets,
-  providerRuntime: (id: string) =>
-    api<ProviderRuntimeStatus>(`/providers/${encodeURIComponent(id)}/runtime`),
-  startProviderRuntime: (id: string) =>
-    api<ProviderRuntimeStatus>(
-      `/providers/${encodeURIComponent(id)}/runtime/start`,
-      {
-        method: "POST",
-      },
-      RUNTIME_START_TIMEOUT_MS,
-    ),
-  stopProviderRuntime: (id: string) =>
-    api<ProviderRuntimeStatus>(`/providers/${encodeURIComponent(id)}/runtime/stop`, {
-      method: "POST",
-    }),
-  restartProviderRuntime: (id: string) =>
-    api<ProviderRuntimeStatus>(
-      `/providers/${encodeURIComponent(id)}/runtime/restart`,
-      {
-        method: "POST",
-      },
-      RUNTIME_START_TIMEOUT_MS,
-    ),
-  providerRuntimeLogs: (id: string, limit = 300) =>
-    api<{ provider_id: string; lines: string[] }>(
-      `/providers/${encodeURIComponent(id)}/runtime/logs?limit=${limit}`,
-    ),
   pullOllamaModel: (id: string, model: string) =>
     api<OperationRecord>(
       `/providers/${encodeURIComponent(id)}/models/pull`,

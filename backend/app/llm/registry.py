@@ -9,19 +9,14 @@ from types import MappingProxyType
 import httpx
 
 from ..settings.models import (
-    ANTHROPIC_DEFAULT_BASE_URL,
     OLLAMA_DEFAULT_BASE_URL,
-    OPENAI_DEFAULT_BASE_URL,
     OPENROUTER_DEFAULT_BASE_URL,
-    VLLM_DEFAULT_BASE_URL,
     ProviderKind,
     ProviderProfile,
 )
-from .anthropic_client import AnthropicClient
 from .base import LLMClient
 from .errors import ProviderConfigurationError
 from .ollama_client import OllamaClient
-from .openai_compatible_client import OpenAICompatibleClient
 from .openrouter_client import OpenRouterClient
 
 
@@ -106,25 +101,6 @@ def _ollama(context: ProviderBuildContext) -> LLMClient:
     )
 
 
-def _openai_compatible(context: ProviderBuildContext) -> LLMClient:
-    profile = context.profile
-    assert profile.base_url is not None
-    return OpenAICompatibleClient(
-        api_key=context.api_key,
-        model=profile.model,
-        base_url=profile.base_url,
-        default_max_tokens=profile.max_output_tokens,
-        temperature=profile.temperature,
-        capabilities=profile.capabilities,
-        reasoning=profile.reasoning,
-        supports_tools=profile.capabilities.tool_calling,
-        max_retries=1 if context.max_retries is None else context.max_retries,
-        client=context.http_client,
-        provider_kind=profile.kind,
-        provider_name=profile.name,
-    )
-
-
 def _openrouter(context: ProviderBuildContext) -> LLMClient:
     assert context.api_key is not None
     profile = context.profile
@@ -143,41 +119,8 @@ def _openrouter(context: ProviderBuildContext) -> LLMClient:
     )
 
 
-def _anthropic(context: ProviderBuildContext) -> LLMClient:
-    assert context.api_key is not None
-    profile = context.profile
-    assert profile.base_url is not None
-    return AnthropicClient(
-        api_key=context.api_key,
-        model=profile.model,
-        base_url=profile.base_url,
-        default_max_tokens=profile.max_output_tokens,
-        temperature=profile.temperature,
-        capabilities=profile.capabilities,
-        reasoning=profile.reasoning,
-        max_retries=1 if context.max_retries is None else context.max_retries,
-        client=context.http_client,
-    )
-
-
 provider_registry = ProviderRegistry()
 for _registration in (
-    ProviderRegistration(
-        ProviderKind.OPENAI_COMPATIBLE,
-        "OpenAI-compatible",
-        OPENAI_DEFAULT_BASE_URL,
-        False,
-        False,
-        _openai_compatible,
-    ),
-    ProviderRegistration(
-        ProviderKind.ANTHROPIC,
-        "Anthropic",
-        ANTHROPIC_DEFAULT_BASE_URL,
-        True,
-        False,
-        _anthropic,
-    ),
     ProviderRegistration(
         ProviderKind.OLLAMA,
         "Ollama",
@@ -194,33 +137,12 @@ for _registration in (
         False,
         _openrouter,
     ),
-    ProviderRegistration(
-        ProviderKind.VLLM,
-        "vLLM",
-        VLLM_DEFAULT_BASE_URL,
-        False,
-        True,
-        _openai_compatible,
-    ),
 ):
     provider_registry.register(_registration)
 
 
+#: The two ways to run a model (ADR-035): on this machine, or through one key.
 PROVIDER_PRESETS: tuple[ProviderPreset, ...] = (
-    ProviderPreset(
-        "openai_compatible",
-        "OpenAI-compatible",
-        ProviderKind.OPENAI_COMPATIBLE,
-        OPENAI_DEFAULT_BASE_URL,
-        description="OpenAI, LM Studio or a custom compatible endpoint.",
-    ),
-    ProviderPreset(
-        "anthropic",
-        "Anthropic",
-        ProviderKind.ANTHROPIC,
-        ANTHROPIC_DEFAULT_BASE_URL,
-        description="Claude with native thinking and document inputs.",
-    ),
     ProviderPreset(
         "ollama",
         "Local Ollama",
@@ -235,14 +157,6 @@ PROVIDER_PRESETS: tuple[ProviderPreset, ...] = (
         OPENROUTER_DEFAULT_BASE_URL,
         "openrouter/free",
         "One API key for a broad model catalog.",
-        True,
-    ),
-    ProviderPreset(
-        "vllm",
-        "vLLM",
-        ProviderKind.VLLM,
-        VLLM_DEFAULT_BASE_URL,
-        description="Managed local safetensors model or external vLLM server.",
     ),
 )
 

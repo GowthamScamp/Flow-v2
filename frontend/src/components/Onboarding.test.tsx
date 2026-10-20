@@ -14,7 +14,6 @@ const provider: ProviderProfile = {
   max_output_tokens: 4_096,
   temperature: 0.2,
   capabilities: { tool_calling: true, vision: null, json_mode: null, raw: ["tools"] },
-  runtime: null,
   enabled: true,
   last_health: "healthy",
   last_error: null,
@@ -211,6 +210,7 @@ describe("Onboarding", () => {
     };
     render(<Onboarding bootstrap={emptyBootstrap} onComplete={vi.fn()} />);
 
+    fireEvent.click(screen.getByRole("button", { name: /^OpenRouter/ }));
     expect(screen.getByRole("button", { name: /save and continue/i })).toBeDisabled();
     fireEvent.change(screen.getByLabelText(/openrouter api key/i), {
       target: { value: "sk-or-typed" },
@@ -234,6 +234,7 @@ describe("Onboarding", () => {
     };
     render(<Onboarding bootstrap={emptyBootstrap} onComplete={vi.fn()} />);
 
+    fireEvent.click(screen.getByRole("button", { name: /^OpenRouter/ }));
     fireEvent.change(screen.getByLabelText(/openrouter api key/i), {
       target: { value: "sk-or-bad" },
     });
@@ -258,8 +259,10 @@ describe("Onboarding", () => {
     render(<Onboarding bootstrap={emptyBootstrap} onComplete={onComplete} />);
 
     expect(
-      screen.getAllByRole("button", { name: /openrouter|ollama|vllm|anthropic/i }),
-    ).toHaveLength(4);
+      screen
+        .getAllByRole("button", { name: /openrouter|ollama/i })
+        .map((button) => button.textContent),
+    ).toEqual([expect.stringMatching(/^Ollama/), expect.stringMatching(/^OpenRouter/)]);
     fireEvent.click(screen.getByRole("button", { name: /configure later/i }));
     expect(
       await screen.findByRole("heading", { name: /open a project folder/i }),
@@ -284,7 +287,7 @@ describe("Onboarding", () => {
   });
 });
 
-it("offers a custom compatible endpoint with an optional key", () => {
+it("offers OpenRouter with a required credential", async () => {
   render(
     <Onboarding
       bootstrap={{
@@ -295,47 +298,22 @@ it("offers a custom compatible endpoint with an optional key", () => {
       onComplete={vi.fn()}
     />,
   );
-  fireEvent.click(screen.getByRole("button", { name: /OpenAI-compatible/ }));
-  expect(screen.getByLabelText("API key (optional)")).toHaveAttribute("type", "password");
-  fireEvent.change(screen.getByLabelText("Base URL"), {
-    target: { value: "http://localhost:1234/v1" },
-  });
-  expect(screen.getByRole("button", { name: /Save and continue/ })).toBeEnabled();
-});
-
-it("offers Anthropic with a required credential", async () => {
-  render(
-    <Onboarding
-      bootstrap={{
-        ...bootstrap,
-        providers: [],
-        settings: { ...bootstrap.settings, selected_provider_id: null },
-      }}
-      onComplete={vi.fn()}
-    />,
-  );
-  fireEvent.click(screen.getByRole("button", { name: /Anthropic/ }));
-  expect(screen.getByLabelText("Anthropic API key")).toHaveAttribute("type", "password");
+  fireEvent.click(screen.getByRole("button", { name: /OpenRouter/ }));
+  expect(screen.getByLabelText("OpenRouter API key")).toHaveAttribute("type", "password");
+  expect(screen.queryByLabelText("Base URL")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: /Save and continue/ })).toBeDisabled();
 });
 
-it("saves an Anthropic key before discovering its model picker options", async () => {
-  const anthropic = {
-    ...provider,
-    id: "anthropic",
-    kind: "anthropic" as const,
-    name: "Anthropic",
-    base_url: "https://api.anthropic.com",
-    model: "",
-  };
-  vi.spyOn(backend, "createProvider").mockResolvedValue(anthropic);
+it("saves an OpenRouter key before discovering its model picker options", async () => {
+  const openrouter = { ...provider, id: "openrouter", api_key_configured: false, model: "" };
+  vi.spyOn(backend, "createProvider").mockResolvedValue(openrouter);
   vi.spyOn(backend, "models").mockResolvedValue([
     {
-      id: "claude-haiku-4-5",
-      name: "Haiku",
+      id: "openai/gpt-oss-20b:free",
+      name: "gpt-oss-20b (free)",
       size: null,
       modified_at: null,
-      context_window: 200000,
+      context_window: 131072,
       capabilities: provider.capabilities,
       details: {},
     },
@@ -350,19 +328,19 @@ it("saves an Anthropic key before discovering its model picker options", async (
       onComplete={vi.fn()}
     />,
   );
-  fireEvent.click(screen.getByRole("button", { name: /Anthropic/ }));
-  fireEvent.change(screen.getByLabelText("Anthropic API key"), {
-    target: { value: "fixture-anthropic-key" },
+  fireEvent.click(screen.getByRole("button", { name: /OpenRouter/ }));
+  fireEvent.change(screen.getByLabelText("OpenRouter API key"), {
+    target: { value: "fixture-openrouter-key" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Discover models" }));
-  await waitFor(() => expect(backend.models).toHaveBeenCalledWith("anthropic"));
+  await waitFor(() => expect(backend.models).toHaveBeenCalledWith("openrouter"));
   expect(backend.createProvider).toHaveBeenCalledWith(
-    expect.objectContaining({ kind: "anthropic", api_key: "fixture-anthropic-key" }),
+    expect.objectContaining({ kind: "openrouter", api_key: "fixture-openrouter-key" }),
   );
   expect(await screen.findByText("Discovered 1 model(s).")).toBeInTheDocument();
   const input = screen.getByLabelText("Model");
   expect(document.getElementById(input.getAttribute("list") ?? "")).toContainHTML(
-    'value="claude-haiku-4-5"',
+    'value="openai/gpt-oss-20b:free"',
   );
-  expect(screen.getByLabelText("Anthropic API key")).toHaveValue("");
+  expect(screen.getByLabelText("OpenRouter API key")).toHaveValue("");
 });

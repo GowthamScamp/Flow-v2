@@ -11,12 +11,12 @@ import pytest
 
 from app.agent.content import DocumentPart, ImagePart
 from app.agent.events import ChatMessage
-from app.llm.anthropic_client import AnthropicClient
 from app.llm.base import CompletionRequest, ReasoningOptions, StreamDone
 from app.llm.factory import build_provider_client
 from app.llm.openrouter_client import OpenRouterClient
 from app.llm.provider_service import ProviderRuntimeService
 from app.settings import (
+    SCHEMA_VERSION,
     MemorySecretStore,
     ModelInfo,
     ProviderCapabilities,
@@ -35,9 +35,7 @@ def service(tmp_path):
 async def test_discovery_persists_limits_and_restores_each_model(tmp_path, monkeypatch):
     settings = service(tmp_path)
     settings.create_provider(
-        ProviderProfileCreate(
-            id="custom", name="Custom", kind="openai_compatible", model="one"
-        )
+        ProviderProfileCreate(id="custom", name="Custom", kind="ollama", model="one")
     )
 
     class Client:
@@ -76,26 +74,26 @@ async def test_discovery_persists_limits_and_restores_each_model(tmp_path, monke
     reopened = service(tmp_path)
     assert reopened.get_provider_profile("custom").capabilities.tool_calling is False
     settings.update_provider(
-        "custom", ProviderProfileUpdate(base_url="https://example.org/v1")
+        "custom", ProviderProfileUpdate(base_url="http://127.0.0.1:11500")
     )
     assert settings.get_provider_profile("custom").capabilities.tool_calling is None
 
 
 def test_v10_upgrade_is_backed_up_and_preserves_profiles(tmp_path):
     settings = service(tmp_path)
-    settings.create_provider(ProviderProfileCreate(id="kept", name="Kept", kind="vllm"))
+    settings.create_provider(
+        ProviderProfileCreate(id="kept", name="Kept", kind="ollama")
+    )
     with closing(sqlite3.connect(settings.store.path)) as conn, conn:
         conn.execute("PRAGMA user_version = 10")
     reopened = service(tmp_path)
-    assert reopened.store.schema_version == 11
+    assert reopened.store.schema_version == SCHEMA_VERSION
     assert reopened.get_provider_profile("kept").id == "kept"
     assert len(list((tmp_path / "backups").glob("settings-v10-*.db"))) == 1
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "kind", ["anthropic", "openrouter", "openai_compatible", "ollama"]
-)
+@pytest.mark.parametrize("kind", ["openrouter", "ollama"])
 async def test_known_unsupported_reasoning_never_contacts_provider(tmp_path, kind):
     settings = service(tmp_path)
     settings.create_provider(
@@ -179,7 +177,7 @@ def test_reasoning_preferences_round_trip_and_reset_on_model_change(tmp_path):
         ProviderProfileCreate(
             id="p",
             name="Provider",
-            kind="vllm",
+            kind="ollama",
             model="one",
             capabilities=ProviderCapabilities(
                 reasoning=True, reasoning_efforts=["high"]
@@ -193,36 +191,8 @@ def test_reasoning_preferences_round_trip_and_reset_on_model_change(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_native_model_catalogs_expose_pdf_thinking_and_limits():
+async def test_openrouter_catalog_exposes_pdf_thinking_and_limits():
     def handler(request):
-        if request.url.host == "api.anthropic.com":
-            return httpx.Response(
-                200,
-                json={
-                    "data": [
-                        {
-                            "id": "claude",
-                            "max_input_tokens": 200000,
-                            "max_tokens": 8192,
-                            "capabilities": {
-                                "image_input": {"supported": True},
-                                "pdf_input": {"supported": True},
-                                "thinking": {
-                                    "supported": True,
-                                    "types": {"enabled": {"supported": False}},
-                                },
-                                "effort": {
-                                    "supported": True,
-                                    "high": {"supported": True},
-                                    "max": {"supported": True},
-                                    "low": {"supported": False},
-                                },
-                            },
-                        }
-                    ],
-                    "has_more": False,
-                },
-            )
         return httpx.Response(
             200,
             json={
@@ -245,20 +215,11 @@ async def test_native_model_catalogs_expose_pdf_thinking_and_limits():
         )
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as transport:
-        a = (
-            await AnthropicClient(
-                api_key="fixture", model="claude", client=transport
-            ).list_models()
-        )[0]
         o = (
             await OpenRouterClient(
                 api_key="fixture", model="m", client=transport
             ).list_models()
         )[0]
-    assert a.capabilities.pdf is True
-    assert a.capabilities.reasoning_efforts == ["high", "max"]
-    assert a.capabilities.thinking_budget is False
-    assert a.max_output_tokens == 8192
     assert o.capabilities.pdf is True
     assert o.capabilities.reasoning_efforts == ["high", "max"]
     assert o.capabilities.reasoning_mandatory is True
@@ -270,15 +231,13 @@ async def test_native_model_catalogs_expose_pdf_thinking_and_limits():
 async def test_discovery_cannot_overwrite_a_newer_endpoint(tmp_path, monkeypatch):
     settings = service(tmp_path)
     settings.create_provider(
-        ProviderProfileCreate(
-            id="p", name="Provider", kind="openai_compatible", model="m"
-        )
+        ProviderProfileCreate(id="p", name="Provider", kind="ollama", model="m")
     )
 
     class Client:
         async def list_models(self):
             settings.update_provider(
-                "p", ProviderProfileUpdate(base_url="https://example.com/v1")
+                "p", ProviderProfileUpdate(base_url="http://127.0.0.1:11500")
             )
             return [ModelInfo(id="m", name="M", context_window=200000)]
 
@@ -299,8 +258,9 @@ async def test_selected_reasoning_and_output_limit_reach_real_adapter(tmp_path):
         ProviderProfileCreate(
             id="p",
             name="Provider",
-            kind="openai_compatible",
+            kind="openrouter",
             model="m",
+            api_key="fixture-key",
             capabilities=ProviderCapabilities(
                 reasoning=True, reasoning_efforts=["high"], max_output_tokens=1024
             ),
@@ -319,7 +279,9 @@ async def test_selected_reasoning_and_output_limit_reach_real_adapter(tmp_path):
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as transport:
         client = build_provider_client(
-            settings.get_provider_profile("p"), http_client=transport
+            settings.get_provider_profile("p"),
+            secrets=settings.secrets,
+            http_client=transport,
         )
         events = [
             event
@@ -331,8 +293,8 @@ async def test_selected_reasoning_and_output_limit_reach_real_adapter(tmp_path):
             )
         ]
     assert events[-1].result.stop_reason == "end_turn"
-    assert bodies[0]["reasoning_effort"] == "high"
-    assert bodies[0]["max_completion_tokens"] == 1024
+    assert bodies[0]["reasoning"] == {"effort": "high"}
+    assert bodies[0]["max_tokens"] == 1024
 
 
 @pytest.mark.asyncio
@@ -349,7 +311,7 @@ async def test_known_unsupported_inputs_are_rejected_without_network(tmp_path, p
         ProviderProfileCreate(
             id="p",
             name="Provider",
-            kind="anthropic",
+            kind="openrouter",
             model="m",
             api_key="fixture",
             capabilities=ProviderCapabilities(vision=False, pdf=False),
@@ -383,7 +345,7 @@ def test_metadata_can_revoke_old_reasoning_preferences(tmp_path):
         ProviderProfileCreate(
             id="p",
             name="Provider",
-            kind="vllm",
+            kind="ollama",
             model="m",
             capabilities=ProviderCapabilities(
                 reasoning=True, reasoning_efforts=["high"]
@@ -393,7 +355,7 @@ def test_metadata_can_revoke_old_reasoning_preferences(tmp_path):
     )
     settings.record_model_metadata(
         "p",
-        "http://127.0.0.1:8000/v1",
+        "http://127.0.0.1:11434",
         [
             ModelInfo(
                 id="m", name="M", capabilities=ProviderCapabilities(reasoning=False)
@@ -410,7 +372,7 @@ def test_model_change_can_clear_reasoning_and_capabilities_together(tmp_path):
         ProviderProfileCreate(
             id="p",
             name="Provider",
-            kind="vllm",
+            kind="ollama",
             model="thinking",
             capabilities=ProviderCapabilities(
                 reasoning=True, reasoning_efforts=["high"]

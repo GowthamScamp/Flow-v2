@@ -27,7 +27,11 @@ def prepare_request(
     try:
         capabilities.validate_reasoning(reasoning)
     except ValueError as exc:
-        raise ProviderConfigurationError(str(exc)) from exc
+        # The one control the connection test can trip (a saved reasoning
+        # effort the model lacks); named so its remediation hint stays wired.
+        raise ProviderConfigurationError(
+            str(exc), code="provider_configuration_error"
+        ) from exc
     for message in request.messages:
         if not isinstance(message.content, list):
             continue

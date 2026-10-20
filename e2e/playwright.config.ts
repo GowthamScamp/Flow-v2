@@ -60,7 +60,7 @@ export default defineConfig({
   webServer: [
     {
       command: `"${python}" fakes/fake_llm.py ${LLM_PORT}`,
-      url: `http://127.0.0.1:${LLM_PORT}/v1/models`,
+      url: `http://127.0.0.1:${LLM_PORT}/api/version`,
       reuseExistingServer: false,
       stdout: "ignore",
       stderr: "pipe",

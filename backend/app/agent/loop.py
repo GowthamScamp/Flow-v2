@@ -626,6 +626,9 @@ class AgentLoop:
             "provider_error",
             "provider_http_error",
             "provider_connection_error",
+            # Ollama's own "it answered with an error status", as broad as
+            # provider_http_error: a 500 is still a server error.
+            "ollama_error",
             "run_error",
         }:
             return result.error_code

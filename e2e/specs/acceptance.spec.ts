@@ -143,15 +143,13 @@ test.describe("acceptance (scripted model)", () => {
     browser,
     request,
   }) => {
-    // A profile that declares vision, so the image goes to the model as an image.
+    // A model that reports vision, so the image goes to it as an image.
     await api(request, "POST", "/providers", {
       id: "scripted-vision",
       name: "Scripted vision model",
-      kind: "vllm",
+      kind: "ollama",
       base_url: LLM_BASE_URL,
-      model: "fake-model",
-      runtime: { mode: "external", served_model_name: "fake-model" },
-      capabilities: { vision: true, tool_calling: true },
+      model: "fake-vision",
     }).catch(() => undefined);
     await api(request, "POST", "/providers/scripted-vision/test");
     const settings = await api<Record<string, unknown>>(request, "GET", "/settings");
@@ -179,13 +177,14 @@ test.describe("acceptance (scripted model)", () => {
       await expect(attached.first()).toContainText("figures.pdf");
       await expect(attached.first()).toContainText("pixel.png");
 
-      // What the model received: the PDF's text and the image as an image part.
-      const log = (await (
-        await request.get(`${LLM_BASE_URL.replace(/\/v1$/, "")}/log`)
-      ).json()) as {
+      // What the model received: the PDF's text and the image as an image.
+      const log = (await (await request.get(`${LLM_BASE_URL}/log`)).json()) as {
         text: string;
+        images: number;
       }[];
-      expect(log.some((entry) => entry.text.includes("What do these files show?"))).toBe(true);
+      expect(
+        log.some((entry) => entry.text.includes("What do these files show?") && entry.images > 0),
+      ).toBe(true);
 
       await page.reload();
       await expect(page.locator('[aria-label="Attached files"]').first()).toContainText(
@@ -453,7 +452,7 @@ test.describe("acceptance (scripted model)", () => {
       .toBe("ready");
     type Logged = { tools: string[]; text: string; repo_map: boolean };
     const modelLog = async () =>
-      (await (await request.get(`${LLM_BASE_URL.slice(0, -3)}/log`)).json()) as Logged[];
+      (await (await request.get(`${LLM_BASE_URL}/log`)).json()) as Logged[];
     const before = (await modelLog()).length;
 
     const { context, page } = await openApp(browser, { width: 1280, height: 800 }, "light");

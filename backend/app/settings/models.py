@@ -31,11 +31,7 @@ from ..llm.controls import ReasoningEffort, ReasoningOptions
 from ..usage import PriceRates
 
 OLLAMA_DEFAULT_BASE_URL = "http://127.0.0.1:11434"
-ANTHROPIC_DEFAULT_BASE_URL = "https://api.anthropic.com"
-OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1"
 OPENROUTER_DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
-LOCAL_OPENAI_DEFAULT_BASE_URL = "http://127.0.0.1:1234/v1"
-VLLM_DEFAULT_BASE_URL = "http://127.0.0.1:8000/v1"
 QDRANT_DEFAULT_URL = "http://127.0.0.1:6333"
 TAVILY_DEFAULT_BASE_URL = "https://api.tavily.com"
 SEARXNG_DEFAULT_BASE_URL = "http://127.0.0.1:8080"
@@ -50,10 +46,6 @@ _METADATA_HOSTS = {
     "metadata.azure.internal",
     "metadata.google.internal",
 }
-_PRIVATE_PROVIDER_NETWORKS = tuple(
-    ipaddress.ip_network(value)
-    for value in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")
-)
 
 
 class StrictModel(BaseModel):
@@ -66,81 +58,18 @@ class ProviderKind(StrEnum):
     __str__ = Enum.__str__
     OLLAMA = "ollama"
     OPENROUTER = "openrouter"
+    # Retired kinds (ADR-035). Profiles of these kinds were archived by settings
+    # migration v12; the values stay only so those rows and the provider
+    # snapshots of old conversations still load. Nothing can create or run one.
     VLLM = "vllm"
     ANTHROPIC = "anthropic"
-    # Historical generic snapshots remain readable; active kinds are explicit.
     OPENAI_COMPATIBLE = "openai_compatible"
     LOCAL_OPENAI_COMPATIBLE = "local_openai_compatible"
 
 
-ACTIVE_PROVIDER_KINDS = frozenset(
-    {
-        ProviderKind.OLLAMA,
-        ProviderKind.OPENROUTER,
-        ProviderKind.VLLM,
-        ProviderKind.ANTHROPIC,
-        ProviderKind.OPENAI_COMPATIBLE,
-    }
-)
-ActiveProviderKind = Literal[
-    ProviderKind.OLLAMA,
-    ProviderKind.OPENROUTER,
-    ProviderKind.VLLM,
-    ProviderKind.ANTHROPIC,
-    ProviderKind.OPENAI_COMPATIBLE,
-]
-
-
-class VllmMode(StrEnum):
-    __str__ = Enum.__str__
-    MANAGED = "managed"
-    EXTERNAL = "external"
-
-
-class VllmRuntimeConfig(StrictModel):
-    mode: VllmMode = VllmMode.EXTERNAL
-    model_path: Path | None = None
-    served_model_name: str = Field(default="", max_length=200)
-    chat_template_path: Path | None = None
-    tool_call_parser: str | None = Field(
-        default=None, max_length=100, pattern=r"^[A-Za-z0-9_.-]+$"
-    )
-    reasoning_parser: str | None = Field(
-        default=None, max_length=100, pattern=r"^[A-Za-z0-9_.-]+$"
-    )
-    tensor_parallel_size: int = Field(default=1, ge=1, le=64)
-    gpu_memory_utilization: float = Field(default=0.9, gt=0.0, le=1.0)
-    wsl_distribution: str | None = Field(
-        default=None, max_length=100, pattern=r"^[A-Za-z0-9][A-Za-z0-9_. -]{0,99}$"
-    )
-
-    @field_validator("served_model_name")
-    @classmethod
-    def validate_served_model_name(cls, value: str) -> str:
-        if value and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/+:-]{0,199}", value):
-            raise ValueError("served_model_name contains unsupported characters")
-        return value
-
-    @field_validator("model_path", "chat_template_path")
-    @classmethod
-    def normalize_runtime_path(cls, value: Path | None) -> Path | None:
-        if value is None:
-            return None
-        if len(str(value)) > 4_096:
-            raise ValueError("runtime paths must not exceed 4096 characters")
-        return value.expanduser().resolve(strict=False)
-
-    @model_validator(mode="after")
-    def isolate_runtime_mode(self) -> VllmRuntimeConfig:
-        if self.mode is VllmMode.EXTERNAL:
-            object.__setattr__(self, "model_path", None)
-            object.__setattr__(self, "chat_template_path", None)
-            object.__setattr__(self, "tool_call_parser", None)
-            object.__setattr__(self, "reasoning_parser", None)
-            object.__setattr__(self, "tensor_parallel_size", 1)
-            object.__setattr__(self, "gpu_memory_utilization", 0.9)
-            object.__setattr__(self, "wsl_distribution", None)
-        return self
+#: The two model providers Flow supports: a local Ollama, and OpenRouter.
+ACTIVE_PROVIDER_KINDS = frozenset({ProviderKind.OLLAMA, ProviderKind.OPENROUTER})
+ActiveProviderKind = Literal[ProviderKind.OLLAMA, ProviderKind.OPENROUTER]
 
 
 class ProviderHealth(StrEnum):
@@ -267,12 +196,10 @@ def normalize_provider_base_url(kind: ProviderKind | str, value: str | None) -> 
     provider_kind = ProviderKind(kind)
     defaults = {
         ProviderKind.OLLAMA: OLLAMA_DEFAULT_BASE_URL,
-        ProviderKind.ANTHROPIC: ANTHROPIC_DEFAULT_BASE_URL,
         ProviderKind.OPENROUTER: OPENROUTER_DEFAULT_BASE_URL,
-        ProviderKind.OPENAI_COMPATIBLE: OPENAI_DEFAULT_BASE_URL,
-        ProviderKind.LOCAL_OPENAI_COMPATIBLE: LOCAL_OPENAI_DEFAULT_BASE_URL,
-        ProviderKind.VLLM: VLLM_DEFAULT_BASE_URL,
     }
+    if not value and provider_kind not in defaults:
+        raise ValueError("base_url is required")
     raw = (value or defaults[provider_kind]).strip()
     parts = urlsplit(raw)
     if parts.scheme not in {"http", "https"} or not parts.hostname:
@@ -301,58 +228,19 @@ def normalize_provider_base_url(kind: ProviderKind | str, value: str | None) -> 
         address = None
     path = parts.path.rstrip("/")
 
-    if provider_kind in {ProviderKind.VLLM, ProviderKind.OPENAI_COMPATIBLE}:
-        if hostname in _METADATA_HOSTS:
-            raise ValueError("provider base_url must not target a metadata service")
-        if address is not None and (
-            address.is_link_local
-            or address.is_multicast
-            or address.is_unspecified
-            or (address.is_reserved and not address.is_loopback)
-        ):
-            raise ValueError("provider base_url targets an unsafe address")
-        if (
-            provider_kind is ProviderKind.OPENAI_COMPATIBLE
-            and address is None
-            and re.fullmatch(r"(?:0x[0-9a-f]+|[0-9.]+)", hostname, flags=re.IGNORECASE)
-        ):
-            raise ValueError(
-                "provider base_url must not use an ambiguous numeric hostname"
-            )
-        local_target = bool(
-            hostname == "localhost"
-            or (address is not None and (address.is_loopback or address.is_private))
-        )
-        if provider_kind is ProviderKind.OPENAI_COMPATIBLE:
-            # is_private also includes documentation/reserved networks. Permit
-            # cleartext only on loopback, RFC1918 and IPv6 unique-local addresses.
-            local_target = hostname == "localhost" or bool(
-                address
-                and (
-                    address.is_loopback
-                    or any(address in network for network in _PRIVATE_PROVIDER_NETWORKS)
-                )
-            )
-        if parts.scheme == "http" and not local_target:
-            raise ValueError("non-local provider endpoints must use HTTPS")
-        if path in {"", "/"}:
-            path = "/v1"
-        elif provider_kind is ProviderKind.VLLM and path != "/v1":
-            raise ValueError("vLLM base_url must end with /v1")
-    elif provider_kind in {
-        ProviderKind.OLLAMA,
-        ProviderKind.LOCAL_OPENAI_COMPATIBLE,
-    }:
+    if provider_kind not in ACTIVE_PROVIDER_KINDS:
+        # A retired kind: only archived rows and old conversation snapshots
+        # carry one, and no adapter can be built for it. Validated as stored,
+        # so they keep loading; nothing ever connects to them.
+        host_for_url = f"[{hostname}]" if ":" in hostname else hostname
+        netloc = f"{host_for_url}:{port}" if port is not None else host_for_url
+        return urlunsplit((parts.scheme.lower(), netloc, path, "", ""))
+    if provider_kind is ProviderKind.OLLAMA:
         if hostname != "localhost" and not (address and address.is_loopback):
-            label = (
-                "Ollama"
-                if provider_kind is ProviderKind.OLLAMA
-                else "Local OpenAI-compatible"
-            )
             raise ValueError(
-                f"{label} base_url must use localhost or a loopback IP address"
+                "Ollama base_url must use localhost or a loopback IP address"
             )
-        if provider_kind is ProviderKind.OLLAMA and parts.path not in {"", "/"}:
+        if parts.path not in {"", "/"}:
             raise ValueError("Ollama base_url must not contain an API path")
     else:
         if parts.scheme != "https":
@@ -381,23 +269,6 @@ def normalize_provider_base_url(kind: ProviderKind | str, value: str | None) -> 
             path = "/api/v1"
         elif path != "/api/v1":
             raise ValueError("OpenRouter base_url must be https://openrouter.ai/api/v1")
-    elif (
-        provider_kind is ProviderKind.OPENAI_COMPATIBLE and hostname == "openrouter.ai"
-    ):
-        # Repair the common website-URL mistake shown by older generic profiles.
-        # The API adapter appends /models and /chat/completions itself.
-        if port not in {None, 443}:
-            raise ValueError("OpenRouter profiles must use the standard HTTPS port")
-        if path in {"", "/models", "/api/v1/models"}:
-            path = "/api/v1"
-        elif path != "/api/v1":
-            raise ValueError("OpenRouter base_url must be https://openrouter.ai/api/v1")
-    elif (
-        provider_kind is ProviderKind.OPENAI_COMPATIBLE
-        and hostname == "api.openai.com"
-        and not path
-    ):
-        path = "/v1"
     return urlunsplit((parts.scheme.lower(), netloc, path, "", ""))
 
 
@@ -550,7 +421,6 @@ class ProviderProfile(StrictModel):
     temperature: float = Field(default=0.2, ge=0.0, le=2.0)
     capabilities: ProviderCapabilities = Field(default_factory=ProviderCapabilities)
     reasoning: ReasoningOptions | None = None
-    runtime: VllmRuntimeConfig | None = None
     enabled: bool = True
     archived: bool = False
     last_health: ProviderHealth = ProviderHealth.UNKNOWN
@@ -558,6 +428,15 @@ class ProviderProfile(StrictModel):
     last_checked_at: datetime | None = None
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
+
+    @model_validator(mode="before")
+    @classmethod
+    def drop_retired_fields(cls, value: Any) -> Any:
+        # The vLLM runtime settings went with vLLM (ADR-035); a provider
+        # snapshot stored on an older conversation may still carry them.
+        if isinstance(value, dict) and "runtime" in value:
+            return {key: item for key, item in value.items() if key != "runtime"}
+        return value
 
     @field_validator("id")
     @classmethod
@@ -583,18 +462,7 @@ class ProviderProfile(StrictModel):
         object.__setattr__(
             self, "base_url", normalize_provider_base_url(self.kind, self.base_url)
         )
-        if self.kind is ProviderKind.VLLM:
-            object.__setattr__(self, "runtime", self.runtime or VllmRuntimeConfig())
-        elif self.runtime is not None:
-            raise ValueError("runtime configuration is only valid for vLLM profiles")
-        if (
-            self.kind
-            in {
-                ProviderKind.OLLAMA,
-                ProviderKind.LOCAL_OPENAI_COMPATIBLE,
-            }
-            and self.secret_ref is not None
-        ):
+        if self.kind is ProviderKind.OLLAMA and self.secret_ref is not None:
             raise ValueError(
                 "local provider profiles do not accept API-key credentials"
             )
@@ -613,7 +481,6 @@ class ProviderProfileCreate(StrictModel):
     temperature: float = Field(default=0.2, ge=0.0, le=2.0)
     capabilities: ProviderCapabilities = Field(default_factory=ProviderCapabilities)
     reasoning: ReasoningOptions | None = None
-    runtime: VllmRuntimeConfig | None = None
     enabled: bool = True
 
     @model_validator(mode="after")
@@ -623,10 +490,6 @@ class ProviderProfileCreate(StrictModel):
         object.__setattr__(
             self, "base_url", normalize_provider_base_url(self.kind, self.base_url)
         )
-        if self.kind is ProviderKind.VLLM and self.runtime is None:
-            object.__setattr__(self, "runtime", VllmRuntimeConfig())
-        if self.kind is not ProviderKind.VLLM and self.runtime is not None:
-            raise ValueError("runtime configuration is only valid for vLLM profiles")
         return self
 
 
@@ -641,7 +504,6 @@ class ProviderProfileUpdate(StrictModel):
     temperature: float | None = Field(default=None, ge=0.0, le=2.0)
     capabilities: ProviderCapabilities | None = None
     reasoning: ReasoningOptions | None = None
-    runtime: VllmRuntimeConfig | None = None
     enabled: bool | None = None
 
 
@@ -656,7 +518,6 @@ class ProviderProfilePublic(StrictModel):
     temperature: float
     capabilities: ProviderCapabilities
     reasoning: ReasoningOptions | None = None
-    runtime: VllmRuntimeConfig | None
     enabled: bool
     last_health: ProviderHealth
     last_error: str | None
@@ -1449,16 +1310,13 @@ class ModelCatalog(StrictModel):
 
 __all__ = [
     "ACTIVE_PROVIDER_KINDS",
-    "ANTHROPIC_DEFAULT_BASE_URL",
     "DUCKDUCKGO_DEFAULT_BASE_URL",
     "OLLAMA_DEFAULT_BASE_URL",
-    "OPENAI_DEFAULT_BASE_URL",
     "OPENROUTER_DEFAULT_BASE_URL",
     "PERPLEXICA_DEFAULT_BASE_URL",
     "QDRANT_DEFAULT_URL",
     "SEARXNG_DEFAULT_BASE_URL",
     "TAVILY_DEFAULT_BASE_URL",
-    "VLLM_DEFAULT_BASE_URL",
     "ActiveProviderKind",
     "AgentLimits",
     "AppSettings",
@@ -1488,8 +1346,6 @@ __all__ = [
     "SearchProfilePublic",
     "SearchProfileUpdate",
     "VectorMemorySettings",
-    "VllmMode",
-    "VllmRuntimeConfig",
     "WorkspacePermissionMode",
     "WorkspaceProfile",
     "WorkspaceProfileCreate",

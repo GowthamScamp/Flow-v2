@@ -111,6 +111,29 @@ async def test_typed_failure_category_survives_retry_and_agent_loop(kind, code):
 
 
 @pytest.mark.asyncio
+async def test_an_ollama_server_error_reports_its_category():
+    """Ollama's broad `ollama_error` is refined like provider_http_error is."""
+
+    class OllamaFailure:
+        name = "ollama-error-fixture"
+
+        async def stream(self, _request):
+            async def operation():
+                yield StreamTextDelta("Retain.")
+                raise ProviderError("HTTP 500", kind="server", code="ollama_error")
+
+            async for event in stream_with_retry(
+                operation, policy=RetryPolicy(max_retries=0), format_error=str
+            ):
+                yield event
+
+    loop = build_loop(llm=OllamaFailure())
+    events = [event async for event in loop.run_turn("fail")]
+    error = next(event for event in events if event.type == "error")
+    assert error.code == "provider_server_error"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("ending", ["error", "truncated"])
 async def test_failed_stream_keeps_partial_answer_in_next_context(ending):
     client = InterruptedClient(ending)

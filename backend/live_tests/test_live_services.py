@@ -16,11 +16,9 @@ if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 
 from app.llm.ollama_client import OllamaClient  # noqa: E402
-from app.llm.openai_compatible_client import OpenAICompatibleClient  # noqa: E402
 from app.llm.openrouter_client import OpenRouterClient  # noqa: E402
 from app.memory.vector import QdrantVectorStore  # noqa: E402
 from app.search.tavily import TavilySearchProvider  # noqa: E402
-from app.settings.models import ProviderKind  # noqa: E402
 
 pytestmark = pytest.mark.live
 
@@ -82,29 +80,6 @@ async def test_live_ollama_discovery_and_streaming():
     try:
         models = await asyncio.wait_for(client.list_models(), timeout=35)
         assert model in {item.id for item in models} | {item.name for item in models}
-        await asyncio.wait_for(client.probe_chat(), timeout=35)
-    finally:
-        await client.aclose()
-
-
-@pytest.mark.asyncio
-async def test_live_vllm_discovery_and_streaming():
-    enabled("VLLM")
-    model = required("VLLM_MODEL")
-    client = OpenAICompatibleClient(
-        api_key=optional("VLLM_API_KEY"),
-        base_url=required("VLLM_BASE_URL"),
-        model=model,
-        default_max_tokens=8,
-        temperature=0,
-        max_retries=0,
-        timeout=30,
-        provider_kind=ProviderKind.VLLM,
-        provider_name="vLLM",
-    )
-    try:
-        models = await asyncio.wait_for(client.list_models(), timeout=35)
-        assert model in {item.id for item in models}
         await asyncio.wait_for(client.probe_chat(), timeout=35)
     finally:
         await client.aclose()

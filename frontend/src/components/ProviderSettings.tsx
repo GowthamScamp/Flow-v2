@@ -7,9 +7,7 @@ import type {
   OperationRecord,
   ProviderKind,
   ProviderProfile,
-  ProviderRuntimeStatus,
   ReasoningOptions,
-  VllmRuntimeConfig,
 } from "../api/types";
 import { providerNeedsApiKey, providerPresets, providerTemplates } from "../providers";
 import { useConfirm } from "./ConfirmDialog";
@@ -21,18 +19,6 @@ interface Props {
   onSelect: (id: string) => Promise<void>;
   onRuntimeChange: () => void;
 }
-
-const defaultRuntime: VllmRuntimeConfig = {
-  mode: "managed",
-  model_path: null,
-  served_model_name: "",
-  chat_template_path: null,
-  tool_call_parser: null,
-  reasoning_parser: null,
-  tensor_parallel_size: 1,
-  gpu_memory_utilization: 0.9,
-  wsl_distribution: null,
-};
 
 /**
  * What to do about a failed connection test.
@@ -52,8 +38,6 @@ const TEST_FAILURE_HINTS: Record<string, string> = {
     "This account is out of credit. Add credit with the provider, or pick a free model.",
   provider_rate_limited:
     "The provider is rate-limiting this key. Wait and retry, or choose a less busy model - free tiers throttle hardest.",
-  provider_refused:
-    "The model's safeguards declined the test prompt. Test again, or choose another model.",
   provider_endpoint_or_model_missing:
     "Nothing is served at that path. Check the base URL, and that the model name matches exactly.",
   provider_http_error: "The provider returned an error. Its own message is above.",
@@ -77,12 +61,11 @@ function testFailureHint(code: string | null | undefined): string {
 
 export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeChange }: Props) {
   const [editing, setEditing] = useState<string | "new" | null>(null);
-  const [kind, setKind] = useState<ProviderKind>("openrouter");
-  const [name, setName] = useState(providerPresets.openrouter.name);
-  const [url, setUrl] = useState(providerPresets.openrouter.url);
-  const [model, setModel] = useState(providerPresets.openrouter.model);
+  const [kind, setKind] = useState<ProviderKind>("ollama");
+  const [name, setName] = useState(providerPresets.ollama.name);
+  const [url, setUrl] = useState(providerPresets.ollama.url);
+  const [model, setModel] = useState(providerPresets.ollama.model);
   const [apiKey, setApiKey] = useState("");
-  const [runtime, setRuntime] = useState<VllmRuntimeConfig>(defaultRuntime);
   const [enabled, setEnabled] = useState(true);
   const [status, setStatus] = useState<Record<string, string>>({});
   const confirm = useConfirm();
@@ -92,8 +75,6 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
   const [reasoning, setReasoning] = useState<ReasoningOptions | null>(null);
   const [contextWindow, setContextWindow] = useState(32768);
   const [maxOutputTokens, setMaxOutputTokens] = useState(4096);
-  const [runtimeStatus, setRuntimeStatus] = useState<Record<string, ProviderRuntimeStatus>>({});
-  const [runtimeLogs, setRuntimeLogs] = useState<Record<string, string[]>>({});
   const [pullModel, setPullModel] = useState("");
   const [pullOperation, setPullOperation] = useState<OperationRecord | null>(null);
   const formGeneration = useRef(0);
@@ -102,64 +83,6 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
   useEffect(() => {
     discoverRef.current = discover;
   });
-
-  useEffect(() => {
-    let active = true;
-    for (const provider of bootstrap.providers) {
-      if (provider.kind !== "vllm" || provider.runtime?.mode !== "managed") continue;
-      void backend
-        .providerRuntime(provider.id)
-        .then((result) => {
-          if (!active) return;
-          setRuntimeStatus((value) => ({ ...value, [provider.id]: result }));
-        })
-        .catch((error) => {
-          if (!active) return;
-          setStatus((value) => ({
-            ...value,
-            [provider.id]: error instanceof Error ? error.message : String(error),
-          }));
-        });
-    }
-    return () => {
-      active = false;
-    };
-  }, [bootstrap.providers]);
-
-  // A managed vLLM server takes up to three minutes to load weights. The status
-  // above is fetched once, so a profile that was still "starting" then stayed
-  // that way on screen until some unrelated render happened to refetch it --
-  // making a working start look like a hang. Poll only while it is in motion.
-  const startingProviders = Object.entries(runtimeStatus)
-    .filter(([, value]) => value.state === "starting")
-    .map(([id]) => id)
-    .sort()
-    .join(",");
-
-  useEffect(() => {
-    if (!startingProviders) return;
-    const ids = startingProviders.split(",");
-    let active = true;
-    let inFlight = false;
-    const timer = window.setInterval(() => {
-      if (inFlight) return;
-      inFlight = true;
-      void Promise.allSettled(
-        ids.map((id) =>
-          backend.providerRuntime(id).then((result) => {
-            if (!active) return;
-            setRuntimeStatus((value) => ({ ...value, [id]: result }));
-          }),
-        ),
-      ).finally(() => {
-        inFlight = false;
-      });
-    }, 2_000);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-    };
-  }, [startingProviders]);
 
   const pullId = pullOperation?.id;
   const pullProviderId = pullOperation?.provider_id;
@@ -200,7 +123,7 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
     };
   }, [pullId, pullProviderId, pullStatus]);
 
-  function resetForm(nextKind: ProviderKind = "openrouter") {
+  function resetForm(nextKind: ProviderKind = "ollama") {
     formGeneration.current += 1;
     const preset = providerPresets[nextKind];
     setKind(nextKind);
@@ -208,7 +131,6 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
     setUrl(preset.url);
     setModel(preset.model);
     setApiKey("");
-    setRuntime(defaultRuntime);
     setEnabled(true);
     setModels([]);
     setModelMetadata([]);
@@ -221,7 +143,7 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
   }
 
   function beginAdd() {
-    resetForm("openrouter");
+    resetForm("ollama");
     setEditing("new");
   }
 
@@ -233,7 +155,6 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
     setUrl(provider.base_url);
     setModel(provider.model);
     setApiKey("");
-    setRuntime(provider.runtime ?? defaultRuntime);
     setEnabled(provider.enabled);
     setModels([]);
     setModelMetadata([]);
@@ -258,7 +179,6 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
         reasoning,
         context_window: contextWindow,
         max_output_tokens: maxOutputTokens,
-        ...(kind === "vllm" ? { runtime } : {}),
         ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
       };
       const saved =
@@ -341,55 +261,11 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
   }
 
   function applyMetadata(selected: ModelInfo | undefined, preserve = false) {
-    if (preserve && (kind === "vllm" || kind === "openai_compatible") && selected) {
-      setCapabilities((value) => ({
-        ...value,
-        ...Object.fromEntries(
-          Object.entries(selected.capabilities).filter(
-            ([key, item]) =>
-              item != null && (key !== "raw" || selected.capabilities.raw.length > 0),
-          ),
-        ),
-      }));
-    } else {
-      setCapabilities(selected?.capabilities ?? unknownCapabilities);
-    }
+    setCapabilities(selected?.capabilities ?? unknownCapabilities);
     if (!preserve) setReasoning(null);
     if (selected?.context_window) setContextWindow(selected.context_window);
     if (selected?.max_output_tokens)
       setMaxOutputTokens((value) => Math.min(value, selected.max_output_tokens!));
-  }
-
-  async function controlRuntime(providerId: string, action: "start" | "stop" | "restart") {
-    setStatus((value) => ({ ...value, [providerId]: `${action}ing vLLM…` }));
-    try {
-      const result =
-        action === "start"
-          ? await backend.startProviderRuntime(providerId)
-          : action === "stop"
-            ? await backend.stopProviderRuntime(providerId)
-            : await backend.restartProviderRuntime(providerId);
-      setRuntimeStatus((value) => ({ ...value, [providerId]: result }));
-      setStatus((value) => ({ ...value, [providerId]: `vLLM is ${result.state}.` }));
-      await refresh();
-    } catch (error) {
-      setStatus((value) => ({
-        ...value,
-        [providerId]: error instanceof Error ? error.message : String(error),
-      }));
-    }
-  }
-
-  async function showRuntimeLogs(providerId: string) {
-    try {
-      const result = await backend.providerRuntimeLogs(providerId, 200);
-      setRuntimeLogs((value) => ({ ...value, [providerId]: result.lines }));
-    } catch (error) {
-      setStatus((value) => ({
-        ...value,
-        [providerId]: error instanceof Error ? error.message : String(error),
-      }));
-    }
   }
 
   async function startPull(providerId: string) {
@@ -441,16 +317,6 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
     }
   }
 
-  async function browseModel() {
-    const generation = formGeneration.current;
-    const selected = await window.flowDesktop?.selectModelFolder?.();
-    if (!selected || generation !== formGeneration.current) return;
-    const parts = selected.split(/[\\/]/).filter(Boolean);
-    const served = runtime.served_model_name || parts[parts.length - 1] || "";
-    setRuntime({ ...runtime, model_path: selected, served_model_name: served });
-    if (!model) setModel(served);
-  }
-
   const storedKey =
     editing && editing !== "new"
       ? bootstrap.providers.find((provider) => provider.id === editing)?.api_key_configured
@@ -465,22 +331,20 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
     maxOutputTokens <= 1_000_000 &&
     (!reasoning?.thinking_budget ||
       (reasoning.thinking_budget >= 1024 && reasoning.thinking_budget < maxOutputTokens)) &&
-    (!providerNeedsApiKey(kind) || storedKey || apiKey.trim()) &&
-    (kind !== "vllm" || runtime.mode === "external" || runtime.model_path);
+    (!providerNeedsApiKey(kind) || storedKey || apiKey.trim());
 
   return (
     <div className="settings-stack">
       <div className="safety-callout">
         <strong>Model providers</strong>
         <p>
-          Save configuration independently from connection testing. API keys are stored by the
-          operating system.
+          Run a model on this computer with Ollama, or use OpenRouter with an API key. Save
+          configuration independently from connection testing; API keys are stored by the operating
+          system.
         </p>
       </div>
       {bootstrap.providers.map((provider) => {
         const selected = bootstrap.settings.selected_provider_id === provider.id;
-        const managed = provider.kind === "vllm" && provider.runtime?.mode === "managed";
-        const live = runtimeStatus[provider.id];
         return (
           <article className={`settings-card ${selected ? "selected" : ""}`} key={provider.id}>
             <div className="settings-card-main">
@@ -493,9 +357,7 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
                   {selected ? " · active" : ""}
                 </strong>
                 <code>{provider.model || "No model selected"}</code>
-                <small>
-                  {managed ? provider.runtime?.model_path || "No model folder" : provider.base_url}
-                </small>
+                <small>{provider.base_url}</small>
               </div>
             </div>
 
@@ -506,9 +368,8 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
                   ? "Key stored"
                   : providerNeedsApiKey(provider.kind)
                     ? "No key"
-                    : "Local / optional key"}
+                    : "Runs on this computer"}
               </span>
-              {managed && <span>{live?.state ?? "stopped"}</span>}
             </div>
 
             <div className="card-actions">
@@ -525,19 +386,6 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
                 </button>
               )}
               <button onClick={() => void test(provider)}>Test</button>
-              {managed && (
-                <button
-                  onClick={() =>
-                    void controlRuntime(provider.id, live?.state === "running" ? "stop" : "start")
-                  }
-                >
-                  {live?.state === "running" ? "Stop" : "Start"}
-                </button>
-              )}
-              {managed && live?.state === "running" && (
-                <button onClick={() => void controlRuntime(provider.id, "restart")}>Restart</button>
-              )}
-              {managed && <button onClick={() => void showRuntimeLogs(provider.id)}>Logs</button>}
               <button onClick={() => beginEdit(provider)}>Edit</button>
               <button className="danger-link" onClick={() => void remove(provider)}>
                 Remove
@@ -548,11 +396,6 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
               <p className={`inline-status ${provider.last_health === "unhealthy" ? "error" : ""}`}>
                 {status[provider.id] || provider.last_error}
               </p>
-            )}
-            {runtimeLogs[provider.id] && (
-              <pre className="runtime-log" aria-label={`${provider.name} runtime logs`}>
-                {runtimeLogs[provider.id].join("\n") || "No runtime output yet."}
-              </pre>
             )}
           </article>
         );
@@ -599,44 +442,8 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
             </label>
           )}
 
-          {kind === "vllm" && (
-            <label className="setting-row">
-              <span>Runtime mode</span>
-              <select
-                value={runtime.mode}
-                onChange={(event) =>
-                  setRuntime({
-                    ...runtime,
-                    mode: event.target.value as VllmRuntimeConfig["mode"],
-                  })
-                }
-              >
-                <option value="managed">Managed</option>
-                <option value="external">External endpoint</option>
-              </select>
-            </label>
-          )}
-
-          {kind === "vllm" && runtime.mode === "managed" && (
-            <label className="setting-row">
-              <span>Model folder (.safetensors)</span>
-              <span className="inline-control">
-                <input
-                  className="mono"
-                  value={runtime.model_path ?? ""}
-                  onChange={(event) =>
-                    setRuntime({ ...runtime, model_path: event.target.value || null })
-                  }
-                />
-                <button type="button" onClick={() => void browseModel()}>
-                  Browse…
-                </button>
-              </span>
-            </label>
-          )}
-
           <label className="setting-row">
-            <span>{kind === "vllm" ? "Served model name" : "Model"}</span>
+            <span>Model</span>
             <span className="inline-control">
               <input
                 className="mono"
@@ -646,9 +453,6 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
                   formGeneration.current += 1;
                   setModel(event.target.value);
                   applyMetadata(modelMetadata.find((item) => item.id === event.target.value));
-                  if (kind === "vllm") {
-                    setRuntime({ ...runtime, served_model_name: event.target.value });
-                  }
                 }}
               />
               {editing !== "new" && (
@@ -689,7 +493,7 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
             onCapabilities={setCapabilities}
             reasoning={reasoning}
             onReasoning={setReasoning}
-            editable={kind === "vllm" || kind === "openai_compatible"}
+            editable={false}
           />
 
           {kind === "ollama" && editing !== "new" && (
@@ -715,112 +519,9 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
             </label>
           )}
 
-          {kind === "vllm" && runtime.mode === "managed" && (
-            <>
-              <label className="setting-row">
-                <span>Chat template path (optional)</span>
-                <input
-                  className="mono"
-                  value={runtime.chat_template_path ?? ""}
-                  onChange={(event) =>
-                    setRuntime({
-                      ...runtime,
-                      chat_template_path: event.target.value || null,
-                    })
-                  }
-                />
-              </label>
-              <label className="setting-row">
-                <span>Tool-call parser</span>
-                <input
-                  className="mono"
-                  value={runtime.tool_call_parser ?? ""}
-                  onChange={(event) =>
-                    setRuntime({
-                      ...runtime,
-                      tool_call_parser: event.target.value || null,
-                    })
-                  }
-                />
-              </label>
-              <label className="setting-row">
-                <span>Reasoning parser (optional)</span>
-                <input
-                  className="mono"
-                  value={runtime.reasoning_parser ?? ""}
-                  onChange={(event) =>
-                    setRuntime({
-                      ...runtime,
-                      reasoning_parser: event.target.value || null,
-                    })
-                  }
-                  placeholder="qwen3 or deepseek_r1"
-                />
-              </label>
-              <label className="setting-row">
-                <span>Tensor parallel size</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={64}
-                  value={runtime.tensor_parallel_size}
-                  onChange={(event) =>
-                    setRuntime({
-                      ...runtime,
-                      tensor_parallel_size: Number(event.target.value) || 1,
-                    })
-                  }
-                />
-              </label>
-              <label className="setting-row">
-                <span>GPU memory utilization</span>
-                <input
-                  type="number"
-                  min={0.1}
-                  max={1}
-                  step={0.05}
-                  value={runtime.gpu_memory_utilization}
-                  onChange={(event) =>
-                    setRuntime({
-                      ...runtime,
-                      gpu_memory_utilization: Number(event.target.value) || 0.9,
-                    })
-                  }
-                />
-              </label>
-              {window.flowDesktop?.platform === "win32" && (
-                <label className="setting-row">
-                  <span>WSL distribution (optional)</span>
-                  <input
-                    value={runtime.wsl_distribution ?? ""}
-                    onChange={(event) =>
-                      setRuntime({
-                        ...runtime,
-                        wsl_distribution: event.target.value || null,
-                      })
-                    }
-                  />
-                </label>
-              )}
-            </>
-          )}
-
-          {kind === "vllm" && runtime.mode === "external" && (
-            <p className="field-help">
-              Reasoning separation is configured on the external vLLM server with{" "}
-              <code>--reasoning-parser</code>.
-            </p>
-          )}
-
-          {(providerNeedsApiKey(kind) ||
-            kind === "openai_compatible" ||
-            (kind === "vllm" && runtime.mode === "external")) && (
+          {providerNeedsApiKey(kind) && (
             <label className="setting-row">
-              <span>
-                {providerNeedsApiKey(kind)
-                  ? `${providerPresets[kind].label} API key`
-                  : "API key (optional)"}
-              </span>
+              <span>{`${providerPresets[kind].label} API key`}</span>
               <input
                 type="password"
                 autoComplete="new-password"

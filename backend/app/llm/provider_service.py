@@ -18,7 +18,6 @@ from .base import LLMClient
 from .errors import ProviderError
 from .factory import build_provider_client
 from .ollama_client import OllamaClient
-from .vllm_runtime import VllmRuntimeSupervisor
 
 
 @runtime_checkable
@@ -32,13 +31,8 @@ class ModelInspectionClient(Protocol):
 
 
 class ProviderRuntimeService:
-    def __init__(
-        self,
-        settings: SettingsService,
-        vllm: VllmRuntimeSupervisor | None = None,
-    ) -> None:
+    def __init__(self, settings: SettingsService) -> None:
         self.settings = settings
-        self.vllm = vllm or VllmRuntimeSupervisor(settings)
 
     def build_client(self, provider_id: str) -> LLMClient:
         profile = self.settings.get_provider_profile(provider_id)
@@ -46,13 +40,6 @@ class ProviderRuntimeService:
 
     async def list_models(self, provider_id: str) -> list[ModelInfo]:
         profile = self.settings.get_provider_profile(provider_id)
-        if (
-            profile.kind is ProviderKind.VLLM
-            and profile.runtime is not None
-            and profile.runtime.mode.value == "managed"
-        ):
-            await self.vllm.start(provider_id)
-            profile = self.settings.get_provider_profile(provider_id)
         client = build_provider_client(
             profile, secrets=self.settings.secrets, require_model=False
         )
@@ -106,14 +93,6 @@ class ProviderRuntimeService:
     async def test_provider(self, provider_id: str) -> ProviderTestResult:
         profile = self.settings.get_provider_profile(provider_id)
         try:
-            if (
-                profile.kind is ProviderKind.VLLM
-                and profile.runtime is not None
-                and profile.runtime.mode.value == "managed"
-            ):
-                await self.vllm.start(provider_id)
-                profile = self.settings.get_provider_profile(provider_id)
-
             # Credentials first. OpenRouter serves /models unauthenticated, so
             # discovery succeeds with a garbage key -- and when no model was
             # selected the inference probe below was skipped entirely, so the
@@ -148,17 +127,11 @@ class ProviderRuntimeService:
                         provider_id, profile.base_url or "", [selected]
                     )
                     profile = self.settings.get_provider_profile(provider_id)
-                # Ollama is in this set now. Discovery proves the daemon answers
-                # and /api/show proves the model is installed, but neither loads
-                # weights or runs the model, so an Ollama profile used to pass a
-                # test it had never generated a single token for.
-                if profile.kind in {
-                    ProviderKind.OLLAMA,
-                    ProviderKind.OPENROUTER,
-                    ProviderKind.ANTHROPIC,
-                    ProviderKind.OPENAI_COMPATIBLE,
-                    ProviderKind.VLLM,
-                }:
+                # Discovery proves the daemon answers and /api/show proves the
+                # model is installed, but neither loads weights or runs the
+                # model, so an Ollama profile used to pass a test it had never
+                # generated a single token for.
+                if profile.kind in {ProviderKind.OLLAMA, ProviderKind.OPENROUTER}:
                     client = build_provider_client(
                         profile,
                         secrets=self.settings.secrets,
@@ -176,13 +149,13 @@ class ProviderRuntimeService:
                             )
                         await probe()
                         inference_verified = True
-                        # Only the OpenAI-compatible probe carries a tool schema.
-                        # Ollama rejects a tools array outright on text-only
-                        # models, so probing with one there would fail a healthy
-                        # profile -- and claiming tool support was verified when
-                        # it was not would be worse than saying nothing.
+                        # Only OpenRouter's probe carries a tool schema. Ollama
+                        # rejects a tools array outright on text-only models, so
+                        # probing with one there would fail a healthy profile --
+                        # and claiming tool support was verified when it was not
+                        # would be worse than saying nothing.
                         tools_verified = (
-                            profile.kind is not ProviderKind.OLLAMA
+                            profile.kind is ProviderKind.OPENROUTER
                             and profile.capabilities.tool_calling is not False
                         )
                     finally:
@@ -247,25 +220,8 @@ class ProviderRuntimeService:
                 provider_id, healthy=healthy, error=error
             )
 
-    async def runtime_status(self, provider_id: str) -> dict[str, object]:
-        return await self.vllm.status(provider_id)
-
-    async def start_runtime(self, provider_id: str) -> dict[str, object]:
-        return await self.vllm.start(provider_id)
-
-    async def stop_runtime(self, provider_id: str) -> dict[str, object]:
-        return await self.vllm.stop(provider_id)
-
-    async def restart_runtime(self, provider_id: str) -> dict[str, object]:
-        return await self.vllm.restart(provider_id)
-
-    async def runtime_logs(
-        self, provider_id: str, limit: int = 300
-    ) -> dict[str, object]:
-        return await self.vllm.logs(provider_id, limit)
-
     async def aclose(self) -> None:
-        await self.vllm.shutdown()
+        """Stop work this service owns; nothing is process-owned yet."""
 
 
 async def _close(client: LLMClient) -> None:

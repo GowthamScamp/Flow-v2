@@ -557,7 +557,7 @@ export function Workbench({
             <small>
               {binding?.requires_rebind
                 ? "Historical messages remain readable until a current provider is selected."
-                : "OpenRouter, Ollama, and vLLM are available in Settings."}
+                : "Run one on this computer with Ollama, or use OpenRouter with an API key."}
             </small>
           </span>
           <button

@@ -48,7 +48,6 @@ import type {
   SearchProfileCreateInput,
   SearchProfileTestResult,
   SearchProfileUpdateInput,
-  VllmRuntimeConfig,
   UsageTotals,
   UsageReport,
   ModelCallRecord,
@@ -133,9 +132,6 @@ export type ConformsAsResponse<Contract, Hand, Ignore extends keyof Hand = never
 // ---------------------------------------------------------------------------
 // Sent: what Settings posts when creating or editing a provider or search profile.
 // ---------------------------------------------------------------------------
-export type _VllmRuntimeConfig = Assert<
-  ConformsAsRequest<Schemas["VllmRuntimeConfig"], VllmRuntimeConfig>
->;
 export type _ProviderProfileCreate = Assert<
   ConformsAsRequest<Schemas["ProviderProfileCreate"], ProviderProfileCreateInput>
 >;

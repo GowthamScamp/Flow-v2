@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING
 
 from . import config as config_module
 from .llm.provider_service import ProviderRuntimeService
-from .llm.vllm_runtime import VllmRuntimeSupervisor
 from .operations.manager import OperationManager
 from .settings import SettingsService, SettingsStore, build_secret_store
 
@@ -29,6 +28,8 @@ def get_settings_service() -> SettingsService:
     if _settings_service is None or _settings_path != path:
         _settings_service = SettingsService(SettingsStore(path), build_secret_store())
         _settings_path = path
+        # Keys of providers Flow no longer runs (ADR-035); once per process.
+        _settings_service.forget_retired_credentials()
     return _settings_service
 
 
@@ -36,10 +37,7 @@ def get_provider_runtime() -> ProviderRuntimeService:
     global _provider_runtime, _provider_runtime_path
     path = Path(config_module.config.settings_db_path)
     if _provider_runtime is None or _provider_runtime_path != path:
-        settings = get_settings_service()
-        _provider_runtime = ProviderRuntimeService(
-            settings, VllmRuntimeSupervisor(settings)
-        )
+        _provider_runtime = ProviderRuntimeService(get_settings_service())
         _provider_runtime_path = path
     return _provider_runtime
 

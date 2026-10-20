@@ -80,23 +80,12 @@ class Config(BaseModel):
     data_dir: Path = _REPO_ROOT / "data"
     log_level: Literal["debug", "info", "warning", "error", "critical"] = "info"
     desktop_log_path: Path | None = None
-    llm_provider: (
-        Literal["ollama", "openrouter", "vllm", "anthropic", "openai_compatible"] | None
-    ) = None
-    openai_api_key: str | None = Field(default=None, repr=False)
-    openai_base_url: str = "https://api.openai.com/v1"
-    openai_model: str = ""
-    anthropic_api_key: str | None = Field(default=None, repr=False)
-    anthropic_base_url: str = "https://api.anthropic.com"
-    anthropic_model: str = ""
+    llm_provider: Literal["ollama", "openrouter"] | None = None
     ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_model: str = ""
     openrouter_api_key: str | None = Field(default=None, repr=False)
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
     openrouter_model: str = "openrouter/free"
-    vllm_api_key: str | None = Field(default=None, repr=False)
-    vllm_base_url: str = "http://127.0.0.1:8000/v1"
-    vllm_model: str = ""
     llm_temperature: float = Field(default=0.2, ge=0, le=2)
     frontend_dir: Path | None = None
     sandbox: Literal["auto", "local", "docker"] = "auto"
@@ -114,7 +103,6 @@ class Config(BaseModel):
     qdrant_embedding_model: str = "BAAI/bge-small-en-v1.5"
     codechat_run_live_openrouter: bool = False
     codechat_run_live_ollama: bool = False
-    codechat_run_live_vllm: bool = False
     codechat_run_live_tavily: bool = False
     codechat_run_live_qdrant: bool = False
     codechat_run_live_fastembed: bool = False
@@ -161,7 +149,6 @@ class Config(BaseModel):
         "allow_no_auth",
         "codechat_run_live_openrouter",
         "codechat_run_live_ollama",
-        "codechat_run_live_vllm",
         "codechat_run_live_tavily",
         "codechat_run_live_qdrant",
         "codechat_run_live_fastembed",
@@ -189,10 +176,7 @@ class Config(BaseModel):
 
     @field_validator(
         "ollama_base_url",
-        "anthropic_base_url",
-        "openai_base_url",
         "openrouter_base_url",
-        "vllm_base_url",
         "searxng_url",
         "qdrant_url",
     )
@@ -321,17 +305,6 @@ def load_config(environment: Mapping[str, str] | None = None) -> Config:
     required: list[tuple[str, str | None]] = []
     if cfg.llm_provider == "ollama":
         required.append(("OLLAMA_MODEL", cfg.ollama_model))
-    elif cfg.llm_provider == "vllm":
-        required.append(("VLLM_MODEL", cfg.vllm_model))
-    elif cfg.llm_provider == "openai_compatible":
-        required.append(("OPENAI_MODEL", cfg.openai_model))
-    elif cfg.llm_provider == "anthropic":
-        required.extend(
-            [
-                ("ANTHROPIC_API_KEY", cfg.anthropic_api_key),
-                ("ANTHROPIC_MODEL", cfg.anthropic_model),
-            ]
-        )
     elif cfg.llm_provider == "openrouter":
         required.extend(
             [
@@ -350,9 +323,6 @@ def load_config(environment: Mapping[str, str] | None = None) -> Config:
     for secret in (
         cfg.tavily_api_key,
         cfg.openrouter_api_key,
-        cfg.anthropic_api_key,
-        cfg.openai_api_key,
-        cfg.vllm_api_key,
         cfg.qdrant_api_key,
         cfg.auth_token,
     ):

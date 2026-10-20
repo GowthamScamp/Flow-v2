@@ -22,7 +22,6 @@ from app.llm.mock_client import MockLLMClient
 from app.memory.db import SessionStore, SessionStoreError
 from app.settings.models import ProviderKind, ProviderProfile
 from app.usage import (
-    ANTHROPIC_PRICES,
     CallModel,
     ModelCallRecord,
     PriceRates,
@@ -45,21 +44,52 @@ def _record(**fields: object) -> ModelCallRecord:
     return ModelCallRecord.model_validate(values)
 
 
+#: Rates of the shapes a provider reports, in USD per million tokens: flat,
+#: with cache reads and writes, and tiered by prompt size.
+PRICES: dict[str, PriceRates] = {
+    "standard": PriceRates(
+        input=Decimal("2"),
+        output=Decimal("10"),
+        cache_read=Decimal("0.1"),
+        cache_write=Decimal("2.5"),
+    ),
+    "premium": PriceRates(
+        input=Decimal("4"),
+        output=Decimal("20"),
+        cache_read=Decimal("0.2"),
+        cache_write=Decimal("5"),
+    ),
+    "tiered": PriceRates(
+        input=Decimal("0.1"),
+        output=Decimal("0.5"),
+        cache_read=Decimal("0.01"),
+        cache_write=Decimal("0.125"),
+        long_prompt_above=100_000,
+        long_prompt=PriceRates(
+            input=Decimal("0.5"),
+            output=Decimal("2.5"),
+            cache_read=Decimal("0.05"),
+            cache_write=Decimal("0.625"),
+        ),
+    ),
+}
+
+
 def _cost(model: str, **fields: object) -> Decimal:
     record = _record(model=model, **fields)
-    price_call(record, ANTHROPIC_PRICES[model], "anthropic")
+    price_call(record, PRICES[model], "fixture")
     assert record.cost_usd is not None
     return Decimal(record.cost_usd)
 
 
 def test_a_call_is_billed_for_input_and_output() -> None:
-    cost = _cost("claude-sonnet-5-5", prompt_tokens=1_000, completion_tokens=500)
+    cost = _cost("standard", prompt_tokens=1_000, completion_tokens=500)
     assert cost == Decimal("0.007")  # 1,000 x $2 + 500 x $10 per million
 
 
 def test_cached_input_is_billed_at_its_own_rates() -> None:
     cost = _cost(
-        "claude-sonnet-5-5",
+        "standard",
         prompt_tokens=10_000,
         cache_read_tokens=8_000,
         cache_write_tokens=1_000,
@@ -70,13 +100,13 @@ def test_cached_input_is_billed_at_its_own_rates() -> None:
     assert cost == Decimal("0.0063")
 
 
-def test_haiku_5_5_bills_the_whole_call_at_long_prompt_rates_past_100k() -> None:
-    at_limit = _cost("claude-haiku-5-5", prompt_tokens=100_000, completion_tokens=0)
-    past_limit = _cost("claude-haiku-5-5", prompt_tokens=100_001, completion_tokens=0)
+def test_a_tiered_model_bills_the_whole_call_at_long_prompt_rates() -> None:
+    at_limit = _cost("tiered", prompt_tokens=100_000, completion_tokens=0)
+    past_limit = _cost("tiered", prompt_tokens=100_001, completion_tokens=0)
     assert at_limit == Decimal("0.01")  # 100,000 x $0.10
     assert past_limit == Decimal("0.0500005")  # 100,001 x $0.50
     cached = _cost(
-        "claude-haiku-5-5",
+        "tiered",
         prompt_tokens=150_000,
         cache_read_tokens=100_000,
         completion_tokens=1_000,
@@ -86,16 +116,9 @@ def test_haiku_5_5_bills_the_whole_call_at_long_prompt_rates_past_100k() -> None
     assert cached == Decimal("0.0325")
 
 
-def test_the_haiku_4_5_alias_and_its_snapshot_bill_the_same() -> None:
-    assert (
-        ANTHROPIC_PRICES["claude-haiku-4-5"]
-        == ANTHROPIC_PRICES["claude-haiku-4-5-20251001"]
-    )
-
-
 def test_missing_usage_is_priced_from_the_estimate_and_says_so() -> None:
     record = _record(estimated_prompt_tokens=2_000, estimated_completion_tokens=100)
-    price_call(record, ANTHROPIC_PRICES["claude-opus-5-5"], "anthropic")
+    price_call(record, PRICES["premium"], "fixture")
     assert record.cost_estimated
     assert Decimal(record.cost_usd or "nan") == Decimal("0.01")  # 2,000x4 + 100x20
 
@@ -105,7 +128,7 @@ def test_missing_usage_is_priced_from_the_estimate_and_says_so() -> None:
     [
         # More cached than prompted: the counts are inconsistent.
         (
-            ANTHROPIC_PRICES["claude-sonnet-5-5"],
+            PRICES["standard"],
             {"prompt_tokens": 10, "completion_tokens": 1, "cache_read_tokens": 20},
         ),
         # Cache reads with no cache price: any figure would be a guess.
@@ -127,7 +150,7 @@ def test_a_saved_override_without_long_prompt_rates_still_loads() -> None:
     saved = {"input": "1", "output": "2", "cache_read": None, "cache_write": None}
     rates = PriceRates.model_validate(saved)
     assert rates.for_prompt(10**7) is rates
-    tiered = ANTHROPIC_PRICES["claude-haiku-5-5"]
+    tiered = PRICES["tiered"]
     assert PriceRates.model_validate_json(tiered.model_dump_json()) == tiered
 
 
@@ -155,16 +178,14 @@ def _profile(kind: ProviderKind, model: str) -> ProviderProfile:
     return ProviderProfile(id="p1", name="Test", kind=kind, model=model)
 
 
-def test_prices_come_from_the_dated_table_local_models_or_nowhere() -> None:
-    anthropic = _call_model(
-        _profile(ProviderKind.ANTHROPIC, "claude-haiku-5-5"), None, None
-    )
-    assert anthropic.prices == ANTHROPIC_PRICES["claude-haiku-5-5"]
-    assert anthropic.price_source.startswith("anthropic-")
+def test_local_models_are_free_and_unpriced_models_stay_unknown() -> None:
     local = _call_model(_profile(ProviderKind.OLLAMA, "qwen"), None, None)
     assert local.price_source == "local"
     assert local.prices is not None and local.prices.input == 0
-    unknown = _call_model(_profile(ProviderKind.ANTHROPIC, "claude-new"), None, None)
+    # No discovered price and no override: never a guess from the name.
+    unknown = _call_model(
+        _profile(ProviderKind.OPENROUTER, "vendor/new-model"), None, None
+    )
     assert unknown.prices is None and unknown.price_source == "unknown"
 
 
@@ -186,9 +207,9 @@ async def test_a_multi_round_tool_run_records_and_sums_every_call(
 
     loop.configure_accounting(
         CallModel(
-            model="claude-sonnet-5-5",
-            prices=ANTHROPIC_PRICES["claude-sonnet-5-5"],
-            price_source="anthropic",
+            model="vendor/model",
+            prices=PRICES["standard"],
+            price_source="fixture",
         ),
         None,
         record,

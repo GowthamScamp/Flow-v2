@@ -1,10 +1,10 @@
 """Separating inline chain-of-thought from the visible answer.
 
-Providers expose reasoning three different ways. OpenAI-compatible services put
-it in a dedicated ``delta.reasoning_content`` field, Ollama puts it in
-``message.thinking``, and a raw endpoint -- vLLM serving DeepSeek-R1 or Qwen,
-most commonly -- emits it inline as ``<think>...</think>`` at the head of the
-content stream, because nothing in the OpenAI schema carries it.
+Providers expose reasoning three different ways. OpenRouter puts it in a
+dedicated ``delta.reasoning`` field, Ollama puts it in ``message.thinking``, and
+a model served raw -- one pulled before Ollama had a thinking field, or run
+without ``think`` -- emits it inline as ``<think>...</think>`` at the head of
+the content stream.
 
 Only the third case needs parsing, and parsing model output is a heuristic, so
 the rule here is deliberately narrow: an opening tag counts **only before any

@@ -24,6 +24,10 @@ from app.llm.select import active_backend_name, build_llm_client
         ("LLM_TEMPERATURE", "-0.1"),
         ("LLM_TEMPERATURE", "2.1"),
         ("LLM_PROVIDER", "mock"),
+        # Retired providers (ADR-035) are refused by name, not ignored.
+        ("LLM_PROVIDER", "vllm"),
+        ("LLM_PROVIDER", "anthropic"),
+        ("LLM_PROVIDER", "openai_compatible"),
         ("SANDBOX", "not-a-sandbox"),
         ("ALLOW_HOST_EXECUTION", "maybe"),
         ("FLOW_ALLOW_NO_AUTH", "maybe"),
@@ -36,9 +40,7 @@ from app.llm.select import active_backend_name, build_llm_client
             (name, "ftp://example.test")
             for name in (
                 "OLLAMA_BASE_URL",
-                "ANTHROPIC_BASE_URL",
                 "OPENROUTER_BASE_URL",
-                "VLLM_BASE_URL",
                 "SEARXNG_URL",
                 "QDRANT_URL",
             )
@@ -48,7 +50,6 @@ from app.llm.select import active_backend_name, build_llm_client
             for name in (
                 "CODECHAT_RUN_LIVE_OPENROUTER",
                 "CODECHAT_RUN_LIVE_OLLAMA",
-                "CODECHAT_RUN_LIVE_VLLM",
                 "CODECHAT_RUN_LIVE_TAVILY",
                 "CODECHAT_RUN_LIVE_QDRANT",
             )
@@ -143,9 +144,7 @@ def test_configured_frontend_must_have_a_built_entry(tmp_path):
     ("provider", "missing"),
     [
         ("ollama", "OLLAMA_MODEL"),
-        ("vllm", "VLLM_MODEL"),
         ("openrouter", "OPENROUTER_API_KEY"),
-        ("anthropic", "ANTHROPIC_API_KEY"),
     ],
 )
 def test_explicit_headless_provider_requires_its_startup_inputs(provider, missing):

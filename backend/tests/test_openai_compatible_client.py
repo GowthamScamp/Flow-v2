@@ -105,7 +105,6 @@ async def test_openai_compatible_accumulates_sse_tool_calls_and_usage():
         client = OpenAICompatibleClient(
             api_key="sk-test",
             model="agent-model",
-            base_url="https://api.example.com/v1",
             client=http,
         )
         events = await _collect(client, request)
@@ -220,7 +219,7 @@ async def test_openai_compatible_rejects_output_beyond_completion_bound():
 @pytest.mark.asyncio
 async def test_openai_compatible_model_discovery():
     async def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path == "/v1/models"
+        assert request.url.path == "/api/v1/models"
         return httpx.Response(200, json={"object": "list", "data": [{"id": "model-a"}]})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:

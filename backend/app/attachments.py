@@ -41,8 +41,8 @@ ResolveMessages = Callable[[list[ChatMessage]], Awaitable[list[ChatMessage]]]
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 MAX_PDF_BYTES = 32 * 1024 * 1024
 MAX_TEXT_BYTES = 1024 * 1024
-#: Native PDF input: Anthropic accepts at most 100 pages, and the request body
-#: (base64) must stay under the content-part limit.
+#: Native PDF input: models that read PDFs commonly accept at most 100 pages,
+#: and the request body (base64) must stay under the content-part limit.
 MAX_NATIVE_PDF_PAGES = 100
 MAX_NATIVE_PDF_BYTES = 20 * 1024 * 1024
 MAX_ATTACHMENTS_PER_PROMPT = 10

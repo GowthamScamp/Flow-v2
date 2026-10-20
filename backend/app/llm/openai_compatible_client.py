@@ -1,4 +1,9 @@
-"""OpenAI-compatible Chat Completions adapter using direct async HTTP."""
+"""Chat Completions over the OpenAI wire protocol, using direct async HTTP.
+
+OpenRouter speaks this protocol and is the one provider built on it
+(``OpenRouterClient``); the generic OpenAI-compatible and vLLM profiles that
+also used it were retired (ADR-035).
+"""
 
 from __future__ import annotations
 
@@ -7,13 +12,12 @@ import json
 from collections.abc import AsyncGenerator, AsyncIterator, Mapping
 from contextlib import aclosing
 from typing import Any
-from urllib.parse import urlsplit
 
 import httpx
 
 from ..agent.events import ChatMessage, Usage
 from ..settings.models import (
-    OPENAI_DEFAULT_BASE_URL,
+    OPENROUTER_DEFAULT_BASE_URL,
     ModelInfo,
     ProviderCapabilities,
     ProviderKind,
@@ -69,7 +73,7 @@ class OpenAICompatibleClient:
         *,
         api_key: str | None,
         model: str,
-        base_url: str = OPENAI_DEFAULT_BASE_URL,
+        base_url: str = OPENROUTER_DEFAULT_BASE_URL,
         default_max_tokens: int = 4_096,
         temperature: float = 0.2,
         capabilities: ProviderCapabilities | None = None,
@@ -79,20 +83,12 @@ class OpenAICompatibleClient:
         base_backoff: float = 0.5,
         timeout: float = 90.0,
         client: httpx.AsyncClient | None = None,
-        provider_kind: ProviderKind = ProviderKind.OPENAI_COMPATIBLE,
+        provider_kind: ProviderKind = ProviderKind.OPENROUTER,
         provider_name: str = "OpenAI-compatible provider",
         extra_headers: Mapping[str, str] | None = None,
     ) -> None:
         self._api_key = api_key.strip() if api_key else None
-        if (
-            provider_kind
-            not in {
-                ProviderKind.LOCAL_OPENAI_COMPATIBLE,
-                ProviderKind.VLLM,
-                ProviderKind.OPENAI_COMPATIBLE,
-            }
-            and not self._api_key
-        ):
+        if not self._api_key:
             raise ValueError("api_key must not be empty")
         self._base_url = normalize_provider_base_url(provider_kind, base_url)
         self._provider_name = provider_name.strip() or "OpenAI-compatible provider"
@@ -249,11 +245,7 @@ class OpenAICompatibleClient:
             "temperature": request.temperature
             if request.temperature is not None
             else self._temperature,
-            (
-                "max_completion_tokens"
-                if urlsplit(self._base_url).hostname == "api.openai.com"
-                else "max_tokens"
-            ): request.max_tokens or self._default_max_tokens,
+            "max_tokens": request.max_tokens or self._default_max_tokens,
         }
         if request.tools:
             payload["tools"] = to_openai_tools(request.tools)
@@ -375,8 +367,9 @@ class OpenAICompatibleClient:
                     delta = choice.get("delta")
                     if isinstance(delta, dict):
                         # Reasoning models expose chain of thought out of band.
-                        # `reasoning_content` is the DeepSeek/vLLM spelling and
-                        # `reasoning` is OpenRouter's; both were being dropped.
+                        # `reasoning_content` is the DeepSeek spelling some
+                        # OpenRouter upstreams pass through, and `reasoning` is
+                        # OpenRouter's own; both were being dropped.
                         raw_reasoning = delta.get("reasoning_content") or delta.get(
                             "reasoning"
                         )

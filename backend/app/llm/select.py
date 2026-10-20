@@ -20,39 +20,6 @@ def build_llm_client(cfg: Config | None = None) -> LLMClient:
     cfg = cfg or default_config
     selected = (cfg.llm_provider or "").strip().lower()
     if selected:
-        if selected == "openai_compatible":
-            if not cfg.openai_model:
-                raise ProviderConfigurationError(
-                    "OPENAI_MODEL is required when LLM_PROVIDER=openai_compatible",
-                    code="model_missing",
-                )
-            from .openai_compatible_client import OpenAICompatibleClient
-
-            return OpenAICompatibleClient(
-                api_key=cfg.openai_api_key,
-                model=cfg.openai_model,
-                base_url=cfg.openai_base_url,
-                temperature=cfg.llm_temperature,
-            )
-        if selected == "anthropic":
-            if not cfg.anthropic_api_key:
-                raise ProviderConfigurationError(
-                    "ANTHROPIC_API_KEY is required when LLM_PROVIDER=anthropic",
-                    code="provider_secret_missing",
-                )
-            if not cfg.anthropic_model:
-                raise ProviderConfigurationError(
-                    "ANTHROPIC_MODEL is required when LLM_PROVIDER=anthropic",
-                    code="model_missing",
-                )
-            from .anthropic_client import AnthropicClient
-
-            return AnthropicClient(
-                api_key=cfg.anthropic_api_key,
-                model=cfg.anthropic_model,
-                base_url=cfg.anthropic_base_url,
-                temperature=cfg.llm_temperature,
-            )
         if selected == "ollama":
             if not cfg.ollama_model:
                 raise ProviderConfigurationError(
@@ -65,23 +32,6 @@ def build_llm_client(cfg: Config | None = None) -> LLMClient:
                 model=cfg.ollama_model,
                 base_url=cfg.ollama_base_url,
                 temperature=cfg.llm_temperature,
-            )
-        if selected == "vllm":
-            if not cfg.vllm_model:
-                raise ProviderConfigurationError(
-                    "VLLM_MODEL is required when LLM_PROVIDER=vllm",
-                    code="model_missing",
-                )
-            from ..settings.models import ProviderKind
-            from .openai_compatible_client import OpenAICompatibleClient
-
-            return OpenAICompatibleClient(
-                api_key=cfg.vllm_api_key,
-                model=cfg.vllm_model,
-                base_url=cfg.vllm_base_url,
-                temperature=cfg.llm_temperature,
-                provider_kind=ProviderKind.VLLM,
-                provider_name="vLLM",
             )
         if selected == "openrouter":
             if not cfg.openrouter_api_key:

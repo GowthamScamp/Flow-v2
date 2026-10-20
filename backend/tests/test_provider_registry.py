@@ -7,45 +7,35 @@ import pytest
 
 from app.agent.events import ChatMessage
 from app.llm.base import CompletionRequest
+from app.llm.errors import ProviderConfigurationError
 from app.llm.factory import build_provider_client
-from app.llm.openai_compatible_client import OpenAICompatibleClient
 from app.llm.registry import provider_catalog, provider_registry
 from app.settings import ACTIVE_PROVIDER_KINDS, ProviderProfile
 
 
 def test_registry_covers_every_provider_kind():
     assert set(provider_registry.registrations) == set(ACTIVE_PROVIDER_KINDS)
-    assert {item["id"] for item in provider_catalog()} == {
-        "ollama",
-        "openrouter",
-        "vllm",
-        "anthropic",
-        "openai_compatible",
-    }
+    assert {item["id"] for item in provider_catalog()} == {"ollama", "openrouter"}
 
 
-@pytest.mark.asyncio
-async def test_vllm_omits_authorization_header_when_no_optional_key_is_configured():
-    seen_authorization = "not-called"
+@pytest.mark.parametrize(
+    "kind, base_url",
+    [
+        ("vllm", "http://127.0.0.1:8000/v1"),
+        ("anthropic", "https://api.anthropic.com"),
+        ("openai_compatible", "https://api.openai.com/v1"),
+        ("local_openai_compatible", "http://127.0.0.1:1234/v1"),
+    ],
+)
+def test_a_retired_provider_kind_is_never_built(kind, base_url):
+    """ADR-035: an old conversation's snapshot still loads, but cannot run."""
 
-    async def handler(request: httpx.Request) -> httpx.Response:
-        nonlocal seen_authorization
-        seen_authorization = request.headers.get("authorization")
-        return httpx.Response(200, json={"data": [{"id": "local-model"}]})
+    profile = ProviderProfile(name="Old", kind=kind, base_url=base_url, model="m")
 
-    profile = ProviderProfile(
-        name="vLLM",
-        kind="vllm",
-        base_url="http://127.0.0.1:8000/v1",
-        model="local-model",
-    )
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
-        client = build_provider_client(profile, http_client=http)
-        assert isinstance(client, OpenAICompatibleClient)
-        models = await client.list_models()
+    with pytest.raises(ProviderConfigurationError) as raised:
+        build_provider_client(profile, api_key="fixture-key")
 
-    assert [model.id for model in models] == ["local-model"]
-    assert seen_authorization is None
+    assert raised.value.code == "provider_kind_unsupported"
 
 
 @pytest.mark.asyncio

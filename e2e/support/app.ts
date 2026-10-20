@@ -121,10 +121,9 @@ export async function seedConfiguration(
   await api(request, "POST", "/providers", {
     id: "scripted",
     name: "Scripted model",
-    kind: "vllm",
+    kind: "ollama",
     base_url: LLM_BASE_URL,
     model: "fake-model",
-    runtime: { mode: "external", served_model_name: "fake-model" },
   });
   await api(request, "POST", "/providers/scripted/test");
   await api(request, "POST", "/workspaces", {

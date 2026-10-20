@@ -17,7 +17,6 @@ contextBridge.exposeInMainWorld("flowDesktop", {
   getAuthToken: () => ipcRenderer.invoke("flow:get-auth-token"),
   rendererReady: () => ipcRenderer.send("flow:renderer-ready"),
   selectWorkspace: () => ipcRenderer.invoke("flow:select-workspace"),
-  selectModelFolder: () => ipcRenderer.invoke("flow:select-model-folder"),
   restartBackend: () => ipcRenderer.invoke("flow:restart-backend"),
   openLogs: () => ipcRenderer.invoke("flow:open-logs"),
   getDiagnostics: () => ipcRenderer.invoke("flow:diagnostics"),

@@ -260,28 +260,15 @@ def test_duplicate_names_are_rejected_case_insensitively(tmp_path):
         store.save_provider(ProviderProfile(id="two", name="local", kind="ollama"))
 
 
-def test_official_openai_base_url_is_canonicalized_to_v1():
+def test_ollama_is_loopback_only_and_takes_no_key():
     profile = ProviderProfile(
-        name="OpenAI", kind="openai_compatible", base_url="https://api.openai.com"
+        name="Ollama", kind="ollama", base_url="http://localhost:11434/"
     )
-    assert profile.base_url == "https://api.openai.com/v1"
-
-
-def test_local_openai_compatible_is_loopback_only_and_needs_no_secret():
-    profile = ProviderProfile(
-        name="LM Studio",
-        kind="local_openai_compatible",
-        base_url="http://localhost:1234/v1/",
-        model="local-model",
-    )
-    assert profile.base_url == "http://localhost:1234/v1"
-    assert profile.secret_ref is None
+    assert profile.base_url == "http://localhost:11434"
 
     with pytest.raises(ValidationError):
         ProviderProfile(
-            name="Unsafe local",
-            kind="local_openai_compatible",
-            base_url="http://192.168.1.10:1234/v1",
+            name="Keyed Ollama", kind="ollama", secret_ref="memory:fixture-key"
         )
 
 
@@ -290,12 +277,16 @@ def test_local_openai_compatible_is_loopback_only_and_needs_no_secret():
     [
         ("ollama", "http://192.168.1.20:11434"),
         ("ollama", "http://localhost:11434/api"),
-        ("anthropic", "http://api.anthropic.com"),
-        ("openai_compatible", "https://169.254.169.254/v1"),
-        ("openai_compatible", "https://2130706433/v1"),
-        ("openai_compatible", "https://127.1/v1"),
+        ("ollama", "http://user:password@localhost:11434"),
+        ("openrouter", "http://openrouter.ai/api/v1"),
+        ("openrouter", "https://openrouter.ai.evil.example/api/v1"),
+        ("openrouter", "https://169.254.169.254/api/v1"),
+        ("openrouter", "https://127.1/api/v1"),
+        ("openrouter", "https://user:password@openrouter.ai/api/v1"),
+        ("openrouter", "https://openrouter.ai/api/v1?token=x"),
+        # Retired kinds still load from old rows, but only well-formed ones.
         ("openai_compatible", "https://user:password@example.com/v1"),
-        ("openai_compatible", "https://api.example.com/v1?token=x"),
+        ("vllm", "http://127.0.0.1:8000/v1#fragment"),
     ],
 )
 def test_provider_base_url_rejects_unsafe_targets(kind, url):

@@ -1,1 +1,1 @@
-"""Provider-neutral protocol for OpenRouter, Ollama, and vLLM."""
+"""Provider-neutral protocol for Ollama and OpenRouter."""

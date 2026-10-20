@@ -114,6 +114,30 @@ class SettingsService:
             )
         return self._public(profile)
 
+    def forget_retired_credentials(self) -> int:
+        """Delete the stored API keys of profiles of a retired kind.
+
+        Settings migration v12 archived every profile that is not Ollama or
+        OpenRouter. Their keys (Anthropic, OpenAI-compatible) would otherwise
+        stay in the OS credential store with nothing left that can use them.
+        Returns how many were removed; a key the store cannot delete is kept
+        and logged, and the next start tries again.
+        """
+
+        removed = 0
+        active = {kind.value for kind in ACTIVE_PROVIDER_KINDS}
+        for provider_id, secret_ref in self.store.retired_provider_secrets(active):
+            try:
+                self.secrets.delete(secret_ref)
+            except SecretStoreError:
+                logging.getLogger(__name__).warning(
+                    "Could not delete the key of retired provider %s", provider_id
+                )
+                continue
+            self.store.clear_provider_secret(provider_id)
+            removed += 1
+        return removed
+
     def get_provider_profile(self, provider_id: str) -> ProviderProfile:
         """Internal model used by the provider factory; includes only secret_ref."""
 
@@ -133,14 +157,7 @@ class SettingsService:
         if profile.kind not in ACTIVE_PROVIDER_KINDS:
             raise SettingsValidationError("choose a supported provider type")
         api_key = request.api_key.get_secret_value() if request.api_key else None
-        if (
-            profile.kind
-            in {
-                ProviderKind.OLLAMA,
-                ProviderKind.LOCAL_OPENAI_COMPATIBLE,
-            }
-            and api_key
-        ):
+        if profile.kind is ProviderKind.OLLAMA and api_key:
             raise SettingsValidationError("local provider profiles do not use API keys")
         if api_key:
             profile.secret_ref = self.secrets.put(api_key)
@@ -176,10 +193,7 @@ class SettingsService:
                 if "capabilities" not in update
                 else update["capabilities"]
             )
-            if cached and current.kind not in {
-                ProviderKind.VLLM,
-                ProviderKind.OPENAI_COMPATIBLE,
-            }:
+            if cached:
                 candidate_data["capabilities"] = cached.capabilities.model_dump()
             if "reasoning" not in request.model_fields_set:
                 candidate_data["reasoning"] = None
@@ -196,10 +210,7 @@ class SettingsService:
         old_ref = current.secret_ref
         new_ref = old_ref
         api_key = request.api_key.get_secret_value() if request.api_key else None
-        if api_key and current.kind in {
-            ProviderKind.OLLAMA,
-            ProviderKind.LOCAL_OPENAI_COMPATIBLE,
-        }:
+        if api_key and current.kind is ProviderKind.OLLAMA:
             raise SettingsValidationError("local provider profiles do not use API keys")
         if request.clear_api_key:
             new_ref = None
@@ -230,15 +241,7 @@ class SettingsService:
         selected = next((model for model in models if model.id == current.model), None)
         if selected is None:
             return
-        # Generic servers often return IDs only. Preserve the user's explicit
-        # flags there instead of erasing them with an all-unknown catalog row.
-        caps = selected.capabilities.model_dump(exclude_none=True, exclude={"raw"})
-        next_caps = (
-            current.capabilities.model_copy(update=caps)
-            if current.kind in {ProviderKind.VLLM, ProviderKind.OPENAI_COMPATIBLE}
-            else selected.capabilities.model_copy(deep=True)
-        )
-        next_caps.raw |= selected.capabilities.raw
+        next_caps = selected.capabilities.model_copy(deep=True)
         try:
             next_caps.validate_reasoning(current.reasoning)
         except ValueError:
@@ -273,10 +276,7 @@ class SettingsService:
         self, provider_id: str, variable_name: str
     ) -> ProviderProfilePublic:
         profile = self.store.get_provider(provider_id)
-        if profile.kind in {
-            ProviderKind.OLLAMA,
-            ProviderKind.LOCAL_OPENAI_COMPATIBLE,
-        }:
+        if profile.kind is ProviderKind.OLLAMA:
             raise SettingsValidationError("local provider profiles do not use API keys")
         old_ref = profile.secret_ref
         profile.secret_ref = EnvironmentSecretStore.reference(variable_name)

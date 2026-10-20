@@ -45,37 +45,6 @@ def token_limit(value: object, *, context: bool = False) -> int | None:
     return value if type(value) is int and low <= value <= high else None
 
 
-def supported(values: object, key: str) -> bool | None:
-    field = values.get(key) if isinstance(values, dict) else None
-    value = field.get("supported") if isinstance(field, dict) else None
-    return value if isinstance(value, bool) else None
-
-
-def anthropic_capabilities(raw: dict[str, Any]) -> ProviderCapabilities:
-    fields = raw.get("capabilities")
-    fields = fields if isinstance(fields, dict) else {}
-    effort = fields.get("effort")
-    thinking = fields.get("thinking")
-    types = thinking.get("types") if isinstance(thinking, dict) else None
-    levels = None
-    if supported(fields, "effort") is not None:
-        levels = [
-            cast(ReasoningEffort, level)
-            for level in EFFORTS
-            if supported(effort, level) is True
-        ]
-    return ProviderCapabilities(
-        vision=supported(fields, "image_input"),
-        pdf=supported(fields, "pdf_input"),
-        reasoning=supported(fields, "thinking"),
-        json_mode=supported(fields, "structured_outputs"),
-        reasoning_efforts=levels,
-        thinking_budget=supported(types, "enabled"),
-        context_window=token_limit(raw.get("max_input_tokens"), context=True),
-        max_output_tokens=token_limit(raw.get("max_tokens")),
-    )
-
-
 def ollama_capabilities(payload: dict[str, Any]) -> ProviderCapabilities:
     names = payload.get("capabilities")
     caps = ProviderCapabilities.from_names(names if isinstance(names, list) else [])

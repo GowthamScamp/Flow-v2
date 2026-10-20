@@ -1,7 +1,7 @@
 import { PERMISSION_MODES } from "../lib/permissionModes";
 import { useId, useState } from "react";
 import { backend } from "../api/client";
-import type { Bootstrap, PermissionMode, ProviderKind, VllmRuntimeConfig } from "../api/types";
+import type { Bootstrap, PermissionMode, ProviderKind } from "../api/types";
 import { providerNeedsApiKey, providerPresets, providerTemplates } from "../providers";
 import { FlowLogo } from "./brand/FlowLogo";
 
@@ -10,32 +10,19 @@ interface Props {
   onComplete: () => Promise<void>;
 }
 
-const defaultVllmRuntime: VllmRuntimeConfig = {
-  mode: "managed",
-  model_path: null,
-  served_model_name: "",
-  chat_template_path: null,
-  tool_call_parser: null,
-  reasoning_parser: null,
-  tensor_parallel_size: 1,
-  gpu_memory_utilization: 0.9,
-  wsl_distribution: null,
-};
-
 export function Onboarding({ bootstrap, onComplete }: Props) {
   const initial = bootstrap.providers.find(
     (provider) => provider.id === bootstrap.settings.selected_provider_id,
   );
   const [step, setStep] = useState(0);
-  const [kind, setKind] = useState<ProviderKind>(initial?.kind ?? "openrouter");
-  const [name, setName] = useState(initial?.name ?? providerPresets.openrouter.name);
-  const [baseUrl, setBaseUrl] = useState(initial?.base_url ?? providerPresets.openrouter.url);
-  const [model, setModel] = useState(initial?.model ?? providerPresets.openrouter.model);
+  const [kind, setKind] = useState<ProviderKind>(initial?.kind ?? "ollama");
+  const [name, setName] = useState(initial?.name ?? providerPresets.ollama.name);
+  const [baseUrl, setBaseUrl] = useState(initial?.base_url ?? providerPresets.ollama.url);
+  const [model, setModel] = useState(initial?.model ?? providerPresets.ollama.model);
   const [apiKey, setApiKey] = useState("");
   const [models, setModels] = useState<string[]>([]);
   const modelOptionsId = useId();
   const [providerId, setProviderId] = useState<string | null>(initial?.id ?? null);
-  const [runtime, setRuntime] = useState<VllmRuntimeConfig>(initial?.runtime ?? defaultVllmRuntime);
   const [workspacePath, setWorkspacePath] = useState("");
   const [workspaceName, setWorkspaceName] = useState("My project");
   const [workspaceId, setWorkspaceId] = useState<string | null>(
@@ -50,19 +37,10 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
   // provider", and Continue -- the prominent button -- quietly discarded a
   // freshly typed API key and model.
   const [savedForm, setSavedForm] = useState<string | null>(() =>
-    initial
-      ? formSignature(
-          initial.kind,
-          initial.name,
-          initial.base_url,
-          initial.model,
-          initial.runtime ?? defaultVllmRuntime,
-          "",
-        )
-      : null,
+    initial ? formSignature(initial.kind, initial.name, initial.base_url, initial.model, "") : null,
   );
   const unsaved =
-    providerId === null || formSignature(kind, name, baseUrl, model, runtime, apiKey) !== savedForm;
+    providerId === null || formSignature(kind, name, baseUrl, model, apiKey) !== savedForm;
 
   function chooseProvider(next: ProviderKind) {
     const preset = providerPresets[next];
@@ -72,18 +50,8 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
     setName(existing?.name ?? preset.name);
     setBaseUrl(existing?.base_url ?? preset.url);
     setModel(existing?.model ?? preset.model);
-    setRuntime(existing?.runtime ?? defaultVllmRuntime);
     setSavedForm(
-      existing
-        ? formSignature(
-            next,
-            existing.name,
-            existing.base_url,
-            existing.model,
-            existing.runtime ?? defaultVllmRuntime,
-            "",
-          )
-        : null,
+      existing ? formSignature(next, existing.name, existing.base_url, existing.model, "") : null,
     );
     setApiKey("");
     setModels([]);
@@ -99,7 +67,6 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
         name,
         base_url: kind === "openrouter" ? providerPresets.openrouter.url : baseUrl,
         model,
-        ...(kind === "vllm" ? { runtime } : {}),
         ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
       };
       const saved = providerId
@@ -107,7 +74,7 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
         : await backend.createProvider({ ...value, kind });
       setProviderId(saved.id);
       setApiKey("");
-      setSavedForm(formSignature(kind, name, baseUrl, model, runtime, ""));
+      setSavedForm(formSignature(kind, name, baseUrl, model, ""));
       setMessage("Provider saved.");
       return saved.id;
     } catch (error) {
@@ -155,19 +122,6 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
     if (unsaved && !(await saveProvider())) return;
     setMessage("");
     setStep(1);
-  }
-
-  async function browseModel() {
-    const selected = await window.flowDesktop?.selectModelFolder?.();
-    if (selected) {
-      setRuntime({ ...runtime, model_path: selected });
-      if (!runtime.served_model_name) {
-        const parts = selected.split(/[\\/]/).filter(Boolean);
-        const served = parts[parts.length - 1] ?? "";
-        setRuntime((current) => ({ ...current, model_path: selected, served_model_name: served }));
-        setModel(served);
-      }
-    }
   }
 
   async function browseWorkspace() {
@@ -228,10 +182,7 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
   const keyStored = Boolean(
     bootstrap.providers.find((provider) => provider.id === providerId)?.api_key_configured,
   );
-  const canSaveProvider =
-    name.trim() &&
-    (!providerNeedsApiKey(kind) || keyStored || apiKey.trim()) &&
-    (kind !== "vllm" || runtime.mode === "external" || Boolean(runtime.model_path));
+  const canSaveProvider = name.trim() && (!providerNeedsApiKey(kind) || keyStored || apiKey.trim());
 
   return (
     <main className="onboarding-shell">
@@ -260,7 +211,8 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
             <p className="eyebrow">Step 1 · model provider</p>
             <h1 id="onboarding-title">Connect a model when you are ready</h1>
             <p className="muted">
-              Choose a model provider. You can skip this and configure it later in Settings.
+              Run a model on this computer with Ollama, or use OpenRouter with an API key. You can
+              skip this and configure it later in Settings.
             </p>
             <div className="choice-grid">
               {providerTemplates.map((item) => (
@@ -272,10 +224,7 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
                   className={`choice-card ${kind === item.kind ? "selected" : ""}`}
                   onClick={() => chooseProvider(item.kind)}
                 >
-                  <strong>
-                    {item.label}
-                    {item.recommended && <em className="recommendation-badge">Recommended</em>}
-                  </strong>
+                  <strong>{item.label}</strong>
                   <span>{item.description}</span>
                 </button>
               ))}
@@ -284,83 +233,10 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
             {kind !== "openrouter" && (
               <Field label="Base URL" value={baseUrl} onChange={setBaseUrl} mono />
             )}
-            {kind === "vllm" && (
-              <>
-                <label className="field-group">
-                  <span>Runtime mode</span>
-                  <select
-                    className="field-control"
-                    value={runtime.mode}
-                    onChange={(event) =>
-                      setRuntime({
-                        ...runtime,
-                        mode: event.target.value as VllmRuntimeConfig["mode"],
-                      })
-                    }
-                  >
-                    <option value="managed">Managed local model</option>
-                    <option value="external">External vLLM endpoint</option>
-                  </select>
-                </label>
-                {runtime.mode === "managed" && (
-                  <div className="field-group">
-                    <label htmlFor="onboarding-model-folder">Model folder (.safetensors)</label>
-                    <div className="path-picker">
-                      <input
-                        id="onboarding-model-folder"
-                        value={runtime.model_path ?? ""}
-                        onChange={(event) =>
-                          setRuntime({
-                            ...runtime,
-                            model_path: event.target.value || null,
-                          })
-                        }
-                        placeholder="Select a model directory"
-                      />
-                      <button type="button" onClick={() => void browseModel()}>
-                        Browse…
-                      </button>
-                    </div>
-                  </div>
-                )}
-                {runtime.mode === "managed" && (
-                  <>
-                    <Field
-                      label="Tool-call parser (optional)"
-                      value={runtime.tool_call_parser ?? ""}
-                      onChange={(value) =>
-                        setRuntime({ ...runtime, tool_call_parser: value || null })
-                      }
-                      mono
-                    />
-                    <Field
-                      label="Reasoning parser (optional)"
-                      value={runtime.reasoning_parser ?? ""}
-                      onChange={(value) =>
-                        setRuntime({ ...runtime, reasoning_parser: value || null })
-                      }
-                      placeholder="qwen3 or deepseek_r1"
-                      mono
-                    />
-                  </>
-                )}
-                {runtime.mode === "external" && (
-                  <p className="muted">
-                    Configure reasoning on the external vLLM server with{" "}
-                    <code>--reasoning-parser</code>.
-                  </p>
-                )}
-              </>
-            )}
             <Field
-              label={kind === "vllm" ? "Served model name" : "Model"}
+              label="Model"
               value={model}
-              onChange={(value) => {
-                setModel(value);
-                if (kind === "vllm") {
-                  setRuntime({ ...runtime, served_model_name: value });
-                }
-              }}
+              onChange={setModel}
               placeholder={
                 kind === "ollama" ? "Select later or enter an installed model" : "Model ID"
               }
@@ -372,15 +248,9 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
                 <option key={id} value={id} />
               ))}
             </datalist>
-            {(providerNeedsApiKey(kind) ||
-              kind === "openai_compatible" ||
-              (kind === "vllm" && runtime.mode === "external")) && (
+            {providerNeedsApiKey(kind) && (
               <Field
-                label={
-                  providerNeedsApiKey(kind)
-                    ? `${providerPresets[kind].label} API key`
-                    : "API key (optional)"
-                }
+                label={`${providerPresets[kind].label} API key`}
                 value={apiKey}
                 onChange={setApiKey}
                 secret
@@ -534,7 +404,6 @@ function formSignature(
   name: string,
   baseUrl: string,
   model: string,
-  runtime: VllmRuntimeConfig,
   apiKey: string,
 ): string {
   return JSON.stringify([
@@ -543,7 +412,6 @@ function formSignature(
     // OpenRouter's URL is fixed on save, so an edited field there is not a change.
     kind === "openrouter" ? "" : baseUrl,
     model,
-    kind === "vllm" ? runtime : null,
     apiKey.trim(),
   ]);
 }

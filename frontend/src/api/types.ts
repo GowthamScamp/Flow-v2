@@ -1,4 +1,5 @@
-export type ProviderKind = "ollama" | "openrouter" | "vllm" | "anthropic" | "openai_compatible";
+/** The two model providers (ADR-035). */
+export type ProviderKind = "ollama" | "openrouter";
 export type SearchProfileKind =
   "tavily" | "searxng" | "perplexica" | "duckduckgo" | "exa" | "brave";
 
@@ -129,7 +130,6 @@ export interface ProviderProfile {
   temperature: number;
   capabilities: ProviderCapabilities;
   reasoning?: ReasoningOptions | null;
-  runtime: VllmRuntimeConfig | null;
   enabled: boolean;
   last_health: "unknown" | "healthy" | "unhealthy";
   last_error: string | null;
@@ -138,18 +138,6 @@ export interface ProviderProfile {
   updated_at: string;
   api_key_configured: boolean;
   api_key_masked: string | null;
-}
-
-export interface VllmRuntimeConfig {
-  mode: "managed" | "external";
-  model_path: string | null;
-  served_model_name: string;
-  chat_template_path: string | null;
-  tool_call_parser: string | null;
-  reasoning_parser: string | null;
-  tensor_parallel_size: number;
-  gpu_memory_utilization: number;
-  wsl_distribution: string | null;
 }
 
 export interface ProviderProfileCreateInput {
@@ -164,7 +152,6 @@ export interface ProviderProfileCreateInput {
   temperature?: number;
   capabilities?: ProviderCapabilities;
   reasoning?: ReasoningOptions | null;
-  runtime?: VllmRuntimeConfig;
   enabled?: boolean;
 }
 
@@ -179,7 +166,6 @@ export interface ProviderProfileUpdateInput {
   temperature?: number;
   capabilities?: ProviderCapabilities;
   reasoning?: ReasoningOptions | null;
-  runtime?: VllmRuntimeConfig;
   enabled?: boolean;
 }
 
@@ -487,16 +473,6 @@ export interface MemoryHealth {
   url?: string;
   collection?: string;
   embedding_model?: string;
-}
-
-export interface ProviderRuntimeStatus {
-  provider_id: string;
-  mode: "managed" | "external";
-  state: "stopped" | "starting" | "running" | "stopping" | "failed" | "external";
-  base_url: string | null;
-  pid: number | null;
-  started_at: string | null;
-  last_error: string | null;
 }
 
 export interface ModelInfo {

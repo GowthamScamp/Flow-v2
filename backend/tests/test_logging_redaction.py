@@ -219,30 +219,6 @@ async def test_vector_health_errors_are_redacted():
     assert PLANTED_KEY not in str(await store.health())
 
 
-@pytest.mark.asyncio
-async def test_runtime_log_secrets_split_at_a_line_cap_are_never_retained(monkeypatch):
-    import asyncio
-
-    from app.llm import vllm_runtime
-
-    monkeypatch.setattr(vllm_runtime, "_LOG_READ_CHUNK_BYTES", 7)
-
-    stream = asyncio.StreamReader()
-    stream.feed_data(
-        (
-            "x" * (vllm_runtime._LOG_MAX_LINE_CHARS - 5) + PLANTED_KEY + "\nsafe\n"
-        ).encode()
-    )
-    stream.feed_eof()
-    runtime = vllm_runtime._Runtime(provider_id="fixture")
-    supervisor = vllm_runtime.VllmRuntimeSupervisor(None)
-    await supervisor._read_stream(stream, runtime, "stderr")
-    assert not any(
-        "sk-ant" in line or "redaction-fixture" in line for line in runtime.logs
-    )
-    assert runtime.logs[-1] == "[stderr] safe"
-
-
 def test_background_operation_errors_are_redacted_on_load_and_assignment():
     from app.operations.models import OperationRecord
 

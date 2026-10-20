@@ -6,5 +6,6 @@ export const SEARCH_PORT = 8932;
 /** The launch token the backend is started with; the test bridge hands it to the renderer. */
 export const TOKEN = "e2e-token";
 
-export const LLM_BASE_URL = `http://127.0.0.1:${LLM_PORT}/v1`;
+/** The scripted model speaks Ollama's API, so its base URL has no path. */
+export const LLM_BASE_URL = `http://127.0.0.1:${LLM_PORT}`;
 export const SEARCH_BASE_URL = `http://127.0.0.1:${SEARCH_PORT}`;

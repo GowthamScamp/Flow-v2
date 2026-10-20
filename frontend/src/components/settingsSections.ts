@@ -25,7 +25,7 @@ export const SETTINGS_SECTIONS: readonly {
   label: string;
   description: string;
 }[] = [
-  { id: "providers", label: "Providers & models", description: "OpenRouter, Ollama, and vLLM" },
+  { id: "providers", label: "Providers & models", description: "Ollama and OpenRouter" },
   { id: "workspaces", label: "Workspaces", description: "Projects and recent folders" },
   {
     id: "permissions",

@@ -113,8 +113,8 @@ def to_openai_messages(
                 # unchanged for tool-call continuation, including signatures.
                 item["reasoning_details"] = message.provider_reasoning_details
             elif not ollama and message.provider_reasoning:
-                # Current vLLM and OpenRouter-compatible endpoints accept the
-                # normalized `reasoning` spelling on assistant messages.
+                # OpenRouter accepts the normalized `reasoning` spelling on
+                # assistant messages.
                 item["reasoning"] = message.provider_reasoning
         elif message.role == "tool":
             if message.tool_call_id and not ollama:

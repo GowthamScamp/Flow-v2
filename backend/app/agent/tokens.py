@@ -74,7 +74,7 @@ class TokenCounter:
     def text(self, text: str) -> int:
         if not text:
             return 0
-        if self.kind in {"openrouter", "openai_compatible", "vllm"}:
+        if self.kind == "openrouter":
             return len(encoding().encode(text, disallowed_special=()))
         return max(1, math.ceil(len(text.encode("utf-8")) / self.bytes_per_token))
 
@@ -128,11 +128,7 @@ class TokenCounter:
         return await asyncio.to_thread(self.estimate, request), True
 
     def calibrate(self, estimated: int, reported: int) -> None:
-        if (
-            self.kind in {"openrouter", "openai_compatible", "vllm", "anthropic"}
-            or reported <= 0
-            or estimated <= 0
-        ):
+        if self.kind == "openrouter" or reported <= 0 or estimated <= 0:
             return
         observed = self.bytes_per_token * estimated / reported
         self.bytes_per_token = max(

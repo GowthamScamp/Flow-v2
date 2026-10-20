@@ -28,8 +28,8 @@ def test_openrouter_profile_uses_official_api_root_and_repairs_models_page_url()
         name="OpenRouter", kind="openrouter", model="openrouter/free"
     )
     repaired = ProviderProfile(
-        name="OpenRouter legacy",
-        kind="openai_compatible",
+        name="OpenRouter pasted from the website",
+        kind="openrouter",
         base_url="https://openrouter.ai/models",
         model="openrouter/free",
     )

@@ -96,10 +96,9 @@ test("the desktop shell boots, onboards, chats, reports diagnostics, and stops i
   expect(bridge).toEqual({ isDesktop: true, hasToken: true });
   await shot("01-onboarding");
 
-  await win.getByRole("button", { name: /vLLM/ }).click();
-  await win.getByLabel("Runtime mode").selectOption("external");
+  await win.getByRole("button", { name: /Ollama/ }).click();
   await win.getByLabel("Base URL").fill(LLM_BASE_URL);
-  await win.getByLabel("Served model name").fill("fake-model");
+  await win.getByLabel("Model").fill("fake-model");
   await win.getByRole("button", { name: "Save and continue" }).click();
   await win.getByText("Open a project folder").waitFor();
   await win.getByRole("button", { name: "Configure later" }).click();
