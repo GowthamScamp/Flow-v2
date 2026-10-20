@@ -17,11 +17,42 @@ on 2026-10-17 read the code itself and fixed B-066 – B-082 (FINAL_REPORT secti
 the owner asked for a code map that explains how the code connects, coding extras, and research features;
 they are built, with B-083 – B-090 fixed on the way (FINAL_REPORT section 2.9).
 
+On 2026-10-19 – 20 the owner asked for fast local inference, two providers only, Perplexica removed, chat
+polish and a better code map; they are built, with B-091 – B-101 fixed on the way (FINAL_REPORT section
+2.10).
+
 Open items need the owner: a LICENSE (B-029), the version bump, a code-signing certificate, a push for
 hosted CI, and OpenRouter credit for the strong-model live run (tasks 1.4 and 2.3 live checks). B-059 stays
 open until it recurs under the stall watchdog.
 
 ## Execution ledger
+
+### Fast local inference, two providers, chat and code-map polish (2026-10-19 – 20)
+
+Single agent, from the plan the owner approved (`lively-petting-tide`): keep the model loaded until Flow
+closes, thinking off by default with a Think toggle, live checks on Ollama, web search and the Arc GPU,
+and the top-bar meter removed.
+
+- **Commits:**
+  - `4f3e119` chat and code map: scrolling while an answer streams, the sidebar's close button, accent
+    swatches in their own colours, no token lines or usage meter, a code map that fills its panel.
+  - `f16691a` two model providers, Ollama and OpenRouter; settings migration v12 (ADR-035).
+  - `b1c52ee` Perplexica removed; settings migration v13 (ADR-037).
+  - `4193a2e` the local model loaded once and kept, cache-friendly prompts, read-ahead, thinking off by
+    default (ADR-036; B-091 – B-094, B-096).
+  - `a1c447c` an Ollama that Flow starts uses the integrated GPU.
+  - `39954a0` the model chip, the waiting row, the Think toggle and the Local model settings (B-095 is in
+    `4f3e119`).
+  - `e0738f5` research on a small local model (ADR-038; B-097 – B-100).
+  - `7a2ee43` a repeated search points to its results (B-101).
+- **Measured live** (temporary data dir, `qwen3.5:2b`, Arc iGPU): a prepared conversation's first answer
+  began in 7.7 s (49.5 s before) and a follow-up's in 1.8 s (30.5 s before); quitting unloaded the model
+  and left no Ollama process. A Quick research run with the built-in DuckDuckGo search delivered a
+  sourced report, with 7 of 7 cited claims supported.
+- **Verified (2026-10-20):** backend 1403 passed, 4 skipped; frontend 75 files, 589 tests; desktop helpers
+  23/23; every static check clean; e2e 50 passed (23.0 min), and the development build 22 with no console
+  errors; npm and pip audits clean. Packaging: the installer and the portable app built with 7 fuses and
+  checksums verified; both pass their smoke tests, and the packaged backend's `--self-check` passes 6/6.
 
 ### Implemented, awaiting consolidated verification
 

@@ -6,7 +6,7 @@ model providers. This report closes the overhaul specified in
 [OVERHAUL_SPEC.md](OVERHAUL_SPEC.md): what was built and fixed, how it was
 verified, the numbers measured, and what is left.
 
-All work is in local commits on `overhaul/production` (49 commits from
+All work is in local commits on `overhaul/production` (58 commits from
 `712c441`); nothing has been pushed, tagged or released. The version is still
 2.1.3.
 
@@ -26,6 +26,7 @@ All work is in local commits on `overhaul/production` (49 commits from
 | 9 Verification | Rename to Flow with a new icon; fresh-clone install; full suites; live provider runs; packaging; fixes for what they found | `937d609`, `1674478`, `b9bfd9e` |
 | Final review | A pass over the whole codebase against the spec and every task's acceptance criteria: fixes B-060 – B-065 and the tests the criteria asked for (section 2.7) | final commit |
 | Code map and research | A full-window code map that shows what each link carries; a repository map for the coding agent; research source rules, the user's files and links as sources, report styles, follow-ups and citation exports; B-083 – B-090 fixed (section 2.9) | `6193e55`…`39fa9e8` |
+| Local inference | Two providers (Ollama, OpenRouter) and Perplexica removed; the local model started, loaded once and kept until Flow closes, read ahead and on the integrated GPU; a model chip, a waiting row and a Think toggle; research on a small local model; chat and code-map polish; B-091 – B-101 fixed (section 2.10) | `4f3e119`…`7a2ee43` |
 
 ## 2. Verification
 
@@ -237,6 +238,100 @@ Verified on 2026-10-18, Windows 11 x64:
 - **Packaging:** `dist:win` built the installer and the portable app with 7 fuses and checksums
   verified. Both pass their smoke tests, and the frozen backend's `--self-check` passes 6/6.
 
+### 2.10 Local inference, two providers, chat and code-map polish (2026-10-19 – 20)
+
+The owner asked for local answers as fast as Ollama allows: Ollama started when it is not running, the
+model loaded first with a simple loading animation and kept in memory until Flow closes, a way to unload
+it, and no more stall after sending. Also: no token-usage lines or top-bar meter, scrolling up while an
+answer streams, a close button on the sidebar, accent swatches in their own colours, a clearer code map,
+two providers only (Ollama and OpenRouter) with vLLM and Perplexica removed, and research that works.
+Built in eight commits (ADR-035 – ADR-038):
+
+- **Two providers (ADR-035).** Settings migration v12 archives profiles of any other kind, so their
+  conversations still open and ask to be rebound, and deletes their stored keys.
+- **Perplexica removed (ADR-037).** Migration v13 removes its profiles and columns; research searches
+  with Tavily, Exa, Brave, SearXNG or the built-in DuckDuckGo.
+- **Local inference (ADR-036).**
+  - Flow starts `ollama serve` when nothing answers, with the integrated GPU.
+  - It loads the selected model at startup and before a turn, keeps it loaded until Flow closes, then
+    unloads it.
+  - Every caller asks for the same context, so nothing reloads the model.
+  - Prompts keep the model's cache: recollections and the plan travel with the newest message, and an
+    opened conversation is read into the cache before you send.
+  - Thinking is off by default, with a Think toggle.
+- **Chat.**
+  - A model chip in the top bar shows the model's state (loading, in memory, not loaded or offline), its
+    memory, CPU or GPU and context, with Load and Unload.
+  - A waiting row says what a reply is waiting for.
+  - The composer's token lines and the top-bar meter are gone.
+  - Scrolling up while an answer streams stays put.
+  - The sidebar has its own close button, and the accent swatches show their own colours.
+- **Code map.**
+  - It fills its panel, and below 720 px its list and details fold into a sheet.
+  - The display options sit in a popover.
+  - A selected node's links are coloured by direction, with a key, and a card describes the node under the
+    pointer.
+- **Research on a small local model (ADR-038).** Run live on `qwen3.5:2b` with the built-in DuckDuckGo
+  search and fixed until a run delivered a sourced report.
+
+Eleven defects were found on the way (AUDIT B-091 – B-101), each with a test that failed first:
+
+- **The stall (P1, B-091):** for up to a minute after sending, nothing showed while the model loaded and
+  read the prompt.
+- **The model's place in memory (P2):**
+  - The connection test loaded the model at its 262k maximum context, and chat then reloaded it at 32k
+    (B-092).
+  - The model unloaded five minutes after each use (B-093).
+  - A turn whose prompt took over 90 s to read was failed and retried (B-094).
+- **Research (P1, P2):**
+  - Workers read the right pages but saved no evidence, so the report fell back to model knowledge with
+    wrong facts (B-098).
+  - Workers on a local model ran three at once (B-097).
+  - One page refused by its robots.txt announced that web verification was unavailable (B-099).
+  - DuckDuckGo blocked the burst of queries, and every later search failed (B-100).
+  - A worker ran one search five times without reading a result (B-101).
+- **Smaller:** every accent swatch showed the active colour (B-095), and an Ollama 500 was given the broad
+  error code (B-096).
+
+Measured live on the owner's machine (Core Ultra 7 155H, Intel Arc iGPU, 15.5 GB RAM, Ollama 0.34.4),
+with `qwen3.5:2b` and a temporary data dir:
+
+| Measure | Before | After |
+| ------- | ------ | ----- |
+| First answer in a coding conversation | 49.5 s | 7.7 s: Flow's Ollama on the Arc, with the conversation read ahead |
+| Follow-up | 30.5 s | 1.8 s, with 3,171 of 3,234 prompt tokens from the cache |
+| Through the separately run Ollama app (CPU) | — | first answer 48.5 s (nothing yet to cache), follow-up 1.4 s |
+| Prompt reading, writing | CPU: 80 and 21 tokens/s | Arc: 300 and 19 tokens/s |
+| Start and quit | — | Model loaded 15.8 s after start. Quit in 1.7 s, with the model unloaded and no Ollama process left. A relaunch showed offline → starting → loading → ready |
+| Research, Quick: "When did Canberra become the capital of Australia, and why was it chosen?" | A report from model knowledge (26 January 1927) | 7 of 7 cited claims supported, from the National Museum of Australia and Wikipedia (named 12 March 1913; Parliament from 9 May 1927) |
+
+Verified on 2026-10-20, Windows 11 x64:
+
+- **Suites:**
+  - Backend: 1403 passed, 4 skipped (the same four). That is fewer than on 2026-10-18, because the suites
+    of the removed adapters went with them: 103 test functions were removed and 65 added.
+  - Frontend: 75 files, 589 tests. Desktop helpers: 23/23.
+- **Static checks:** Ruff, format, strict mypy (173 modules), ESLint, Prettier, `tsc`, the secret scan
+  (648 files) and the LF check are clean, and the API contracts regenerate unchanged.
+- **Browser:**
+  - e2e: 50 passed in 23.0 min, with no retries. That includes `local-model.spec.ts`:
+    - a model out of memory loads with a visible step, then answers;
+    - Unload and Load from the model chip;
+    - scrolling up while an answer streams stays where the reader put it;
+    - the sidebar's own close button;
+    - every accent swatch in its own colour.
+  - The axe scan found no serious or critical issue.
+  - The development build passed 22 tests with no console errors or warnings.
+- **Bundle:** entry 72.0 KiB, largest lazy chunk 622.6 KiB; the code map is still in its lazy chunk.
+- **Dependencies:** npm audit (3 packages) and pip-audit find no known vulnerabilities.
+- **Packaging:** `dist:win` built the installer `Flow Setup 2.1.3.exe` (178.2 MB) and the portable
+  `Flow-2.1.3-portable.exe` (178.0 MB).
+  - Its last step, packaging the Electron app, failed once on a passing Windows file lock (EPERM renaming
+    the freshly unpacked folder, with no Flow process running). Run again on the same build, it passed.
+  - All 7 fuses are verified, and both artifacts match `SHA256SUMS-win32.txt`. Ripgrep 15.2.0 is bundled,
+    checked against its pinned SHA-256.
+  - `smoke:packaged` and `smoke:portable` pass, and the packaged backend's `--self-check` passes 6/6.
+
 ## 3. Measured performance
 
 | Measure | Result | How |
@@ -249,7 +344,10 @@ Verified on 2026-10-18, Windows 11 x64:
 | Code graph, this repository (434 files, 131k LOC) | cold build 13.9 s, warm 0.57 s, one changed file 90 ms; search 9 ms, impact 17 ms | Phase 6 measurement |
 | Code map at its node cap (3,030 generated files, 6,001 symbols, 15,060 edges) | cold index 38.7 s; 1,500 nodes drawn; pan and zoom at a median 30 fps (frame p50 33.3 ms, p95 33.4 ms) | same suite, headless Chromium with software WebGL; a GPU-backed window should do at least as well |
 | Code map view, this repository | first view 0.44 s, then 0.013 s (one frozen snapshot per graph version) | 2026-10-17, backend timing |
-| Bundle | entry 72.0 KiB; largest lazy chunk 622.6 KiB (budgets 500 / 700) | `check-bundle-size.mjs`, 2026-10-18 |
+| Local model, first answer in a coding conversation | 7.7 s (49.5 s before) | live, `qwen3.5:2b` on Flow's Ollama with the Arc iGPU, the conversation read ahead, 2026-10-20 |
+| Local model, follow-up | 1.8 s (30.5 s before); 3,171 of 3,234 prompt tokens from the cache | same |
+| Local model, prompt reading and writing | Arc 300 and 19 tokens/s; CPU 80 and 21 | Ollama 0.34.4 at 32k context, 2026-10-19 |
+| Bundle | entry 72.0 KiB; largest lazy chunk 622.6 KiB (budgets 500 / 700) | `check-bundle-size.mjs`, 2026-10-20 |
 
 ## 4. Known limitations and what is left
 
@@ -271,11 +369,11 @@ Verified on 2026-10-18, Windows 11 x64:
 - **The research eval.** Run
   `python -m evals.research.score --profile <id> [--search-profile <id>] --preset quick` (add
   `--legacy` for the old loop), from `backend/`.
-- **Live OpenRouter fixtures** (task 1.4) and the live OpenAI-compatible check (task 2.3).
-- **Recorded fixtures only, never live:**
-  - the native Anthropic adapter;
-  - the Tavily, Exa and Brave search adapters, including the site and date filters research now sends
-    them (checked against mocked transports and each API's documentation).
+- **Live OpenRouter fixtures** (task 1.4). The native Anthropic and OpenAI-compatible adapters these
+  checks covered were removed (ADR-035).
+- **Recorded fixtures only, never live:** the Tavily, Exa and Brave search adapters, including the site
+  and date filters research now sends them (checked against mocked transports and each API's
+  documentation).
 - **The Ubuntu build:** defined in CI, never built here.
 
 **Known limitations**
@@ -290,9 +388,11 @@ Verified on 2026-10-18, Windows 11 x64:
   - Orchestrator calls (route, plan, reflect, write) are bounded only by their token caps and the
     provider's timeouts.
 - **Small local models:**
-  - They run every flow, but they rarely save evidence, so research reports are mostly "model
-    knowledge".
-  - Research quality needs a stronger model.
+  - They run every flow. They rarely save evidence themselves; since ADR-038 the passages of the pages
+    they read are kept for them, so a report rests on fetched text, but it reads more like quotations.
+  - The built-in DuckDuckGo search blocks bursts of automated queries; a configured Tavily, Exa, Brave
+    or SearXNG profile is more reliable.
+  - Research quality still needs a stronger model.
 - **Code map frame rates** were measured with software WebGL in headless Chromium.
 - **Code map links** are resolved by name and import, not by type: a dynamic call or a re-assigned name
   can link to the wrong target or to none (ADR-032).
@@ -300,6 +400,7 @@ Verified on 2026-10-18, Windows 11 x64:
 - **Checkpoints** skip ignored files and cache folders (`.pytest_cache` and the like) by design, so
   rollback leaves them in place.
 - **MCP client:** deferred (ADR-005).
-- **Haiku 4.5** is now a legacy model (retirement can start on 2026-10-15); Haiku 5.5 is the current
-  cheap model, and both are in the price table. Nothing depends on either: titles use the
-  conversation's own model, and compaction can use a cheaper profile chosen in Settings.
+- **Local models stay in memory while Flow runs** by default (2.7 GB for `qwen3.5:2b`); Settings ›
+  Local model can keep them for 30 or 5 minutes instead, and the model chip unloads one at once.
+- **The integrated GPU** applies only to an Ollama that Flow starts; an Ollama started separately, such
+  as the Ollama app, keeps its own settings.

@@ -9,13 +9,27 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
 
 ### Added
 
-- **Providers:** native Anthropic adapter (adaptive thinking, prompt caching,
-  image and PDF input); generic OpenAI-compatible profiles; per-model
-  capability flags that hide unsupported options; one retry policy with
-  backoff and `retry-after` for every adapter.
+- **Providers:** two ways to run a model, a local Ollama or OpenRouter with
+  one API key (ADR-035); per-model capability flags that hide unsupported
+  options; one retry policy with backoff and `retry-after` for every adapter.
+- **Local models (ADR-036):** Flow starts Ollama when it is not running, with
+  the integrated GPU, loads the selected model as it starts, and keeps it in
+  memory until Flow closes (or for as long as you choose), then unloads it.
+  - A model chip in the top bar shows whether the model is loading, in memory,
+    not loaded or offline, with its memory, CPU or GPU, and context, and with
+    Load and Unload.
+  - While a reply waits, the conversation says why: "Starting Ollama…",
+    "Loading qwen3.5:2b into memory…", "Thinking…".
+  - Thinking is off by default for local models; the Think button beside the
+    message box turns it on for a conversation.
+  - An opened conversation is read into the model's cache before you send. On
+    the test machine a first answer now begins in 7.7 s (49.5 s before) and a
+    follow-up in 1.8 s (30.5 s before).
+  - Settings › Providers & models › Local model.
 - **Context and cost:** real token counts (offline o200k tokenizer, native
-  counting where available), a context meter, visible model-written
-  compaction, and a per-call usage and cost ledger.
+  counting where available), visible model-written compaction, a warning near
+  the context limit, and a per-call usage and cost ledger in Conversation
+  settings.
 - **Chat:** branching conversations (edit any message, regenerate, ‹ n/m ›
   navigation); attachments (images, PDFs, text and code) by picker, drag and
   paste; KaTeX and sandboxed Mermaid; full-text search with snippets; pin,
@@ -99,6 +113,17 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
   pages to be read and states the run's source rules.
 - A code map view is computed once per graph version: 0.44 s for the first
   view of this repository, 0.013 s after.
+- The code map fills its panel. It folds its list and details into a sheet
+  when the panel is narrow, keeps display and help options in floating cards,
+  colours a selected node's links by direction (uses, used by) with a key, and
+  shows a card for the node under the pointer.
+- You can scroll up while an answer streams; the view follows again at the
+  bottom or with "Jump to latest".
+- The sidebar has its own close button, and the top bar's button reopens it.
+- The composer and the top bar no longer show token counts or a usage meter;
+  usage stays in Conversation settings.
+- The recollections and the plan travel with the newest message rather than
+  as system messages, which keeps a local model's prompt cache valid.
 
 ### Fixed
 
@@ -124,9 +149,6 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
   and slowed every local call.
 - Starting the desktop app no longer creates and deletes a probe conversation
   or logs a storage error on every launch.
-- Cost estimates use current Anthropic prices: Claude Sonnet 5.5 cache reads
-  cost $0.10 per million tokens (they were counted at $0.20), and Claude Haiku
-  5.5 is priced, including its higher rates for prompts over 100,000 tokens.
 - A tool refused by its own permission setting says so and where to change
   it, instead of blaming a capability ("the 'None' capability").
 - Tool cards say how a call was allowed ("Approved for this session") instead
@@ -151,11 +173,6 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
   workspace (they were absolute, with your profile path), honour `.gitignore`
   outside git repositories, and skip `node_modules`; a full path inside the
   workspace is accepted.
-- The native Anthropic provider works with current Claude models: no sampling
-  parameters where they are rejected (every request failed, Test connection
-  included), visible thinking summaries, a clear message when the model
-  declines a request, and room for a title from a model that thinks first.
-- Direct OpenAI profiles drop a parameter the model refuses and retry once.
 - A malformed message or a storage error no longer closes the conversation's
   connection; a failure saving usage no longer fails the turn.
 - The agent is told not to retry a tool you denied or declined; a denied
@@ -174,6 +191,42 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
   a same-named one in another language or a test, and shows TypeScript path
   aliases as code, not packages (B-088); `graph_query` no longer turns
   `.github/…` into `github/…` (B-086).
+- Sending a prompt to a local model no longer shows a frozen conversation for
+  up to a minute: the model is loaded first and the wait is described (B-091).
+- Test connection loads an Ollama model with the context a conversation uses,
+  instead of its 262k maximum, which made the next message reload it (B-092).
+- An Ollama model stays loaded between messages; it was unloaded five minutes
+  after each use (B-093).
+- A local turn reading a long prompt is no longer failed and retried after 90 s
+  of silence (B-094).
+- The accent swatches in Settings › Appearance each show their own colour; all
+  of them showed the active one (B-095).
+- A 500 from Ollama is reported as a server error, not as the broad
+  `ollama_error` (B-096).
+- **Research on a local model (ADR-038):**
+  - research workers on a local model take turns, as intended; each run used
+    to start three at once (B-097);
+  - a worker that read the right pages but quoted none no longer leaves the
+    report with no evidence: the best verbatim passages of those pages become
+    its notes (B-098);
+  - one page kept from automated readers no longer announces that web
+    verification is unavailable (B-099);
+  - DuckDuckGo searches are spaced two seconds apart, and a rate-limited one
+    waits and asks again instead of failing every later search; while it
+    stays blocked, research is pointed to Wikipedia and scholarly search
+    (B-100);
+  - a search a worker already ran points to its results instead of asking
+    the engine again (B-101).
+
+### Removed
+
+- The vLLM provider (managed and external) and its runtime routes, the native
+  Anthropic adapter and generic OpenAI-compatible endpoints (ADR-035). Settings
+  migration v12 archives such profiles, so their conversations still open and
+  ask to be rebound, and their stored keys are deleted.
+- Perplexica search, with its model and corpus settings and the
+  "synthesized answer" path (ADR-037); settings migration v13 removes its
+  profiles.
 
 ### Security
 

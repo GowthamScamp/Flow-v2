@@ -16,30 +16,52 @@ a document library, backed by embedded Qdrant.
 
 ## Supported model providers
 
-Only these providers can be configured for new runs:
+Flow runs a model in two ways (ADR-035):
 
-- **OpenRouter** — fixed official API endpoint, searchable model catalog, API
-  key stored in the OS credential store.
-- **Anthropic** — native Claude streaming, signed thinking during tool loops,
-  image/PDF inputs, cache usage and paginated model discovery. Offline fixtures verified;
-  live Anthropic testing requires a configured key.
-- **OpenAI-compatible** — custom HTTPS or local/private HTTP endpoints, optional
-  API key, model discovery and streaming; includes OpenAI and LM Studio.
-- **Ollama** — loopback-only local daemon, model discovery/details/pull,
-  streaming, native tool calls, and native thinking for reasoning models.
-- **vLLM** — external OpenAI-compatible endpoint or managed safetensors runtime
-  on Ubuntu/Linux and Windows WSL.
+1. **Ollama**, on this computer: a loopback-only local server, with model
+   discovery, details and pull, streaming, native tool calls, and native
+   thinking for reasoning models.
+2. **OpenRouter**, in the cloud: the fixed official API endpoint, a searchable
+   model catalog, and one API key stored in the OS credential store.
 
-Unsupported historical profiles are archived and hidden. Existing conversations
-and provider snapshots remain readable and can be explicitly rebound.
+Profiles of providers Flow no longer offers (vLLM, Anthropic, generic
+OpenAI-compatible endpoints) are archived by the settings upgrade and their
+stored keys are deleted. Conversations that used them still open and can be
+rebound to Ollama or OpenRouter.
 
 In Settings → Providers, use Discover or Test to save the selected model's reported
 capabilities and context/output limits. Reasoning selectors show only reported effort
 levels; a token budget appears when the model supports one. These defaults are saved
 with the profile and apply to later model calls. Changing the endpoint or model clears
-incompatible reasoning defaults. For vLLM and custom servers that report only model
-names, set capability flags from the model's documentation. Unknown stays unknown;
-known unsupported image, PDF, tool and reasoning inputs are rejected before inference.
+incompatible reasoning defaults. Unknown stays unknown; known unsupported image, PDF,
+tool and reasoning inputs are rejected before inference.
+
+### Running a model on this computer (Ollama)
+
+Install Ollama from [ollama.com](https://ollama.com) and pull a model
+(`ollama pull qwen3.5:2b`). Flow does the rest (ADR-036):
+
+- **Starts Ollama** when nothing answers at the profile's address, and stops it
+  when Flow exits. An Ollama that Flow starts uses the integrated GPU, which
+  Ollama otherwise leaves off; on an Intel Arc it read prompts about four times
+  as fast as the CPU. An Ollama you run yourself (the Ollama app) is used as it
+  is.
+- **Loads the selected model as Flow starts** and keeps it in memory until Flow
+  closes, then unloads it. The model chip in the top bar shows whether it is
+  loading, in memory, not loaded or offline, with its memory, CPU or GPU, and
+  context; **Unload from memory** frees it, and only a message or **Load now**
+  brings it back.
+- **Says what a reply is waiting for:** starting Ollama, loading the model, or
+  reading the conversation.
+- **Reads less:** every caller sends the same context size, so nothing reloads
+  the model; an opened conversation is read into the model's cache before you
+  send; and thinking is off by default — the **Think** button beside the message
+  box turns it on for a conversation.
+
+Settings → Providers & models → Local model has each of these: starting Ollama,
+the integrated GPU, loading at start, how long the model stays loaded (until
+Flow closes, until you unload it, 30 or 5 minutes after its last use), reading
+ahead, and thinking by default.
 
 ## Core behavior
 
@@ -89,7 +111,7 @@ Install these first:
   [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
   ("Desktop development with C++" workload).
 
-Everything else (Ollama, Qdrant, vLLM/WSL) is optional and only needed if you
+Everything else (Ollama, Qdrant) is optional and only needed if you
 want to connect a real model provider — see [Supported model
 providers](#supported-model-providers) below. Flow runs and is fully usable
 without any of them.
@@ -157,7 +179,7 @@ The first launch opens onboarding, then the Chat/Code/Research workflow chooser.
 No model provider is required to explore the app — see [Using
 Flow](#using-flow) below. To connect a real model, open **Settings →
 Providers** inside the app once it's running (OpenRouter needs only an API
-key; Anthropic needs its API key; Ollama/vLLM need the corresponding local service already running).
+key; Ollama needs to be installed, with a model pulled — Flow starts it).
 
 ### Everyday use after the first setup
 
@@ -239,9 +261,7 @@ extracted text is stored, so reindexing asks for the file again. Chat can also
 
 **Search providers.** Settings > Search & research holds the search profiles:
 **Tavily**, **Exa** and **Brave** (hosted, API key; each key is only ever sent
-to that service's official host), **Perplexica** (self-hosted answering engine —
-give it your instance URL; its synthesized answer is treated as a lead to verify
-with `fetch_page` before citing), **SearXNG** (a trusted instance you host), and
+to that service's official host), **SearXNG** (a trusted instance you host), and
 **DuckDuckGo** (the built-in no-key adapter). Whichever profile is selected, the
 built-in DuckDuckGo adapter sits behind it as a fallback, so research works
 before anything is configured and keeps working when the primary is down or
@@ -419,7 +439,7 @@ Prerequisites:
 - Python 3.11 or later;
 - Node.js 22.13+ (22.x) or 24+;
 - Windows build tools required by Electron/PyInstaller;
-- optional Ollama, Qdrant, WSL/vLLM, and GPU drivers.
+- optional Ollama, Qdrant, and GPU drivers.
 
 Backend:
 
@@ -464,15 +484,7 @@ The desktop uses persisted Settings profiles. Environment variables are only
 for source/headless development.
 
 ```text
-LLM_PROVIDER=openrouter | ollama | vllm | anthropic | openai_compatible
-
-OPENAI_API_KEY=
-OPENAI_BASE_URL=https://api.openai.com/v1
-OPENAI_MODEL=
-
-ANTHROPIC_API_KEY=
-ANTHROPIC_BASE_URL=https://api.anthropic.com
-ANTHROPIC_MODEL=
+LLM_PROVIDER=openrouter | ollama
 
 OPENROUTER_API_KEY=
 OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
@@ -481,32 +493,13 @@ OPENROUTER_MODEL=openrouter/free
 OLLAMA_BASE_URL=http://127.0.0.1:11434
 OLLAMA_MODEL=
 
-VLLM_API_KEY=
-VLLM_BASE_URL=http://127.0.0.1:8000/v1
-VLLM_MODEL=
+# Start Ollama when needed, preload the selected model, unload it at exit.
+FLOW_MANAGE_LOCAL_MODELS=1
 ```
 
 No explicit headless provider keeps the deterministic development mock.
-Selecting a real provider never falls back to the mock.
-
-## vLLM
-
-External mode needs a `/v1` endpoint and served model name. The API key is
-optional.
-
-Managed mode needs a Hugging Face-style model directory with:
-
-- `config.json`;
-- one or more `.safetensors` files or an index;
-- tokenizer artifacts;
-- optional UTF-8 chat template;
-- optional vLLM tool-call parser.
-
-On Ubuntu, `vllm` must be on `PATH`. On Windows, vLLM must be installed inside
-the selected/default WSL distribution. Flow starts it on an ephemeral loopback
-port and exposes status, bounded logs, restart, and stop controls.
-
-Flow detects prerequisites but never installs vLLM, WSL, drivers, or models.
+Selecting a real provider never falls back to the mock. A retired provider
+name (`vllm`, `anthropic`, `openai_compatible`) is refused at startup.
 
 ## Qdrant memory
 
@@ -689,8 +682,8 @@ API, graph, workspace guidance, and workspace entry handling. Their fail-closed
 branches remain covered without relying on that host capability. Live
 integrations are not counted as backend skips because they live under
 `backend/live_tests`, outside the normal offline suite. The mandatory
-`CODECHAT_RUN_LIVE_FASTEMBED=1` gate passed. The five external-service gates —
-OpenRouter, Ollama, vLLM, Tavily, and remote Qdrant — reported `not executed`
+`CODECHAT_RUN_LIVE_FASTEMBED=1` gate passed. The four external-service gates —
+OpenRouter, Ollama, Tavily, and remote Qdrant — reported `not executed`
 because their explicit gates and prerequisites were unavailable.
 
 Checksums for the current artifacts are in
@@ -730,8 +723,8 @@ These are reported as unavailable, never as passing:
   purchased certificate or HSM token and cannot be self-issued for public trust.
 - **Ubuntu `.deb` / AppImage.** PyInstaller cannot cross-compile the backend, so
   these must be built and smoke-tested on Ubuntu or Linux CI.
-- **Live provider/service integration.** The explicit OpenRouter, Ollama, vLLM,
-  Tavily, and remote-Qdrant gates were not enabled. The five bounded tests therefore
+- **Live provider/service integration.** The explicit OpenRouter, Ollama,
+  Tavily, and remote-Qdrant gates were not enabled. The four bounded tests therefore
   reported `not executed`; mocked contract coverage is not presented as a live
   pass. The built-in FastEmbed/embedded-Qdrant path is not in this list: both
   its direct live test and frozen-backend smoke passed.
@@ -772,4 +765,4 @@ Provider and Qdrant secret values remain in the OS credential store.
 - secret-scrubbed subprocess environments;
 - atomic, hash-checked workspace writes;
 - SSRF-safe research fetching;
-- no shell-composed vLLM paths or options.
+- `ollama serve` started with an argument list, never a shell.

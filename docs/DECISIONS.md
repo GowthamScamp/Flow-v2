@@ -735,3 +735,121 @@ Short ADR-style records of significant choices made during the production overha
 - **Consequences:** Tavily, Exa and Brave filters are verified against mocked transports and their
   documentation, not live. Only pages with a known date can be held to a recency window; undated pages
   are read.
+
+## ADR-035 — Two model providers: Ollama and OpenRouter
+
+- **Status:** Implemented (2026-10-20), at the owner's request: "give two options only, Ollama and
+  OpenRouter".
+- **Decision:** Flow runs a model in exactly two ways: on this computer with **Ollama**, or in the cloud
+  through **OpenRouter** with one API key. vLLM (managed and external), the native Anthropic adapter and
+  generic OpenAI-compatible endpoints are removed from the adapters, the registry, the settings API, the
+  headless configuration (`LLM_PROVIDER` is `ollama` or `openrouter`, and a retired name is refused) and
+  the UI.
+  - Settings migration v12 archives and disables every profile of another kind instead of deleting it,
+    so a conversation that used one still opens and asks to be rebound; it drops the vLLM runtime column
+    and clears a selected, compaction or research-worker choice that pointed at an archived profile.
+  - The retired kinds stay readable values of `ProviderKind` for those rows and for old conversation
+    snapshots; nothing can create, build or run one.
+  - Once per start, the API keys of archived profiles of a retired kind are deleted from the OS
+    credential store, where nothing could use them.
+- **Consequences:** OpenRouter still reaches Anthropic, OpenAI and many other models, through one key and
+  one adapter (`OpenRouterClient`, on the OpenAI-protocol base class). A local server other than Ollama is
+  no longer supported.
+
+## ADR-036 — Local inference: load once, keep it loaded, read as little as possible
+
+- **Status:** Implemented (2026-10-20). Measured on the owner's machine: Core Ultra 7 155H, Intel Arc
+  iGPU, 15.5 GB RAM, Ollama 0.34.4, `qwen3.5:2b` (Q8).
+- **Context:** on a CPU, the wait for a local answer is reading, not writing: loading the weights, then
+  evaluating the prompt (about 80 tokens/s here; a coding prompt is about 3,200 tokens). Measured
+  before this change, a first answer began after 49.5 s and a follow-up after 30.5 s. Four causes:
+  - the connection test asked for the model's 262k maximum context while chat asked for 32k, so each
+    switch reloaded the model;
+  - no request sent `keep_alive`, so Ollama unloaded the model five minutes after its last use;
+  - the recollections and the plan were system messages, which Ollama folds into the top of the prompt,
+    so any change re-read the whole conversation;
+  - the auto-title request, and research workers three at a time, pushed the conversation out of
+    Ollama's single prompt cache.
+- **Decision:** `app/llm/ollama_runtime.py` owns the model's place in memory.
+  - It starts `ollama serve` when nothing answers at a loopback base URL (argv only, output to
+    `logs/ollama-serve.log`, never a pipe), and stops a server it started when Flow exits.
+  - It loads the model once however many callers ask, at startup for the selected model and before each
+    turn, and reports each step: a `model_status` event in the conversation, and
+    `GET /providers/{id}/runtime` with `load`, `unload` and `logs`.
+  - Every request carries `keep_alive`. The default, "until Flow closes", is -1 while Flow runs and an
+    unload at exit; an Unload is remembered until a message or Load.
+- **Decision:** **one set of options** (`client_options`) for the conversation, its compaction model,
+  research workers and the connection test, so nothing loads the model a second time.
+- **Decision:** **the prompt cache is kept.** Recollections and the plan travel in a `<context>` block
+  on the newest user message, and an earlier message keeps the block it was sent with, so the prompt up to
+  the new message is a prefix the cache holds. An opened chat or coding conversation is read into the
+  cache ahead of the next message (`OllamaClient.prefill`, the turn's own payload, one token). A local
+  model writes no conversation title, and research workers on one take turns.
+- **Decision:** **thinking is off by default** for local models, where it is most of the wait; the
+  composer's Think toggle turns it on per conversation (`ConversationSettings.thinking`), and a setting
+  turns it on everywhere. A stream may stay silent for ten minutes while a long prompt is read; the old
+  90 s read timeout failed such a turn and retried it from scratch.
+- **Decision:** an Ollama that Flow starts gets `OLLAMA_IGPU_ENABLE=1`
+  (`LocalModelSettings.use_integrated_gpu`, on by default). Ollama leaves integrated GPUs off; on the
+  Arc it read prompts at 300 tokens/s against the CPU's 80, and wrote at 19 against 21. Fewer CPU
+  threads were slower, so there is no thread setting.
+- **Consequences:** measured after, with a temporary data dir: a prepared conversation's first answer
+  began in 7.7 s and a follow-up's in 1.8 s, with 3,171 of 3,234 prompt tokens from the cache. On the CPU
+  through the separately run Ollama app, a cold first answer still took 48.5 s (it cannot be cached) and a
+  follow-up 1.4 s. The model stays in memory while Flow runs, which is the point and the cost: 2.7 GB
+  here. A hybrid model's cache is restored from checkpoints, so a read-ahead covered 84% of the first
+  prompt rather than all of it. `FLOW_MANAGE_LOCAL_MODELS=0` keeps tests away from a real Ollama.
+
+## ADR-037 — Perplexica removed
+
+- **Status:** Implemented (2026-10-20), at the owner's request: "remove Perplexica completely".
+- **Decision:** research searches with Tavily, Exa, Brave, SearXNG or DuckDuckGo. Perplexica and what
+  existed only for it are removed: its adapter and profile kind, its model overrides, corpora and
+  answering instructions, and the answer-engine path (`SearchResponse.answer`, `AnswerSearchProvider`,
+  the "Synthesized answer" section of `web_search` and its `sources` argument, and the prompt rule for a
+  synthesized answer).
+  - Settings migration v13 deletes Perplexica search profiles, which hold no keys, drops the columns only
+    they used, and clears a research choice that pointed at one; a stored "perplexica" backend reads as
+    disabled.
+- **Consequences:** a source is registered only when `fetch_page` reads it, so every citation rests on a
+  page Flow read itself.
+
+## ADR-038 — Research with a small local model and the built-in search
+
+- **Status:** Implemented (2026-10-20), from a live run of research on `qwen3.5:2b` through Flow's own
+  Ollama with the built-in DuckDuckGo search (extends ADR-030 and ADR-036).
+- **Context:** the live run completed every stage, and still delivered model knowledge:
+  - the workers searched and read the right pages (Wikipedia, legislation.gov.au, the 1908 Act) and ended
+    without one `save_note`, so the report had no evidence;
+  - one page kept from automated readers by its robots.txt announced "web verification became
+    unavailable" for the whole run;
+  - DuckDuckGo blocked the burst of queries three parallel workers sent, and every later query in the
+    run failed at once;
+  - the workers that ADR-036 makes take turns on a local model did not: each run's options reset them to
+    three.
+- **Decision:** **what a worker read is evidence even when it quotes nothing.** When a worker ends with
+  no notes, the passages of the pages it read that best answer its sub-question are kept as notes:
+  whole sentences, at most 400 characters, two per page and four per worker, sliced from the fetched
+  text and saved through the same persistence as `save_note`. The report and its claim check therefore
+  rest only on text the run fetched; a worker that read nothing still leaves no evidence (B-031).
+- **Decision:** only a failed **search** means web verification is unavailable; a page Flow may not read
+  is that source's outcome.
+- **Decision:** DuckDuckGo queries go through the research host pacer (two seconds apart), and a
+  rate-limited query waits three, then eight seconds and asks again before it fails. A query still
+  blocked after that leaves DuckDuckGo alone for a minute: queries in the meantime fail at once, and
+  every failure tells the model not to repeat the search but to use `search_wikipedia`,
+  `search_papers` or a page it knows (the 2B model retried the identical query until its turns ran
+  out).
+- **Decision:** the number of workers at once is carried from the pipeline into each run's options.
+- **Decision:** a search a worker already ran is answered with a pointer to its results and to
+  `fetch_page`, not run again; a search that failed may be asked again.
+- **Result:** run live again after these changes, a Quick question ("When did Canberra become the capital
+  of Australia, and why was it chosen?") was answered from the National Museum of Australia and
+  Wikipedia: one worker read both pages and saved nothing, its four kept quotes became the evidence, and
+  the claim check supported 7 of 7 cited claims, with the right dates (named 12 March 1913, Parliament
+  from 9 May 1927) where model knowledge had said 26 January 1927.
+- **Consequences:** a small model's report is built from verbatim passages rather than its own notes, so
+  it reads more like quotations; the claim check still marks anything the passages do not support. A
+  rate-limited search can add up to eleven seconds to a worker's step instead of failing it. After a
+  burst, DuckDuckGo can block a computer for longer than a run: the second live run met it blocked
+  from its first query, and only a configured Tavily, Exa, Brave or SearXNG profile avoids that.
