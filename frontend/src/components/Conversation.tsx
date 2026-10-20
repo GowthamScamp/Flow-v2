@@ -44,6 +44,7 @@ const STARTERS: Record<"chat" | "coding" | "research", string[]> = {
 /** Interleaved message/tool timeline with reconnect-safe composition. */
 export function Conversation({ workspaceId }: { workspaceId?: string }) {
   const itemIds = useSession(useShallow((state) => state.timeline.map((item) => item.id)));
+  const waiting = useSession(waitingForReply);
   const connected = useSession((state) => state.connected);
   const reconnectAttempt = useSession((state) => state.reconnectAttempt);
   const connectionHalted = useSession((state) => state.connectionHalted);
@@ -270,7 +271,11 @@ export function Conversation({ workspaceId }: { workspaceId?: string }) {
         <div
           ref={transcriptRef}
           className={`transcript ${itemIds.length ? "virtual-transcript" : ""}`}
-          style={itemIds.length ? { height: rows.getTotalSize() } : undefined}
+          style={
+            itemIds.length
+              ? { height: rows.getTotalSize() + (waiting ? PENDING_ROW_PX : 0) }
+              : undefined
+          }
         >
           {itemIds.length === 0 &&
             // Reopening a conversation resets the store to FRESH -- empty
@@ -297,6 +302,16 @@ export function Conversation({ workspaceId }: { workspaceId?: string }) {
               </div>
             );
           })}
+          {waiting && itemIds.length > 0 && (
+            // One more row after the last message, so the follow-tail scroll
+            // reaches it like any other.
+            <div
+              className="virtual-transcript-row"
+              style={{ transform: `translateY(${rows.getTotalSize()}px)` }}
+            >
+              <PendingReply />
+            </div>
+          )}
         </div>
       </div>
       {!following && itemIds.length > 0 && (
@@ -313,6 +328,43 @@ export function Conversation({ workspaceId }: { workspaceId?: string }) {
       )}
       {mode === "research" && <ResearchRunDock />}
       <Composer workspaceId={workspaceId} />
+    </div>
+  );
+}
+
+/** The waiting row's height, matching `.pending-reply` (2.75rem). */
+const PENDING_ROW_PX = 44;
+
+/**
+ * True from sending a prompt until the reply's first sign of life -- thinking,
+ * an answer or a tool call. On a local model that wait was a frozen screen
+ * for up to a minute while Ollama started, loaded and read the prompt.
+ */
+function waitingForReply(state: ReturnType<typeof useSession.getState>): boolean {
+  if (!state.busy) return false;
+  for (let index = state.timeline.length - 1; index >= 0; index -= 1) {
+    const kind = state.timeline[index].kind;
+    if (kind === "user") return true;
+    if (kind === "assistant" || kind === "thinking" || kind === "tool") return false;
+  }
+  return false;
+}
+
+/** What the wait is for: starting Ollama, loading the model, or reading. */
+function PendingReply() {
+  const status = useSession((state) => state.modelStatus);
+  const mode = useSession((state) => state.mode);
+  const loading = status?.state === "starting" || status?.state === "loading";
+  // A research run shows its own progress in the dock below.
+  if (mode === "research" && !loading) return null;
+  return (
+    <div className="pending-reply" role="status" aria-live="polite">
+      <span className="pending-reply-dots" aria-hidden>
+        <i />
+        <i />
+        <i />
+      </span>
+      <span>{loading ? status.message : "Thinking…"}</span>
     </div>
   );
 }

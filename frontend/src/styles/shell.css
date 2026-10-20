@@ -544,6 +544,160 @@
   white-space: nowrap;
 }
 
+/* The model chip (ADR-036): a dot that says ready, loading, not loaded or
+   offline, and a popover with Load and Unload. */
+.model-status {
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--flow-space-2);
+  border: 1px solid transparent;
+  border-radius: 99px;
+  padding: 2px var(--flow-space-2);
+  background: transparent;
+  color: var(--text-soft);
+}
+
+.model-status:hover,
+.model-status:focus-visible,
+.model-status[data-state="open"] {
+  border-color: var(--line);
+  background: var(--surface-subtle);
+}
+
+.model-status-dot {
+  position: relative;
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border: 1.5px solid var(--text-faint);
+  border-radius: 50%;
+  background: transparent;
+}
+
+.model-status.ok .model-status-dot {
+  border-color: var(--success);
+  background: var(--success);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 15%, transparent);
+}
+
+.model-status.bad .model-status-dot {
+  border-color: var(--danger);
+  background: var(--danger);
+}
+
+.model-status.busy .model-status-dot {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+/* Loading: one ring that keeps pulsing outward, nothing more. */
+.model-status.busy .model-status-dot::after {
+  position: absolute;
+  inset: -4px;
+  border: 1.5px solid var(--accent);
+  border-radius: 50%;
+  content: "";
+  animation: model-status-pulse 1.4s var(--ease-standard) infinite;
+}
+
+@keyframes model-status-pulse {
+  from {
+    opacity: 0.8;
+    transform: scale(0.6);
+  }
+
+  to {
+    opacity: 0;
+    transform: scale(1.5);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .model-status.busy .model-status-dot::after {
+    animation: none;
+    opacity: 0.6;
+  }
+}
+
+.model-status-card {
+  z-index: var(--z-popover);
+  width: min(22rem, calc(100vw - 2 * var(--flow-space-4)));
+  display: grid;
+  gap: var(--flow-space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--flow-radius-sm);
+  padding: var(--flow-space-3);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-menu);
+  color: var(--text);
+}
+
+.model-status-card header {
+  display: grid;
+  gap: 2px;
+}
+
+.model-status-card header strong {
+  overflow: hidden;
+  font-family: var(--flow-font-code);
+  font-size: var(--text-base);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.model-status-card header small,
+.model-status-message {
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+}
+
+.model-status-message {
+  margin: 0;
+  line-height: var(--leading-snug);
+}
+
+.model-status-message.error {
+  color: var(--danger);
+}
+
+.model-status-card dl {
+  display: grid;
+  gap: var(--flow-space-1);
+  margin: 0;
+}
+
+.model-status-card dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--flow-space-3);
+  font-size: var(--text-sm);
+}
+
+.model-status-card dt {
+  color: var(--text-faint);
+}
+
+.model-status-card dd {
+  margin: 0;
+  text-align: right;
+}
+
+.model-status-tip {
+  margin: 0;
+  border-left: 2px solid var(--accent);
+  padding-left: var(--flow-space-2);
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+  line-height: var(--leading-snug);
+}
+
+.model-status-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--flow-space-2);
+}
+
 .posture {
   border: 1px solid var(--line);
   border-radius: 99px;

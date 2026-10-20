@@ -13,6 +13,7 @@ import { DesktopSection } from "./settings/DesktopSection";
 import { LimitSection } from "./settings/LimitSection";
 import { PermissionSection } from "./settings/PermissionSection";
 import { PrivacySection } from "./settings/PrivacySection";
+import { LocalModelSection } from "./settings/LocalModelSection";
 import { ResearchSection } from "./settings/ResearchSection";
 import { WorkspaceSection } from "./settings/WorkspaceSection";
 import { SETTINGS_SECTIONS, type Section } from "./settingsSections";
@@ -190,12 +191,17 @@ export function SettingsView({
         </header>
 
         {section === "providers" && (
-          <ProviderSettingsPanel
-            bootstrap={bootstrap}
-            refresh={refresh}
-            onSelect={(selected_provider_id) => saveSettings({ ...draft, selected_provider_id })}
-            onRuntimeChange={() => undefined}
-          />
+          <>
+            <ProviderSettingsPanel
+              bootstrap={bootstrap}
+              refresh={refresh}
+              onSelect={(selected_provider_id) => saveSettings({ ...draft, selected_provider_id })}
+              onRuntimeChange={() => undefined}
+            />
+            {bootstrap.providers.some((provider) => provider.kind === "ollama") && (
+              <LocalModelSection draft={draft} setDraft={setDraft} />
+            )}
+          </>
         )}
         {section === "workspaces" && (
           <WorkspaceSection

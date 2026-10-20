@@ -98,7 +98,8 @@ test("the desktop shell boots, onboards, chats, reports diagnostics, and stops i
 
   await win.getByRole("button", { name: /Ollama/ }).click();
   await win.getByLabel("Base URL").fill(LLM_BASE_URL);
-  await win.getByLabel("Model").fill("fake-model");
+  // Exact: the onboarding card itself is labelled "Connect a model…".
+  await win.getByLabel("Model", { exact: true }).fill("fake-model");
   await win.getByRole("button", { name: "Save and continue" }).click();
   await win.getByText("Open a project folder").waitFor();
   await win.getByRole("button", { name: "Configure later" }).click();

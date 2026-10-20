@@ -43,7 +43,7 @@ LOG: list[dict[str, object]] = []
 LOADS: list[dict[str, object]] = []
 
 #: How long a model takes to load into memory on its first request.
-LOAD_SECONDS = 1.0
+LOAD_SECONDS = 1.5
 CONTEXT_LENGTH = 32768
 #: Two models: a text model, and one that also reads images.
 MODELS = {
@@ -322,6 +322,7 @@ async def chat(request: Request):  # noqa: ANN201 - returns either response type
             "num_ctx": options.get("num_ctx"),
             "keep_alive": payload.get("keep_alive"),
             "images": sum(len(m.get("images") or []) for m in messages),
+            "stream": payload.get("stream", True),
         }
     )
     lower = text.lower()
@@ -331,6 +332,19 @@ async def chat(request: Request):  # noqa: ANN201 - returns either response type
         return JSONResponse({"error": "simulated upstream failure"}, status_code=500)
 
     await _ensure_loaded(model, options, payload.get("keep_alive"))
+
+    if payload.get("stream") is False:
+        # Flow's read-ahead of an open conversation: one token, one object.
+        prompt_tokens = sum(len(str(m.get("content") or "")) for m in messages) // 4
+        return {
+            "model": model,
+            "created_at": _now(),
+            "message": {"role": "assistant", "content": ""},
+            "done": True,
+            "done_reason": "length",
+            "prompt_eval_count": prompt_tokens,
+            "eval_count": 1,
+        }
 
     async def gen():  # noqa: ANN202 - async generator of NDJSON lines
         prompt_tokens = sum(len(str(m.get("content") or "")) for m in messages) // 4

@@ -256,6 +256,17 @@ export interface TaskProgressEvent {
   message: string;
 }
 
+/**
+ * The local model's state while a turn waits for it (ADR-036): Flow starting
+ * Ollama, then loading the model into memory, then ready to read the prompt.
+ */
+export interface ModelStatusEvent {
+  type: "model_status";
+  state: "starting" | "loading" | "ready" | "error";
+  model: string;
+  message: string;
+}
+
 export interface CapabilitiesUpdatedEvent {
   type: "capabilities_updated";
   mode: string;
@@ -390,6 +401,7 @@ export type ServerEvent =
   | ResearchBasisEvent
   | RunSnapshotEvent
   | TaskProgressEvent
+  | ModelStatusEvent
   | CapabilitiesUpdatedEvent
   | ResearchSourceAddedEvent
   | DocumentCitationAddedEvent
@@ -965,6 +977,26 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
       );
       return payload
         ? { type: "task_progress", state: payload.state, message: payload.message }
+        : null;
+    }
+    case "model_status": {
+      const payload = decodePayload(
+        z
+          .object({
+            state: z.enum(["starting", "loading", "ready", "error"]),
+            model: z.string(),
+            message: z.string(),
+          })
+          .passthrough(),
+        rawPayload,
+      );
+      return payload
+        ? {
+            type: "model_status",
+            state: payload.state,
+            model: payload.model,
+            message: payload.message,
+          }
         : null;
     }
     case "capabilities_updated": {

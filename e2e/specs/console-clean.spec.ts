@@ -14,7 +14,13 @@
  */
 import { expect, test, type Page } from "@playwright/test";
 import path from "node:path";
-import { ensureSeeded, openApp, sendPrompt, waitForRunToFinish } from "../support/app";
+import {
+  ensureSeeded,
+  openApp,
+  sendPrompt,
+  turnOnThinking,
+  waitForRunToFinish,
+} from "../support/app";
 
 const SETTINGS = [
   "providers",
@@ -56,6 +62,7 @@ test("the main flows run without a console error or warning", async ({ browser, 
     for (const route of ["/", "/chat", "/coding", "/research"]) await visit(page, route);
 
     await visit(page, "/chat/new");
+    await turnOnThinking(page);
     await sendPrompt(page, "Think about a short greeting.");
     await waitForRunToFinish(page);
     await expect(page.locator(".markdown-message").first()).toContainText("Summary");

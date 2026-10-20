@@ -7,6 +7,7 @@ import { ResearchOptions } from "./research/ResearchOptions";
 import { FOCUS_COMPOSER_EVENT, useComposer } from "../store/composer";
 import type { AttachmentInfo } from "../ws/events";
 import { AttachmentChip } from "./MessageControls";
+import { ThinkToggle } from "./ThinkToggle";
 import {
   applyMention,
   completedMentions,
@@ -689,6 +690,7 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
           >
             <Paperclip aria-hidden size={16} />
           </button>
+          <ThinkToggle />
           <span className="composer-actions-spacer" />
           {/* While a turn runs, Send becomes Stop — always reachable, never
               hidden behind a menu, so a runaway loop is one click from

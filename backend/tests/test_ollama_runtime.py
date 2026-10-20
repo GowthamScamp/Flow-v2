@@ -299,6 +299,18 @@ async def test_a_server_flow_starts_gets_its_address_and_the_gpu(tmp_path, monke
 
 
 @pytest.mark.asyncio
+async def test_an_executable_that_cannot_run_is_a_start_failure(tmp_path):
+    fake = FakeOllama(running=False)
+    missing = str(tmp_path / "no-such-ollama.exe")
+    runtime = _runtime(tmp_path, fake, locate=lambda: missing)
+
+    with pytest.raises(ProviderConnectionError) as failed:
+        await runtime.ensure_server(PROFILE, start=True)
+
+    assert failed.value.code == "ollama_start_failed"
+
+
+@pytest.mark.asyncio
 async def test_a_remote_address_is_never_started(tmp_path):
     fake = FakeOllama(running=False)
     remote = PROFILE.model_copy(update={"base_url": "http://192.0.2.10:11434"})

@@ -12,11 +12,12 @@ import {
   Search,
   SlidersHorizontal,
 } from "lucide-react";
-import type { Bootstrap, PermissionMode } from "../api/types";
+import type { Bootstrap, LocalModelSettings, PermissionMode, ProviderProfile } from "../api/types";
 import { isAppMode } from "../lib/modeMemory";
 import { PERMISSION_MODES, permissionLabel } from "../lib/permissionModes";
 import { byRecentUse } from "../lib/recentWorkspaces";
 import { ModeSwitcher } from "./ModeSwitcher";
+import { ModelStatus } from "./ModelStatus";
 
 type WorkspaceProfile = Bootstrap["workspaces"][number];
 
@@ -28,8 +29,13 @@ interface Props {
   onManageWorkspaces: () => void;
   mode: string;
   provider: string;
+  /** The model this conversation runs on, for the model chip (ADR-036). */
+  providerProfile?: ProviderProfile;
   healthy: boolean;
   connected: boolean;
+  keepLoaded?: LocalModelSettings["keep_loaded"];
+  useIntegratedGpu?: boolean;
+  onModelSettings?: () => void;
   permission: string;
   paletteShortcut: string;
   onOpenPalette: () => void;
@@ -152,8 +158,14 @@ export function TopBar(props: Props) {
           <span>Search</span>
           <kbd>{props.paletteShortcut}</kbd>
         </button>
-        <span className={`health-dot ${props.connected && props.healthy ? "ok" : ""}`} />
-        <span className="provider-label">{props.provider}</span>
+        <ModelStatus
+          provider={props.providerProfile}
+          label={props.provider}
+          healthy={props.connected && props.healthy}
+          keepLoaded={props.keepLoaded ?? "until_close"}
+          useIntegratedGpu={props.useIntegratedGpu ?? true}
+          onOpenSettings={props.onModelSettings ?? (() => undefined)}
+        />
         {!chat &&
           (props.onPermissionChange ? (
             <label className={`posture-picker posture-${props.permission}`}>

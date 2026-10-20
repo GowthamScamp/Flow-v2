@@ -20,6 +20,7 @@ import {
   openApp,
   seedConfiguration,
   sendPrompt,
+  turnOnThinking,
   waitForRunToFinish,
   type AppPage,
   type Problem,
@@ -209,6 +210,7 @@ test.describe("screenshot and console audit", () => {
     const page = app.page;
 
     await settle(page, "/chat/new");
+    await turnOnThinking(page);
     await sendPrompt(page, "Give me a structured overview, and think it through first.");
     await waitForRunToFinish(page);
     const chat = page.url();

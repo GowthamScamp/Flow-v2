@@ -113,6 +113,7 @@ export function ConversationSettingsDialog({
       const cleaned: ConversationSettings = {
         model: settings.model?.trim() || null,
         effort: settings.effort ?? null,
+        thinking: settings.thinking ?? null,
         system_prompt: settings.system_prompt?.trim() || null,
         preset_id: settings.preset_id ?? null,
       };

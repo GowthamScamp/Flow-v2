@@ -29,6 +29,27 @@ describe("normalizeServerEvent", () => {
     });
   });
 
+  it("decodes the local model's state while a turn waits for it", () => {
+    expect(
+      normalizeServerEvent(
+        envelope("model_status", {
+          state: "loading",
+          model: "qwen3.5:2b",
+          message: "Loading qwen3.5:2b into memory…",
+        }),
+      ),
+    ).toEqual({
+      type: "model_status",
+      state: "loading",
+      model: "qwen3.5:2b",
+      message: "Loading qwen3.5:2b into memory…",
+    });
+    // A state the client does not know is dropped, not guessed at.
+    expect(
+      normalizeServerEvent(envelope("model_status", { state: "warming", model: "m", message: "" })),
+    ).toBeNull();
+  });
+
   it("decodes usage, with and without a reasoning split", () => {
     // usageSchema is strict, so an undeclared key would drop the whole event
     // and take the context-budget reading with it.

@@ -25,6 +25,7 @@ import { RuntimePanel } from "./RuntimePanel";
 import { SessionSidebar } from "./SessionSidebar";
 import { TaskCenter } from "./TaskCenter";
 import { TopBar } from "./TopBar";
+import { canSwitchThinking, useConversationModel } from "../store/conversationModel";
 
 type WorkbenchMode = "coding" | "research" | "chat";
 
@@ -138,6 +139,22 @@ export function Workbench({
     provider.model.trim() &&
     (provider.kind !== "openrouter" || provider.api_key_configured),
   );
+  const updateConversationModel = useConversationModel((state) => state.update);
+  const bindingSettings = hasLoadedBinding ? (binding?.settings ?? null) : undefined;
+  const thinkByDefault = bootstrap.settings.local_models?.think_by_default ?? false;
+  useEffect(() => {
+    updateConversationModel({
+      canThink: canSwitchThinking(provider),
+      thinkByDefault,
+      // Until a new conversation's binding arrives, keep what it was created
+      // with; a conversation not created yet has no settings of its own.
+      ...(sessionId
+        ? bindingSettings !== undefined
+          ? { settings: bindingSettings }
+          : {}
+        : { settings: null }),
+    });
+  }, [provider, thinkByDefault, sessionId, bindingSettings, updateConversationModel]);
   const providerLabel = provider
     ? `${provider.name} · ${provider.model || "select model"}`
     : binding?.provider
@@ -519,8 +536,12 @@ export function Workbench({
         onManageWorkspaces={() => onOpenSettings("workspaces")}
         mode={mode}
         provider={providerLabel}
+        providerProfile={provider}
         healthy={provider?.last_health === "healthy"}
         connected={connected}
+        keepLoaded={bootstrap.settings.local_models?.keep_loaded}
+        useIntegratedGpu={bootstrap.settings.local_models?.use_integrated_gpu}
+        onModelSettings={() => onOpenSettings("providers")}
         permission={
           binding?.permission?.mode ??
           workspace?.permission_mode ??

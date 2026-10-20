@@ -8,11 +8,13 @@ import type { ArtifactRecord, UsageTotals } from "../api/types";
 import type { ResearchBasis } from "../api/types";
 import { ChatSocket, type Mode } from "../ws/client";
 import { useCodeGraphLive } from "./codeGraphLive";
+import { settingsForNewConversation, useConversationModel } from "./conversationModel";
 import { useResearchRun } from "./researchRun";
 import type {
   AgentState,
   AttachmentInfo,
   BranchInfo,
+  ModelStatusEvent,
   NotificationEvent,
   PlanStep,
   RestoredMessage,
@@ -268,6 +270,8 @@ export interface SessionState {
   researchWebAvailable: boolean;
   researchWarning: string | null;
   taskProgress: TaskProgress | null;
+  /** What the local model is doing while this turn waits for it (ADR-036). */
+  modelStatus: Omit<ModelStatusEvent, "type"> | null;
   capabilities: CapabilitySnapshot | null;
   notifications: NotificationEvent[];
   /** Sources streamed during the current conversation, deduped by URL. */
@@ -639,7 +643,11 @@ export const useSession = create<SessionState>((set, get) => {
           set({ sessionId: null });
           return false;
         }
-        const created = await backend.createSession({ mode });
+        const created = await backend.createSession({
+          mode,
+          settings: settingsForNewConversation(),
+        });
+        adoptPendingThinking();
         if (generation !== connectionGeneration) return false;
         resolvedSession = created.id;
       }
@@ -764,6 +772,7 @@ export const useSession = create<SessionState>((set, get) => {
     researchWebAvailable: false,
     researchWarning: null,
     taskProgress: null,
+    modelStatus: null,
     capabilities: null,
     notifications: [],
     liveSources: [],
@@ -958,7 +967,11 @@ export const useSession = create<SessionState>((set, get) => {
       if (current) return current;
       if (!transportEnabled) return null;
       try {
-        const created = await backend.createSession({ mode: get().mode });
+        const created = await backend.createSession({
+          mode: get().mode,
+          settings: settingsForNewConversation(),
+        });
+        adoptPendingThinking();
         rememberSession(created.id);
         set({ sessionId: created.id });
         return created.id;
@@ -1064,11 +1077,19 @@ const FRESH = {
   researchWarning: null as string | null,
   researchLimited: false,
   taskProgress: null as TaskProgress | null,
+  modelStatus: null as Omit<ModelStatusEvent, "type"> | null,
   capabilities: null as CapabilitySnapshot | null,
   notifications: [] as NotificationEvent[],
   liveSources: [] as LiveSource[],
   liveDocuments: [] as DocumentCitation[],
 };
+
+/** The Think choice made before the conversation existed now belongs to it. */
+function adoptPendingThinking(): void {
+  const model = useConversationModel.getState();
+  if (model.pendingThinking === null) return;
+  model.update({ settings: { thinking: model.pendingThinking }, pendingThinking: null });
+}
 
 // Pure reducer: (state, event) -> next state. Kept separate so it's easy to
 // reason about and is unit-tested without a socket (store/session.test.ts).
@@ -1149,6 +1170,7 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
       return {
         busy: true,
         stopping: false,
+        modelStatus: null,
         usageTotals: null,
         lastCallUsage: null,
         timeline: alreadyVisible
@@ -1162,6 +1184,9 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
 
     case "task_progress":
       return progressUpdate(ev.state, ev.message);
+
+    case "model_status":
+      return { modelStatus: { state: ev.state, model: ev.model, message: ev.message } };
 
     case "capabilities_updated":
       return {
@@ -1457,6 +1482,7 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
       return {
         busy: false,
         stopping: false,
+        modelStatus: null,
         // A cancelled turn stays visibly distinct from a completed one.
         agentState: ev.stopped ? "stopped" : "idle",
         // A stop can land while a review is open; clear it so nothing dangles.

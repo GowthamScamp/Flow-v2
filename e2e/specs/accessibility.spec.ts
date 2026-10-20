@@ -14,7 +14,14 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { ensureSeeded, openApp, sendPrompt, waitForRunToFinish, type Scheme } from "../support/app";
+import {
+  ensureSeeded,
+  openApp,
+  sendPrompt,
+  turnOnThinking,
+  waitForRunToFinish,
+  type Scheme,
+} from "../support/app";
 
 const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 const BLOCKING = new Set(["serious", "critical"]);
@@ -90,6 +97,7 @@ async function scan(page: Page, scheme: Scheme, screen: string): Promise<Finding
 /** One conversation per mode, created through the UI the way a user would. */
 async function seedConversations(page: Page): Promise<Sessions> {
   await settle(page, "/chat/new");
+  await turnOnThinking(page);
   await sendPrompt(page, "Give me a structured overview, and think it through first.");
   await waitForRunToFinish(page);
   const chat = page.url();

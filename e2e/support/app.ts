@@ -1,4 +1,10 @@
-import type { APIRequestContext, Browser, BrowserContext, Page } from "@playwright/test";
+import {
+  expect,
+  type APIRequestContext,
+  type Browser,
+  type BrowserContext,
+  type Page,
+} from "@playwright/test";
 import { LLM_BASE_URL, SEARCH_BASE_URL, TOKEN } from "./ports";
 
 export type Scheme = "light" | "dark";
@@ -166,6 +172,18 @@ export async function ensureSeeded(
   if (!list.some((provider) => provider.id === "scripted")) {
     await seedConfiguration(request, workspacePath);
   }
+}
+
+/**
+ * Turn the composer's Think toggle on (ADR-036): a local model thinks only when
+ * asked, and these seeds want a thinking block on screen to audit.
+ */
+export async function turnOnThinking(page: Page): Promise<void> {
+  // Exact: a starter suggestion on an empty conversation can contain "Think".
+  const toggle = page.getByRole("button", { name: "Think", exact: true });
+  await toggle.waitFor();
+  if ((await toggle.getAttribute("aria-pressed")) !== "true") await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
 }
 
 /** Send one prompt from the composer and wait until the run has finished. */

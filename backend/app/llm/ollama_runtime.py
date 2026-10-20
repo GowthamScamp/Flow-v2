@@ -347,15 +347,20 @@ class OllamaRuntime:
                 options["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             else:
                 options["start_new_session"] = True
-            process = await asyncio.create_subprocess_exec(
-                executable,
-                "serve",
-                stdin=asyncio.subprocess.DEVNULL,
-                stdout=log,
-                stderr=log,
-                env=environment,
-                **options,
-            )
+            try:
+                process = await asyncio.create_subprocess_exec(
+                    executable,
+                    "serve",
+                    stdin=asyncio.subprocess.DEVNULL,
+                    stdout=log,
+                    stderr=log,
+                    env=environment,
+                    **options,
+                )
+            except OSError as exc:
+                raise ProviderConnectionError(
+                    f"Ollama could not start: {exc}", code="ollama_start_failed"
+                ) from exc
         self._servers[base_url] = _Server(process, log_path)
         loop = asyncio.get_running_loop()
         deadline = loop.time() + SERVER_START_SECONDS
