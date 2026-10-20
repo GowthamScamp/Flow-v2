@@ -15,8 +15,9 @@ from app import config as config_module
 from app import services
 from app.agent.events import ToolCall
 from app.memory.db import SessionStore
-from app.search.base import SearchResponse, SearchResult
+from app.search.base import SearchResult
 from app.settings import MemorySecretStore, ProviderProfileCreate
+from app.tools.research import fetch_page as fetch_page_module
 from tests.research_fakes import ScriptedResearchModel
 
 
@@ -28,26 +29,37 @@ def _search(call_id: str, query: str) -> list[ToolCall]:
     ]
 
 
-class _AnswerProvider:
-    """Perplexica-shaped provider: a synthesized answer plus cited sources."""
+def _fetch(call_id: str, url: str) -> list[ToolCall]:
+    """One worker turn that reads one page."""
 
-    name = "perplexica"
+    return [ToolCall(id=call_id, name="fetch_page", arguments=f'{{"url": "{url}"}}')]
+
+
+class _ResultProvider:
+    """A plain engine: one result, which becomes a source once it is read."""
+
+    name = "searxng"
 
     async def search(self, query: str, *, max_results: int = 5):
-        return (await self.search_with_answer(query, max_results=max_results)).results
+        return [
+            SearchResult(
+                title="Registered page",
+                url="https://sources.example/one",
+                snippet="a snippet worth verifying",
+            )
+        ]
 
-    async def search_with_answer(self, query: str, *, max_results: int = 5):
-        return SearchResponse(
-            results=[
-                SearchResult(
-                    title="Registered page",
-                    url="https://sources.example/one",
-                    snippet="a snippet worth verifying",
-                )
-            ],
-            answer="A synthesized answer.",
-            provider_name=self.name,
-        )
+
+PAGE = (
+    "<html><head><title>Registered page</title></head><body><article>"
+    + "<p>The claim holds, and this page explains why in detail.</p>" * 20
+    + "</article></body></html>"
+)
+
+
+async def _fetched_page(url: str, *, timeout_s: float = 20.0):
+    del timeout_s
+    return fetch_page_module._Fetched(url, PAGE, "text/html")
 
 
 class _SwitchingProvider:
@@ -148,13 +160,17 @@ def test_registered_sources_stream_to_the_client_and_replay(runtime, monkeypatch
     ws_module, service, cfg = runtime
     session_id = _session(service, cfg)
 
+    monkeypatch.setattr(fetch_page_module, "_fetch_network", _fetched_page)
     events = _drive(
         ws_module,
         monkeypatch,
-        _AnswerProvider(),
+        _ResultProvider(),
         session_id,
         "Investigate the claim.",
-        [_search("call-1", "the claim")],
+        [
+            _search("call-1", "the claim"),
+            _fetch("call-2", "https://sources.example/one"),
+        ],
     )
 
     added = [e for e in events if e["type"] == "research_source_added"]

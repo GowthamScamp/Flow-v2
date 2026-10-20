@@ -770,35 +770,6 @@
   font-size: var(--text-code);
 }
 
-/* Perplexica corpus scoping. A checkbox set rather than a multi-select: three
-   options that are all meaningful together read better as checkboxes, and the
-   control has to make "at least one" obvious. */
-.source-scope {
-  display: grid;
-  gap: var(--flow-space-2);
-  margin: 0;
-  padding: var(--flow-space-3);
-  border: 1px solid var(--line);
-  border-radius: var(--flow-radius-sm);
-  background: var(--surface-subtle);
-}
-
-.source-scope legend {
-  padding: 0 var(--flow-space-1);
-  color: var(--text-soft);
-  font-size: var(--text-sm);
-  font-weight: 600;
-}
-
-.source-scope label {
-  display: flex;
-  align-items: center;
-  gap: var(--flow-space-2);
-  color: var(--text);
-  font-size: var(--text-base);
-  text-transform: capitalize;
-}
-
 .settings-field {
   display: grid;
   gap: var(--flow-space-1);

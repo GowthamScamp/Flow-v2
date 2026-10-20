@@ -35,7 +35,6 @@ OPENROUTER_DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 QDRANT_DEFAULT_URL = "http://127.0.0.1:6333"
 TAVILY_DEFAULT_BASE_URL = "https://api.tavily.com"
 SEARXNG_DEFAULT_BASE_URL = "http://127.0.0.1:8080"
-PERPLEXICA_DEFAULT_BASE_URL = "http://127.0.0.1:3000"
 DUCKDUCKGO_DEFAULT_BASE_URL = "https://html.duckduckgo.com"
 
 _PROFILE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
@@ -83,7 +82,6 @@ class SearchProfileKind(StrEnum):
     __str__ = Enum.__str__
     TAVILY = "tavily"
     SEARXNG = "searxng"
-    PERPLEXICA = "perplexica"
     DUCKDUCKGO = "duckduckgo"
     EXA = "exa"
     BRAVE = "brave"
@@ -276,12 +274,12 @@ def normalize_search_base_url(kind: SearchProfileKind | str, value: str | None) 
     """Canonicalize a search endpoint without enabling credential exfiltration.
 
     Tavily keys may only be sent to Tavily's official HTTPS API, and DuckDuckGo
-    is pinned to its public HTML endpoint (no override at all). SearXNG and
-    Perplexica are self-hosted by definition, so loopback/private HTTP endpoints
-    are the *expected* configuration — the same trust decision already made for
-    SearXNG and local provider endpoints (Ollama/vLLM). SSRF exposure for those
-    kinds stays bounded because the URL is set only by the authenticated local
-    user through settings REST, no stored credential is ever attached to search
+    is pinned to its public HTML endpoint (no override at all). SearXNG is
+    self-hosted by definition, so loopback/private HTTP endpoints are the
+    *expected* configuration — the same trust decision already made for the
+    local Ollama endpoint. SSRF exposure for that kind stays bounded because the
+    URL is set only by the authenticated local user through settings REST, no
+    stored credential is ever attached to search
     requests, cloud metadata hosts and link-local/multicast/reserved addresses
     remain hard-blocked, and every response is size/time-bounded. Credential-
     bearing URLs, ambiguous numeric hosts, queries, and fragments are rejected
@@ -292,7 +290,6 @@ def normalize_search_base_url(kind: SearchProfileKind | str, value: str | None) 
     defaults = {
         SearchProfileKind.TAVILY: TAVILY_DEFAULT_BASE_URL,
         SearchProfileKind.SEARXNG: SEARXNG_DEFAULT_BASE_URL,
-        SearchProfileKind.PERPLEXICA: PERPLEXICA_DEFAULT_BASE_URL,
         SearchProfileKind.DUCKDUCKGO: DUCKDUCKGO_DEFAULT_BASE_URL,
         SearchProfileKind.EXA: EXA_DEFAULT_BASE_URL,
         SearchProfileKind.BRAVE: BRAVE_DEFAULT_BASE_URL,
@@ -373,9 +370,7 @@ def normalize_search_base_url(kind: SearchProfileKind | str, value: str | None) 
             raise ValueError("DuckDuckGo base_url is fixed and cannot be overridden")
         return DUCKDUCKGO_DEFAULT_BASE_URL
 
-    kind_label = (
-        "Perplexica" if search_kind is SearchProfileKind.PERPLEXICA else "SearXNG"
-    )
+    kind_label = "SearXNG"
     if (
         address is not None
         and not address.is_loopback
@@ -395,12 +390,7 @@ def normalize_search_base_url(kind: SearchProfileKind | str, value: str | None) 
     )
     if parts.scheme == "http" and not local_http:
         raise ValueError(f"public {kind_label} base_url must use HTTPS")
-    if search_kind is SearchProfileKind.PERPLEXICA:
-        for suffix in ("/api/search", "/search", "/api"):
-            if path.endswith(suffix):
-                path = path[: -len(suffix)].rstrip("/")
-                break
-    elif path.endswith("/search"):
+    if path.endswith("/search"):
         path = path[:-7].rstrip("/")
     host_for_url = f"[{hostname}]" if ":" in hostname else hostname
     netloc = f"{host_for_url}:{port}" if port is not None else host_for_url
@@ -542,8 +532,29 @@ class ProviderProfilePublic(StrictModel):
         return cls.model_validate(data)
 
 
-def _default_search_sources() -> list[Literal["web", "academic", "discussions"]]:
-    return ["web"]
+#: Search-profile fields that only Perplexica used (ADR-037). A profile
+#: snapshot stored on an older research run may still carry them.
+_RETIRED_SEARCH_FIELDS = frozenset(
+    {
+        "chat_provider",
+        "chat_model",
+        "embedding_provider",
+        "embedding_model",
+        "optimization_mode",
+        "sources",
+        "system_instructions",
+    }
+)
+
+
+def _drop_retired_search_fields(value: Any) -> Any:
+    if isinstance(value, dict) and _RETIRED_SEARCH_FIELDS & value.keys():
+        return {
+            key: item
+            for key, item in value.items()
+            if key not in _RETIRED_SEARCH_FIELDS
+        }
+    return value
 
 
 class SearchProfile(StrictModel):
@@ -558,28 +569,17 @@ class SearchProfile(StrictModel):
     secret_ref: str | None = Field(default=None, max_length=256, repr=False)
     max_results: int = Field(default=10, ge=1, le=100)
     timeout_seconds: float = Field(default=20.0, ge=1.0, le=120.0)
-    # Perplexica-only model overrides (no key material — Perplexica holds its
-    # own provider credentials; these merely select which of its models to use).
-    chat_provider: str | None = Field(default=None, max_length=200)
-    chat_model: str | None = Field(default=None, max_length=200)
-    embedding_provider: str | None = Field(default=None, max_length=200)
-    embedding_model: str | None = Field(default=None, max_length=200)
-    optimization_mode: Literal["speed", "balanced", "quality"] = "balanced"
-    # Which corpora Perplexica searches. A Literal rather than a patterned str so
-    # the OpenAPI schema carries the constraint through to the generated client,
-    # the same reasoning as ResearchSettings.search_backend.
-    sources: list[Literal["web", "academic", "discussions"]] = Field(
-        default_factory=_default_search_sources, max_length=3
-    )
-    # Framing passed to Perplexica's own answering model. No key material; this
-    # only shapes how it writes, which is what turns a search into an analysis.
-    system_instructions: str | None = Field(default=None, max_length=4_000)
     enabled: bool = True
     last_health: SearchProfileHealth = SearchProfileHealth.UNKNOWN
     last_error: str | None = Field(default=None, max_length=2_000)
     last_checked_at: datetime | None = None
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
+
+    @model_validator(mode="before")
+    @classmethod
+    def drop_retired_fields(cls, value: Any) -> Any:
+        return _drop_retired_search_fields(value)
 
     @field_validator("id")
     @classmethod
@@ -597,39 +597,6 @@ class SearchProfile(StrictModel):
             )
         return value
 
-    @field_validator("sources")
-    @classmethod
-    def validate_sources(cls, value: list[str]) -> list[str]:
-        # Order-preserving de-duplication: Perplexica would accept a repeated
-        # source, but the UI would then show a checkbox list that disagrees with
-        # what was saved.
-        deduplicated = list(dict.fromkeys(value))
-        if not deduplicated:
-            raise ValueError("sources must name at least one corpus to search")
-        return deduplicated
-
-    @field_validator("system_instructions")
-    @classmethod
-    def normalize_system_instructions(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        cleaned = value.strip()
-        return cleaned or None
-
-    @field_validator(
-        "chat_provider", "chat_model", "embedding_provider", "embedding_model"
-    )
-    @classmethod
-    def validate_model_override(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        cleaned = value.strip()
-        if not cleaned:
-            return None
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}", cleaned):
-            raise ValueError("model overrides contain unsupported characters")
-        return cleaned
-
     @model_validator(mode="after")
     def normalize_and_validate(self) -> SearchProfile:
         object.__setattr__(
@@ -639,15 +606,6 @@ class SearchProfile(StrictModel):
             raise ValueError(
                 f"{self.kind.value} profiles do not accept API-key credentials"
             )
-        if self.kind is not SearchProfileKind.PERPLEXICA and any(
-            (
-                self.chat_provider,
-                self.chat_model,
-                self.embedding_provider,
-                self.embedding_model,
-            )
-        ):
-            raise ValueError("model overrides are only valid on Perplexica profiles")
         return self
 
 
@@ -659,15 +617,6 @@ class SearchProfileCreate(StrictModel):
     api_key: SecretStr | None = Field(default=None, exclude=True, repr=False)
     max_results: int = Field(default=10, ge=1, le=100)
     timeout_seconds: float = Field(default=20.0, ge=1.0, le=120.0)
-    chat_provider: str | None = Field(default=None, max_length=200)
-    chat_model: str | None = Field(default=None, max_length=200)
-    embedding_provider: str | None = Field(default=None, max_length=200)
-    embedding_model: str | None = Field(default=None, max_length=200)
-    optimization_mode: Literal["speed", "balanced", "quality"] = "balanced"
-    sources: list[Literal["web", "academic", "discussions"]] = Field(
-        default_factory=_default_search_sources, max_length=3
-    )
-    system_instructions: str | None = Field(default=None, max_length=4_000)
     enabled: bool = True
 
 
@@ -678,15 +627,6 @@ class SearchProfileUpdate(StrictModel):
     clear_api_key: bool = False
     max_results: int | None = Field(default=None, ge=1, le=100)
     timeout_seconds: float | None = Field(default=None, ge=1.0, le=120.0)
-    chat_provider: str | None = Field(default=None, max_length=200)
-    chat_model: str | None = Field(default=None, max_length=200)
-    embedding_provider: str | None = Field(default=None, max_length=200)
-    embedding_model: str | None = Field(default=None, max_length=200)
-    optimization_mode: Literal["speed", "balanced", "quality"] | None = None
-    sources: list[Literal["web", "academic", "discussions"]] | None = Field(
-        default=None, max_length=3
-    )
-    system_instructions: str | None = Field(default=None, max_length=4_000)
     enabled: bool | None = None
 
     @model_validator(mode="after")
@@ -703,15 +643,6 @@ class SearchProfilePublic(StrictModel):
     base_url: str
     max_results: int
     timeout_seconds: float
-    chat_provider: str | None = None
-    chat_model: str | None = None
-    embedding_provider: str | None = None
-    embedding_model: str | None = None
-    optimization_mode: Literal["speed", "balanced", "quality"] = "balanced"
-    sources: list[Literal["web", "academic", "discussions"]] = Field(
-        default_factory=_default_search_sources, max_length=3
-    )
-    system_instructions: str | None = Field(default=None, max_length=4_000)
     enabled: bool
     last_health: SearchProfileHealth
     last_error: str | None
@@ -981,7 +912,7 @@ class ResearchSettings(StrictModel):
     # pattern is erased to a bare `string` in the OpenAPI schema, so the generated
     # client contract could not express the constraint the backend already enforces.
     search_backend: Literal[
-        "disabled", "tavily", "searxng", "perplexica", "duckduckgo", "exa", "brave"
+        "disabled", "tavily", "searxng", "duckduckgo", "exa", "brave"
     ] = "disabled"
     searxng_base_url: str | None = None
     max_sources: int = Field(default=20, ge=1, le=200)
@@ -999,6 +930,13 @@ class ResearchSettings(StrictModel):
     #: A cheaper provider profile for the parallel workers; None uses the
     #: conversation's model.
     worker_provider_id: str | None = Field(default=None, max_length=64)
+
+    @field_validator("search_backend", mode="before")
+    @classmethod
+    def retire_perplexica(cls, value: Any) -> Any:
+        # Perplexica was removed (ADR-037); migration v13 rewrites a stored
+        # choice, and this covers a payload imported from an older install.
+        return "disabled" if value == "perplexica" else value
 
 
 class CodeGraphSettings(StrictModel):
@@ -1313,7 +1251,6 @@ __all__ = [
     "DUCKDUCKGO_DEFAULT_BASE_URL",
     "OLLAMA_DEFAULT_BASE_URL",
     "OPENROUTER_DEFAULT_BASE_URL",
-    "PERPLEXICA_DEFAULT_BASE_URL",
     "QDRANT_DEFAULT_URL",
     "SEARXNG_DEFAULT_BASE_URL",
     "TAVILY_DEFAULT_BASE_URL",

@@ -3,8 +3,8 @@
 This is a best-effort fallback that parses the public ``html.duckduckgo.com``
 endpoint with the stdlib ``HTMLParser``; DuckDuckGo may change its markup or
 rate-limit automated queries at any time. The ``FallbackSearchProvider`` chain
-makes either failure non-fatal: a configured Tavily/Perplexica/SearXNG profile
-is always preferred, and a DuckDuckGo failure surfaces as an actionable
+makes either failure non-fatal: a configured Tavily, Exa, Brave or SearXNG
+profile is always preferred, and a DuckDuckGo failure surfaces as an actionable
 ``SearchError`` observation, never fabricated results.
 
 The host is pinned — no user-configurable base URL — so this provider can never
@@ -182,7 +182,7 @@ class DuckDuckGoSearchProvider:
         if resp.status_code in {202, 403, 429}:
             raise SearchError(
                 "DuckDuckGo is rate-limiting automated queries right now; retry "
-                "later, or configure a Tavily, Perplexica, or SearXNG search "
+                "later, or configure a Tavily, Exa, Brave or SearXNG search "
                 "profile for reliable results."
             )
         if resp.status_code != 200:
@@ -192,7 +192,7 @@ class DuckDuckGoSearchProvider:
         if "anomaly-modal" in body or "challenge-form" in body:
             raise SearchError(
                 "DuckDuckGo flagged this client as automated; configure a Tavily, "
-                "Perplexica, or SearXNG search profile for reliable results."
+                "Exa, Brave or SearXNG search profile for reliable results."
             )
 
         parser = _DDGResultParser()
@@ -216,7 +216,7 @@ class DuckDuckGoSearchProvider:
         if not output:
             raise SearchError(
                 "DuckDuckGo returned no parseable results — its markup may have "
-                "changed, or the query was blocked. Configure a Tavily, Perplexica, "
+                "changed, or the query was blocked. Configure a Tavily, Exa, Brave "
                 "or SearXNG search profile for reliable results."
             )
         return output

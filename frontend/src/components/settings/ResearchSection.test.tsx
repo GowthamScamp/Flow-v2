@@ -1,15 +1,8 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { backend } from "../../api/client";
 import type { AppSettings, Bootstrap } from "../../api/types";
 import { ResearchSection } from "./ResearchSection";
-
-/**
- * Perplexica can search academic and community corpora and take framing for its
- * answering model. Neither was reachable: the adapter hardcoded `["web"]` and
- * sent no instructions, so the research mode could only ever do a web search.
- * These cover the settings half of making that real.
- */
 
 vi.mock("../../api/client", () => ({
   backend: {
@@ -58,101 +51,38 @@ function chooseKind(kind: string) {
   fireEvent.change(select, { target: { value: kind } });
 }
 
-describe("ResearchSection source scoping", () => {
+describe("ResearchSection search services", () => {
   beforeEach(() => {
     vi.mocked(backend.createSearchProfile)
       .mockReset()
-      .mockResolvedValue({
-        id: "px",
-        kind: "perplexica",
-      } as never);
+      .mockResolvedValue({ id: "sx", kind: "searxng" } as never);
     vi.mocked(backend.testSearchProfile)
       .mockReset()
-      .mockResolvedValue({
-        ok: true,
-        message: "Connected",
-        result_count: 3,
-      } as never);
+      .mockResolvedValue({ ok: true, message: "Connected", result_count: 3 } as never);
   });
 
-  it("offers corpus scoping only for the provider that has corpora", () => {
+  it("offers the five search services, Perplexica no longer among them", () => {
     show();
-
-    // Tavily, SearXNG and DuckDuckGo have no corpus concept; showing the
-    // control there would store a setting that can never take effect.
-    expect(screen.queryByRole("group", { name: /Search these sources/ })).not.toBeInTheDocument();
-
-    chooseKind("perplexica");
-    expect(screen.getByRole("group", { name: /Search these sources/ })).toBeInTheDocument();
+    const options = within(screen.getByDisplayValue("tavily"))
+      .getAllByRole("option")
+      .map((option) => option.getAttribute("value"));
+    expect(options).toEqual(["tavily", "exa", "brave", "searxng", "duckduckgo"]);
   });
 
-  it("starts on the open web, which is what the old behaviour was", () => {
-    show();
-    chooseKind("perplexica");
-
-    expect(screen.getByRole("checkbox", { name: "web" })).toBeChecked();
-    expect(screen.getByRole("checkbox", { name: "academic" })).not.toBeChecked();
-  });
-
-  it("sends the chosen corpora when the profile is created", async () => {
-    show();
-    chooseKind("perplexica");
-    fireEvent.click(screen.getByRole("checkbox", { name: "academic" }));
-    fireEvent.click(screen.getByRole("button", { name: /Add & test search profile/ }));
-
-    await waitFor(() =>
-      expect(backend.createSearchProfile).toHaveBeenCalledWith(
-        expect.objectContaining({ sources: ["web", "academic"] }),
-      ),
-    );
-  });
-
-  it("refuses to clear the last corpus", () => {
-    // An empty list is not "search everything" -- Perplexica rejects it. The
-    // control has to stop at one rather than let the user build a profile the
-    // backend will refuse.
-    show();
-    chooseKind("perplexica");
-    fireEvent.click(screen.getByRole("checkbox", { name: "web" }));
-
-    expect(screen.getByRole("checkbox", { name: "web" })).toBeChecked();
-  });
-
-  it("sends answering instructions when given", async () => {
-    show();
-    chooseKind("perplexica");
-    fireEvent.change(screen.getByLabelText(/Answering instructions/), {
-      target: { value: "  Separate evidence from inference.  " },
-    });
-    fireEvent.click(screen.getByRole("button", { name: /Add & test search profile/ }));
-
-    await waitFor(() =>
-      expect(backend.createSearchProfile).toHaveBeenCalledWith(
-        expect.objectContaining({ system_instructions: "Separate evidence from inference." }),
-      ),
-    );
-  });
-
-  it("omits instructions entirely when left blank", async () => {
-    // An empty string would override whatever framing the Perplexica instance
-    // is configured with, which is not the same as adding none.
-    show();
-    chooseKind("perplexica");
-    fireEvent.click(screen.getByRole("button", { name: /Add & test search profile/ }));
-
-    await waitFor(() => expect(backend.createSearchProfile).toHaveBeenCalled());
-    const payload = vi.mocked(backend.createSearchProfile).mock.calls[0][0];
-    expect(payload).not.toHaveProperty("system_instructions");
-  });
-
-  it("sends no corpus settings for a provider that cannot use them", async () => {
+  it("sends only the settings every service has", async () => {
     show();
     chooseKind("searxng");
     fireEvent.click(screen.getByRole("button", { name: /Add & test search profile/ }));
 
     await waitFor(() => expect(backend.createSearchProfile).toHaveBeenCalled());
     const payload = vi.mocked(backend.createSearchProfile).mock.calls[0][0];
-    expect(payload).not.toHaveProperty("sources");
+    expect(Object.keys(payload).sort()).toEqual([
+      "base_url",
+      "kind",
+      "max_results",
+      "name",
+      "timeout_seconds",
+    ]);
   });
 });
 

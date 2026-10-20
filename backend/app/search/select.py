@@ -57,12 +57,7 @@ def build_profile_search_provider(
     if require_enabled and not profile.enabled:
         raise SearchError(f"search profile '{profile.id}' is disabled")
     if (
-        profile.kind
-        in {
-            SearchProfileKind.TAVILY,
-            SearchProfileKind.SEARXNG,
-            SearchProfileKind.PERPLEXICA,
-        }
+        profile.kind in {SearchProfileKind.TAVILY, SearchProfileKind.SEARXNG}
         and not profile.base_url
     ):
         raise SearchError(f"search profile '{profile.id}' has no base URL")
@@ -84,21 +79,6 @@ def build_profile_search_provider(
             profile.base_url or "",
             timeout_seconds=profile.timeout_seconds,
             max_results=profile.max_results,
-        )
-    if profile.kind is SearchProfileKind.PERPLEXICA:
-        from .perplexica import PerplexicaSearchProvider
-
-        return PerplexicaSearchProvider(
-            profile.base_url or "",
-            timeout_seconds=profile.timeout_seconds,
-            max_results=profile.max_results,
-            chat_provider=profile.chat_provider,
-            chat_model=profile.chat_model,
-            embedding_provider=profile.embedding_provider,
-            embedding_model=profile.embedding_model,
-            optimization_mode=profile.optimization_mode,
-            sources=list(profile.sources),
-            system_instructions=profile.system_instructions,
         )
     if profile.kind in {SearchProfileKind.EXA, SearchProfileKind.BRAVE}:
         if not api_key or not api_key.strip():

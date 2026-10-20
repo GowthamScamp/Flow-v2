@@ -1,4 +1,4 @@
-"""Stand-in SearXNG and Perplexica endpoints for end-to-end tests.
+"""Stand-in SearXNG endpoint for end-to-end tests.
 
 Usage: python fake_search.py [port]
 """
@@ -8,7 +8,7 @@ from __future__ import annotations
 import sys
 
 import uvicorn
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
 
 app = FastAPI()
 CALLS: list[dict[str, object]] = []
@@ -24,16 +24,6 @@ RESULT = {
 async def searxng(q: str = "", format: str = "") -> dict[str, object]:  # noqa: A002 - SearXNG's parameter name
     CALLS.append({"engine": "searxng", "q": q, "format": format})
     return {"query": q, "results": [RESULT]}
-
-
-@app.post("/api/search")
-async def perplexica(request: Request) -> dict[str, object]:
-    body = await request.json()
-    CALLS.append({"engine": "perplexica", **{k: body.get(k) for k in ("query", "sources", "systemInstructions")}})
-    return {
-        "message": "example.com is reserved for documentation [1].",
-        "sources": [{"content": RESULT["content"], "metadata": {"url": RESULT["url"], "title": RESULT["title"]}}],
-    }
 
 
 @app.get("/calls")

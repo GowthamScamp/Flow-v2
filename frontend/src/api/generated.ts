@@ -1473,6 +1473,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/{full_path}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Spa
+         * @description Serve index.html for any non-API path.
+         *
+         *     The app is a single-page client with no server-side routes, so anything
+         *     that isn't a real file resolves to the shell and React takes over. A
+         *     requested file that *does* exist (favicon, manifest) is served directly.
+         */
+        get: operations["spa__full_path__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2705,7 +2729,7 @@ export interface components {
              * @default disabled
              * @enum {string}
              */
-            search_backend: "disabled" | "tavily" | "searxng" | "perplexica" | "duckduckgo" | "exa" | "brave";
+            search_backend: "disabled" | "tavily" | "searxng" | "duckduckgo" | "exa" | "brave";
             /** Searxng Base Url */
             searxng_base_url?: string | null;
             /**
@@ -2768,24 +2792,6 @@ export interface components {
              * @default 20
              */
             timeout_seconds: number;
-            /** Chat Provider */
-            chat_provider?: string | null;
-            /** Chat Model */
-            chat_model?: string | null;
-            /** Embedding Provider */
-            embedding_provider?: string | null;
-            /** Embedding Model */
-            embedding_model?: string | null;
-            /**
-             * Optimization Mode
-             * @default balanced
-             * @enum {string}
-             */
-            optimization_mode: "speed" | "balanced" | "quality";
-            /** Sources */
-            sources?: ("web" | "academic" | "discussions")[];
-            /** System Instructions */
-            system_instructions?: string | null;
             /**
              * Enabled
              * @default true
@@ -2801,7 +2807,7 @@ export interface components {
          * SearchProfileKind
          * @enum {string}
          */
-        SearchProfileKind: "tavily" | "searxng" | "perplexica" | "duckduckgo" | "exa" | "brave";
+        SearchProfileKind: "tavily" | "searxng" | "duckduckgo" | "exa" | "brave";
         /** SearchProfilePublic */
         SearchProfilePublic: {
             /** Id */
@@ -2815,24 +2821,6 @@ export interface components {
             max_results: number;
             /** Timeout Seconds */
             timeout_seconds: number;
-            /** Chat Provider */
-            chat_provider?: string | null;
-            /** Chat Model */
-            chat_model?: string | null;
-            /** Embedding Provider */
-            embedding_provider?: string | null;
-            /** Embedding Model */
-            embedding_model?: string | null;
-            /**
-             * Optimization Mode
-             * @default balanced
-             * @enum {string}
-             */
-            optimization_mode: "speed" | "balanced" | "quality";
-            /** Sources */
-            sources?: ("web" | "academic" | "discussions")[];
-            /** System Instructions */
-            system_instructions?: string | null;
             /** Enabled */
             enabled: boolean;
             last_health: components["schemas"]["SearchProfileHealth"];
@@ -2892,20 +2880,6 @@ export interface components {
             max_results?: number | null;
             /** Timeout Seconds */
             timeout_seconds?: number | null;
-            /** Chat Provider */
-            chat_provider?: string | null;
-            /** Chat Model */
-            chat_model?: string | null;
-            /** Embedding Provider */
-            embedding_provider?: string | null;
-            /** Embedding Model */
-            embedding_model?: string | null;
-            /** Optimization Mode */
-            optimization_mode?: ("speed" | "balanced" | "quality") | null;
-            /** Sources */
-            sources?: ("web" | "academic" | "discussions")[] | null;
-            /** System Instructions */
-            system_instructions?: string | null;
             /** Enabled */
             enabled?: boolean | null;
         };
@@ -15163,6 +15137,118 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Content Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    spa__full_path__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                full_path: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Bad Request */

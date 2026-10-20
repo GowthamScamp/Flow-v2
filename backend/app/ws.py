@@ -258,7 +258,7 @@ def _selected_search_runtime(
         ) from exc
     if profile is None:
         raise SearchError(
-            "No search profile is selected. Configure Tavily, Perplexica, or "
+            "No search profile is selected. Configure Tavily, Exa, Brave or "
             "SearXNG in Settings > Search & research before starting a research run."
         )
 
@@ -369,7 +369,7 @@ def _optional_search_runtime(
             None,
             "model_knowledge",
             "No search profile is selected; using the built-in DuckDuckGo fallback. "
-            "Configure Tavily, Perplexica, or SearXNG in Settings > Search & research "
+            "Configure Tavily, Exa, Brave or SearXNG in Settings > Search & research "
             "for reliable results.",
         )
     snapshot = profile.model_dump(mode="json", exclude={"secret_ref"})

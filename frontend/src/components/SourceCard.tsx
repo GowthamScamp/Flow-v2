@@ -1,7 +1,7 @@
 import type { DocumentCitation, LiveSource } from "../store/session";
 
 /**
- * Perplexica-style source affordances for the transcript and source panels.
+ * Source affordances for the transcript and source panels.
  *
  * The CSP is `img-src 'self' data:`, so remote favicons can never load; a
  * deterministic letter avatar (hostname initial on a hostname-hashed hue)

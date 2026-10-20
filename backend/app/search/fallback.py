@@ -14,13 +14,10 @@ import time
 from dataclasses import dataclass
 
 from .base import (
-    AnswerSearchProvider,
     SearchError,
     SearchFilters,
     SearchProvider,
-    SearchResponse,
     SearchResult,
-    answer_with,
     search_with,
 )
 
@@ -51,23 +48,6 @@ class FallbackSearchProvider:
     @property
     def name(self) -> str:
         return f"auto:{self._active}"
-
-    @property
-    def sources(self) -> list[str] | None:
-        """The corpora the user enabled, taken from the first provider that has any.
-
-        `web_search` reads this to decide whether a per-question narrowing is
-        allowed. Without it the chain -- which wraps the selected profile by
-        default -- looked like a provider with no corpus concept, so a model's
-        narrowing was silently dropped and a request for a corpus the user
-        never enabled was not refused.
-        """
-
-        for provider in self._providers:
-            configured = getattr(provider, "sources", None)
-            if configured is not None:
-                return list(configured)
-        return None
 
     def consume_switch(self) -> tuple[str, str] | None:
         """One-shot (from, to) of the most recent provider switch, then cleared."""
@@ -100,36 +80,6 @@ class FallbackSearchProvider:
         max_results: int = 5,
         filters: SearchFilters | None = None,
     ) -> list[SearchResult]:
-        response = await self._run(
-            query, max_results=max_results, want_answer=False, filters=filters
-        )
-        return response.results
-
-    async def search_with_answer(
-        self,
-        query: str,
-        *,
-        max_results: int = 5,
-        sources: list[str] | None = None,
-        filters: SearchFilters | None = None,
-    ) -> SearchResponse:
-        return await self._run(
-            query,
-            max_results=max_results,
-            want_answer=True,
-            sources=sources,
-            filters=filters,
-        )
-
-    async def _run(
-        self,
-        query: str,
-        *,
-        max_results: int,
-        want_answer: bool,
-        sources: list[str] | None = None,
-        filters: SearchFilters | None = None,
-    ) -> SearchResponse:
         now = time.monotonic()
         errors: list[str] = []
         skipped: list[SearchProvider] = []
@@ -142,25 +92,9 @@ class FallbackSearchProvider:
             skipped = [p for p in self._providers if p not in candidates]
         for provider in candidates + skipped:
             try:
-                if want_answer and isinstance(provider, AnswerSearchProvider):
-                    # Only a provider with corpora is handed the narrowing; the
-                    # DuckDuckGo fallback has none and answers the question as is.
-                    response = await answer_with(
-                        provider,
-                        query,
-                        max_results=max_results,
-                        sources=sources
-                        if getattr(provider, "sources", None) is not None
-                        else None,
-                        filters=filters,
-                    )
-                else:
-                    results = await search_with(
-                        provider, query, max_results=max_results, filters=filters
-                    )
-                    response = SearchResponse(
-                        results=results, answer=None, provider_name=provider.name
-                    )
+                results = await search_with(
+                    provider, query, max_results=max_results, filters=filters
+                )
             except Exception as exc:
                 # Deliberately broader than SearchError. Every provider shipped
                 # today funnels its failures into one, but the whole point of
@@ -173,5 +107,5 @@ class FallbackSearchProvider:
                 errors.append(f"{provider.name}: {exc}")
                 continue
             self._record_success(provider)
-            return response
+            return results
         raise SearchError("all search providers failed — " + "; ".join(errors))

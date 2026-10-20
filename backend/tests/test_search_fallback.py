@@ -1,4 +1,4 @@
-"""FallbackSearchProvider: ordering, health memory, and answer pass-through."""
+"""FallbackSearchProvider: ordering and health memory."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import asyncio
 
 import pytest
 
-from app.search.base import SearchError, SearchResponse, SearchResult
+from app.search.base import SearchError, SearchResult
 from app.search.fallback import FallbackSearchProvider
 
 
@@ -25,22 +25,6 @@ class _Fake:
                 title=self.name, url=f"https://{self.name}.example", snippet=""
             )
         ]
-
-
-class _FakeAnswer(_Fake):
-    async def search_with_answer(self, query: str, *, max_results: int = 5):
-        self.calls += 1
-        if self.fail:
-            raise SearchError(f"{self.name} down")
-        return SearchResponse(
-            results=[
-                SearchResult(
-                    title=self.name, url=f"https://{self.name}.example", snippet=""
-                )
-            ],
-            answer=f"answer from {self.name}",
-            provider_name=self.name,
-        )
 
 
 def test_uses_first_provider_when_healthy():
@@ -101,20 +85,6 @@ def test_all_failed_raises_aggregate():
     chain = FallbackSearchProvider([_Fake("a", fail=True), _Fake("b", fail=True)])
     with pytest.raises(SearchError, match=r"a: a down.*b: b down"):
         asyncio.run(chain.search("q"))
-
-
-def test_answer_passthrough_and_downgrade():
-    answerer = _FakeAnswer("answerer")
-    plain = _Fake("plain")
-    chain = FallbackSearchProvider([answerer, plain])
-    response = asyncio.run(chain.search_with_answer("q"))
-    assert response.answer == "answer from answerer"
-
-    answerer.fail = True
-    response = asyncio.run(chain.search_with_answer("q"))
-    assert response.answer is None
-    assert response.provider_name == "plain"
-    assert response.results[0].title == "plain"
 
 
 def test_requires_at_least_one_provider():

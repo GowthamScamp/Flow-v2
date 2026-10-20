@@ -23,7 +23,7 @@ from .models import (
     utc_now,
 )
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 #: Columns added in v7 for the Perplexica model overrides. `optimization_mode`
 #: is non-nullable in the model, so existing rows need a value rather than NULL.
@@ -42,6 +42,45 @@ _SEARCH_PROFILE_V9_COLUMNS: tuple[tuple[str, str], ...] = (
     ("sources", "sources TEXT"),
     ("system_instructions", "system_instructions TEXT"),
 )
+
+#: v13 removed Perplexica (ADR-037), and with it every column above: no other
+#: search service had models, corpora or answering instructions to configure.
+_RETIRED_SEARCH_PROFILE_COLUMNS: tuple[str, ...] = tuple(
+    column for column, _ in (*_SEARCH_PROFILE_V7_COLUMNS, *_SEARCH_PROFILE_V9_COLUMNS)
+)
+
+
+def _clear_retired_search_choice(conn: sqlite3.Connection) -> None:
+    """Point research settings that named Perplexica back at no service."""
+
+    row = conn.execute(
+        "SELECT payload_json FROM app_settings WHERE singleton_id = 1"
+    ).fetchone()
+    if row is None:
+        return
+    try:
+        payload = json.loads(row["payload_json"])
+    except (TypeError, ValueError):
+        return
+    research = payload.get("research") if isinstance(payload, dict) else None
+    if not isinstance(research, dict):
+        return
+    remaining = {
+        str(item["id"])
+        for item in conn.execute("SELECT id FROM search_profiles").fetchall()
+    }
+    changed = False
+    if research.get("selected_search_profile_id") not in (None, *remaining):
+        research["selected_search_profile_id"] = None
+        changed = True
+    if research.get("search_backend") == "perplexica":
+        research["search_backend"] = "disabled"
+        changed = True
+    if changed:
+        conn.execute(
+            "UPDATE app_settings SET payload_json = ? WHERE singleton_id = 1",
+            (json.dumps(payload),),
+        )
 
 
 def _clear_retired_provider_choices(conn: sqlite3.Connection) -> None:
@@ -622,6 +661,27 @@ class SettingsStore:
                     (12, utc_now().isoformat()),
                 )
                 conn.execute("PRAGMA user_version = 12")
+                current = 12
+            if current < 13:
+                # Perplexica is gone (ADR-037). Its profiles hold no API key --
+                # Perplexica kept its own provider credentials -- so they are
+                # deleted rather than archived, with the columns only it used.
+                conn.execute("DELETE FROM search_profiles WHERE kind = 'perplexica'")
+                columns = {
+                    row["name"]
+                    for row in conn.execute("PRAGMA table_info(search_profiles)")
+                }
+                for column in _RETIRED_SEARCH_PROFILE_COLUMNS:
+                    if column in columns:
+                        conn.execute(
+                            f"ALTER TABLE search_profiles DROP COLUMN {column}"
+                        )
+                _clear_retired_search_choice(conn)
+                conn.execute(
+                    "INSERT OR REPLACE INTO settings_migrations VALUES (?, ?)",
+                    (13, utc_now().isoformat()),
+                )
+                conn.execute("PRAGMA user_version = 13")
 
     # -- global application settings -------------------------------------
 
@@ -992,13 +1052,6 @@ class SettingsStore:
             saved.secret_ref,
             saved.max_results,
             saved.timeout_seconds,
-            saved.chat_provider,
-            saved.chat_model,
-            saved.embedding_provider,
-            saved.embedding_model,
-            saved.optimization_mode,
-            json.dumps(saved.sources),
-            saved.system_instructions,
             int(saved.enabled),
             saved.last_health.value,
             saved.last_error,
@@ -1015,16 +1068,12 @@ class SettingsStore:
                         "                        id, name, kind, base_url, "
                         "secret_ref, max_results,\n"
                         "                        timeout_seconds, "
-                        "chat_provider, chat_model,\n"
-                        "                        embedding_provider, "
-                        "embedding_model, optimization_mode,\n"
-                        "                        sources, system_instructions,\n"
-                        "                        enabled, last_health, "
+                        "enabled, last_health, "
                         "last_error,\n"
                         "                        last_checked_at, created_at, "
                         "updated_at\n"
                         "                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, "
-                        "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\n"
+                        "?, ?, ?, ?, ?)\n"
                         "                    ON CONFLICT(id) DO UPDATE SET\n"
                         "                        name=excluded.name,\n"
                         "                        kind=excluded.kind,\n"
@@ -1035,19 +1084,6 @@ class SettingsStore:
                         "max_results=excluded.max_results,\n"
                         "                        "
                         "timeout_seconds=excluded.timeout_seconds,\n"
-                        "                        "
-                        "chat_provider=excluded.chat_provider,\n"
-                        "                        "
-                        "chat_model=excluded.chat_model,\n"
-                        "                        "
-                        "embedding_provider=excluded.embedding_provider,\n"
-                        "                        "
-                        "embedding_model=excluded.embedding_model,\n"
-                        "                        "
-                        "optimization_mode=excluded.optimization_mode,\n"
-                        "                        sources=excluded.sources,\n"
-                        "                        "
-                        "system_instructions=excluded.system_instructions,\n"
                         "                        enabled=excluded.enabled,\n"
                         "                        "
                         "last_health=excluded.last_health,\n"
@@ -1192,25 +1228,7 @@ class SettingsStore:
     @staticmethod
     def _search_profile_from_row(row: sqlite3.Row) -> SearchProfile:
         try:
-            data = dict(row)
-            # `optimization_mode` is a non-nullable Literal on the model. The v7
-            # ALTER backfills it, but a row inserted by a v7 binary against a
-            # database another tool had touched could still read NULL — drop the
-            # key so the model default applies rather than failing validation.
-            if data.get("optimization_mode") is None:
-                data.pop("optimization_mode", None)
-            # `sources` is stored as a JSON list. A NULL is a row written before
-            # v9, and an unparseable value is a row some other tool wrote; both
-            # mean "unset", which the model default answers with ["web"].
-            raw_sources = data.pop("sources", None)
-            if raw_sources is not None:
-                try:
-                    parsed = json.loads(raw_sources)
-                except (TypeError, ValueError):
-                    parsed = None
-                if isinstance(parsed, list) and parsed:
-                    data["sources"] = parsed
-            return SearchProfile.model_validate(data)
+            return SearchProfile.model_validate(dict(row))
         except Exception as exc:
             raise SettingsStoreError(
                 f"stored search profile '{row['id']}' is invalid"

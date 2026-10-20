@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 from contextlib import closing
 
@@ -12,6 +13,7 @@ from app.settings import (
     MemorySecretStore,
     ProviderKind,
     ProviderProfile,
+    ResearchSettings,
     SearchProfile,
     SearchProfileCreate,
     SearchProfileKind,
@@ -37,7 +39,7 @@ def test_schema_v1_database_migrates_search_profiles_without_losing_data(tmp_pat
         connection.execute("PRAGMA user_version = 1")
 
     migrated = SettingsStore(db_path)
-    assert SCHEMA_VERSION == 12
+    assert SCHEMA_VERSION == 13
     assert migrated.schema_version == SCHEMA_VERSION
     assert migrated.get_provider("local").name == "Local"
     assert migrated.list_search_profiles() == []
@@ -216,38 +218,6 @@ def test_search_profile_models_are_strict_and_searxng_rejects_secret_refs():
         )
 
 
-def test_perplexica_model_overrides_survive_a_reload(tmp_path):
-    # These five fields reach the wire in `PerplexicaSearchProvider`, but the
-    # v6 table had no columns for them: the API echoed them back on create and
-    # dropped them on every read afterwards, so every search silently ran with
-    # Perplexica's default models. Nothing exercised a perplexica profile
-    # through the store, which is why it shipped.
-    db_path = tmp_path / "settings.db"
-    service = SettingsService(SettingsStore(db_path), MemorySecretStore())
-    service.create_search_profile(
-        SearchProfileCreate(
-            id="px",
-            name="Perplexica",
-            kind=SearchProfileKind.PERPLEXICA,
-            base_url="http://127.0.0.1:3000",
-            chat_provider="ollama",
-            chat_model="qwen2.5:14b",
-            embedding_provider="ollama",
-            embedding_model="nomic-embed-text",
-            optimization_mode="quality",
-        )
-    )
-
-    # A fresh store over the same file: nothing may be served from memory.
-    reloaded = SettingsStore(db_path).get_search_profile("px")
-
-    assert reloaded.chat_provider == "ollama"
-    assert reloaded.chat_model == "qwen2.5:14b"
-    assert reloaded.embedding_provider == "ollama"
-    assert reloaded.embedding_model == "nomic-embed-text"
-    assert reloaded.optimization_mode == "quality"
-
-
 def test_duckduckgo_profile_round_trips(tmp_path):
     db_path = tmp_path / "settings.db"
     service = SettingsService(SettingsStore(db_path), MemorySecretStore())
@@ -260,47 +230,7 @@ def test_duckduckgo_profile_round_trips(tmp_path):
     reloaded = SettingsStore(db_path).get_search_profile("ddg")
 
     assert reloaded.kind is SearchProfileKind.DUCKDUCKGO
-    # No overrides were given, so the model default has to survive the trip.
-    assert reloaded.optimization_mode == "balanced"
-    assert reloaded.chat_model is None
-
-
-def test_v6_database_gains_the_override_columns_without_losing_profiles(tmp_path):
-    db_path = tmp_path / "settings.db"
-    service = SettingsService(SettingsStore(db_path), MemorySecretStore())
-    service.create_search_profile(
-        SearchProfileCreate(
-            id="px",
-            name="Perplexica",
-            kind=SearchProfileKind.PERPLEXICA,
-            base_url="http://127.0.0.1:3000",
-            chat_model="qwen2.5:14b",
-        )
-    )
-
-    # Rewind to a v6 database: the columns did not exist, so drop them and put
-    # the version marker back.
-    with closing(sqlite3.connect(db_path)) as connection, connection:
-        for column in (
-            "chat_provider",
-            "chat_model",
-            "embedding_provider",
-            "embedding_model",
-            "optimization_mode",
-        ):
-            connection.execute(f"ALTER TABLE search_profiles DROP COLUMN {column}")
-        connection.execute("DELETE FROM settings_migrations WHERE version = 7")
-        connection.execute("PRAGMA user_version = 6")
-
-    migrated = SettingsStore(db_path)
-
-    assert migrated.schema_version == SCHEMA_VERSION
-    profile = migrated.get_search_profile("px")
-    assert profile.name == "Perplexica"
-    # The override is gone — it was never stored in v6 — but the row survives
-    # and the non-nullable Literal is backfilled rather than reading NULL.
-    assert profile.chat_model is None
-    assert profile.optimization_mode == "balanced"
+    assert reloaded.base_url == "https://html.duckduckgo.com"
 
 
 def test_a_v7_database_is_refused_by_a_v6_binary(tmp_path, monkeypatch):
@@ -314,135 +244,107 @@ def test_a_v7_database_is_refused_by_a_v6_binary(tmp_path, monkeypatch):
     assert "newer than supported" in str(excinfo.value)
 
 
-# -- source scoping and analyst framing persist -----------------------------
+# -- Perplexica removed (ADR-037) --------------------------------------------
+
+_PERPLEXICA_COLUMNS = (
+    "chat_provider TEXT",
+    "chat_model TEXT",
+    "embedding_provider TEXT",
+    "embedding_model TEXT",
+    "optimization_mode TEXT NOT NULL DEFAULT 'balanced'",
+    "sources TEXT",
+    "system_instructions TEXT",
+)
 
 
-def test_search_profile_defaults_to_the_open_web():
-    profile = SearchProfile(
-        name="Local Perplexica",
-        kind=SearchProfileKind.PERPLEXICA,
-        base_url="http://127.0.0.1:3000",
-    )
-
-    assert profile.sources == ["web"]
-    assert profile.system_instructions is None
-
-
-def test_search_profile_accepts_academic_and_discussion_scoping():
-    profile = SearchProfile(
-        name="Scholar",
-        kind=SearchProfileKind.PERPLEXICA,
-        base_url="http://127.0.0.1:3000",
-        sources=["academic", "discussions"],
-        system_instructions="  Separate verified evidence from inference.  ",
-    )
-
-    assert profile.sources == ["academic", "discussions"]
-    # Stored trimmed: leading whitespace would be sent verbatim to Perplexica.
-    assert profile.system_instructions == "Separate verified evidence from inference."
-
-
-def test_search_profile_refuses_an_unknown_source():
-    with pytest.raises(ValidationError):
-        SearchProfile(
-            name="Bad",
-            kind=SearchProfileKind.PERPLEXICA,
-            base_url="http://127.0.0.1:3000",
-            sources=["telepathy"],
-        )
-
-
-def test_search_profile_refuses_an_empty_source_list():
-    # An empty list is not "the default"; Perplexica rejects it outright.
-    with pytest.raises(ValidationError):
-        SearchProfile(
-            name="Empty",
-            kind=SearchProfileKind.PERPLEXICA,
-            base_url="http://127.0.0.1:3000",
-            sources=[],
-        )
-
-
-def test_search_profile_deduplicates_sources():
-    profile = SearchProfile(
-        name="Dupes",
-        kind=SearchProfileKind.PERPLEXICA,
-        base_url="http://127.0.0.1:3000",
-        sources=["web", "web", "academic"],
-    )
-
-    assert profile.sources == ["web", "academic"]
-
-
-def test_a_v8_database_gains_source_scoping_without_losing_profiles(tmp_path):
-    """An existing install must keep behaving exactly as it did.
-
-    The new columns are left NULL rather than backfilled, and the row reader
-    maps that to the model default -- so a profile written before v9 still
-    searches the open web and sends no framing, which is what it did before.
-    """
-
+def test_v13_removes_perplexica_its_columns_and_the_choice_of_it(tmp_path):
     db_path = tmp_path / "settings.db"
     store = SettingsStore(db_path)
     store.save_search_profile(
         SearchProfile(
-            id="px",
-            name="Perplexica",
-            kind=SearchProfileKind.PERPLEXICA,
-            base_url="http://127.0.0.1:3000",
+            id="sx", name="SearXNG", kind="searxng", base_url="http://127.0.0.1:8080"
         )
     )
-
+    settings = store.get_settings()
     with closing(sqlite3.connect(db_path)) as connection, connection:
-        for column in ("sources", "system_instructions"):
-            connection.execute(f"ALTER TABLE search_profiles DROP COLUMN {column}")
-        connection.execute("DELETE FROM settings_migrations WHERE version = 9")
-        connection.execute("PRAGMA user_version = 8")
+        # The v12 layout, with a Perplexica profile chosen for research.
+        for ddl in _PERPLEXICA_COLUMNS:
+            connection.execute(f"ALTER TABLE search_profiles ADD COLUMN {ddl}")
+        connection.execute(
+            "INSERT INTO search_profiles (id, name, kind, base_url, max_results, "
+            "timeout_seconds, enabled, last_health, created_at, updated_at, "
+            "chat_model, sources) VALUES ('px', 'Perplexica', 'perplexica', "
+            "'http://127.0.0.1:3000', 10, 20.0, 1, 'unknown', ?, ?, 'qwen', "
+            "'[\"web\"]')",
+            (settings.updated_at.isoformat(), settings.updated_at.isoformat()),
+        )
+        payload = settings.model_dump(mode="json")
+        payload["research"]["selected_search_profile_id"] = "px"
+        payload["research"]["search_backend"] = "perplexica"
+        connection.execute(
+            "UPDATE app_settings SET payload_json = ? WHERE singleton_id = 1",
+            (json.dumps(payload),),
+        )
+        connection.execute("DELETE FROM settings_migrations WHERE version > 12")
+        connection.execute("PRAGMA user_version = 12")
 
     migrated = SettingsStore(db_path)
 
     assert migrated.schema_version == SCHEMA_VERSION
-    profile = migrated.get_search_profile("px")
-    assert profile.name == "Perplexica"
-    assert profile.sources == ["web"]
-    assert profile.system_instructions is None
+    assert [profile.id for profile in migrated.list_search_profiles()] == ["sx"]
+    research = migrated.get_settings().research
+    assert research.selected_search_profile_id is None
+    assert research.search_backend == "disabled"
+    with closing(sqlite3.connect(db_path)) as connection:
+        columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(search_profiles)")
+        }
+    assert not {ddl.split()[0] for ddl in _PERPLEXICA_COLUMNS} & columns
 
 
-def test_an_unreadable_sources_column_falls_back_to_the_default(tmp_path):
-    # Another tool, or a partially written row, must not make the profile
-    # unloadable -- an unparseable value means "unset", not "broken".
+def test_v13_keeps_a_research_choice_that_still_exists(tmp_path):
     db_path = tmp_path / "settings.db"
     store = SettingsStore(db_path)
     store.save_search_profile(
         SearchProfile(
-            id="px",
-            name="Perplexica",
-            kind=SearchProfileKind.PERPLEXICA,
-            base_url="http://127.0.0.1:3000",
-            sources=["academic"],
+            id="sx", name="SearXNG", kind="searxng", base_url="http://127.0.0.1:8080"
         )
     )
+    settings = store.get_settings()
+    settings.research.selected_search_profile_id = "sx"
+    settings.research.search_backend = "searxng"
+    store.save_settings(settings)
     with closing(sqlite3.connect(db_path)) as connection, connection:
-        connection.execute(
-            "UPDATE search_profiles SET sources = 'not json' WHERE id = 'px'"
-        )
+        connection.execute("DELETE FROM settings_migrations WHERE version > 12")
+        connection.execute("PRAGMA user_version = 12")
 
-    assert SettingsStore(db_path).get_search_profile("px").sources == ["web"]
+    research = SettingsStore(db_path).get_settings().research
+
+    assert research.selected_search_profile_id == "sx"
+    assert research.search_backend == "searxng"
 
 
-def test_source_scoping_survives_a_reload(tmp_path):
-    db_path = tmp_path / "settings.db"
-    SettingsStore(db_path).save_search_profile(
-        SearchProfile(
-            id="px",
-            name="Perplexica",
-            kind=SearchProfileKind.PERPLEXICA,
-            base_url="http://127.0.0.1:3000",
-            sources=["academic", "discussions"],
-            system_instructions="Weigh evidence quality explicitly.",
-        )
+def test_perplexica_can_no_longer_be_configured():
+    with pytest.raises(ValidationError):
+        SearchProfileCreate(name="Perplexica", kind="perplexica")
+    with pytest.raises(ValidationError):
+        SearchProfileCreate(name="Scoped", kind="searxng", sources=["academic"])
+
+
+def test_an_old_snapshot_with_perplexica_fields_still_loads():
+    profile = SearchProfile.model_validate(
+        {
+            "name": "SearXNG",
+            "kind": "searxng",
+            "base_url": "http://127.0.0.1:8080",
+            "optimization_mode": "balanced",
+            "sources": ["web"],
+            "system_instructions": None,
+        }
     )
 
-    profile = SettingsStore(db_path).get_search_profile("px")
-    assert profile.sources == ["academic", "discussions"]
-    assert profile.system_instructions == "Weigh evidence quality explicitly."
+    assert profile.kind is SearchProfileKind.SEARXNG
+
+
+def test_a_stored_perplexica_backend_reads_as_disabled():
+    assert ResearchSettings(search_backend="perplexica").search_backend == "disabled"

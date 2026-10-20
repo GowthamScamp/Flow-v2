@@ -14,7 +14,6 @@ from app.settings import (
     MemorySecretStore,
     SearchProfile,
     SearchProfileCreate,
-    SearchProfileKind,
     SettingsService,
     SettingsStore,
 )
@@ -166,28 +165,3 @@ def test_profile_builder_never_falls_back_and_persisted_builder_resolves_selecti
     disabled = SearchProfile(name="Disabled", kind="searxng", enabled=False)
     with pytest.raises(SearchError, match="disabled"):
         build_profile_search_provider(disabled)
-
-
-def test_perplexica_source_scoping_reaches_the_adapter():
-    """A setting the adapter never receives is a setting that does nothing.
-
-    The profile fields and the adapter parameters were added in the same pass,
-    and nothing but this asserts that `build_profile_search_provider` actually
-    carries one to the other.
-    """
-
-    from app.search.perplexica import PerplexicaSearchProvider
-
-    provider = build_profile_search_provider(
-        SearchProfile(
-            name="Scholar",
-            kind=SearchProfileKind.PERPLEXICA,
-            base_url="http://127.0.0.1:3000",
-            sources=["academic", "discussions"],
-            system_instructions="Weigh evidence quality explicitly.",
-        )
-    )
-
-    assert isinstance(provider, PerplexicaSearchProvider)
-    assert provider._sources == ["academic", "discussions"]
-    assert provider._system_instructions == "Weigh evidence quality explicitly."

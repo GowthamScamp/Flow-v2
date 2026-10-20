@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { backend } from "../../api/client";
-import type { Bootstrap, SearchProfile, SearchProfileKind, SearchSource } from "../../api/types";
+import type { Bootstrap, SearchProfile, SearchProfileKind } from "../../api/types";
 import { NumberRow, SelectRow, TextRow, ToggleRow, type DraftProps } from "./rows";
 
 /** Search profiles, the zero-config fallback, and the provenance boundary. */
@@ -30,10 +30,6 @@ export function ResearchSection({
   const [apiKey, setApiKey] = useState("");
   const [maxResults, setMaxResults] = useState(10);
   const [timeoutSeconds, setTimeoutSeconds] = useState(20);
-  const [chatProvider, setChatProvider] = useState("");
-  const [chatModel, setChatModel] = useState("");
-  const [sources, setSources] = useState<SearchSource[]>(["web"]);
-  const [systemInstructions, setSystemInstructions] = useState("");
   const [status, setStatus] = useState<Record<string, string>>({});
   const keyRequired = KEYED_KINDS.has(kind);
 
@@ -64,15 +60,6 @@ export function ResearchSection({
         max_results: maxResults,
         timeout_seconds: timeoutSeconds,
         ...(keyRequired && apiKey.trim() ? { api_key: apiKey.trim() } : {}),
-        ...(kind === "perplexica" && chatProvider.trim() && chatModel.trim()
-          ? { chat_provider: chatProvider.trim(), chat_model: chatModel.trim() }
-          : {}),
-        // Only sent for the provider that has a corpus concept: the others
-        // would be storing a setting that can never take effect.
-        ...(kind === "perplexica" ? { sources } : {}),
-        ...(kind === "perplexica" && systemInstructions.trim()
-          ? { system_instructions: systemInstructions.trim() }
-          : {}),
       });
       setApiKey("");
       setAdding(false);
@@ -221,13 +208,11 @@ export function ResearchSection({
           <SelectRow
             label="Search service"
             value={kind}
-            options={["tavily", "exa", "brave", "perplexica", "searxng", "duckduckgo"]}
+            options={["tavily", "exa", "brave", "searxng", "duckduckgo"]}
             onChange={(value) => {
               const next = value as SearchProfileKind;
               setKind(next);
               setApiKey("");
-              setChatProvider("");
-              setChatModel("");
               setName(SEARCH_KIND_DEFAULTS[next].name);
               setBaseUrl(SEARCH_KIND_DEFAULTS[next].baseUrl);
             }}
@@ -251,60 +236,6 @@ export function ResearchSection({
                 onChange={(event) => setApiKey(event.target.value)}
               />
             </label>
-          )}
-          {kind === "perplexica" && (
-            <>
-              <TextRow
-                label="Chat provider id (optional)"
-                value={chatProvider}
-                onChange={setChatProvider}
-                mono
-              />
-              <TextRow
-                label="Chat model key (optional)"
-                value={chatModel}
-                onChange={setChatModel}
-                mono
-              />
-              <fieldset className="source-scope">
-                <legend>Search these sources</legend>
-                <p className="settings-hint">
-                  Restrict what Perplexica draws on. Academic reaches peer-reviewed work;
-                  discussions reaches community threads. At least one is required.
-                </p>
-                {(["web", "academic", "discussions"] as SearchSource[]).map((source) => {
-                  const checked = sources.includes(source);
-                  return (
-                    <label key={source}>
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() =>
-                          setSources((current) => {
-                            const next = checked
-                              ? current.filter((item) => item !== source)
-                              : [...current, source];
-                            // Clearing the last one is not "search everything";
-                            // Perplexica rejects an empty list outright.
-                            return next.length ? next : current;
-                          })
-                        }
-                      />
-                      {source}
-                    </label>
-                  );
-                })}
-              </fieldset>
-              <label className="settings-field">
-                <span>Answering instructions (optional)</span>
-                <textarea
-                  rows={3}
-                  value={systemInstructions}
-                  placeholder="e.g. Answer as an analyst. Separate verified evidence from inference, and say what is unresolved."
-                  onChange={(event) => setSystemInstructions(event.target.value)}
-                />
-              </label>
-            </>
           )}
           <NumberRow
             label="Maximum results"
@@ -427,8 +358,8 @@ export function ResearchSection({
         <strong>Provenance boundary</strong>
         <p>
           Private and metadata addresses are blocked for hosted services, redirects are revalidated,
-          downloads are bounded, and notes must cite fetched source excerpts. A provider&apos;s
-          synthesized answer is treated as a lead to verify, never as evidence.
+          downloads are bounded, and notes must cite fetched source excerpts: a search result is a
+          lead to read, never evidence on its own.
         </p>
       </div>
     </div>
@@ -442,7 +373,6 @@ const SEARCH_KIND_DEFAULTS: Record<SearchProfileKind, { name: string; baseUrl: s
   exa: { name: "Exa", baseUrl: "https://api.exa.ai" },
   brave: { name: "Brave Search", baseUrl: "https://api.search.brave.com" },
   searxng: { name: "Local SearXNG", baseUrl: "http://127.0.0.1:8080" },
-  perplexica: { name: "Perplexica", baseUrl: "http://127.0.0.1:3000" },
   duckduckgo: { name: "DuckDuckGo", baseUrl: "https://html.duckduckgo.com" },
 };
 
@@ -452,11 +382,9 @@ const SEARCH_KIND_HINT: Record<SearchProfileKind, string> = {
   exa: "Exa's search API, which returns page text with each result. Requires an API key, stored in the OS credential store and sent only to api.exa.ai.",
   brave:
     "Brave's independent web index. Requires a Search API key, stored in the OS credential store and sent only to api.search.brave.com.",
-  perplexica:
-    "Perplexica is self-hosted and returns a synthesized answer with cited sources. Point this at your instance (localhost is expected); its own provider keys stay in Perplexica.",
   searxng: "A trusted SearXNG instance you host. No API key is sent.",
   duckduckgo:
-    "The built-in no-key fallback. Best effort — DuckDuckGo may rate-limit automated queries, so prefer Tavily or Perplexica as the primary.",
+    "The built-in no-key fallback. Best effort — DuckDuckGo may rate-limit automated queries, so prefer Tavily, Exa or Brave as the primary.",
 };
 
 const SEARCH_KIND_BADGE: Record<SearchProfileKind, string> = {
@@ -464,6 +392,5 @@ const SEARCH_KIND_BADGE: Record<SearchProfileKind, string> = {
   exa: "EX",
   brave: "BR",
   searxng: "SX",
-  perplexica: "PX",
   duckduckgo: "DG",
 };

@@ -32,7 +32,7 @@ export function researchCapability(settings: Bootstrap["settings"]): ResearchCap
       title: "Built-in web search",
       detail:
         "No search service is configured, so research falls back to DuckDuckGo. " +
-        "It works, but it is best effort -- add Tavily or Perplexica for reliable results.",
+        "It works, but it is best effort -- add Tavily, Exa or Brave for reliable results.",
     };
   }
   return {

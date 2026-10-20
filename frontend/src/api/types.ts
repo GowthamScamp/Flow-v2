@@ -1,11 +1,6 @@
 /** The two model providers (ADR-035). */
 export type ProviderKind = "ollama" | "openrouter";
-export type SearchProfileKind =
-  "tavily" | "searxng" | "perplexica" | "duckduckgo" | "exa" | "brave";
-
-/** Which corpora Perplexica searches. Other providers have no corpus concept. */
-export type SearchSource = "web" | "academic" | "discussions";
-export type SearchOptimizationMode = "speed" | "balanced" | "quality";
+export type SearchProfileKind = "tavily" | "searxng" | "duckduckgo" | "exa" | "brave";
 export type SearchProfileHealth = "unknown" | "healthy" | "unhealthy";
 export type PermissionMode = "supervised" | "strict" | "auto_edit" | "full";
 export type PermissionDecision = "allow" | "ask" | "deny";
@@ -187,13 +182,6 @@ export interface SearchProfile {
   base_url: string;
   max_results: number;
   timeout_seconds: number;
-  chat_provider: string | null;
-  chat_model: string | null;
-  embedding_provider: string | null;
-  embedding_model: string | null;
-  optimization_mode: SearchOptimizationMode;
-  sources: SearchSource[];
-  system_instructions: string | null;
   enabled: boolean;
   last_health: SearchProfileHealth;
   last_error: string | null;
@@ -212,13 +200,6 @@ export interface SearchProfileCreateInput {
   api_key?: string;
   max_results?: number;
   timeout_seconds?: number;
-  chat_provider?: string;
-  chat_model?: string;
-  embedding_provider?: string;
-  embedding_model?: string;
-  optimization_mode?: SearchOptimizationMode;
-  sources?: SearchSource[];
-  system_instructions?: string;
   enabled?: boolean;
 }
 
@@ -229,13 +210,6 @@ export interface SearchProfileUpdateInput {
   clear_api_key?: boolean;
   max_results?: number;
   timeout_seconds?: number;
-  chat_provider?: string;
-  chat_model?: string;
-  embedding_provider?: string;
-  embedding_model?: string;
-  optimization_mode?: SearchOptimizationMode;
-  sources?: SearchSource[];
-  system_instructions?: string;
   enabled?: boolean;
 }
 
@@ -292,8 +266,7 @@ export interface AppSettings {
   };
   research: {
     selected_search_profile_id: string | null;
-    search_backend:
-      "disabled" | "tavily" | "searxng" | "perplexica" | "duckduckgo" | "exa" | "brave";
+    search_backend: "disabled" | "tavily" | "searxng" | "duckduckgo" | "exa" | "brave";
     searxng_base_url: string | null;
     max_sources: number;
     fetch_timeout_seconds: number;

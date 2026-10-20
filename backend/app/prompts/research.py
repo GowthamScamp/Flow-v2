@@ -78,17 +78,8 @@ _CITATION_RULE = (
     "failure."
 )
 
-_ANSWER_ENGINE_RULE = (
-    "Some search providers return a synthesized answer "
-    "alongside their results, with\n"
-    "sources marked [sN]. Treat that answer as a LEAD, not "
-    "as evidence: it orients your research, but before\n"
-    "citing any load-bearing claim from it you must "
-    "fetch_page the underlying source and confirm the claim "
-    "in\n"
-    "the actual page text. Registered [sN] sources become "
-    "citeable only after you have read them. Search may\n"
-    "also transparently fall back to a secondary provider "
+_FALLBACK_RULE = (
+    "Search may transparently fall back to a secondary provider "
     "when the primary is unavailable — the provenance\n"
     "rules are identical regardless of which provider "
     "served the query."
@@ -124,6 +115,6 @@ def research_system_prompt(*, web_available: bool = True) -> str:
         PLANNING_DISCIPLINE,
         _ANALYST_REPORT,
         _CITATION_RULE,
-        _ANSWER_ENGINE_RULE,
+        _FALLBACK_RULE,
         VERIFY_BEFORE_DONE,
     )

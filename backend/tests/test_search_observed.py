@@ -6,12 +6,7 @@ from typing import cast
 
 import pytest
 
-from app.search.base import (
-    AnswerSearchProvider,
-    SearchError,
-    SearchResponse,
-    SearchResult,
-)
+from app.search.base import SearchError, SearchResult
 from app.search.duckduckgo import DuckDuckGoSearchProvider
 from app.search.observed import observe_search_health, unwrap_observed
 from app.search.select import wrap_with_fallback
@@ -34,23 +29,6 @@ class _Plain:
         return [RESULT]
 
 
-class _Answering(_Plain):
-    name = "perplexica"
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.sources = ["web"]
-        self.seen_sources: list[str] | None = None
-
-    async def search_with_answer(
-        self, query: str, *, max_results: int = 5, sources: list[str] | None = None
-    ) -> SearchResponse:
-        self.seen_sources = sources
-        return SearchResponse(
-            results=[RESULT], answer="An answer.", provider_name=self.name
-        )
-
-
 class _Recorder:
     def __init__(self) -> None:
         self.outcomes: list[tuple[bool, str | None]] = []
@@ -65,7 +43,6 @@ async def test_reports_success_and_returns_results_unchanged() -> None:
 
     assert await provider.search("q") == [RESULT]
     assert provider.name == "searxng"
-    assert provider.sources is None
     assert recorder.outcomes == [(True, None)]
 
 
@@ -76,22 +53,6 @@ async def test_reports_failure_and_reraises_the_original_error() -> None:
     with pytest.raises(SearchError, match="502"):
         await provider.search("q")
     assert recorder.outcomes == [(False, "upstream returned 502")]
-
-
-async def test_answer_capability_and_corpora_survive_the_wrapper() -> None:
-    recorder = _Recorder()
-    inner = _Answering()
-    provider = observe_search_health(inner, recorder)
-
-    assert isinstance(provider, AnswerSearchProvider)
-    assert not isinstance(
-        observe_search_health(_Plain(), recorder), AnswerSearchProvider
-    )
-    assert provider.sources == ["web"]
-    response = await provider.search_with_answer("q", sources=["academic"])
-    assert response.answer == "An answer."
-    assert inner.seen_sources == ["academic"]
-    assert recorder.outcomes == [(True, None)]
 
 
 def test_an_observed_duckduckgo_profile_is_not_chained_behind_itself() -> None:
