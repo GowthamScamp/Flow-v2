@@ -61,7 +61,7 @@ from . import config as config_module
 from .agent.budget import Budget
 from .agent.cancel import CancelToken
 from .agent.content import ContentPart, content_text
-from .agent.events import AgentEvent, ChatMessage
+from .agent.events import AgentEvent, ChatMessage, ToolResultEvent
 from .agent.factory import (
     build_coding_loop,
     build_general_loop,
@@ -82,6 +82,7 @@ from .llm.base import LLMClient
 from .llm.controls import ReasoningOptions
 from .llm.errors import ProviderError
 from .llm.factory import build_provider_client, client_options
+from .llm.http_utils import ProviderProtocolError
 from .llm.ollama_client import OllamaClient
 from .llm.ollama_runtime import RuntimeState
 from .llm.provider_service import ProviderRuntimeService
@@ -636,6 +637,17 @@ def _message_to_wire(m: ChatMessage) -> dict[str, Any]:
     }
 
 
+def _search_unavailable(event: ToolResultEvent) -> bool:
+    """Whether a tool result means web search itself is down for this run.
+
+    Only a failed search does. A page Flow may not read -- refused by its
+    robots.txt, missing, too large -- is that source's outcome, and used to
+    announce that web verification was gone for the whole run (B-099).
+    """
+
+    return event.name == "web_search" and not event.ok
+
+
 #: A prompt sent this soon after a conversation opens needs no preparation:
 #: its own turn reads the conversation.
 PREPARE_DELAY_S = 1.0
@@ -1034,7 +1046,7 @@ class _Connection:
                 tokens,
                 time.monotonic() - started,
             )
-        except ProviderError:
+        except (ProviderError, ProviderProtocolError):
             _log.info("Preparing the local model failed", exc_info=True)
 
     async def stop_preparing(self) -> None:
@@ -1113,6 +1125,10 @@ class _Connection:
                     recency=options.recency if options else None,
                 ),
                 source_urls=tuple(options.source_urls) if options else (),
+                # A property of the models, set when the pipeline was built: on
+                # a local model the workers take turns (ADR-036). Each run used
+                # to put it back to three (B-097).
+                worker_concurrency=pipeline.worker_concurrency,
             )
         )
 
@@ -2127,11 +2143,7 @@ class _Connection:
                                 "web_search_available": self._research_web_available,
                             },
                         )
-                    elif (
-                        event.type == "tool_result"
-                        and event.name in {"web_search", "fetch_page"}
-                        and not event.ok
-                    ):
+                    elif event.type == "tool_result" and _search_unavailable(event):
                         self._research_failure_count += 1
                         has_evidence = bool(
                             self._research_notes is not None

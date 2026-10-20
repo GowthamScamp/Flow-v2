@@ -46,6 +46,7 @@ from ..llm.base import LLMClient
 from ..tools.base import ToolContext
 from ..tools.registry import ToolRegistry
 from ..tools.research.notes import Note, NotesStore, SourceMeta
+from ..tools.research.read_source import best_quotes
 from ..usage import CallModel, CallPurpose, ModelCallRecord
 from . import prompts
 from .presets import Preset, estimate_cost
@@ -176,6 +177,13 @@ class UserFile:
 
 #: The text of the attachments with these ids (the ws layer reads them).
 UserFileLoader = Callable[[list[str]], Awaitable[list[UserFile]]]
+
+
+#: Tools whose successful call means a worker has read that source.
+_READING_TOOLS = frozenset({"fetch_page", "read_source"})
+#: Quotes kept from a page a worker read but did not quote, and per worker.
+_KEPT_QUOTES_PER_SOURCE = 2
+_KEPT_QUOTES_PER_WORKER = 4
 
 
 @dataclass
@@ -318,6 +326,12 @@ class ResearchPipeline:
         """Per-run settings (the preset and budgets the user chose)."""
 
         self._config = config
+
+    @property
+    def worker_concurrency(self) -> int:
+        """How many workers run at once, as the session's models allow."""
+
+        return self._config.worker_concurrency
 
     @property
     def awaiting_plan(self) -> bool:
@@ -1022,6 +1036,9 @@ class ResearchPipeline:
             )
         failure: str | None = None
         summary: list[str] = []
+        # What this worker read, by call: kept as evidence if it quotes nothing.
+        reading: dict[str, str] = {}
+        read: list[str] = []
         try:
             async for event in loop.run_turn(
                 f"Research brief: {brief}\n\nYour sub-question: {item.text}{guidance}",
@@ -1029,7 +1046,13 @@ class ResearchPipeline:
             ):
                 if event.type in {"tool_call", "tool_result", "retry"}:
                     self._emit(event)
+                    if event.type == "tool_call" and event.name in _READING_TOOLS:
+                        target = event.args.get("url") or event.args.get("source")
+                        if isinstance(target, str):
+                            reading[event.tool_call_id] = target
                     if event.type == "tool_result":
+                        if event.ok and event.tool_call_id in reading:
+                            read.append(reading[event.tool_call_id])
                         self._progress()
                         if self._budget_spent(interrupting=True) is not None:
                             token.cancel()
@@ -1043,14 +1066,56 @@ class ResearchPipeline:
         item.notes = sum(
             1 for note in self._notes.run_notes() if note.question == item.text
         )
+        kept = 0
+        if not item.notes and read:
+            kept = await self._keep_read_evidence(item, read)
+            item.notes = kept
         item.summary = "".join(summary).strip()[:600]
         item.status = "failed" if failure and not item.notes else "done"
-        self._emit(
-            ResearchEvent(
-                "worker",
-                {**asdict(item), "error": failure} if failure else asdict(item),
-            )
-        )
+        data = asdict(item)
+        if failure:
+            data["error"] = failure
+        if kept:
+            data["kept_quotes"] = kept
+        self._emit(ResearchEvent("worker", data))
+
+    async def _keep_read_evidence(self, item: SubQuestion, read: list[str]) -> int:
+        """Quote the pages a worker read but did not quote (B-098, ADR-038).
+
+        A small local model often reads the right pages and ends without
+        calling save_note, which left the run with no evidence at all and a
+        report from model knowledge. The passages of those pages that best
+        answer the sub-question are kept instead -- verbatim, through the same
+        persistence as save_note -- so the report and its claim check rest on
+        text this run actually fetched.
+        """
+
+        context = self._question_context(item.text)
+        kept = 0
+        for target in dict.fromkeys(read):
+            source = self._notes.source_for(target)
+            if (
+                source is None
+                or not self._notes.source_fetched_this_run(source)
+                or not source.content.strip()
+            ):
+                continue
+            for quote in best_quotes(
+                source.content, item.text, count=_KEPT_QUOTES_PER_SOURCE
+            ):
+                note = self._notes.add(
+                    quote,
+                    source.url,
+                    excerpt=quote,
+                    locator=source.title,
+                    question=item.text,
+                )
+                if context.persist_note is not None:
+                    await context.persist_note(note)
+                kept += 1
+            if kept >= _KEPT_QUOTES_PER_WORKER:
+                break
+        return kept
 
     def _question_context(self, question: str) -> ToolContext:
         base = self._conversation.tool_context

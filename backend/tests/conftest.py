@@ -41,6 +41,25 @@ os.environ.setdefault("FLOW_ALLOW_NO_AUTH", "1")
 os.environ.setdefault("FLOW_MANAGE_LOCAL_MODELS", "0")
 
 
+@pytest.fixture(autouse=True)
+def _duckduckgo_without_waiting(monkeypatch):
+    """No real backoff or pacing in tests, and no DuckDuckGo block carried from
+    one test into the next. Tests of the waiting itself patch over this."""
+
+    from app.search import duckduckgo
+
+    async def no_sleep(seconds: float) -> None:
+        del seconds
+
+    class NoPacer:
+        async def wait(self, url: str) -> None:
+            del url
+
+    monkeypatch.setattr(duckduckgo, "_sleep", no_sleep)
+    monkeypatch.setattr(duckduckgo, "_pacer", lambda: NoPacer())
+    monkeypatch.setattr(duckduckgo, "_blocked_until", 0.0)
+
+
 @pytest.fixture
 def scripted_headless(monkeypatch):
     """Explicit opt-in for loop/transport tests that need the echo test client.

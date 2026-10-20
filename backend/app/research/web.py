@@ -42,6 +42,8 @@ HOST_INTERVALS_S: dict[str, float] = {
     "en.wikipedia.org": 0.2,
     "api.exa.ai": 0.2,
     "api.search.brave.com": 1.0,
+    # The no-key HTML endpoint blocks a burst of automated queries (B-100).
+    "html.duckduckgo.com": 2.0,
 }
 _ROBOTS_TTL_S = 3_600.0
 _PAGE_TTL_S = 24 * 3_600.0

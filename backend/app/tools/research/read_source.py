@@ -99,6 +99,56 @@ def best_passages(
     return passages
 
 
+#: A sentence ends at ., ! or ? followed by whitespace ("1.0" does not).
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+
+
+def _sentence_spans(text: str) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = []
+    start = 0
+    for match in _SENTENCE_END.finditer(text):
+        spans.append((start, match.start()))
+        start = match.end()
+    spans.append((start, len(text)))
+    return [(begin, end) for begin, end in spans if text[begin:end].strip()]
+
+
+def best_quotes(
+    text: str, query: str, *, count: int = 2, limit: int = 400
+) -> list[str]:
+    """Up to ``count`` verbatim quotes of at most ``limit`` characters that best
+    answer ``query``: the best-matching passages, each narrowed to the run of
+    whole sentences in it holding the most of the query's words.
+
+    Every quote is a slice of ``text``, so it passes save_note's check that an
+    excerpt appears in the fetched source.
+    """
+
+    terms = [
+        word
+        for word in dict.fromkeys(_WORD.findall(query.lower()))
+        if word not in _STOP
+    ]
+    quotes: list[str] = []
+    for _offset, passage in best_passages(text, query, count=count):
+        spans = _sentence_spans(passage)
+        best, best_score = "", 0
+        for first, (begin, end) in enumerate(spans):
+            last = end
+            for _start, stop in spans[first + 1 :]:
+                if stop - begin > limit:
+                    break
+                last = stop
+            quote = passage[begin : min(last, begin + limit)].strip()
+            lower = quote.lower()
+            score = sum(1 for term in terms if term in lower)
+            if score > best_score:
+                best, best_score = quote, score
+        if best and best not in quotes:
+            quotes.append(best)
+    return quotes
+
+
 def _int(value: Any, fallback: int) -> int:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return fallback

@@ -14,11 +14,14 @@ be redirected at an internal service.
 from __future__ import annotations
 
 import asyncio
+import time
 from html.parser import HTMLParser
+from typing import Protocol
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import httpx
 
+from ..research.web import HostPacer, current_policy
 from .base import SearchError, SearchFilters, SearchResult, scoped_search
 from .http_limits import SearchResponseTooLarge, request_bounded
 
@@ -34,6 +37,41 @@ _MAX_RESPONSE_BYTES = 2_000_000
 _MAX_TITLE_CHARS = 500
 _MAX_URL_CHARS = 4_000
 _MAX_SNIPPET_CHARS = 20_000
+
+#: Seconds to wait before each retry while DuckDuckGo rate-limits this
+#: client. It blocks a burst of automated queries for a few seconds, and three
+#: research workers searching at once were such a burst (B-100).
+RATE_LIMIT_BACKOFF_S: tuple[float, ...] = (3.0, 8.0)
+#: Once a query has waited out its backoff and is still blocked, DuckDuckGo
+#: is left alone this long: every query in the meantime fails at once, naming
+#: the key-free alternatives, instead of each spending the backoff again.
+BLOCK_PAUSE_S = 60.0
+#: ``time.monotonic()`` until which DuckDuckGo is left alone.
+_blocked_until = 0.0
+
+_RATE_LIMITED = (
+    "DuckDuckGo is rate-limiting automated queries right now. Do not repeat "
+    "the search: use search_wikipedia or search_papers, or fetch_page a page "
+    "you know; a Tavily, Exa, Brave or SearXNG search profile avoids this."
+)
+
+
+class _Pacer(Protocol):
+    async def wait(self, url: str) -> None: ...
+
+
+#: Spaces queries when no research fetch policy is installed (tests, tools).
+_FALLBACK_PACER = HostPacer()
+
+
+def _pacer() -> _Pacer:
+    policy = current_policy()
+    return policy.pacer if policy is not None else _FALLBACK_PACER
+
+
+async def _sleep(seconds: float) -> None:
+    await asyncio.sleep(seconds)
+
 
 # The html endpoint serves an empty shell to unknown user agents.
 _USER_AGENT = (
@@ -150,9 +188,33 @@ class DuckDuckGoSearchProvider:
     async def _search_once(
         self, query: str, limit: int, window: str | None
     ) -> list[SearchResult]:
+        global _blocked_until
+        remaining = _blocked_until - time.monotonic()
+        if remaining > 0:
+            raise SearchError(
+                "DuckDuckGo is rate-limiting automated queries from this computer "
+                f"for about {remaining:.0f} s more. Do not repeat the search: use "
+                "search_wikipedia or search_papers, or fetch_page a page you know; "
+                "a Tavily, Exa, Brave or SearXNG profile avoids this."
+            )
         form = {"q": query, "kl": "wt-wt"}
         if window:
             form["df"] = window
+        for delay in (0.0, *RATE_LIMIT_BACKOFF_S):
+            if delay:
+                # Waiting out the block, then asking once more, answers far more
+                # often than failing the worker's search at once.
+                await _sleep(delay)
+            body = await self._post(form)
+            if body is not None:
+                return self._parse(body, limit)
+        _blocked_until = time.monotonic() + BLOCK_PAUSE_S
+        raise SearchError(_RATE_LIMITED)
+
+    async def _post(self, form: dict[str, str]) -> str | None:
+        """The results page, or None while DuckDuckGo rate-limits this client."""
+
+        await _pacer().wait(_ENDPOINT)
         try:
             async with asyncio.timeout(self._timeout_seconds):
                 async with httpx.AsyncClient(timeout=self._timeout_seconds) as client:
@@ -180,21 +242,16 @@ class DuckDuckGoSearchProvider:
             raise SearchError(f"could not reach DuckDuckGo: {exc}") from exc
 
         if resp.status_code in {202, 403, 429}:
-            raise SearchError(
-                "DuckDuckGo is rate-limiting automated queries right now; retry "
-                "later, or configure a Tavily, Exa, Brave or SearXNG search "
-                "profile for reliable results."
-            )
+            return None
         if resp.status_code != 200:
             raise SearchError(f"DuckDuckGo returned HTTP {resp.status_code}.")
-
         body = resp.text
+        # Its challenge page: the same block, served as a 200.
         if "anomaly-modal" in body or "challenge-form" in body:
-            raise SearchError(
-                "DuckDuckGo flagged this client as automated; configure a Tavily, "
-                "Exa, Brave or SearXNG search profile for reliable results."
-            )
+            return None
+        return body
 
+    def _parse(self, body: str, limit: int) -> list[SearchResult]:
         parser = _DDGResultParser()
         try:
             parser.feed(body)

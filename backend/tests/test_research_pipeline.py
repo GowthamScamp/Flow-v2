@@ -67,11 +67,13 @@ class RoleModel:
         *,
         route: str = "research",
         save_notes: bool = True,
+        read_pages: bool = True,
         worker_extra: list[ToolCall] | None = None,
         sub_questions: list[str] | None = None,
     ) -> None:
         self.route = route
         self.save_notes = save_notes
+        self.read_pages = read_pages
         self.worker_extra = worker_extra or []
         self.sub_questions = sub_questions or ["When was Rust 1.0 released?"]
         self.worker_prompts: list[str] = []
@@ -96,7 +98,7 @@ class RoleModel:
             self.worker_prompts.append(user)
             step = len(tool_messages)
             calls: list[ToolCall] = []
-            if step == 0:
+            if step == 0 and self.read_pages:
                 calls = [
                     ToolCall("w-fetch", "fetch_page", json.dumps({"url": PAGE_URL})),
                     *self.worker_extra,
@@ -236,7 +238,9 @@ def test_every_model_call_is_booked_under_its_role():
 def test_a_run_with_no_evidence_is_not_a_cited_report():
     """B-031: no stored evidence must never complete as a sourced success."""
 
-    pipeline, _conversation, _notes = _pipeline(RoleModel(save_notes=False))
+    pipeline, _conversation, _notes = _pipeline(
+        RoleModel(save_notes=False, read_pages=False)
+    )
     asyncio.run(_collect(pipeline, "When was Rust 1.0 released?"))
 
     report = pipeline.last_report
