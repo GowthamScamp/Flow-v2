@@ -1100,9 +1100,12 @@ class ResearchPipeline:
                 or not source.content.strip()
             ):
                 continue
-            for quote in best_quotes(
-                source.content, item.text, count=_KEPT_QUOTES_PER_SOURCE
-            ):
+            # The worker's allowance, not only the page's (B-108): checked only
+            # between pages, a page could take it past four.
+            allowance = min(_KEPT_QUOTES_PER_SOURCE, _KEPT_QUOTES_PER_WORKER - kept)
+            for quote in best_quotes(source.content, item.text, count=allowance)[
+                :allowance
+            ]:
                 note = self._notes.add(
                     quote,
                     source.url,

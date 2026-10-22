@@ -123,6 +123,58 @@ def test_a_worker_that_read_nothing_still_has_no_evidence():
     assert not report.grounded and report.basis == "model_knowledge"
 
 
+def test_a_worker_keeps_at_most_four_quotes(monkeypatch):
+    """ADR-038: two per page and four per worker. The cap was checked only
+    between pages, so three one-quote pages and a two-quote page kept five
+    (B-108)."""
+
+    import json
+
+    from app.agent.events import ToolCall
+    from tests import test_research_pipeline
+
+    names = ("second", "third", "fourth")
+    extra = [f"https://example.org/page-{name}" for name in names]
+    pages = {
+        url: (
+            "<html><head><title>Rust</title></head><body><article><p>"
+            f"Rust 1.0 was released on May 15, 2015, the {name} page says, "
+            "after years of development at Mozilla Research.</p>"
+            "</article></body></html>"
+        )
+        for url, name in zip(extra, names, strict=True)
+    }
+
+    original = test_research_pipeline.corpus
+
+    async def corpus(url: str) -> tuple[str, str]:
+        if url in pages:
+            return pages[url], "text/html"
+        return await original(url)
+
+    def quotes(text: str, query: str, *, count: int = 2, limit: int = 400) -> list[str]:
+        del query, limit
+        wanted = 2 if "fourth" in text else 1
+        return [text[:30], text[30:60]][:wanted][:count]
+
+    monkeypatch.setattr(test_research_pipeline, "corpus", corpus)
+    monkeypatch.setattr("app.research.pipeline.best_quotes", quotes)
+    model = RoleModel(
+        save_notes=False,
+        worker_extra=[
+            ToolCall(f"w-extra-{index}", "fetch_page", json.dumps({"url": url}))
+            for index, url in enumerate(extra)
+        ],
+    )
+    pipeline, _conversation, notes = _pipeline(model)
+
+    asyncio.run(_collect(pipeline, "When was Rust 1.0 released?"))
+
+    kept = notes.run_notes()
+    assert len({note.source for note in kept}) == 4
+    assert len(kept) == 4
+
+
 def test_kept_quotes_are_whole_sentences_that_answer():
     text = (
         "Rust is a systems language. Its compiler is written in Rust. "

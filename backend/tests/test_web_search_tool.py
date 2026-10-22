@@ -113,3 +113,85 @@ def test_a_failed_search_can_be_asked_again():
 
     assert retried.ok and retried.output.startswith("1. Alpha")
     assert provider.calls == 2
+
+
+def test_a_new_turn_may_search_again():
+    """An edit, a regenerate or a compaction can take a turn's results out of
+    view, so the repeat guard lasts one turn (B-107)."""
+
+    calls: list[str] = []
+
+    class _Counting(_PlainProvider):
+        async def search(self, query: str, *, max_results: int = 5):
+            calls.append(query)
+            return await super().search(query, max_results=max_results)
+
+    tool = WebSearchTool()
+    ctx = ToolContext(search_provider=_Counting(), notes=NotesStore())
+    asyncio.run(tool.execute({"query": "q"}, ctx))
+
+    tool.start_turn()
+    again = asyncio.run(tool.execute({"query": "q"}, ctx))
+
+    assert calls == ["q", "q"]
+    assert again.output.startswith("1. Alpha")
+
+
+def test_each_turn_of_a_conversation_reaches_the_engine():
+    """In chat and coding one tool serves the whole conversation."""
+
+    import json
+
+    from app.agent.events import ChatMessage, ToolCall
+    from app.agent.loop import AgentLoop
+    from app.llm.base import CompletionResult, StreamDone
+    from app.tools.registry import ToolRegistry
+
+    calls: list[str] = []
+
+    class _Counting(_PlainProvider):
+        async def search(self, query: str, *, max_results: int = 5):
+            calls.append(query)
+            return await super().search(query, max_results=max_results)
+
+    class _SearchingModel:
+        """Searches the same query at the start of every turn, then answers."""
+
+        name = "searching"
+
+        async def stream(self, request):
+            answered = request.messages[-1].role == "tool"
+            tool_calls = (
+                []
+                if answered
+                else [ToolCall("s1", "web_search", json.dumps({"query": "rust 1.0"}))]
+            )
+            yield StreamDone(
+                CompletionResult(
+                    message=ChatMessage(
+                        role="assistant",
+                        content="done" if answered else None,
+                        tool_calls=tool_calls,
+                    ),
+                    stop_reason="end_turn" if answered else "tool_calls",
+                )
+            )
+
+    registry = ToolRegistry(
+        ToolContext(
+            search_provider=_Counting(),
+            notes=NotesStore(),
+            permission_policy={"external_apis": "allow"},
+        )
+    )
+    registry.register(WebSearchTool())
+    loop = AgentLoop(_SearchingModel(), registry, "You are a test agent.")
+
+    async def two_turns() -> None:
+        for prompt in ("first", "second"):
+            async for _ in loop.run_turn(prompt):
+                pass
+
+    asyncio.run(two_turns())
+
+    assert calls == ["rust 1.0", "rust 1.0"]

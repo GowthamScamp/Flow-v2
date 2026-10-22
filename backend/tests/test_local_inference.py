@@ -311,6 +311,38 @@ async def test_research_is_not_prepared(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_a_failed_repository_map_fails_no_turn(tmp_path):
+    """The map is optional; a failure kept in the shared setup failed every
+    later turn of the conversation (B-106)."""
+
+    store = SessionStore(tmp_path / "sessions.db")
+    session = await store.create_session("coding")
+    client = _Recorder()
+    connection = _Connection(
+        _Socket(),
+        build_loop(llm=client),
+        store=store,
+        session_id=session,
+        mode="coding",
+        audit_enabled=False,
+    )
+    calls = 0
+
+    async def broken_map() -> None:
+        nonlocal calls
+        calls += 1
+        raise RuntimeError("the graph could not be read")
+
+    connection.set_before_first_turn(broken_map)
+
+    await connection.run_prompt("first")
+    await connection.run_prompt("second")
+
+    assert calls == 1
+    assert len(client.requests) == 2
+
+
+@pytest.mark.asyncio
 async def test_a_local_model_writes_no_title(tmp_path):
     store = SessionStore(tmp_path / "sessions.db")
     session = await store.create_session("chat", "hello")

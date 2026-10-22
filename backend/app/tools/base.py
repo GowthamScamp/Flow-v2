@@ -15,7 +15,7 @@ import abc
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from enum import Enum, StrEnum
-from typing import TYPE_CHECKING, Any, ClassVar, Literal
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
     from ..agent.plan import PlanStore
@@ -228,6 +228,14 @@ class ToolContext:
         if capability == primary:
             return self.tool_permissions.get(self.current_tool_name or "", base)
         return base
+
+
+@runtime_checkable
+class TurnScoped(Protocol):
+    """A tool that remembers what the current user turn did -- results the
+    model can still see -- and forgets it when the next turn begins."""
+
+    def start_turn(self) -> None: ...
 
 
 class Tool(abc.ABC):

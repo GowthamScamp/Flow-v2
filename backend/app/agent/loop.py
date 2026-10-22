@@ -845,6 +845,7 @@ class AgentLoop:
     ) -> AsyncGenerator[AgentEvent, None]:
         self._history.append(ChatMessage(role="user", content=user_message))
         self._compactions_this_turn = 0
+        self._tools.start_turn()
 
         consecutive_tool_errors = 0
 

@@ -980,13 +980,28 @@ class _Connection:
         self._model_titles = False
 
     async def _first_turn_setup(self) -> None:
-        """Run the before-first-turn hook once, for a turn or a preparation."""
+        """Run the before-first-turn hook once, for a turn or a preparation.
+
+        The hook (the repository map) only improves the instructions, so a
+        failure is logged and the conversation goes without. Kept failed in
+        the shared future, it failed every later turn as well (B-106).
+        """
 
         if self._first_turn_task is None:
             hook, self._before_first_turn = self._before_first_turn, None
             if hook is None:
                 return
-            self._first_turn_task = asyncio.ensure_future(hook())
+
+            async def run(setup: Callable[[], Awaitable[None]]) -> None:
+                try:
+                    await setup()
+                except Exception:
+                    _log.warning(
+                        "The first-turn setup failed; continuing without it",
+                        exc_info=True,
+                    )
+
+            self._first_turn_task = asyncio.ensure_future(run(hook))
         await asyncio.shield(self._first_turn_task)
 
     async def _ensure_local_model(self) -> None:

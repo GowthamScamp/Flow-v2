@@ -28,6 +28,7 @@ from .base import (
     ToolContext,
     ToolOutputCallback,
     ToolResult,
+    TurnScoped,
 )
 from .validate import validate_against_schema
 
@@ -93,6 +94,12 @@ class ToolRegistry:
     def schemas(self) -> list[dict[str, Any]]:
         """Advertised signatures for every registered tool, for the model."""
         return [t.schema() for t in self._tools.values()]
+
+    def start_turn(self) -> None:
+        """Tell the tools that keep per-turn state that a new turn has begun."""
+        for tool in self._tools.values():
+            if isinstance(tool, TurnScoped):
+                tool.start_turn()
 
     def set_output_callback(self, callback: ToolOutputCallback | None) -> None:
         self._ctx.emit_output = callback

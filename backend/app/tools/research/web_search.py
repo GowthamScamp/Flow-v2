@@ -34,8 +34,14 @@ class WebSearchTool(Tool):
     }
 
     def __init__(self) -> None:
-        # Searches this tool already ran: one worker's, or one conversation's.
+        # Searches this turn already ran, whose results the model can still
+        # see. A research worker's run is one turn. In chat and coding the tool
+        # lives as long as the conversation, and an edit, a regenerate or a
+        # compaction can take earlier results out of view (B-107).
         self._searched: set[str] = set()
+
+    def start_turn(self) -> None:
+        self._searched.clear()
 
     async def execute(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         if ctx.search_provider is None:
