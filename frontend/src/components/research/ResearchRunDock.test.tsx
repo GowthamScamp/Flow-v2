@@ -398,6 +398,24 @@ describe("ResearchOptions", () => {
     });
   });
 
+  it("keeps the controls on one row and what they mean on the line below", () => {
+    // Inline, each description wrapped away from its select at every width.
+    const { container } = render(<ResearchOptions />);
+    const row = container.querySelector(".research-options-row");
+    const hints = container.querySelector(".research-options-hints");
+
+    expect(row).toContainElement(screen.getByLabelText("Depth"));
+    expect(row).toContainElement(screen.getByLabelText("Report"));
+    expect(row).toContainElement(screen.getByText("Sources"));
+    expect(row).toContainElement(screen.getByText("Budgets"));
+    for (const id of ["research-preset-hint", "research-style-hint"]) {
+      const hint = container.querySelector<HTMLElement>(`#${id}`);
+      expect(hint?.textContent).toBeTruthy();
+      expect(hints).toContainElement(hint);
+      expect(row).not.toContainElement(hint);
+    }
+  });
+
   it("chooses a report style, with a hint for each", () => {
     render(<ResearchOptions />);
     fireEvent.change(screen.getByLabelText("Report"), { target: { value: "comparison" } });

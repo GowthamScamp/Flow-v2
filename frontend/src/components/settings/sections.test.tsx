@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppSettings, Bootstrap } from "../../api/types";
+import { SETTINGS_SECTIONS } from "../settingsSections";
 import { CodeGraphSection } from "./CodeGraphSection";
 import { DesktopSection } from "./DesktopSection";
 import { LimitSection } from "./LimitSection";
@@ -63,6 +64,14 @@ describe("CodeGraphSection", () => {
 
     expect(screen.getByText(/never inside the\s+repository/)).toBeInTheDocument();
     expect(screen.queryByText(/graphify/)).not.toBeInTheDocument();
+  });
+
+  it("describes the section in the index's own terms, as its heading shows", () => {
+    // The description is the section's eyebrow and its line in the nav.
+    const section = SETTINGS_SECTIONS.find((item) => item.id === "code-graph");
+
+    expect(section?.description).toBeTruthy();
+    expect(section?.description).not.toMatch(/graphify/i);
   });
 
   it("keeps every other section of the draft intact", () => {

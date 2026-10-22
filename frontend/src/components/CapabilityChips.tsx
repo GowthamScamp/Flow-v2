@@ -64,7 +64,9 @@ export function CapabilityChips({
           ? "Code knowledge graph is built — the agent can answer structural questions"
           : capabilities.codeGraph === "building"
             ? "Code knowledge graph is building in the background"
-            : "Code knowledge graph unavailable (install graphify or enable it in Settings)",
+            : // The session has no graph when it is switched off in Settings
+              // or no workspace is attached (ws.py); nothing needs installing.
+              "Code graph unavailable: it is switched off in Settings, or no workspace is attached",
       fix: capabilities.codeGraph === "unavailable" ? "code-graph" : undefined,
     });
   }

@@ -68,7 +68,7 @@ linux:
   executableName: flow
   artifactName: ${productName}-${version}-ubuntu-${arch}.${ext}
   synopsis: Local-first coding and research agent
-  description: Local-first coding, research, and general AI workspace for OpenRouter, Ollama, and vLLM.
+  description: Local-first coding, research, and general AI workspace, with Ollama or OpenRouter.
 
 deb:
   packageCategory: devel

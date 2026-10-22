@@ -53,6 +53,16 @@ describe("CapabilityChips", () => {
     expect(screen.getByText("no graph")).toBeInTheDocument();
   });
 
+  it("says why there is no graph without naming a tool Flow no longer uses", () => {
+    render(<CapabilityChips />);
+    setCapabilities({ mode: "coding", codeGraph: "unavailable" });
+
+    const chip = screen.getByText("no graph");
+    // The index is Flow's own (ADR-029): nothing needs installing.
+    expect(chip.getAttribute("title")).not.toMatch(/graphify|install/i);
+    expect(chip.getAttribute("title")).toMatch(/switched off in Settings/);
+  });
+
   it("omits the graph chip outside coding mode", () => {
     render(<CapabilityChips />);
     setCapabilities({ mode: "research", webSearchAvailable: true, codeGraph: "ready" });

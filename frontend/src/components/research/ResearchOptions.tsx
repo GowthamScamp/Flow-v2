@@ -174,52 +174,72 @@ function SiteField({
  * shown under the composer. */
 export function ResearchOptions() {
   const preset = useResearchRun((state) => state.preset);
-  const budgets = useResearchRun((state) => state.budgets);
   const style = useResearchRun((state) => state.style);
-  const rules = useResearchRun((state) => state.rules);
   const setPreset = useResearchRun((state) => state.setPreset);
-  const setBudgets = useResearchRun((state) => state.setBudgets);
   const setStyle = useResearchRun((state) => state.setStyle);
-  const setRules = useResearchRun((state) => state.setRules);
   const estimate = useResearchRun((state) => state.run.estimate);
+
+  // The controls share one row and wrap as whole controls; what the chosen
+  // depth and style mean goes on the line below, so a description can never
+  // wrap away from the select it belongs to.
+  return (
+    <div className="research-options">
+      <div className="research-options-row">
+        <label>
+          Depth
+          <select
+            value={preset}
+            onChange={(event) => setPreset(event.target.value as ResearchPreset)}
+            aria-describedby="research-preset-hint"
+          >
+            {PRESETS.map((item) => (
+              <option key={item.value} value={item.value}>
+                {item.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Report
+          <select
+            value={style}
+            onChange={(event) => setStyle(event.target.value as ReportStyle)}
+            aria-describedby="research-style-hint"
+          >
+            {STYLES.map((item) => (
+              <option key={item.value} value={item.value}>
+                {item.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <ResearchRulesAndBudgets />
+      </div>
+      <p className="research-options-hints">
+        <span id="research-preset-hint">{PRESETS.find((item) => item.value === preset)?.hint}</span>
+        <span aria-hidden>·</span>
+        <span id="research-style-hint">{STYLES.find((item) => item.value === style)?.hint}</span>
+        {estimate?.costUsd !== undefined && estimate?.costUsd !== null && (
+          <>
+            <span aria-hidden>·</span>
+            <span>Last estimate ${estimate.costUsd.toFixed(3)}</span>
+          </>
+        )}
+      </p>
+    </div>
+  );
+}
+
+/** The run's source rules and budgets, each behind its own disclosure. */
+function ResearchRulesAndBudgets() {
+  const budgets = useResearchRun((state) => state.budgets);
+  const rules = useResearchRun((state) => state.rules);
+  const setBudgets = useResearchRun((state) => state.setBudgets);
+  const setRules = useResearchRun((state) => state.setRules);
   const active = hasRules(rules);
 
   return (
-    <div className="research-options">
-      <label>
-        Depth
-        <select
-          value={preset}
-          onChange={(event) => setPreset(event.target.value as ResearchPreset)}
-          aria-describedby="research-preset-hint"
-        >
-          {PRESETS.map((item) => (
-            <option key={item.value} value={item.value}>
-              {item.label}
-            </option>
-          ))}
-        </select>
-      </label>
-      <span id="research-preset-hint" className="research-options-hint">
-        {PRESETS.find((item) => item.value === preset)?.hint}
-      </span>
-      <label>
-        Report
-        <select
-          value={style}
-          onChange={(event) => setStyle(event.target.value as ReportStyle)}
-          aria-describedby="research-style-hint"
-        >
-          {STYLES.map((item) => (
-            <option key={item.value} value={item.value}>
-              {item.label}
-            </option>
-          ))}
-        </select>
-      </label>
-      <span id="research-style-hint" className="research-options-hint">
-        {STYLES.find((item) => item.value === style)?.hint}
-      </span>
+    <>
       <details className="research-budgets research-source-rules">
         <summary>
           Sources
@@ -317,9 +337,6 @@ export function ResearchOptions() {
           has.
         </p>
       </details>
-      {estimate?.costUsd !== undefined && estimate?.costUsd !== null && (
-        <span className="research-options-hint">Last estimate ${estimate.costUsd.toFixed(3)}</span>
-      )}
-    </div>
+    </>
   );
 }

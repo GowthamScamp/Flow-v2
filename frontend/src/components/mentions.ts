@@ -19,7 +19,7 @@ export interface MentionToken {
 
 /**
  * Characters a mention may contain. Paths need `/`, `\`, `.`, `-` and `_`;
- * symbols additionally use `:` for graphify's qualified ids. Space ends the
+ * a symbol mention expands to `file:line`, which needs `:`. Space ends the
  * token, which is what makes "@src/api and then" stop at "src/api".
  */
 const MENTION_BODY = /^[\w./\\:-]*$/;

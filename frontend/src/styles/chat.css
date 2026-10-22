@@ -798,6 +798,10 @@
   display: flex;
   align-items: center;
   gap: var(--flow-space-2);
+  /* The attach icon (16px) is centred in a --row-md circle; pulling the row
+     left by the difference puts the glyph on the text's own left edge
+     (the input's --flow-space-1 inset) instead of 6px past it. */
+  margin-left: calc(var(--flow-space-1) - (var(--row-md) - 16px) / 2);
 }
 
 .composer-actions-spacer {
@@ -895,6 +899,8 @@
 .composer-hint {
   width: min(var(--chat-measure), 100%);
   margin: var(--flow-space-2) auto 0;
+  /* Lined up with the text in the box above it. */
+  padding: 0 var(--flow-space-4);
   color: var(--text-faint);
   font-size: var(--text-xs);
   opacity: 0;
@@ -1948,22 +1954,45 @@
   color: var(--success);
 }
 
-/* On the composer's measure, so the options line up under the box they set. */
+/* On the composer's measure, so the options line up under the box they set:
+   the controls on one row, inset like the box's own content, and what the
+   chosen depth and style mean on the line beneath. */
 .research-options {
+  display: grid;
+  gap: var(--flow-space-1);
+  width: min(var(--chat-measure), 100%);
+  margin: var(--flow-space-2) auto 0;
+  /* The box's own text inset: its padding plus the input's. */
+  padding: 0 var(--flow-space-4);
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+}
+
+.research-options-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--flow-space-2);
-  width: min(var(--chat-measure), 100%);
-  margin: var(--flow-space-2) auto 0;
-  color: var(--text-soft);
-  font-size: var(--text-xs);
+  gap: var(--flow-space-2) var(--flow-space-4);
 }
 
 .research-options label {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--flow-space-1);
+}
+
+/* A control wraps as a whole: its label never parts from its select. */
+.research-options-row > label,
+.research-options-row > details:not([open]) {
+  white-space: nowrap;
+}
+
+.research-options-hints {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--flow-space-1);
+  margin: 0;
+  color: var(--text-faint);
 }
 
 .research-options select,
@@ -1974,10 +2003,6 @@
   background: var(--surface);
   color: var(--text);
   font-size: var(--text-xs);
-}
-
-.research-options-hint {
-  color: var(--text-faint);
 }
 
 .research-budgets summary {

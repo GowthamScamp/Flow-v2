@@ -418,7 +418,8 @@ function startBackend() {
     env,
     // A dedicated POSIX process group lets the emergency shutdown path kill
     // ordinary descendants in one signal. Separately-sessioned children (for
-    // example managed vLLM) are also found through the process tree below.
+    // example an `ollama serve` Flow started) are also found through the
+    // process tree below.
     detached: process.platform !== "win32",
     windowsHide: true,
     stdio: ["ignore", "pipe", "pipe"],

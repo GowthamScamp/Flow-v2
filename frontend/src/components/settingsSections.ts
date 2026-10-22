@@ -37,7 +37,11 @@ export const SETTINGS_SECTIONS: readonly {
     label: "Search & research",
     description: "Sources, fetch, and search backends",
   },
-  { id: "code-graph", label: "Code graph", description: "graphify indexing for coding workspaces" },
+  {
+    id: "code-graph",
+    label: "Code graph",
+    description: "Indexing, live updates and the repository map",
+  },
   { id: "memory", label: "Vector memory", description: "Qdrant, FastEmbed, and health" },
   { id: "agent", label: "Agent", description: "Context, output, turns, and retries" },
   { id: "chat", label: "Chat", description: "Custom instructions, presets, and import" },
