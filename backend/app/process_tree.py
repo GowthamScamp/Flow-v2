@@ -155,12 +155,20 @@ async def terminate_windows_process_tree(
     return warning
 
 
-async def terminate_process_tree(process: asyncio.subprocess.Process) -> str | None:
-    """Stop ``process`` and its children on this platform; a warning, or None."""
+async def terminate_process_tree(
+    process: asyncio.subprocess.Process, *, graceful_timeout: float = 10.0
+) -> str | None:
+    """Stop ``process`` and its children on this platform; a warning, or None.
+
+    ``graceful_timeout`` is how long a POSIX group may take to exit after
+    SIGTERM before it is killed; Windows ends the tree at once.
+    """
 
     if is_windows():
         return await terminate_windows_process_tree(process)
-    return await terminate_posix_process_group(process)
+    return await terminate_posix_process_group(
+        process, graceful_timeout=graceful_timeout
+    )
 
 
 def taskkill_executable() -> str:

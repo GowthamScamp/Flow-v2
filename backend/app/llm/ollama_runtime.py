@@ -35,6 +35,7 @@ from pydantic import Field
 
 from ..audit import redact_sensitive
 from ..process_tree import terminate_process_tree
+from ..sandbox.process import scrubbed_environment
 from ..settings.models import AppSettings, ProviderKind, ProviderProfile, StrictModel
 from .errors import ProviderConnectionError
 from .factory import keep_alive_for
@@ -323,6 +324,35 @@ class OllamaRuntime:
         await asyncio.shield(task)
 
     async def _start_server(self, base_url: str, *, integrated_gpu: bool) -> None:
+        server = self._servers.get(base_url)
+        if server is None or server.process.returncode is not None:
+            server = await self._spawn_server(base_url, integrated_gpu=integrated_gpu)
+            self._servers[base_url] = server
+        # A server Flow started that is still coming up is waited for again,
+        # never started twice: a second one would replace this entry, and the
+        # first would then outlive Flow (B-103).
+        process = server.process
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + SERVER_START_SECONDS
+        while loop.time() < deadline:
+            if process.returncode is not None:
+                await process.wait()
+                self._servers.pop(base_url, None)
+                tail = self.log_tail(base_url, limit=5) or ["(no output)"]
+                raise ProviderConnectionError(
+                    "Ollama could not start: " + " ".join(tail),
+                    code="ollama_start_failed",
+                )
+            if await self._running(base_url):
+                return
+            await asyncio.sleep(0.25)
+        raise ProviderConnectionError(
+            f"Ollama did not answer within {SERVER_START_SECONDS:.0f} seconds of "
+            "starting.",
+            code="ollama_start_failed",
+        )
+
+    async def _spawn_server(self, base_url: str, *, integrated_gpu: bool) -> _Server:
         executable = self._locate()
         if executable is None:
             raise ProviderConnectionError(
@@ -332,8 +362,12 @@ class OllamaRuntime:
         parts = urlsplit(base_url)
         host = parts.hostname or "127.0.0.1"
         port = parts.port or 11434
-        environment = dict(os.environ)
-        environment["OLLAMA_HOST"] = f"{host}:{port}"
+        # The same credential-free environment every other subprocess gets: the
+        # backend's launch token and provider keys never reach Ollama (B-102).
+        environment = scrubbed_environment()
+        # An IPv6 host needs its brackets, or Ollama cannot split off the port.
+        address = f"[{host}]" if ":" in host else host
+        environment["OLLAMA_HOST"] = f"{address}:{port}"
         if integrated_gpu:
             environment["OLLAMA_IGPU_ENABLE"] = "1"
         logs = self._data_dir / "logs"
@@ -361,26 +395,7 @@ class OllamaRuntime:
                 raise ProviderConnectionError(
                     f"Ollama could not start: {exc}", code="ollama_start_failed"
                 ) from exc
-        self._servers[base_url] = _Server(process, log_path)
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + SERVER_START_SECONDS
-        while loop.time() < deadline:
-            if process.returncode is not None:
-                await process.wait()
-                self._servers.pop(base_url, None)
-                tail = self.log_tail(base_url, limit=5) or ["(no output)"]
-                raise ProviderConnectionError(
-                    "Ollama could not start: " + " ".join(tail),
-                    code="ollama_start_failed",
-                )
-            if await self._running(base_url):
-                return
-            await asyncio.sleep(0.25)
-        raise ProviderConnectionError(
-            f"Ollama did not answer within {SERVER_START_SECONDS:.0f} seconds of "
-            "starting.",
-            code="ollama_start_failed",
-        )
+        return _Server(process, log_path)
 
     async def ensure_loaded(
         self,
@@ -522,7 +537,12 @@ class OllamaRuntime:
         except TimeoutError:
             _log.warning("Unloading the local model at exit timed out")
         for server in self._servers.values():
-            warning = await terminate_process_tree(server.process)
+            # Bounded like the unload: with the POSIX default (a 10 s grace,
+            # then a 5 s kill) exit outlasted the desktop's 15 s wait, and the
+            # server, in its own session, was left running (B-105).
+            warning = await terminate_process_tree(
+                server.process, graceful_timeout=SHUTDOWN_SECONDS
+            )
             if warning:
                 _log.warning("Stopping Ollama: %s", warning)
         self._servers.clear()

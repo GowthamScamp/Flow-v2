@@ -278,7 +278,17 @@ async def test_a_server_that_exits_at_once_is_reported_with_its_log(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_a_server_flow_starts_gets_its_address_and_the_gpu(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("base_url", "host"),
+    [
+        ("http://127.0.0.1:11434", "127.0.0.1:11434"),
+        # Without brackets Ollama cannot tell the address from the port (B-104).
+        ("http://[::1]:11436", "[::1]:11436"),
+    ],
+)
+async def test_a_server_flow_starts_gets_its_address_and_the_gpu(
+    tmp_path, monkeypatch, base_url, host
+):
     # `python serve` runs ./serve: a stand-in that prints what it was given.
     monkeypatch.chdir(tmp_path)
     (tmp_path / "serve").write_text(
@@ -289,13 +299,104 @@ async def test_a_server_flow_starts_gets_its_address_and_the_gpu(tmp_path, monke
     )
     fake = FakeOllama(running=False)
     runtime = _runtime(tmp_path / "data", fake, locate=lambda: sys.executable)
+    profile = PROFILE.model_copy(update={"base_url": base_url})
 
     with pytest.raises(ProviderConnectionError):
-        await runtime.ensure_server(PROFILE, start=True, integrated_gpu=True)
+        await runtime.ensure_server(profile, start=True, integrated_gpu=True)
 
     log = (tmp_path / "data" / "logs" / "ollama-serve.log").read_text(encoding="utf-8")
-    assert "HOST=127.0.0.1:11434" in log
+    assert f"HOST={host}" in log
     assert "IGPU=1" in log
+
+
+@pytest.mark.asyncio
+async def test_a_server_flow_starts_gets_no_credentials(tmp_path, monkeypatch):
+    """The launch token and provider keys stay in the backend (B-102)."""
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("FLOW_AUTH_TOKEN", "launch-token-value")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-key-value")
+    monkeypatch.setenv("OLLAMA_MODELS", str(tmp_path / "models"))
+    (tmp_path / "serve").write_text(
+        "import os\n"
+        "print('TOKEN=' + os.environ.get('FLOW_AUTH_TOKEN', ''))\n"
+        "print('KEY=' + os.environ.get('OPENROUTER_API_KEY', ''))\n"
+        "print('MODELS=' + os.environ.get('OLLAMA_MODELS', ''))\n",
+        encoding="utf-8",
+    )
+    fake = FakeOllama(running=False)
+    runtime = _runtime(tmp_path / "data", fake, locate=lambda: sys.executable)
+
+    with pytest.raises(ProviderConnectionError):
+        await runtime.ensure_server(PROFILE, start=True)
+
+    log = (tmp_path / "data" / "logs" / "ollama-serve.log").read_text(encoding="utf-8")
+    assert "launch-token-value" not in log
+    assert "sk-or-key-value" not in log
+    # Ollama's own settings still reach it.
+    assert f"MODELS={tmp_path / 'models'}" in log
+
+
+def _slow_server(tmp_path) -> None:
+    """A stand-in `serve` that never answers and records each start."""
+
+    (tmp_path / "serve").write_text(
+        "import pathlib, time\n"
+        "with pathlib.Path('starts.txt').open('a') as handle:\n"
+        "    handle.write('start\\n')\n"
+        "time.sleep(20)\n",
+        encoding="utf-8",
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_slow_server_is_waited_for_not_started_twice(tmp_path, monkeypatch):
+    """A second start used to orphan the first server, which outlived Flow (B-103)."""
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("app.llm.ollama_runtime.SERVER_START_SECONDS", 0.5)
+    _slow_server(tmp_path)
+    runtime = _runtime(
+        tmp_path / "data", FakeOllama(running=False), locate=lambda: sys.executable
+    )
+
+    for _ in range(2):
+        with pytest.raises(ProviderConnectionError):
+            await runtime.ensure_server(PROFILE, start=True)
+    server = runtime._servers[PROFILE.base_url or ""]
+    await runtime.shutdown(unload=False)
+
+    starts = (tmp_path / "starts.txt").read_text(encoding="utf-8").splitlines()
+    assert starts == ["start"]
+    assert server.process.returncode is not None
+
+
+@pytest.mark.asyncio
+async def test_stopping_the_server_is_bounded_like_the_unload(tmp_path, monkeypatch):
+    """Exit must fit in the desktop's wait, on POSIX too (B-105)."""
+
+    from app.llm import ollama_runtime
+    from app.process_tree import terminate_process_tree
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(ollama_runtime, "SERVER_START_SECONDS", 0.5)
+    _slow_server(tmp_path)
+    graces: list[float] = []
+
+    async def stop(process, *, graceful_timeout=10.0):
+        graces.append(graceful_timeout)
+        return await terminate_process_tree(process, graceful_timeout=graceful_timeout)
+
+    monkeypatch.setattr(ollama_runtime, "terminate_process_tree", stop)
+    runtime = _runtime(
+        tmp_path / "data", FakeOllama(running=False), locate=lambda: sys.executable
+    )
+    with pytest.raises(ProviderConnectionError):
+        await runtime.ensure_server(PROFILE, start=True)
+
+    await runtime.shutdown(unload=False)
+
+    assert graces == [ollama_runtime.SHUTDOWN_SECONDS]
 
 
 @pytest.mark.asyncio
