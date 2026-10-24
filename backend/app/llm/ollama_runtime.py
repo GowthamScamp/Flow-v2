@@ -20,6 +20,7 @@ import contextlib
 import ipaddress
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -53,6 +54,9 @@ LOAD_TIMEOUT_SECONDS = 600.0
 SHUTDOWN_SECONDS = 3.0
 _PROBE_SECONDS = 2.0
 _LOG_TAIL_BYTES = 64_000
+#: Ollama's device discovery logs one line per GPU it will use, before it
+#: answers its first request: `msg="inference compute" ... type=iGPU`.
+_DEVICE_LINE = re.compile(r'msg="inference compute".*?\btype=(\w+)')
 
 
 class ModelRuntimeStatus(StrictModel):
@@ -166,10 +170,21 @@ def _as_datetime(value: Any) -> datetime | None:
         return None
 
 
+def _gpu_types(log_path: Path) -> set[str]:
+    """The kinds of GPU a starting Ollama found: "iGPU", "discrete"."""
+
+    try:
+        text = log_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return set()
+    return {match.group(1) for match in _DEVICE_LINE.finditer(text)}
+
+
 @dataclass(slots=True)
 class _Server:
     process: asyncio.subprocess.Process
     log_path: Path
+    integrated_gpu: bool = False
 
 
 class OllamaRuntime:
@@ -306,19 +321,22 @@ class OllamaRuntime:
         """Make sure an Ollama server answers at the profile's base URL."""
 
         base_url = profile.base_url or ""
-        if await self._running(base_url):
-            return
-        if not start or not is_loopback(base_url):
-            raise ProviderConnectionError(
-                f"Ollama isn't running at {base_url}. Start Ollama, then try again.",
-                code="ollama_unavailable",
-            )
         task = self._starts.get(base_url)
         if task is None or task.done():
+            if await self._running(base_url):
+                return
+            if not start or not is_loopback(base_url):
+                raise ProviderConnectionError(
+                    f"Ollama isn't running at {base_url}. Start Ollama, then try "
+                    "again.",
+                    code="ollama_unavailable",
+                )
             task = asyncio.create_task(
                 self._start_server(base_url, integrated_gpu=integrated_gpu)
             )
             self._starts[base_url] = task
+        # A start under way is waited for even once the server answers: it may
+        # still start it again on the discrete GPU.
         if on_status is not None:
             await on_status("starting", "Starting Ollama…")
         await asyncio.shield(task)
@@ -328,6 +346,23 @@ class OllamaRuntime:
         if server is None or server.process.returncode is not None:
             server = await self._spawn_server(base_url, integrated_gpu=integrated_gpu)
             self._servers[base_url] = server
+        await self._wait_until_answering(base_url, server)
+        if server.integrated_gpu and {"iGPU", "discrete"} <= _gpu_types(
+            server.log_path
+        ):
+            # Ollama gives a model to the GPU that reports the most free
+            # memory, and an integrated GPU reports the system RAM it shares:
+            # beside a discrete GPU it could take the model and run it several
+            # times slower. Such a computer runs Ollama as it is by default.
+            _log.info("Ollama found a discrete GPU; starting it on that one")
+            await terminate_process_tree(
+                server.process, graceful_timeout=SHUTDOWN_SECONDS
+            )
+            server = await self._spawn_server(base_url, integrated_gpu=False)
+            self._servers[base_url] = server
+            await self._wait_until_answering(base_url, server)
+
+    async def _wait_until_answering(self, base_url: str, server: _Server) -> None:
         # A server Flow started that is still coming up is waited for again,
         # never started twice: a second one would replace this entry, and the
         # first would then outlive Flow (B-103).
@@ -395,7 +430,7 @@ class OllamaRuntime:
                 raise ProviderConnectionError(
                     f"Ollama could not start: {exc}", code="ollama_start_failed"
                 ) from exc
-        return _Server(process, log_path)
+        return _Server(process, log_path, integrated_gpu)
 
     async def ensure_loaded(
         self,

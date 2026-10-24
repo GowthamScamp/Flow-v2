@@ -35,7 +35,8 @@ export function LocalModelSection({ draft, setDraft }: DraftProps) {
       />
       <p className="settings-hint">
         Ollama leaves integrated GPUs off. On an Intel Arc it reads a prompt about four times as
-        fast as the CPU. It applies to an Ollama that Flow starts, not to the Ollama app.
+        fast as the CPU. A computer that also has a discrete GPU runs the model on that one. It
+        applies to an Ollama that Flow starts, not to the Ollama app.
       </p>
       <ToggleRow
         label="Load the model when Flow starts"

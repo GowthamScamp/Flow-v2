@@ -1149,7 +1149,8 @@ class LocalModelSettings(StrictModel):
     start_ollama: bool = True
     #: Let an Ollama that Flow starts use an integrated GPU, which Ollama
     #: leaves off by default. On an Intel Arc it read prompts four times as
-    #: fast as the CPU (ADR-036); a separately run Ollama is not affected.
+    #: fast as the CPU (ADR-036); beside a discrete GPU it is left off, and a
+    #: separately run Ollama is not affected.
     use_integrated_gpu: bool = True
     #: Load the selected Ollama model into memory as Flow starts.
     load_on_start: bool = True

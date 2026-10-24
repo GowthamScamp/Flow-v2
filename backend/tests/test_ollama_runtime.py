@@ -399,6 +399,141 @@ async def test_stopping_the_server_is_bounded_like_the_unload(tmp_path, monkeypa
     assert graces == [ollama_runtime.SHUTDOWN_SECONDS]
 
 
+_INTEGRATED = (
+    'level=INFO source=types.go:32 msg="inference compute" id=0 library=Vulkan '
+    'name=Vulkan0 description="Intel(R) Arc(TM) Graphics" type=iGPU total="8.8 GiB"'
+)
+_DISCRETE = (
+    'level=INFO source=types.go:32 msg="inference compute" id=GPU-1 library=CUDA '
+    'name=CUDA0 description="NVIDIA GeForce RTX 4060 Laptop GPU" type=discrete '
+    'total="8.0 GiB"'
+)
+
+
+def _discovering_server(tmp_path, *, discrete: bool) -> None:
+    """A stand-in `serve` that lists its GPUs as Ollama does, then answers."""
+
+    devices = [_DISCRETE] if discrete else []
+    (tmp_path / "serve").write_text(
+        "import os, pathlib, time\n"
+        "igpu = os.environ.get('OLLAMA_IGPU_ENABLE', '')\n"
+        "with pathlib.Path('starts.txt').open('a') as handle:\n"
+        "    handle.write('IGPU=' + igpu + '\\n')\n"
+        f"devices = {devices!r} + ([{_INTEGRATED!r}] if igpu else [])\n"
+        "print('\\n'.join(devices), flush=True)\n"
+        "pathlib.Path('answering.txt').write_text('yes')\n"
+        "time.sleep(20)\n",
+        encoding="utf-8",
+    )
+
+
+class _StartedOllama(FakeOllama):
+    """Answers once the newest stand-in server has listed its devices."""
+
+    def __init__(self, answering) -> None:
+        super().__init__(running=False)
+        self.answering = answering
+
+    async def handle(self, request):
+        self.running = self.answering.is_file()
+        return await super().handle(request)
+
+
+def _discovering_runtime(
+    tmp_path, monkeypatch
+) -> tuple[OllamaRuntime, list[asyncio.subprocess.Process]]:
+    """A runtime whose fake answers only for the server it started last."""
+
+    answering = tmp_path / "answering.txt"
+    runtime = _runtime(
+        tmp_path / "data", _StartedOllama(answering), locate=lambda: sys.executable
+    )
+    spawned: list[asyncio.subprocess.Process] = []
+    spawn = runtime._spawn_server
+
+    async def record(base_url, *, integrated_gpu):
+        answering.unlink(missing_ok=True)
+        server = await spawn(base_url, integrated_gpu=integrated_gpu)
+        spawned.append(server.process)
+        return server
+
+    monkeypatch.setattr(runtime, "_spawn_server", record)
+    return runtime, spawned
+
+
+def _starts(tmp_path) -> list[str]:
+    return (tmp_path / "starts.txt").read_text(encoding="utf-8").splitlines()
+
+
+@pytest.mark.asyncio
+async def test_a_discrete_gpu_keeps_the_model_off_the_integrated_one(
+    tmp_path, monkeypatch
+):
+    """Ollama gives a model to the GPU reporting the most memory, and an
+    integrated GPU reports the RAM it shares: beside a discrete GPU it could
+    take the model and run it several times slower (B-112)."""
+
+    monkeypatch.chdir(tmp_path)
+    _discovering_server(tmp_path, discrete=True)
+    runtime, spawned = _discovering_runtime(tmp_path, monkeypatch)
+
+    await runtime.ensure_server(PROFILE, start=True, integrated_gpu=True)
+    starts = _starts(tmp_path)
+    server = runtime._servers[PROFILE.base_url or ""]
+    await runtime.shutdown(unload=False)
+
+    assert starts == ["IGPU=1", "IGPU="]
+    assert server.process is spawned[1]
+    assert all(process.returncode is not None for process in spawned)
+
+
+@pytest.mark.asyncio
+async def test_an_integrated_gpu_alone_is_used_without_a_restart(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _discovering_server(tmp_path, discrete=False)
+    runtime, spawned = _discovering_runtime(tmp_path, monkeypatch)
+
+    await runtime.ensure_server(PROFILE, start=True, integrated_gpu=True)
+    starts = _starts(tmp_path)
+    await runtime.shutdown(unload=False)
+
+    assert starts == ["IGPU=1"]
+    assert len(spawned) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_caller_waits_for_a_start_under_way_even_once_it_answers(
+    tmp_path, monkeypatch
+):
+    """A turn must not load the model on a server that is about to restart."""
+
+    from app.llm import ollama_runtime
+
+    monkeypatch.chdir(tmp_path)
+    _discovering_server(tmp_path, discrete=True)
+    runtime, _ = _discovering_runtime(tmp_path, monkeypatch)
+    stopping = asyncio.Event()
+    stop = ollama_runtime.terminate_process_tree
+
+    async def slow_stop(process, *, graceful_timeout=10.0):
+        stopping.set()
+        await asyncio.sleep(0.3)
+        return await stop(process, graceful_timeout=graceful_timeout)
+
+    monkeypatch.setattr(ollama_runtime, "terminate_process_tree", slow_stop)
+    starting = asyncio.create_task(
+        runtime.ensure_server(PROFILE, start=True, integrated_gpu=True)
+    )
+    await asyncio.wait_for(stopping.wait(), timeout=10)
+    # The first server still answers here, yet the start is not over.
+    await runtime.ensure_server(PROFILE, start=True, integrated_gpu=True)
+    starts = _starts(tmp_path)
+    await starting
+    await runtime.shutdown(unload=False)
+
+    assert starts == ["IGPU=1", "IGPU="]
+
+
 @pytest.mark.asyncio
 async def test_an_executable_that_cannot_run_is_a_start_failure(tmp_path):
     fake = FakeOllama(running=False)
