@@ -217,6 +217,39 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
     (B-100);
   - a search a worker already ran points to its results instead of asking
     the engine again (B-101).
+- **Final production review (B-102 – B-111):**
+  - an Ollama that Flow starts no longer receives the backend's launch token
+    or any provider key from its environment (B-102);
+  - a slow-starting Ollama is waited for instead of started twice, so no
+    server outlives Flow; an IPv6 loopback address works; and stopping Flow's
+    Ollama at exit fits in the desktop's wait on Linux and macOS too
+    (B-103 – B-105);
+  - a repository map that fails to build no longer fails every later turn
+    of the conversation (B-106);
+  - the repeat-search guard lasts one turn, so a conversation can search a
+    query again after an edit, a regenerate or a compaction (B-107);
+  - a research worker keeps at most four quotes from pages it read, as
+    documented (B-108);
+  - Settings and the "no graph" chip no longer mention graphify, and the
+    Linux package no longer names vLLM (B-109);
+  - the research options under the message box sit on one row, with what the
+    chosen depth and report style mean on the line below, and the attach icon
+    lines up with the text (B-111).
+- **Last verification (B-112 – B-118):**
+  - on a computer with a discrete GPU beside an integrated one, the model runs
+    on the discrete GPU: the integrated GPU Flow enables could otherwise take
+    it and run it several times slower. A message sent while Ollama starts
+    waits for that start to finish (B-112);
+  - `THIRD_PARTY_NOTICES.txt` lists pywinpty, which the Windows backend ships
+    (B-115);
+  - in a small window (900 – 1100 px) the coding top bar no longer cuts the
+    workspace name to a letter or wraps "no git" and the search key onto two
+    lines (B-116);
+  - code-graph updates are no longer written into a run's log, and an event
+    sent before a run is recorded no longer fails to store (B-117);
+  - a question typed while a first file creates the conversation stays in the
+    box, so an Enter sends it once the file is in, instead of doing nothing
+    (B-118).
 
 ### Removed
 
@@ -233,3 +266,9 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
 - Content Security Policy on every response, redaction of secrets in every log
   handler, SSRF-guarded fetching with robots.txt and per-host pacing, and
   Electron fuses verified at build time. npm and pip audits are clean.
+- Dependency advisories published since the review (B-113, B-114): DOMPurify
+  3.4.17, Zod 4.6.7, Electron 43.8.3, Vite 8.1.6, Vitest 4.1.12, undici and
+  fast-uri; pypdf 6.21.2, certifi 2026.10.23, filelock 4.2.4, setuptools and
+  virtualenv. Pillow stays at 12.3.0: its fixes are in 13.0, which fastembed
+  does not allow yet, and Flow never gives it an image to decode; the audit
+  lists each of its advisories as a reviewed exception.

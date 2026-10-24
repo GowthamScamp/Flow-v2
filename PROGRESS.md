@@ -19,7 +19,8 @@ they are built, with B-083 – B-090 fixed on the way (FINAL_REPORT section 2.9)
 
 On 2026-10-19 – 20 the owner asked for fast local inference, two providers only, Perplexica removed, chat
 polish and a better code map; they are built, with B-091 – B-101 fixed on the way (FINAL_REPORT section
-2.10).
+2.10). A final production review on 2026-10-21 – 24 fixed B-102 – B-118 and re-verified and re-packaged
+everything (FINAL_REPORT section 2.11).
 
 Open items need the owner: a LICENSE (B-029), the version bump, a code-signing certificate, a push for
 hosted CI, and OpenRouter credit for the strong-model live run (tasks 1.4 and 2.3 live checks). B-059 stays
@@ -27,7 +28,60 @@ open until it recurs under the stall watchdog.
 
 ## Execution ledger
 
-### Fast local inference, two providers, chat and code-map polish (2026-10-19 – 20)
+### Last verification (2026-10-24)
+
+Single agent, resuming the final production review's plan, with the owner's request of 2026-10-24: "make
+sure the inference should be fast as possible. it should run on any system faster; currently work on
+windows only".
+
+- **Found:** B-112 – B-118.
+  - **B-112:** the integrated-GPU flag measured on this iGPU-only machine could, on a computer with a
+    discrete GPU as well, put the model on the slower device.
+  - **B-113, B-114:** dependency advisories published since the review.
+  - **B-115:** pywinpty missing from the notices.
+  - **B-116:** the coding top bar cramped from 900 to 1100 px.
+  - **B-117:** a foreign-key failure in the run log, once per e2e run, and code-graph events stored with
+    runs.
+  - **B-118:** a question typed while a first file created the conversation could not be sent with
+    Enter for a frame (the development-build e2e run, from a cold start).
+- **Commits:**
+  - `851bf6f` Ollama runs on the discrete GPU when the computer has one; callers wait for a start under way.
+  - `70405fc` npm and Python security updates, the decoder on Zod 4, the regenerated notices; Pillow 12.3.0
+    kept as a reviewed exception (fastembed refuses 13.0, its only fix; no user's image reaches it).
+  - `e3a0beb` the coding top bar fits a small window.
+  - `c6b3661` code-graph events and unrecorded runs kept out of the run log.
+  - `7a6dd41` a question typed before a first file stays in the box.
+- **Speed:** flash attention ("auto") and a q8_0 KV cache were measured again with Ollama 0.40.6 and left
+  unset; nothing else here reads or writes faster. The restart on a hybrid computer costs one extra server
+  start at launch.
+- **Verified on `7a6dd41`** (details in FINAL_REPORT 2.11):
+  - `verify.py` passed (backend 1416 + 4 skips, Vitest 595, desktop 23); `.release-venv` 1416 + 4 skips;
+  - e2e 50/50 and `test:dev` 22/22;
+  - audits clean (Pillow excepted, B-114);
+  - `dist:win` with fuses and checksums, both smokes, self-check 6/6, the release version;
+  - FastEmbed live, packaged and direct; live Ollama on port 11436, with the model fully on the Arc.
+  - Installer SHA-256 `6e4ad794…f1f9bec`, portable `b817d6ca…f7ca4c3`.
+
+### Final production review (2026-10-21 – 22)
+
+Single agent, from the plan the owner approved ("do a one final verification for the production ready …
+modify the things if it has any mistake"), with two requests added on 2026-10-22: local inference as fast as
+possible, and the message box properly aligned in chat, research and coding.
+
+- **Review:** the code of the 2026-10-19 – 20 round (about 5,000 lines) and every current document, read
+  against the code. Found B-102 – B-111; each code defect was reproduced by a test that failed first.
+- **Commits:**
+  - `05a591d` Ollama: the scrubbed environment, one server per address, IPv6, a bounded stop (B-102 – B-105).
+  - `d8ae214` a failed repository map fails no turn, the repeat guard per turn, the quote cap (B-106 – B-108).
+  - `66a92c6` the composer lined up and the code graph in its own words (B-109, B-111); the documents
+    (B-110) are committed with the last verification below.
+- **Inference speed, measured on the Arc** (temporary Ollama on port 11435, `qwen3.5:2b`, 32k context,
+  ~3,000-token uncached prompts, each variant in its own server): flash attention made no difference,
+  because Ollama 0.40.6 already enables it on this GPU ("auto"); an apparent 16% gain was the warm-up of
+  whichever variant ran first, and vanished with the order reversed. A q8_0 KV cache saved 0.2 GB and
+  nothing else. A bigger prompt batch was slower: median 414 tokens/s at Ollama's default 512, 390 at
+  1024, 375 at 2048, each using more memory. Flow's settings are already the fastest of these on this
+  machine and were left as they are.
 
 Single agent, from the plan the owner approved (`lively-petting-tide`): keep the model loaded until Flow
 closes, thinking off by default with a Think toggle, live checks on Ollama, web search and the Arc GPU,

@@ -29,7 +29,7 @@ OpenAI-compatible endpoints) are archived by the settings upgrade and their
 stored keys are deleted. Conversations that used them still open and can be
 rebound to Ollama or OpenRouter.
 
-In Settings → Providers, use Discover or Test to save the selected model's reported
+In Settings → Providers & models, use Discover or Test to save the selected model's reported
 capabilities and context/output limits. Reasoning selectors show only reported effort
 levels; a token budget appears when the model supports one. These defaults are saved
 with the profile and apply to later model calls. Changing the endpoint or model clears
@@ -44,8 +44,9 @@ Install Ollama from [ollama.com](https://ollama.com) and pull a model
 - **Starts Ollama** when nothing answers at the profile's address, and stops it
   when Flow exits. An Ollama that Flow starts uses the integrated GPU, which
   Ollama otherwise leaves off; on an Intel Arc it read prompts about four times
-  as fast as the CPU. An Ollama you run yourself (the Ollama app) is used as it
-  is.
+  as fast as the CPU. A computer that also has a discrete GPU (NVIDIA or AMD)
+  runs the model on that one, as Ollama does by default. An Ollama you run
+  yourself (the Ollama app) is used as it is.
 - **Loads the selected model as Flow starts** and keeps it in memory until Flow
   closes, then unloads it. The model chip in the top bar shows whether it is
   loading, in memory, not loaded or offline, with its memory, CPU or GPU, and
@@ -178,7 +179,7 @@ terminal or pressing `Ctrl C` in it stops Flow.
 The first launch opens onboarding, then the Chat/Code/Research workflow chooser.
 No model provider is required to explore the app — see [Using
 Flow](#using-flow) below. To connect a real model, open **Settings →
-Providers** inside the app once it's running (OpenRouter needs only an API
+Providers & models** inside the app once it's running (OpenRouter needs only an API
 key; Ollama needs to be installed, with a model pulled — Flow starts it).
 
 ### Everyday use after the first setup
@@ -203,7 +204,8 @@ dependencies changed (e.g. after `git pull`).
   (check Task Manager for `python.exe` / `electron.exe`), then retry.
 - **"Connect a model" on a conversation you imported or reopened** — the
   conversation's provider is missing or unhealthy. Pick a provider in
-  Settings > Providers and press Test, or choose one in Conversation settings.
+  Settings > Providers & models and press Test, or choose one in Conversation
+  settings.
 - **A research report says "Limited sources"** — no web search profile is
   selected, so only arXiv, OpenAlex, Semantic Scholar and Wikipedia were
   searched. Add one in Settings > Search & research.
@@ -649,54 +651,53 @@ See [UBUNTU.md](UBUNTU.md). Do not cross-compile the Python backend from Windows
 The native pipeline launches the unpacked app, AppImage, and installed Debian
 package and writes `SHA256SUMS-linux.txt`.
 
-### Status of the last full run (2026-09-26, Windows 11 x64, v2.1.3)
+### Status of the last full run (2026-10-24, Windows 11 x64, v2.1.3)
+
+Everything below ran on the final code, commit `7a6dd41`.
 
 | Gate | Result |
 | ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
 | Release toolchains | Node.js 24.18.1 and Python 3.14.6 (Windows); Python 3.12 (Linux) |
-| Backend `pytest -q` (clean checkout `.venv`) | 785 passed, 4 platform-capability skips; warning-clean |
-| Backend `pytest -q` (clean `.release-venv`) | 785 passed, 4 platform-capability skips; warning-clean |
-| Frontend Vitest | 441 passed (53 files), stable across two consecutive runs |
-| Frontend `tsc -b --noEmit` | clean — includes the API contract assertions |
-| Frontend `vite build` | succeeded; 126.7 KiB entry, 622.6 KiB isolated lazy C++ grammar |
-| API contract (`generate:api`) | regenerated and hash-identical on a second generation |
-| `npm audit` (frontend, desktop) | 0 vulnerabilities each |
-| `pip-audit --skip-editable` (Windows and Ubuntu locks) | no known vulnerabilities |
-| `pip check` (both environments) | no broken requirements |
-| Ruff `E9,F,B,ASYNC,RUF006`, Python compilation, secret scan | clean; 408 source files scanned |
-| Electron/frontend `node --check` | clean across 20 JavaScript build/runtime scripts |
-| `dist:win` (NSIS + portable) | built `Flow Setup 2.1.3.exe` and `Flow-2.1.3-portable.exe` |
-| `smoke:packaged` | PASS (packaged) — frozen backend, authenticated transport, renderer |
-| `smoke:portable` | PASS (portable) — same gates from the extracted portable |
-| Direct FastEmbed + embedded-Qdrant live gate | PASS — clean-cache model download, inference, semantic recall, delete, and cleanup |
-| `smoke:local-rag:packaged` | PASS — clean-cache frozen-backend document index, authenticated retrieval, delete, and cleanup |
-| Artifact/source parity | frontend 97/97 files byte-identical; versions, fuses, and both recorded checksums verified |
-
-The Vitest row records two runs on purpose. A single run is not evidence here:
-`syntaxHighlight.test.ts` used to time out only under full-suite parallel load,
-so the suite reported 220 or 219 depending on machine contention. It is warmed
-in `beforeAll` now, and the number is only meaningful if it repeats.
+| `scripts/verify.py` (the CI gate) | passed: Ruff and format (309 files), strict mypy (173 files), compileall, `pip check`, secret scan (648 files), LF, ESLint and Prettier, the desktop `node --test` suite (23), `tsc`, Vitest, the production build, bundle sizes, API freshness, backend pytest |
+| Backend `pytest -W error` (`.venv`) | 1416 passed, 4 platform-capability skips |
+| Backend `pytest -W error` (`.release-venv`) | 1416 passed, 4 platform-capability skips; `pip check` clean |
+| Frontend Vitest | 595 passed (75 files) |
+| Frontend `vite build` | 72.0 KiB entry; largest lazy chunk 622.6 KiB (budgets 500 / 700 KiB) |
+| Playwright e2e, production build (`npm --prefix e2e test`) | 50/50; axe clean; no console problems; no backend errors in its log |
+| Playwright e2e, development build (`test:dev`) | 22/22 |
+| `npm audit` (frontend, desktop, e2e) | 0 vulnerabilities each |
+| `scripts/audit-python.py` (pip-audit, Windows lock) | no known vulnerabilities; Pillow 12.3.0's 37 advisories are a reviewed exception, listed by ID (B-114) |
+| `dist:win` (NSIS + portable) | built `Flow Setup 2.1.3.exe` and `Flow-2.1.3-portable.exe` (Electron 43.8.3); 7 production fuses verified; both artifacts and checksums verified |
+| `smoke:packaged` | PASS — frozen backend, authenticated transport, renderer |
+| `smoke:portable` | PASS — the same from the portable executable |
+| `flow-server.exe --self-check` | 6/6: page extraction and metadata, DOCX and PDF export, tokenizer, 9 code grammars |
+| `verify:release-version` | Flow 2.1.3; all metadata agrees |
+| Direct FastEmbed + embedded-Qdrant live gate | PASS — clean-cache model download, inference, recall, delete, cleanup |
+| `smoke:local-rag:packaged` | PASS — clean-cache frozen-backend document index, authenticated retrieval, delete, cleanup |
+| Live Ollama gate (`CODECHAT_RUN_LIVE_OLLAMA=1`) | PASS against an Ollama 0.40.6 that Flow started on port 11436 with a temporary data folder: `qwen3.5:2b` loaded fully on the Intel Arc (2.75 GB, 32k context), answered, and stopped with nothing left running |
 
 The four backend skips are explicit Windows symlink-capability checks covering
 API, graph, workspace guidance, and workspace entry handling. Their fail-closed
 branches remain covered without relying on that host capability. Live
 integrations are not counted as backend skips because they live under
-`backend/live_tests`, outside the normal offline suite. The mandatory
-`CODECHAT_RUN_LIVE_FASTEMBED=1` gate passed. The four external-service gates —
-OpenRouter, Ollama, Tavily, and remote Qdrant — reported `not executed`
-because their explicit gates and prerequisites were unavailable.
+`backend/live_tests`, outside the normal offline suite. The FastEmbed and
+Ollama gates passed; OpenRouter, Tavily and remote Qdrant reported
+`not executed` because their prerequisites (credit or keys) were unavailable.
 
 Checksums for the current artifacts are in
 `desktop/release/SHA256SUMS-win32.txt`; treat that file as authoritative rather
-than any hash quoted in prose. For this exact 2026-09-26 build they are:
+than any hash quoted in prose. For this exact 2026-10-24 build they are:
 
-- installer: `7c38da412ae8506a3af0deb9b26736e5d56e09ecb2cf55bb9e4901696f52acac`;
-- portable: `a7a856472a713412c32d23b6f8cdd31ee5d0f5cf694633f455c9ce9c2433f25c`.
+- installer: `6e4ad794d5e83bf3d24be95f8eff6c52a4083c5b940896762aed69c80f1f9bec`;
+- portable: `b817d6ca2f3615c9f37675951b1f17a5e97560b25ff7d29960ba05714f7ca4c3`.
 
 `npm audit` reached zero by upgrading rather than suppressing. The 2.1.3 locks
 retain the patched Browserslist release in the frontend toolchain and
-`@xmldom/xmldom` in the desktop build tree. The Python lock similarly uses
-`pypdf` 6.17.0 and keeps 6.16.1 as the minimum supported security floor.
+`@xmldom/xmldom` in the desktop build tree. The Python lock uses `pypdf` 6.21.2,
+also its security floor. Pillow is the one reviewed exception: every advisory
+is fixed only in 13.0, which fastembed does not allow yet, and no user's image
+reaches Pillow (B-114). Remove its IDs from `scripts/audit-python.py` when
+fastembed allows Pillow 13.
 
 The `js-yaml` override in both `frontend/package.json` and
 `desktop/package.json` is pinned to **`4.3.2`, and must stay on the 4.x line.**
@@ -723,11 +724,11 @@ These are reported as unavailable, never as passing:
   purchased certificate or HSM token and cannot be self-issued for public trust.
 - **Ubuntu `.deb` / AppImage.** PyInstaller cannot cross-compile the backend, so
   these must be built and smoke-tested on Ubuntu or Linux CI.
-- **Live provider/service integration.** The explicit OpenRouter, Ollama,
-  Tavily, and remote-Qdrant gates were not enabled. The four bounded tests therefore
+- **Live provider/service integration.** The OpenRouter, Tavily, and
+  remote-Qdrant gates need credit or keys this machine does not have, so they
   reported `not executed`; mocked contract coverage is not presented as a live
-  pass. The built-in FastEmbed/embedded-Qdrant path is not in this list: both
-  its direct live test and frozen-backend smoke passed.
+  pass. The Ollama gate and the built-in FastEmbed/embedded-Qdrant path are not
+  in this list: they passed live.
 - **Manual Electron QA.** The packaged renderer passed both automated launch
   smokes, but the Windows Computer Use helper remained unavailable after its
   required retry/reset sequence (`native pipe ... os error 2`). The onboarding,

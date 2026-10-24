@@ -6,7 +6,7 @@ model providers. This report closes the overhaul specified in
 [OVERHAUL_SPEC.md](OVERHAUL_SPEC.md): what was built and fixed, how it was
 verified, the numbers measured, and what is left.
 
-All work is in local commits on `overhaul/production` (58 commits from
+All work is in local commits on `overhaul/production` (67 commits from
 `712c441`); nothing has been pushed, tagged or released. The version is still
 2.1.3.
 
@@ -24,9 +24,12 @@ All work is in local commits on `overhaul/production` (58 commits from
 | 7 Research | Orchestrated pipeline: clarify, editable plan, parallel read-only workers, reflection, evidence-only writing, per-claim verification (ADR-030); presets and budgets, steering, resume; Exa, Brave and key-free scholarly sources; DOCX export | `5eb2b52` |
 | 8 Hardening | Performance and accessibility suites, security gates, packaging (ripgrep, self-check, opt-in updates, notices), documentation | `5a63f10` |
 | 9 Verification | Rename to Flow with a new icon; fresh-clone install; full suites; live provider runs; packaging; fixes for what they found | `937d609`, `1674478`, `b9bfd9e` |
-| Final review | A pass over the whole codebase against the spec and every task's acceptance criteria: fixes B-060 – B-065 and the tests the criteria asked for (section 2.7) | final commit |
+| Final review | A pass over the whole codebase against the spec and every task's acceptance criteria: fixes B-060 – B-065 and the tests the criteria asked for (section 2.7) | `6169b9a` |
+| Second review | A read of the code itself: Windows links, line endings, grep paths, provider requests, socket and ledger faults; B-066 – B-082 fixed (section 2.8) | `650d8c4`…`0dcf2eb` |
 | Code map and research | A full-window code map that shows what each link carries; a repository map for the coding agent; research source rules, the user's files and links as sources, report styles, follow-ups and citation exports; B-083 – B-090 fixed (section 2.9) | `6193e55`…`39fa9e8` |
 | Local inference | Two providers (Ollama, OpenRouter) and Perplexica removed; the local model started, loaded once and kept until Flow closes, read ahead and on the integrated GPU; a model chip, a waiting row and a Think toggle; research on a small local model; chat and code-map polish; B-091 – B-101 fixed (section 2.10) | `4f3e119`…`7a2ee43` |
+| Final production review | The last round's code and every document read against the code; the local model's speed measured; the message box aligned; B-102 – B-111 fixed and everything re-verified and re-packaged (section 2.11) | `05a591d`…`66a92c6` |
+| Last verification | The local model on computers with a discrete GPU; dependency advisories; the coding top bar in a small window; the run log; a question sent with a first file; B-112 – B-118 fixed, then every gate and the packages again (section 2.11) | `851bf6f`…`7a6dd41` |
 
 ## 2. Verification
 
@@ -308,8 +311,9 @@ with `qwen3.5:2b` and a temporary data dir:
 Verified on 2026-10-20, Windows 11 x64:
 
 - **Suites:**
-  - Backend: 1403 passed, 4 skipped (the same four). That is fewer than on 2026-10-18, because the suites
-    of the removed adapters went with them: 103 test functions were removed and 65 added.
+  - Backend: 1403 passed, 4 skipped (the same four). That is fewer than the 1483 of 2026-10-18, because
+    the suites of the removed adapters went with them: 103 test functions were removed and 65 added, and
+    with their parametrized cases that is 80 fewer tests.
   - Frontend: 75 files, 589 tests. Desktop helpers: 23/23.
 - **Static checks:** Ruff, format, strict mypy (173 modules), ESLint, Prettier, `tsc`, the secret scan
   (648 files) and the LF check are clean, and the API contracts regenerate unchanged.
@@ -332,6 +336,103 @@ Verified on 2026-10-20, Windows 11 x64:
     checked against its pinned SHA-256.
   - `smoke:packaged` and `smoke:portable` pass, and the packaged backend's `--self-check` passes 6/6.
 
+### 2.11 Final production review (2026-10-21 – 22)
+
+The owner asked for one last verification for production, with any mistake fixed, and added two requests:
+local inference as fast as possible, and the message box properly aligned in chat, research and coding.
+The code of the 2026-10-19 – 20 round (about 5,000 lines) and every current document were read against the
+code. Ten defects were found (AUDIT B-102 – B-111), each code defect reproduced first by a failing test:
+
+- **Security (P2, B-102):** an Ollama that Flow starts was given the backend's whole environment, the launch
+  token and any provider key included. It now gets the credential-scrubbed environment every other
+  subprocess gets.
+- **Robustness (P2, B-106):** since the read-ahead shares the first turn's setup, a repository map that
+  failed to build failed every later turn of the conversation. The map is optional again.
+- **Smaller (P3):**
+  - a slow-starting Ollama was started twice and the first outlived Flow (B-103);
+  - an IPv6 loopback address could not start Ollama (B-104);
+  - stopping Flow's Ollama could outlast the desktop's wait on Linux and macOS (B-105);
+  - the repeat-search guard outlived its turn in conversations (B-107);
+  - a worker could keep five quotes against the documented four (B-108);
+  - Settings and the "no graph" chip still told users about graphify, and the Linux package named vLLM (B-109);
+  - the research options under the message box wrapped apart at every width, and the attach icon sat off
+    the text's edge (B-111).
+- **Documents (B-110):** ARCHITECTURE.md, workflow.md, UBUNTU.md and README's run status still described
+  vLLM, Perplexica, graphify, three providers, the old research loop and the 2026-09-26 run, and this report
+  had a placeholder commit and a missing row. All were corrected against the code.
+
+**Inference speed.** Measured on the Arc (a temporary Ollama on port 11435, `qwen3.5:2b`, 32k context,
+~3,000-token uncached prompts): flash attention is already on (Ollama 0.40.6 enables it itself on this GPU),
+a q8_0 KV cache saved 0.2 GB and nothing else, and a bigger prompt batch was slower (414 tokens/s at the
+default 512, 390 at 1024, 375 at 2048). Flow's settings are already the fastest of these here and were left
+as they are: the integrated GPU on, the model kept loaded with one context, the prompt cache kept, the
+conversation read ahead, and thinking off by default.
+
+**Last verification (2026-10-24).** Re-auditing before the final packaging, checking that local
+inference is fast on other computers than this one, and reading the logs of every suite found seven more:
+
+- **Other computers (B-112):** the integrated-GPU flag measured here was never tried beside a discrete
+  GPU. Ollama gives a model to the GPU reporting the most free memory, and an integrated GPU reports the
+  RAM it shares, so on a laptop with an NVIDIA or AMD card the model could land on the slower device
+  (Ollama issue #16667: about 9× slower than CUDA). Flow now reads Ollama's own device list and, when it
+  holds a discrete GPU as well, starts Ollama again as it runs by default. A turn sent during that start
+  waits for it. Checked with stand-in servers and live: the real `ollama serve` was stopped and started
+  again on the same port, and nothing was left running.
+- **Dependencies (B-113, B-114):** advisories published since the review, among them DOMPurify (critical,
+  in the renderer), Zod and Electron (high), and pypdf, which parses PDFs from the web. All are updated
+  except Pillow, whose only fix (13.0) fastembed does not yet allow; no user's image reaches Pillow, and
+  the audit lists each of its advisories as a reviewed exception. The WebSocket decoder moved to Zod 4's
+  API.
+- **Notices (B-115):** pywinpty, shipped in the Windows backend, was missing from
+  `THIRD_PARTY_NOTICES.txt`.
+- **A small window (B-116):** from 900 to 1100 px, the desktop window's smallest sizes, the coding top
+  bar cut the workspace name to a letter and wrapped "no git" and the search key onto two lines.
+  Measured in the e2e harness at 900 – 1180 px: nothing wraps now, and every control stays in the bar.
+- **The run log (B-117):** the e2e logs held one `FOREIGN KEY constraint failed` per run. A code-graph
+  update sent between a turn reserving its run ID and writing its row could not be stored, and
+  code-graph events, which describe the workspace, were stored with runs at all. They are connection
+  events now, and a run's events are stored only once its row exists.
+- **A question sent with a first file (B-118):** the development-build e2e run failed once, on a cold
+  start. Attaching a file to a new chat creates the conversation, and the message box moved to it
+  empty, getting the typed question back a frame later; an Enter in between sent nothing and said
+  nothing. The draft now moves in the same render. The test then passed 15 of 15 from a cold start.
+
+**Verified on the final code (`7a6dd41`), 2026-10-24:**
+
+- **CI gate.** `scripts/verify.py` passed:
+  - Ruff and format (309 files) and strict mypy (173 files);
+  - the secret scan (648 files) and the desktop suite (23);
+  - Vitest (595), the production build and bundle sizes (entry 72.0 KiB);
+  - API freshness and backend pytest: 1416 passed, 4 skipped, warnings as errors.
+- **Shipped dependency set.** The same backend suite on `.release-venv`: 1416 passed, 4 skipped;
+  `pip check` clean.
+- **Browser.** The full e2e suite 50/50 (axe clean, no console problems, and no error, foreign-key
+  failure or best-effort failure in the backend's log); the development build 22/22.
+- **Audits.** `npm audit` 0 in frontend, desktop and e2e. pip-audit clean apart from Pillow's 37
+  reviewed advisories.
+- **Packages.**
+  - `dist:win` built the installer and the portable on Electron 43.8.3, with 7 fuses and both
+    checksums verified.
+  - `smoke:packaged` and `smoke:portable` PASS; `flow-server.exe --self-check` 6/6;
+    `verify:release-version` agrees.
+  - Every executable reports `NotSigned`, as expected without a certificate.
+  - SHA-256: installer `6e4ad794…f1f9bec`, portable `b817d6ca…f7ca4c3` (full values in
+    `desktop/release/SHA256SUMS-win32.txt` and README).
+- **Live.**
+  - The FastEmbed gate passed both directly and through the frozen backend, from an empty cache.
+  - Flow started Ollama 0.40.6 on port 11436 with a temporary data folder. It loaded `qwen3.5:2b`
+    entirely on the Arc (2.75 GB, 32k context) and answered, and the repository's live Ollama gate
+    passed against it.
+  - That machine has only an integrated GPU, so the server started once, as B-112 intends. It
+    stopped in under a second, and nothing was left running.
+- **A quirk found on the way.** On Windows, `ollama list` with no server running starts the Ollama
+  app, which then serves port 11434. A command run during this check did that; the app was left
+  running, since Flow never stops the owner's Ollama.
+- **Known log noise.** At exit, stopping a server that holds a loaded model logs "taskkill exited
+  with code 255; used direct kill fallback". The model's runner exits after the unload while
+  taskkill walks the tree. It was seen in the 2026-10-20 runs as well, and nothing is ever left
+  running.
+
 ## 3. Measured performance
 
 | Measure | Result | How |
@@ -347,7 +448,9 @@ Verified on 2026-10-20, Windows 11 x64:
 | Local model, first answer in a coding conversation | 7.7 s (49.5 s before) | live, `qwen3.5:2b` on Flow's Ollama with the Arc iGPU, the conversation read ahead, 2026-10-20 |
 | Local model, follow-up | 1.8 s (30.5 s before); 3,171 of 3,234 prompt tokens from the cache | same |
 | Local model, prompt reading and writing | Arc 300 and 19 tokens/s; CPU 80 and 21 | Ollama 0.34.4 at 32k context, 2026-10-19 |
-| Bundle | entry 72.0 KiB; largest lazy chunk 622.6 KiB (budgets 500 / 700) | `check-bundle-size.mjs`, 2026-10-20 |
+| Local model on the Arc, warm, uncached ~3,000-token prompt | reading 414 tokens/s (median of 3), writing 21–22 tokens/s; flash attention on (Ollama's own default) | temporary server, 2026-10-22 |
+| Local model, cold start through Flow's own Ollama | ready 27.3 s after the start (server started, model loaded on the Arc); first token 4.4 s later; stopped in 0.9 s | live, Ollama 0.40.6, `qwen3.5:2b`, 2.0 GB free RAM, temporary data folder, 2026-10-24 |
+| Bundle | entry 72.0 KiB; largest lazy chunk 622.6 KiB (budgets 500 / 700) | `check-bundle-size.mjs`, 2026-10-24 |
 
 ## 4. Known limitations and what is left
 
@@ -369,8 +472,9 @@ Verified on 2026-10-20, Windows 11 x64:
 - **The research eval.** Run
   `python -m evals.research.score --profile <id> [--search-profile <id>] --preset quick` (add
   `--legacy` for the old loop), from `backend/`.
-- **Live OpenRouter fixtures** (task 1.4). The native Anthropic and OpenAI-compatible adapters these
-  checks covered were removed (ADR-035).
+- **Live OpenRouter fixtures** (task 1.4): the OpenRouter recordings are still made offline, because
+  recording them live needs credit. The live OpenAI-compatible check (task 2.3) no longer applies: that
+  adapter was removed with the native Anthropic one (ADR-035).
 - **Recorded fixtures only, never live:** the Tavily, Exa and Brave search adapters, including the site
   and date filters research now sends them (checked against mocked transports and each API's
   documentation).
@@ -400,7 +504,11 @@ Verified on 2026-10-20, Windows 11 x64:
 - **Checkpoints** skip ignored files and cache folders (`.pytest_cache` and the like) by design, so
   rollback leaves them in place.
 - **MCP client:** deferred (ADR-005).
-- **Local models stay in memory while Flow runs** by default (2.7 GB for `qwen3.5:2b`); Settings ›
-  Local model can keep them for 30 or 5 minutes instead, and the model chip unloads one at once.
-- **The integrated GPU** applies only to an Ollama that Flow starts; an Ollama started separately, such
-  as the Ollama app, keeps its own settings.
+- **Local models stay in memory while Flow runs** by default (2.7 GB for `qwen3.5:2b`). Settings ›
+  Providers & models › Local model (Ollama) can instead keep them until you unload them, or for 30 or 5
+  minutes after their last use, and the model chip unloads one at once.
+- **The integrated GPU** applies only to an Ollama that Flow starts, and only on a computer without a
+  discrete GPU; an Ollama started separately, such as the Ollama app, keeps its own settings. On a
+  computer with both, Flow's Ollama starts twice at launch (12.3 s for both here) before the model loads.
+- **Pillow** stays at 12.3.0 until fastembed allows 13.0 (B-114); remove the exceptions in
+  `scripts/audit-python.py` then.

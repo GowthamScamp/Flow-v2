@@ -3,7 +3,7 @@
 This document describes Flow from the product-level user journey down to
 process startup, API calls, WebSocket events, agent execution, approvals,
 storage, recovery, and packaging. It is the operational reference for the
-FastAPI, React, Electron, SQLite, Qdrant, OpenRouter, Ollama, and vLLM code.
+FastAPI, React, Electron, SQLite, Qdrant, Ollama, and OpenRouter code.
 
 ## 1. High-level workflow
 
@@ -19,6 +19,9 @@ Electron desktop
   -> starts an authenticated loopback FastAPI service
   -> loads the React application from the same trusted origin
   -> opens the workflow chooser
+       -> Chat home
+            -> new draft or existing chat
+            -> chat workbench
        -> Coding home
             -> new draft or existing coding session
             -> coding workbench
@@ -36,12 +39,13 @@ Workbench prompt
 ```
 
 The application can open with no provider, workspace, search service, Ollama,
-vLLM, or Qdrant. Configuration is optional during onboarding and remains
-available later in the Settings drawer.
+or Qdrant. Configuration is optional during onboarding and remains available
+later in the Settings drawer.
 
-Only OpenRouter, Ollama, and vLLM are active model providers. Tavily and SearXNG
-are optional research search integrations. Qdrant is the only vector-memory
-backend; SQLite remains the authoritative relational store.
+Ollama (on this computer) and OpenRouter (in the cloud) are the only model
+providers (ADR-035). Tavily, Exa, Brave and SearXNG are optional research
+search integrations; the built-in DuckDuckGo adapter needs no key. Qdrant is the
+only vector-memory backend; SQLite remains the authoritative relational store.
 
 ## 2. Desktop startup and trust boundary
 
@@ -77,13 +81,18 @@ The FastAPI process:
 2. opens settings and agent SQLite databases in WAL mode;
 3. sets the busy timeout and applies forward-only migrations;
 4. initializes the OS credential abstraction;
-5. initializes audit, provider, operation, and managed-vLLM supervisors;
+5. initializes audit, provider, and operation services, and the Ollama
+   runtime;
 6. registers authenticated `/api/v1` REST and WebSocket routes;
 7. mounts the built SPA after API routes;
-8. reports readiness.
+8. reports readiness;
+9. in the background, loads the selected Ollama model (starting `ollama serve`
+   if nothing answers at its loopback address), so the first message does not
+   wait for the weights.
 
 The backend never binds production traffic to a non-loopback interface.
-Provider keys are not supplied to command subprocesses.
+Provider keys and the launch token are not supplied to any subprocess,
+`ollama serve` included.
 
 ## 3. Application routing and navigation
 
@@ -91,6 +100,8 @@ Stable routes are:
 
 ```text
 /                         workflow chooser
+/chat                     chat mode home
+/chat/:sessionId          chat workbench
 /coding                   coding mode home
 /coding/:sessionId        coding workbench
 /research                 research mode home
@@ -130,11 +141,10 @@ on provider or workspace availability.
 
 ### 4.2 Onboarding
 
-The provider page has exactly three choices:
+The provider page has exactly two choices:
 
-- OpenRouter;
-- Ollama;
-- vLLM.
+- Ollama, on this computer;
+- OpenRouter, with one API key.
 
 Saving a provider and testing a provider are separate. Every page offers
 Continue, Configure later, and Back. A connection failure never blocks
@@ -205,8 +215,11 @@ conversation sidebar | transcript | contextual artifact panel
                      | terminal/problems runtime panel below
 ```
 
-The header shows Back to Workspaces, workspace, Git branch, mode,
-provider/model health, context usage, permission posture, and connection state.
+The header shows Back, workspace, Git branch, mode, the model chip, permission
+posture, and connection state. The model chip says whether a local model is
+starting, loading, in memory, not loaded or offline, with its memory, CPU or
+GPU, and context, and offers Load and Unload; an OpenRouter model shows as
+cloud. Token usage is in Conversation settings, not the header.
 The artifact panel is collapsed by default and exposes Plan, Files, Changes,
 Sources, Report, and Trace when relevant. The runtime panel opens for command,
 test, or problem output and is resizable.
@@ -225,11 +238,21 @@ The transcript:
 - lazy-loads syntax highlighting;
 - makes file links and validated citations actionable;
 - displays compact tool, retry, error, and approval cards;
-- never exposes hidden model chain-of-thought.
+- shows a reasoning model's thinking in a collapsed card, separate from the
+  answer, and never replays it to the model;
+- shows a waiting row from sending until the reply's first output, saying what
+  the wait is for ("Starting Ollama…", "Loading <model> into memory…",
+  "Thinking…");
+- follows a streaming answer only while the reader is at the end: scrolling up
+  (wheel, keys, touch or the scrollbar) stays put, and "Jump to latest" or
+  scrolling back to the end follows again.
 
 The composer preserves a draft per session/draft task, supports multiline and
 IME input, file references, attachments, slash commands, and Stop during a run.
-Failed sends leave the text intact.
+For a local model that can think, a Think toggle turns thinking on for the
+conversation; it is off by default, because on a CPU the thinking is most of
+the wait. In research, the depth, report style, source rules and budgets sit
+on one row under the box. Failed sends leave the text intact.
 
 ### 6.3 Settings drawer
 
@@ -239,9 +262,10 @@ or stop streaming. `Esc` and Close restore focus. Closing discards an unsaved
 draft and reverts the live appearance preview to what is persisted, so closing
 without saving means what it says.
 
-Sections cover Providers, Workspaces, Permissions, Research, Vector memory,
-Agent limits, Appearance, Keyboard shortcuts, Privacy/retention, Desktop,
-Diagnostics, and Audit.
+Sections cover Providers & models (with Local model for Ollama), Workspaces,
+Permissions & sandbox, Search & research, Code graph, Vector memory, Agent,
+Chat, Appearance, Keyboard shortcuts, Privacy & retention, Desktop,
+Diagnostics, and Audit log.
 
 Provider/workspace/permission changes affect future runs. They never silently
 retarget an active session. A historical session with an archived provider or
@@ -370,11 +394,13 @@ With a workspace:
 14. allow per-file/checkpoint revert, or revert a whole turn newest-first,
     stopping at the first file that changed since.
 
-When graphify is available, a workspace's code graph is built in the background
-on session start, and the parse runs off the event loop. The agent answers
-structural questions from `code_graph` before text search. The user can browse
-the same graph in the Graph panel's Map, Overview, and Query tabs, and can `@`
-mention files or graph symbols in the composer.
+A workspace's code graph is Flow's own tree-sitter index (ADR-029), kept in
+app data, built in the background on session start and kept current by a file
+watcher; the parse runs off the event loop. Once it is ready, the first turn
+starts with a short repository map, and the agent answers structural questions
+with `graph_query` before text search. The user can browse the same graph in
+the Graph panel's Map, Insights, and Overview tabs, and can `@` mention files
+or graph symbols in the composer.
 
 During a turn, the review dialog can approve that turn's remaining file writes.
 The grant covers writes only, never commands, and ends with the turn, on replay
@@ -388,34 +414,44 @@ may run in parallel.
 
 Research is always enterable.
 
-### 10.1 Model-knowledge research
+### 10.1 The pipeline
 
-When no Tavily/SearXNG profile is selected:
+A research question runs through `research/pipeline.py` (ADR-030): route
+(greetings and follow-ups that earlier evidence covers are answered directly),
+clarify (at most three questions), an editable plan, one read-only worker per
+sub-question, reflection for gaps, writing from the evidence notes only, and a
+check of every cited claim against its excerpts. On a local model the workers
+take turns, because Ollama keeps one prompt cache (ADR-036).
 
-1. build the normal planning/synthesis loop without network tools;
-2. answer from model knowledge;
-3. mark the basis `model_knowledge`;
-4. do not create citations, URLs, or claims of external verification.
+### 10.2 Where the evidence comes from
 
-### 10.2 Externally verified research
+- With a search profile (Tavily, Exa, Brave or SearXNG), workers search it, and
+  the built-in DuckDuckGo adapter stands behind it as a fallback unless that is
+  switched off.
+- With no profile, the built-in DuckDuckGo adapter and the key-free scholarly
+  sources (arXiv, OpenAlex, Semantic Scholar, Wikipedia) are searched, and the
+  run and its report are labelled **Limited sources**.
+- With no web access at all, the answer comes from model knowledge: the basis
+  is `model_knowledge`, and no citations, URLs or claims of external
+  verification are created.
 
-With a healthy search profile:
+For every page read:
 
-1. decompose the research question;
-2. search for candidate URLs, optionally narrowed to some of the Perplexica
-   profile's enabled corpora (a corpus it does not enable is refused);
-3. validate URL, DNS, port, and every redirect;
-4. reject loopback/private/link-local/metadata/credential-bearing targets
+1. search for candidate URLs, within the run's site and date rules;
+2. validate URL, DNS, port, and every redirect;
+3. reject loopback/private/link-local/metadata/credential-bearing targets
    except the explicitly configured local SearXNG service;
-5. enforce timeout and byte limits while streaming;
-6. extract HTML, PDF, or text and compute a content hash;
-7. persist Source and Document records;
-8. create Notes that reference a fetched source and excerpt;
-9. identify conflicts or insufficient evidence;
-10. synthesize a Markdown report in the analyst outline (Question, Key
-    findings, Evidence, Confidence, Gaps and next steps);
-11. validate every citation against fetched run sources;
-12. export Markdown, HTML, or PDF.
+4. honour robots.txt and per-host pacing, and enforce timeout and byte limits
+   while streaming;
+5. extract HTML, PDF, or text (main content only) and compute a content hash;
+6. persist Source and Document records;
+7. create Notes that quote a fetched source verbatim; a worker that read pages
+   but quoted none keeps their best passages (ADR-038);
+8. identify gaps and contradictions;
+9. write the report in the chosen style from the notes only, ending with
+   "Limitations and confidence" and the source list;
+10. check every cited claim against its excerpts, marking unsupported ones;
+11. export Markdown, HTML, PDF or DOCX, and the sources as BibTeX or RIS.
 
 External text is labelled untrusted evidence and is kept separate from agent
 instructions.
@@ -477,48 +513,39 @@ the run and every decision is audited.
 
 ### 12.2 Ollama
 
-- Default URL: `http://127.0.0.1:11434`.
+- Default URL: `http://127.0.0.1:11434`; only loopback addresses are accepted.
 - `/api/tags` discovers installed models.
 - `/api/show` provides model/capability details.
-- `/api/chat` streams text, usage, and native tool calls.
+- `/api/chat` streams text, thinking, usage, and native tool calls.
 - Pull operations report progress and support cancellation.
 - Missing daemon, model, or tool capability is explicit; there is no fallback.
 
-### 12.3 vLLM
+On a CPU or an integrated GPU the wait for a local answer is reading, not
+writing: loading the weights, then the prompt. `llm/ollama_runtime.py` keeps
+that reading short (ADR-036):
 
-External mode connects to an allowed OpenAI-compatible `/v1` endpoint and
-served model. A local safetensors path is not required.
-
-Managed mode validates:
-
-- absolute canonical model directory;
-- `.safetensors` files or index;
-- `config.json` and tokenizer/chat artifacts;
-- optional chat template and tool parser;
-- vLLM executable and GPU/runtime prerequisites.
-
-Ubuntu runs vLLM natively. Windows launches it in the selected/default WSL
-distribution because native Windows vLLM is unsupported. Arguments are passed
-as arrays, not shell-composed strings. The supervisor provides start, stop,
-restart, bounded logs, readiness polling, crash state, ephemeral loopback port,
-and process-tree termination.
-
-Three properties of the supervisor are load-bearing rather than incidental:
-
-- **Log capture cannot die.** The stdout/stderr readers split fixed-size chunks
-  themselves instead of calling `StreamReader.readline`, which raises once a
-  line passes the pipe limit. An uncaught raise there would end log capture and
-  then let the full pipe block vLLM's next write indefinitely — a hang with no
-  diagnostic. Newline-free output (a progress bar redrawing with carriage
-  returns) is flushed in bounded segments into a fixed-length ring.
-- **The readiness probe is bounded.** Nothing guarantees vLLM owns the loopback
-  port being polled, so `/models` is streamed under a 1 MB ceiling with
-  `Accept-Encoding: identity` rather than read whole.
-- **Termination targets the process group.** vLLM forks workers for tensor
-  parallelism, so both the graceful and forced stages signal the group; killing
-  only the leader would orphan workers still holding the GPU. WSL helpers run
-  under one wall-clock deadline with bounded output capture and are reaped even
-  when `taskkill` itself times out.
+- **Start.** When nothing answers at the profile's loopback address, Flow starts
+  `ollama serve` itself (argv only, the credential-scrubbed environment, output
+  to `logs/ollama-serve.log`), with the integrated GPU on. When Ollama's device
+  list shows a discrete GPU as well, Flow starts it again without that flag, so
+  the model runs on the discrete GPU, and every caller waits for that start.
+  A server it started is waited for, never started twice, and stopped with its
+  process tree when Flow exits. An Ollama run separately (the Ollama app, a
+  service) is used as it is.
+- **Load once, keep it.** The selected model loads as Flow starts and before a
+  turn that finds it unloaded; concurrent callers share one load. Every request
+  carries the same `num_ctx` and `keep_alive` (`client_options`), so nothing
+  reloads it. By default it stays in memory until Flow closes, then unloads;
+  Settings › Providers & models › Local model can keep it until you unload it,
+  or 30 or 5 minutes after its last use.
+- **Keep the prompt cache.** Recollections and the plan ride on the newest
+  message, so the conversation before it is a prefix the cache holds; an opened
+  chat or coding conversation is read into the cache ahead of the next message;
+  a local model writes no conversation title, and research workers take turns.
+- **Think only when asked.** Thinking is off by default for models that can
+  turn it off; the composer's Think toggle turns it on per conversation.
+- **Say what the wait is.** `model_status` events drive the waiting row and the
+  model chip: starting Ollama, loading the model, ready.
 
 ## 13. Qdrant vector memory
 
@@ -570,8 +597,10 @@ concurrency protection are enabled.
 Migrations:
 
 - preserve existing sessions and reports;
-- archive unsupported provider records without deleting secrets/history;
-- convert identifiable historical vLLM profiles;
+- archive profiles of providers Flow no longer offers (vLLM, Anthropic, generic
+  OpenAI-compatible: settings v12) so their conversations still open and ask to
+  be rebound, and delete their stored keys;
+- remove Perplexica search profiles and the columns only they used (v13);
 - clear unusable active selections;
 - add permission overrides and replay tables with safe defaults;
 - migrate the session database from schema v5 to v6 with retained history as
@@ -587,9 +616,13 @@ if summarization fails, only oldest complete rounds are dropped.
 
 ## 15. Frontend state ownership
 
-- React Router owns destinations and browser history.
-- TanStack Query/API helpers own server resources.
+- `app/navigation.tsx`, a minimal router (browser and in-memory providers),
+  owns destinations and browser history.
+- `api/client.ts` owns server requests; bootstrap data is refreshed after
+  changes rather than cached by a query library.
 - `store/app.ts` owns sidebar, artifact, runtime, and bootstrap UI state.
+- `store/modelRuntime.ts` owns the selected model's runtime state for the
+  model chip.
 - `store/composer.ts` owns draft text by draft/session identity.
 - `store/session.ts` normalizes timeline, plan, artifacts, approval, usage,
   research basis, and active transport state.
@@ -623,9 +656,11 @@ redaction, and stable error codes apply before business logic.
 
 ## 17. Shutdown, failure, and recovery
 
-Normal shutdown stops accepting prompts, cancels live runs/approvals, terminates
-managed vLLM and command trees, closes storage, and persists safe window/panel
-state.
+Normal shutdown stops accepting prompts, cancels live runs/approvals, unloads
+the local model when it is kept until Flow closes, stops an Ollama server Flow
+started and any command trees, closes storage, and persists safe window/panel
+state. Unloading the model and stopping Flow's Ollama are bounded (3 seconds
+each, then a forced stop) so they fit in the desktop's 15-second grace period.
 
 If the renderer navigates away, active runs continue. If transport drops, the
 client reconnects only for transient failures and requests missed sequences. If
@@ -652,16 +687,11 @@ backend tests
 
 Outputs are written under `desktop/release/`.
 
-The 2026-09-26 v2.1.3 Windows run used Node.js 22.16.0 and Python 3.14.6. It
-passed 785 backend tests with 4 explicit Windows symlink-capability skips in
-both clean Python environments and 441 frontend tests across 53 files, stable
-over two frontend runs. It produced `Flow Setup 2.1.3.exe` and
-`Flow-2.1.3-portable.exe`; both passed backend/auth/renderer smoke checks,
-seven hardened Electron-fuse checks, exact 97-file frontend parity, and checksum
-verification. The mandatory clean-cache FastEmbed/embedded-Qdrant gate passed
-directly and through the frozen document API. All four Windows binaries are
-unsigned development artifacts and are not a production release. Frontend and
-desktop npm audits both reported zero vulnerabilities.
+The results of the latest full run (suites, browser, audits, packaging, the
+frozen backend's self-check and the clean-cache FastEmbed gate) are in README's
+"Status of the last full run" and [docs/FINAL_REPORT.md](docs/FINAL_REPORT.md).
+The Windows binaries are unsigned development artifacts, not a production
+release, until a code-signing certificate is supplied.
 
 ### 18.2 Ubuntu
 
@@ -675,8 +705,8 @@ locked dependency install
 -> native packaged smoke tests
 ```
 
-The Linux Python backend is not cross-compiled on Windows. Ollama, vLLM,
-Qdrant, GPU drivers, and models are detected but never installed automatically.
+The Linux Python backend is not cross-compiled on Windows. Ollama, Qdrant, GPU
+drivers, and models are detected but never installed automatically.
 
 ## 19. Production acceptance checklist
 
@@ -684,7 +714,9 @@ Qdrant, GPU drivers, and models are detected but never installed automatically.
 - Every launch shows the workflow chooser.
 - Mode homes do not create empty sessions.
 - Settings opens over the active screen without interrupting a run.
-- Research answers use model knowledge when search is absent.
+- Research works with no search profile (built-in DuckDuckGo and scholarly
+  sources, labelled "Limited sources"), and with no web access answers from
+  model knowledge without citations.
 - Search failures do not create infinite reconnect/error loops.
 - Model-only answers contain no fabricated citations.
 - Active tasks continue across navigation and replay without duplication.
@@ -694,14 +726,16 @@ Qdrant, GPU drivers, and models are detected but never installed automatically.
   and symlinks, never overwrite an existing path, confirm before deleting, and
   are audited. They are direct user actions and do not widen what the agent may
   do without approval.
-- OpenRouter, Ollama, and eligible vLLM complete streaming/tool rounds when
-  their external prerequisites exist.
+- Ollama and OpenRouter complete streaming/tool rounds when their external
+  prerequisites exist; a local model is loaded once, kept, and unloaded at exit
+  or on request.
 - Qdrant recall/write/delete works when enabled and degrades safely when down.
 - A library document up to 20 MB can be added, searched, cited, reindexed, and
   deleted. The same file added twice stays two independent documents, and a
   failed or interrupted index never answers a search.
-- Perplexica source scoping narrows within the enabled corpora, and still does
-  so through the DuckDuckGo fallback chain.
+- Research site and date rules reach every search engine as its own filters
+  and are enforced again on every result, page and paper, including through
+  the DuckDuckGo fallback chain.
 - Opening a coding or chat session never blocks other sessions on disk work.
 - Backend, frontend, generated-contract, security, and packaging checks pass.
 - Windows installer/portable artifacts pass Windows smoke tests.

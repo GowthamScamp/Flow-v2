@@ -773,6 +773,11 @@ Short ADR-style records of significant choices made during the production overha
 - **Decision:** `app/llm/ollama_runtime.py` owns the model's place in memory.
   - It starts `ollama serve` when nothing answers at a loopback base URL (argv only, output to
     `logs/ollama-serve.log`, never a pipe), and stops a server it started when Flow exits.
+  - **Amended in the final review (2026-10-22):** the server gets the same credential-scrubbed
+    environment as every other subprocess, so the launch token and provider keys never reach it
+    (B-102); a server Flow started that is still coming up is waited for, never started twice
+    (B-103); an IPv6 host is bracketed in `OLLAMA_HOST` (B-104); and stopping it is bounded like the
+    unload, so exit fits in the desktop's 15 s wait on every platform (B-105).
   - It loads the model once however many callers ask, at startup for the selected model and before each
     turn, and reports each step: a `model_status` event in the conversation, and
     `GET /providers/{id}/runtime` with `load`, `unload` and `logs`.
@@ -793,6 +798,16 @@ Short ADR-style records of significant choices made during the production overha
   (`LocalModelSettings.use_integrated_gpu`, on by default). Ollama leaves integrated GPUs off; on the
   Arc it read prompts at 300 tokens/s against the CPU's 80, and wrote at 19 against 21. Fewer CPU
   threads were slower, so there is no thread setting.
+  - **Amended in the last verification (2026-10-24):** Ollama gives a model to the GPU reporting the
+    most free memory, and an integrated GPU reports the RAM it shares, so beside a discrete GPU the
+    flag could put the model on the slower device (Ollama issue #16667 measured about 9× slower than
+    CUDA). Ollama logs each device it found (`msg="inference compute" … type=iGPU|discrete`) before
+    it answers, so when that list holds both, Flow stops the server and starts it again without the
+    flag, as Ollama runs by default (B-112). That costs one extra start, at launch, only on such a
+    computer; an iGPU-only or a discrete-only one starts once. Every caller waits for a start under
+    way, so no turn loads the model on the server being replaced. Measured again with Ollama 0.40.6,
+    neither flash attention (already on, "auto") nor a q8_0 KV cache read or wrote faster here, so
+    neither is set.
 - **Consequences:** measured after, with a temporary data dir: a prepared conversation's first answer
   began in 7.7 s and a follow-up's in 1.8 s, with 3,171 of 3,234 prompt tokens from the cache. On the CPU
   through the separately run Ollama app, a cold first answer still took 48.5 s (it cannot be cached) and a
@@ -842,7 +857,10 @@ Short ADR-style records of significant choices made during the production overha
   out).
 - **Decision:** the number of workers at once is carried from the pipeline into each run's options.
 - **Decision:** a search a worker already ran is answered with a pointer to its results and to
-  `fetch_page`, not run again; a search that failed may be asked again.
+  `fetch_page`, not run again; a search that failed may be asked again. The guard lasts one turn
+  (a worker's run is one turn): in a conversation, an edit, a regenerate or a compaction can take
+  earlier results out of view (B-107, 2026-10-22). Kept quotes respect the four-per-worker cap
+  within a page as well as between pages (B-108).
 - **Result:** run live again after these changes, a Quick question ("When did Canberra become the capital
   of Australia, and why was it chosen?") was answered from the National Museum of Australia and
   Wikipedia: one worker read both pages and saved nothing, its four kept quotes became the evidence, and

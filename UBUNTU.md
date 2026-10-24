@@ -25,18 +25,17 @@ sudo apt-get install -y \
   python3-venv
 ```
 
-Release qualification pins Node.js 22.16.0. Use that version (or the exact
-version configured by the release workflow), not merely any newer local Node.
-The release workflow also pins Python 3.14.x to match the Windows frozen
-backend; the native Ubuntu run must confirm that every locked dependency has a
-compatible Linux wheel.
+The release workflow (`.github/workflows/build-ubuntu.yml`) pins Node.js
+24.18.1 and Python 3.12, Ubuntu 24.04's own Python, so the frozen backend is
+built against the interpreter the distribution ships. Use those exact versions,
+not merely any newer local ones; the native Ubuntu run must confirm that every
+locked dependency has a compatible Linux wheel.
 
 Optional runtime prerequisites are not installed by Flow:
 
-- Ollama daemon and models;
+- Ollama and its models (Flow starts an installed `ollama serve` when needed);
 - Qdrant endpoint;
-- vLLM environment;
-- CUDA/ROCm drivers and compatible GPU runtime.
+- CUDA/ROCm drivers and compatible GPU runtime for Ollama.
 
 ## Clean source verification
 
@@ -91,8 +90,8 @@ The script deliberately rejects WSL. Release binaries must be produced on a
 native Ubuntu host or by `.github/workflows/build-ubuntu.yml`; PyInstaller output
 is platform-native and must not be copied from a Windows environment.
 
-As of the 2026-09-26 v2.1.3 verification, this native Ubuntu pipeline was not
-executed from the Windows release host. No AppImage, DEB, keyring, or Linux
+As of the 2026-10-22 v2.1.3 verification, this native Ubuntu pipeline has not
+been executed: the release host is Windows, and nothing has been pushed for CI. No AppImage, DEB, keyring, or Linux
 backend result is claimed until the Ubuntu workflow completes.
 
 ## Packaged smoke test
@@ -102,11 +101,12 @@ The release gate must confirm:
 1. the frozen backend starts on loopback;
 2. the renderer reaches bootstrap;
 3. onboarding can be skipped;
-4. every launch opens the Coding/Research workflow chooser;
+4. every launch opens the Chat/Coding/Research workflow chooser;
 5. mode homes do not persist abandoned draft sessions;
-6. model-knowledge Research works with no Tavily/SearXNG profile;
+6. Research works with no search profile, through the built-in DuckDuckGo
+   fallback and the key-free scholarly sources ("Limited sources");
 7. the disconnected workbench opens with no external services;
-8. Settings shows only OpenRouter, Ollama, and vLLM;
+8. Settings offers only Ollama and OpenRouter;
 9. the AppImage starts;
 10. the installed `.deb` starts;
 11. provider keys use the Linux credential/keyring backend;
@@ -115,65 +115,9 @@ The release gate must confirm:
 14. `CODECHAT_RUN_LIVE_FASTEMBED=1 npm run smoke:local-rag:packaged` passes
     from an isolated empty model cache.
 
-## Managed vLLM on Ubuntu
-
-Managed mode expects `vllm` to be available on `PATH`. Flow does not create a
-Python environment or install GPU packages.
-
-Select a model folder containing:
-
-```text
-config.json
-*.safetensors or *.safetensors.index.json
-tokenizer.json, tokenizer.model, or tokenizer_config.json
-```
-
-Optional:
-
-```text
-chat template file
-tool-call parser name
-tensor parallel size
-GPU memory utilization
-```
-
-Flow launches:
-
-```text
-vllm serve <canonical-model-folder>
-  --host 127.0.0.1
-  --port <ephemeral-port>
-  --load-format safetensors
-  --served-model-name <configured-name>
-```
-
-Every argument is passed separately. The supervisor captures bounded output,
-polls `/v1/models`, reports crashes, and terminates the process group on stop.
-
-Validate the host before the live acceptance test:
-
-```bash
-command -v vllm
-vllm --version
-nvidia-smi
-```
-
-Use the driver/runtime checks appropriate for non-NVIDIA vLLM deployments.
-
-## External vLLM
-
-External mode does not need a local safetensors path. Configure:
-
-- a loopback/private endpoint or public HTTPS endpoint ending in `/v1`;
-- served model name;
-- optional API key.
-
-The connection test performs model discovery and a real streamed inference with
-a tool schema.
-
 ## Ollama
 
-Default URL:
+Flow runs local models through Ollama (ADR-035, ADR-036). Default URL:
 
 ```text
 http://127.0.0.1:11434
@@ -186,8 +130,13 @@ ollama --version
 ollama list
 ```
 
-The Settings UI can discover, inspect, and pull a model. Flow does not install
-the daemon.
+Flow never installs Ollama. When nothing answers at a loopback profile address
+and Settings › Providers & models › Local model allows it, Flow starts
+`ollama serve` itself: from `PATH`, then `/usr/local/bin` or `/usr/bin`, with an
+argument list, the credential-scrubbed environment and its own session, and
+stops it with its process group when Flow exits. An Ollama run as a systemd
+service is used as it is. The Settings UI can discover, inspect, and pull a
+model; the top bar's model chip loads and unloads it.
 
 ## Qdrant
 
@@ -232,8 +181,8 @@ steps:
   - verify and publish `SHA256SUMS-linux.txt` with the artifacts
 ```
 
-Live OpenRouter, Ollama, vLLM, Tavily/search, and remote-Qdrant tests are
-separate opt-in jobs gated by `CODECHAT_RUN_LIVE_<SERVICE>=1` and explicit
+Live OpenRouter, Ollama, Tavily, and remote-Qdrant tests are separate opt-in
+jobs gated by `CODECHAT_RUN_LIVE_<SERVICE>=1` and explicit
 prerequisites. Offline packaging tests must still pass without those external
 services. FastEmbed/embedded Qdrant is a built-in feature, so its explicit
 `CODECHAT_RUN_LIVE_FASTEMBED=1` qualification is mandatory before release.

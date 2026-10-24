@@ -13,12 +13,12 @@ Electron shell (desktop/electron)        main.cjs: backend supervisor, window,
             └─ FastAPI backend (backend/app)
                  ├─ ws.py ── agent/loop.py ── tools/  (coding, chat)
                  │      └─ research/pipeline.py ── worker loops (research)
-                 ├─ llm/        OpenRouter, Anthropic, OpenAI-compatible,
-                 │              Ollama, vLLM (+ managed vLLM supervisor)
+                 ├─ llm/        Ollama (+ ollama_runtime: start, load, keep,
+                 │              unload) and OpenRouter
                  ├─ memory/     SQLite: sessions, message tree, runs, evidence
                  ├─ rag/ + memory/vector.py   Qdrant + FastEmbed library
                  ├─ codegraph/  tree-sitter index + networkx services
-                 ├─ search/     Tavily, Exa, Brave, SearXNG, Perplexica,
+                 ├─ search/     Tavily, Exa, Brave, SearXNG,
                  │              DuckDuckGo fallback
                  └─ reports.py  Markdown → HTML / PDF / DOCX
 ```
@@ -51,19 +51,29 @@ generates a new authentication token for every launch.
 - OS credential-store abstraction;
 - active-provider filtering and hidden legacy rows.
 
-Internal provider records can deserialize historical kinds. New/public provider
-contracts allow only OpenRouter, Ollama, and vLLM.
+Internal provider records can deserialize historical kinds (archived by
+settings migration v12, ADR-035). New/public provider contracts allow only
+Ollama and OpenRouter.
 
 ### Provider runtime
 
 `backend/app/llm/`
 
 - provider-neutral streaming protocol;
-- OpenRouter SSE adapter and error mapping;
-- Ollama NDJSON adapter and model management;
-- OpenAI-compatible wire adapter used by vLLM;
-- provider registry with exactly three active registrations;
-- managed vLLM process supervisor.
+- OpenRouter SSE adapter and error mapping, on the OpenAI-protocol base class
+  (`openai_compatible_client.py`);
+- Ollama NDJSON adapter and model management, with `prefill()` to read a
+  conversation into the model's cache ahead of the next message;
+- provider registry with exactly two active registrations;
+- `ollama_runtime.py` (ADR-036): starts `ollama serve` when nothing answers at
+  a loopback address (argv only, the credential-scrubbed environment, output
+  to `logs/ollama-serve.log`), with the integrated GPU unless Ollama's device
+  list shows a discrete GPU too, loads the selected model once with the options
+  every request shares (`client_options`), keeps it loaded, unloads it on
+  request or at exit, and stops a server it started;
+- `provider_service.py`: discovery, connection tests, the startup preload and
+  the runtime REST routes (`/providers/{id}/runtime`, `/load`, `/unload`,
+  `/logs`).
 
 The agent loop depends on the neutral protocol rather than a provider SDK.
 
@@ -194,8 +204,10 @@ route ─▶ clarify? ─▶ plan (editable) ─▶ workers ×N ─▶ reflect �
   events for the run dock.
 - Workers are ordinary agent loops over a read-only registry
   (`tools/research/all.py`: web search, scholarly search, Wikipedia,
-  `fetch_page`, `save_note`). The approval of a plan is the run's consent for
-  network access.
+  `fetch_page`, `read_source`, `save_note`). The approval of a plan is the
+  run's consent for network access. On a local model the workers take turns
+  (one prompt cache), and a worker that read pages but quoted none keeps their
+  best passages as its evidence (ADR-038).
 - `web.py` is the fetch policy: an honest user agent, robots.txt, per-host
   pacing and a 24-hour page cache, behind the existing SSRF guard
   (redirect, DNS, port, size and time limits). Pages are reduced to main
@@ -254,7 +266,13 @@ route ─▶ clarify? ─▶ plan (editable) ─▶ workers ×N ─▶ reflect �
 - `store/composer.ts`: the prompt draft, shared by the composer and the
   empty-state suggestions;
 - `store/theme.ts`: theme selection;
-- `components/Onboarding.tsx`: skippable three-provider setup;
+- `store/modelRuntime.ts` + `components/ModelStatus.tsx`: the top bar's model
+  chip (loading, in memory, not loaded, offline) with Load and Unload;
+- `components/ThinkToggle.tsx`: the composer's per-conversation Think toggle;
+- `components/settings/LocalModelSection.tsx`: Settings › Providers & models ›
+  Local model (Ollama);
+- `components/Onboarding.tsx`: skippable two-provider setup (Ollama,
+  OpenRouter);
 - `components/WorkflowLanding.tsx`: the launch-time Chat/Coding/Research
   chooser;
 - `components/ModeHome.tsx`: new tasks, recents, suggestions, and capability
@@ -273,8 +291,8 @@ route ─▶ clarify? ─▶ plan (editable) ─▶ workers ×N ─▶ reflect �
 - `components/mentions.ts`: mention parsing, replacement, and path ranking;
 - `components/LibraryPanel.tsx`: the chat document library;
 - `components/GraphPanel.tsx` + `components/graph/`: the code graph's Map
-  (canvas renderer with a Web Worker layout, its own lazy chunk), Overview, and
-  Query tabs;
+  (WebGL renderer with a Web Worker layout, its own lazy chunk), Insights, and
+  Overview tabs;
 - `components/CheckpointWorkspace.tsx`: file checkpoints grouped by turn, with
   per-file and whole-turn revert;
 - `components/ApprovalDialog.tsx`: write and command review, including the
@@ -365,6 +383,7 @@ Composer
   → run + turn IDs
   → same-session Qdrant recall (optional)
   → context build/compaction
+  → local model started and loaded if needed (Ollama; `model_status` events)
   → provider stream
   → text/tool events
   → policy + optional approval
@@ -389,15 +408,9 @@ context_window, max_output_tokens, temperature,
 capabilities, enabled, health, masked credential state
 ```
 
-vLLM adds:
-
-```text
-mode, model_path, served_model_name, chat_template_path,
-tool_call_parser, tensor_parallel_size, gpu_memory_utilization,
-wsl_distribution
-```
-
-Managed-only fields are normalized away in external mode.
+`kind` is `ollama` or `openrouter`. An Ollama `base_url` must be a loopback
+address; OpenRouter's is fixed. The vLLM runtime fields went with vLLM
+(settings migration v12, ADR-035).
 
 ## Security invariants
 
@@ -406,15 +419,21 @@ Managed-only fields are normalized away in external mode.
 3. Secrets are stored outside SQLite.
 4. Public schemas never expose secret references.
 5. Provider and Qdrant URLs reject credential-bearing/unsafe targets.
-6. Agent subprocesses inherit an allowlisted environment.
+6. Every subprocess the backend starts (commands, git, ripgrep, the terminal,
+   `ollama serve`) gets a credential-scrubbed environment: secret-shaped names
+   (keys, tokens, passwords, the launch token) and credentialed proxy URLs are
+   removed (`sandbox/process.py`, `scrubbed_environment`).
 7. Every command passes one execution policy.
 8. Workspace writes are bounded, atomic, and hash-checked.
-9. Managed vLLM never uses shell-composed arguments.
+9. `ollama serve` is started with an argument list, never a shell, and only for
+   a loopback address.
 10. Research fetching revalidates DNS and redirects.
 11. Every outbound HTTP response is bounded while it arrives, and no surface
     accepts a content-coding that could amplify inside the decoder.
-12. Managed runtimes and helpers have a wall-clock deadline, a bounded output
-    capture, and process-group termination, so no child outlives the backend.
+12. Helpers have a wall-clock deadline, a bounded output capture, and
+    process-group termination, and an Ollama server Flow started is stopped
+    with its process tree at exit within the desktop's grace period, so no
+    child outlives the backend.
 13. Unsupported provider profiles cannot start new runs.
 14. Vector failure cannot replace or corrupt relational persistence.
 15. The app shell is served under a Content Security Policy whose
@@ -460,11 +479,9 @@ on Ubuntu/Linux CI. External inference runtimes and model files are never
 bundled.
 
 The production frontend is route-split and manifest-checked: the entry chunk
-must remain below 500 KiB and any isolated lazy chunk below 700 KiB. The
-2026-09-26 v2.1.3 Windows verification produced a 126.7 KiB entry and a
-622.6 KiB lazy C++ grammar; 785 backend tests (4 Windows symlink-capability
-skips) passed in both clean Python 3.14.6 environments, and 441 frontend tests
-across 53 files passed twice under Node.js 22.16.0. The clean-cache FastEmbed
-and embedded-Qdrant round trip passed both directly and through the frozen
-backend document API. The local Windows binaries remain unsigned development
-artifacts pending signing, native Ubuntu qualification, and manual Electron QA.
+must remain below 500 KiB and any isolated lazy chunk below 700 KiB. The code
+map and the C++ grammar stay in their own lazy chunks. The measured sizes and
+the results of the latest full verification are in
+[FINAL_REPORT.md](FINAL_REPORT.md) and README's "Status of the last full run".
+The local Windows binaries remain unsigned development artifacts pending
+signing and native Ubuntu qualification.
