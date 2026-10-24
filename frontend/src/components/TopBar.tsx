@@ -79,7 +79,7 @@ export function TopBar(props: Props) {
   const usesWorkspace = props.mode !== "chat" && props.mode !== "research";
 
   return (
-    <header className="topbar">
+    <header className={usesWorkspace ? "topbar topbar-with-workspace" : "topbar"}>
       <Tip label="Back to this mode's home">
         <button className="icon-button" onClick={props.onBack} aria-label="Back to mode home">
           <ArrowLeft aria-hidden size={17} />
