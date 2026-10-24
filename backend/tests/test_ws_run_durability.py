@@ -421,3 +421,64 @@ async def test_unreadable_privacy_settings_fail_closed(tmp_path) -> None:
         and event["payload"].get("code") == "privacy_settings_unavailable"
     ]
     assert len(warning) == 1
+
+
+@pytest.mark.asyncio
+async def test_code_graph_events_stay_out_of_the_run_log(tmp_path) -> None:
+    """They describe the workspace, not a run: replayed after a reconnect they
+    would wind the graph back to an old state (B-117)."""
+
+    socket = _RecordingSocket()
+    store = SessionStore(tmp_path / "graph-events.db")
+    session_id = await store.create_session("coding")
+    connection = _Connection(
+        socket,
+        cast(AgentLoop, _CompletingLoop()),
+        store=store,
+        session_id=session_id,
+        audit_enabled=False,
+    )
+    await connection.run_prompt("index this")
+    run = (await store.runs(session_id, 1))[0]
+
+    await connection.send("graph_progress", {"phase": "parse", "done": 3, "total": 9})
+    await connection.send("graph_status", {"state": "ready", "error": None})
+
+    stored = [e.event_type for e in await store.run_events(run.id, after_sequence=-1)]
+    assert "graph_progress" not in stored
+    assert "graph_status" not in stored
+    assert [e["type"] for e in socket.events][-2:] == ["graph_progress", "graph_status"]
+
+
+@pytest.mark.asyncio
+async def test_an_event_before_its_run_is_recorded_is_sent_not_stored(
+    tmp_path, caplog
+) -> None:
+    """The next run's ID is reserved before its row exists; an event sent in
+    between failed the run log's foreign key (B-117)."""
+
+    socket = _RecordingSocket()
+    store = SessionStore(tmp_path / "reserved.db")
+    session_id = await store.create_session("coding")
+    connection = _Connection(
+        socket,
+        cast(AgentLoop, _CompletingLoop()),
+        store=store,
+        session_id=session_id,
+        audit_enabled=False,
+    )
+    await connection.run_prompt("first")
+    reserved = connection.reserve_run_identity()
+
+    with caplog.at_level("WARNING", logger="flow.cleanup"):
+        await connection.send(
+            "notification", {"level": "info", "title": "t", "message": "m"}
+        )
+
+    assert "run event persistence" not in caplog.text
+    assert socket.events[-1]["type"] == "notification"
+    assert await store.get_run(reserved) is None
+
+    await connection.run_prompt("second")
+    stored = await store.run_events(reserved, after_sequence=-1)
+    assert stored and "notification" not in {e.event_type for e in stored}

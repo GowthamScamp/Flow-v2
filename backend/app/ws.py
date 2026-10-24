@@ -192,9 +192,17 @@ _CLIENT_MESSAGE_ADAPTER = CLIENT_MESSAGE_ADAPTER
 
 #: Frames about this connection's view rather than the run: never written to a
 #: run's replay log, since replaying them after a reconnect would rewind the
-#: transcript or the title.
+#: transcript, the title or the workspace's code graph (B-117).
 _CONNECTION_EVENTS = frozenset(
-    {"prompt_ack", "history_replaced", "session_title", "turn_persisted"}
+    {
+        "prompt_ack",
+        "history_replaced",
+        "session_title",
+        "turn_persisted",
+        "graph_progress",
+        "graph_status",
+        "graph_updated",
+    }
 )
 
 # How long token text may buffer before being flushed as one frame. ~one animation
@@ -904,6 +912,9 @@ class _Connection:
         self._terminal_in_progress = False
         self._event_persistence_enabled = True
         self._run_identity_reserved = False
+        #: The current run ID has its row in the store, so its events can be
+        #: written: a reserved ID has none until the turn records it (B-117).
+        self._run_recorded = False
         self._history_refresh_run_id: str | None = None
         self._message_text: list[str] = []
         self._last_usage: dict[str, object] | None = None
@@ -1385,6 +1396,7 @@ class _Connection:
         self._identity.run_id = uuid.uuid4().hex
         self._identity.turn_id = uuid.uuid4().hex
         self._run_identity_reserved = True
+        self._run_recorded = False
         return self._identity.run_id
 
     def refresh_history_after(self, run_id: str) -> None:
@@ -1429,6 +1441,7 @@ class _Connection:
                 self._event_persistence_enabled
                 and self._store is not None
                 and self._identity.run_id is not None
+                and self._run_recorded
                 # Connection-level frames: replaying them from the last run's
                 # log after a reconnect would rewind the transcript or title.
                 and event_type not in _CONNECTION_EVENTS
@@ -1448,6 +1461,7 @@ class _Connection:
                 self._event_persistence_enabled
                 and self._store is not None
                 and self._identity.run_id is not None
+                and self._run_recorded
                 and event_type == "run_state"
             ):
                 runtime_state = {
@@ -1944,6 +1958,7 @@ class _Connection:
                             self._run_snapshot,
                             retain_history=self._retain_history,
                         )
+                        self._run_recorded = True
                     except Exception:
                         # Never acknowledge work that has no durable lifecycle
                         # row. The live failure is intentionally generic so a
