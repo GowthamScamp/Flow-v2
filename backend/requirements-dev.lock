@@ -12,7 +12,7 @@ librt==0.16.0
 mypy==2.4.0
 mypy_extensions==1.1.0
 nodeenv==1.11.0
-packaging==26.2
+packaging==26.3
 pefile==2024.8.26
 pluggy==1.6.0
 platformdirs==4.12.2
@@ -26,9 +26,9 @@ pytest-asyncio==1.4.0
 pygments==2.21.0
 pywin32-ctypes==0.2.3
 ruff==0.16.2
-setuptools==83.0.0
+setuptools==84.2.1
 truststore==0.10.4
 types-pywin32==312.0.0.20260928
 types-reportlab==5.0.0.20260911
-virtualenv==21.14.5
+virtualenv==21.14.13
 types-networkx==3.6.1.20261006

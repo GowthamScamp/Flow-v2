@@ -477,7 +477,7 @@ const attachmentSchema = z
     preview: z.string().nullable().optional(),
   })
   // The REST shape adds ownership and timestamps the transcript does not need.
-  .passthrough();
+  .loose();
 
 const branchSchema = z
   .object({
@@ -581,7 +581,7 @@ const envelopeSchema = z
     turn_id: z.string().nullable(),
     sequence: z.number().int().nonnegative(),
     timestamp: z.number(),
-    payload: z.record(z.unknown()),
+    payload: z.record(z.string(), z.unknown()),
   })
   .strict();
 
@@ -615,7 +615,7 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
             usage_totals: usageTotalsSchema.nullable().optional(),
             adapters: adaptersSchema,
           })
-          .passthrough(),
+          .loose(),
         rawPayload,
       );
       if (!payload) return null;
@@ -641,7 +641,7 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
             delay_s: z.number().optional(),
             reason: z.string().optional(),
           })
-          .passthrough(),
+          .loose(),
         rawPayload,
       );
       if (!payload) return null;
@@ -663,18 +663,15 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
       return { type: "state", state: payload.state as AgentState };
     }
     case "message_delta": {
-      const payload = decodePayload(z.object({ delta: z.string() }).passthrough(), rawPayload);
+      const payload = decodePayload(z.object({ delta: z.string() }).loose(), rawPayload);
       return payload ? { type: "text_delta", delta: payload.delta } : null;
     }
     case "prompt_started": {
-      const payload = decodePayload(
-        z.object({ text: z.string().min(1) }).passthrough(),
-        rawPayload,
-      );
+      const payload = decodePayload(z.object({ text: z.string().min(1) }).loose(), rawPayload);
       return payload ? { type: "prompt_started", text: payload.text } : null;
     }
     case "thinking_delta": {
-      const payload = decodePayload(z.object({ delta: z.string() }).passthrough(), rawPayload);
+      const payload = decodePayload(z.object({ delta: z.string() }).loose(), rawPayload);
       return payload ? { type: "reasoning_delta", delta: payload.delta } : null;
     }
     case "tool_started": {
@@ -683,9 +680,9 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
           .object({
             tool_call_id: z.string().min(1),
             name: z.string().min(1),
-            arguments: z.record(z.unknown()),
+            arguments: z.record(z.string(), z.unknown()),
           })
-          .passthrough(),
+          .loose(),
         rawPayload,
       );
       if (!payload) return null;
@@ -709,7 +706,7 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
             decided_by: z.string().optional(),
             output_run_id: z.string().nullable().optional(),
           })
-          .passthrough(),
+          .loose(),
         rawPayload,
       );
       if (!payload) return null;
@@ -734,7 +731,7 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
             stream: z.enum(["stdout", "stderr", "result"]),
             delta: z.string(),
           })
-          .passthrough(),
+          .loose(),
         rawPayload,
       );
       if (!payload) return null;
@@ -752,7 +749,7 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
           .object({
             steps: z.array(planStepSchema),
           })
-          .passthrough(),
+          .loose(),
         rawPayload,
       );
       return payload ? { type: "plan", steps: payload.steps } : null;
@@ -771,7 +768,7 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
             scope_description: z.string().nullable().optional(),
             expires_at: z.number().optional(),
           })
-          .passthrough(),
+          .loose(),
         rawPayload,
       );
       if (!payload) return null;
@@ -790,7 +787,7 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
     }
     case "approval_expired": {
       const payload = decodePayload(
-        z.object({ id: z.string(), message: z.string() }).passthrough(),
+        z.object({ id: z.string(), message: z.string() }).loose(),
         rawPayload,
       );
       return payload
@@ -833,7 +830,7 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
             context_tokens: z.number(),
             context_budget: z.number().positive(),
           })
-          .passthrough(),
+          .loose(),
         rawPayload,
       );
       if (!payload) return null;
@@ -853,7 +850,7 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
             hint: z.string().optional(),
             retryable: z.boolean().optional(),
           })
-          .passthrough(),
+          .loose(),
         rawPayload,
       );
       return payload
@@ -874,7 +871,7 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
             status: z.enum(["completed", "failed", "cancelled"]).optional(),
             error_code: z.string().nullable().optional(),
           })
-          .passthrough(),
+          .loose(),
         rawPayload,
       );
       return payload
@@ -894,9 +891,9 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
             kind: z.string(),
             title: z.string(),
             content: z.string(),
-            metadata: z.record(z.unknown()),
+            metadata: z.record(z.string(), z.unknown()),
           })
-          .passthrough(),
+          .loose(),
         rawPayload,
       );
       if (!payload) return null;
@@ -928,7 +925,7 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
             web_search_available: z.boolean(),
             limited_sources: z.boolean().optional(),
           })
-          .passthrough(),
+          .loose(),
         rawPayload,
       );
       return payload
@@ -944,7 +941,7 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
     }
     case "research_update": {
       const payload = decodePayload(
-        z.object({ kind: z.string().min(1).max(40) }).passthrough(),
+        z.object({ kind: z.string().min(1).max(40) }).loose(),
         rawPayload,
       );
       if (!payload) return null;
@@ -956,9 +953,9 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
         z
           .object({
             state: runProgressStateSchema,
-            snapshot: z.record(z.unknown()),
+            snapshot: z.record(z.string(), z.unknown()),
           })
-          .passthrough(),
+          .loose(),
         rawPayload,
       );
       return payload
@@ -972,7 +969,7 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
             state: runProgressStateSchema,
             message: z.string(),
           })
-          .passthrough(),
+          .loose(),
         rawPayload,
       );
       return payload
@@ -987,7 +984,7 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
             model: z.string(),
             message: z.string(),
           })
-          .passthrough(),
+          .loose(),
         rawPayload,
       );
       return payload
@@ -1008,10 +1005,10 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
             web_search_available: z.boolean(),
             search: z.string().optional(),
             code_graph: z.enum(["unavailable", "building", "ready"]).optional(),
-            provider: z.record(z.unknown()),
-            permissions: z.record(z.unknown()),
+            provider: z.record(z.string(), z.unknown()),
+            permissions: z.record(z.string(), z.unknown()),
           })
-          .passthrough(),
+          .loose(),
         rawPayload,
       );
       return payload
@@ -1037,7 +1034,7 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
             url: z.string().min(1),
             tool_call_id: z.string().nullable(),
           })
-          .passthrough(),
+          .loose(),
         rawPayload,
       );
       return payload
@@ -1060,7 +1057,7 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
             ordinal: z.number().int().positive(),
             tool_call_id: z.string().nullable(),
           })
-          .passthrough(),
+          .loose(),
         rawPayload,
       );
       return payload
@@ -1081,7 +1078,7 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
             title: z.string(),
             message: z.string(),
           })
-          .passthrough(),
+          .loose(),
         rawPayload,
       );
       return payload
@@ -1160,7 +1157,7 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
             done: z.number().int().nonnegative(),
             total: z.number().int().nonnegative(),
           })
-          .passthrough(),
+          .loose(),
         rawPayload,
       );
       return payload
@@ -1179,7 +1176,7 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
             state: z.enum(["idle", "building", "ready", "error"]),
             error: z.string().nullable().optional(),
           })
-          .passthrough(),
+          .loose(),
         rawPayload,
       );
       return payload
@@ -1193,7 +1190,7 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
             files: z.array(z.string()).max(1_000),
             version: z.number().int().nonnegative(),
           })
-          .passthrough(),
+          .loose(),
         rawPayload,
       );
       return payload
@@ -1234,10 +1231,10 @@ function readResearchPayload(value: Record<string, unknown>): ReadyEvent["resear
             .nullable()
             .optional(),
         })
-        .passthrough()
+        .loose()
         .optional(),
     })
-    .passthrough()
+    .loose()
     .safeParse(value);
   return parsed.success ? parsed.data.research : undefined;
 }

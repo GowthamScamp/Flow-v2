@@ -291,6 +291,49 @@ describe("normalizeServerEvent", () => {
     ).toBeNull();
   });
 
+  it("decodes a code-graph update and rejects one naming more than 1,000 files", () => {
+    const files = Array.from({ length: 1_000 }, (_, index) => `src/file${index}.ts`);
+    expect(normalizeServerEvent(envelope("graph_updated", { files, version: 3 }))).toEqual({
+      type: "graph_updated",
+      files,
+      version: 3,
+    });
+    expect(
+      normalizeServerEvent(
+        envelope("graph_updated", { files: [...files, "src/one-more.ts"], version: 4 }),
+      ),
+    ).toBeNull();
+  });
+
+  it("lets extra keys through a loose payload and rejects them on a strict one", () => {
+    expect(
+      normalizeServerEvent(
+        envelope("tool_started", {
+          tool_call_id: "call-1",
+          name: "read_file",
+          arguments: { path: "a.ts" },
+          added_later: true,
+        }),
+      ),
+    ).toEqual({
+      type: "tool_call",
+      tool_call_id: "call-1",
+      name: "read_file",
+      args: { path: "a.ts" },
+    });
+    expect(
+      normalizeServerEvent(
+        envelope("context", {
+          input_tokens: 10,
+          output_reserve: 4,
+          context_budget: 100,
+          estimated: false,
+          added_later: true,
+        }),
+      ),
+    ).toBeNull();
+  });
+
   it("carries the active search adapter and code-graph state on capabilities", () => {
     expect(
       normalizeServerEvent(

@@ -15,11 +15,11 @@ dependencies = [
     "httpx>=0.27",
     "tiktoken==0.14.0",
     "reportlab>=4.2",
-    # Security floor, not just a compatibility floor: 6.19.0 fixes the current
+    # Security floor, not just a compatibility floor: 6.21.2 fixes the current
     # untrusted-PDF parser advisories. fetch_page.py runs
     # extraction on PDFs downloaded from the open web, so this is an exposed
     # parser boundary rather than a theoretical transitive dependency.
-    "pypdf>=6.19.0",
+    "pypdf>=6.21.2",
     # Model-download HTTP dependencies must not resolve an older vulnerable build.
     "urllib3>=2.8.0",
     "qdrant-client[fastembed]>=1.12",
