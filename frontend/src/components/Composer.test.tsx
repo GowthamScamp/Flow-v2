@@ -600,6 +600,39 @@ describe("Composer attachments", () => {
     );
   });
 
+  it("keeps the question in the box while a first file creates the conversation", async () => {
+    // The box moved to the new conversation empty and took what was typed a
+    // frame later: an Enter in between sent nothing and said nothing (B-118).
+    const finish = slowUpload();
+    let create!: () => void;
+    const created = new Promise<void>((resolve) => {
+      create = resolve;
+    });
+    useSession.setState({
+      sessionId: null,
+      ensureSession: vi.fn(async () => {
+        await created;
+        useSession.setState({ sessionId: "s-new" });
+        return "s-new";
+      }),
+    });
+    const { container } = render(<Composer />);
+    const box = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(box, { target: { value: "What do the notes say?" } });
+    choose(container, file("notes.md", "text"));
+    await act(async () => create());
+
+    expect(box).toHaveValue("What do the notes say?");
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(await screen.findByText("Sends when the files finish uploading…")).toBeInTheDocument();
+    await act(async () => finish());
+    await waitFor(() =>
+      expect(sendPrompt).toHaveBeenCalledWith("What do the notes say?", {
+        attachments: [expect.objectContaining({ id: "att-notes.md" })],
+      }),
+    );
+  });
+
   it("holds a waiting message when its file is refused, and says so", async () => {
     let refuse!: () => void;
     vi.mocked(backend.uploadAttachment).mockImplementation(

@@ -230,14 +230,22 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
   // which changes the draft context under it. That is the same conversation
   // continuing, not a switch, so its files must not be discarded below.
   const sendingRef = useRef(false);
+  // An attachment's upload is what created the session: what was typed moves
+  // with the context in the same render. Carried a frame later, the box sat
+  // empty in between, and an Enter there sent nothing and said nothing (B-118).
+  const attachingRef = useRef(false);
+  const previousContextRef = useRef(draftContext);
 
   useEffect(() => {
+    const previous = previousContextRef.current;
+    previousContextRef.current = draftContext;
     setDraftContext(draftContext);
+    if (attachingRef.current) carryDraft(previous);
     if (sendingRef.current) return;
     setAttachments([]);
     setAttachmentStatus("");
     setLibraryCandidates([]);
-  }, [draftContext, setDraftContext]);
+  }, [draftContext, setDraftContext, carryDraft]);
 
   // Another surface (the code map's "Ask in chat") filled the draft: take
   // focus, caret at the end, so the question can be edited or sent.
@@ -340,8 +348,8 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
       setAttachmentStatus(notes.join(" "));
       return;
     }
-    const typedIn = useComposer.getState().context;
     sendingRef.current = true;
+    attachingRef.current = true;
     setUploading((count) => count + selected.length);
     const added: AttachmentInfo[] = [];
     const refused: File[] = [];
@@ -351,10 +359,6 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
         setAttachmentStatus("Connect a model in Settings first: files belong to a conversation.");
         return;
       }
-      // Creating the conversation moved the draft to its own context; carry
-      // what was typed across -- all of it, up to the last keystroke.
-      await new Promise((resolve) => requestAnimationFrame(resolve));
-      carryDraft(typedIn);
       for (const file of selected) {
         if (file.size > MAX_UPLOAD_BYTES) {
           notes.push(`${file.name} is larger than 32 MB.`);
@@ -378,6 +382,7 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
       }
     } finally {
       sendingRef.current = false;
+      attachingRef.current = false;
       setUploading((count) => count - selected.length);
     }
     setAttachments((items) => [...items, ...added]);
