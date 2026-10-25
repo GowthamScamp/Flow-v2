@@ -188,10 +188,6 @@ class CodeGraphView(BaseModel):
     truncated: bool
 
 
-class CodeGraphPath(BaseModel):
-    hops: list[GraphHop]
-
-
 class CodeGraphImpact(BaseModel):
     count: int
     files: list[str]

@@ -39,7 +39,6 @@ import type {
   CodeGraphOverview,
   CodeGraphStatus,
   CodeGraphView,
-  GraphHop,
   GraphNodeRef,
   PermissionCapability,
   ProviderProfileCreateInput,
@@ -200,7 +199,6 @@ export type _CodeGraphStatus = Assert<
 >;
 export type _CodeGraphView = Assert<ConformsAsResponse<Schemas["CodeGraphView"], CodeGraphView>>;
 export type _GraphNodeRef = Assert<ConformsAsResponse<Schemas["GraphNodeRef"], GraphNodeRef>>;
-export type _GraphHop = Assert<ConformsAsResponse<Schemas["GraphHop"], GraphHop>>;
 export type _CodeGraphDetails = Assert<
   ConformsAsResponse<Schemas["CodeGraphDetails"], CodeGraphDetails>
 >;

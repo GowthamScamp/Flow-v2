@@ -10,7 +10,8 @@ import forceAtlas2 from "graphology-layout-forceatlas2";
  * no Worker exists (jsdom, a hardened renderer), so the map still draws.
  */
 
-export type LayoutMode = "force" | "hierarchy" | "radial";
+/** Force for areas, files and symbols; a hierarchy for the folder tree. */
+export type LayoutMode = "force" | "hierarchy";
 
 export interface LayoutNode {
   id: string;
@@ -29,8 +30,6 @@ export interface LayoutRequest {
   nodes: LayoutNode[];
   edges: LayoutEdge[];
   mode: LayoutMode;
-  /** Radial layouts put this node at the centre. */
-  center?: string | null;
   iterations?: number;
   /** Positions to keep, so a refreshed map does not rearrange itself. */
   previous?: Positions;
@@ -139,51 +138,7 @@ export function hierarchyLayout(request: LayoutRequest): Positions {
   return positions;
 }
 
-/** Rings of hop distance around one node; the unreachable form an outer ring. */
-export function radialLayout(request: LayoutRequest): Positions {
-  const center =
-    request.center && request.nodes.some((node) => node.id === request.center)
-      ? request.center
-      : request.nodes[0]?.id;
-  if (!center) return {};
-  const adjacency = new Map<string, Set<string>>();
-  for (const node of request.nodes) adjacency.set(node.id, new Set());
-  for (const edge of request.edges) {
-    adjacency.get(edge.source)?.add(edge.target);
-    adjacency.get(edge.target)?.add(edge.source);
-  }
-  const depth = new Map<string, number>([[center, 0]]);
-  const queue = [center];
-  while (queue.length) {
-    const current = queue.shift()!;
-    for (const next of adjacency.get(current) ?? []) {
-      if (!depth.has(next)) {
-        depth.set(next, depth.get(current)! + 1);
-        queue.push(next);
-      }
-    }
-  }
-  const deepest = Math.max(0, ...depth.values());
-  const rings = new Map<number, LayoutNode[]>();
-  for (const node of request.nodes) {
-    const ring = depth.get(node.id) ?? deepest + 1;
-    rings.set(ring, [...(rings.get(ring) ?? []), node]);
-  }
-  const positions: Positions = { [center]: { x: 0, y: 0 } };
-  for (const [ring, members] of rings) {
-    if (ring === 0) continue;
-    members.sort((a, b) => (a.group ?? -1) - (b.group ?? -1) || a.id.localeCompare(b.id));
-    const radius = ring * 120 + Math.max(0, members.length - 12) * 4;
-    members.forEach((node, index) => {
-      const angle = (2 * Math.PI * index) / members.length + ring * 0.35;
-      positions[node.id] = { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius };
-    });
-  }
-  return positions;
-}
-
 export function computeLayout(request: LayoutRequest): Positions {
   if (request.mode === "hierarchy") return hierarchyLayout(request);
-  if (request.mode === "radial") return radialLayout(request);
   return forceLayout(request);
 }

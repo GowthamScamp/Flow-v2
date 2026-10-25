@@ -34,6 +34,7 @@ const SETTINGS = [
   "code-graph",
   "memory",
   "agent",
+  "usage",
   "appearance",
   "shortcuts",
   "privacy",

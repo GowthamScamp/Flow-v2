@@ -650,10 +650,6 @@ export interface GraphNodeRef {
   rank?: number | null;
 }
 
-export interface GraphHop extends GraphNodeRef {
-  via: { kind: string | null; direction: "forward" | "backward" } | null;
-}
-
 export type CodeGraphState = "idle" | "building" | "ready" | "error";
 
 export interface CodeGraphStatus {
@@ -835,10 +831,4 @@ export interface CodeGraphModule {
   imports: string[];
   imported_by: (string | null)[];
   tested_by: (string | null)[];
-}
-
-export interface CodeGraphExport {
-  format: string;
-  nodes: ({ id: string } & Record<string, unknown>)[];
-  edges: { source: string; target: string; kind: string | null }[];
 }

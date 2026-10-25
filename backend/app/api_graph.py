@@ -11,7 +11,7 @@ import asyncio
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from .api_v1 import _workspace_root
 from .auth import require_http_auth
@@ -26,7 +26,6 @@ from .codegraph.schemas import (
     CodeGraphInsights,
     CodeGraphModule,
     CodeGraphOverview,
-    CodeGraphPath,
     CodeGraphSearchResponse,
     CodeGraphStatus,
     CodeGraphView,
@@ -127,19 +126,6 @@ async def graph_view(
     return CodeGraphView.model_validate(projection)
 
 
-@router.get("/workspaces/{workspace_id}/codegraph/path")
-async def graph_path(
-    workspace_id: str,
-    source: str = Query(min_length=1, max_length=2_000),
-    target: str = Query(min_length=1, max_length=2_000),
-) -> CodeGraphPath:
-    graph = await _graph(workspace_id)
-    hops = await asyncio.to_thread(
-        services.path_between, graph, _node(graph, source), _node(graph, target)
-    )
-    return CodeGraphPath.model_validate({"hops": hops})
-
-
 @router.get("/workspaces/{workspace_id}/codegraph/edge")
 async def graph_edge(
     workspace_id: str,
@@ -232,23 +218,6 @@ async def graph_module(
             },
         ) from exc
     return CodeGraphModule.model_validate(summary)
-
-
-@router.get("/workspaces/{workspace_id}/codegraph/export", response_model=None)
-async def graph_export(
-    workspace_id: str, format: Literal["json", "graphml"] = "json"
-) -> Response | dict[str, Any]:
-    graph = await _graph(workspace_id)
-    if format == "graphml":
-        body = await asyncio.to_thread(services.export_graphml, graph)
-        return Response(
-            content=body,
-            media_type="application/graphml+xml",
-            headers={
-                "Content-Disposition": 'attachment; filename="code-graph.graphml"'
-            },
-        )
-    return await asyncio.to_thread(services.export_json, graph)
 
 
 __all__ = ["router"]

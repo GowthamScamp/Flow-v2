@@ -4,7 +4,6 @@ import {
   computeLayout,
   hashUnit,
   hierarchyLayout,
-  radialLayout,
   seedPositions,
   type LayoutRequest,
 } from "./codeGraphLayout";
@@ -18,7 +17,6 @@ import {
   sizeScale,
   themedHover,
   themedLabel,
-  toSvg,
   type GraphTheme,
 } from "./graphStyle";
 
@@ -65,8 +63,8 @@ const chain: LayoutRequest = {
 
 describe("layouts", () => {
   it("places every node at a finite position", () => {
-    for (const mode of ["force", "hierarchy", "radial"] as const) {
-      const positions = computeLayout({ ...chain, mode, center: "b" });
+    for (const mode of ["force", "hierarchy"] as const) {
+      const positions = computeLayout({ ...chain, mode });
       expect(Object.keys(positions).sort()).toEqual(["a", "b", "c", "d"]);
       for (const point of Object.values(positions)) {
         expect(Number.isFinite(point.x) && Number.isFinite(point.y)).toBe(true);
@@ -88,14 +86,6 @@ describe("layouts", () => {
     const positions = hierarchyLayout({ ...chain, mode: "hierarchy" });
     expect(positions.a.x).toBeLessThan(positions.b.x);
     expect(positions.b.x).toBeLessThan(positions.c.x);
-  });
-
-  it("rings a radial layout by hop distance", () => {
-    const positions = radialLayout({ ...chain, mode: "radial", center: "b" });
-    const distance = (id: string) => Math.hypot(positions[id].x, positions[id].y);
-    expect(distance("b")).toBe(0);
-    expect(distance("a")).toBeCloseTo(distance("c"));
-    expect(distance("d")).toBeGreaterThan(distance("c"));
   });
 });
 
@@ -120,10 +110,10 @@ describe("graph style", () => {
     expect(colorOf(node("pkg:react", { kind: "package" }))).toBe(theme.faint);
   });
 
-  it("scales size with the chosen measure", () => {
+  it("sizes a node by how connected it is", () => {
     const small = node("s", { degree: 1 });
     const big = node("b", { degree: 100 });
-    const size = sizeScale([small, big], "degree");
+    const size = sizeScale([small, big]);
     expect(size(big)).toBeGreaterThan(size(small));
   });
 
@@ -131,54 +121,22 @@ describe("graph style", () => {
     expect(mix("#000000", "#ffffff", 0.5)).toBe("rgb(128, 128, 128)");
     expect(mix("var(--x)", "#ffffff", 0.5)).toBe("var(--x)");
   });
-
-  it("exports an escaped standalone SVG", () => {
-    const svg = toSvg(
-      [
-        { id: "a", label: "<a & b>", x: 0, y: 0, size: 4, color: "#111111" },
-        { id: "b", label: "b", x: 10, y: 10, size: 4, color: "#222222" },
-      ],
-      [{ source: "a", target: "b" }],
-      theme,
-    );
-    expect(svg.startsWith("<svg")).toBe(true);
-    expect(svg).toContain("&#60;a &#38; b&#62;");
-    expect(svg).toContain("<line");
-    expect(
-      new DOMParser().parseFromString(svg, "image/svg+xml").querySelector("parsererror"),
-    ).toBeNull();
-  });
 });
 
-describe("churn, changes and connection kinds", () => {
-  it("colours churn as a heat scale relative to the busiest node", () => {
-    const nodes = [
-      node("quiet", { churn: 0 }),
-      node("some", { churn: 2 }),
-      node("often", { churn: 6 }),
-      node("most", { churn: 9 }),
-    ];
-    const legend = buildLegend(nodes, "churn", theme);
-    expect(legend.entries.map((entry) => entry.label)).toEqual([
-      "Changed most",
-      "Changed often",
-      "Changed sometimes",
-      "No recent commits",
-    ]);
-    expect(legend.colorOf(nodes[3])).toBe(theme.danger);
-    expect(legend.colorOf(nodes[2])).toBe(theme.warning);
-    expect(legend.colorOf(nodes[0])).toBe(theme.faint);
+describe("connection kinds", () => {
+  it("colours the top folder at every level below areas", () => {
+    const { entries, colorOf } = buildLegend(
+      [node("a", { directory: "app/core" }), node("b", { directory: "tests" })],
+      "directory",
+      theme,
+    );
+    expect(entries.map((entry) => entry.label).sort()).toEqual(["app", "tests"]);
+    expect(colorOf(node("c", { directory: "app/ui" }))).toBe(
+      colorOf(node("a", { directory: "app" })),
+    );
   });
 
-  it("colours what this conversation changed", () => {
-    const nodes = [node("a.py", { path: "a.py" }), node("b.py", { path: "b.py" })];
-    const legend = buildLegend(nodes, "changed", theme, { changed: new Set(["a.py"]) });
-    expect(legend.colorOf(nodes[0])).toBe(theme.accent);
-    expect(legend.colorOf(nodes[1])).toBe(theme.faint);
-    expect(legend.entries.map((entry) => entry.count)).toEqual([1, 1]);
-  });
-
-  it("groups edge kinds the way the legend toggles them", () => {
+  it("groups edge kinds the way the legend names them", () => {
     expect(edgeGroupOf("extends")).toBe("inherits");
     expect(edgeGroupOf("implements")).toBe("inherits");
     expect(edgeGroupOf("depends")).toBe("depends");

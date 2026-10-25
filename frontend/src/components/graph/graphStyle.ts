@@ -2,14 +2,18 @@ import type { NodeHoverDrawingFunction, NodeLabelDrawingFunction } from "sigma/r
 import type { CodeGraphViewNode } from "../../api/types";
 
 /**
- * Colour, size and export helpers for the code map. Pure, so they are tested
- * directly and shared by the WebGL renderer, the legend and the SVG export.
+ * Colour and size helpers for the code map. Pure, so they are tested directly
+ * and shared by the WebGL renderer and the legend.
+ *
+ * The map colours by area at the Areas level and by top folder elsewhere, and
+ * sizes by links: the choices that say how code is organised and what it
+ * leans on. Language, churn and size-by-lines colourings, the layout switcher
+ * and the exports were removed as noise for reading a codebase.
  */
 
-export type ColorBy = "community" | "directory" | "language" | "churn" | "changed";
-export type SizeBy = "degree" | "rank" | "loc";
+export type ColorBy = "community" | "directory";
 
-/** Edge kinds as the legend groups them; each can be shown or hidden. */
+/** Edge kinds as the legend names them. */
 export type EdgeGroup = "imports" | "calls" | "inherits" | "tests" | "depends";
 
 export const EDGE_GROUPS: { group: EdgeGroup; label: string; hint: string }[] = [
@@ -109,37 +113,7 @@ export function mix(color: string, background: string, amount: number): string {
   return `rgb(${channel(0)}, ${channel(1)}, ${channel(2)})`;
 }
 
-/** Where a node's churn sits against the busiest node in view, in thirds. */
-function churnBand(node: CodeGraphViewNode, most: number): string {
-  if (!node.churn || most <= 0) return "churn-0";
-  const ratio = node.churn / most;
-  return ratio > 2 / 3 ? "churn-3" : ratio > 1 / 3 ? "churn-2" : "churn-1";
-}
-
-const CHURN_LABEL: Record<string, string> = {
-  "churn-0": "No recent commits",
-  "churn-1": "Changed sometimes",
-  "churn-2": "Changed often",
-  "churn-3": "Changed most",
-};
-
-export interface ColorContext {
-  /** Workspace paths changed in this conversation ("changed" colouring). */
-  changed?: ReadonlySet<string>;
-  /** The most churn of any node in view ("churn" colouring). */
-  mostChurn?: number;
-}
-
-export function categoryOf(
-  node: CodeGraphViewNode,
-  colorBy: ColorBy,
-  context: ColorContext = {},
-): string {
-  if (colorBy === "churn") return churnBand(node, context.mostChurn ?? 0);
-  if (colorBy === "changed") {
-    return node.path && context.changed?.has(node.path) ? "changed" : "unchanged";
-  }
-  if (colorBy === "language") return node.language ?? (node.kind === "package" ? "external" : "—");
+export function categoryOf(node: CodeGraphViewNode, colorBy: ColorBy): string {
   if (colorBy === "directory") {
     if (node.kind === "package") return "external";
     const directory = node.directory ?? "";
@@ -163,14 +137,7 @@ export function buildLegend(
   nodes: CodeGraphViewNode[],
   colorBy: ColorBy,
   theme: GraphTheme,
-  options: { changed?: ReadonlySet<string> } = {},
 ): { entries: LegendEntry[]; colorOf: (node: CodeGraphViewNode) => string } {
-  const context: ColorContext = {
-    changed: options.changed,
-    mostChurn: Math.max(0, ...nodes.map((node) => node.churn ?? 0)),
-  };
-  if (colorBy === "churn" || colorBy === "changed")
-    return scaleLegend(nodes, colorBy, theme, context);
   const counts = new Map<string, number>();
   const directories = new Map<string, Map<string, number>>();
   for (const node of nodes) {
@@ -213,57 +180,12 @@ export function buildLegend(
   };
 }
 
-/** Ordered categories (a heat scale, or changed versus not) with fixed colours. */
-function scaleLegend(
-  nodes: CodeGraphViewNode[],
-  colorBy: "churn" | "changed",
-  theme: GraphTheme,
-  context: ColorContext,
-): { entries: LegendEntry[]; colorOf: (node: CodeGraphViewNode) => string } {
-  const order =
-    colorBy === "churn"
-      ? [
-          ["churn-3", theme.danger],
-          ["churn-2", theme.warning],
-          ["churn-1", mix(theme.warning, theme.surface, 0.55)],
-          ["churn-0", theme.faint],
-        ]
-      : [
-          ["changed", theme.accent],
-          ["unchanged", theme.faint],
-        ];
-  const colors = new Map(order.map(([key, color]) => [key, color]));
-  const counts = new Map<string, number>();
-  for (const node of nodes) {
-    const key = categoryOf(node, colorBy, context);
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  const entries = order
-    .filter(([key]) => counts.has(key))
-    .map(([key, color]) => ({
-      key,
-      label:
-        colorBy === "churn"
-          ? CHURN_LABEL[key]
-          : key === "changed"
-            ? "Changed in this conversation"
-            : "Not changed",
-      color,
-      count: counts.get(key) ?? 0,
-    }));
-  return {
-    entries,
-    colorOf: (node) => colors.get(categoryOf(node, colorBy, context)) ?? theme.faint,
-  };
-}
-
-export function sizeScale(nodes: CodeGraphViewNode[], sizeBy: SizeBy) {
-  const valueOf = (node: CodeGraphViewNode) =>
-    sizeBy === "rank" ? node.rank : sizeBy === "loc" ? node.loc : node.degree;
-  const max = Math.max(1, ...nodes.map(valueOf));
+/** A node's size: bigger means more connected. */
+export function sizeScale(nodes: CodeGraphViewNode[]) {
+  const max = Math.max(1, ...nodes.map((node) => node.degree));
   return (node: CodeGraphViewNode) => {
     const base = node.kind === "community" ? 6 : node.kind === "package" ? 2.5 : 3;
-    return base + Math.sqrt(Math.max(0, valueOf(node)) / max) * 13;
+    return base + Math.sqrt(Math.max(0, node.degree) / max) * 13;
   };
 }
 
@@ -360,89 +282,4 @@ export function themedHover(theme: GraphTheme): NodeHoverDrawingFunction {
       context.fillText(data.label, data.x + data.size + 3, data.y + size / 3);
     }
   };
-}
-
-export interface DrawnNode {
-  id: string;
-  label: string;
-  x: number;
-  y: number;
-  size: number;
-  color: string;
-}
-
-function escapeXml(text: string): string {
-  return text.replace(/[<>&"']/g, (char) => `&#${char.charCodeAt(0)};`);
-}
-
-/** A standalone SVG of the map as currently drawn. */
-export function toSvg(
-  nodes: DrawnNode[],
-  edges: { source: string; target: string }[],
-  theme: GraphTheme,
-  width = 1600,
-  height = 1200,
-): string {
-  const padding = 40;
-  const xs = nodes.map((node) => node.x);
-  const ys = nodes.map((node) => node.y);
-  const minX = Math.min(0, ...xs);
-  const maxX = Math.max(1, ...xs);
-  const minY = Math.min(0, ...ys);
-  const maxY = Math.max(1, ...ys);
-  const scale = Math.min(
-    (width - padding * 2) / Math.max(1, maxX - minX),
-    (height - padding * 2) / Math.max(1, maxY - minY),
-  );
-  const at = new Map(
-    nodes.map((node) => [
-      node.id,
-      {
-        x: padding + (node.x - minX) * scale,
-        // SVG y grows downward; graph y grows upward.
-        y: height - padding - (node.y - minY) * scale,
-      },
-    ]),
-  );
-  const lines = edges
-    .map((edge) => {
-      const a = at.get(edge.source);
-      const b = at.get(edge.target);
-      return a && b
-        ? `<line x1="${a.x.toFixed(1)}" y1="${a.y.toFixed(1)}" x2="${b.x.toFixed(1)}" y2="${b.y.toFixed(1)}"/>`
-        : "";
-    })
-    .join("");
-  const labelled = new Set(
-    [...nodes]
-      .sort((a, b) => b.size - a.size)
-      .slice(0, 200)
-      .map((node) => node.id),
-  );
-  const circles = nodes
-    .map((node) => {
-      const point = at.get(node.id)!;
-      const label = labelled.has(node.id)
-        ? `<text x="${(point.x + node.size + 2).toFixed(1)}" y="${(point.y + 4).toFixed(1)}">${escapeXml(node.label)}</text>`
-        : "";
-      return `<circle cx="${point.x.toFixed(1)}" cy="${point.y.toFixed(1)}" r="${node.size.toFixed(1)}" fill="${escapeXml(node.color)}"/>${label}`;
-    })
-    .join("");
-  return [
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`,
-    `<rect width="100%" height="100%" fill="${escapeXml(theme.surface)}"/>`,
-    `<g stroke="${escapeXml(theme.line)}" stroke-opacity="0.6" stroke-width="0.8">${lines}</g>`,
-    `<g font-family="system-ui, sans-serif" font-size="11" fill="${escapeXml(theme.text)}">${circles}</g>`,
-    "</svg>",
-  ].join("");
-}
-
-/** Save a blob under a file name, through a temporary object URL. */
-export function downloadBlob(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
 }

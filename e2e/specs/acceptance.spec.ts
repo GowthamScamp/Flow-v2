@@ -424,16 +424,39 @@ test.describe("acceptance (scripted model)", () => {
     await expect(connection.getByText("from hello import greet")).toBeVisible();
     await expect(connection.getByText("return greet(name).upper()")).toBeVisible();
 
-    // The map stays mounted, hidden, behind the other views: switching to them
-    // and back must not break it (a zero-size canvas once took the panel down).
-    await map.getByRole("tab", { name: "Insights" }).click();
-    await expect(map.getByRole("heading", { name: "Hubs" })).toBeVisible();
+    // The map stays mounted, hidden, behind the overview: switching to it and
+    // back must not break it (a zero-size canvas once took the panel down).
+    await expect(map.getByRole("tab")).toHaveText(["Map", "Overview"]);
     await map.getByRole("tab", { name: "Overview" }).click();
-    await expect(map.getByRole("heading", { name: "Languages" })).toBeVisible();
+    await expect(map.getByRole("heading", { name: "Where to start reading" })).toBeVisible();
+    await expect(map.getByRole("heading", { name: "Most-used files" })).toBeVisible();
     await map.getByRole("tab", { name: "Map" }).click();
     // ...and the map comes back as it was left, the connection still open.
     await expect(connection.getByText("from hello import greet")).toBeVisible();
     await expect(page.getByText("Artifacts could not be displayed")).toHaveCount(0);
+
+    // Jumping to a symbol from search draws it. The camera once went NaN on
+    // this path and the canvas stayed blank until "Fit the whole map".
+    const search = map.getByLabel("Find in the code graph");
+    await search.fill("greet");
+    await map.getByRole("option").first().waitFor();
+    await search.press("Enter");
+    await expect(map.getByRole("region", { name: "Details for greet" })).toBeVisible();
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() => {
+            const canvas = document.querySelector<HTMLCanvasElement>(".cg-canvas .sigma-labels");
+            const context = canvas?.getContext("2d");
+            if (!canvas || !context || !canvas.width || !canvas.height) return 0;
+            const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+            let painted = 0;
+            for (let index = 3; index < data.length; index += 4) if (data[index] > 0) painted += 1;
+            return painted;
+          }),
+        { timeout: 10_000 },
+      )
+      .toBeGreaterThan(0);
 
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog", { name: "Code map" })).toHaveCount(0);

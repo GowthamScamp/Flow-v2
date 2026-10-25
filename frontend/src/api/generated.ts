@@ -1418,23 +1418,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/workspaces/{workspace_id}/codegraph/path": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Graph Path */
-        get: operations["graph_path_api_v1_workspaces__workspace_id__codegraph_path_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/workspaces/{workspace_id}/codegraph/edge": {
         parameters: {
             query?: never;
@@ -1522,23 +1505,6 @@ export interface paths {
         };
         /** Graph Module */
         get: operations["graph_module_api_v1_workspaces__workspace_id__codegraph_module_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspace_id}/codegraph/export": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Graph Export */
-        get: operations["graph_export_api_v1_workspaces__workspace_id__codegraph_export_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2090,11 +2056,6 @@ export interface components {
             /** Cycles */
             cycles: number;
         };
-        /** CodeGraphPath */
-        CodeGraphPath: {
-            /** Hops */
-            hops: components["schemas"]["GraphHop"][];
-        };
         /** CodeGraphProgress */
         CodeGraphProgress: {
             /** Phase */
@@ -2370,48 +2331,6 @@ export interface components {
             content: string;
             /** Expected Sha256 */
             expected_sha256: string;
-        };
-        /** GraphHop */
-        GraphHop: {
-            /** Id */
-            id: string;
-            /** Kind */
-            kind?: string | null;
-            /** Label */
-            label?: string | null;
-            /** Qualname */
-            qualname?: string | null;
-            /** Path */
-            path?: string | null;
-            /** Line */
-            line?: number | null;
-            /** Score */
-            score?: number | null;
-            /** Signature */
-            signature?: string | null;
-            /** Doc */
-            doc?: string | null;
-            /** Edge */
-            edge?: string | null;
-            /** Names */
-            names?: string[] | null;
-            /** Distance */
-            distance?: number | null;
-            /** Degree */
-            degree?: number | null;
-            /** Rank */
-            rank?: number | null;
-            via?: components["schemas"]["GraphHopVia"] | null;
-        };
-        /** GraphHopVia */
-        GraphHopVia: {
-            /** Kind */
-            kind?: string | null;
-            /**
-             * Direction
-             * @enum {string}
-             */
-            direction: "forward" | "backward";
         };
         /**
          * GraphNodeRef
@@ -15022,123 +14941,6 @@ export interface operations {
             };
         };
     };
-    graph_path_api_v1_workspaces__workspace_id__codegraph_path_get: {
-        parameters: {
-            query: {
-                source: string;
-                target: string;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                workspace_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CodeGraphPath"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Content Too Large */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Unprocessable Content */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Bad Gateway */
-            502: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
     graph_edge_api_v1_workspaces__workspace_id__codegraph_edge_get: {
         parameters: {
             query: {
@@ -15741,122 +15543,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CodeGraphModule"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Content Too Large */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Unprocessable Content */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Bad Gateway */
-            502: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    graph_export_api_v1_workspaces__workspace_id__codegraph_export_get: {
-        parameters: {
-            query?: {
-                format?: "json" | "graphml";
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                workspace_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
                 };
             };
             /** @description Bad Request */

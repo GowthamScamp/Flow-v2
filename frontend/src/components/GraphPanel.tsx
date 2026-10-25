@@ -8,7 +8,7 @@ import { useCodeGraphLive } from "../store/codeGraphLive";
 import { composeDraft } from "../store/composer";
 import { useSession } from "../store/session";
 import type { GraphHighlight } from "./graph/CodeGraphMap";
-import { GraphInsights, GraphOverviewPanel } from "./graph/GraphInsights";
+import { GraphOverview } from "./graph/GraphInsights";
 import { handleTabKeyDown } from "./tabKeyboard";
 
 // Sigma, graphology and the layout code land in their own chunk: only a coding
@@ -18,7 +18,7 @@ const CodeGraphMap = lazy(() =>
   import("./graph/CodeGraphMap").then((module) => ({ default: module.CodeGraphMap })),
 );
 
-type GraphTab = "map" | "insights" | "overview";
+type GraphTab = "map" | "overview";
 
 const BUILD_POLL_MS = 1_500;
 /** Above this many files the map opens on areas rather than every file. */
@@ -26,7 +26,6 @@ const AREAS_FIRST_FILES = 400;
 
 const TAB_LABELS: Record<GraphTab, string> = {
   map: "Map",
-  insights: "Insights",
   overview: "Overview",
 };
 
@@ -39,8 +38,8 @@ function builtAgo(seconds: number | null | undefined): string {
  * The workspace code graph (ADR-029).
  *
  * The graph is parsed locally with tree-sitter into the app's data folder and
- * kept current by a file watcher; this panel shows its state and three views
- * of it, in the side panel or over the whole window. Nothing here runs a model
+ * kept current by a file watcher; this panel shows its state, the map, and an
+ * overview for a first read, in the side panel or over the whole window. Nothing here runs a model
  * or touches the repository.
  */
 export function GraphPanel({
@@ -232,8 +231,8 @@ export function GraphPanel({
             ))}
           </div>
 
-          {/* The map stays mounted behind the other tabs so its layout and
-              camera survive a look at Insights. */}
+          {/* The map stays mounted behind the overview so its layout and
+              camera survive a look at it. */}
           <div
             role="tabpanel"
             id="graph-panel-map"
@@ -259,18 +258,17 @@ export function GraphPanel({
               />
             </Suspense>
           </div>
-          {tab === "insights" && (
+          {tab === "overview" && (
             <div
               role="tabpanel"
-              id="graph-panel-insights"
-              aria-labelledby="graph-tab-insights"
+              id="graph-panel-overview"
+              aria-labelledby="graph-tab-overview"
               className="graph-tabpanel"
             >
-              <GraphInsights
+              <GraphOverview
                 workspaceId={workspaceId}
                 version={status?.version ?? version}
                 onFocus={focusOnMap}
-                onOpenFile={openFile}
                 onShowCycle={(paths) => {
                   setHighlight({
                     kind: "cycle",
@@ -279,20 +277,6 @@ export function GraphPanel({
                   });
                   setTab("map");
                 }}
-              />
-            </div>
-          )}
-          {tab === "overview" && (
-            <div
-              role="tabpanel"
-              id="graph-panel-overview"
-              aria-labelledby="graph-tab-overview"
-              className="graph-tabpanel"
-            >
-              <GraphOverviewPanel
-                workspaceId={workspaceId}
-                version={status?.version ?? version}
-                onFocus={focusOnMap}
               />
             </div>
           )}

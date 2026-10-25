@@ -22,7 +22,6 @@ import type {
   DocumentCreateInput,
   CodeGraphDetails,
   CodeGraphEdgeDetails,
-  CodeGraphExport,
   CodeGraphHidden,
   CodeGraphImpact,
   CodeGraphInsights,
@@ -31,7 +30,6 @@ import type {
   CodeGraphOverview,
   CodeGraphStatus,
   CodeGraphView,
-  GraphHop,
   GraphNodeRef,
   ResearchDocument,
   ResearchNote,
@@ -376,12 +374,6 @@ export const backend = {
       60_000,
     );
   },
-  codeGraphPath: async (id: string, source: string, target: string) =>
-    (
-      await api<{ hops: GraphHop[] }>(
-        `/workspaces/${encodeURIComponent(id)}/codegraph/path?source=${encodeURIComponent(source)}&target=${encodeURIComponent(target)}`,
-      )
-    ).hops,
   codeGraphImpact: (id: string, node: string) =>
     api<CodeGraphImpact>(
       `/workspaces/${encodeURIComponent(id)}/codegraph/impact?id=${encodeURIComponent(node)}`,
@@ -405,27 +397,6 @@ export const backend = {
     api<CodeGraphModule>(
       `/workspaces/${encodeURIComponent(id)}/codegraph/module?path=${encodeURIComponent(path)}`,
     ),
-  codeGraphExport: (id: string) =>
-    api<CodeGraphExport>(`/workspaces/${encodeURIComponent(id)}/codegraph/export`, {}, 60_000),
-  /** GraphML is XML, not JSON, so it is read as a blob rather than through `api`. */
-  codeGraphGraphml: async (id: string): Promise<Blob> => {
-    const token = await authToken();
-    const bounded = boundedSignal(null, 60_000);
-    try {
-      const response = await fetch(
-        `/api/v1/workspaces/${encodeURIComponent(id)}/codegraph/export?format=graphml`,
-        {
-          headers: token ? { authorization: `Bearer ${token}` } : {},
-          cache: "no-store",
-          signal: bounded.signal,
-        },
-      );
-      if (!response.ok) throw new Error(`GraphML export failed (${response.status})`);
-      return await response.blob();
-    } finally {
-      bounded.cleanup();
-    }
-  },
   documents: async () => (await api<{ documents: LibraryDocument[] }>("/documents")).documents,
   addDocument: (value: DocumentCreateInput) =>
     // Indexing runs inside the request: the first document also downloads the

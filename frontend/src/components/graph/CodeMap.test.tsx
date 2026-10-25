@@ -12,7 +12,7 @@ import { useCodeGraphLive } from "../../store/codeGraphLive";
 import { FOCUS_COMPOSER_EVENT, useComposer } from "../../store/composer";
 import { useSession } from "../../store/session";
 import { GraphPanel } from "../GraphPanel";
-import { askPrompt } from "./CodeGraphMap";
+import { askPrompt, focusRatio } from "./CodeGraphMap";
 
 vi.mock("../../api/client", () => ({
   backend: {
@@ -24,11 +24,8 @@ vi.mock("../../api/client", () => ({
     codeGraphImpact: vi.fn(),
     codeGraphImpactOfFiles: vi.fn(),
     codeGraphEdge: vi.fn(),
-    codeGraphPath: vi.fn(),
     codeGraphInsights: vi.fn(),
     codeGraphOverview: vi.fn(),
-    codeGraphExport: vi.fn(),
-    codeGraphGraphml: vi.fn(),
     readFile: vi.fn(),
   },
   ApiError: class ApiError extends Error {
@@ -241,10 +238,10 @@ describe("the code map", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show the map over the whole window" }));
     const dialog = await screen.findByRole("dialog", { name: "Code map" });
     expect(dialog).toHaveClass("graph-panel-expanded");
-    // With the room, the display options and the key open by themselves.
-    expect(within(dialog).getByRole("button", { name: "Display" })).toHaveAttribute(
+    // With the room, the key opens by itself; the filters wait to be asked.
+    expect(within(dialog).getByRole("button", { name: "Filters" })).toHaveAttribute(
       "aria-expanded",
-      "true",
+      "false",
     );
     expect(within(dialog).getByRole("button", { name: "Hide key" })).toBeInTheDocument();
     expect(dialog).toContainElement(document.activeElement as HTMLElement);
@@ -299,7 +296,8 @@ describe("the code map", () => {
     expect(within(details).getByRole("button", { name: /class Base/ })).toBeInTheDocument();
     expect(within(details).getByRole("button", { name: /method run/ })).toBeInTheDocument();
     expect(within(details).getByText("10 lines")).toBeInTheDocument();
-    expect(within(details).getByText("12 commits")).toBeInTheDocument();
+    // Churn says how often a file changed, not what it does: it is gone.
+    expect(within(details).queryByText(/commits/)).not.toBeInTheDocument();
 
     vi.mocked(backend.codeGraphView).mockResolvedValue({
       ...filesView,
@@ -331,7 +329,7 @@ describe("the code map", () => {
     // thirty seconds, so the test as a whole must allow more than that.
   }, 45_000);
 
-  it("opens the folders level and toggles kinds of connection", async () => {
+  it("opens the folders level, with a key to the kinds of connection", async () => {
     render(<GraphPanel workspaceId="ws-1" />);
     await screen.findByRole("list", { name: /Nodes/ });
 
@@ -339,10 +337,9 @@ describe("the code map", () => {
     expect(screen.queryByRole("list", { name: "Connection kinds" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Key" }));
     const kinds = screen.getByRole("list", { name: "Connection kinds" });
-    const imports = within(kinds).getByRole("button", { name: "Imports" });
-    expect(imports).toHaveAttribute("aria-pressed", "true");
-    fireEvent.click(imports);
-    expect(imports).toHaveAttribute("aria-pressed", "false");
+    // A key to read, not a set of switches.
+    expect(within(kinds).getByText("Imports")).toBeInTheDocument();
+    expect(within(kinds).queryByRole("button")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Folders" }));
     await waitFor(() =>
@@ -442,10 +439,30 @@ describe("the code map", () => {
     ).toBeInTheDocument();
     expect(backend.codeGraphImpactOfFiles).toHaveBeenCalledWith("ws-1", ["app/core.py"]);
     expect(changes).toHaveAttribute("aria-pressed", "true");
-    const display = screen.getByRole("button", { name: "Display" });
-    expect(display).toHaveAttribute("aria-expanded", "false");
-    fireEvent.click(display);
-    expect(screen.getByRole("option", { name: "Changed here" })).toBeInTheDocument();
+  });
+
+  it("keeps only the controls that help read the code", async () => {
+    render(<GraphPanel workspaceId="ws-1" />);
+    const details = await openFirstNode();
+
+    // Filters hide tests and external packages; nothing else is switchable.
+    fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    const filters = screen.getByRole("dialog", { name: "Filters" });
+    expect(
+      within(filters)
+        .getAllByRole("checkbox")
+        .map((box) => box.closest("label")?.textContent),
+    ).toEqual(["Tests", "External packages"]);
+    expect(within(filters).getByRole("checkbox", { name: "External packages" })).toBeChecked();
+    for (const removed of ["Layout", "Colour", "Size", "Hops"]) {
+      expect(within(filters).queryByText(removed)).not.toBeInTheDocument();
+    }
+    expect(screen.queryByLabelText("Export the graph")).not.toBeInTheDocument();
+    expect(
+      within(details).queryByRole("button", { name: /Path from here/ }),
+    ).not.toBeInTheDocument();
+    expect(within(details).getByRole("button", { name: /Impact/ })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Insights" })).not.toBeInTheDocument();
   });
 
   it("puts a question about a node in the composer, unsent", async () => {
@@ -464,7 +481,7 @@ describe("the code map", () => {
   });
 });
 
-describe("insights and imports", () => {
+describe("the overview and imports", () => {
   beforeEach(() => {
     useCodeGraphLive.getState().reset();
     useSession.setState({ artifacts: [] });
@@ -475,19 +492,32 @@ describe("insights and imports", () => {
     vi.mocked(backend.codeGraphNode).mockResolvedValue(coreDetails);
   });
 
-  it("ranks hotspots in Insights and opens one on the map", async () => {
+  it("ranks the most-used files in the overview and opens one on the map", async () => {
+    vi.mocked(backend.codeGraphOverview).mockResolvedValue({
+      languages: { python: 3 },
+      external_packages: ["requests"],
+      areas: [],
+      entry_points: ["app/main.py"],
+      hubs: [],
+      cycles: 0,
+    });
     vi.mocked(backend.codeGraphInsights).mockResolvedValue({
       entry_points: [],
-      hubs: [],
+      hubs: [ref("file:app/core.py", { degree: 7, rank: 0.4 })],
       cycles: [],
-      orphans: [],
+      orphans: [ref("sym:app/core.py#unused")],
       communities: [],
       hotspots: [{ path: "app/core.py", churn: 12, loc: 340, score: 1 }],
     });
     render(<GraphPanel workspaceId="ws-1" />);
-    fireEvent.click(await screen.findByRole("tab", { name: "Insights" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Overview" }));
 
-    expect(await screen.findByText("12 commits · 340 lines")).toBeInTheDocument();
+    expect(await screen.findByText("7 links")).toBeInTheDocument();
+    expect(screen.getByText("requests")).toBeInTheDocument();
+    expect(screen.getByText(/python 3 files/)).toBeInTheDocument();
+    // Hotspots and "unreferenced" symbols were noise for a first read.
+    expect(screen.queryByText(/12 commits/)).not.toBeInTheDocument();
+    expect(screen.queryByText("unused")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "app/core.py" }));
     expect(screen.getByRole("tab", { name: "Map" })).toHaveAttribute("aria-selected", "true");
   });
@@ -517,6 +547,17 @@ describe("insights and imports", () => {
     expect(own).toHaveTextContent("util.py");
     expect(own).not.toHaveTextContent("typing");
     expect(external).toHaveTextContent("typing");
+  });
+});
+
+describe("focusRatio", () => {
+  it("zooms in to at most 0.4 and never carries a broken camera forward", () => {
+    expect(focusRatio(1)).toBe(0.4);
+    expect(focusRatio(0.1)).toBe(0.1);
+    // Sigma's zero-duration animation once left NaN here; the jump to a
+    // symbol then animated to NaN and the map stayed blank.
+    expect(focusRatio(Number.NaN)).toBe(0.4);
+    expect(focusRatio(0)).toBe(0.4);
   });
 });
 

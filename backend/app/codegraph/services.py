@@ -13,7 +13,6 @@ import math
 import threading
 from collections import Counter, deque
 from collections.abc import Callable, Iterable
-from io import BytesIO
 from pathlib import PurePosixPath
 from typing import Any, TypeVar
 from weakref import WeakKeyDictionary
@@ -1287,43 +1286,4 @@ def view(
         "nodes": [decorate(n) for n in selected],
         "edges": edges[:20_000],
         "truncated": truncated,
-    }
-
-
-def export_graphml(graph: CodeGraph) -> bytes:
-    clean: CodeGraph = nx.DiGraph()
-    for node, data in graph.nodes(data=True):
-        clean.add_node(
-            node,
-            **{
-                k: (v if isinstance(v, (str, int, float, bool)) else str(v))
-                for k, v in data.items()
-                if v is not None
-            },
-        )
-    clean.add_edges_from(
-        (u, v, {"kind": d.get("kind", "")}) for u, v, d in graph.edges(data=True)
-    )
-    buffer = BytesIO()
-    nx.write_graphml(clean, buffer)
-    return buffer.getvalue()
-
-
-def export_json(graph: CodeGraph) -> dict[str, Any]:
-    return {
-        "format": "flow-codegraph/1",
-        "nodes": [
-            {"id": n, **{k: v for k, v in d.items() if v is not None}}
-            for n, d in graph.nodes(data=True)
-        ],
-        "edges": [
-            {
-                "source": u,
-                "target": v,
-                "kind": d.get("kind"),
-                **({"names": list(d["names"])} if d.get("names") else {}),
-                **({"lines": list(d["lines"])} if d.get("lines") else {}),
-            }
-            for u, v, d in graph.edges(data=True)
-        ],
     }

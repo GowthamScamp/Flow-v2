@@ -18,11 +18,8 @@ vi.mock("../api/client", () => ({
     codeGraphNode: vi.fn(),
     codeGraphSearch: vi.fn(),
     codeGraphImpact: vi.fn(),
-    codeGraphPath: vi.fn(),
     codeGraphInsights: vi.fn(),
     codeGraphOverview: vi.fn(),
-    codeGraphExport: vi.fn(),
-    codeGraphGraphml: vi.fn(),
   },
 }));
 
@@ -137,6 +134,14 @@ describe("GraphPanel", () => {
     vi.mocked(backend.codeGraphNode).mockResolvedValue(coreDetails);
     vi.mocked(backend.codeGraphSearch).mockResolvedValue([]);
     vi.mocked(backend.codeGraphInsights).mockResolvedValue(insights);
+    vi.mocked(backend.codeGraphOverview).mockResolvedValue({
+      languages: { python: 2 },
+      external_packages: [],
+      areas: [],
+      entry_points: ["app/main.py"],
+      hubs: [],
+      cycles: 1,
+    });
   });
 
   it("shows build progress and says the index stays local", async () => {
@@ -267,10 +272,10 @@ describe("GraphPanel", () => {
     );
   });
 
-  it("shows an import cycle from Insights on the map", async () => {
+  it("shows an import cycle from the overview on the map", async () => {
     vi.mocked(backend.codeGraphStatus).mockResolvedValue(ready);
     render(<GraphPanel workspaceId="ws-1" />);
-    fireEvent.click(await screen.findByRole("tab", { name: "Insights" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Overview" }));
 
     expect(await screen.findByText("app/a.py ⇄ app/b.py")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Show on map" }));

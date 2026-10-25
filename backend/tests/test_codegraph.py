@@ -7,8 +7,6 @@ part of the pipeline is mocked.
 from __future__ import annotations
 
 import asyncio
-import json
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
@@ -392,16 +390,6 @@ def test_views_are_bounded_and_can_hide_tests(index: WorkspaceIndex):
     symbols = services.view(graph, level="symbols", focus="file:pkg/core.py")
     symbol_ids = {node["id"] for node in symbols["nodes"]}
     assert {"sym:pkg/core.py#helper", "sym:pkg/app.py#App.start"} <= symbol_ids
-
-
-def test_exports_are_valid_graphml_and_json(index: WorkspaceIndex):
-    graph = index.snapshot()
-    root = ET.fromstring(services.export_graphml(graph))
-    assert root.tag.endswith("graphml")
-    exported = services.export_json(graph)
-    json.dumps(exported)
-    assert len(exported["nodes"]) == graph.number_of_nodes()
-    assert len(exported["edges"]) == graph.number_of_edges()
 
 
 # -- runtime -----------------------------------------------------------------

@@ -2038,29 +2038,23 @@
   white-space: nowrap;
 }
 
-.cg-export select {
-  height: var(--row-md);
-  padding: 0 var(--flow-space-1);
-  border: 1px solid var(--line);
-  border-radius: var(--flow-radius-xs);
-  background: var(--surface-raised);
-  color: var(--text);
-  font-size: var(--text-sm);
-}
-
+/* The filters: a heading, then one checkbox per line beside its label. */
 .cg-hide {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--flow-space-2);
+  display: grid;
+  gap: 6px;
   margin: 0;
   padding: 0;
   border: 0;
 }
 
 .cg-hide legend {
-  float: left;
+  margin-bottom: 4px;
   padding: 0;
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 
 /* Zoom sits on the map, top left, the way map apps place it. */
@@ -2101,12 +2095,6 @@
 .cg-insight-list button:not(.cg-link):hover {
   border-color: var(--line-strong);
   color: var(--text);
-}
-
-.cg-export {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
 }
 
 .cg-tool {
@@ -2180,10 +2168,16 @@
 }
 
 .cg-display label {
-  display: grid;
-  grid-template-columns: 4.5rem minmax(0, 1fr);
+  display: flex;
   align-items: center;
   gap: var(--flow-space-2);
+  color: var(--text-soft);
+  cursor: pointer;
+}
+
+.cg-display input[type="checkbox"] {
+  margin: 0;
+  accent-color: var(--accent);
 }
 
 .cg-help ul {
@@ -2198,16 +2192,6 @@
   color: var(--text);
   font-style: normal;
   font-weight: 600;
-}
-
-.cg-display select {
-  height: var(--row-md);
-  padding: 0 var(--flow-space-1);
-  border: 1px solid var(--line);
-  border-radius: var(--flow-radius-xs);
-  background: var(--surface-raised);
-  color: var(--text);
-  font-size: var(--text-sm);
 }
 
 .cg-status,
@@ -2476,19 +2460,6 @@
   font-size: var(--text-xs);
 }
 
-.cg-minimap {
-  position: absolute;
-  right: var(--flow-space-2);
-  bottom: var(--flow-space-2);
-  z-index: var(--z-raised);
-  width: 160px;
-  height: 110px;
-  border: 1px solid var(--line);
-  border-radius: var(--flow-radius-xs);
-  background: color-mix(in srgb, var(--surface-raised) 90%, transparent);
-  cursor: pointer;
-}
-
 .cg-legend {
   position: absolute;
   bottom: var(--flow-space-2);
@@ -2667,8 +2638,7 @@
   font-weight: 400;
 }
 
-.cg-refs ul,
-.cg-path {
+.cg-refs ul {
   display: grid;
   gap: 1px;
   margin: 0;
@@ -2677,7 +2647,6 @@
 }
 
 .cg-refs button,
-.cg-path button,
 .cg-link {
   padding: 1px 0;
   border: 0;
@@ -2690,18 +2659,8 @@
 }
 
 .cg-refs button:hover,
-.cg-path button:hover,
 .cg-link:hover {
   text-decoration: underline;
-}
-
-.cg-path li {
-  display: grid;
-}
-
-.cg-path-via {
-  color: var(--text-faint);
-  font-size: var(--text-xs);
 }
 
 .cg-insights {
@@ -2785,18 +2744,18 @@
   background: var(--accent);
 }
 
-.cg-hotspots li {
+.cg-hubs li {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 5rem auto;
   align-items: center;
 }
 
-.cg-hotspots .cg-node-meta {
+.cg-hubs .cg-node-meta {
   grid-column: auto;
   white-space: nowrap;
 }
 
-.cg-hotspots .cg-link {
+.cg-hubs .cg-link {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2953,24 +2912,9 @@
   color: var(--text);
 }
 
-.cg-edge-legend button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0;
-  border: 0;
-  background: transparent;
+.cg-edge-legend li {
   color: var(--text-soft);
   font-size: var(--text-xs);
-}
-
-.cg-edge-legend button:hover {
-  color: var(--text);
-}
-
-.cg-edge-legend button[aria-pressed="false"] {
-  color: var(--text-faint);
-  text-decoration: line-through;
 }
 
 .cg-edge-swatch {
@@ -3265,10 +3209,6 @@
 
   .cg-side {
     max-height: 18rem;
-  }
-
-  .cg-minimap {
-    display: none;
   }
 }
 

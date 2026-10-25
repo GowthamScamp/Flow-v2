@@ -4,9 +4,15 @@ import { backend } from "../../api/client";
 import type { CodeGraphInsights, CodeGraphOverview } from "../../api/types";
 
 /**
- * What the code graph says about the repository as a whole: entry points,
- * hubs, import cycles, unreferenced symbols and its main areas -- all computed
- * locally from the index, with no model involved.
+ * The repository at a glance, for someone reading it for the first time:
+ * where to start, its main areas, the files the rest leans on, what it
+ * depends on, and any import cycles -- all computed locally from the index,
+ * with no model involved.
+ *
+ * This was two tabs, Insights and Overview, that repeated each other and
+ * added hotspots (from git churn) and "unreferenced" symbols, which in a
+ * dynamic language are mostly entry points and callbacks rather than dead
+ * code. Both went: neither helped anyone understand the code.
  */
 
 /** Loads `fetcher(workspaceId)` again whenever the graph's version changes. */
@@ -53,171 +59,52 @@ function FileButton({ path, onFocus }: { path: string; onFocus: (path: string) =
   );
 }
 
-export function GraphInsights({
+export function GraphOverview({
   workspaceId,
   version,
   onFocus,
   onShowCycle,
-  onOpenFile,
 }: {
   workspaceId: string;
-  /** Changes when the graph does, so the insights are recomputed. */
+  /** Changes when the graph does, so the overview is recomputed. */
   version: number;
   onFocus: (target: string) => void;
   onShowCycle: (paths: string[]) => void;
-  onOpenFile?: (path: string, line: number | null) => void;
 }) {
-  const { value, error } = useLoad<CodeGraphInsights>(loadInsights, workspaceId, version);
+  const overview = useLoad<CodeGraphOverview>(loadOverview, workspaceId, version);
+  const insights = useLoad<CodeGraphInsights>(loadInsights, workspaceId, version);
+  const error = overview.error ?? insights.error;
   if (error) return <p className="graph-panel-error">{error}</p>;
-  if (!value) return <Loading what="insights" />;
-  const topRank = Math.max(1e-9, ...value.hubs.map((hub) => hub.rank ?? 0));
+  if (!overview.value) return <Loading what="the overview" />;
+  const value = overview.value;
+  const languages = Object.entries(value.languages).sort((a, b) => b[1] - a[1]);
+  const hubs = insights.value?.hubs ?? [];
+  const topRank = Math.max(1e-9, ...hubs.map((hub) => hub.rank ?? 0));
+  const cycles = insights.value?.cycles ?? [];
+  const reading = [...value.entry_points, ...value.hubs]
+    .filter((path, index, all): path is string => !!path && all.indexOf(path) === index)
+    .slice(0, 12);
+
   return (
     <div className="cg-insights">
+      <p className="cg-note">
+        {languages.length > 0 &&
+          `${languages.map(([language, count]) => `${language} ${count}`).join(" · ")} files. `}
+        Computed locally from the code graph; no model was used.
+      </p>
       <section>
-        <h4>Import cycles ({value.cycles.length})</h4>
-        {value.cycles.length === 0 ? (
-          <p className="cg-note">No files import each other in a loop.</p>
-        ) : (
-          <ul className="cg-insight-list">
-            {value.cycles.slice(0, 20).map((cycle) => (
-              <li key={cycle.join("|")}>
-                <AlertTriangle size={12} aria-hidden className="cg-warn" />
-                <span className="cg-cycle">{cycle.join(" ⇄ ")}</span>
-                <button type="button" onClick={() => onShowCycle(cycle)}>
-                  Show on map
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-      <section>
-        <h4>Hubs</h4>
-        <p className="cg-note">
-          The files the rest of the code leans on most, ranked by how much depends on them.
-        </p>
-        <ul className="cg-insight-list cg-hotspots">
-          {value.hubs.map((hub) => (
-            <li key={hub.id}>
-              <FileButton path={hub.path ?? hub.id} onFocus={onFocus} />
-              <span className="cg-bar" aria-hidden>
-                <span style={{ width: `${Math.max(4, ((hub.rank ?? 0) / topRank) * 100)}%` }} />
-              </span>
-              <span className="cg-node-meta">{hub.degree ?? 0} links</span>
-            </li>
-          ))}
-        </ul>
-      </section>
-      <section>
-        <h4>Hotspots</h4>
-        <p className="cg-note">
-          Files that change most and are largest: where bugs and reviews tend to cluster (from the
-          last 1,000 commits).
-        </p>
-        {value.hotspots.length === 0 ? (
-          <p className="cg-note">There is no git history to rank by.</p>
-        ) : (
-          <ul className="cg-insight-list cg-hotspots">
-            {value.hotspots.map((spot) => (
-              <li key={spot.path}>
-                <FileButton path={spot.path} onFocus={onFocus} />
-                <span className="cg-bar" aria-hidden>
-                  <span style={{ width: `${Math.max(4, spot.score * 100)}%` }} />
-                </span>
-                <span className="cg-node-meta">
-                  {spot.churn} commits · {spot.loc.toLocaleString()} lines
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-      <section>
-        <h4>Entry points</h4>
-        {value.entry_points.length === 0 ? (
+        <h4>Where to start reading</h4>
+        {reading.length === 0 ? (
           <p className="cg-note">Nothing stands out as an entry point.</p>
         ) : (
           <ul className="cg-insight-list">
-            {value.entry_points.map((path) => (
+            {reading.map((path) => (
               <li key={path}>
                 <FileButton path={path} onFocus={onFocus} />
               </li>
             ))}
           </ul>
         )}
-      </section>
-      <section>
-        <h4>Areas ({value.communities.length})</h4>
-        <ul className="cg-insight-list">
-          {value.communities.map((area) => (
-            <li key={area.id}>
-              <button type="button" className="cg-link" onClick={() => onFocus(area.id)}>
-                {area.name}
-              </button>
-              <span className="cg-node-meta">{area.size} files</span>
-            </li>
-          ))}
-        </ul>
-      </section>
-      <section>
-        <h4>Unreferenced ({value.orphans.length})</h4>
-        <p className="cg-note">
-          Functions and classes nothing in the indexed code calls. Some are entry points, callbacks
-          or used dynamically; others may be dead code.
-        </p>
-        <ul className="cg-insight-list">
-          {value.orphans.map((orphan) => (
-            <li key={orphan.id}>
-              {onOpenFile && orphan.path ? (
-                <button
-                  type="button"
-                  className="cg-link"
-                  onClick={() => onOpenFile(orphan.path!, orphan.line ?? null)}
-                >
-                  {orphan.qualname ?? orphan.label}
-                </button>
-              ) : (
-                <span>{orphan.qualname ?? orphan.label}</span>
-              )}
-              <span className="cg-node-meta">{orphan.path}</span>
-            </li>
-          ))}
-        </ul>
-      </section>
-    </div>
-  );
-}
-
-export function GraphOverviewPanel({
-  workspaceId,
-  version,
-  onFocus,
-}: {
-  workspaceId: string;
-  version: number;
-  onFocus: (target: string) => void;
-}) {
-  const { value, error } = useLoad<CodeGraphOverview>(loadOverview, workspaceId, version);
-  if (error) return <p className="graph-panel-error">{error}</p>;
-  if (!value) return <Loading what="the overview" />;
-  const languages = Object.entries(value.languages);
-  const total = languages.reduce((sum, [, count]) => sum + count, 0) || 1;
-  return (
-    <div className="cg-insights">
-      <p className="cg-note">Computed locally from the code graph; no model was used.</p>
-      <section>
-        <h4>Languages</h4>
-        <ul className="cg-bars">
-          {languages.map(([language, count]) => (
-            <li key={language}>
-              <span className="cg-bar-label">{language}</span>
-              <span className="cg-bar" aria-hidden>
-                <span style={{ width: `${Math.max(2, (count / total) * 100)}%` }} />
-              </span>
-              <span className="cg-node-meta">{count} files</span>
-            </li>
-          ))}
-        </ul>
       </section>
       <section>
         <h4>Main areas</h4>
@@ -235,29 +122,48 @@ export function GraphOverviewPanel({
         </ul>
       </section>
       <section>
-        <h4>Where to start reading</h4>
-        <ul className="cg-insight-list">
-          {[...value.entry_points, ...value.hubs]
-            .filter((path, index, all): path is string => !!path && all.indexOf(path) === index)
-            .slice(0, 12)
-            .map((path) => (
-              <li key={path}>
-                <FileButton path={path} onFocus={onFocus} />
+        <h4>Most-used files</h4>
+        <p className="cg-note">The files the rest of the code leans on most.</p>
+        {!insights.value ? (
+          <Loading what="the most-used files" />
+        ) : (
+          <ul className="cg-insight-list cg-hubs">
+            {hubs.map((hub) => (
+              <li key={hub.id}>
+                <FileButton path={hub.path ?? hub.id} onFocus={onFocus} />
+                <span className="cg-bar" aria-hidden>
+                  <span style={{ width: `${Math.max(4, ((hub.rank ?? 0) / topRank) * 100)}%` }} />
+                </span>
+                <span className="cg-node-meta">{hub.degree ?? 0} links</span>
               </li>
             ))}
-        </ul>
+          </ul>
+        )}
       </section>
       {value.external_packages.length > 0 && (
         <section>
-          <h4>External packages</h4>
+          <h4>Dependencies</h4>
           <p className="cg-packages">{value.external_packages.join(", ")}</p>
         </section>
       )}
-      <p className="cg-note">
-        {value.cycles === 0
-          ? "No import cycles."
-          : `${value.cycles} import cycle${value.cycles === 1 ? "" : "s"} — see Insights.`}
-      </p>
+      <section>
+        <h4>Import cycles{insights.value ? ` (${cycles.length})` : ""}</h4>
+        {!insights.value ? null : cycles.length === 0 ? (
+          <p className="cg-note">No files import each other in a loop.</p>
+        ) : (
+          <ul className="cg-insight-list">
+            {cycles.slice(0, 20).map((cycle) => (
+              <li key={cycle.join("|")}>
+                <AlertTriangle size={12} aria-hidden className="cg-warn" />
+                <span className="cg-cycle">{cycle.join(" ⇄ ")}</span>
+                <button type="button" onClick={() => onShowCycle(cycle)}>
+                  Show on map
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
     </div>
   );
 }

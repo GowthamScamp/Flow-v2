@@ -6,7 +6,6 @@ import {
   ExternalLink,
   GitCompareArrows,
   MessageSquareText,
-  Route,
   Target,
   X,
   Zap,
@@ -15,7 +14,6 @@ import type {
   CodeGraphDetails,
   CodeGraphOutlineItem,
   CodeGraphViewNode,
-  GraphHop,
   GraphNodeRef,
 } from "../../api/types";
 import { CallHierarchy } from "./CallHierarchy";
@@ -158,13 +156,11 @@ export function NodeDetails({
   node,
   details,
   error,
-  pathHops,
   onClose,
   onOpen,
   onExplore,
   onFocus,
   onImpact,
-  onPathFrom,
   onJump,
   onConnection,
   onAsk,
@@ -173,13 +169,11 @@ export function NodeDetails({
   node: CodeGraphViewNode | undefined;
   details: CodeGraphDetails | null;
   error: string | null;
-  pathHops: GraphHop[] | null;
   onClose: () => void;
   onOpen?: (path: string, line: number | null) => void;
   onExplore: () => void;
   onFocus: () => void;
   onImpact: () => void;
-  onPathFrom: () => void;
   onJump: (item: GraphNodeRef) => void;
   onConnection: (item: GraphNodeRef, direction: "out" | "in") => void;
   onAsk?: () => void;
@@ -213,9 +207,6 @@ export function NodeDetails({
           <span>{metrics.loc.toLocaleString()} lines</span>
           <span title="Code relationships into it">used by {metrics.fan_in}</span>
           <span title="Code relationships out of it">uses {metrics.fan_out}</span>
-          {metrics.churn > 0 && (
-            <span title="Commits touching its file in the last 1,000">{metrics.churn} commits</span>
-          )}
         </p>
       )}
       {signature && <pre className="cg-signature">{signature}</pre>}
@@ -239,9 +230,6 @@ export function NodeDetails({
             <button type="button" onClick={onImpact}>
               <Zap size={12} aria-hidden /> Impact
             </button>
-            <button type="button" onClick={onPathFrom}>
-              <Route size={12} aria-hidden /> Path from here
-            </button>
           </>
         )}
         {onAsk && kind !== "community" && (
@@ -251,22 +239,6 @@ export function NodeDetails({
         )}
       </div>
       {error && <p className="graph-panel-error">{error}</p>}
-      {pathHops && (
-        <ol className="cg-path" aria-label="Path">
-          {pathHops.map((hop, index) => (
-            <li key={`${hop.id}:${index}`}>
-              {hop.via && (
-                <span className="cg-path-via">
-                  {hop.via.direction === "forward" ? "→" : "←"} {hop.via.kind}
-                </span>
-              )}
-              <button type="button" onClick={() => onJump(hop)}>
-                {nodeName(hop)}
-              </button>
-            </li>
-          ))}
-        </ol>
-      )}
       {details && path && isCode && (
         <Section key={`code:${id}`} title="Code" defaultOpen={kind !== "file"}>
           <Suspense fallback={<p className="cg-note">Loading the code…</p>}>

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import time
-import xml.etree.ElementTree as ET
 
 import pytest
 from fastapi.testclient import TestClient
@@ -81,13 +80,6 @@ def test_search_node_path_impact(client):
     assert node["id"] == "sym:pkg/core.py#helper"
     assert node["tested_by"][0]["path"] == "tests/test_core.py"
 
-    hops = client.get(
-        f"{_BASE}/path",
-        params={"source": "main", "target": "helper"},
-        headers=_HEADERS,
-    ).json()["hops"]
-    assert hops[0]["label"] == "main" and hops[-1]["label"] == "helper"
-
     impact = client.get(
         f"{_BASE}/impact", params={"id": "helper"}, headers=_HEADERS
     ).json()
@@ -137,16 +129,17 @@ def test_insights_overview_module(client):
     )
 
 
-def test_exports(client):
+def test_the_map_offers_no_export_or_path_finding(client):
+    # Removed with the map's controls that did not help read the code; the
+    # agent's graph_query still finds paths through the service.
     _ready(client)
-    graphml = client.get(
-        f"{_BASE}/export", params={"format": "graphml"}, headers=_HEADERS
+    assert client.get(f"{_BASE}/export", headers=_HEADERS).status_code == 404
+    path = client.get(
+        f"{_BASE}/path",
+        params={"source": "main", "target": "helper"},
+        headers=_HEADERS,
     )
-    assert graphml.headers["content-type"].startswith("application/graphml+xml")
-    assert ET.fromstring(graphml.content).tag.endswith("graphml")
-    exported = client.get(f"{_BASE}/export", headers=_HEADERS).json()
-    assert exported["format"] == "flow-codegraph/1"
-    assert exported["nodes"] and exported["edges"]
+    assert path.status_code == 404
 
 
 def test_rebuild_returns_status(client):
