@@ -815,6 +815,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/usage/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Usage Summary
+         * @description Settings → Usage: tokens by conversation mode, local and API apart.
+         */
+        get: operations["usage_summary_api_v1_usage_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/runs/{run_id}/usage": {
         parameters: {
             query?: never;
@@ -2474,6 +2494,29 @@ export interface components {
              */
             clear_api_key: boolean;
         };
+        /** ModeUsage */
+        ModeUsage: {
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "chat" | "coding" | "research";
+            /**
+             * Calls
+             * @default 0
+             */
+            calls: number;
+            /**
+             * Tokens
+             * @default 0
+             */
+            tokens: number;
+            /**
+             * Percent
+             * @default 0
+             */
+            percent: number;
+        };
         /** ModelCallRecord */
         ModelCallRecord: {
             /** Id */
@@ -2486,6 +2529,8 @@ export interface components {
             message_seq?: number | null;
             /** Provider Id */
             provider_id?: string | null;
+            /** Provider Kind */
+            provider_kind?: ("ollama" | "openrouter") | null;
             /** Model */
             model: string;
             /**
@@ -3109,6 +3154,36 @@ export interface components {
             /** Byte Size */
             byte_size: number;
         };
+        /** UsageBreakdown */
+        UsageBreakdown: {
+            /**
+             * Calls
+             * @default 0
+             */
+            calls: number;
+            /**
+             * Tokens
+             * @default 0
+             */
+            tokens: number;
+            /**
+             * Estimated Tokens
+             * @default 0
+             */
+            estimated_tokens: number;
+            /**
+             * Cost Usd
+             * @default 0
+             */
+            cost_usd: string;
+            /**
+             * Unknown Cost Calls
+             * @default 0
+             */
+            unknown_cost_calls: number;
+            /** Modes */
+            modes: components["schemas"]["ModeUsage"][];
+        };
         /** UsageReport */
         UsageReport: {
             totals: components["schemas"]["UsageTotals"];
@@ -3119,6 +3194,26 @@ export interface components {
              * @default false
              */
             has_more: boolean;
+        };
+        /**
+         * UsageSummary
+         * @description Usage by conversation mode, local and API apart, for Settings → Usage.
+         */
+        UsageSummary: {
+            /**
+             * Period
+             * @enum {string}
+             */
+            period: "7d" | "30d" | "all";
+            /** Since */
+            since?: number | null;
+            local: components["schemas"]["UsageBreakdown"];
+            api: components["schemas"]["UsageBreakdown"];
+            /**
+             * Unattributed Calls
+             * @default 0
+             */
+            unattributed_calls: number;
         };
         /** UsageTotals */
         UsageTotals: {
@@ -10516,6 +10611,120 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ToolOutputResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Content Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    usage_summary_api_v1_usage_summary_get: {
+        parameters: {
+            query?: {
+                period?: "7d" | "30d" | "all";
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageSummary"];
                 };
             };
             /** @description Bad Request */

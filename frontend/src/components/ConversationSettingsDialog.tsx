@@ -7,13 +7,11 @@ import type {
   ConversationSettings,
   ProjectSummary,
   SessionSummary,
-  UsageTotals,
 } from "../api/types";
 import { useApp } from "../store/app";
 import { useSession } from "../store/session";
 import { toast } from "../store/toasts";
 import { EFFORT_OPTIONS } from "./settings/ChatSection";
-import { usageLabel } from "./UsageDetails";
 import { useReturnFocus } from "../lib/returnFocus";
 
 function download(name: string, content: string, type: string) {
@@ -35,8 +33,8 @@ function fileName(title: string, extension: string): string {
 }
 
 /**
- * One conversation's own settings (4.6), its usage and cost (4.7), export
- * (4.8) and project (4.12). Changes apply from the next message: the
+ * One conversation's own settings (4.6), export (4.8) and project (4.12).
+ * Usage and cost are read in Settings → Usage, not here. Changes apply from the next message: the
  * conversation reconnects so its model and instructions take effect.
  */
 export function ConversationSettingsDialog({
@@ -54,7 +52,6 @@ export function ConversationSettingsDialog({
   const resume = useSession((state) => state.resumeSession);
   const [session, setSession] = useState<SessionSummary | null>(null);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
-  const [totals, setTotals] = useState<UsageTotals | null>(null);
   const [settings, setSettings] = useState<ConversationSettings>({});
   const [projectId, setProjectId] = useState<string>("");
   const [newProject, setNewProject] = useState("");
@@ -65,18 +62,13 @@ export function ConversationSettingsDialog({
     if (!open) return;
     let current = true;
     setError("");
-    void Promise.all([
-      backend.session(sessionId),
-      backend.projects().catch(() => []),
-      backend.sessionUsage(sessionId).catch(() => null),
-    ])
-      .then(([row, projectRows, usage]) => {
+    void Promise.all([backend.session(sessionId), backend.projects().catch(() => [])])
+      .then(([row, projectRows]) => {
         if (!current) return;
         setSession(row);
         setSettings(row.settings ?? {});
         setProjectId(row.project_id ?? "");
         setProjects(projectRows);
-        setTotals(usage?.totals ?? null);
       })
       .catch((cause: unknown) => {
         if (current) setError(cause instanceof Error ? cause.message : String(cause));
@@ -249,11 +241,6 @@ export function ConversationSettingsDialog({
                   />
                 </label>
               )}
-              <p className="conversation-usage">
-                {totals && totals.calls > 0
-                  ? `This conversation so far: ${usageLabel(totals)}`
-                  : "No model usage recorded for this conversation yet."}
-              </p>
               <div className="conversation-export">
                 <button className="secondary-action" onClick={() => void exportAs("md")}>
                   <Download aria-hidden size={13} />

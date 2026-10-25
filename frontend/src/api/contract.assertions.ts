@@ -50,6 +50,7 @@ import type {
   SearchProfileUpdateInput,
   UsageTotals,
   UsageReport,
+  UsageSummary,
   ModelCallRecord,
 } from "./types";
 
@@ -60,6 +61,7 @@ export type _UsageReport = Assert<ConformsAsResponse<Schemas["UsageReport"], Usa
 export type _ModelCallRecord = Assert<
   ConformsAsResponse<Schemas["ModelCallRecord"], ModelCallRecord>
 >;
+export type _UsageSummary = Assert<ConformsAsResponse<Schemas["UsageSummary"], UsageSummary>>;
 
 /** Fails to resolve unless `T` is exactly `true`, which is what makes this a test. */
 export type Assert<T extends true> = T;

@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+import math
+from collections.abc import Iterable, Mapping
 from decimal import Decimal
-from typing import Literal
+from typing import Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -34,6 +35,34 @@ class PriceRates(BaseModel):
 #: What a model call was for, as the usage ledger books it.
 CallPurpose = Literal["conversation", "compaction", "title", "worker", "evaluation"]
 
+#: Where a call ran: on this computer (Ollama) or through an API (OpenRouter).
+CallProvider = Literal["ollama", "openrouter"]
+
+_PROVIDER_NAMED: dict[str, CallProvider] = {
+    "ollama": "ollama",
+    "openrouter": "openrouter",
+}
+
+
+def call_provider(kind: str) -> CallProvider | None:
+    """The Usage page's name for a profile kind, or None for any other."""
+
+    return _PROVIDER_NAMED.get(kind)
+
+
+#: The conversation modes the Usage page breaks calls down by.
+UsageMode = Literal["chat", "coding", "research"]
+USAGE_MODES: tuple[UsageMode, ...] = get_args(UsageMode)
+_MODE_NAMED: dict[str, UsageMode] = {mode: mode for mode in USAGE_MODES}
+
+#: How far back the Usage page looks.
+UsagePeriod = Literal["7d", "30d", "all"]
+PERIOD_SECONDS: dict[UsagePeriod, float | None] = {
+    "7d": 7 * 86_400.0,
+    "30d": 30 * 86_400.0,
+    "all": None,
+}
+
 
 class ModelCallRecord(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -42,6 +71,9 @@ class ModelCallRecord(BaseModel):
     session_id: str | None = None
     message_seq: int | None = None
     provider_id: str | None = None
+    #: Set from the profile when the call is made. Calls recorded before it
+    #: existed resolve through their profile (see ``provider_of``).
+    provider_kind: CallProvider | None = None
     model: str
     purpose: CallPurpose
     started_at: float
@@ -146,3 +178,144 @@ def usage_totals(records: Iterable[ModelCallRecord]) -> UsageTotals:
     totals.cost_usd = str(cost)
     totals.total_tokens = totals.prompt_tokens + totals.completion_tokens
     return totals
+
+
+# -- the Usage page --------------------------------------------------------------
+
+
+class ModeUsage(BaseModel):
+    mode: UsageMode
+    calls: int = 0
+    #: Prompt plus completion tokens, estimated where the provider gave none.
+    tokens: int = 0
+    #: This mode's share of the breakdown's tokens; the shares sum to 100.
+    percent: int = 0
+
+
+class UsageBreakdown(BaseModel):
+    calls: int = 0
+    tokens: int = 0
+    #: The part of ``tokens`` that is an estimate.
+    estimated_tokens: int = 0
+    cost_usd: str = "0"
+    unknown_cost_calls: int = 0
+    modes: list[ModeUsage]
+
+
+class UsageSummary(BaseModel):
+    """Usage by conversation mode, local and API apart, for Settings → Usage."""
+
+    period: UsagePeriod
+    #: The earliest call counted (epoch seconds); None for all time.
+    since: float | None = None
+    local: UsageBreakdown
+    api: UsageBreakdown
+    #: Calls that could be placed under neither: their profile is gone and
+    #: they predate the provider being recorded with each call.
+    unattributed_calls: int = 0
+
+
+def call_tokens(record: ModelCallRecord) -> tuple[int, int]:
+    """A call's tokens, and how many of them are estimated."""
+
+    prompt = record.prompt_tokens
+    completion = record.completion_tokens
+    estimated = (record.estimated_prompt_tokens if prompt is None else 0) + (
+        record.estimated_completion_tokens if completion is None else 0
+    )
+    return (prompt or 0) + (completion or 0) + estimated, estimated
+
+
+def provider_of(
+    record: ModelCallRecord, kinds: Mapping[str, str]
+) -> CallProvider | None:
+    """Where ``record`` ran, from the call itself or, for an older call, its profile."""
+
+    if record.provider_kind is not None:
+        return record.provider_kind
+    kind = kinds.get(record.provider_id or "")
+    if kind is None:
+        # Its profile is gone. Only a local call is priced "local".
+        return "ollama" if record.price_source == "local" else None
+    return call_provider(kind)
+
+
+def shares(values: list[int]) -> list[int]:
+    """Whole percentages of ``values`` that sum to 100 (largest remainder)."""
+
+    total = sum(values)
+    if total <= 0:
+        return [0 for _ in values]
+    exact = [value * 100 / total for value in values]
+    floors = [math.floor(value) for value in exact]
+    order = sorted(
+        range(len(values)), key=lambda index: exact[index] - floors[index], reverse=True
+    )
+    for index in order[: 100 - sum(floors)]:
+        floors[index] += 1
+    return floors
+
+
+def summarize_usage(
+    rows: Iterable[tuple[ModelCallRecord, str]],
+    *,
+    kinds: Mapping[str, str],
+    period: UsagePeriod,
+    since: float | None,
+) -> UsageSummary:
+    """Fold ``(call, conversation mode)`` rows into the Usage page's two breakdowns."""
+
+    tallies: dict[CallProvider, dict[UsageMode, list[int]]] = {
+        provider: {mode: [0, 0] for mode in USAGE_MODES}
+        for provider in ("ollama", "openrouter")
+    }
+    estimated: dict[CallProvider, int] = {"ollama": 0, "openrouter": 0}
+    cost: dict[CallProvider, Decimal] = {"ollama": Decimal(0), "openrouter": Decimal(0)}
+    unpriced: dict[CallProvider, int] = {"ollama": 0, "openrouter": 0}
+    unattributed = 0
+    for record, mode_name in rows:
+        mode = _MODE_NAMED.get(mode_name)
+        if mode is None:
+            continue
+        provider = provider_of(record, kinds)
+        if provider is None:
+            unattributed += 1
+            continue
+        tokens, guessed = call_tokens(record)
+        tally = tallies[provider][mode]
+        tally[0] += 1
+        tally[1] += tokens
+        estimated[provider] += guessed
+        if record.cost_usd is None:
+            unpriced[provider] += 1
+        else:
+            cost[provider] += Decimal(record.cost_usd)
+
+    def breakdown(provider: CallProvider) -> UsageBreakdown:
+        counts = tallies[provider]
+        percents = shares([counts[mode][1] for mode in USAGE_MODES])
+        modes = [
+            ModeUsage(
+                mode=mode,
+                calls=counts[mode][0],
+                tokens=counts[mode][1],
+                percent=percent,
+            )
+            for mode, percent in zip(USAGE_MODES, percents, strict=True)
+        ]
+        return UsageBreakdown(
+            calls=sum(item.calls for item in modes),
+            tokens=sum(item.tokens for item in modes),
+            estimated_tokens=estimated[provider],
+            cost_usd=str(cost[provider]),
+            unknown_cost_calls=unpriced[provider],
+            modes=modes,
+        )
+
+    return UsageSummary(
+        period=period,
+        since=since,
+        local=breakdown("ollama"),
+        api=breakdown("openrouter"),
+        unattributed_calls=unattributed,
+    )

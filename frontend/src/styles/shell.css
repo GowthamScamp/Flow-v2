@@ -1349,7 +1349,7 @@
   filter: brightness(1.08);
 }
 
-/* Run status, adapters, and context budget, shown beneath the plan. */
+/* Run status and adapters, shown beneath the plan. */
 .run-status {
   display: grid;
   gap: var(--flow-space-3);
@@ -1423,33 +1423,6 @@
 
 .run-dot.stopped {
   background: var(--danger);
-}
-
-.budget-track {
-  height: 6px;
-  overflow: hidden;
-  border-radius: 99px;
-  background: var(--surface-subtle);
-}
-
-.budget-track > i {
-  display: block;
-  height: 100%;
-  border-radius: 99px;
-  background: var(--accent);
-}
-
-.budget-track > i.high {
-  background: var(--danger);
-}
-
-.budget-legend {
-  display: flex;
-  justify-content: space-between;
-  margin-bottom: var(--flow-space-1);
-  color: var(--text-faint);
-  font-family: var(--flow-font-code);
-  font-size: var(--text-xs);
 }
 
 /* Tool trace rows and output lists. */
@@ -2506,12 +2479,6 @@
 .conversation-settings > footer small {
   margin-right: auto;
   color: var(--text-faint);
-}
-
-.conversation-usage {
-  margin: 0;
-  color: var(--text-soft);
-  font-size: var(--text-sm);
 }
 
 .conversation-export {

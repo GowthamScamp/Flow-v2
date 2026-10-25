@@ -11,7 +11,6 @@ import {
   useRunPolling,
   useRuns,
 } from "../store/runs";
-import { UsageDetails } from "./UsageDetails";
 
 /**
  * `floating` is the corner button used on the hub screens. Inside a
@@ -169,7 +168,6 @@ export function TaskCenter({
                       <CircleStop aria-hidden size={14} />
                     </button>
                   )}
-                  <UsageDetails runId={run.id} />
                 </article>
               );
             })}

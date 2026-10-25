@@ -270,16 +270,13 @@ export function ArtifactPanel({
   );
 }
 
-/** The agent's checklist, plus the run status that used to have no home. */
+/** The agent's checklist, plus the run status that used to have no home.
+ * Usage is read in Settings → Usage, not beside the conversation. */
 function PlanTab() {
   const plan = useSession((state) => state.plan);
   const agentState = useSession((state) => state.agentState);
   const adapters = useSession((state) => state.adapters);
-  const usage = useSession((state) => state.usage);
   const busy = useSession((state) => state.busy);
-  const percent = usage?.budget
-    ? Math.min(100, Math.round((usage.context / usage.budget) * 100))
-    : 0;
 
   return (
     <>
@@ -313,19 +310,6 @@ function PlanTab() {
               />
               <AdapterRow name="Memory" value={adapters.memory} live={adapters.memory !== "none"} />
             </dl>
-          </div>
-        )}
-
-        {usage && (
-          <div>
-            <h3>Context budget</h3>
-            <div className="budget-legend">
-              <span>{usage.context.toLocaleString()} tok</span>
-              <span>{usage.budget.toLocaleString()}</span>
-            </div>
-            <div className="budget-track">
-              <i className={percent > 85 ? "high" : ""} style={{ width: `${percent}%` }} />
-            </div>
           </div>
         )}
       </div>

@@ -14,7 +14,6 @@ import { authToken } from "../api/client";
 import { openInCanvas } from "../lib/canvas";
 import { useSession, type AssistantMessage, type UserMessage } from "../store/session";
 import type { AttachmentInfo } from "../ws/events";
-import { UsageDetails } from "./UsageDetails";
 
 function CopyButton({ text, label }: { text: string; label: string }) {
   const [copied, setCopied] = useState(false);
@@ -150,7 +149,6 @@ export function AnswerControls({ item }: { item: AssistantMessage }) {
           </button>
         )}
       </div>
-      {isLast && prompt?.runId && !busy && <UsageDetails runId={prompt.runId} />}
     </>
   );
 }

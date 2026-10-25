@@ -73,6 +73,32 @@ export interface UsageReport {
   calls: ModelCallRecord[];
   has_more: boolean;
 }
+export type UsageMode = "chat" | "coding" | "research";
+export type UsagePeriod = "7d" | "30d" | "all";
+export interface ModeUsage {
+  mode: UsageMode;
+  calls: number;
+  /** Prompt plus completion tokens, estimated where the provider gave none. */
+  tokens: number;
+  /** This mode's share of its breakdown's tokens; the shares sum to 100. */
+  percent: number;
+}
+export interface UsageBreakdown {
+  calls: number;
+  tokens: number;
+  estimated_tokens: number;
+  cost_usd: string;
+  unknown_cost_calls: number;
+  modes: ModeUsage[];
+}
+/** Settings → Usage: Ollama and the API as two breakdowns, never one total. */
+export interface UsageSummary {
+  period: UsagePeriod;
+  since: number | null;
+  local: UsageBreakdown;
+  api: UsageBreakdown;
+  unattributed_calls: number;
+}
 export interface PermissionSettings {
   defaults: PermissionMap;
   tool_overrides?: ToolPermissionMap;

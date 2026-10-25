@@ -822,27 +822,6 @@
   transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
-.usage-details {
-  grid-column: 1 / -1;
-  margin: var(--flow-space-2);
-  font-size: var(--text-xs);
-  overflow-wrap: anywhere;
-}
-
-.usage-details summary {
-  cursor: pointer;
-}
-
-.usage-details p,
-.usage-call {
-  margin-block: var(--flow-space-2);
-}
-
-.usage-call small {
-  display: block;
-  color: var(--text-faint);
-}
-
 .task-center-list article:hover {
   background: var(--surface-subtle);
 }

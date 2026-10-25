@@ -49,7 +49,13 @@ from ..tools.base import (
     ToolResult,
 )
 from ..tools.registry import ToolRegistry
-from ..usage import CallModel, CallPurpose, ModelCallRecord, price_call
+from ..usage import (
+    CallModel,
+    CallPurpose,
+    ModelCallRecord,
+    call_provider,
+    price_call,
+)
 from .budget import Budget
 from .cancel import CancelToken
 from .content import ContentPart, TextPart, content_text
@@ -795,6 +801,7 @@ class AgentLoop:
         if self._record_call is not None:
             metadata = self._call_models.get(id(client), CallModel())
             record.provider_id = metadata.provider_id
+            record.provider_kind = call_provider(metadata.token_kind)
             record.duration_ms = max(0, round(duration * 1000))
             record.outcome = (
                 "cancelled"

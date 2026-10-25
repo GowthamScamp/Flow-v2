@@ -202,7 +202,7 @@ export function TopBar(props: Props) {
           </Tip>
         )}
         {props.onConversationSettings && (
-          <Tip label="Conversation settings, usage and export">
+          <Tip label="Conversation settings and export">
             <button
               className="icon-button"
               onClick={props.onConversationSettings}

@@ -1,6 +1,5 @@
 import { NumberRow, type DraftProps } from "./rows";
 import { useApp } from "../../store/app";
-import { PricingOverrides } from "./PricingOverrides";
 
 /** Agent turn, context, output, and retry ceilings. */
 export function LimitSection({ draft, setDraft }: DraftProps) {
@@ -29,7 +28,7 @@ export function LimitSection({ draft, setDraft }: DraftProps) {
       </label>
       <p>
         Select a cheaper configured model for summaries. Each summary reserves at most 512 output
-        tokens and is included in usage accounting.
+        tokens and is counted in Settings → Usage.
       </p>
       <NumberRow
         label="Maximum agent turns"
@@ -59,7 +58,6 @@ export function LimitSection({ draft, setDraft }: DraftProps) {
         max={10}
         onChange={(retry_count) => patch({ retry_count })}
       />
-      <PricingOverrides draft={draft} setDraft={setDraft} providers={providers ?? []} />
     </div>
   );
 }

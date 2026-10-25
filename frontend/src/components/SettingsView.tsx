@@ -15,6 +15,7 @@ import { PermissionSection } from "./settings/PermissionSection";
 import { PrivacySection } from "./settings/PrivacySection";
 import { LocalModelSection } from "./settings/LocalModelSection";
 import { ResearchSection } from "./settings/ResearchSection";
+import { UsageSection } from "./settings/UsageSection";
 import { WorkspaceSection } from "./settings/WorkspaceSection";
 import { SETTINGS_SECTIONS, type Section } from "./settingsSections";
 
@@ -244,6 +245,7 @@ export function SettingsView({
           <LimitSection draft={draft} setDraft={setDraft} />
         )}
         {section === "chat" && <ChatSection draft={draft} setDraft={setDraft} />}
+        {section === "usage" && <UsageSection draft={draft} setDraft={setDraft} />}
         {(section === "privacy" || section === "memory") && (
           <PrivacySection draft={draft} setDraft={setDraft} view={section} />
         )}

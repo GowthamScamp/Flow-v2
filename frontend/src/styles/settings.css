@@ -859,7 +859,167 @@
 /* Last, so these narrow-width overrides beat every base rule above (an
    override earlier in the file loses to a later base rule of equal
    specificity; media-order.test.ts guards this). */
+/* --- Usage ---------------------------------------------------------------
+   Two cards, local and API, that are never added together: each splits its
+   own tokens between chat, coding and research. */
+.usage-periods {
+  display: inline-flex;
+  align-self: flex-start;
+  gap: 2px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 3px;
+  background: var(--surface);
+}
+
+.usage-periods button {
+  min-height: var(--row-xs);
+  border: 0;
+  border-radius: 999px;
+  padding: 0 var(--flow-space-3);
+  background: transparent;
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
+}
+
+.usage-periods button:hover {
+  color: var(--text);
+}
+
+.usage-periods button[aria-pressed="true"] {
+  background: var(--surface-raised);
+  color: var(--text);
+  box-shadow: var(--shadow-1);
+}
+
+.usage-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--flow-space-3);
+}
+
+.usage-card {
+  display: grid;
+  align-content: start;
+  gap: var(--flow-space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--flow-radius-md);
+  padding: var(--flow-space-4);
+  background: var(--surface);
+}
+
+.usage-card > header {
+  display: flex;
+  align-items: center;
+  gap: var(--flow-space-2);
+}
+
+.usage-card > header > span:last-child {
+  display: grid;
+}
+
+.usage-card h3 {
+  margin: 0;
+  font-size: var(--text-md);
+}
+
+.usage-card header small,
+.usage-empty,
+.usage-footnote,
+.usage-note,
+.usage-mode-detail {
+  color: var(--text-faint);
+  font-size: var(--text-sm);
+}
+
+.usage-card-icon {
+  width: var(--row-sm);
+  height: var(--row-sm);
+  display: grid;
+  place-items: center;
+  border-radius: var(--flow-radius-sm);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.usage-empty,
+.usage-footnote,
+.usage-note {
+  margin: 0;
+  line-height: var(--leading-snug);
+}
+
+.usage-total {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--flow-space-1) var(--flow-space-3);
+  margin: 0;
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+}
+
+.usage-total strong {
+  color: var(--text);
+  font-size: var(--text-xl);
+  letter-spacing: -0.01em;
+}
+
+.usage-modes {
+  display: grid;
+  gap: var(--flow-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Name, bar and share on one line; tokens and requests beneath. */
+.usage-modes li {
+  display: grid;
+  grid-template-columns: 5.5rem minmax(0, 1fr) 3rem;
+  align-items: center;
+  gap: 2px var(--flow-space-2);
+}
+
+.usage-mode-name {
+  color: var(--text);
+  font-size: var(--text-base);
+}
+
+.usage-bar {
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+}
+
+.usage-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.usage-percent {
+  color: var(--text);
+  font-size: var(--text-base);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.usage-mode-detail {
+  grid-column: 2 / -1;
+}
+
 @media (max-width: 820px) {
+  .usage-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .settings-drawer {
     width: 100vw;
   }

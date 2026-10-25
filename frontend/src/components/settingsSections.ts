@@ -12,6 +12,7 @@ export type Section =
   | "memory"
   | "agent"
   | "chat"
+  | "usage"
   | "appearance"
   | "shortcuts"
   | "privacy"
@@ -45,6 +46,11 @@ export const SETTINGS_SECTIONS: readonly {
   { id: "memory", label: "Vector memory", description: "Qdrant, FastEmbed, and health" },
   { id: "agent", label: "Agent", description: "Context, output, turns, and retries" },
   { id: "chat", label: "Chat", description: "Custom instructions, presets, and import" },
+  {
+    id: "usage",
+    label: "Usage",
+    description: "Chat, research and coding, local and API",
+  },
   { id: "appearance", label: "Appearance", description: "Theme, scale, and reduced motion" },
   { id: "shortcuts", label: "Keyboard shortcuts", description: "Workbench and navigation keys" },
   { id: "privacy", label: "Privacy & retention", description: "History and audit retention" },

@@ -26,7 +26,7 @@ import json
 import sqlite3
 import time
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -36,7 +36,14 @@ from ..agent.content import content_text, parts_json
 from ..agent.events import ChatMessage
 from ..file_security import ensure_private_directory, ensure_private_file
 from ..migrations import backup_before_upgrade, execute_statements
-from ..usage import ModelCallRecord, UsageReport, usage_totals
+from ..usage import (
+    ModelCallRecord,
+    UsagePeriod,
+    UsageReport,
+    UsageSummary,
+    summarize_usage,
+    usage_totals,
+)
 from . import catalog, tree
 
 _SCHEMA_VERSION = 13
@@ -2314,6 +2321,44 @@ class SessionStore:
             session_id,
             message_seq,
             max(1, min(1000, limit)),
+        )
+
+    def _usage_summary_sync(
+        self,
+        period: UsagePeriod,
+        since: float | None,
+        kinds: Mapping[str, str],
+    ) -> UsageSummary:
+        query = (
+            "SELECT m.payload_json AS payload, s.mode AS mode FROM model_calls m "
+            "JOIN sessions s ON s.id = m.session_id"
+        )
+        parameters: tuple[float, ...] = ()
+        if since is not None:
+            query += " WHERE m.started_at >= ?"
+            parameters = (since,)
+        with self._connect() as conn:
+            rows = (
+                (ModelCallRecord.model_validate_json(row["payload"]), str(row["mode"]))
+                for row in conn.execute(query, parameters)
+            )
+            return summarize_usage(rows, kinds=kinds, period=period, since=since)
+
+    async def usage_summary(
+        self,
+        *,
+        period: UsagePeriod,
+        since: float | None,
+        kinds: Mapping[str, str],
+    ) -> UsageSummary:
+        """Calls of the conversations still kept, by mode, local and API apart.
+
+        ``kinds`` maps provider profile ids to their kind, for calls recorded
+        before each call carried its own.
+        """
+
+        return await asyncio.to_thread(
+            self._usage_summary_sync, period, since, dict(kinds)
         )
 
     async def set_title(self, session_id: str, title: str) -> None:

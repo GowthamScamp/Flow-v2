@@ -115,7 +115,7 @@ from .tools.research.fetch_page import (
     read_public_page,
 )
 from .transcript_wire import path_wire
-from .usage import UsageReport
+from .usage import PERIOD_SECONDS, UsagePeriod, UsageReport, UsageSummary
 
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_http_auth)])
 _log = logging.getLogger(__name__)
@@ -1935,6 +1935,20 @@ async def tool_call_output(run_id: str, call_id: str) -> ToolOutputResponse:
         raise HTTPException(
             status_code=404, detail={"code": "tool_output_not_found"}
         ) from exc
+
+
+@router.get("/usage/summary")
+async def usage_summary(period: UsagePeriod = "30d") -> UsageSummary:
+    """Settings → Usage: tokens by conversation mode, local and API apart."""
+
+    window = PERIOD_SECONDS[period]
+    since = None if window is None else time.time() - window
+    profiles = await asyncio.to_thread(get_settings_service().store.list_providers)
+    return await _store().usage_summary(
+        period=period,
+        since=since,
+        kinds={profile.id: profile.kind.value for profile in profiles},
+    )
 
 
 @router.get("/runs/{run_id}/usage")

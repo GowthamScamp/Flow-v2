@@ -109,8 +109,6 @@ function Meter({
   );
 }
 
-const money = (value: number) => `$${value.toFixed(value < 1 ? 3 : 2)}`;
-
 /** The pages to read before the workers start: found in the question,
  * editable here. */
 function PagesToRead({ urls, onChange }: { urls: string[]; onChange: (urls: string[]) => void }) {
@@ -365,9 +363,6 @@ export function ResearchRunDock() {
             Limited sources
           </span>
         )}
-        {run.estimate?.costUsd !== undefined && run.estimate?.costUsd !== null && !run.progress && (
-          <span className="research-chip">Estimated {money(run.estimate.costUsd)}</span>
-        )}
       </header>
       {open && (
         <div className="research-dock-body">
@@ -415,12 +410,6 @@ export function ResearchRunDock() {
                 value={run.progress.sources}
                 max={run.progress.maxSources}
                 format={(value) => String(Math.round(value))}
-              />
-              <Meter
-                label="Cost"
-                value={run.progress.costUsd}
-                max={run.progress.maxCostUsd}
-                format={money}
               />
               <Meter
                 label="Time"

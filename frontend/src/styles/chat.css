@@ -1546,13 +1546,6 @@
   font-size: var(--text-sm);
 }
 
-/* The usage summary under the latest answer. */
-.assistant-message .usage-details {
-  margin-top: var(--flow-space-1);
-  color: var(--text-faint);
-  font-size: var(--text-xs);
-}
-
 /* --- Phase 5: verification, mention chips ---------------------------------- */
 .verification-card {
   border: 1px solid var(--line);
