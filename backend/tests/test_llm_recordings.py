@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from app.agent.content import content_text
 from app.agent.events import ChatMessage, ToolCall, Usage
 from app.agent.loop import AgentLoop
 from app.llm.base import (
@@ -260,6 +261,38 @@ async def test_failed_publish_preserves_prior_fixture(tmp_path, monkeypatch):
     assert list(tmp_path.iterdir()) == [path]
 
 
+class _ThenAnswered:
+    """A recording replayed as recorded, then one plain answer if asked again."""
+
+    def __init__(self, replay: ReplayLLMClient) -> None:
+        self.replay = replay
+        self.served = 0
+        self.extra: list[CompletionRequest] = []
+
+    async def stream(self, request):
+        self.served += 1
+        if self.served <= len(self.replay.recording.calls):
+            async for event in self.replay.stream(request):
+                yield event
+            return
+        self.extra.append(request)
+        yield answer("The fixture answer.")
+
+
+def _ends_without_an_answer(replay: ReplayLLMClient) -> bool:
+    done = [
+        event for event in replay.recording.calls[-1].events if event.type == "done"
+    ]
+    if not done:
+        return False
+    result = done[-1].result
+    return (
+        result.stop_reason == "end_turn"
+        and not result.message.tool_calls
+        and not content_text(result.message.content).strip()
+    )
+
+
 @pytest.mark.asyncio
 async def test_committed_provider_fixtures_drive_agent_loop(tmp_path, monkeypatch):
     fixtures = Path(__file__).parent / "fixtures" / "llm"
@@ -288,9 +321,16 @@ async def test_committed_provider_fixtures_drive_agent_loop(tmp_path, monkeypatc
         }
         for name in replay.recording.calls[0].request.tools:
             registry.register(tools[name])
-        loop = AgentLoop(replay, registry, "You are a fixture test assistant.")
+        client = _ThenAnswered(replay)
+        loop = AgentLoop(client, registry, "You are a fixture test assistant.")
         events = [event async for event in loop.run_turn("Run the fixture scenario.")]
         assert events[-1].type == "turn_end", path.name
+        # A recorded reply that only thought (ollama-reasoning: the model spent
+        # its whole budget reasoning) is asked for once more (B-125); every
+        # other recording ends exactly where the real turn did.
+        assert len(client.extra) == (1 if _ends_without_an_answer(replay) else 0), (
+            path.name
+        )
         errors = [event for event in events if event.type == "error"]
         assert bool(errors) == path.stem.endswith("-error"), path.name
         if path.stem.endswith(("-code", "-research")):

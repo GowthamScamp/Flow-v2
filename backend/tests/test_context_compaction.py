@@ -141,7 +141,10 @@ class _Recording(MockLLMClient):
 class _Dump(Tool):
     name = "dump"
     description = "Returns a long output."
-    parameters: ClassVar[dict[str, object]] = {"type": "object", "properties": {}}
+    parameters: ClassVar[dict[str, object]] = {
+        "type": "object",
+        "properties": {"part": {"type": "integer"}},
+    }
 
     async def execute(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         return ToolResult.success("y" * 8_000)
@@ -204,8 +207,21 @@ async def test_without_a_compaction_model_the_summary_is_a_labelled_extract() ->
 
 @pytest.mark.asyncio
 async def test_one_long_turn_shortens_its_older_tool_outputs() -> None:
-    call = ToolCall(id="call", name="dump", arguments="{}")
-    main = _Recording([MockTurn(tool_calls=[call])] * 4 + [MockTurn(text="done")])
+    # Four different parts: the same call repeated would be refused the third
+    # time (B-123) and never grow the turn.
+    main = _Recording(
+        [
+            MockTurn(
+                tool_calls=[
+                    ToolCall(
+                        id=f"call-{part}", name="dump", arguments=f'{{"part": {part}}}'
+                    )
+                ]
+            )
+            for part in range(4)
+        ]
+        + [MockTurn(text="done")]
+    )
     loop = _loop(main, max_tokens=8_192, history=[])
 
     events = await _events(loop, "investigate")
