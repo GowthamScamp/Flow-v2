@@ -109,14 +109,45 @@ kbd {
   text-transform: uppercase;
 }
 
-/* Buttons shared by the onboarding, settings, and dialog surfaces. */
+/* Buttons shared by the onboarding, settings, and dialog surfaces. An icon
+   sits beside the label, on its centre line, never above it. */
 .primary-action,
+.secondary-action,
 .quiet-action {
   min-height: var(--row-md);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--flow-space-1);
   border-radius: var(--flow-radius-sm);
   padding: 0 14px;
   font-size: var(--text-base);
   font-weight: 600;
+}
+
+/* The everyday action: a raised surface with a visible edge. Used by eight
+   buttons and `<Button>`'s default variant, it had no rule at all, so each
+   rendered as a bare browser button (B-120). */
+.secondary-action {
+  border: 1px solid var(--line-strong);
+  background: var(--surface-raised);
+  color: var(--text);
+}
+
+.secondary-action:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line-strong));
+  background: var(--surface-subtle);
+}
+
+.secondary-action:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.settings-empty {
+  margin: 0;
+  color: var(--text-faint);
+  font-size: var(--text-sm);
 }
 
 .primary-action {

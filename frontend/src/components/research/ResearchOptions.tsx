@@ -251,7 +251,6 @@ function ResearchRulesAndBudgets() {
           </label>
           <select
             id="research-recency"
-            className="research-recency"
             value={rules.recency ?? ""}
             onChange={(event) =>
               setRules({ ...rules, recency: (event.target.value || null) as Recency | null })

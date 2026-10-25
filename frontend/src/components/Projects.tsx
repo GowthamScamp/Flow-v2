@@ -8,7 +8,7 @@ import { formatRelative, plural } from "../lib/time";
 import { toast } from "../store/toasts";
 import type { AttachmentInfo } from "../ws/events";
 import { AttachmentChip } from "./MessageControls";
-import { EmptyState, ErrorState, Skeleton } from "./ui/StateViews";
+import { ErrorState, Skeleton } from "./ui/StateViews";
 
 function errorText(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
@@ -57,7 +57,10 @@ export function ProjectsSection() {
   return (
     <section className="projects-section" aria-labelledby="projects-heading">
       <header>
-        <h2 id="projects-heading">Projects</h2>
+        <div className="projects-heading">
+          <h2 id="projects-heading">Projects</h2>
+          <p>Related conversations with shared instructions and files.</p>
+        </div>
         <form
           className="project-create"
           onSubmit={(event) => {
@@ -80,11 +83,10 @@ export function ProjectsSection() {
       </header>
       {projects === null && <Skeleton rows={2} label="Loading projects" />}
       {error && <ErrorState title="Projects" detail={error} onRetry={() => void load()} />}
+      {/* One quiet line: the header already says what a project is, and the
+          old 9rem empty panel pushed the conversations below the fold. */}
       {projects !== null && !projects.length && !error && (
-        <EmptyState
-          title="No projects yet"
-          detail="A project keeps related conversations together, with shared instructions and files."
-        />
+        <p className="projects-empty">No projects yet. Name one above to start.</p>
       )}
       <div className="project-list">
         {projects?.map((project) => (

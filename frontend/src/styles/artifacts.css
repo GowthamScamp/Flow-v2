@@ -2766,6 +2766,12 @@
   white-space: nowrap;
 }
 
+.cg-bar-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .cg-bar {
   height: 6px;
   overflow: hidden;
