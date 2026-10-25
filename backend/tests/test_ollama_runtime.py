@@ -130,10 +130,13 @@ async def test_concurrent_requests_share_one_load(tmp_path):
 
     loads = fake.bodies("/api/generate")
     assert len(loads) == 1
+    # The load evaluates one token, so the GPU's one-time setup is paid here
+    # rather than by the user's first message.
     assert loads[0] == {
         "model": "m",
         "keep_alive": -1,
-        "options": {"num_ctx": 32_768},
+        "prompt": ".",
+        "options": {"num_ctx": 32_768, "num_predict": 1},
         "stream": False,
     }
 

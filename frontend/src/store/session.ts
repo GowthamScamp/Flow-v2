@@ -622,6 +622,7 @@ export const useSession = create<SessionState>((set, get) => {
     socket = null;
     set({ connected: false, reconnectAttempt: 0, connectionHalted: false });
     let resolvedSession = sessionId;
+    let createdNow = false;
     let mode = requestedMode;
     // A first prompt belongs to this connection attempt only. Once send() has
     // been attempted it must never be replayed by ChatSocket's later `ready`
@@ -654,9 +655,12 @@ export const useSession = create<SessionState>((set, get) => {
         adoptPendingThinking();
         if (generation !== connectionGeneration) return false;
         resolvedSession = created.id;
+        createdNow = true;
       }
       rememberSession(resolvedSession);
-      const artifacts = await backend.artifacts(resolvedSession).catch(() => []);
+      // A conversation created a moment ago has no artifacts: asking would be
+      // one more round trip between Enter and the first token.
+      const artifacts = createdNow ? [] : await backend.artifacts(resolvedSession).catch(() => []);
       if (generation !== connectionGeneration) return false;
       set({ sessionId: resolvedSession, artifacts });
     } catch (error) {

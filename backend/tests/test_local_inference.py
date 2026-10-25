@@ -259,9 +259,13 @@ async def test_a_turn_loads_the_model_first_and_says_so(tmp_path):
         if event["type"] == "model_status"
     ]
     assert statuses == [("loading", "m"), ("ready", "m")]
-    # Loaded before the chat request, with the options the chat request uses.
+    # Loaded before the chat request, with the context the chat request uses
+    # (a different num_ctx would reload it), and one warm-up token.
     assert fake.paths("POST") == ["/api/generate", "/api/chat"]
-    assert fake.bodies("/api/generate")[0]["options"] == {"num_ctx": 32_768}
+    assert fake.bodies("/api/generate")[0]["options"] == {
+        "num_ctx": 32_768,
+        "num_predict": 1,
+    }
 
 
 @pytest.mark.asyncio

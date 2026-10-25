@@ -290,6 +290,23 @@ describe("session transport coordination", () => {
     ]);
   });
 
+  it("opens a new conversation without asking for artifacts it cannot have yet", async () => {
+    api.artifacts.mockClear();
+    useSession.getState().startConversation("coding");
+    useSession.getState().setTransportEnabled(true);
+
+    const submitted = useSession.getState().sendPrompt("First prompt");
+    await waitForSockets(1);
+    const ws = FakeWebSocket.instances[0];
+    ws.open();
+    ws.message(ready());
+
+    await expect(submitted).resolves.toBe(true);
+    expect(api.createSession).toHaveBeenCalled();
+    // One round trip fewer between Enter and the first token.
+    expect(api.artifacts).not.toHaveBeenCalled();
+  });
+
   it("sends the Think toggle with each prompt, over the same socket (B-121)", async () => {
     useSession.getState().connect("coding", "session-1");
     useSession.getState().setTransportEnabled(true);

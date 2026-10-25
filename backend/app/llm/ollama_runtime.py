@@ -490,7 +490,12 @@ class OllamaRuntime:
                 json={
                     "model": profile.model,
                     "keep_alive": options.keep_alive,
-                    "options": {"num_ctx": options.num_ctx},
+                    # One token, evaluated now. A loaded model's first request
+                    # also pays the GPU's one-time setup -- 7 s of an 8 s
+                    # first reply on an Intel Arc, measured -- and without
+                    # this that was the user's first message (ADR-036).
+                    "prompt": ".",
+                    "options": {"num_ctx": options.num_ctx, "num_predict": 1},
                     "stream": False,
                 },
                 timeout=httpx.Timeout(LOAD_TIMEOUT_SECONDS, connect=_PROBE_SECONDS),
