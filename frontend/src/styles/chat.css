@@ -734,37 +734,60 @@
   display: inline;
 }
 
-/* Composer. */
+/* Composer: one rounded box holding the chips, the text and a toolbar, the way
+   Claude's composer reads, in every mode. It sits on the conversation's own
+   ground, and the transcript fades out behind its top edge instead of meeting
+   a rule drawn across the window. */
 .composer {
   position: relative;
-  border-top: 1px solid var(--line);
-  padding: var(--flow-space-3) clamp(16px, 3vw, 32px);
-  background: color-mix(in srgb, var(--surface) 80%, transparent);
-  backdrop-filter: blur(8px);
+  padding: var(--flow-space-2) clamp(16px, 3vw, 32px) var(--flow-space-4);
+  background: var(--ground);
 }
 
-/* One rounded field holding the text and its controls, rather than a text box
-   with buttons parked either side. The border lives on the wrapper so the
-   textarea can be a plain transparent surface whose height is free to change
-   without the frame moving. */
+.composer::before {
+  position: absolute;
+  right: 0;
+  bottom: 100%;
+  left: 0;
+  height: var(--flow-space-6);
+  background: linear-gradient(to bottom, transparent, var(--ground));
+  content: "";
+  pointer-events: none;
+}
+
+/* The border lives on the box, so the textarea can be a plain transparent
+   surface whose height is free to change without the frame moving. */
 .composer-row {
+  position: relative;
   width: min(var(--chat-measure), 100%);
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: var(--flow-space-1);
+  gap: var(--flow-space-2);
   border: 1px solid var(--line);
-  border-radius: var(--flow-radius-lg);
-  padding: var(--flow-space-2) var(--flow-space-2) var(--flow-space-2) var(--flow-space-3);
+  border-radius: var(--radius-composer);
+  padding: var(--flow-space-3) var(--flow-space-2) var(--flow-space-2);
   background: var(--surface-raised);
+  box-shadow: var(--shadow-2);
   transition:
     border-color var(--motion-fast) var(--ease-standard),
     box-shadow var(--motion-fast) var(--ease-standard);
 }
 
 .composer-row:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--line-strong));
+  box-shadow:
+    var(--shadow-2),
+    0 0 0 3px var(--accent-soft);
+}
+
+/* Chips, the editing note and upload status sit inside the box, above the
+   text they belong to. */
+.composer-row > .composer-editing,
+.composer-row > .mention-chips,
+.composer-row > .attachment-strip {
+  width: auto;
+  margin: 0 var(--flow-space-1);
 }
 
 /* Height is owned by `useAutoGrow` in Composer.tsx, which measures from zero and
@@ -778,12 +801,12 @@
   resize: none;
   overflow-y: hidden;
   border: 0;
-  padding: var(--flow-space-2) var(--flow-space-1) 0;
+  padding: 0 var(--flow-space-2);
   outline: 0;
   background: transparent;
   color: var(--text);
   font-size: var(--text-lg);
-  line-height: var(--leading-snug);
+  line-height: var(--leading-normal);
 }
 
 .composer-input::placeholder {
@@ -794,32 +817,46 @@
   opacity: 0.6;
 }
 
+/* Tools on the left, the send control on the right. The tools wrap as whole
+   pills in a narrow window; the send control never moves off the right. */
 .composer-actions {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: var(--flow-space-2);
-  /* The attach icon (16px) is centred in a --row-md circle; pulling the row
-     left by the difference puts the glyph on the text's own left edge
-     (the input's --flow-space-1 inset) instead of 6px past it. */
-  margin-left: calc(var(--flow-space-1) - (var(--row-md) - 16px) / 2);
 }
 
-.composer-actions-spacer {
+.composer-tools {
+  min-width: 0;
+  display: flex;
   flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--flow-space-1);
 }
 
-/* Quiet controls on the field's own surface — they sit inside the border now,
-   so a second frame around each one would read as a box within a box. */
+.composer-submit {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--flow-space-1);
+}
+
+/* Quiet controls on the box's own surface: a second frame around each would
+   read as a box within a box. */
 .composer-tool {
-  width: var(--row-md);
-  height: var(--row-md);
+  width: var(--row-sm);
+  height: var(--row-sm);
   flex: 0 0 auto;
   display: grid;
   place-items: center;
-  border: 0;
-  border-radius: 50%;
+  border: 1px solid transparent;
+  border-radius: 999px;
   background: transparent;
   color: var(--text-soft);
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
 }
 
 .composer-tool:hover {
@@ -827,92 +864,71 @@
   color: var(--text);
 }
 
-/* The Think toggle: a pill with its label, filled while thinking is on. */
+/* The Think pill. On and off share one box -- the same border width, padding
+   and type -- so switching it changes colour and nothing else (B-121). */
 .composer-tool.composer-think {
   width: auto;
   display: inline-flex;
-  gap: var(--flow-space-1);
-  border: 1px solid transparent;
-  border-radius: 99px;
-  padding: 0 var(--flow-space-3);
+  align-items: center;
+  gap: 6px;
+  border-color: var(--line);
+  padding: 0 var(--flow-space-3) 0 10px;
   font-size: var(--text-sm);
+  font-weight: 500;
 }
 
 .composer-tool.composer-think.on {
-  border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
   background: var(--accent-soft);
   /* The accent alone is 4.48:1 on its soft fill in dark themes; a share of
      the text colour clears 4.5:1 in every theme. */
   color: color-mix(in srgb, var(--accent) 70%, var(--text));
 }
 
-.composer-tool.composer-think:disabled {
-  opacity: 0.55;
-}
-
+/* Send, Steer and Stop: one round control in one place, whichever it is. */
 .composer-send,
 .composer-stop {
-  height: var(--row-md);
+  width: var(--row-sm);
+  height: var(--row-sm);
   flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--flow-space-2);
-  border: 1px solid transparent;
-  border-radius: 99px;
-  padding: 0 var(--flow-space-4);
-  color: var(--accent-ink);
-  font-size: var(--text-base);
-  font-weight: 600;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 999px;
+  padding: 0;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    opacity var(--motion-fast) var(--ease-standard);
 }
 
 .composer-send {
   background: var(--flow-accent-600);
+  color: var(--accent-ink);
 }
 
 .composer-send:hover:not(:disabled) {
   background: var(--flow-accent-500);
 }
 
+/* Disabled reads as "nothing to send yet", not as broken: a neutral fill. */
 .composer-send:disabled {
+  background: var(--surface-subtle);
+  color: var(--text-faint);
   cursor: not-allowed;
-  opacity: 0.4;
 }
 
-/* Text on a status fill: white on the dark light-theme shade, near-black on
-   the light dark-theme one. White on the dark theme's danger was ~2.5:1. */
 .composer-stop {
-  background: var(--danger);
+  background: var(--text);
   color: var(--surface-raised);
 }
 
 .composer-stop:hover:not(:disabled) {
-  filter: brightness(1.08);
+  opacity: 0.85;
 }
 
 .composer-stop:disabled {
   cursor: not-allowed;
-  opacity: 0.6;
-}
-
-/* Reserved space, revealed on focus. Rendering it conditionally would change
-   the composer's height and shove the transcript up and down as focus moves. */
-.composer-hint {
-  width: min(var(--chat-measure), 100%);
-  margin: var(--flow-space-2) auto 0;
-  /* Lined up with the text in the box above it. */
-  padding: 0 var(--flow-space-4);
-  color: var(--text-faint);
-  font-size: var(--text-xs);
-  opacity: 0;
-  transition: opacity var(--motion-base) var(--ease-standard);
-}
-
-.composer:focus-within .composer-hint {
-  opacity: 1;
-}
-
-.composer-hint kbd {
-  padding: 0 4px;
+  opacity: 0.55;
 }
 
 .slash-menu {
@@ -1954,48 +1970,111 @@
   color: var(--success);
 }
 
-/* On the composer's measure, so the options line up under the box they set:
-   the controls on one row, inset like the box's own content, and what the
-   chosen depth and style mean on the line beneath. */
+/* Research options as pills in the composer's toolbar. A select keeps its
+   native list; only its frame is the pill's. */
 .research-options {
-  display: grid;
-  gap: var(--flow-space-1);
-  width: min(var(--chat-measure), 100%);
-  margin: var(--flow-space-2) auto 0;
-  /* The box's own text inset: its padding plus the input's. */
-  padding: 0 var(--flow-space-4);
-  color: var(--text-soft);
-  font-size: var(--text-xs);
-}
-
-.research-options-row {
-  display: flex;
+  display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--flow-space-2) var(--flow-space-4);
+  gap: var(--flow-space-1);
 }
 
-.research-options label {
+.research-pill {
+  height: var(--row-sm);
   display: inline-flex;
   align-items: center;
-  gap: var(--flow-space-1);
-}
-
-/* A control wraps as a whole: its label never parts from its select. */
-.research-options-row > label,
-.research-options-row > details:not([open]) {
+  gap: 5px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0 10px;
+  background: transparent;
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+  font-weight: 500;
   white-space: nowrap;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard);
 }
 
-.research-options-hints {
+.research-pill:hover,
+.research-pill:focus-within {
+  border-color: var(--line-strong);
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+
+.research-pill > select {
+  appearance: none;
+  border: 0;
+  padding: 0 14px 0 0;
+  margin-right: -14px;
+  outline: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.research-pill > svg:last-child {
+  pointer-events: none;
+}
+
+.research-popover > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  list-style: none;
+  cursor: pointer;
+}
+
+.research-popover > summary::-webkit-details-marker {
+  display: none;
+}
+
+.research-popover[open] {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+/* The panel opens above the composer box, on its left edge, like a menu: it
+   is placed against `.composer-row`, not the pill, so it never runs off the
+   window whatever the pill's position. */
+.research-popover-panel {
+  position: absolute;
+  z-index: var(--z-transcript-float);
+  bottom: calc(100% + var(--flow-space-2));
+  left: var(--flow-space-2);
+  width: min(34rem, calc(100% - var(--flow-space-4)));
+  max-height: min(28rem, 60vh);
+  display: grid;
+  gap: var(--flow-space-2);
+  overflow-y: auto;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--flow-radius-md);
+  padding: var(--flow-space-3);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-menu);
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+  font-weight: 400;
+  white-space: normal;
+  cursor: auto;
+}
+
+.research-budgets .research-popover-panel {
+  width: min(18rem, calc(100% - var(--flow-space-4)));
+}
+
+.research-budgets .research-popover-panel label {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0 var(--flow-space-1);
-  margin: 0;
-  color: var(--text-faint);
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--flow-space-2);
 }
 
-.research-options select,
+.research-popover-panel select,
 .research-budgets input {
   padding: 2px 4px;
   border: 1px solid var(--line);
@@ -2003,17 +2082,6 @@
   background: var(--surface);
   color: var(--text);
   font-size: var(--text-xs);
-}
-
-.research-budgets summary {
-  cursor: pointer;
-  color: var(--text-soft);
-}
-
-.research-budgets[open] {
-  display: grid;
-  gap: 4px;
-  width: 100%;
 }
 
 .research-budgets input {

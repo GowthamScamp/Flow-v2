@@ -442,6 +442,8 @@ export type ClientMessage =
       attachments?: string[];
       /** Research mode: this run's depth preset and budgets. */
       research?: ResearchRunOptions;
+      /** The Think toggle for this turn, for a model that can switch it. */
+      thinking?: boolean;
     }
   | {
       type: "research_control";

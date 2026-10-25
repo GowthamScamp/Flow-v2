@@ -1,5 +1,6 @@
-import { useId, useState } from "react";
-import { X } from "lucide-react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { ChevronDown, FileText, Gauge, Globe, SlidersHorizontal, X } from "lucide-react";
+import { useConversationModel } from "../../store/conversationModel";
 import {
   hasRules,
   MAX_SITES,
@@ -171,80 +172,136 @@ function SiteField({
 }
 
 /** Depth, report style, source rules and budgets for the next research run,
- * shown under the composer. */
+ * as pills in the composer's toolbar. What each choice means is its tooltip
+ * and its description to assistive technology. */
 export function ResearchOptions() {
   const preset = useResearchRun((state) => state.preset);
   const style = useResearchRun((state) => state.style);
   const setPreset = useResearchRun((state) => state.setPreset);
   const setStyle = useResearchRun((state) => state.setStyle);
-  const estimate = useResearchRun((state) => state.run.estimate);
+  const presetHint = PRESETS.find((item) => item.value === preset)?.hint ?? "";
+  const styleHint = STYLES.find((item) => item.value === style)?.hint ?? "";
 
-  // The controls share one row and wrap as whole controls; what the chosen
-  // depth and style mean goes on the line below, so a description can never
-  // wrap away from the select it belongs to.
   return (
-    <div className="research-options">
-      <div className="research-options-row">
-        <label>
-          Depth
-          <select
-            value={preset}
-            onChange={(event) => setPreset(event.target.value as ResearchPreset)}
-            aria-describedby="research-preset-hint"
-          >
-            {PRESETS.map((item) => (
-              <option key={item.value} value={item.value}>
-                {item.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Report
-          <select
-            value={style}
-            onChange={(event) => setStyle(event.target.value as ReportStyle)}
-            aria-describedby="research-style-hint"
-          >
-            {STYLES.map((item) => (
-              <option key={item.value} value={item.value}>
-                {item.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <ResearchRulesAndBudgets />
-      </div>
-      <p className="research-options-hints">
-        <span id="research-preset-hint">{PRESETS.find((item) => item.value === preset)?.hint}</span>
-        <span aria-hidden>·</span>
-        <span id="research-style-hint">{STYLES.find((item) => item.value === style)?.hint}</span>
-        {estimate?.costUsd !== undefined && estimate?.costUsd !== null && (
-          <>
-            <span aria-hidden>·</span>
-            <span>Last estimate ${estimate.costUsd.toFixed(3)}</span>
-          </>
-        )}
-      </p>
+    <div className="research-options" role="group" aria-label="Research options">
+      <label className="research-pill" title={`Depth: ${presetHint}`}>
+        <Gauge aria-hidden size={14} />
+        <span className="sr-only">Depth</span>
+        <select
+          value={preset}
+          onChange={(event) => setPreset(event.target.value as ResearchPreset)}
+          aria-describedby="research-preset-hint"
+        >
+          {PRESETS.map((item) => (
+            <option key={item.value} value={item.value}>
+              {item.label}
+            </option>
+          ))}
+        </select>
+        <ChevronDown aria-hidden size={12} />
+      </label>
+      <label className="research-pill" title={`Report: ${styleHint}`}>
+        <FileText aria-hidden size={14} />
+        <span className="sr-only">Report</span>
+        <select
+          value={style}
+          onChange={(event) => setStyle(event.target.value as ReportStyle)}
+          aria-describedby="research-style-hint"
+        >
+          {STYLES.map((item) => (
+            <option key={item.value} value={item.value}>
+              {item.label}
+            </option>
+          ))}
+        </select>
+        <ChevronDown aria-hidden size={12} />
+      </label>
+      <ResearchRulesAndBudgets />
+      <span id="research-preset-hint" className="sr-only">
+        {presetHint}
+      </span>
+      <span id="research-style-hint" className="sr-only">
+        {styleHint}
+      </span>
     </div>
   );
 }
 
-/** The run's source rules and budgets, each behind its own disclosure. */
+/**
+ * A pill that opens a panel above the composer. A click anywhere else, or
+ * Escape, closes it, as a menu would.
+ */
+function Popover({
+  label,
+  icon,
+  badge,
+  className,
+  children,
+}: {
+  label: string;
+  icon: ReactNode;
+  badge?: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDetailsElement>(null);
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: Event) => {
+      const details = ref.current;
+      if (!details) return;
+      if (event instanceof KeyboardEvent) {
+        if (event.key !== "Escape") return;
+        details.open = false;
+        details.querySelector("summary")?.focus();
+        return;
+      }
+      if (event.target instanceof Node && !details.contains(event.target)) details.open = false;
+    };
+    document.addEventListener("pointerdown", close);
+    document.addEventListener("keydown", close);
+    return () => {
+      document.removeEventListener("pointerdown", close);
+      document.removeEventListener("keydown", close);
+    };
+  }, [open]);
+
+  return (
+    <details
+      ref={ref}
+      className={["research-pill", "research-popover", className].filter(Boolean).join(" ")}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary>
+        {icon}
+        {label}
+        {badge && <span className="research-rules-badge">{badge}</span>}
+      </summary>
+      <div className="research-popover-panel">{children}</div>
+    </details>
+  );
+}
+
+/** The run's source rules and budgets, each behind its own pill. */
 function ResearchRulesAndBudgets() {
   const budgets = useResearchRun((state) => state.budgets);
   const rules = useResearchRun((state) => state.rules);
   const setBudgets = useResearchRun((state) => state.setBudgets);
   const setRules = useResearchRun((state) => state.setRules);
+  // A local model costs nothing to run: a spending cap would be noise.
+  const local = useConversationModel((state) => state.local);
   const active = hasRules(rules);
 
   return (
     <>
-      <details className="research-budgets research-source-rules">
-        <summary>
-          Sources
-          {active && <span className="research-rules-badge">{rulesSummary(rules)}</span>}
-        </summary>
+      <Popover
+        label="Sources"
+        icon={<Globe aria-hidden size={14} />}
+        badge={active ? rulesSummary(rules) : undefined}
+        className="research-source-rules"
+      >
         <div className="research-site-field">
           <label htmlFor="research-recency" className="research-site-label">
             Published
@@ -288,9 +345,12 @@ function ResearchRulesAndBudgets() {
             </button>
           )}
         </div>
-      </details>
-      <details className="research-budgets">
-        <summary>Budgets</summary>
+      </Popover>
+      <Popover
+        label="Budgets"
+        icon={<SlidersHorizontal aria-hidden size={14} />}
+        className="research-budgets"
+      >
         <label>
           Max sources
           <input
@@ -317,25 +377,27 @@ function ResearchRulesAndBudgets() {
             }
           />
         </label>
-        <label>
-          Max cost (US$)
-          <input
-            type="number"
-            min={0}
-            max={50}
-            step={0.05}
-            value={budgets.maxCostUsd ?? ""}
-            placeholder="preset"
-            onChange={(event) =>
-              setBudgets({ ...budgets, maxCostUsd: optionalNumber(event.target.value) })
-            }
-          />
-        </label>
+        {!local && (
+          <label>
+            Max cost (US$)
+            <input
+              type="number"
+              min={0}
+              max={50}
+              step={0.05}
+              value={budgets.maxCostUsd ?? ""}
+              placeholder="preset"
+              onChange={(event) =>
+                setBudgets({ ...budgets, maxCostUsd: optionalNumber(event.target.value) })
+              }
+            />
+          </label>
+        )}
         <p>
           Budgets only lower the preset&apos;s limits. When one is reached the run writes up what it
           has.
         </p>
-      </details>
+      </Popover>
     </>
   );
 }

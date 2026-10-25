@@ -36,6 +36,8 @@
   --flow-radius-sm: 7px;
   --flow-radius-md: 10px;
   --flow-radius-lg: 14px;
+  /* The composer: the one surface rounder than a card, as in Claude's. */
+  --radius-composer: 20px;
 
   --flow-space-1: 4px;
   --flow-space-2: 8px;

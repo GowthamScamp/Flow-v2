@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { FileCode, Library, Paperclip, Pencil, Send, Square } from "lucide-react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ArrowUp, FileCode, Library, Loader2, Paperclip, Pencil, Plus, Square } from "lucide-react";
 import { toBase64 } from "../api/base64";
 import { backend } from "../api/client";
 import { useSession } from "../store/session";
@@ -127,6 +127,7 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
   const showCommands =
     commands.length > 0 && text.trimStart().startsWith("/") && !text.includes(" ");
   useAutoGrow(inputRef, text);
+  const keysId = useId();
 
   // -- @ mentions --------------------------------------------------------
   const [mention, setMention] = useState<MentionToken | null>(null);
@@ -463,15 +464,6 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
         void attach(Array.from(event.dataTransfer.files));
       }}
     >
-      {editing && (
-        <div className="composer-editing" role="status">
-          <Pencil aria-hidden size={13} />
-          <span>
-            Editing an earlier message. Sending it keeps the current answer as another version.
-          </span>
-          <button onClick={stopEditing}>Cancel</button>
-        </div>
-      )}
       {showCommands && (
         <div className="slash-menu" role="listbox" aria-label="Slash commands">
           {commands.map(([command, detail]) => (
@@ -516,55 +508,62 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
         </div>
       )}
 
-      {mentioned.length > 0 && (
-        <div className="mention-chips" aria-label="Files and symbols mentioned in this message">
-          {mentioned.map((value) => (
-            <span className="mention-chip" key={value}>
-              <FileCode aria-hidden size={12} />
-              <code>{value}</code>
-              <button
-                aria-label={`Remove ${value} from the message`}
-                onClick={() => setText(removeMention(text, value))}
-              >
-                ×
-              </button>
-            </span>
-          ))}
-        </div>
-      )}
-
-      {(attachments.length > 0 ||
-        uploading > 0 ||
-        attachmentStatus ||
-        libraryCandidates.length > 0) && (
-        <div className="attachment-strip" aria-live="polite">
-          {attachments.map((item) => (
-            <AttachmentChip
-              key={item.id}
-              attachment={item}
-              onRemove={() => void removeAttachment(item)}
-            />
-          ))}
-          {uploading > 0 && (
-            <small role="status">
-              Uploading {uploading} file{uploading === 1 ? "" : "s"}…
-            </small>
-          )}
-          {attachmentStatus && <small>{attachmentStatus}</small>}
-          {libraryCandidates.length > 0 && (
-            <button
-              className="attachment-library"
-              disabled={libraryBusy}
-              onClick={() => void addCandidatesToLibrary()}
-            >
-              <Library aria-hidden size={13} />
-              {libraryBusy ? "Adding…" : "Add to library"}
-            </button>
-          )}
-        </div>
-      )}
-
       <div className="composer-row">
+        {editing && (
+          <div className="composer-editing" role="status">
+            <Pencil aria-hidden size={13} />
+            <span>
+              Editing an earlier message. Sending it keeps the current answer as another version.
+            </span>
+            <button onClick={stopEditing}>Cancel</button>
+          </div>
+        )}
+        {mentioned.length > 0 && (
+          <div className="mention-chips" aria-label="Files and symbols mentioned in this message">
+            {mentioned.map((value) => (
+              <span className="mention-chip" key={value}>
+                <FileCode aria-hidden size={12} />
+                <code>{value}</code>
+                <button
+                  aria-label={`Remove ${value} from the message`}
+                  onClick={() => setText(removeMention(text, value))}
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+        {(attachments.length > 0 ||
+          uploading > 0 ||
+          attachmentStatus ||
+          libraryCandidates.length > 0) && (
+          <div className="attachment-strip" aria-live="polite">
+            {attachments.map((item) => (
+              <AttachmentChip
+                key={item.id}
+                attachment={item}
+                onRemove={() => void removeAttachment(item)}
+              />
+            ))}
+            {uploading > 0 && (
+              <small role="status">
+                Uploading {uploading} file{uploading === 1 ? "" : "s"}…
+              </small>
+            )}
+            {attachmentStatus && <small>{attachmentStatus}</small>}
+            {libraryCandidates.length > 0 && (
+              <button
+                className="attachment-library"
+                disabled={libraryBusy}
+                onClick={() => void addCandidatesToLibrary()}
+              >
+                <Library aria-hidden size={13} />
+                {libraryBusy ? "Adding…" : "Add to library"}
+              </button>
+            )}
+          </div>
+        )}
         <input
           ref={fileRef}
           type="file"
@@ -589,6 +588,7 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
           aria-controls={mentionOpen ? "composer-mention-menu" : undefined}
           aria-activedescendant={mentionOpen ? `composer-mention-${activeCandidate}` : undefined}
           aria-label="Message"
+          aria-describedby={keysId}
           value={text}
           onChange={(e) => {
             setText(e.target.value);
@@ -683,68 +683,80 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
                 : "Connect a model in Settings to start"
           }
         />
-        {/* Controls sit inside the same rounded field as the text, so the
-            composer reads as one object and the field keeps the full width for
-            the prompt itself. */}
+        {/* One toolbar inside the box: tools on the left, the send control on
+            the right, the way Claude's composer reads. Every state of every
+            control keeps the same box, so nothing moves as they change. */}
         <div className="composer-actions">
-          <button
-            className="composer-tool"
-            onClick={() => fileRef.current?.click()}
-            title="Attach images, PDFs or text files (or paste or drop them here)"
-            aria-label="Attach files"
-          >
-            <Paperclip aria-hidden size={16} />
-          </button>
-          <ThinkToggle />
-          <span className="composer-actions-spacer" />
-          {/* While a turn runs, Send becomes Stop — always reachable, never
-              hidden behind a menu, so a runaway loop is one click from
-              halting. */}
-          {busy && mode === "research" && (
+          <div className="composer-tools">
             <button
-              className="composer-send"
-              onClick={() => void submit()}
-              disabled={!text.trim()}
-              title="Send this as direction for the research run"
+              type="button"
+              className="composer-tool"
+              onClick={() => fileRef.current?.click()}
+              title="Attach images, PDFs or text files (or paste or drop them here)"
+              aria-label="Attach files"
             >
-              <Send aria-hidden size={14} /> Steer
+              <Plus aria-hidden size={17} />
             </button>
-          )}
-          {busy ? (
-            <button
-              className="composer-stop"
-              onClick={stop}
-              disabled={stopping}
-              title="Stop the current turn"
-            >
-              <Square aria-hidden size={13} />
-              {stopping ? "Stopping…" : "Stop"}
-            </button>
-          ) : (
-            <button
-              className="composer-send"
-              onClick={() => void submit()}
-              disabled={
-                (!transportEnabled && !connected) ||
-                busy ||
-                submitting ||
-                uploading > 0 ||
-                (!text.trim() && !attachments.length)
-              }
-            >
-              <Send aria-hidden size={14} />
-              {submitting ? "Sending…" : editing ? "Send edit" : "Send"}
-            </button>
-          )}
+            <ThinkToggle />
+            {mode === "research" && !busy && <ResearchOptions />}
+          </div>
+          <div className="composer-submit">
+            {/* While a turn runs, Send becomes Stop: always reachable, never
+                behind a menu, so a runaway loop is one click from halting. */}
+            {busy && mode === "research" && (
+              <button
+                type="button"
+                className="composer-send"
+                onClick={() => void submit()}
+                disabled={!text.trim()}
+                aria-label="Steer"
+                title="Send this as direction for the research run"
+              >
+                <ArrowUp aria-hidden size={17} />
+              </button>
+            )}
+            {busy ? (
+              <button
+                type="button"
+                className="composer-stop"
+                onClick={stop}
+                disabled={stopping}
+                aria-label={stopping ? "Stopping…" : "Stop"}
+                title="Stop the current turn"
+              >
+                <Square aria-hidden size={12} fill="currentColor" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="composer-send"
+                onClick={() => void submit()}
+                aria-label={editing ? "Send edit" : "Send"}
+                aria-busy={submitting || undefined}
+                title={`${editing ? "Send edit" : "Send"} (Enter) · New line (Shift+Enter)`}
+                disabled={
+                  (!transportEnabled && !connected) ||
+                  busy ||
+                  submitting ||
+                  uploading > 0 ||
+                  (!text.trim() && !attachments.length)
+                }
+              >
+                {submitting ? (
+                  <Loader2 aria-hidden size={16} className="spin" />
+                ) : (
+                  <ArrowUp aria-hidden size={17} />
+                )}
+              </button>
+            )}
+          </div>
         </div>
       </div>
-      {/* Enter-sends is not a safe thing to discover by accident when a half
-          written prompt is on screen. The hint occupies its line at all times
-          and only fades in on focus, so revealing it cannot shift the
-          transcript underneath. */}
-      {mode === "research" && !busy && <ResearchOptions />}
-      <p className="composer-hint" aria-hidden>
-        <kbd>Enter</kbd> to send · <kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line
+      {/* Enter-sends is not a safe thing to discover by accident with a half
+          written prompt on screen: the box says so to assistive technology,
+          and the send button's tooltip says so to everyone. */}
+      <p id={keysId} className="sr-only">
+        Enter sends the message. Shift+Enter starts a new line.
       </p>
     </div>
   );

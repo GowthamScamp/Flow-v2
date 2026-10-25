@@ -145,6 +145,7 @@ export function Workbench({
   useEffect(() => {
     updateConversationModel({
       canThink: canSwitchThinking(provider),
+      local: provider?.kind === "ollama",
       thinkByDefault,
       // Until a new conversation's binding arrives, keep what it was created
       // with; a conversation not created yet has no settings of its own.

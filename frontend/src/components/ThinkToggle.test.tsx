@@ -65,20 +65,40 @@ describe("the Think toggle", () => {
     expect(backend.updateSession).not.toHaveBeenCalled();
   });
 
-  it("saves an open conversation's choice whole, then reconnects it", async () => {
+  it("saves an open conversation's choice whole, without reconnecting it (B-121)", async () => {
     useSession.setState({ sessionId: "s1" });
     useConversationModel.setState({ settings: { model: "m", system_prompt: "Be brief." } });
     render(<ThinkToggle />);
 
     fireEvent.click(screen.getByRole("button", { name: "Think" }));
 
+    // Pressed at once: the next prompt carries it whatever the save does.
+    expect(screen.getByRole("button", { name: "Think" })).toHaveAttribute("aria-pressed", "true");
     await waitFor(() =>
       expect(backend.updateSession).toHaveBeenCalledWith("s1", {
         settings: { model: "m", system_prompt: "Be brief.", thinking: true },
       }),
     );
-    await waitFor(() => expect(resumeSession).toHaveBeenCalledWith("s1"));
-    expect(screen.getByRole("button", { name: "Think" })).toHaveAttribute("aria-pressed", "true");
+    // Reconnecting cleared and replayed the transcript on every click.
+    expect(resumeSession).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Think" })).not.toBeDisabled();
+  });
+
+  it("puts the choice back when it cannot be saved", async () => {
+    vi.mocked(backend.updateSession).mockRejectedValueOnce(new Error("offline"));
+    useSession.setState({ sessionId: "s1" });
+    useConversationModel.setState({ settings: { thinking: false } });
+    render(<ThinkToggle />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Think" }));
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Think" })).toHaveAttribute(
+        "aria-pressed",
+        "false",
+      ),
+    );
+    expect(useConversationModel.getState().settings).toEqual({ thinking: false });
   });
 
   it("follows the user's default when the conversation has no preference", () => {
@@ -88,11 +108,15 @@ describe("the Think toggle", () => {
     expect(screen.getByRole("button", { name: "Think" })).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("cannot change while a reply is being written", () => {
+  it("can change while a reply is being written, for the next message", () => {
+    // It applies to the next prompt, so nothing is gained by dimming it.
     useSession.setState({ sessionId: "s1", busy: true });
     render(<ThinkToggle />);
 
-    expect(screen.getByRole("button", { name: "Think" })).toBeDisabled();
+    const toggle = screen.getByRole("button", { name: "Think" });
+    expect(toggle).not.toBeDisabled();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
   });
 });
 

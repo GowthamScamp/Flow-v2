@@ -65,6 +65,10 @@ class PromptMessage(ClientMessageBase):
     )
     #: Research mode only: the depth preset and budgets for this run.
     research: ResearchOptions | None = None
+    #: The Think toggle as it stood when this prompt was sent, for a model that
+    #: can switch its thinking (ADR-036). It travels with the prompt so that
+    #: changing it never reconnects the conversation (B-121).
+    thinking: bool | None = None
 
 
 class ResearchControlMessage(ClientMessageBase):

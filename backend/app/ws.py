@@ -700,6 +700,21 @@ def _conversation_reasoning(
     return None
 
 
+def _with_thinking(
+    conversation: ConversationSettings | None, thinking: bool
+) -> ConversationSettings:
+    """``conversation`` with the Think toggle as a prompt carried it (B-121).
+
+    The toggle used to save the choice and reconnect, because a connection fixed
+    its reasoning when it was built: the transcript blanked and replayed on
+    every click. The choice now rides on the next prompt instead.
+    """
+
+    return (conversation or ConversationSettings()).model_copy(
+        update={"thinking": thinking}
+    )
+
+
 def _conversation_settings(row: SessionRow | None) -> ConversationSettings | None:
     if row is None or not row.settings:
         return None
@@ -3912,6 +3927,11 @@ async def chat_socket(ws: WebSocket) -> None:
                             },
                         )
                         continue
+                    if message.thinking is not None:
+                        conversation = _with_thinking(conversation, message.thinking)
+                        loop.set_reasoning(
+                            _conversation_reasoning(conversation, selected_profile)
+                        )
                     conn.configure_research_run(message.research)
                     run_id = conn.reserve_run_identity()
                     task = asyncio.create_task(_guarded_run(conn, text, prompt_content))

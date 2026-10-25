@@ -22,6 +22,7 @@ vi.mock("../api/client", () => ({
   },
 }));
 
+import { useConversationModel } from "./conversationModel";
 import { useSession } from "./session";
 
 class FakeWebSocket {
@@ -286,6 +287,31 @@ describe("session transport coordination", () => {
     expect(useSession.getState().submitting).toBe(false);
     expect(ws.sent.map((value) => JSON.parse(value))).toEqual([
       { type: "prompt", text: "First prompt" },
+    ]);
+  });
+
+  it("sends the Think toggle with each prompt, over the same socket (B-121)", async () => {
+    useSession.getState().connect("coding", "session-1");
+    useSession.getState().setTransportEnabled(true);
+    await waitForSockets(1);
+    const ws = FakeWebSocket.instances[0];
+    ws.open();
+    ws.message(ready());
+    useConversationModel.setState({ canThink: true, settings: { thinking: true } });
+
+    await useSession.getState().sendPrompt("Think about it");
+    useSession.setState({ busy: false });
+    useConversationModel.setState({ settings: { thinking: false } });
+    await useSession.getState().sendPrompt("Quick one");
+    useSession.setState({ busy: false });
+    useConversationModel.setState({ canThink: false });
+    await useSession.getState().sendPrompt("A cloud model");
+
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(ws.sent.map((value) => JSON.parse(value))).toEqual([
+      { type: "prompt", text: "Think about it", thinking: true },
+      { type: "prompt", text: "Quick one", thinking: false },
+      { type: "prompt", text: "A cloud model" },
     ]);
   });
 });

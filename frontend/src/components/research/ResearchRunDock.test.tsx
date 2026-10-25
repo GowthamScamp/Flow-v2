@@ -8,6 +8,7 @@ import {
   useResearchRun,
   type ResearchRunView,
 } from "../../store/researchRun";
+import { useConversationModel } from "../../store/conversationModel";
 import { useSession } from "../../store/session";
 import { ResearchOptions } from "./ResearchOptions";
 import { ResearchRunDock } from "./ResearchRunDock";
@@ -398,22 +399,48 @@ describe("ResearchOptions", () => {
     });
   });
 
-  it("keeps the controls on one row and what they mean on the line below", () => {
-    // Inline, each description wrapped away from its select at every width.
-    const { container } = render(<ResearchOptions />);
-    const row = container.querySelector(".research-options-row");
-    const hints = container.querySelector(".research-options-hints");
+  it("offers the options as pills, each describing what it means", () => {
+    // In the composer's toolbar: what a choice means is its description, so a
+    // pill stays one pill wide at every window size.
+    useResearchRun.getState().setPreset("standard");
+    useResearchRun.getState().setStyle("detailed");
+    render(<ResearchOptions />);
+    const group = screen.getByRole("group", { name: "Research options" });
 
-    expect(row).toContainElement(screen.getByLabelText("Depth"));
-    expect(row).toContainElement(screen.getByLabelText("Report"));
-    expect(row).toContainElement(screen.getByText("Sources"));
-    expect(row).toContainElement(screen.getByText("Budgets"));
-    for (const id of ["research-preset-hint", "research-style-hint"]) {
-      const hint = container.querySelector<HTMLElement>(`#${id}`);
-      expect(hint?.textContent).toBeTruthy();
-      expect(hints).toContainElement(hint);
-      expect(row).not.toContainElement(hint);
-    }
+    expect(group).toContainElement(screen.getByLabelText("Depth"));
+    expect(group).toContainElement(screen.getByLabelText("Report"));
+    expect(group).toContainElement(screen.getByText("Sources"));
+    expect(group).toContainElement(screen.getByText("Budgets"));
+    expect(screen.getByLabelText("Depth")).toHaveAccessibleDescription(
+      "plan to review, one reflect round",
+    );
+    expect(screen.getByLabelText("Report")).toHaveAccessibleDescription(
+      "findings, an evidence table, limits",
+    );
+  });
+
+  it("closes an open panel on a click elsewhere or Escape", () => {
+    render(<ResearchOptions />);
+    const sources = screen.getByText("Sources").closest("details")!;
+
+    sources.open = true;
+    fireEvent(sources, new Event("toggle"));
+    fireEvent.pointerDown(document.body);
+    expect(sources.open).toBe(false);
+
+    sources.open = true;
+    fireEvent(sources, new Event("toggle"));
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(sources.open).toBe(false);
+  });
+
+  it("asks no spending cap of a local model", () => {
+    useConversationModel.setState({ local: true });
+    render(<ResearchOptions />);
+
+    expect(screen.queryByLabelText("Max cost (US$)")).toBeNull();
+    expect(screen.getByLabelText("Max minutes")).toBeInTheDocument();
+    useConversationModel.setState({ local: false });
   });
 
   it("chooses a report style, with a hint for each", () => {

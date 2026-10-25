@@ -9,6 +9,8 @@ import type { ConversationSettings, ProviderProfile } from "../api/types";
 interface ConversationModelState {
   /** A local model that can think and can also be told not to. */
   canThink: boolean;
+  /** The conversation runs on this computer (Ollama): it costs nothing. */
+  local: boolean;
   /** The conversation's own settings, kept whole: a save replaces them all. */
   settings: ConversationSettings | null;
   /** The default when the conversation has no preference. */
@@ -20,6 +22,7 @@ interface ConversationModelState {
 
 export const useConversationModel = create<ConversationModelState>((set) => ({
   canThink: false,
+  local: false,
   settings: null,
   thinkByDefault: false,
   pendingThinking: null,

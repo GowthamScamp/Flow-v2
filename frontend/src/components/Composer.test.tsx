@@ -243,14 +243,26 @@ describe("Composer", () => {
 
   it("states what Enter does, rather than leaving it to be discovered", () => {
     // Enter sends. That is a surprising thing to learn by accident with a half
-    // written prompt on screen, and `.composer-hint` was styled but never
-    // rendered — so nothing said so anywhere in the interface.
-    const { container } = render(<Composer />);
-    const hint = container.querySelector(".composer-hint");
+    // written prompt on screen: the box describes it to assistive technology,
+    // and the send button's tooltip says it to everyone.
+    render(<Composer />);
+    const input = screen.getByRole("textbox", { name: "Message" });
 
-    expect(hint).not.toBeNull();
-    expect(hint).toHaveTextContent(/Enter.*send/i);
-    expect(hint).toHaveTextContent(/Shift.*new line/i);
+    expect(input).toHaveAccessibleDescription(/Enter sends/i);
+    expect(input).toHaveAccessibleDescription(/Shift\+Enter starts a new line/i);
+    expect(screen.getByRole("button", { name: "Send" })).toHaveAttribute(
+      "title",
+      expect.stringMatching(/Enter.*Shift\+Enter/),
+    );
+  });
+
+  it("keeps the tools and the send control inside the one box", () => {
+    const { container } = render(<Composer />);
+    const box = container.querySelector(".composer-row");
+
+    expect(box).toContainElement(screen.getByRole("textbox", { name: "Message" }));
+    expect(box).toContainElement(screen.getByRole("button", { name: "Attach files" }));
+    expect(box).toContainElement(screen.getByRole("button", { name: "Send" }));
   });
 });
 

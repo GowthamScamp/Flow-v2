@@ -8,7 +8,7 @@ import type { ArtifactRecord, UsageTotals } from "../api/types";
 import type { ResearchBasis } from "../api/types";
 import { ChatSocket, type Mode } from "../ws/client";
 import { useCodeGraphLive } from "./codeGraphLive";
-import { settingsForNewConversation, useConversationModel } from "./conversationModel";
+import { settingsForNewConversation, thinkingOn, useConversationModel } from "./conversationModel";
 import { useResearchRun } from "./researchRun";
 import type {
   AgentState,
@@ -468,6 +468,10 @@ function promptMessage(
     ...(mode === "research" ? { research: useResearchRun.getState().options() } : {}),
     ...(branchFrom !== undefined ? { branch_from: branchFrom } : {}),
     ...(attachments.length ? { attachments: attachments.map((item) => item.id) } : {}),
+    // The Think toggle applies to this turn; changing it never reconnects.
+    ...(useConversationModel.getState().canThink
+      ? { thinking: thinkingOn(useConversationModel.getState(), true) }
+      : {}),
   };
 }
 
