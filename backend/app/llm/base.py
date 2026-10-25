@@ -25,8 +25,10 @@ from .errors import ProviderErrorKind
 # Why the model stopped generating:
 #   "end_turn"   — a normal final answer, no tool call
 #   "tool_calls" — the assistant wants to run one or more tools
+#   "max_tokens" — the answer was cut off by the output limit (the loop
+#                  continues it rather than ending the turn mid-sentence)
 #   "error"      — transport/provider failure; ``error`` is set on the message
-StopReason = Literal["end_turn", "tool_calls", "error"]
+StopReason = Literal["end_turn", "tool_calls", "max_tokens", "error"]
 
 
 class CacheHints(BaseModel):

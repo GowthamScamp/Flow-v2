@@ -84,6 +84,7 @@ class ReadFileTool(Tool):
             )
         except OSError as exc:
             return ToolResult.failure(f"could not read file: {exc}")
+        ctx.saw(path, digest)
 
         numbered = "\n".join(window)
         if truncated:

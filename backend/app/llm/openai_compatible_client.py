@@ -285,6 +285,8 @@ class OpenAICompatibleClient:
         usage: Usage | None = None
         saw_data = False
         saw_terminal = False
+        # The answer ran into max_tokens: the loop continues it (B-124).
+        truncated = False
         async with self._client.stream(
             "POST",
             self._url("/chat/completions"),
@@ -452,6 +454,7 @@ class OpenAICompatibleClient:
                             tool_calls.add(raw_calls)
                     if choice.get("finish_reason") is not None:
                         saw_terminal = True
+                        truncated = choice.get("finish_reason") == "length"
 
         for kind, part in splitter.finish():
             if kind == "reasoning":
@@ -488,7 +491,9 @@ class OpenAICompatibleClient:
                     provider_reasoning="".join(reasoning_parts) or None,
                     provider_reasoning_details=reasoning_details,
                 ),
-                stop_reason="tool_calls" if calls else "end_turn",
+                stop_reason=(
+                    "tool_calls" if calls else "max_tokens" if truncated else "end_turn"
+                ),
                 usage=usage,
             )
         )

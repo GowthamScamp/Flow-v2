@@ -163,6 +163,7 @@ async def test_overwriting_keeps_crlf_and_a_new_file_is_written_as_given(tmp_pat
     existing = tmp_path / "win.txt"
     existing.write_bytes(b"one\r\ntwo\r\n")
     ctx = _ctx(tmp_path)
+    await ReadFileTool().execute({"file_path": "win.txt"}, ctx)
 
     overwritten = await WriteFileTool().execute(
         {"file_path": "win.txt", "content": "one\ntwo\nthree\n"}, ctx
@@ -213,3 +214,86 @@ async def test_the_hash_read_file_reports_is_the_one_edits_check(tmp_path, raw):
     )
 
     assert edit.ok, edit.error
+
+
+# -- read before write (B-122) ---------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_an_existing_file_is_overwritten_only_after_it_was_read(tmp_path):
+    # Claude Code's rule: a whole-file write from memory lost what the user had
+    # in the file. Reading first puts the current content in front of the model.
+    path = tmp_path / "keep.py"
+    path.write_text("user work\n")
+    ctx = _ctx(tmp_path)
+
+    refused = await WriteFileTool().execute(
+        {"file_path": "keep.py", "content": "replaced\n"}, ctx
+    )
+    assert not refused.ok and "has not been read" in (refused.error or "")
+    assert path.read_text() == "user work\n"
+
+    await ReadFileTool().execute({"file_path": "keep.py"}, ctx)
+    written = await WriteFileTool().execute(
+        {"file_path": "keep.py", "content": "replaced\n"}, ctx
+    )
+    assert written.ok, written.error
+    # Its own write counts as seeing the file: it may write again.
+    again = await WriteFileTool().execute(
+        {"file_path": "keep.py", "content": "again\n"}, ctx
+    )
+    assert again.ok, again.error
+
+
+@pytest.mark.asyncio
+async def test_a_file_changed_since_it_was_read_is_neither_written_nor_edited(
+    tmp_path,
+):
+    path = tmp_path / "mod.py"
+    path.write_text("a = 1\n")
+    ctx = _ctx(tmp_path)
+    await ReadFileTool().execute({"file_path": "mod.py"}, ctx)
+    # The user edits the file in the editor meanwhile.
+    path.write_text("a = 1\nb = 2\n")
+
+    write = await WriteFileTool().execute(
+        {"file_path": "mod.py", "content": "a = 3\n"}, ctx
+    )
+    edit = await EditFileTool().execute(
+        {"file_path": "mod.py", "old_string": "a = 1", "new_string": "a = 3"}, ctx
+    )
+
+    assert not write.ok and "changed since you last read it" in (write.error or "")
+    assert not edit.ok and "changed since you last read it" in (edit.error or "")
+    assert path.read_text() == "a = 1\nb = 2\n"
+
+    await ReadFileTool().execute({"file_path": "mod.py"}, ctx)
+    edit = await EditFileTool().execute(
+        {"file_path": "mod.py", "old_string": "a = 1", "new_string": "a = 3"}, ctx
+    )
+    assert edit.ok, edit.error
+    assert path.read_text() == "a = 3\nb = 2\n"
+
+
+@pytest.mark.asyncio
+async def test_a_new_file_and_a_known_hash_need_no_read(tmp_path):
+    (tmp_path / "known.py").write_text("x\n")
+    ctx = _ctx(tmp_path)
+    shown = await ReadFileTool().execute({"file_path": "known.py"}, _ctx(tmp_path))
+    digest = re.search(r"\[sha256: ([0-9a-f]{64})\]", shown.output or "")
+    assert digest is not None
+
+    created = await WriteFileTool().execute(
+        {"file_path": "fresh.py", "content": "y\n"}, ctx
+    )
+    by_hash = await WriteFileTool().execute(
+        {
+            "file_path": "known.py",
+            "content": "z\n",
+            "expected_sha256": digest.group(1),
+        },
+        ctx,
+    )
+
+    assert created.ok, created.error
+    assert by_hash.ok, by_hash.error

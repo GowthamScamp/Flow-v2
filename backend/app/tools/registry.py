@@ -12,8 +12,10 @@ hallucinated call therefore becomes a correctable observation, never a crash.
 from __future__ import annotations
 
 import asyncio
+import difflib
 import hashlib
 import json
+import re
 import time
 from contextvars import ContextVar
 from typing import Any
@@ -233,8 +235,10 @@ class ToolRegistry:
         tool = self._tools.get(name)
         if tool is None:
             available = ", ".join(self._tools) or "(none)"
+            close = difflib.get_close_matches(name, list(self._tools), n=1, cutoff=0.6)
+            suggestion = f" Did you mean {close[0]}?" if close else ""
             return ToolResult.failure(
-                f"unknown tool '{name}'. Available tools: {available}."
+                f"unknown tool '{name}'.{suggestion} Available tools: {available}."
             )
 
         if len((raw_arguments or "").encode("utf-8")) > _MAX_RAW_ARGUMENT_BYTES:
@@ -363,18 +367,47 @@ class _Parsed:
         self.error = error
 
 
+_FENCE = re.compile(r"^```[a-zA-Z]*\s*\n?(.*?)\n?```$", re.DOTALL)
+_TRAILING_COMMA = re.compile(r",\s*([}\]])")
+
+
 def _parse_arguments(raw: str) -> _Parsed:
     """Parse a model-emitted JSON argument string into a dict, tolerantly.
 
-    An empty string means "no arguments" ({}). Anything that isn't a JSON object
-    is an error the model can correct.
+    An empty string means "no arguments" ({}). Small local models get the
+    wrapping wrong in a few predictable ways (B-126), and each is undone before
+    the arguments are judged: a Markdown code fence around them, a trailing
+    comma, and the whole object sent again as a JSON string. Anything still
+    not a JSON object is an error the model can correct -- and the schema
+    check after this is as strict as ever.
     """
     if raw is None or not raw.strip():
         return _Parsed(True, {}, None)
+    text = raw.strip()
+    fenced = _FENCE.match(text)
+    if fenced:
+        text = fenced.group(1).strip()
     try:
-        value = json.loads(raw)
+        value = json.loads(text)
     except (json.JSONDecodeError, RecursionError) as exc:
-        return _Parsed(False, {}, f"tool arguments were not valid JSON: {exc}")
+        try:
+            value = json.loads(_TRAILING_COMMA.sub(r"\1", text))
+        except (json.JSONDecodeError, RecursionError):
+            return _Parsed(
+                False,
+                {},
+                f"tool arguments were not valid JSON: {exc}. If they were long "
+                "-- a whole file, say -- the output limit may have cut them "
+                "off: make smaller changes, one edit_file call at a time.",
+            )
+    if isinstance(value, str):
+        # Double-encoded: the object, sent as a string of JSON.
+        try:
+            inner = json.loads(value)
+        except (json.JSONDecodeError, RecursionError):
+            inner = None
+        if isinstance(inner, dict):
+            value = inner
     if not isinstance(value, dict):
         return _Parsed(False, {}, "tool arguments must be a JSON object")
     return _Parsed(True, value, None)

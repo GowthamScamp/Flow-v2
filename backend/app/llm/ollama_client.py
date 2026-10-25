@@ -417,6 +417,7 @@ class OllamaClient:
         tool_calls = ToolCallAccumulator(id_prefix="ollama_call")
         usage: Usage | None = None
         saw_done = False
+        truncated = False
         async with self._client.stream(
             "POST",
             self._url("/api/chat"),
@@ -533,6 +534,8 @@ class OllamaClient:
                             content_parts.append(delta)
                             yield StreamTextDelta(delta=delta)
                     saw_done = True
+                    # The answer ran into num_predict: the loop continues it.
+                    truncated = chunk.get("done_reason") == "length"
                     prompt = token_count(chunk.get("prompt_eval_count"))
                     completion = token_count(chunk.get("eval_count"))
                     if prompt is not None and completion is not None:
@@ -558,7 +561,9 @@ class OllamaClient:
                     tool_calls=calls,
                     provider_reasoning="".join(reasoning_parts) or None,
                 ),
-                stop_reason="tool_calls" if calls else "end_turn",
+                stop_reason=(
+                    "tool_calls" if calls else "max_tokens" if truncated else "end_turn"
+                ),
                 usage=usage,
             )
         )

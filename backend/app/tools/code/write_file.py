@@ -53,6 +53,19 @@ class WriteFileTool(Tool):
                 f"write conflict for {rel}: expected SHA-256 {expected}, "
                 f"current is {snapshot.sha256 or 'missing'}. Re-read the file first."
             )
+        # Overwriting replaces everything, so it must be from what the file
+        # holds now (B-122). A whole-file write from memory, or from a read the
+        # user has since edited past, silently lost their work.
+        if snapshot.exists and expected is None:
+            if str(path) not in ctx.file_reads:
+                return ToolResult.failure(
+                    f"{rel} already exists and has not been read in this "
+                    "conversation. Read it with read_file first, then write it -- "
+                    "or use edit_file to change only part of it."
+                )
+            stale = ctx.stale_view(path, snapshot.sha256, rel)
+            if stale:
+                return ToolResult.failure(stale)
 
         diff = unified_diff(rel, snapshot.content, content)
         gate = await gate_write(
@@ -85,6 +98,7 @@ class WriteFileTool(Tool):
         except OSError as exc:
             return ToolResult.failure(f"could not write file: {exc}")
 
+        ctx.saw(path, new_hash)
         verb = "Overwrote" if snapshot.exists else "Created"
         lines = content.count("\n") + (
             1 if content and not content.endswith("\n") else 0

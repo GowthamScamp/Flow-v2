@@ -208,6 +208,31 @@ class ToolContext:
     delivered_guidance: set[str] = field(default_factory=set)
     # Full-auto command prefixes; when non-empty, other commands ask first.
     command_allowlist: tuple[str, ...] = ()
+    # What the agent last saw of each file, by resolved path: the SHA-256 that
+    # read_file reported or a write left. write_file never overwrites a file
+    # the agent has not read, or that changed since it did, and edit_file never
+    # edits from a stale view (B-122).
+    file_reads: dict[str, str] = field(default_factory=dict)
+
+    def saw(self, path: object, sha256: str | None) -> None:
+        """Record that the agent has seen ``path`` with this content hash."""
+        if sha256:
+            self.file_reads[str(path)] = sha256
+
+    def stale_view(self, path: object, current: str | None, rel: str) -> str | None:
+        """Why the agent's view of ``path`` is out of date, or None if it is not.
+
+        A file the agent never read is not stale: there is nothing to be wrong
+        about. A file it read that has changed since -- an edit in the editor, a
+        formatter, a checkout -- is.
+        """
+        seen = self.file_reads.get(str(path))
+        if seen is None or current is None or seen == current:
+            return None
+        return (
+            f"{rel} has changed since you last read it. Read it again with "
+            "read_file, then make the change against what it holds now."
+        )
 
     def permission(self, capability: str) -> str | None:
         """Tool overrides can restrict a capability, never revive a denied one."""

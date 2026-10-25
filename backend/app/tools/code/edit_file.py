@@ -75,6 +75,12 @@ class EditFileTool(Tool):
                 f"edit conflict for {rel}: expected SHA-256 {expected}, "
                 f"current is {snapshot.sha256}. Re-read the file first."
             )
+        # An edit made from a view of the file that has since changed is an
+        # edit to code the agent has not seen (B-122).
+        if expected is None:
+            stale = ctx.stale_view(path, snapshot.sha256, rel)
+            if stale:
+                return ToolResult.failure(stale)
 
         content = snapshot.content
         if "old_string" in args:
@@ -149,6 +155,7 @@ class EditFileTool(Tool):
             )
         except OSError as exc:
             return ToolResult.failure(f"could not write file: {exc}")
+        ctx.saw(path, new_hash)
         checkpoint_error = await record_file_checkpoint(
             ctx,
             path=rel,

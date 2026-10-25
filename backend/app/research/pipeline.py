@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 import re
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
@@ -53,6 +54,8 @@ from .presets import Preset, estimate_cost
 from .quality import AUTHORITY_LABEL, classify, relevance_score
 from .sources import SourcePolicy
 from .verify import Verdict, verify_report
+
+_log = logging.getLogger(__name__)
 
 Stage = Literal[
     "route", "clarify", "plan", "research", "reflect", "synthesize", "verify", "deliver"
@@ -975,7 +978,26 @@ class ResearchPipeline:
 
         async def guarded(item: SubQuestion) -> None:
             async with gate:
-                await self._run_worker(item)
+                try:
+                    await self._run_worker(item)
+                except _Stopped:
+                    raise
+                except Exception:
+                    # One sub-question going wrong is that worker's failure, not
+                    # the run's (B-127): before, it escaped gather and took the
+                    # whole run down with the other workers still going. With
+                    # every worker failed, the run answers without evidence.
+                    _log.exception("Research worker failed: %s", item.text[:120])
+                    item.status = "failed"
+                    self._emit(
+                        ResearchEvent(
+                            "worker",
+                            {
+                                **asdict(item),
+                                "error": "This sub-question could not be researched.",
+                            },
+                        )
+                    )
 
         await asyncio.gather(*(guarded(item) for item in pending))
         self._check_cancel()

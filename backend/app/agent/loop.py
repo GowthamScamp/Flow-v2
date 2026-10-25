@@ -100,6 +100,42 @@ _FAILURE_HINTS: dict[str, str] = {
 }
 _RETRY_HINT = "Correct the call and try again, or choose a different tool."
 
+#: How many times an answer cut off by the output limit is continued.
+_MAX_CONTINUATIONS = 2
+_CONTINUE_NUDGE = (
+    "Your answer was cut off by the output limit. Continue exactly where it "
+    "stopped, without repeating anything already written."
+)
+_EMPTY_NUDGE = (
+    "Your last reply was empty. Answer the user's last message now, in plain "
+    "text, or call a tool if you need one."
+)
+#: Tools whose success changes the workspace, so a repeated read or test may
+#: now answer differently.
+_STATE_CHANGING = frozenset(
+    {"write_file", "edit_file", "run_command", "run_tests", "git"}
+)
+
+
+def _call_key(name: str, arguments: str | None) -> str:
+    """A tool call as the repeat guard compares it: name and arguments, with
+    the arguments' key order and spacing ignored."""
+
+    try:
+        normalized = json.dumps(json.loads(arguments or "{}"), sort_keys=True)
+    except (json.JSONDecodeError, RecursionError):
+        normalized = (arguments or "").strip()
+    return f"{name}\u0000{normalized}"
+
+
+async def _refuse_repeat(name: str) -> ToolResult:
+    return ToolResult.failure(
+        f"{name} was already called twice this turn with these exact arguments, "
+        "and nothing has changed since: its result is above. Use it, try "
+        "something different, or answer."
+    )
+
+
 #: Resolves attachment references in a request's messages to inline bytes.
 ContentResolver = Callable[[list[ChatMessage]], Awaitable[list[ChatMessage]]]
 
@@ -855,6 +891,14 @@ class AgentLoop:
         self._tools.start_turn()
 
         consecutive_tool_errors = 0
+        # Recovery for what small models do: an answer cut off by the output
+        # limit is continued, an empty reply is asked for once more, and a call
+        # repeated unchanged is not run a third time (B-123 - B-125).
+        continuations = 0
+        empty_retries = 0
+        nudge: str | None = None
+        continuing: ChatMessage | None = None
+        repeats: dict[str, int] = {}
 
         for turn_index in range(self._budget.max_turns + 1):
             # Cooperative Stop: checked before each model call — a safe point where
@@ -873,6 +917,10 @@ class AgentLoop:
                     yield e
                 return
             outgoing = self._request_history(compact=False)
+            if nudge is not None:
+                # Sent with this request only: history keeps what was said.
+                outgoing = [*outgoing, ChatMessage(role="user", content=nudge)]
+                nudge = None
             if self._content_resolver is not None:
                 # Attachments are stored by reference; their bytes are read only
                 # for the request that needs them (and its token count), never
@@ -1002,9 +1050,46 @@ class AgentLoop:
                 assistant.display_reasoning = "".join(reasoning)[
                     :_MAX_DISPLAY_REASONING
                 ]
-            self._history.append(assistant)
+            wrote = bool(content_text(assistant.content).strip())
+            if continuing is not None and not assistant.tool_calls:
+                # The rest of an answer the output limit cut off: it stays one
+                # message, in history as on screen.
+                continuing.content = content_text(continuing.content) + content_text(
+                    assistant.content
+                )
+                assistant = continuing
+            else:
+                self._history.append(assistant)
+            continuing = None
 
             if result.stop_reason != "tool_calls" or not assistant.tool_calls:
+                if (
+                    result.stop_reason == "max_tokens"
+                    and wrote
+                    and continuations < _MAX_CONTINUATIONS
+                ):
+                    # Cut off mid-answer (B-124): ask for the rest rather than
+                    # ending the turn mid-sentence.
+                    continuations += 1
+                    continuing = assistant
+                    nudge = _CONTINUE_NUDGE
+                    continue
+                if not content_text(assistant.content).strip():
+                    # Nothing to show (B-125): small models sometimes spend the
+                    # whole reply thinking, or answer with whitespace.
+                    self._history.remove(assistant)
+                    if empty_retries < 1:
+                        empty_retries += 1
+                        nudge = _EMPTY_NUDGE
+                        continue
+                    yield ErrorEvent(
+                        message=(
+                            "The model returned an empty answer twice. Try again, "
+                            "or turn Think off or raise the output limit in "
+                            "Settings → Agent."
+                        ),
+                        code="empty_response",
+                    )
                 yield StateEvent(state="done")
                 yield TurnEndEvent()
                 return
@@ -1026,8 +1111,16 @@ class AgentLoop:
                     tool_call_id=call.id,
                 )
 
+                # The same call, unchanged, a third time with nothing changed in
+                # between is not run (B-123): small models loop on it, and the
+                # result is already above.
+                repeat_key = _call_key(call.name, call.arguments)
+                repeated = repeats.get(repeat_key, 0) >= 2
+                repeats[repeat_key] = repeats.get(repeat_key, 0) + 1
                 dispatch = asyncio.create_task(
-                    self._tools.dispatch(
+                    _refuse_repeat(call.name)
+                    if repeated
+                    else self._tools.dispatch(
                         call.name, call.arguments, tool_call_id=call.id
                     )
                 )
@@ -1076,6 +1169,10 @@ class AgentLoop:
                     cancel_wait.cancel()
                     await asyncio.gather(cancel_wait, return_exceptions=True)
                 tool_result = dispatch.result()
+                if tool_result.ok and call.name in _STATE_CHANGING:
+                    # The workspace changed: the same read or test may now
+                    # answer differently.
+                    repeats.clear()
 
                 if tool_result.ok:
                     any_ok = True
