@@ -8,12 +8,14 @@ import {
   useConversationModel,
 } from "../store/conversationModel";
 import { useSession } from "../store/session";
+import { toast } from "../store/toasts";
 import { LocalModelSection } from "./settings/LocalModelSection";
 import { ThinkToggle } from "./ThinkToggle";
 
 vi.mock("../api/client", () => ({
   backend: { updateSession: vi.fn(async () => ({})) },
 }));
+vi.mock("../store/toasts", () => ({ toast: vi.fn() }));
 
 function profile(capabilities: Partial<ProviderProfile["capabilities"]>, kind = "ollama") {
   return {
@@ -29,6 +31,7 @@ describe("the Think toggle", () => {
 
   beforeEach(() => {
     vi.mocked(backend.updateSession).mockClear();
+    vi.mocked(toast).mockClear();
     resumeSession.mockReset();
     useConversationModel.setState({
       canThink: true,
@@ -99,6 +102,63 @@ describe("the Think toggle", () => {
       ),
     );
     expect(useConversationModel.getState().settings).toEqual({ thinking: false });
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Could not change Think" }),
+    );
+  });
+
+  it("saves two quick clicks in the order they were made", async () => {
+    let finishFirst = () => {};
+    vi.mocked(backend.updateSession).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishFirst = () => resolve({} as Awaited<ReturnType<typeof backend.updateSession>>);
+        }),
+    );
+    useSession.setState({ sessionId: "s1" });
+    useConversationModel.setState({ settings: { thinking: false } });
+    render(<ThinkToggle />);
+    const toggle = screen.getByRole("button", { name: "Think" });
+
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+
+    // Both saves at once could land the other way round, leaving the opposite
+    // of the button for the next time the conversation opens.
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await waitFor(() => expect(backend.updateSession).toHaveBeenCalledTimes(1));
+    finishFirst();
+    await waitFor(() => expect(backend.updateSession).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(backend.updateSession).mock.calls.map(([, patch]) => patch)).toEqual([
+      { settings: { thinking: true } },
+      { settings: { thinking: false } },
+    ]);
+  });
+
+  it("keeps a later choice when an earlier save fails", async () => {
+    let failFirst = () => {};
+    vi.mocked(backend.updateSession).mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          failFirst = () => reject(new Error("offline"));
+        }),
+    );
+    useSession.setState({ sessionId: "s1" });
+    useConversationModel.setState({ settings: { thinking: false } });
+    render(<ThinkToggle />);
+    const toggle = screen.getByRole("button", { name: "Think" });
+
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    await waitFor(() => expect(backend.updateSession).toHaveBeenCalledTimes(1));
+    failFirst();
+
+    await waitFor(() => expect(backend.updateSession).toHaveBeenCalledTimes(3));
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    expect(useConversationModel.getState().settings).toEqual({ thinking: true });
+    // The later saves succeeded: nothing is left to report.
+    expect(toast).not.toHaveBeenCalled();
   });
 
   it("follows the user's default when the conversation has no preference", () => {

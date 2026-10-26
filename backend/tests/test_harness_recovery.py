@@ -16,7 +16,14 @@ import pytest
 from app.agent.content import content_text
 from app.agent.events import ChatMessage, ToolCall
 from app.agent.loop import AgentLoop
-from app.llm.base import CompletionRequest, CompletionResult, StopReason, StreamDone
+from app.llm.base import (
+    CompletionRequest,
+    CompletionResult,
+    StopReason,
+    StreamDone,
+    StreamReasoningDelta,
+    StreamTextDelta,
+)
 from app.tools.base import Tool, ToolContext, ToolResult
 from app.tools.registry import ToolRegistry
 from tests.test_research_pipeline import RoleModel, _collect, _pipeline, _research
@@ -122,6 +129,43 @@ async def test_an_answer_cut_off_by_the_output_limit_is_continued_as_one_message
     assert "cut off by the output limit" in nudge
     assert not any("cut off" in content_text(m.content) for m in loop.history)
     assert not [e for e in events if e.type == "error"]
+
+
+class _Thinking(_Scripted):
+    """Thinks, then streams its answer, before each scripted result."""
+
+    async def stream(self, request: CompletionRequest):
+        self.requests.append(request)
+        result = self.results.pop(0)
+        yield StreamReasoningDelta(f"thought {len(self.requests)}")
+        yield StreamTextDelta(content_text(result.message.content))
+        yield StreamDone(result)
+
+
+@pytest.mark.asyncio
+async def test_a_continued_answer_streams_as_one_message_with_think_on():
+    model = _Thinking(
+        [
+            _answer("The capital of France is", "max_tokens"),
+            _answer(" Paris."),
+        ]
+    )
+    loop = _loop(model)
+
+    events = await _turn(loop)
+
+    # The rest streams straight after the first part: thinking between them
+    # would split on screen an answer the transcript keeps as one message.
+    streamed = [
+        (e.type, e.delta) for e in events if e.type in {"reasoning_delta", "text_delta"}
+    ]
+    assert streamed == [
+        ("reasoning_delta", "thought 1"),
+        ("text_delta", "The capital of France is"),
+        ("text_delta", " Paris."),
+    ]
+    [answer] = [m for m in loop.history if m.role == "assistant"]
+    assert answer.display_reasoning == "thought 1"
 
 
 @pytest.mark.asyncio

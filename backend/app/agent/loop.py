@@ -965,6 +965,10 @@ class AgentLoop:
                         self._pending_text.append(event.delta)
                         yield TextDeltaEvent(delta=event.delta)
                     elif event.type == "reasoning_delta":
+                        if continuing is not None:
+                            # Finishing a cut-off answer: thinking shown here
+                            # would split on screen the one message it becomes.
+                            continue
                         # Forwarded to the UI but deliberately kept out of
                         # text_buffer: that buffer becomes the assistant message and
                         # is replayed to the model next turn. Reasoning belongs to

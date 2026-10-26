@@ -11,12 +11,16 @@ const LABELS = {
 };
 type RateText = Record<(typeof RATE_FIELDS)[number], string>;
 
-/** Partial numeric editing stays local until the required pair is valid. */
+/**
+ * Prices for API models. A local model costs nothing, so it is not offered.
+ * Partial numeric editing stays local until the required pair is valid.
+ */
 export function PricingOverrides({
   draft,
   setDraft,
-  providers,
+  providers: all,
 }: DraftProps & { providers: ProviderProfile[] }) {
+  const providers = all.filter((item) => item.kind !== "ollama");
   const [selected, setSelected] = useState("");
   const provider = providers.find((item) => item.id === selected);
   const key = provider ? `${provider.id}:${provider.model}` : "";
@@ -69,23 +73,27 @@ export function PricingOverrides({
     setDraft({ ...draft, agent: { ...draft.agent, pricing_overrides: overrides } });
   }
   return (
-    <fieldset className="settings-stack">
+    <fieldset className="pricing-overrides">
       <legend>Custom pricing</legend>
       <p>
-        USD per million tokens. Overrides apply to future calls; recorded prices stay unchanged.
-        Enter both input and output rates. Leave unsupported cache rates empty.
+        US$ per million tokens, for API models. Overrides apply to future calls; recorded prices
+        stay unchanged. Enter both input and output rates, and leave unsupported cache rates empty.
       </p>
-      <label className="setting-row">
-        <span>Model</span>
-        <select value={selected} onChange={(event) => setSelected(event.target.value)}>
-          <option value="">Select a configured model</option>
-          {providers.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.name} · {item.model}
-            </option>
-          ))}
-        </select>
-      </label>
+      {providers.length === 0 ? (
+        <p>Add an OpenRouter model in Providers &amp; models to set its prices.</p>
+      ) : (
+        <label className="setting-row">
+          <span>Model</span>
+          <select value={selected} onChange={(event) => setSelected(event.target.value)}>
+            <option value="">Select an API model</option>
+            {providers.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name} · {item.model}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       {provider && (
         <>
           {RATE_FIELDS.map((field) => (
@@ -106,7 +114,11 @@ export function PricingOverrides({
               ? "Custom rates configured."
               : "Using available catalog pricing; unknown prices remain unpriced."}
           </p>
-          {saved && <button onClick={remove}>Use catalog prices</button>}
+          {saved && (
+            <button type="button" className="secondary-action" onClick={remove}>
+              Use catalog prices
+            </button>
+          )}
         </>
       )}
     </fieldset>

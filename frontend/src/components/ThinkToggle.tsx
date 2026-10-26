@@ -13,6 +13,11 @@ import { toast } from "../store/toasts";
  * the conversation reconnected, which cleared and replayed the transcript on
  * every click. Both states have the same box, so only the colour changes.
  */
+
+// Saves go one at a time, in click order: sent together, two quick clicks could
+// land the other way round and reopen the conversation with the wrong choice.
+let saving: Promise<void> = Promise.resolve();
+
 export function ThinkToggle() {
   const model = useConversationModel();
   const sessionId = useSession((state) => state.sessionId);
@@ -30,17 +35,22 @@ export function ThinkToggle() {
     const settings = { ...(previous ?? {}), thinking: next };
     // At once: the next prompt carries the choice whatever the save does.
     model.update({ settings });
-    try {
-      // Kept for the next time the conversation is opened.
-      await backend.updateSession(sessionId, { settings });
-    } catch (cause) {
-      model.update({ settings: previous });
-      toast({
-        level: "error",
-        title: "Could not change Think",
-        message: cause instanceof Error ? cause.message : String(cause),
-      });
-    }
+    saving = saving.then(async () => {
+      try {
+        // Kept for the next time the conversation is opened.
+        await backend.updateSession(sessionId, { settings });
+      } catch (cause) {
+        // A choice made since stands, and its own save follows this one.
+        if (useConversationModel.getState().settings !== settings) return;
+        model.update({ settings: previous });
+        toast({
+          level: "error",
+          title: "Could not change Think",
+          message: cause instanceof Error ? cause.message : String(cause),
+        });
+      }
+    });
+    await saving;
   }
 
   return (
