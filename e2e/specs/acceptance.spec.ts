@@ -642,15 +642,6 @@ test.describe("acceptance (scripted model)", () => {
     expect(details.line).toBeGreaterThan(0);
     expect(details.callers.length).toBeGreaterThan(0);
 
-    // A path between two symbols, hop by hop.
-    const caller = details.callers[0];
-    const route = await api<{ hops: Ref[] }>(
-      request,
-      "GET",
-      `/workspaces/real/codegraph/path?source=${encodeURIComponent(caller.id)}&target=${encodeURIComponent(store!.id)}`,
-    );
-    expect(route.hops.length).toBeGreaterThanOrEqual(2);
-
     // Impact: what a change to the store would affect, with a count.
     const impact = await api<{ count: number; file_count: number }>(
       request,

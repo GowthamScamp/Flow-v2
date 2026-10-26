@@ -44,6 +44,8 @@ const SETTINGS = [
   "code-graph",
   "memory",
   "agent",
+  "chat",
+  "usage",
   "appearance",
   "shortcuts",
   "privacy",
@@ -86,6 +88,19 @@ function seededSessions(): Sessions {
  * them off. Code blocks and tables scroll inside their own box and are fine.
  */
 async function horizontalOverflow(page: Page): Promise<string[]> {
+  // Measure at rest: the settings drawer slides in from 18px past the edge, and
+  // a busy main thread can hold that first frame past the settle wait.
+  await page.evaluate(() =>
+    Promise.race([
+      Promise.all(
+        document
+          .getAnimations()
+          .filter((animation) => animation.effect?.getComputedTiming().endTime !== Infinity)
+          .map((animation) => animation.finished.catch(() => undefined)),
+      ),
+      new Promise((resolve) => setTimeout(resolve, 2_000)),
+    ]),
+  );
   return page.evaluate(() => {
     const width = window.innerWidth;
     const found: string[] = [];
