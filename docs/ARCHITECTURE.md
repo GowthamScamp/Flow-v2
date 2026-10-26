@@ -269,6 +269,8 @@ route ─▶ clarify? ─▶ plan (editable) ─▶ workers ×N ─▶ reflect �
 - `store/modelRuntime.ts` + `components/ModelStatus.tsx`: the top bar's model
   chip (loading, in memory, not loaded, offline) with Load and Unload;
 - `components/ThinkToggle.tsx`: the composer's per-conversation Think toggle;
+  the choice rides on each prompt (`PromptMessage.thinking`), so changing it
+  never reconnects the conversation;
 - `components/settings/LocalModelSection.tsx`: Settings › Providers & models ›
   Local model (Ollama);
 - `components/Onboarding.tsx`: skippable two-provider setup (Ollama,
@@ -291,8 +293,11 @@ route ─▶ clarify? ─▶ plan (editable) ─▶ workers ×N ─▶ reflect �
 - `components/mentions.ts`: mention parsing, replacement, and path ranking;
 - `components/LibraryPanel.tsx`: the chat document library;
 - `components/GraphPanel.tsx` + `components/graph/`: the code graph's Map
-  (WebGL renderer with a Web Worker layout, its own lazy chunk), Insights, and
-  Overview tabs;
+  (WebGL renderer with a Web Worker layout, its own lazy chunk) and Overview
+  tabs;
+- `components/settings/UsageSection.tsx`: Settings → Usage, tokens by mode for
+  Ollama and the API apart (`GET /usage/summary`), with custom pricing for API
+  models (`PricingOverrides.tsx`);
 - `components/CheckpointWorkspace.tsx`: file checkpoints grouped by turn, with
   per-file and whole-turn revert;
 - `components/ApprovalDialog.tsx`: write and command review, including the

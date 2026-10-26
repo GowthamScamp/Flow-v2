@@ -6,7 +6,7 @@ model providers. This report closes the overhaul specified in
 [OVERHAUL_SPEC.md](OVERHAUL_SPEC.md): what was built and fixed, how it was
 verified, the numbers measured, and what is left.
 
-All work is in local commits on `overhaul/production` (67 commits from
+All work is in local commits on `overhaul/production` (77 commits from
 `712c441`); nothing has been pushed, tagged or released. The version is still
 2.1.3.
 
@@ -30,6 +30,7 @@ All work is in local commits on `overhaul/production` (67 commits from
 | Local inference | Two providers (Ollama, OpenRouter) and Perplexica removed; the local model started, loaded once and kept until Flow closes, read ahead and on the integrated GPU; a model chip, a waiting row and a Think toggle; research on a small local model; chat and code-map polish; B-091 – B-101 fixed (section 2.10) | `4f3e119`…`7a2ee43` |
 | Final production review | The last round's code and every document read against the code; the local model's speed measured; the message box aligned; B-102 – B-111 fixed and everything re-verified and re-packaged (section 2.11) | `05a591d`…`66a92c6` |
 | Last verification | The local model on computers with a discrete GPU; dependency advisories; the coding top bar in a small window; the run log; a question sent with a first file; B-112 – B-118 fixed, then every gate and the packages again (section 2.11) | `851bf6f`…`7a6dd41` |
+| Owner's review | One Claude-style composer in every mode; Think without reconnecting; Settings → Usage by mode, Ollama and API apart, with usage and cost gone from the conversation; a code map cut to what explains code; read-before-write and five more harness guards; a faster first local reply; B-119 – B-130 fixed (section 2.12) | `607b2e6`…`766dd48` |
 
 ## 2. Verification
 
@@ -433,6 +434,122 @@ inference is fast on other computers than this one, and reading the logs of ever
   taskkill walks the tree. It was seen in the 2026-10-20 runs as well, and nothing is ever left
   running.
 
+### 2.12 Owner's review (2026-10-25)
+
+The owner reviewed the app with screenshots and asked for:
+
+- the chat home's layout fixed;
+- one composer like Claude's in chat, coding and research;
+- no screen shift when Think is toggled;
+- usage and cost moved out of the conversation into Settings → Usage, split by mode, with Ollama and
+  API kept apart;
+- a code map with only the features that help a developer read code;
+- a coding and research harness as robust as Claude Code's;
+- inference as fast as possible with and without a GPU.
+
+The plan was approved first, and each code defect was reproduced by a failing test:
+
+- **Layout (B-119, B-120):**
+  - The home's Projects section had no width, so it spanned the window. It is now a card on the
+    home's own column.
+  - `.secondary-action` was used by eight buttons and defined nowhere, so each rendered as a bare
+    browser button.
+  - A new test fails when a static class name in a component has no CSS rule. It found five more:
+    - two now have rules;
+    - one was dead and was removed;
+    - two are state hooks for tests.
+- **Composer:**
+  - One rounded box holds the editing banner, chips, attachments, the text and a toolbar.
+  - The toolbar has Attach and Think on the left. On the right, a round Send becomes Stop or Steer.
+  - Research's options are compact pills in the same toolbar, and Sources and Limits open as popovers.
+  - The keyboard hint is the text field's accessible description instead of a visible line.
+- **Think (B-121):**
+  - The toggle used to save and then reconnect, so the transcript replayed on every click.
+  - The choice now rides on each prompt and applies to that turn.
+  - A toggle in the middle of a conversation moves nothing and keeps the same socket.
+- **Usage:**
+  - Usage and cost readouts are gone from the conversation, the Plan tab and research.
+  - Research keeps its Max cost cap, hidden for a local model.
+  - Settings → Usage shows Ollama and API separately, for 7 days, 30 days or all time. Each shows:
+    - the share of tokens used by chat, coding and research;
+    - tokens and requests;
+    - US$ for the API.
+  - Each model call now records its provider. Older calls are attributed through the provider
+    profiles.
+- **Code map:**
+  - Removed:
+    - export;
+    - the Display popover (layout and colour now follow the level);
+    - the minimap and the edge toggles;
+    - "Path from here" and its endpoint;
+    - churn colouring.
+  - The filters are two toggles: Tests and External packages.
+  - The tabs are Map and Overview. Overview covers:
+    - where to start reading;
+    - the main areas and most-used files;
+    - dependencies and import cycles;
+    - the languages.
+  - A live run on this repository found that a jump to a search result left the map blank: Sigma's
+    zero-length camera animation produced a NaN state. It is fixed, and the e2e suite checks it.
+- **Harness (B-122 – B-127):**
+  - Overwriting or editing a file needs a current read of it, so the user's edits are not lost.
+  - A third identical tool call with nothing changed in between is not run.
+  - An answer cut off at the output limit is continued, up to twice, in the same message.
+  - An empty reply is asked for once more, then the turn ends with a stated reason.
+  - Tool arguments in a code fence, with a trailing comma or double-encoded are accepted.
+  - A misspelled tool name gets the closest valid name suggested.
+  - A crash in one research worker fails only that worker, not the run.
+- **Found by re-reading this round's code before release (B-128 – B-130),** each with a failing test
+  first:
+  - With Think on, a continued answer showed the second request's thinking between its two halves,
+    though it is saved as one message. A continuation no longer forwards thinking.
+  - Two quick Think clicks sent both saves at once, so the server could keep the first. Saves now go
+    in click order, and a failed earlier save no longer undoes a later choice.
+  - Custom pricing, now under Usage, offered Ollama models, which cost nothing, and its "Use catalog
+    prices" button had no style. It now offers only API models.
+- **Speed:** measured with the new `scripts/bench-local-inference.py` (ADR-036 amendment):
+  - The model load now also runs one token, so the GPU's one-time setup no longer lands on the first
+    message. The first chat reply went from 10.0 s to 3.1 s on the Arc.
+  - A conversation created a moment ago skips one request before its socket opens.
+  - On a CPU-only computer, a 16k context was no faster than 32k, so the default is unchanged.
+- **The first full e2e run** failed two tests, both in the tests:
+  - the code-graph acceptance test still asked for the removed path endpoint;
+  - the screen audit measured the settings drawer on the first frame of its slide-in, 18 px past the
+    edge, while the page was busy. It now measures after animations finish, and it covers the Chat
+    and Usage settings, which it had missed.
+
+**Verified on the final code (`766dd48`), 2026-10-25 – 26:**
+
+- **CI gate.** `scripts/verify.py` passed:
+  - Ruff and format (313 files) and strict mypy (173 files);
+  - the secret scan (656 files) and the desktop suite (23);
+  - Vitest (611), the production build and bundle sizes (entry 69.9 KiB);
+  - API freshness and backend pytest: 1437 passed, 4 skipped, warnings as errors.
+- **Shipped dependency set.** The same backend suite on `.release-venv`: 1437 passed, 4 skipped;
+  `pip check` clean.
+- **Browser.**
+  - The full e2e suite passed 51/51: axe clean, no console problems, and no errors in the backend's
+    log.
+  - The screen audit's 35 screens were clean at 360, 768, 1280 and 1920 px in both themes.
+  - The development build passed 22/22.
+- **Audits.** `npm audit` 0 in frontend, desktop and e2e. pip-audit clean apart from Pillow's 37
+  reviewed advisories.
+- **Packages.**
+  - `dist:win` built the installer and the portable on Electron 43.8.3, with 7 fuses and both
+    checksums verified.
+  - `smoke:packaged`, `smoke:portable` and the packaged local-RAG smoke PASS;
+    `flow-server.exe --self-check` 6/6; `verify:release-version` agrees.
+  - Both executables report `NotSigned`, as expected without a certificate.
+  - SHA-256: installer `27f2b48c…f80c04e`, portable `eb340b98…fcb7e24` (full values in
+    `desktop/release/SHA256SUMS-win32.txt` and README).
+- **Live.**
+  - Through Flow's own runtime on port 11436 with a temporary data folder, `qwen3.5:2b` loaded
+    entirely on the Arc (2.75 GB). The first chat reply took 3.1 s, and a new coding conversation's
+    3,061-token prefix took 8.8 s cold and 1.9 s cached.
+  - The repository's live Ollama and FastEmbed gates passed against a separate `ollama serve` on
+    11436.
+  - Port 11434 was never touched, and nothing was left running on either port.
+
 ## 3. Measured performance
 
 | Measure | Result | How |
@@ -450,7 +567,10 @@ inference is fast on other computers than this one, and reading the logs of ever
 | Local model, prompt reading and writing | Arc 300 and 19 tokens/s; CPU 80 and 21 | Ollama 0.34.4 at 32k context, 2026-10-19 |
 | Local model on the Arc, warm, uncached ~3,000-token prompt | reading 414 tokens/s (median of 3), writing 21–22 tokens/s; flash attention on (Ollama's own default) | temporary server, 2026-10-22 |
 | Local model, cold start through Flow's own Ollama | ready 27.3 s after the start (server started, model loaded on the Arc); first token 4.4 s later; stopped in 0.9 s | live, Ollama 0.40.6, `qwen3.5:2b`, 2.0 GB free RAM, temporary data folder, 2026-10-24 |
-| Bundle | entry 72.0 KiB; largest lazy chunk 622.6 KiB (budgets 500 / 700) | `check-bundle-size.mjs`, 2026-10-24 |
+| Local model, first chat reply after the load | 3.1 s (10.0 s before; prompt reading 0.9 s, was 7.9 s) | `scripts/bench-local-inference.py`, Flow's runtime on port 11436, `qwen3.5:2b` on the Arc, 2026-10-25 |
+| Local model, a new coding conversation's first reply (~3,060-token prefix) | Arc 8.6 s cold, 2.2 s with the prefix cached; CPU only 40.2 s cold, 14 s cached | same, GPU and CPU only |
+| Local model, CPU only, 16k against 32k context | 76 prompt tokens/s and about 20 output tokens/s either way; 16k saves 230 MB | same |
+| Bundle | entry 69.9 KiB; largest lazy chunk 622.6 KiB (budgets 500 / 700) | `check-bundle-size.mjs`, 2026-10-25 |
 
 ## 4. Known limitations and what is left
 

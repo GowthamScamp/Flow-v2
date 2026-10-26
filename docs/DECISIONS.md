@@ -684,6 +684,15 @@ Short ADR-style records of significant choices made during the production overha
 - **Consequences:** resolution is still by name and import, not by type: a dynamic call or a
   re-assigned name can link to the wrong target or to none, and the agent is still told to confirm with
   `grep` or `read_file`. Measured on this repository: the first view 0.44 s, then 0.013 s.
+- **Amended (2026-10-25), at the owner's request to keep only what helps a developer understand the
+  code:** the map keeps the levels, search, node and connection details, Impact, this conversation's
+  changes, Ask in chat, filters for tests and external packages, and one Overview (where to start
+  reading, main areas, most-used files, dependencies, import cycles). It drops export and its endpoint,
+  the layout, colour, size and hops choices (layout follows the level, colour is by area then by top
+  folder, size is by links), the minimap, edge-kind toggles, path finding between two nodes and its
+  endpoint (the agent's `graph_query` keeps it), the churn metric, and the hotspots and "unreferenced"
+  lists. A fit is now set rather than animated with a zero duration, which in Sigma divided 0 by 0 and
+  left the camera NaN after a search jump.
 
 ## ADR-033 — A repository map in the coding agent's instructions
 
@@ -808,6 +817,26 @@ Short ADR-style records of significant choices made during the production overha
     way, so no turn loads the model on the server being replaced. Measured again with Ollama 0.40.6,
     neither flash attention (already on, "auto") nor a q8_0 KV cache read or wrote faster here, so
     neither is set.
+- **Amended (2026-10-25), measured with `scripts/bench-local-inference.py`** (Flow's own runtime on
+  port 11436, a temporary data dir, `qwen3.5:2b`, each mode's real prompt and tools):
+  - **The load evaluates one token.** The first request a loaded model serves also pays the GPU's
+    one-time setup: on the Arc a 210-token first chat prompt took 7.9 s to read where a second one
+    took 0.8 s. Flow preloaded the model but never ran it, so the user's first message paid that. The
+    load now sends a one-character prompt with `num_predict: 1`: the first chat reply went from
+    10.0 s to 3.1 s (prompt reading 7.9 s to 0.9 s).
+  - **Think no longer reconnects** (B-121), and a conversation created a moment ago skips the
+    artifacts request before its socket opens.
+  - **The cold prefix is the remaining cost.** A new coding conversation reads about 3,060 prompt
+    tokens (instructions and tools): 8.6 s on the Arc and 40 s on the CPU when cold, 2.2 s and 14 s
+    when the prefix is in Ollama's cache, which any earlier conversation of the same mode leaves
+    there. A separate warm-up for a conversation not yet created was **not** adopted: it would have
+    to reproduce the connection's assembly (approval mode, library, search, memory, graph and
+    instructions), and a copy that drifts warms the wrong prefix. Creating the conversation as the
+    user types was rejected too: an abandoned draft would leave an empty conversation behind.
+  - **On a CPU-only computer,** 16k context instead of 32k changed nothing measurable (76 prompt
+    tokens/s and about 20 output tokens/s either way) and saved 230 MB, so no device-aware context
+    default was adopted. Output speed was the same on the Arc and the CPU (about 20 tokens/s); the
+    GPU's gain is in reading prompts (360 against 76 tokens/s cold).
 - **Consequences:** measured after, with a temporary data dir: a prepared conversation's first answer
   began in 7.7 s and a follow-up's in 1.8 s, with 3,171 of 3,234 prompt tokens from the cache. On the CPU
   through the separately run Ollama app, a cold first answer still took 48.5 s (it cannot be cached) and a
@@ -871,3 +900,34 @@ Short ADR-style records of significant choices made during the production overha
   rate-limited search can add up to eleven seconds to a worker's step instead of failing it. After a
   burst, DuckDuckGo can block a computer for longer than a run: the second live run met it blocked
   from its first query, and only a configured Tavily, Exa, Brave or SearXNG profile avoids that.
+
+## ADR-039 — The agent harness recovers the way Claude Code's does
+
+- **Status:** Implemented (2026-10-25), at the owner's request for a coding and research harness "very
+  robust like Claude Code".
+- **Context:** the loop trusted the model to read before it wrote, to call each tool once, to finish
+  within the output limit, to say something, and to wrap its arguments correctly. A small local model
+  does none of these reliably, and an exception in one research worker took down the whole run
+  (B-122 – B-127).
+- **Decision:** **read before write.** `ToolContext.file_reads` keeps, per conversation, the hash the
+  agent last saw of each file: `read_file` records it, a write or edit updates it. `write_file` will not
+  overwrite an existing file the agent has not read or that changed since (a matching
+  `expected_sha256` also counts as having seen it), and `edit_file` will not edit from a stale view. A
+  new file needs no read, and an edit to a file never read is left to the exact-match rule, which
+  already guards it.
+- **Decision:** **no third identical call.** The same tool with the same arguments (key order and
+  spacing ignored) a third time in a turn, with no successful write, edit, command or test in between,
+  is answered with "its result is above" instead of being run.
+- **Decision:** **finish what was cut off.** `StopReason` gains `max_tokens`, from Ollama's
+  `done_reason: length` and OpenRouter's `finish_reason: length`; the answer is continued up to twice
+  into the same message. The request for the rest travels with that request only.
+- **Decision:** **never end on a blank.** A reply with no text and no tool call is asked for once more,
+  then ends the turn with `empty_response` and a reason.
+- **Decision:** **forgive the wrapping, not the content.** A ```json fence, a trailing comma and a
+  double-encoded object are undone before the schema check, which stays strict; a misspelled tool name
+  gets the closest real one.
+- **Decision:** **a worker fails alone.** A research worker's exception is logged and reported on its
+  sub-question; cancellation (`_Stopped`) still ends the run.
+- **Consequences:** the model may need one more `read_file` before overwriting a file, which is the
+  point. Parallel tool calls were not adopted: the registry serializes dispatch by design (per-call
+  context), and local reads take milliseconds.

@@ -28,8 +28,8 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
   - Settings › Providers & models › Local model.
 - **Context and cost:** real token counts (offline o200k tokenizer, native
   counting where available), visible model-written compaction, a warning near
-  the context limit, and a per-call usage and cost ledger in Conversation
-  settings.
+  the context limit, and a per-call usage and cost ledger, read in Settings →
+  Usage.
 - **Chat:** branching conversations (edit any message, regenerate, ‹ n/m ›
   navigation); attachments (images, PDFs, text and code) by picker, drag and
   paste; KaTeX and sandboxed Mermaid; full-text search with snippets; pin,
@@ -120,10 +120,36 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
 - You can scroll up while an answer streams; the view follows again at the
   bottom or with "Jump to latest".
 - The sidebar has its own close button, and the top bar's button reopens it.
-- The composer and the top bar no longer show token counts or a usage meter;
-  usage stays in Conversation settings.
+- The composer and the top bar no longer show token counts or a usage meter.
 - The recollections and the plan travel with the newest message rather than
   as system messages, which keeps a local model's prompt cache valid.
+- **One composer, in the style of Claude's, in every mode:** a rounded box
+  holding the chips, the text and a toolbar: + to attach, the Think pill and,
+  in Research, the run's depth, report style, sources and budgets as pills.
+  The send control is one round button, which becomes Stop while a turn runs.
+  The research options' panels open above the box like menus. The Enter hint
+  is the send button's tooltip and the box's description.
+- **Usage moved to Settings → Usage.** Two cards that are never added
+  together, Ollama (on this computer) and API (OpenRouter), each split by
+  Chat, Coding and Research as shares of its own tokens, with requests and,
+  for the API, US$. A 7 days / 30 days / All time switch, and custom pricing
+  for API models below them. The conversation shows no usage or cost: not
+  under answers, in Task Center, in the conversation dialog, in the Plan tab
+  or in a research run (a run's Max cost cap stays, hidden for a local model).
+- **The code map keeps what explains code:** levels, search, details,
+  connections, Impact, this conversation's changes and Ask in chat, filters
+  for tests and external packages, and one Overview (where to start reading,
+  main areas, most-used files, dependencies, import cycles).
+- **The harness, held to Claude Code's** (B-122 – B-127): an existing file is
+  overwritten only after it was read, and never from a stale view; a call
+  repeated unchanged is not run a third time; an answer cut off by the output
+  limit is continued; an empty reply is asked for again; a code fence, a
+  trailing comma or a double-encoded object around tool arguments is undone,
+  and a misspelled tool gets the closest name; one research worker failing no
+  longer fails the run.
+- **The first reply after a local model loads is faster:** the load now
+  evaluates one token, so the GPU's one-time setup happens then. On the test
+  machine's Intel Arc the first chat reply went from 10.0 s to 3.1 s.
 
 ### Fixed
 
@@ -250,6 +276,20 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
   - a question typed while a first file creates the conversation stays in the
     box, so an Enter sends it once the file is in, instead of doing nothing
     (B-118).
+- From the owner's review of the interface (2026-10-25):
+  - the chat home's Projects section sits on the page's column instead of
+    spanning the window (B-119);
+  - eight buttons that rendered as bare browser buttons, including Projects'
+    Create, are styled, and a test now fails on any class name without a rule
+    (B-120);
+  - toggling Think no longer reconnects the conversation and redraws the whole
+    chat (B-121), and two quick clicks are saved in the order they were made
+    (B-129);
+  - an answer continued after the output limit streams as one message with
+    Think on, as it is saved (B-128);
+  - custom pricing offers only API models, and its button is styled (B-130);
+  - jumping to a symbol from the code map's search no longer leaves the map
+    blank until "Fit the whole map".
 
 ### Removed
 
@@ -260,6 +300,11 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
 - Perplexica search, with its model and corpus settings and the
   "synthesized answer" path (ADR-037); settings migration v13 removes its
   profiles.
+- From the code map: export (PNG, SVG, JSON, GraphML) and the
+  `/codegraph/export` endpoint; the layout, colour, size and hops choices; the
+  minimap; edge-kind toggles; "Path from here" and the `/codegraph/path`
+  endpoint (the agent's `graph_query` still finds paths); the churn metric;
+  and the Insights tab, with its hotspots and "unreferenced" lists.
 
 ### Security
 

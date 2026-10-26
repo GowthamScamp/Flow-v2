@@ -399,8 +399,15 @@ app data, built in the background on session start and kept current by a file
 watcher; the parse runs off the event loop. Once it is ready, the first turn
 starts with a short repository map, and the agent answers structural questions
 with `graph_query` before text search. The user can browse the same graph in
-the Graph panel's Map, Insights, and Overview tabs, and can `@` mention files
-or graph symbols in the composer.
+the Graph panel's Map and Overview tabs, and can `@` mention files or graph
+symbols in the composer.
+
+The agent's file tools follow Claude Code's rule (ADR-039): an existing file is
+overwritten only after the agent read it in this conversation and only if it
+has not changed since, and an edit is never made from a stale view. The loop
+continues an answer the output limit cut off, asks once more after an empty
+reply, refuses a third identical tool call, and undoes a code fence or a
+trailing comma around tool arguments.
 
 During a turn, the review dialog can approve that turn's remaining file writes.
 The grant covers writes only, never commands, and ends with the turn, on replay

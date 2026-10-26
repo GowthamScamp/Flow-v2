@@ -20,13 +20,58 @@ they are built, with B-083 – B-090 fixed on the way (FINAL_REPORT section 2.9)
 On 2026-10-19 – 20 the owner asked for fast local inference, two providers only, Perplexica removed, chat
 polish and a better code map; they are built, with B-091 – B-101 fixed on the way (FINAL_REPORT section
 2.10). A final production review on 2026-10-21 – 24 fixed B-102 – B-118 and re-verified and re-packaged
-everything (FINAL_REPORT section 2.11).
+everything (FINAL_REPORT section 2.11). On 2026-10-25 the owner's review of the interface and the harness
+brought one Claude-style composer for every mode, Settings → Usage, a code map trimmed to what explains
+code, the harness guards of ADR-039 and a faster first local reply, with B-119 – B-130 fixed
+(FINAL_REPORT section 2.12).
 
 Open items need the owner: a LICENSE (B-029), the version bump, a code-signing certificate, a push for
 hosted CI, and OpenRouter credit for the strong-model live run (tasks 1.4 and 2.3 live checks). B-059 stays
 open until it recurs under the stall watchdog.
 
 ## Execution ledger
+
+### Owner's review (2026-10-25)
+
+Single agent, from the plan the owner approved: the chat home's layout, one composer like Claude's in
+every mode, no shift when Think is toggled, usage and cost moved to Settings → Usage (by mode, Ollama and API
+apart, by tokens), a code map with only what helps a developer, a harness as robust as Claude Code's, and
+inference as fast as possible with or without a GPU.
+
+- **Found:** B-119 – B-130.
+  - **B-119, B-120:** the home's Projects spanned the window; `.secondary-action` had no CSS rule.
+  - **B-121:** toggling Think reconnected and replayed the transcript.
+  - **B-122 – B-126:** writes without a current read; repeated identical tool calls; answers cut off at
+    the output limit; empty replies; fenced or double-encoded tool arguments.
+  - **B-127:** one research worker's exception failed the whole run.
+  - **B-128 – B-130,** found re-reading this round's code before release: a continued answer's
+    thinking split it on screen; two quick Think clicks could save out of order; custom pricing
+    offered free local models and had an unstyled button.
+- **Commits:**
+  - `607b2e6` the chat home's Projects and the missing button styles, with a class-rule test.
+  - `8963c09` one Claude-style composer for every mode; Think rides on each prompt.
+  - `2c3ccb6` Settings → Usage by mode, local and API; usage and cost leave the conversation.
+  - `e856408` the code map keeps what explains code; a jump to a symbol draws again.
+  - `b08b89b` read before write, repeat guard, truncation, empty replies, tolerant arguments, isolated
+    workers (ADR-039).
+  - `5b975be` the load warms the GPU; a new conversation skips a round trip;
+    `scripts/bench-local-inference.py`.
+  - `65e9d6e` two tests meet the harness guards.
+  - `a9358da` found re-reading this round's code: a continued answer with Think on streams as one
+    message; Think saves in click order; custom pricing offers only API models.
+  - `766dd48` the e2e code-graph test without the removed path endpoint; the screen audit measures
+    after animations and covers the Chat and Usage settings.
+- **Speed:** the first chat reply on the Arc went from 10.0 s to 3.1 s. A warm-up for a conversation
+  not yet created and a CPU-only 16k context were measured and not adopted (ADR-036 amendment).
+- **Verified on `766dd48`** (details in FINAL_REPORT 2.12):
+  - `verify.py` passed (backend 1437 + 4 skips, Vitest 611, desktop 23); `.release-venv` 1437 + 4 skips;
+  - e2e 51/51 with the screen audit clean at four widths in both themes, and `test:dev` 22/22;
+  - audits clean (Pillow excepted, B-114);
+  - `dist:win` with fuses and checksums, both smokes, self-check 6/6, the release version, the
+    packaged local-RAG smoke;
+  - live: the benchmark through Flow's runtime on port 11436 (model fully on the Arc, first chat reply
+    3.1 s), and the Ollama and FastEmbed gates.
+  - Installer SHA-256 `27f2b48c…f80c04e`, portable `eb340b98…fcb7e24`.
 
 ### Last verification (2026-10-24)
 

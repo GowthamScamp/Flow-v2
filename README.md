@@ -348,11 +348,13 @@ repeated text searches. Once the graph is ready, each coding conversation also
 starts with a short **repository map** (the most-connected files and their main
 definitions, about 1,500 tokens), so the agent knows the layout before it reads
 anything; Settings > Code graph switches it off. The coding composer offers
-`/fix`, `/review`, `/explain` and `/tour`. The Graph panel has three tabs:
+`/fix`, `/review`, `/explain` and `/tour`. The Graph panel has two tabs, and
+keeps only what helps you read the code:
 
 - **Map** draws the graph with WebGL. **Open the code map** in the top bar (or
   the command palette) opens it over the whole window. You can:
-  - zoom from areas to folders to files to symbols;
+  - zoom from areas to folders to files to symbols; areas are coloured by
+    area, everything below by its top folder, and bigger means more connected;
   - search, and select a node for its code, signature, outline, callers,
     callees, the names it imports and who imports it, its call hierarchy and
     its tests;
@@ -360,15 +362,12 @@ anything; Settings > Code graph switches it off. The coding composer offers
     imported names, the calls, and the code lines behind them, each opening at
     its line;
   - double-click to open a symbol at its line, or ask about any node in chat;
-  - trace a path between two nodes, or highlight everything a change would
-    affect; colour by churn, or by what this conversation changed and what
-    depends on it;
-  - show or hide each kind of link, tests, packages, and vendored or generated
-    code;
-  - export PNG, SVG, JSON or GraphML.
-- **Insights** lists import cycles (which can be shown on the map), hubs, entry
-  points, areas and unreferenced symbols.
-- **Overview** summarises languages, main areas and where to start reading.
+  - highlight everything a change to a node would affect (**Impact**), or what
+    this conversation changed and what depends on it (**Changes**);
+  - hide tests or external packages (**Filters**).
+- **Overview** is the first read of a repository: where to start reading, its
+  main areas, the files the rest leans on most, its dependencies and any import
+  cycles (each can be shown on the map), with a line of its languages.
 
 "Show in graph" in the file tree and the editor jumps to a file on the map.
 
@@ -651,19 +650,19 @@ See [UBUNTU.md](UBUNTU.md). Do not cross-compile the Python backend from Windows
 The native pipeline launches the unpacked app, AppImage, and installed Debian
 package and writes `SHA256SUMS-linux.txt`.
 
-### Status of the last full run (2026-10-24, Windows 11 x64, v2.1.3)
+### Status of the last full run (2026-10-25 – 26, Windows 11 x64, v2.1.3)
 
-Everything below ran on the final code, commit `7a6dd41`.
+Everything below ran on the final code, commit `766dd48`.
 
 | Gate | Result |
 | ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
 | Release toolchains | Node.js 24.18.1 and Python 3.14.6 (Windows); Python 3.12 (Linux) |
-| `scripts/verify.py` (the CI gate) | passed: Ruff and format (309 files), strict mypy (173 files), compileall, `pip check`, secret scan (648 files), LF, ESLint and Prettier, the desktop `node --test` suite (23), `tsc`, Vitest, the production build, bundle sizes, API freshness, backend pytest |
-| Backend `pytest -W error` (`.venv`) | 1416 passed, 4 platform-capability skips |
-| Backend `pytest -W error` (`.release-venv`) | 1416 passed, 4 platform-capability skips; `pip check` clean |
-| Frontend Vitest | 595 passed (75 files) |
-| Frontend `vite build` | 72.0 KiB entry; largest lazy chunk 622.6 KiB (budgets 500 / 700 KiB) |
-| Playwright e2e, production build (`npm --prefix e2e test`) | 50/50; axe clean; no console problems; no backend errors in its log |
+| `scripts/verify.py` (the CI gate) | passed: Ruff and format (313 files), strict mypy (173 files), compileall, `pip check`, secret scan (656 files), LF, ESLint and Prettier, the desktop `node --test` suite (23), `tsc`, Vitest, the production build, bundle sizes, API freshness, backend pytest |
+| Backend `pytest -W error` (`.venv`) | 1437 passed, 4 platform-capability skips |
+| Backend `pytest -W error` (`.release-venv`) | 1437 passed, 4 platform-capability skips; `pip check` clean |
+| Frontend Vitest | 611 passed (78 files) |
+| Frontend `vite build` | 69.9 KiB entry; largest lazy chunk 622.6 KiB (budgets 500 / 700 KiB) |
+| Playwright e2e, production build (`npm --prefix e2e test`) | 51/51; axe clean; the screen audit's 35 screens clean at 360, 768, 1280 and 1920 px in both themes; no backend errors in its log |
 | Playwright e2e, development build (`test:dev`) | 22/22 |
 | `npm audit` (frontend, desktop, e2e) | 0 vulnerabilities each |
 | `scripts/audit-python.py` (pip-audit, Windows lock) | no known vulnerabilities; Pillow 12.3.0's 37 advisories are a reviewed exception, listed by ID (B-114) |
@@ -672,24 +671,25 @@ Everything below ran on the final code, commit `7a6dd41`.
 | `smoke:portable` | PASS — the same from the portable executable |
 | `flow-server.exe --self-check` | 6/6: page extraction and metadata, DOCX and PDF export, tokenizer, 9 code grammars |
 | `verify:release-version` | Flow 2.1.3; all metadata agrees |
-| Direct FastEmbed + embedded-Qdrant live gate | PASS — clean-cache model download, inference, recall, delete, cleanup |
 | `smoke:local-rag:packaged` | PASS — clean-cache frozen-backend document index, authenticated retrieval, delete, cleanup |
-| Live Ollama gate (`CODECHAT_RUN_LIVE_OLLAMA=1`) | PASS against an Ollama 0.40.6 that Flow started on port 11436 with a temporary data folder: `qwen3.5:2b` loaded fully on the Intel Arc (2.75 GB, 32k context), answered, and stopped with nothing left running |
+| Local model through Flow's runtime (`scripts/bench-local-inference.py`) | PASS on port 11436 with a temporary data folder: `qwen3.5:2b` fully on the Intel Arc (2.75 GB, 32k context); first chat reply 3.1 s; a new coding conversation's 3,061-token prefix 8.8 s cold, 1.9 s cached; stopped with nothing left running |
+| Direct FastEmbed + embedded-Qdrant live gate | PASS — clean-cache model download, inference, recall, delete, cleanup |
+| Live Ollama gate (`CODECHAT_RUN_LIVE_OLLAMA=1`) | PASS against a separate `ollama serve` 0.40.6 on port 11436: model discovery and a streamed answer from `qwen3.5:2b` (on the CPU, where a plain `ollama serve` puts it here without Flow's integrated-GPU setting); stopped with nothing left running |
 
 The four backend skips are explicit Windows symlink-capability checks covering
 API, graph, workspace guidance, and workspace entry handling. Their fail-closed
 branches remain covered without relying on that host capability. Live
 integrations are not counted as backend skips because they live under
 `backend/live_tests`, outside the normal offline suite. The FastEmbed and
-Ollama gates passed; OpenRouter, Tavily and remote Qdrant reported
-`not executed` because their prerequisites (credit or keys) were unavailable.
+Ollama gates passed; OpenRouter, Tavily and remote Qdrant were skipped because
+their prerequisites (credit or keys) were unavailable.
 
 Checksums for the current artifacts are in
 `desktop/release/SHA256SUMS-win32.txt`; treat that file as authoritative rather
-than any hash quoted in prose. For this exact 2026-10-24 build they are:
+than any hash quoted in prose. For this exact 2026-10-26 build they are:
 
-- installer: `6e4ad794d5e83bf3d24be95f8eff6c52a4083c5b940896762aed69c80f1f9bec`;
-- portable: `b817d6ca2f3615c9f37675951b1f17a5e97560b25ff7d29960ba05714f7ca4c3`.
+- installer: `27f2b48c4ba406f0142fcc13d7792a09210c4c53d5ee3f69d74c15ea6f80c04e`;
+- portable: `eb340b98dcdeb750bedfaf64799da0d8e425a981f5d0df86e1ce50b00fcb7e24`.
 
 `npm audit` reached zero by upgrading rather than suppressing. The 2.1.3 locks
 retain the patched Browserslist release in the frontend toolchain and
