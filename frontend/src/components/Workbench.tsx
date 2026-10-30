@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, Square } from "lucide-react";
-import { useNavigate } from "../app/navigation";
+import { useLocation, useNavigate } from "../app/navigation";
 import { ErrorBoundary } from "../app/ErrorBoundary";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import type { Bootstrap, PermissionMode, SessionSummary } from "../api/types";
@@ -21,6 +21,7 @@ import { useConfirm } from "./ConfirmDialog";
 import { Conversation } from "./Conversation";
 import { InterruptedRunBanner } from "./InterruptedRunBanner";
 import { ModelStatus } from "./ModelStatus";
+import { ProjectView } from "./ProjectView";
 import { ConversationSettingsDialog } from "./ConversationSettingsDialog";
 import { RuntimePanel } from "./RuntimePanel";
 import { SessionSidebar } from "./SessionSidebar";
@@ -28,6 +29,7 @@ import { TaskCenter } from "./TaskCenter";
 import { TopBar } from "./TopBar";
 import { canSwitchThinking, useConversationModel } from "../store/conversationModel";
 import { useActivityToggle } from "../store/activity";
+import { useProjects } from "../store/projects";
 
 type WorkbenchMode = "coding" | "research" | "chat";
 
@@ -58,6 +60,16 @@ export function Workbench({
   onBack: () => void;
 }) {
   const navigate = useNavigate();
+  const location = useLocation();
+  // `?project=<id>` shows that project in the main area; `?in=<id>` on a new
+  // conversation's route makes the conversation part of it.
+  const routeParams = new URLSearchParams(location.search);
+  const projectViewId = routeParams.get("project");
+  const draftInProject = draft ? routeParams.get("in") : null;
+  const setDraftProject = useProjects((state) => state.setDraftProject);
+  useEffect(() => {
+    setDraftProject(draftInProject);
+  }, [draftInProject, setDraftProject]);
   const confirm = useConfirm();
   const connect = useSession((state) => state.connect);
   const setTransportEnabled = useSession((state) => state.setTransportEnabled);
@@ -440,6 +452,8 @@ export function Workbench({
         onNewConversation={newConversation}
         mode={requestedMode}
         onOpenSession={(id) => goto(`/${requestedMode}/${id}`)}
+        activeProjectId={projectViewId}
+        onOpenProject={(id) => goto(`${location.pathname}?project=${encodeURIComponent(id)}`)}
         // Both open the drawer over this screen. Audit used to navigate to
         // `/audit`, which matches no workbench route — so opening the activity log
         // from inside a conversation tore the workbench down, dropped the socket,
@@ -481,11 +495,21 @@ export function Workbench({
   );
   const conversationWorkspaceId = requestedMode === "coding" ? workspace?.id : undefined;
 
+  const center = projectViewId ? (
+    <ProjectView
+      projectId={projectViewId}
+      mode={requestedMode}
+      onClose={() => navigate(location.pathname)}
+    />
+  ) : (
+    <Conversation workspaceId={conversationWorkspaceId} modelChip={modelChip} />
+  );
+
   const workArea = compact ? (
     <div className="work-area">
       <section className="center-surface">
         <ErrorBoundary panel name="Conversation">
-          <Conversation workspaceId={conversationWorkspaceId} modelChip={modelChip} />
+          {center}
         </ErrorBoundary>
       </section>
       {artifactOpen && (
@@ -529,7 +553,7 @@ export function Workbench({
       <Panel id="conversation" order={1} defaultSize={artifactOpen ? 62 : 100} minSize={30}>
         <section className="center-surface">
           <ErrorBoundary panel name="Conversation">
-            <Conversation workspaceId={conversationWorkspaceId} modelChip={modelChip} />
+            {center}
           </ErrorBoundary>
         </section>
       </Panel>

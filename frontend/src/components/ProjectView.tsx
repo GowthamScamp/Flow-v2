@@ -1,0 +1,381 @@
+import { useEffect, useRef, useState } from "react";
+import { Check, FolderClosed, FolderMinus, Pencil, Plus, Trash2, Upload, X } from "lucide-react";
+import { useNavigate } from "../app/navigation";
+import { toBase64 } from "../api/base64";
+import { backend } from "../api/client";
+import type { ProjectMode, SessionSummary } from "../api/types";
+import { formatRelative, plural } from "../lib/time";
+import { PROJECT_MODE_LABEL, useProjects } from "../store/projects";
+import { toast } from "../store/toasts";
+import type { AttachmentInfo } from "../ws/events";
+import { useConfirm } from "./ConfirmDialog";
+import { AttachmentChip } from "./MessageControls";
+import { modeBadgeClass } from "./ProjectList";
+import { Tip } from "./Tip";
+import { EmptyState, Skeleton } from "./ui/StateViews";
+
+function errorText(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
+}
+
+/** The route a conversation opens on: the mode it was created in. */
+function sessionRoute(session: SessionSummary): string {
+  const mode = session.mode === "skeleton" ? "coding" : session.mode;
+  return `/${mode}/${session.id}`;
+}
+
+/**
+ * One project, in the main area (the owner's review, 2026-10-30): its
+ * conversations of every mode, the instructions and files every one of them
+ * starts with, and a new conversation in the mode on screen.
+ */
+export function ProjectView({
+  projectId,
+  mode,
+  onClose,
+}: {
+  projectId: string;
+  mode: ProjectMode;
+  onClose: () => void;
+}) {
+  const navigate = useNavigate();
+  const confirm = useConfirm();
+  const projects = useProjects((state) => state.projects);
+  const revision = useProjects((state) => state.revision);
+  const load = useProjects((state) => state.load);
+  const changed = useProjects((state) => state.changed);
+  const project = projects?.find((item) => item.id === projectId);
+  const [sessions, setSessions] = useState<SessionSummary[] | null>(null);
+  const [files, setFiles] = useState<AttachmentInfo[]>([]);
+  const [instructions, setInstructions] = useState(project?.instructions ?? "");
+  const [renaming, setRenaming] = useState(false);
+  const [name, setName] = useState(project?.name ?? "");
+  const [uploading, setUploading] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (projects === null) void load();
+  }, [projects, load]);
+
+  useEffect(() => {
+    setInstructions(project?.instructions ?? "");
+    setName(project?.name ?? "");
+  }, [project?.instructions, project?.name]);
+
+  useEffect(() => {
+    let current = true;
+    setSessions(null);
+    void Promise.all([backend.projectSessions(projectId), backend.projectAttachments(projectId)])
+      .then(([rows, attachments]) => {
+        if (!current) return;
+        setSessions(rows);
+        setFiles(attachments);
+      })
+      .catch((cause: unknown) => {
+        if (!current) return;
+        setSessions([]);
+        toast({ level: "error", title: "Could not load the project", message: errorText(cause) });
+      });
+    return () => {
+      current = false;
+    };
+  }, [projectId, revision]);
+
+  if (projects !== null && !project) {
+    return (
+      <section className="project-view">
+        <EmptyState
+          title="This project no longer exists"
+          detail="It may have been deleted. Its conversations were kept, outside any project."
+        />
+        <button type="button" className="secondary-action" onClick={onClose}>
+          Back to the conversation
+        </button>
+      </section>
+    );
+  }
+  if (!project) {
+    return (
+      <section className="project-view">
+        <Skeleton rows={4} label="Loading the project" />
+      </section>
+    );
+  }
+
+  async function rename() {
+    const trimmed = name.trim();
+    setRenaming(false);
+    if (!project || !trimmed || trimmed === project.name) {
+      setName(project?.name ?? "");
+      return;
+    }
+    try {
+      await backend.updateProject(project.id, { name: trimmed });
+      await changed();
+    } catch (cause) {
+      setName(project.name);
+      toast({ level: "error", title: "Could not rename the project", message: errorText(cause) });
+    }
+  }
+
+  async function saveInstructions() {
+    if (!project || instructions === project.instructions) return;
+    try {
+      await backend.updateProject(project.id, { instructions });
+      await load();
+      toast({ level: "info", title: "Project instructions saved" });
+    } catch (cause) {
+      toast({ level: "error", title: "Could not save instructions", message: errorText(cause) });
+    }
+  }
+
+  async function upload(chosen: File[]) {
+    if (!project || !chosen.length) return;
+    setUploading(true);
+    try {
+      for (const file of chosen) {
+        const info = await backend.uploadAttachment({
+          filename: file.name,
+          media_type: file.type || "application/octet-stream",
+          content_base64: toBase64(new Uint8Array(await file.arrayBuffer())),
+          project_id: project.id,
+        });
+        setFiles((current) => [...current, info]);
+      }
+    } catch (cause) {
+      toast({ level: "error", title: "Could not add the file", message: errorText(cause) });
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function removeFile(file: AttachmentInfo) {
+    try {
+      await backend.deleteAttachment(file.id);
+      setFiles((current) => current.filter((item) => item.id !== file.id));
+    } catch (cause) {
+      toast({ level: "error", title: "Could not remove the file", message: errorText(cause) });
+    }
+  }
+
+  async function removeFromProject(session: SessionSummary) {
+    try {
+      await backend.updateSession(session.id, { project_id: null });
+      await changed();
+      toast({ level: "info", title: `Moved “${session.title}” out of the project` });
+    } catch (cause) {
+      toast({
+        level: "error",
+        title: "Could not move the conversation",
+        message: errorText(cause),
+      });
+    }
+  }
+
+  async function remove() {
+    if (!project) return;
+    const accepted = await confirm({
+      title: `Delete the project “${project.name}”?`,
+      body: "Its instructions and shared files are deleted. Its conversations are kept, outside any project.",
+      confirmLabel: "Delete project",
+      tone: "danger",
+    });
+    if (!accepted) return;
+    try {
+      await backend.deleteProject(project.id);
+      await changed();
+      onClose();
+      toast({ level: "info", title: `Deleted the project “${project.name}”` });
+    } catch (cause) {
+      toast({ level: "error", title: "Could not delete the project", message: errorText(cause) });
+    }
+  }
+
+  return (
+    <section className="project-view" aria-labelledby="project-view-title">
+      <header className="project-view-head">
+        <span className="project-view-icon" aria-hidden>
+          <FolderClosed size={20} />
+        </span>
+        <div className="project-view-title">
+          {renaming ? (
+            <form
+              className="project-rename"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void rename();
+              }}
+            >
+              <input
+                // The field appears because the user asked to rename.
+                // eslint-disable-next-line jsx-a11y/no-autofocus
+                autoFocus
+                value={name}
+                maxLength={120}
+                aria-label="Project name"
+                onChange={(event) => setName(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    setName(project.name);
+                    setRenaming(false);
+                  }
+                }}
+              />
+              <button type="submit" className="icon-button" aria-label="Save name">
+                <Check aria-hidden size={14} />
+              </button>
+            </form>
+          ) : (
+            <h1 id="project-view-title">{project.name}</h1>
+          )}
+          <p>
+            Made in{" "}
+            <span className={`mode-badge ${modeBadgeClass(project.origin_mode)}`}>
+              {PROJECT_MODE_LABEL[project.origin_mode].toLowerCase()}
+            </span>{" "}
+            · {plural(project.session_count, "conversation")} · updated{" "}
+            {formatRelative(project.updated_at)}
+          </p>
+        </div>
+        <div className="project-view-actions">
+          {!renaming && (
+            <Tip label="Rename the project">
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="Rename the project"
+                onClick={() => setRenaming(true)}
+              >
+                <Pencil aria-hidden size={15} />
+              </button>
+            </Tip>
+          )}
+          <Tip label="Back to the conversation">
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Close the project"
+              onClick={onClose}
+            >
+              <X aria-hidden size={16} />
+            </button>
+          </Tip>
+        </div>
+      </header>
+
+      <button
+        type="button"
+        className="primary-action project-view-new"
+        onClick={() => navigate(`/${mode}/new?in=${encodeURIComponent(project.id)}`)}
+      >
+        <Plus aria-hidden size={14} />
+        New {PROJECT_MODE_LABEL[mode].toLowerCase()} conversation in this project
+      </button>
+
+      <section className="project-view-section" aria-labelledby="project-conversations">
+        <h2 id="project-conversations">Conversations</h2>
+        {sessions === null && <Skeleton rows={3} label="Loading conversations" />}
+        {sessions !== null && !sessions.length && (
+          <p className="project-view-empty">
+            None yet. Conversations started here, or moved here from the sidebar, stay in this
+            project.
+          </p>
+        )}
+        {sessions !== null && sessions.length > 0 && (
+          <ul className="project-view-sessions">
+            {sessions.map((session) => (
+              <li key={session.id}>
+                <button
+                  type="button"
+                  className="project-view-session"
+                  onClick={() => navigate(sessionRoute(session))}
+                >
+                  <span className="project-view-session-title">{session.title}</span>
+                  <span className={`mode-badge ${modeBadgeClass(session.mode)}`}>
+                    {session.mode === "coding" || session.mode === "skeleton"
+                      ? "code"
+                      : session.mode}
+                  </span>
+                  <small>{formatRelative(session.updated_at)}</small>
+                </button>
+                <Tip label="Move out of this project">
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label={`Move ${session.title} out of this project`}
+                    onClick={() => void removeFromProject(session)}
+                  >
+                    <FolderMinus aria-hidden size={14} />
+                  </button>
+                </Tip>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className="project-view-section" aria-labelledby="project-instructions">
+        <h2 id="project-instructions">Instructions</h2>
+        <p className="project-view-hint">
+          Every conversation in this project, in any mode, starts with these.
+        </p>
+        <textarea
+          rows={5}
+          maxLength={16000}
+          value={instructions}
+          aria-labelledby="project-instructions"
+          placeholder="For example: answer as a physics tutor, and cite primary sources."
+          onChange={(event) => setInstructions(event.target.value)}
+          onBlur={() => void saveInstructions()}
+        />
+      </section>
+
+      <section className="project-view-section" aria-labelledby="project-files">
+        <h2 id="project-files">Shared files</h2>
+        <p className="project-view-hint">
+          Text and PDFs are read by the model in every conversation.
+        </p>
+        {files.length > 0 && (
+          <div className="attachment-list">
+            {files.map((file) => (
+              <AttachmentChip
+                key={file.id}
+                attachment={file}
+                onRemove={() => void removeFile(file)}
+              />
+            ))}
+          </div>
+        )}
+        <input
+          ref={fileRef}
+          type="file"
+          multiple
+          className="sr-only"
+          tabIndex={-1}
+          aria-label="Add files to this project"
+          onChange={(event) => {
+            void upload(Array.from(event.target.files ?? []));
+            event.target.value = "";
+          }}
+        />
+        <button
+          type="button"
+          className="secondary-action"
+          disabled={uploading}
+          onClick={() => fileRef.current?.click()}
+        >
+          <Upload aria-hidden size={13} />
+          {uploading ? "Adding…" : "Add files"}
+        </button>
+      </section>
+
+      <footer className="project-view-foot">
+        <button type="button" className="quiet-action" onClick={() => void remove()}>
+          <Trash2 aria-hidden size={13} />
+          Delete project
+        </button>
+      </footer>
+    </section>
+  );
+}

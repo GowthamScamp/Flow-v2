@@ -1587,8 +1587,12 @@ async def sessions(
     cursor: float | None = Query(default=None, gt=0),
     status: Literal["active", "idle"] | None = None,
     project_id: str | None = Query(default=None, max_length=64),
+    in_project: bool | None = None,
 ) -> dict[str, Any]:
-    rows = await _store().sessions(1_000, project_id=project_id)
+    """Conversations, newest first. ``in_project=false`` leaves out those that
+    belong to a project, which the sidebar lists under the project instead."""
+
+    rows = await _store().sessions(1_000, project_id=project_id, in_project=in_project)
     if mode is not None:
         rows = [row for row in rows if row.mode == mode]
     if cursor is not None:

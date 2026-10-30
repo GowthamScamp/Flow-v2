@@ -46,7 +46,7 @@ from ..usage import (
 )
 from . import catalog, tree
 
-_SCHEMA_VERSION = 13
+_SCHEMA_VERSION = 14
 _T = TypeVar("_T")
 
 #: How long a deleted conversation can be restored before it is purged.
@@ -502,6 +502,7 @@ class SessionStore:
                 (11, self._migrate_to_11),
                 (12, self._migrate_to_12),
                 (13, self._migrate_to_13),
+                (14, self._migrate_to_14),
             )
             for version, apply in migrations:
                 if current < version:
@@ -707,6 +708,23 @@ class SessionStore:
         conn.execute(
             "INSERT OR IGNORE INTO session_migrations(version, applied_at) "
             "VALUES (13, ?)",
+            (time.time(),),
+        )
+
+    @staticmethod
+    def _migrate_to_14(conn: sqlite3.Connection) -> None:
+        """Projects in the sidebar of every mode: each remembers the mode it
+        was created in. Projects made before this were made on the Chat home."""
+
+        existing = {row["name"] for row in conn.execute("PRAGMA table_info(projects)")}
+        if "origin_mode" not in existing:
+            conn.execute(
+                "ALTER TABLE projects ADD COLUMN origin_mode TEXT NOT NULL "
+                "DEFAULT 'chat'"
+            )
+        conn.execute(
+            "INSERT OR IGNORE INTO session_migrations(version, applied_at) "
+            "VALUES (14, ?)",
             (time.time(),),
         )
 
@@ -1010,10 +1028,16 @@ class SessionStore:
         )
 
     def _sessions_sync(
-        self, limit: int, project_id: str | None = None
+        self, limit: int, project_id: str | None = None, in_project: bool | None = None
     ) -> list[SessionRow]:
         project_clause = " AND s.project_id = ?" if project_id is not None else ""
         project_args: tuple[str, ...] = (project_id,) if project_id is not None else ()
+        if in_project is not None and project_id is None:
+            project_clause = (
+                " AND s.project_id IS NOT NULL"
+                if in_project
+                else " AND s.project_id IS NULL"
+            )
         with self._connect() as conn:
             rows = conn.execute(
                 f"{self._SESSION_SELECT} WHERE s.deleted_at IS NULL{project_clause} "
@@ -2106,9 +2130,18 @@ class SessionStore:
         return await asyncio.to_thread(self._select_branch_sync, session_id, seq)
 
     async def sessions(
-        self, limit: int = 50, *, project_id: str | None = None
+        self,
+        limit: int = 50,
+        *,
+        project_id: str | None = None,
+        in_project: bool | None = None,
     ) -> list[SessionRow]:
-        return await asyncio.to_thread(self._sessions_sync, limit, project_id)
+        """Conversations, newest first: those of one project, or (``in_project``)
+        only those inside a project, or only those outside every project."""
+
+        return await asyncio.to_thread(
+            self._sessions_sync, limit, project_id, in_project
+        )
 
     async def get_session(
         self, session_id: str, *, include_deleted: bool = False
@@ -2180,15 +2213,22 @@ class SessionStore:
             return fn(conn)
 
     async def create_project(
-        self, name: str, instructions: str = ""
+        self,
+        name: str,
+        instructions: str = "",
+        origin_mode: catalog.ProjectMode = "chat",
     ) -> catalog.ProjectRow:
         return await asyncio.to_thread(
             self._in_conn,
-            lambda conn: catalog.create_project_sync(conn, name, instructions),
+            lambda conn: catalog.create_project_sync(
+                conn, name, instructions, origin_mode
+            ),
         )
 
-    async def projects(self) -> list[catalog.ProjectRow]:
-        return await asyncio.to_thread(self._in_conn, catalog.projects_sync)
+    async def projects(self, query: str | None = None) -> list[catalog.ProjectRow]:
+        return await asyncio.to_thread(
+            self._in_conn, lambda conn: catalog.projects_sync(conn, query)
+        )
 
     async def project(self, project_id: str) -> catalog.ProjectRow | None:
         return await asyncio.to_thread(

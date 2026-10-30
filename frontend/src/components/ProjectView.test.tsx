@@ -1,0 +1,109 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { backend } from "../api/client";
+import type { ProjectSummary, SessionSummary } from "../api/types";
+import { useProjects } from "../store/projects";
+import { ProjectView } from "./ProjectView";
+
+const navigate = vi.fn();
+
+vi.mock("../app/navigation", () => ({ useNavigate: () => navigate }));
+vi.mock("./ConfirmDialog", () => ({ useConfirm: () => async () => true }));
+vi.mock("../api/client", () => ({
+  backend: {
+    projects: vi.fn(),
+    projectSessions: vi.fn(),
+    projectAttachments: vi.fn(),
+    updateSession: vi.fn(),
+    updateProject: vi.fn(),
+    deleteProject: vi.fn(),
+  },
+}));
+
+const PROJECT: ProjectSummary = {
+  id: "p1",
+  name: "Black holes",
+  instructions: "Cite primary sources.",
+  created_at: 1,
+  updated_at: 2,
+  session_count: 2,
+  origin_mode: "research",
+};
+
+function session(id: string, mode: SessionSummary["mode"], title: string): SessionSummary {
+  return {
+    id,
+    mode,
+    title,
+    created_at: 1,
+    updated_at: 2,
+    message_count: 2,
+    provider_profile_id: null,
+    workspace_profile_id: null,
+    requires_rebind: false,
+    project_id: "p1",
+  };
+}
+
+describe("ProjectView", () => {
+  beforeEach(() => {
+    navigate.mockReset();
+    vi.mocked(backend.projects).mockResolvedValue([PROJECT]);
+    vi.mocked(backend.projectSessions).mockResolvedValue([
+      session("s1", "chat", "Event horizons"),
+      session("s2", "research", "Kerr metric review"),
+    ]);
+    vi.mocked(backend.projectAttachments).mockResolvedValue([]);
+    useProjects.setState({ projects: [PROJECT], error: "", revision: 0, draftProjectId: null });
+  });
+
+  it("shows where the project was made and its conversations of every mode", async () => {
+    render(<ProjectView projectId="p1" mode="chat" onClose={vi.fn()} />);
+
+    expect(screen.getByRole("heading", { name: "Black holes" })).toBeInTheDocument();
+    expect(screen.getByText(/made in/i)).toHaveTextContent("Made in research");
+    const research = await screen.findByRole("button", { name: /^kerr metric review/i });
+
+    fireEvent.click(research);
+    expect(navigate).toHaveBeenCalledWith("/research/s2");
+  });
+
+  it("starts a new conversation in this project, in the mode on screen", async () => {
+    render(<ProjectView projectId="p1" mode="coding" onClose={vi.fn()} />);
+
+    fireEvent.click(screen.getByRole("button", { name: /new code conversation in this project/i }));
+
+    expect(navigate).toHaveBeenCalledWith("/coding/new?in=p1");
+  });
+
+  it("moves a conversation out of the project", async () => {
+    vi.mocked(backend.updateSession).mockResolvedValue(session("s1", "chat", "Event horizons"));
+    render(<ProjectView projectId="p1" mode="chat" onClose={vi.fn()} />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Move Event horizons out of this project" }),
+    );
+
+    await waitFor(() =>
+      expect(backend.updateSession).toHaveBeenCalledWith("s1", { project_id: null }),
+    );
+  });
+
+  it("deletes the project after asking, keeping its conversations", async () => {
+    const onClose = vi.fn();
+    vi.mocked(backend.deleteProject).mockResolvedValue(null);
+    render(<ProjectView projectId="p1" mode="chat" onClose={onClose} />);
+
+    fireEvent.click(screen.getByRole("button", { name: /delete project/i }));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(backend.deleteProject).toHaveBeenCalledWith("p1");
+  });
+
+  it("says so when the project is gone", () => {
+    useProjects.setState({ projects: [] });
+    render(<ProjectView projectId="p1" mode="chat" onClose={vi.fn()} />);
+
+    expect(screen.getByText("This project no longer exists")).toBeInTheDocument();
+  });
+});

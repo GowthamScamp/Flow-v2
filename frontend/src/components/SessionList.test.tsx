@@ -12,6 +12,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { backend } from "../api/client";
 import { ConfirmProvider } from "./ConfirmDialog";
+import { useProjects } from "../store/projects";
 import { useToasts } from "../store/toasts";
 import { SessionList } from "./SessionList";
 
@@ -173,5 +174,81 @@ describe("SessionList", () => {
     } finally {
       vi.mocked(backend.sessions).mockImplementation(async () => rows as never);
     }
+  });
+
+  it("leaves conversations that live in a project out of Recents", async () => {
+    render(
+      <ConfirmProvider>
+        <SessionList expanded mode="coding" query="" excludeProjects heading="Recents" />
+      </ConfirmProvider>,
+    );
+
+    await screen.findByText("Open conversation");
+    expect(backend.sessions).toHaveBeenLastCalledWith({ inProject: false });
+    expect(screen.getByRole("heading", { name: "Recents" })).toBeInTheDocument();
+    // The sidebar owns the search field.
+    expect(screen.queryByLabelText("Search conversations")).toBeNull();
+  });
+
+  it("moves a conversation into a project from its row", async () => {
+    useProjects.setState({
+      projects: [
+        {
+          id: "p1",
+          name: "Black holes",
+          instructions: "",
+          created_at: 1,
+          updated_at: 2,
+          session_count: 0,
+          origin_mode: "research",
+        },
+      ],
+      revision: 0,
+      changed: vi.fn(async () => undefined),
+    });
+    renderList();
+    await screen.findByText("Open conversation");
+
+    fireEvent.click(screen.getByRole("button", { name: "Move Open conversation to a project" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Black holes" }));
+
+    await waitFor(() =>
+      expect(backend.updateSession).toHaveBeenCalledWith("s1", { project_id: "p1" }),
+    );
+  });
+
+  it("says which project a search result is in", async () => {
+    useProjects.setState({
+      projects: [
+        {
+          id: "p1",
+          name: "Black holes",
+          instructions: "",
+          created_at: 1,
+          updated_at: 2,
+          session_count: 1,
+          origin_mode: "research",
+        },
+      ],
+    });
+    vi.mocked(backend.searchConversations).mockResolvedValueOnce([
+      {
+        session_id: "s9",
+        title: "Event horizons",
+        mode: "coding",
+        updated_at: 1,
+        pinned: false,
+        message_seq: null,
+        project_id: "p1",
+        snippet: [{ text: "horizons", match: true }],
+      },
+    ]);
+    render(
+      <ConfirmProvider>
+        <SessionList expanded mode="coding" query="horizons" excludeProjects />
+      </ConfirmProvider>,
+    );
+
+    expect(await screen.findByText("in Black holes")).toBeInTheDocument();
   });
 });

@@ -1,6 +1,8 @@
-import { PanelLeftClose, Plus, Settings, ShieldCheck } from "lucide-react";
+import { useState } from "react";
+import { PanelLeftClose, Plus, Search, Settings, ShieldCheck } from "lucide-react";
 import { FlowLogo } from "./brand/FlowLogo";
 import { ModeSwitcher } from "./ModeSwitcher";
+import { ProjectList } from "./ProjectList";
 import { SessionList } from "./SessionList";
 import { ThemeToggle } from "./ThemeToggle";
 import { Tip } from "./Tip";
@@ -26,6 +28,8 @@ export function SessionSidebar({
   workspace,
   onClose,
   closeShortcut,
+  activeProjectId = null,
+  onOpenProject,
 }: {
   onNewConversation: () => void;
   mode: SidebarMode;
@@ -41,7 +45,13 @@ export function SessionSidebar({
   /** Hides the column (or the drawer below 1100px); the top bar brings it back. */
   onClose?: () => void;
   closeShortcut?: string;
+  /** The project shown in the main area, highlighted in the list. */
+  activeProjectId?: string | null;
+  onOpenProject?: (id: string) => void;
 }) {
+  // One search for both lists: projects by name and instructions,
+  // conversations by title and text.
+  const [query, setQuery] = useState("");
   return (
     <aside className="app-sidebar" aria-label="Conversations">
       <div className="sidebar-head">
@@ -72,10 +82,31 @@ export function SessionSidebar({
         <kbd>{newSessionShortcut}</kbd>
       </button>
 
+      <label className="session-search sidebar-search">
+        <Search aria-hidden size={13} />
+        <input
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Search projects and conversations"
+          aria-label="Search projects and conversations"
+        />
+      </label>
+
       <div className="sidebar-scroll">
+        {onOpenProject && (
+          <ProjectList
+            query={query}
+            mode={mode}
+            activeProjectId={activeProjectId}
+            onOpenProject={onOpenProject}
+          />
+        )}
         <SessionList
           expanded
           mode={mode}
+          query={query}
+          excludeProjects
+          heading="Recents"
           workspace={mode === "coding" ? workspace : undefined}
           onOpenSession={onOpenSession}
           onSessionDeleted={onSessionDeleted}

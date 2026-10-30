@@ -93,6 +93,7 @@ async def search(
                 "updated_at": hit.updated_at,
                 "pinned": hit.pinned,
                 "message_seq": hit.message_seq,
+                "project_id": hit.project_id,
                 "snippet": _segments(hit.snippet),
             }
             for hit in hits
@@ -253,18 +254,26 @@ def _project_wire(row: ProjectRow) -> dict[str, Any]:
         "created_at": row.created_at,
         "updated_at": row.updated_at,
         "session_count": row.session_count,
+        "origin_mode": row.origin_mode,
     }
 
 
 @router.get("/projects")
-async def projects() -> dict[str, Any]:
-    return {"projects": [_project_wire(row) for row in await _store().projects()]}
+async def projects(
+    q: str | None = Query(default=None, max_length=200),
+) -> dict[str, Any]:
+    """Every project, shared by Chat, Research and Coding; with ``q``, those
+    whose name or instructions contain it."""
+
+    return {"projects": [_project_wire(row) for row in await _store().projects(q)]}
 
 
 @router.post("/projects", status_code=201)
 async def create_project(request: ProjectCreate) -> dict[str, Any]:
     return _project_wire(
-        await _store().create_project(request.name, request.instructions)
+        await _store().create_project(
+            request.name, request.instructions, request.origin_mode
+        )
     )
 
 

@@ -1,11 +1,12 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ArrowDown, RefreshCw, WifiOff } from "lucide-react";
+import { ArrowDown, FolderClosed, RefreshCw, WifiOff } from "lucide-react";
 import { rememberScroll, savedScroll } from "../lib/modeMemory";
 import { useSession, type TimelineItem } from "../store/session";
 import { useComposer } from "../store/composer";
 import { ACTIVITY_PREFIX, transcriptRowKeys } from "../store/activity";
+import { useProjects } from "../store/projects";
 import { AnswerControls, AttachmentList, PromptControls } from "./MessageControls";
 import { ActivityBlock } from "./ActivityBlock";
 import { ToolCallCard } from "./ToolCallCard";
@@ -433,6 +434,11 @@ function EmptyState({ ready }: { ready: boolean }) {
   const mode = useSession((state) => state.mode);
   const researchWebAvailable = useSession((state) => state.researchWebAvailable);
   const setDraft = useComposer((state) => state.setDraft);
+  const inProject = useProjects((state) =>
+    state.draftProjectId
+      ? state.projects?.find((project) => project.id === state.draftProjectId)
+      : undefined,
+  );
   // Chat has no workspace, no tools, and no artifact panel, so it must not
   // inherit the coding copy: that promised a plan and tool trace which cannot
   // appear here, and offered "Find and fix the failing tests" as a starter.
@@ -442,6 +448,12 @@ function EmptyState({ ready }: { ready: boolean }) {
     <div className="conversation-empty">
       <BotMark />
       <h2>{ready ? "What are we working on?" : "Connect a model to begin"}</h2>
+      {inProject && (
+        <p className="empty-in-project">
+          <FolderClosed aria-hidden size={13} />
+          In the project {inProject.name}
+        </p>
+      )}
       <p>
         {kind === "research"
           ? researchWebAvailable

@@ -61,6 +61,8 @@ class SessionPatch(StrictRequest):
 class ProjectCreate(StrictRequest):
     name: str = Field(min_length=1, max_length=120)
     instructions: str = Field(default="", max_length=16_000)
+    #: The mode the project is created from, shown beside its name.
+    origin_mode: Literal["chat", "research", "coding"] = "chat"
 
 
 class ProjectPatch(StrictRequest):

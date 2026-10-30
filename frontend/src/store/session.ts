@@ -4,11 +4,12 @@
 
 import { create } from "zustand";
 import { backend } from "../api/client";
-import type { ArtifactRecord, UsageTotals } from "../api/types";
+import type { ArtifactRecord, SessionSummary, UsageTotals } from "../api/types";
 import type { ResearchBasis } from "../api/types";
 import { ChatSocket, type Mode } from "../ws/client";
 import { useCodeGraphLive } from "./codeGraphLive";
 import { settingsForNewConversation, thinkingOn, useConversationModel } from "./conversationModel";
+import { useProjects } from "./projects";
 import { useResearchRun } from "./researchRun";
 import type {
   AgentState,
@@ -652,7 +653,9 @@ export const useSession = create<SessionState>((set, get) => {
         const created = await backend.createSession({
           mode,
           settings: settingsForNewConversation(),
+          ...projectForNewConversation(),
         });
+        noteProjectConversation(created);
         adoptPendingThinking();
         if (generation !== connectionGeneration) return false;
         resolvedSession = created.id;
@@ -977,7 +980,9 @@ export const useSession = create<SessionState>((set, get) => {
         const created = await backend.createSession({
           mode: get().mode,
           settings: settingsForNewConversation(),
+          ...projectForNewConversation(),
         });
+        noteProjectConversation(created);
         adoptPendingThinking();
         rememberSession(created.id);
         set({ sessionId: created.id });
@@ -1543,4 +1548,21 @@ function finalizeStreaming(s: SessionState, incompleteCode?: string): TimelineIt
     }
     return item;
   });
+}
+
+/**
+ * The project a conversation started from the new-conversation screen joins
+ * (`?in=<id>`), read once, when its first message creates it.
+ */
+function projectForNewConversation(): { project_id?: string } {
+  const projects = useProjects.getState();
+  const id = projects.draftProjectId;
+  if (!id) return {};
+  projects.setDraftProject(null);
+  return { project_id: id };
+}
+
+/** A conversation was just created inside a project: its count changed. */
+function noteProjectConversation(created: SessionSummary): void {
+  if (created.project_id) void useProjects.getState().changed();
 }

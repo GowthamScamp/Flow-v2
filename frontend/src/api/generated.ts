@@ -717,7 +717,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Sessions */
+        /**
+         * Sessions
+         * @description Conversations, newest first. ``in_project=false`` leaves out those that
+         *     belong to a project, which the sidebar lists under the project instead.
+         */
         get: operations["sessions_api_v1_sessions_get"];
         put?: never;
         /** Create Session */
@@ -1191,7 +1195,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Projects */
+        /**
+         * Projects
+         * @description Every project, shared by Chat, Research and Coding; with ``q``, those
+         *     whose name or instructions contain it.
+         */
         get: operations["projects_api_v1_projects_get"];
         put?: never;
         /** Create Project */
@@ -2693,6 +2701,12 @@ export interface components {
              * @default
              */
             instructions: string;
+            /**
+             * Origin Mode
+             * @default chat
+             * @enum {string}
+             */
+            origin_mode: "chat" | "research" | "coding";
         };
         /** ProjectPatch */
         ProjectPatch: {
@@ -9573,6 +9587,7 @@ export interface operations {
                 cursor?: number | null;
                 status?: ("active" | "idle") | null;
                 project_id?: string | null;
+                in_project?: boolean | null;
             };
             header?: {
                 authorization?: string | null;
@@ -13089,7 +13104,9 @@ export interface operations {
     };
     projects_api_v1_projects_get: {
         parameters: {
-            query?: never;
+            query?: {
+                q?: string | null;
+            };
             header?: {
                 authorization?: string | null;
             };

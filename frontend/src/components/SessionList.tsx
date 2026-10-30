@@ -1,10 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, Pencil, Pin, PinOff, Search, Trash2, X } from "lucide-react";
+import * as Popover from "@radix-ui/react-popover";
+import {
+  Check,
+  FolderClosed,
+  FolderInput,
+  Pencil,
+  Pin,
+  PinOff,
+  Search,
+  Trash2,
+  X,
+} from "lucide-react";
 import type { SearchResult, SessionSummary } from "../api/types";
 import { backend } from "../api/client";
 import { formatAbsolute, plural } from "../lib/time";
+import { useProjects } from "../store/projects";
 import { ACTIVE_RUN_STATUSES, useRunPolling, useRuns } from "../store/runs";
 import { useSession } from "../store/session";
+import { toast } from "../store/toasts";
 import { useSessionActions } from "./useSessionActions";
 import { useFocusOnMount } from "../hooks/useFocusOnMount";
 import { EmptyState, ErrorState, Skeleton } from "./ui/StateViews";
@@ -16,8 +29,17 @@ export function SessionList({
   onOpenSession,
   onSessionDeleted,
   workspace,
+  query: controlledQuery,
+  excludeProjects = false,
+  heading,
 }: {
   expanded?: boolean;
+  /** The search, when the sidebar owns the field; this list then has none. */
+  query?: string;
+  /** Leave out conversations that live in a project (they are listed there). */
+  excludeProjects?: boolean;
+  /** A heading above the list ("Recents"). */
+  heading?: string;
   mode?: "coding" | "research" | "chat";
   /** Offer a filter to this workspace's conversations (coding). */
   workspace?: { id: string; name: string };
@@ -31,7 +53,14 @@ export function SessionList({
   onSessionDeleted?: (id: string) => void;
 }) {
   const [rows, setRows] = useState<SessionSummary[]>([]);
-  const [query, setQuery] = useState("");
+  const [ownQuery, setQuery] = useState("");
+  const query = controlledQuery ?? ownQuery;
+  const projectRevision = useProjects((state) => state.revision);
+  const projects = useProjects((state) => state.projects);
+  const projectNames = useMemo(
+    () => new Map((projects ?? []).map((project) => [project.id, project.name])),
+    [projects],
+  );
   const [editing, setEditing] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   const focusRename = useFocusOnMount<HTMLInputElement>();
@@ -69,7 +98,7 @@ export function SessionList({
 
   async function refresh() {
     try {
-      setRows(await backend.sessions());
+      setRows(await backend.sessions(excludeProjects ? { inProject: false } : {}));
       setStatus("");
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "Could not load conversation history.");
@@ -87,7 +116,7 @@ export function SessionList({
   useEffect(() => {
     void refreshRef.current();
     pollRuns();
-  }, [sessionId, busy, runRevision, pollRuns, titleRevision]);
+  }, [sessionId, busy, runRevision, pollRuns, titleRevision, projectRevision]);
 
   useEffect(() => {
     const text = query.trim();
@@ -172,17 +201,20 @@ export function SessionList({
 
   return (
     <div className="session-list">
-      <div className="session-search-dock">
-        <label className="session-search">
-          <Search aria-hidden size={13} />
-          <input
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search conversations"
-            aria-label="Search conversations"
-          />
-        </label>
-      </div>
+      {controlledQuery === undefined && (
+        <div className="session-search-dock">
+          <label className="session-search">
+            <Search aria-hidden size={13} />
+            <input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search conversations"
+              aria-label="Search conversations"
+            />
+          </label>
+        </div>
+      )}
+      {heading && hits === null && <h2 className="session-list-heading">{heading}</h2>}
 
       {workspace && (
         <div className="session-scope" role="group" aria-label="Which conversations to list">
@@ -215,6 +247,12 @@ export function SessionList({
                   title={`${hit.title} · ${formatAbsolute(hit.updated_at)}`}
                 >
                   <strong>{hit.title}</strong>
+                  {hit.project_id && projectNames.has(hit.project_id) && (
+                    <small className="session-hit-project">
+                      <FolderClosed aria-hidden size={11} />
+                      in {projectNames.get(hit.project_id)}
+                    </small>
+                  )}
                   <small className="session-snippet">
                     {hit.snippet.map((segment, index) =>
                       segment.match ? (
@@ -319,6 +357,7 @@ export function SessionList({
                             <Pin aria-hidden size={11} />
                           )}
                         </button>
+                        <MoveToProject row={row} />
                         <button onClick={() => beginRename(row)} aria-label={`Rename ${row.title}`}>
                           <Pencil aria-hidden size={11} />
                         </button>
@@ -380,4 +419,50 @@ function sessionBucket(timestampSeconds: number): string {
     return date.toLocaleDateString(undefined, { month: "long" });
   }
   return date.getFullYear().toString();
+}
+
+/** "Move to project": the projects to put a conversation in, from its row. */
+function MoveToProject({ row }: { row: SessionSummary }) {
+  const projects = useProjects((state) => state.projects);
+  const changed = useProjects((state) => state.changed);
+  const [open, setOpen] = useState(false);
+
+  async function move(projectId: string, name: string) {
+    setOpen(false);
+    try {
+      await backend.updateSession(row.id, { project_id: projectId });
+      await changed();
+      toast({ level: "info", title: `Moved “${row.title}” to ${name}` });
+    } catch (cause) {
+      toast({
+        level: "error",
+        title: "Could not move the conversation",
+        message: cause instanceof Error ? cause.message : String(cause),
+      });
+    }
+  }
+
+  return (
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <Popover.Trigger asChild>
+        <button aria-label={`Move ${row.title} to a project`}>
+          <FolderInput aria-hidden size={11} />
+        </button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content className="move-project-menu" align="end" sideOffset={4}>
+          <p>Move to project</p>
+          {(projects ?? [])
+            .filter((project) => project.id !== row.project_id)
+            .map((project) => (
+              <button key={project.id} onClick={() => void move(project.id, project.name)}>
+                <FolderClosed aria-hidden size={13} />
+                <span>{project.name}</span>
+              </button>
+            ))}
+          {!projects?.length && <small>No projects yet. Make one with + under Projects.</small>}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  );
 }

@@ -400,6 +400,9 @@ export interface ChatPreferences {
   auto_titles: boolean;
 }
 
+/** The mode a project was made in; its conversations may be of any mode. */
+export type ProjectMode = "chat" | "research" | "coding";
+
 export interface ProjectSummary {
   id: string;
   name: string;
@@ -407,6 +410,7 @@ export interface ProjectSummary {
   created_at: number;
   updated_at: number;
   session_count: number;
+  origin_mode: ProjectMode;
 }
 
 export interface SearchSnippet {
@@ -421,6 +425,8 @@ export interface SearchResult {
   updated_at: number;
   pinned: boolean;
   message_seq: number | null;
+  /** The project the conversation is in, if any. */
+  project_id?: string | null;
   snippet: SearchSnippet[];
 }
 

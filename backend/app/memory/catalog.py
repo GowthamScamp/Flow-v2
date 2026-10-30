@@ -16,7 +16,7 @@ import sqlite3
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 SEARCH_SCHEMA = """
 CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
@@ -103,6 +103,8 @@ class SearchHit:
     #: The matching message, or None when only the title matched.
     message_seq: int | None = None
     pinned: bool = False
+    #: The project the conversation belongs to, if any.
+    project_id: str | None = None
 
 
 MARK_START = ""
@@ -135,7 +137,7 @@ def search_sync(
     mode_args: tuple[str, ...] = (mode,) if mode else ()
     hits: dict[str, SearchHit] = {}
     for row in conn.execute(
-        "SELECT s.id, s.title, s.mode, s.updated_at, s.pinned_at, "
+        "SELECT s.id, s.title, s.mode, s.updated_at, s.pinned_at, s.project_id, "
         f"snippet(titles_fts, 0, '{MARK_START}', '{MARK_END}', '…', 12) AS snip "
         "FROM titles_fts JOIN sessions s ON s.id = titles_fts.session_id "
         f"WHERE titles_fts MATCH ? AND s.deleted_at IS NULL{mode_clause} "
@@ -149,9 +151,10 @@ def search_sync(
             updated_at=float(row["updated_at"]),
             snippet=row["snip"],
             pinned=row["pinned_at"] is not None,
+            project_id=row["project_id"],
         )
     for row in conn.execute(
-        "SELECT s.id, s.title, s.mode, s.updated_at, s.pinned_at, m.seq, "
+        "SELECT s.id, s.title, s.mode, s.updated_at, s.pinned_at, s.project_id, m.seq, "
         f"snippet(messages_fts, 0, '{MARK_START}', '{MARK_END}', '…', 16) AS snip "
         "FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid "
         "JOIN sessions s ON s.id = m.session_id "
@@ -170,6 +173,7 @@ def search_sync(
             snippet=row["snip"],
             message_seq=int(row["seq"]),
             pinned=row["pinned_at"] is not None,
+            project_id=row["project_id"],
         )
         if len(hits) >= limit:
             break
@@ -177,6 +181,11 @@ def search_sync(
 
 
 # -- projects ----------------------------------------------------------------
+
+
+#: The mode a project was created in; its conversations may be of any mode.
+ProjectMode = Literal["chat", "research", "coding"]
+PROJECT_MODES: tuple[ProjectMode, ...] = ("chat", "research", "coding")
 
 
 @dataclass
@@ -187,9 +196,11 @@ class ProjectRow:
     created_at: float
     updated_at: float
     session_count: int = 0
+    origin_mode: ProjectMode = "chat"
 
 
 def _project(row: sqlite3.Row) -> ProjectRow:
+    origin = str(row["origin_mode"])
     return ProjectRow(
         id=row["id"],
         name=row["name"],
@@ -197,6 +208,7 @@ def _project(row: sqlite3.Row) -> ProjectRow:
         created_at=float(row["created_at"]),
         updated_at=float(row["updated_at"]),
         session_count=int(row["n"]),
+        origin_mode=next((mode for mode in PROJECT_MODES if mode == origin), "chat"),
     )
 
 
@@ -207,24 +219,48 @@ _PROJECT_SELECT = (
 
 
 def create_project_sync(
-    conn: sqlite3.Connection, name: str, instructions: str
+    conn: sqlite3.Connection,
+    name: str,
+    instructions: str,
+    origin_mode: ProjectMode = "chat",
 ) -> ProjectRow:
     project_id = uuid.uuid4().hex
     now = time.time()
     conn.execute(
-        "INSERT INTO projects(id, name, instructions, created_at, updated_at) "
-        "VALUES (?,?,?,?,?)",
-        (project_id, name, instructions, now, now),
+        "INSERT INTO projects(id, name, instructions, created_at, updated_at, "
+        "origin_mode) VALUES (?,?,?,?,?,?)",
+        (project_id, name, instructions, now, now, origin_mode),
     )
     row = conn.execute(f"{_PROJECT_SELECT} WHERE p.id = ?", (project_id,)).fetchone()
     return _project(row)
 
 
-def projects_sync(conn: sqlite3.Connection) -> list[ProjectRow]:
-    return [
-        _project(row)
-        for row in conn.execute(f"{_PROJECT_SELECT} ORDER BY p.updated_at DESC")
-    ]
+def _like(text: str) -> str:
+    """``text`` as a LIKE pattern (escape ``!``) that matches it literally,
+    anywhere: a typed % or _ is a character, not a wildcard."""
+
+    escaped = text.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+    return f"%{escaped}%"
+
+
+def projects_sync(
+    conn: sqlite3.Connection, query: str | None = None
+) -> list[ProjectRow]:
+    """Projects, most recently changed first; with ``query``, those whose
+    name or instructions contain it (case-insensitive for ASCII)."""
+
+    text = " ".join((query or "").split())
+    if not text:
+        rows = conn.execute(f"{_PROJECT_SELECT} ORDER BY p.updated_at DESC")
+    else:
+        pattern = _like(text)
+        rows = conn.execute(
+            f"{_PROJECT_SELECT} WHERE p.name LIKE ? ESCAPE '!' "
+            "OR p.instructions LIKE ? ESCAPE '!' "
+            "ORDER BY (p.name LIKE ? ESCAPE '!') DESC, p.updated_at DESC",
+            (pattern, pattern, pattern),
+        )
+    return [_project(row) for row in rows]
 
 
 def project_sync(conn: sqlite3.Connection, project_id: str) -> ProjectRow | None:

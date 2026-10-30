@@ -43,6 +43,7 @@ import type {
   SearchProfileTestResult,
   SearchProfileUpdateInput,
   ConversationSettings,
+  ProjectMode,
   ProjectSummary,
   SearchResult,
 } from "./types";
@@ -421,7 +422,15 @@ export const backend = {
     ),
   createSession: (value: Record<string, unknown>) =>
     api<SessionSummary>("/sessions", { method: "POST", body: JSON.stringify(value) }),
-  sessions: async () => (await api<{ sessions: SessionSummary[] }>("/sessions")).sessions,
+  /** `inProject: false` leaves out conversations that live in a project. */
+  sessions: async (options: { inProject?: boolean } = {}) =>
+    (
+      await api<{ sessions: SessionSummary[] }>(
+        options.inProject === undefined
+          ? "/sessions"
+          : `/sessions?in_project=${options.inProject}&limit=200`,
+      )
+    ).sessions,
   session: (id: string) => api<SessionSummary>(`/sessions/${encodeURIComponent(id)}`),
   runs: async (status?: string) =>
     (
@@ -495,7 +504,7 @@ export const backend = {
       120_000,
     ),
   projects: async () => (await api<{ projects: ProjectSummary[] }>("/projects")).projects,
-  createProject: (value: { name: string; instructions?: string }) =>
+  createProject: (value: { name: string; instructions?: string; origin_mode?: ProjectMode }) =>
     api<ProjectSummary>("/projects", { method: "POST", body: JSON.stringify(value) }),
   updateProject: (id: string, value: { name?: string; instructions?: string }) =>
     api<ProjectSummary>(`/projects/${encodeURIComponent(id)}`, {

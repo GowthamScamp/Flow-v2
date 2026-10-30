@@ -234,7 +234,7 @@ test.describe("acceptance (scripted model)", () => {
     await sendPrompt(page, "Something unrelated.");
     await waitForRunToFinish(page);
 
-    await page.getByLabel("Search conversations").fill("xylophonic");
+    await page.getByLabel("Search projects and conversations").fill("xylophonic");
     const results = page
       .getByRole("region", { name: "Search results" })
       .or(page.locator('section[aria-label="Search results"]'));
