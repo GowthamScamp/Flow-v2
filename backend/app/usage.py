@@ -215,6 +215,65 @@ class UsageSummary(BaseModel):
     unattributed_calls: int = 0
 
 
+class ResearchRunUsage(BaseModel):
+    """One delivered research run (ADR-040), as Settings → Usage lists it.
+    Kept with the run on this computer; never sent anywhere."""
+
+    run_id: str
+    session_id: str
+    mode: str
+    format: str
+    took_s: float
+    budget_s: float
+    #: Tavily credits spent (searches and extracts), within the mode's cap.
+    credits: int = 0
+    searches: int = 0
+    extracts: int = 0
+    sources: int = 0
+    grounded: bool = False
+    #: Stages whose time ran out, so their fallback supplied the result.
+    deadlines: list[str] = Field(default_factory=list)
+    finished_at: float
+
+
+class ResearchModeUsage(BaseModel):
+    mode: str
+    runs: int = 0
+    credits: int = 0
+    searches: int = 0
+    extracts: int = 0
+    average_s: float = 0.0
+    #: Runs that took longer than their mode's time (a slow model's last word).
+    over_time: int = 0
+
+
+class ResearchUsage(BaseModel):
+    """The latest research runs, newest first, and their totals by mode."""
+
+    runs: list[ResearchRunUsage]
+    modes: list[ResearchModeUsage]
+
+
+def research_usage(runs: list[ResearchRunUsage]) -> ResearchUsage:
+    modes: list[ResearchModeUsage] = []
+    for mode in ("standard", "deep"):
+        mine = [run for run in runs if run.mode == mode]
+        if not mine:
+            continue
+        modes.append(
+            ResearchModeUsage(
+                mode=mode,
+                runs=len(mine),
+                credits=sum(run.credits for run in mine),
+                searches=sum(run.searches for run in mine),
+                extracts=sum(run.extracts for run in mine),
+                average_s=round(sum(run.took_s for run in mine) / len(mine), 1),
+                over_time=sum(1 for run in mine if run.took_s > run.budget_s),
+            )
+        )
+    return ResearchUsage(runs=runs, modes=modes)
+
+
 def call_tokens(record: ModelCallRecord) -> tuple[int, int]:
     """A call's tokens, and how many of them are estimated."""
 

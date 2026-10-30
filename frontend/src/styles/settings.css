@@ -1015,6 +1015,53 @@
   grid-column: 2 / -1;
 }
 
+/* The latest research runs (ADR-040): totals by mode, then one row a run. */
+.usage-research {
+  overflow-x: auto;
+}
+
+.usage-research-modes {
+  display: grid;
+  gap: var(--flow-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+}
+
+.usage-research-modes strong {
+  margin-right: var(--flow-space-2);
+  color: var(--text);
+}
+
+.usage-research-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.usage-research-table th,
+.usage-research-table td {
+  border-bottom: 1px solid var(--line);
+  padding: 5px var(--flow-space-2) 5px 0;
+  text-align: left;
+}
+
+.usage-research-table th {
+  color: var(--text-faint);
+  font-weight: 550;
+}
+
+.usage-research-table td {
+  color: var(--text-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-research-table td.over {
+  color: var(--warning);
+}
+
 /* Custom pricing, below the usage cards: a sub-section, set apart by space. */
 .pricing-overrides {
   display: flex;

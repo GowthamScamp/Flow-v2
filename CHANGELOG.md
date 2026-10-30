@@ -9,6 +9,28 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
 
 ### Added
 
+- **Research, a staged engine (ADR-040):** two modes on a fixed timeline,
+  Standard (an answer within a minute) and Deep (a cited report within three).
+  Every stage ends by its second and falls back to a deterministic result, so
+  a run always delivers. Tavily fast/advanced search with passages and
+  `/extract`, a cross-encoder reranker, evidence quoted from numbered
+  sentences, live `[n]` citations, a check of tags, numbers and dates, and
+  key-free papers from OpenAlex and arXiv. Credits and API spend are capped
+  per run.
+- **Research menus:** Mode (Standard, Deep) and Format (Chat answer, Detailed
+  report, Comparison, Literature review, Fact-check) as menus that say what
+  each choice does, in place of the native drop-downs.
+- **Research progress in the conversation:** one block under the question
+  with the stage against the clock ("0:23 of 1:00"), Stop, the sources kept by
+  tier, your own sources, the check of the answer, and what to research next.
+- **Settings › Usage › Research runs:** each run's time against its mode's,
+  the stages whose time ran out, searches, extracts and Tavily credits.
+- **Projects everywhere (ADR-041):** a Projects section in the sidebar of
+  Chat, Research and Code, searchable with conversations; each project shows
+  the mode it was created in, and conversations can be moved into one.
+- **One activity block per reply (ADR-042):** thinking, searching and reading
+  between answers collapse into one line; Mod+Shift+E toggles every block.
+
 - **Providers:** two ways to run a model, a local Ollama or OpenRouter with
   one API key (ADR-035); per-model capability flags that hide unsupported
   options; one retry policy with backoff and `retry-after` for every adapter.
@@ -95,6 +117,16 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
 
 ### Changed
 
+- **Chat's web search stops at 45 seconds** and four pages per reply, then the
+  model answers with what it found; searches return passages, pages time out
+  at 8 s, video and social sites are skipped, and read-only calls run side by
+  side (ADR-042).
+- **The composer:** the model picker sits in it, beside Send; "Jump to
+  latest" is a round button centred over the conversation.
+- **Settings › Research:** Default mode (Standard or Deep) and a spend cap per
+  run for API models; the plan-review and clarify switches are gone.
+- A "deny" for network tools in Permissions now also stops research's own
+  searches, extracts and paper look-ups.
 - **Renamed from open Friday to Flow,** with a new wave icon. Conversations,
   provider keys, settings, preferences and indexed documents carry over; old
   `OPEN_FRIDAY_*` variables and `open-friday/1` exports are still accepted
@@ -293,6 +325,13 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
 
 ### Removed
 
+- Research's Quick depth (a stored Quick becomes Standard), the plan review,
+  clarifying questions, the Sources (site rules) and Budgets popovers, the run
+  dock and its cost meters, and the "Model knowledge" strip above research
+  conversations (ADR-040). Attached files and pasted links are still read
+  first.
+- The "Earlier messages summarized" panel in conversations (ADR-042);
+  compaction itself is unchanged.
 - The vLLM provider (managed and external) and its runtime routes, the native
   Anthropic adapter and generic OpenAI-compatible endpoints (ADR-035). Settings
   migration v12 archives such profiles, so their conversations still open and

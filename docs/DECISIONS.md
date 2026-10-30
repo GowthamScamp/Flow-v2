@@ -930,4 +930,84 @@ Short ADR-style records of significant choices made during the production overha
   sub-question; cancellation (`_Stopped`) still ends the run.
 - **Consequences:** the model may need one more `read_file` before overwriting a file, which is the
   point. Parallel tool calls were not adopted: the registry serializes dispatch by design (per-call
-  context), and local reads take milliseconds.
+  context), and local reads take milliseconds. (ADR-042 later runs read-only calls side by side,
+  each on its own copy of the context.)
+- **Superseded in part by ADR-040:** research has no workers any more; "a worker fails alone"
+  became "a stage fails alone" (each stage has a fallback).
+
+## ADR-040 — Research is a staged engine: Standard within 60 s, Deep within 180 s
+
+- **Status:** Implemented (2026-10-30), from the owner's review "Changes in the flow application".
+  Supersedes the worker loop of ADR-030, plan review and clarifying questions (ADR-030, ADR-034),
+  the site-rules and budget UI (ADR-034) and ADR-038's worker rules. The user's own files and links
+  (ADR-034) stay.
+- **Context:** one agentic worker per sub-question picked each search and fetch turn by turn, with
+  no stage deadlines and lexical ranking only. A run took 4–25 minutes and could not meet a one- or
+  three-minute target. The owner asked for exactly two modes on a fixed timeline, no arXiv key, and
+  the answer in the chat or as a report by the chosen format.
+- **Decision:** **a run clock and a fallback per stage.** `RunClock` starts at the question; every
+  stage ends by its second (`STANDARD_ENDS`, `DEEP_ENDS`) inside `run_stage`, which returns the
+  stage's deterministic fallback when the time is up or the stage fails, so a slow model or search
+  makes the answer thinner, never missing. Hard stop at 57 s and 172 s. Stop cancels every lane.
+- **Decision:** **no model call has tools.** The router (≤120 tokens of JSON, heuristic fallback),
+  planner, evidence picker, triage, reflection, outline, writer, summary and judge are plain calls;
+  searching and reading are code. The worker model routes, extracts and writes Standard; the
+  conversation's model plans and reviews Deep. Local models get one slot and batched prompts.
+- **Decision:** **Tavily used as the owner specified:** `search_depth` fast for breadth and
+  advanced for the hardest sub-questions, `chunks_per_source` 3, `topic`, `time_range`; `/extract`
+  with the question as `query` and `failed_results` handled; 401, 429, 432 and 433 explained, and a
+  run continues on the built-in search when credits run out. Credits are capped per run (Standard 4,
+  Deep 25); an API model's spend per run is capped in Settings (default US$0.50). Other providers
+  search only; their pages are read through `fetch_page` (SSRF guards, robots, pacing, PDFs).
+- **Decision:** **the gate ranks without a model:** canonical URL, dedupe, tiers (T1 primary or
+  official, T2 reference or established news, T3 other), the route's freshness, two per domain, then
+  FastEmbed's `ms-marco-MiniLM-L-6-v2` cross-encoder (downloaded once, warmed in the background,
+  lexical until ready) at 0.7 relevance + 0.2 tier + 0.1 recency.
+- **Decision:** **evidence is numbered sentences.** The model names sentence numbers, so every
+  quote is the source's own words; a deterministic floor exists before it answers. Long sources keep
+  the sentences that best fit the question. The writer cites `[E#]`, mapped live to `[n]`; a check
+  confirms tags, numbers and dates, and Deep adds entailment on risky sentences.
+- **Decision:** **Deep:** plan (3–5 sub-questions), wave one with key-free papers (OpenAlex, then
+  arXiv), triage, extract lanes and a primary-source chase, BM25 + rerank per sub-question, an interim
+  brief built by code, reflect, wave two only for gaps, outline and parallel sections, summary,
+  methodology appendix.
+- **Decision:** **a library of what was read before:** migration 15 adds an FTS5 index over stored
+  research pages, looked up beside the route inside its freshness window.
+- **Decision:** **a "deny" for network tools holds for the engine's own calls**, which do not go
+  through the tool registry.
+- **Decision:** **one run record per delivered run** (time against the mode's, stages whose time ran
+  out, searches, extracts, credits) kept in `research_runs` and shown in Settings → Usage; never sent
+  anywhere.
+- **Deviations from the plan:** the per-sub-question index is BM25 plus the cross-encoder, without
+  dense vectors (embedding every chunk did not fit D4's 20 s on a local CPU); chat's web-search
+  result list is read from the tool's text rather than a new `items` field on the event.
+- **Consequences:** answers are bounded in time and cost and always cited or labelled as model
+  knowledge. Research can no longer pause for a plan, and site rules are no longer offered per run
+  (the tools' source policy remains for chat and coding).
+
+## ADR-041 — Projects belong to every mode
+
+- **Status:** Implemented (2026-10-30), from the owner's review.
+- **Context:** projects lived on the Chat home, created chat conversations only, and their
+  conversations also filled Recents.
+- **Decision:** projects move to the sidebar of all three modes, with one search over projects and
+  conversations. Migration 14 adds `projects.origin_mode`; each row ends with the mode it was created
+  in. A conversation in a project shows only there (`GET /sessions?in_project=false` for Recents), and
+  any conversation can be moved into or out of one. The project view lists its conversations of
+  every mode and starts a new one in the current mode.
+- **Consequences:** the Chat home loses its Projects section; existing projects read as created in
+  Chat.
+
+## ADR-042 — A reply's activity is one block; chat's web search stops at 45 s
+
+- **Status:** Implemented (2026-10-30), from the owner's review.
+- **Decision:** thinking and read-only tool calls between two answers render as one collapsible block,
+  derived from the timeline (so reopened conversations group the same way): live it says what it is
+  doing, done it says what it did ("Thought for 6 s · 2 searches · 4 pages"). Edits, commands and
+  approvals keep their own cards. Mod+Shift+E toggles every block.
+- **Decision:** a chat turn's web use has a 45-second, four-page budget (`WebBudget`); when it is
+  spent the model is asked to answer with no tools. Chat search uses Tavily `fast` with three chunks
+  per result, pages have an 8 s timeout, and video and social hosts are skipped. Read-only calls from
+  one model message run side by side, each on its own copy of the tool context, when none needs
+  approval.
+- **Decision:** the "Earlier messages summarized" panel is gone; compaction itself stays.

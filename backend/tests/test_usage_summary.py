@@ -7,6 +7,7 @@ chat, coding and research as shares of its own tokens.
 
 from __future__ import annotations
 
+import asyncio
 import time
 from decimal import Decimal
 from pathlib import Path
@@ -205,3 +206,79 @@ def test_the_usage_page_endpoint_splits_local_and_api(usage_client):
         "research",
     ]
     assert usage_client.get("/api/v1/usage/summary?period=year").status_code == 422
+
+
+async def _delivered(store: SessionStore, run_id: str, record: object) -> None:
+    session = await store.create_session("research", run_id)
+    await store.save_research_run(
+        run_id,
+        session,
+        stage="delivered",
+        state={"question": "q", "record": record},
+    )
+
+
+def test_research_runs_are_listed_with_their_time_and_credits(usage_client):
+    store = SessionStore(config_module.config.db_path)
+
+    async def seed() -> None:
+        await _delivered(
+            store,
+            "r1",
+            {
+                "mode": "standard",
+                "format": "chat",
+                "took_s": 48.2,
+                "budget_s": 60,
+                "credits": 4,
+                "searches": 3,
+                "extracts": 1,
+                "sources": 6,
+                "grounded": True,
+                "deadlines": ["evidence"],
+            },
+        )
+        await _delivered(
+            store,
+            "r2",
+            {
+                "mode": "deep",
+                "format": "detailed",
+                "took_s": 181.0,
+                "budget_s": 180,
+                "credits": 21,
+                "searches": 12,
+                "extracts": 3,
+                "sources": 14,
+                "grounded": True,
+                "deadlines": [],
+            },
+        )
+        # A run delivered before runs kept a record is left out, not an error.
+        await _delivered(store, "r0", None)
+
+    asyncio.run(seed())
+    body = usage_client.get("/api/v1/usage/research-runs").json()
+
+    assert [run["run_id"] for run in body["runs"]] == ["r2", "r1"]
+    assert body["runs"][1]["deadlines"] == ["evidence"]
+    assert body["modes"] == [
+        {
+            "mode": "standard",
+            "runs": 1,
+            "credits": 4,
+            "searches": 3,
+            "extracts": 1,
+            "average_s": 48.2,
+            "over_time": 0,
+        },
+        {
+            "mode": "deep",
+            "runs": 1,
+            "credits": 21,
+            "searches": 12,
+            "extracts": 3,
+            "average_s": 181.0,
+            "over_time": 1,
+        },
+    ]

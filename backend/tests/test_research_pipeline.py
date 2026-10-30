@@ -13,7 +13,12 @@ from typing import Any
 from app.agent.content import content_text
 from app.agent.loop import AgentLoop
 from app.llm.base import CompletionRequest, StreamEvent
-from app.research.pipeline import PipelineConfig, RecordCall, ResearchPipeline
+from app.research.pipeline import (
+    PipelineConfig,
+    RecordCall,
+    ResearchPipeline,
+    SaveState,
+)
 from app.research.presets import PRESETS, Preset
 from app.tools.base import ToolContext
 from app.tools.registry import ToolRegistry
@@ -60,6 +65,7 @@ def _build(
     notes: NotesStore | None = None,
     record_call: RecordCall | None = None,
     style: str = "chat",
+    save_state: SaveState | None = None,
 ) -> tuple[ResearchPipeline, AgentLoop]:
     notes = notes or NotesStore()
     conversation = AgentLoop(
@@ -80,6 +86,7 @@ def _build(
             web_search_available=True,
             style=style,
         ),
+        save_state=save_state,
     )
     return pipeline, conversation
 
@@ -189,3 +196,22 @@ async def test_a_resumed_run_asks_its_question_again_with_its_evidence():
     assert pipeline.last_report is not None and pipeline.last_report.grounded
     # A resumed run does not add a second copy of the user's question.
     assert not [message for message in conversation.history if message.role == "user"]
+
+
+async def test_a_delivered_run_keeps_its_record_for_the_usage_page():
+    saved: list[tuple[str, dict[str, Any]]] = []
+
+    async def save(stage: str, state: dict[str, Any]) -> None:
+        saved.append((stage, state))
+
+    pipeline, _ = _build(RoleModel(), FakeSearch(), save_state=save)
+    await _run(pipeline, QUESTION)
+
+    stage, state = saved[-1]
+    assert stage == "delivered" and state["question"] == QUESTION
+    record = state["record"]
+    assert record["mode"] == "standard" and record["format"] == "chat"
+    assert record["searches"] == 3 and record["credits"] <= 4
+    assert record["sources"] >= 1 and record["grounded"] is True
+    assert 0 <= record["took_s"] <= record["budget_s"]
+    assert isinstance(record["deadlines"], list)

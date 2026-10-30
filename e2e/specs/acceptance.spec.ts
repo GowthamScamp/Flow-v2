@@ -513,9 +513,9 @@ test.describe("acceptance (scripted model)", () => {
     await expect(page.locator(".attachment-strip")).toContainText("pilot-notes.txt");
     await sendPrompt(page, "What did the pilot change?");
 
-    const dock = page.getByRole("region", { name: "Research run" });
-    await expect(dock.getByRole("list", { name: "Your files" })).toContainText("pilot-notes.txt");
-    await dock.getByRole("button", { name: /Start research/ }).click();
+    // The run starts at once (no plan to approve) and shows under the question.
+    const block = page.getByRole("region", { name: "Research run" });
+    await expect(block.getByRole("button", { name: /Researching · Standard/ })).toBeVisible();
     await waitForRunToFinish(page, 120_000);
 
     const report = page.locator(".assistant-message .markdown-message").last();
@@ -523,9 +523,10 @@ test.describe("acceptance (scripted model)", () => {
     // Listed as the user's own file, with no address to open.
     await expect(report).toContainText("pilot-notes.txt — your file.");
     await expect(report.locator('a[href^="attachment:"]')).toHaveCount(0);
-    await expect(dock.getByRole("list", { name: "Your sources" })).toContainText("read");
+    await block.getByRole("button", { name: /Researched for/ }).click();
+    await expect(block.getByRole("list", { name: "Your sources" })).toContainText("read");
 
-    const followUp = dock.getByRole("button", {
+    const followUp = block.getByRole("button", {
       name: "Which teams saw the largest drop in ticket volume?",
     });
     await expect(followUp).toBeVisible();
@@ -544,11 +545,11 @@ test.describe("acceptance (scripted model)", () => {
     await context.close();
   });
 
-  test("research: site rules reach the search engine and the report", async ({
+  test("research: the Mode menu picks Deep, which writes a report within its time", async ({
     browser,
     request,
   }) => {
-    test.setTimeout(150_000);
+    test.setTimeout(240_000);
     const { context, page, problems } = await openApp(
       browser,
       { width: 1280, height: 800 },
@@ -556,29 +557,35 @@ test.describe("acceptance (scripted model)", () => {
     );
     await page.goto("/research/new");
     await page.locator("textarea.composer-input").waitFor();
-    await page.locator(".research-source-rules > summary").click();
-    const only = page.getByLabel("Add a site to Only these sites");
-    await only.fill("https://www.example.org/docs");
-    await only.press("Enter");
-    await expect(page.locator(".research-site-chip")).toHaveText("example.org");
-    await expect(page.locator(".research-rules-badge")).toHaveText("1 site");
+    // Claude-style menus: each choice says what it does; the keyboard works.
+    const mode = page.getByRole("button", { name: /^Mode: / });
+    await mode.click();
+    const menu = page.getByRole("menu", { name: "Mode" });
+    await expect(menu.getByRole("menuitemradio", { name: /Deep/ })).toContainText(
+      "A cited report in about 3 minutes",
+    );
+    await menu.getByRole("menuitemradio", { name: /Deep/ }).click();
+    await expect(page.getByRole("button", { name: "Mode: Deep" })).toBeFocused();
+    // The format follows the mode: Deep writes a report.
+    await expect(page.getByRole("button", { name: "Format: Detailed report" })).toBeVisible();
 
     const before = (await (await request.get(`${SEARCH_BASE_URL}/calls`)).json()) as unknown[];
+    const started = Date.now();
     await sendPrompt(page, "What is example.com used for?");
-    const dock = page.getByRole("region", { name: "Research run" });
-    await expect(dock.getByText("Use only these sites: example.org.")).toBeVisible();
-    await dock.getByRole("button", { name: /Start research/ }).click();
-    await waitForRunToFinish(page, 120_000);
+    const block = page.getByRole("region", { name: "Research run" });
+    await expect(block.getByRole("button", { name: /Researching · Deep/ })).toBeVisible();
+    await expect(block).toContainText("of 3:00");
+    await waitForRunToFinish(page, 200_000);
+    expect(Date.now() - started).toBeLessThan(190_000);
 
-    // The engine was asked within the site, and example.com was never read.
     const calls = (
       (await (await request.get(`${SEARCH_BASE_URL}/calls`)).json()) as { q?: string }[]
     ).slice(before.length);
     expect(calls.length).toBeGreaterThan(0);
-    expect(calls.every((call) => call.q?.startsWith("site:example.org "))).toBe(true);
     const answer = page.locator(".assistant-message .markdown-message").last();
-    await expect(answer).toContainText("Only these sites were used: example.org.");
-    await expect(answer).not.toContainText("[1] Example Domain");
+    await expect(answer.getByRole("heading", { name: "Summary" })).toBeVisible();
+    await expect(answer).toContainText("The full report is in the Report panel");
+    await expect(answer).toContainText("Example Domain");
     expect(problems.filter((problem) => problem.kind !== "http")).toEqual([]);
     await context.close();
   });

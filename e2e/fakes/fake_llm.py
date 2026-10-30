@@ -16,9 +16,10 @@ Keywords in the latest user message steer it:
   fail   answer with HTTP 500
 
 Coding behaviour is chosen from the tools the request offers. The research
-pipeline calls the model in several roles (router, planner, workers, reflector,
-writer, judge), some concurrently, so those are answered by the role named in
-the system prompt rather than by a fixed sequence of turns.
+engine calls the model in several roles (router, planner, evidence, triage,
+reflector, outline, writer, judge), some concurrently and none with tools, so
+those are answered by the role named in the system prompt rather than by a
+fixed sequence of turns.
 
 Usage: python fake_llm.py [port]
 """
@@ -237,60 +238,79 @@ WORKER_STEPS: list[tuple[str, dict[str, object]]] = [
 FILE_EXCERPT = "The pilot cut ticket volume by 18 percent"
 
 
-def _file_steps(reference: str) -> list[tuple[str, dict[str, object]]]:
-    """A worker that answers from the user's attached file, as the prompt names it."""
-
-    return [
-        ("read_source", {"source": reference, "find": "ticket volume"}),
-        (
-            "save_note",
-            {"text": "The pilot reduced ticket volume by 18%.", "source": reference, "excerpt": FILE_EXCERPT},
-        ),
-    ]
+#: Sentences of a source the scripted evidence step picks, in this order.
+_EVIDENCE_WORDS = ("ticket volume", "documentation examples")
 
 
-def _research_role(system: str, user: str, rounds: int) -> tuple[str, dict[str, object]] | str | None:
-    """The scripted reply for a research pipeline role: a tool call, text, or None."""
+def _pick_evidence(prompt: str) -> str:
+    """The evidence step: per source, the sentence that answers, by number."""
 
-    if "decide how a research assistant" in system:
-        return json.dumps({"mode": "research", "questions": [], "reason": "needs sources"})
-    if "plan a research investigation" in system:
+    picks: list[dict[str, object]] = []
+    source: int | None = None
+    first: dict[int, int] = {}
+    for line in prompt.splitlines():
+        heading = re.match(r"^Source (\d+):", line)
+        if heading:
+            source = int(heading.group(1))
+            continue
+        sentence = re.match(r"^\s+\[(\d+)\] (.*)$", line)
+        if source is None or not sentence:
+            continue
+        first.setdefault(source, int(sentence.group(1)))
+        if any(word in sentence.group(2) for word in _EVIDENCE_WORDS):
+            picks.append({"source": source, "sentences": [int(sentence.group(1))], "claim": sentence.group(2)})
+    chosen = {pick["source"] for pick in picks}
+    picks.extend({"source": n, "sentences": [i], "claim": "Background."} for n, i in first.items() if n not in chosen)
+    return json.dumps({"evidence": picks})
+
+
+def _tag_quoting(ledger: str, words: str) -> str | None:
+    """The [E#] tag of the ledger entry whose quote says ``words``."""
+
+    for match in re.finditer(r'^\[(E\d+)\] \(.*\)\n\s+"(.*)"$', ledger, re.MULTILINE):
+        if words in match.group(2):
+            return match.group(1)
+    return None
+
+
+def _research_role(system: str, user: str) -> str | None:
+    """The scripted reply for a role of the staged research engine (ADR-040):
+    every role answers from its own system prompt, with no tools."""
+
+    if "You route a research question" in system:
         return json.dumps(
             {
-                "brief": "Find what the example.com domain is for, from the page itself.",
-                "sub_questions": ["What is the example.com domain used for?"],
+                "mode": "research",
+                "intent": "factual",
+                "fresh": "any",
+                "topic": "general",
+                "queries": ["example domain reserved for documentation"],
             }
         )
-    if "You are a research worker" in system:
-        attached = re.search(r'source "(attachment:[0-9a-f]+)"', user)
-        steps = _file_steps(attached.group(1)) if attached else WORKER_STEPS
-        if rounds < len(steps):
-            return steps[rounds]
-        return "example.com is reserved for documentation examples; nothing is missing."
-    if "review evidence" in system:
-        return json.dumps({"saturated": True, "gaps": [], "contradictions": [], "weak": []})
-    if "write a research report" in system:
-        cited = re.search(r"^\[(\d+)\]", user, re.MULTILINE)
-        n = cited.group(1) if cited else "1"
-        if "(your file)" in user:
+    if "You plan deep research" in system:
+        return json.dumps(
+            {"subs": [{"q": "What is the example.com domain used for?", "queries": ["example domain documentation"]}]}
+        )
+    if "You extract evidence for a research question" in system:
+        return _pick_evidence(user)
+    if "needs its full text" in system:
+        return json.dumps({"read": [1]})
+    if "You review research coverage" in system:
+        return json.dumps({"gaps": []})
+    if "You outline a research report" in system:
+        return json.dumps({"sections": [{"heading": "What example.com is for", "evidence": ["E1"]}]})
+    if "chat summary" in system:
+        tag = _tag_quoting(user, "documentation examples") or "E1"
+        return f"The domain example.com is for use in documentation examples [{tag}]."
+    if "You write a research answer" in system:
+        mine = _tag_quoting(user, FILE_EXCERPT)
+        if mine:
             return (
-                "## Question\n\nWhat did the pilot change?\n\n"
-                f"## Key findings\n\n- {FILE_EXCERPT} [{n}].\n\n"
-                f"## Limitations and confidence\n\nMedium: one internal document [{n}].\n\n"
+                f"{FILE_EXCERPT} in the third quarter [{mine}].\n\n"
                 "## Gaps and next steps\n\n- Which teams saw the largest drop in ticket volume?\n"
             )
-        return (
-            "## Question\n\nWhat is example.com used for?\n\n"
-            "## Key findings\n\n"
-            f"- The domain example.com is for use in documentation examples [{n}].\n\n"
-            "## Evidence\n\n"
-            "| Claim | Source | What the source says |\n"
-            "|---|---|---|\n"
-            f"| Reserved for documentation | [{n}] | {EXAMPLE_EXCERPT} |\n\n"
-            "## Limitations and confidence\n\n"
-            f"High: the page states that it is for use in documentation examples [{n}].\n\n"
-            "## Gaps and next steps\n\nNone for this question."
-        )
+        tag = _tag_quoting(user, "documentation examples") or "E1"
+        return f"The domain example.com is for use in documentation examples [{tag}]."
     if "check whether quoted evidence supports" in system:
         ids = [int(match) for match in re.findall(r"^Item (\d+)", user, re.MULTILINE)]
         return json.dumps({"verdicts": [{"id": item, "verdict": "supported"} for item in ids]})
@@ -326,7 +346,7 @@ async def chat(request: Request):  # noqa: ANN201 - returns either response type
         }
     )
     lower = text.lower()
-    research = _research_role(system, text, rounds)
+    research = _research_role(system, text)
 
     if "fail" in lower and research is None:
         return JSONResponse({"error": "simulated upstream failure"}, status_code=500)
@@ -354,11 +374,7 @@ async def chat(request: Request):  # noqa: ANN201 - returns either response type
             yield _done(prompt_tokens, 1)
             return
 
-        if isinstance(research, tuple):
-            for part in _tool_call(*research):
-                yield part
-            return
-        if isinstance(research, str):
+        if research is not None:
             for offset in range(0, len(research), 48):
                 yield _line({"content": research[offset : offset + 48]})
                 await asyncio.sleep(0.005)

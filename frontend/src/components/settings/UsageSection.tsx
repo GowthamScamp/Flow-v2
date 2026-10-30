@@ -1,7 +1,13 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Cloud, Cpu } from "lucide-react";
+import { Cloud, Cpu, Search } from "lucide-react";
 import { backend } from "../../api/client";
-import type { UsageBreakdown, UsageMode, UsagePeriod, UsageSummary } from "../../api/types";
+import type {
+  ResearchUsage,
+  UsageBreakdown,
+  UsageMode,
+  UsagePeriod,
+  UsageSummary,
+} from "../../api/types";
 import { useApp } from "../../store/app";
 import { ErrorState, Skeleton } from "../ui/StateViews";
 import { PricingOverrides } from "./PricingOverrides";
@@ -111,8 +117,104 @@ export function UsageSection({ draft, setDraft }: DraftProps) {
           ? ` ${requests(summary.unattributed_calls)} from removed providers are not counted.`
           : ""}
       </p>
+      <ResearchRuns />
       <PricingOverrides draft={draft} setDraft={setDraft} providers={providers ?? []} />
     </div>
+  );
+}
+
+const RESEARCH_MODE: Record<string, string> = { standard: "Standard", deep: "Deep" };
+
+function seconds(value: number): string {
+  return `${Math.round(value)} s`;
+}
+
+/**
+ * The latest research runs (ADR-040): each against its mode's time, the stages
+ * whose time ran out, and the web-search credits it spent. Kept with the runs
+ * on this computer; never sent anywhere.
+ */
+function ResearchRuns() {
+  const [usage, setUsage] = useState<ResearchUsage | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let current = true;
+    backend.researchRunsUsage().then(
+      (next) => {
+        if (current) setUsage(next);
+      },
+      (cause: unknown) => {
+        if (current) setError(cause instanceof Error ? cause.message : String(cause));
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, []);
+
+  return (
+    <section className="usage-card usage-research" aria-labelledby="usage-research-runs">
+      <header>
+        <span className="usage-card-icon">
+          <Search aria-hidden size={16} />
+        </span>
+        <span>
+          <h3 id="usage-research-runs">Research runs</h3>
+          <small>Time, stages that ran out of time, and web-search credits</small>
+        </span>
+      </header>
+      {error ? (
+        <p className="usage-empty">Research runs could not be read: {error}</p>
+      ) : !usage ? (
+        <Skeleton rows={2} label="Loading research runs" />
+      ) : usage.runs.length === 0 ? (
+        <p className="usage-empty">No research run has finished yet.</p>
+      ) : (
+        <>
+          <ul className="usage-research-modes">
+            {usage.modes.map((item) => (
+              <li key={item.mode}>
+                <strong>{RESEARCH_MODE[item.mode] ?? item.mode}</strong>
+                <span>
+                  {item.runs} run{item.runs === 1 ? "" : "s"} · {seconds(item.average_s)} on average
+                  · {item.credits} credit{item.credits === 1 ? "" : "s"} ({item.searches} searches,{" "}
+                  {item.extracts} extracts)
+                  {item.over_time > 0 ? ` · ${item.over_time} over time` : ""}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <table className="usage-research-table">
+            <caption className="sr-only">The latest research runs</caption>
+            <thead>
+              <tr>
+                <th scope="col">Finished</th>
+                <th scope="col">Mode</th>
+                <th scope="col">Time</th>
+                <th scope="col">Sources</th>
+                <th scope="col">Credits</th>
+                <th scope="col">Ran out of time</th>
+              </tr>
+            </thead>
+            <tbody>
+              {usage.runs.map((run) => (
+                <tr key={run.run_id}>
+                  <td>{new Date(run.finished_at * 1000).toLocaleString()}</td>
+                  <td>{RESEARCH_MODE[run.mode] ?? run.mode}</td>
+                  <td className={run.took_s > run.budget_s ? "over" : undefined}>
+                    {seconds(run.took_s)} of {seconds(run.budget_s)}
+                  </td>
+                  <td>{run.sources}</td>
+                  <td>{run.credits}</td>
+                  <td>{run.deadlines.length ? run.deadlines.join(", ") : "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
+    </section>
   );
 }
 

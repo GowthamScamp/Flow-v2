@@ -3062,6 +3062,22 @@ class SessionStore:
     ) -> list[ResearchRunStateRow]:
         return await asyncio.to_thread(self._research_runs_sync, session_id, limit)
 
+    def _delivered_research_runs_sync(self, limit: int) -> list[ResearchRunStateRow]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM research_runs WHERE stage='delivered' "
+                "ORDER BY updated_at DESC LIMIT ?",
+                (max(1, min(limit, 100)),),
+            ).fetchall()
+        return [self._to_research_run_row(row) for row in rows]
+
+    async def delivered_research_runs(
+        self, limit: int = 20
+    ) -> list[ResearchRunStateRow]:
+        """The latest delivered runs of every conversation, newest first."""
+
+        return await asyncio.to_thread(self._delivered_research_runs_sync, limit)
+
     async def replace_citations(
         self, artifact_id: str, citations: list[dict[str, Any]]
     ) -> list[CitationRow]:

@@ -91,6 +91,38 @@ export interface UsageBreakdown {
   unknown_cost_calls: number;
   modes: ModeUsage[];
 }
+/** One delivered research run (ADR-040), kept on this computer. */
+export interface ResearchRunUsage {
+  run_id: string;
+  session_id: string;
+  mode: string;
+  format: string;
+  took_s: number;
+  budget_s: number;
+  /** Tavily credits spent by its searches and extracts. */
+  credits: number;
+  searches: number;
+  extracts: number;
+  sources: number;
+  grounded: boolean;
+  /** Stages whose time ran out, so their fallback supplied the result. */
+  deadlines: string[];
+  finished_at: number;
+}
+export interface ResearchModeUsage {
+  mode: string;
+  runs: number;
+  credits: number;
+  searches: number;
+  extracts: number;
+  average_s: number;
+  over_time: number;
+}
+/** Settings → Usage: the latest research runs and their totals by mode. */
+export interface ResearchUsage {
+  runs: ResearchRunUsage[];
+  modes: ResearchModeUsage[];
+}
 /** Settings → Usage: Ollama and the API as two breakdowns, never one total. */
 export interface UsageSummary {
   period: UsagePeriod;

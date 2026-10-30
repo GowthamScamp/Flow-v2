@@ -1,12 +1,43 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { backend } from "../../api/client";
-import type { AppSettings, UsageBreakdown, UsageSummary } from "../../api/types";
+import type { AppSettings, ResearchUsage, UsageBreakdown, UsageSummary } from "../../api/types";
 import { UsageSection } from "./UsageSection";
 
 vi.mock("../../api/client", () => ({
-  backend: { usageSummary: vi.fn() },
+  backend: { usageSummary: vi.fn(), researchRunsUsage: vi.fn() },
 }));
+
+const RESEARCH: ResearchUsage = {
+  runs: [
+    {
+      run_id: "r2",
+      session_id: "s",
+      mode: "deep",
+      format: "detailed",
+      took_s: 181,
+      budget_s: 180,
+      credits: 21,
+      searches: 12,
+      extracts: 3,
+      sources: 14,
+      grounded: true,
+      deadlines: ["wave2"],
+      finished_at: 1_700_000_000,
+    },
+  ],
+  modes: [
+    {
+      mode: "deep",
+      runs: 1,
+      credits: 21,
+      searches: 12,
+      extracts: 3,
+      average_s: 181,
+      over_time: 1,
+    },
+  ],
+};
 
 function breakdown(modes: [number, number, number], fields: Partial<UsageBreakdown> = {}) {
   const tokens = modes.reduce((sum, value) => sum + value, 0);
@@ -40,6 +71,20 @@ const draft = { agent: { pricing_overrides: {} } } as unknown as AppSettings;
 describe("Settings → Usage", () => {
   beforeEach(() => {
     vi.mocked(backend.usageSummary).mockReset().mockResolvedValue(SUMMARY);
+    vi.mocked(backend.researchRunsUsage).mockReset().mockResolvedValue(RESEARCH);
+  });
+
+  it("lists research runs against their mode's time, with credits and deadlines", async () => {
+    render(<UsageSection draft={draft} setDraft={vi.fn()} />);
+
+    const card = await screen.findByRole("region", { name: "Research runs" });
+    expect(
+      await within(card).findByText(/1 run · 181 s on average · 21 credits/),
+    ).toHaveTextContent("12 searches, 3 extracts");
+    const row = within(card).getAllByRole("row")[1];
+    expect(row).toHaveTextContent("Deep");
+    expect(row).toHaveTextContent("181 s of 180 s");
+    expect(row).toHaveTextContent("wave2");
   });
 
   it("shows local and API usage apart, each split by mode", async () => {

@@ -77,9 +77,6 @@ test("the main flows run without a console error or warning", async ({ browser, 
 
     await visit(page, "/research/new");
     await sendPrompt(page, "What is example.com used for?");
-    const start = page.getByRole("button", { name: /Start research/ });
-    await start.waitFor({ timeout: 30_000 });
-    await start.click();
     await waitForRunToFinish(page, 120_000);
     for (const tab of ["Sources", "Report"]) await openTab(page, tab);
 

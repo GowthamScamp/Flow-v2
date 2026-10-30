@@ -827,7 +827,35 @@ class ResearchPipeline:
             )
         )
         if self._save_state is not None:
-            await self._save_state("delivered", self._state.to_dict())
+            await self._save_state(
+                "delivered",
+                {**self._state.to_dict(), "record": self._record_of(result, style)},
+            )
+
+    def _record_of(self, result: EngineResult, style: str) -> dict[str, Any]:
+        """What Settings -> Usage shows of a delivered run. Kept locally, with
+        the run, and never sent anywhere."""
+
+        took = max(
+            (float(str(item.get("end_s") or 0)) for item in result.timings),
+            default=0.0,
+        )
+        return {
+            "mode": self._config.preset.name,
+            "format": style,
+            "took_s": round(took, 1),
+            "budget_s": self._config.preset.budget_s,
+            "credits": result.credits,
+            "searches": result.searches,
+            "extracts": result.extracts,
+            "sources": len(result.sources),
+            "grounded": result.grounded,
+            "deadlines": [
+                str(item.get("stage"))
+                for item in result.timings
+                if item.get("outcome") == "deadline"
+            ],
+        }
 
     async def _judge(
         self, batch: list[tuple[int, str, list[str]]]

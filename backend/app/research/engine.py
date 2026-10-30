@@ -134,6 +134,8 @@ class EngineResult:
     follow_ups: list[str] = field(default_factory=list)
     timings: list[dict[str, object]] = field(default_factory=list)
     credits: int = 0
+    searches: int = 0
+    extracts: int = 0
     stopped_at_limit: bool = False
     route: Route | None = None
 
@@ -181,6 +183,9 @@ class Engine:
         self._guidance_of = guidance
         self._clock = clock or RunClock(preset.budget_s, preset.hard_stop_s)
         self._credits = 0
+        #: Web searches and extract calls made, for the run's record.
+        self._searches = 0
+        self._extracts = 0
         self._queries: list[str] = []
         self._rejected: list[Rejected] = []
         self._tps: list[float] = []
@@ -314,6 +319,7 @@ class Engine:
         if not self._afford(credits):
             return []
         self._credits += credits
+        self._searches += 1
         self._queries.append(query)
         try:
             results = await bounded(
@@ -381,6 +387,7 @@ class Engine:
             credits = math.ceil(len(targets) / 5)
             if self._afford(credits):
                 self._credits += credits
+                self._extracts += 1
                 try:
                     pages = await bounded(
                         extractor.extract(
@@ -941,7 +948,8 @@ class Engine:
         self, plan: list[SubPlan], sources: list[Candidate], to_extract: list[Candidate]
     ) -> None:
         """D4: extract (two calls of at most five pages), then chase links to
-        primary sources found in what was read, and PDFs if time allows."""
+        primary sources found in what was read. A PDF is read like any page:
+        by Tavily's extract, or locally by fetch_page's isolated PDF reader."""
 
         ends = self._ends("lanes")
         batches = [to_extract[:5], to_extract[5:10]]
@@ -1399,6 +1407,8 @@ class Engine:
             grounded=False,
             timings=self._clock.timings(),
             credits=self._credits,
+            searches=self._searches,
+            extracts=self._extracts,
             route=route,
         )
 
@@ -1453,6 +1463,8 @@ class Engine:
             grounded=found.matched > 0,
             timings=self._clock.timings(),
             credits=self._credits,
+            searches=self._searches,
+            extracts=self._extracts,
             stopped_at_limit=stopped,
             route=route,
         )

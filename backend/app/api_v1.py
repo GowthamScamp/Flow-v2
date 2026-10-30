@@ -115,7 +115,15 @@ from .tools.research.fetch_page import (
     read_public_page,
 )
 from .transcript_wire import path_wire
-from .usage import PERIOD_SECONDS, UsagePeriod, UsageReport, UsageSummary
+from .usage import (
+    PERIOD_SECONDS,
+    ResearchRunUsage,
+    ResearchUsage,
+    UsagePeriod,
+    UsageReport,
+    UsageSummary,
+    research_usage,
+)
 
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_http_auth)])
 _log = logging.getLogger(__name__)
@@ -1953,6 +1961,32 @@ async def usage_summary(period: UsagePeriod = "30d") -> UsageSummary:
         since=since,
         kinds={profile.id: profile.kind.value for profile in profiles},
     )
+
+
+@router.get("/usage/research-runs")
+async def research_runs_usage(
+    limit: int = Query(default=20, ge=1, le=100),
+) -> ResearchUsage:
+    """Settings → Usage: the latest research runs, their time against the
+    mode's, the stages that ran out of time, and web-search credits."""
+
+    runs: list[ResearchRunUsage] = []
+    for row in await _store().delivered_research_runs(limit):
+        record = row.state.get("record")
+        if not isinstance(record, dict):
+            continue  # delivered before runs kept a record
+        try:
+            runs.append(
+                ResearchRunUsage(
+                    run_id=row.run_id,
+                    session_id=row.session_id,
+                    finished_at=row.updated_at,
+                    **record,
+                )
+            )
+        except ValueError:  # pydantic.ValidationError
+            _log.warning("Skipped a research run record that does not parse")
+    return research_usage(runs)
 
 
 @router.get("/runs/{run_id}/usage")

@@ -239,12 +239,9 @@ test.describe("screenshot and console audit", () => {
     const coding = page.url();
 
     await settle(page, "/research/new");
+    // Research starts at once: asking is the consent to search and read
+    // the web for this run.
     await sendPrompt(page, "What is example.com used for?");
-    // The Standard preset shows the plan for review; starting it is the
-    // consent to search and read the web for this run.
-    const start = page.getByRole("button", { name: /Start research/ });
-    await start.waitFor({ timeout: 30_000 });
-    await start.click();
     await waitForRunToFinish(page, 120_000);
     const research = page.url();
 

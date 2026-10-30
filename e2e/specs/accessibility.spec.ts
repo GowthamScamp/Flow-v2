@@ -114,10 +114,8 @@ async function seedConversations(page: Page): Promise<Sessions> {
   const coding = page.url();
 
   await settle(page, "/research/new");
+  // Research starts at once: no plan to approve.
   await sendPrompt(page, "What is example.com used for?");
-  const start = page.getByRole("button", { name: /Start research/ });
-  await start.waitFor({ timeout: 30_000 });
-  await start.click();
   await waitForRunToFinish(page, 120_000);
   const research = page.url();
   return { chat, coding, research };
@@ -146,18 +144,12 @@ test.describe("accessibility", () => {
       await check("chat-home", () => settle(page, "/chat"));
       await check("coding-home", () => settle(page, "/coding"));
       await check("research-home", () => settle(page, "/research"));
-      await check("research-source-rules", async () => {
+      await check("research-format-menu", async () => {
         await settle(page, "/research/new");
-        await page.locator(".research-source-rules > summary").click();
-        const only = page.getByLabel("Add a site to Only these sites");
-        await only.fill("who.int");
-        await only.press("Enter");
-        // The refusal state as well: its message must be read out and legible.
-        const never = page.getByLabel("Add a site to Never use");
-        await never.fill("intranet");
-        await never.press("Enter");
-        await page.getByRole("alert").waitFor();
+        await page.getByRole("button", { name: /^Format: / }).click();
+        await page.getByRole("menu", { name: "Format" }).waitFor();
       });
+      await page.keyboard.press("Escape");
 
       await check("chat-conversation", async () => {
         await settle(page, sessions.chat);
@@ -196,12 +188,17 @@ test.describe("accessibility", () => {
       });
       await page.keyboard.press("Escape");
 
-      await check("research-plan-review", async () => {
+      await check("research-run-live", async () => {
         await settle(page, "/research/new");
         await sendPrompt(page, "What is example.com used for?");
-        await page.getByRole("button", { name: /Start research/ }).waitFor({ timeout: 30_000 });
+        await page
+          .getByRole("region", { name: "Research run" })
+          .getByRole("button", { name: /Researching/ })
+          .waitFor({ timeout: 30_000 });
       });
-      await page.locator(".composer-stop").click({ timeout: 5_000 });
+      // The scripted run may already have finished: research no longer waits.
+      const stop = page.locator(".composer-stop");
+      if (await stop.isVisible()) await stop.click();
       await waitForRunToFinish(page, 60_000);
 
       await check("approval-dialog", async () => {

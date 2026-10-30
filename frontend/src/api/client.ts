@@ -34,6 +34,7 @@ import type {
   ResearchDocument,
   ResearchNote,
   ResearchSource,
+  ResearchUsage,
   RunRecord,
   UsagePeriod,
   UsageSummary,
@@ -447,6 +448,7 @@ export const backend = {
   /** Settings → Usage: tokens by mode, Ollama and the API apart. */
   usageSummary: (period: UsagePeriod) =>
     api<UsageSummary>(`/usage/summary?period=${encodeURIComponent(period)}`),
+  researchRunsUsage: (limit = 20) => api<ResearchUsage>(`/usage/research-runs?limit=${limit}`),
   cancelRun: (runId: string) =>
     api<{ accepted: boolean; status: string; run_id: string }>(
       `/runs/${encodeURIComponent(runId)}/cancel`,
