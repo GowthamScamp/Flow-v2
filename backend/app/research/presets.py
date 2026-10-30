@@ -1,136 +1,97 @@
-"""Depth presets: how much a research run may read, spend and take.
+"""Research modes: Standard answers within a minute, Deep within three.
 
-A preset sets the shape of a run (how many sub-questions, how many reflect
-rounds, how long each worker may search) and its budgets. The user can lower
-the budgets for one run; the pipeline stops launching work when any is spent
-and goes on to write up what it has.
+The owner's architecture (2026-10-30) fixes each mode's stages on the clock,
+measured from the user's message; ``ends`` gives the second each stage ends
+by. Past ``hard_stop_s`` nothing new starts and the best answer so far is
+delivered. A run also keeps to a spending cap on API models and to a number
+of Tavily credits.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
-PresetName = Literal["quick", "standard", "deep"]
+PresetName = Literal["standard", "deep"]
 
 
 @dataclass(frozen=True)
 class Preset:
     name: PresetName
     label: str
-    sub_questions: int
-    reflect_rounds: int
-    worker_turns: int
-    max_sources: int
-    max_minutes: float
-    max_cost_usd: float
-    #: Rough tokens per stage, for the estimate shown before a run.
-    orchestrator_tokens: int
-    worker_tokens: int
-    #: Ask clarifying questions / wait for the plan to be approved.
-    clarify: bool
-    review_plan: bool
+    #: The answer is due by then.
+    budget_s: float
+    #: Nothing new starts past this; the best answer so far is delivered.
+    hard_stop_s: float
+    #: The second each stage ends by, on the run's clock.
+    ends: dict[str, float] = field(default_factory=dict)
+    #: Sources kept by the gate for evidence.
+    keep: int = 8
+    #: Tavily credits one run may spend (searches 1-2 each, extract 1 per 5).
+    tavily_credits: int = 4
+    #: US$ one run may spend on an API model.
+    max_cost_usd: float = 0.50
 
+    @property
+    def max_minutes(self) -> float:
+        return self.budget_s / 60
+
+
+STANDARD_ENDS: dict[str, float] = {
+    "route": 4,
+    "search": 12,
+    "gate": 15,
+    "evidence": 26,
+    "write": 44,
+    "verify": 47,
+    "deliver": 52,
+}
+DEEP_ENDS: dict[str, float] = {
+    "route": 5,
+    "plan": 17,
+    "search": 32,
+    "triage": 42,
+    "lanes": 62,
+    "read": 82,
+    "reflect": 94,
+    "wave2": 110,
+    "write": 138,
+    "verify": 150,
+    "deliver": 158,
+}
 
 PRESETS: dict[str, Preset] = {
-    "quick": Preset(
-        name="quick",
-        label="Quick",
-        sub_questions=3,
-        reflect_rounds=0,
-        worker_turns=6,
-        max_sources=8,
-        max_minutes=4,
-        max_cost_usd=0.10,
-        orchestrator_tokens=12_000,
-        worker_tokens=25_000,
-        clarify=False,
-        review_plan=False,
-    ),
     "standard": Preset(
         name="standard",
         label="Standard",
-        sub_questions=4,
-        reflect_rounds=1,
-        worker_turns=8,
-        max_sources=20,
-        max_minutes=10,
+        budget_s=60,
+        hard_stop_s=57,
+        ends=STANDARD_ENDS,
+        keep=8,
+        tavily_credits=4,
         max_cost_usd=0.50,
-        orchestrator_tokens=30_000,
-        worker_tokens=40_000,
-        clarify=True,
-        review_plan=True,
     ),
     "deep": Preset(
         name="deep",
         label="Deep",
-        sub_questions=6,
-        reflect_rounds=2,
-        worker_turns=12,
-        max_sources=40,
-        max_minutes=25,
+        budget_s=180,
+        hard_stop_s=172,
+        ends=DEEP_ENDS,
+        keep=15,
+        tavily_credits=25,
         max_cost_usd=2.00,
-        orchestrator_tokens=60_000,
-        worker_tokens=60_000,
-        clarify=True,
-        review_plan=True,
     ),
 }
 
 
-def resolve(
-    name: str | None,
-    *,
-    max_sources: int | None = None,
-    max_minutes: float | None = None,
-    max_cost_usd: float | None = None,
-    review_plan: bool | None = None,
-    clarify: bool | None = None,
-) -> Preset:
-    """A preset with the user's per-run limits applied; limits only tighten."""
+def resolve(name: str | None, *, max_cost_usd: float | None = None) -> Preset:
+    """A mode, with the user's spending cap applied; the cap only tightens.
+    "quick" -- a mode that no longer exists -- is Standard."""
 
     preset = PRESETS.get(name or "standard", PRESETS["standard"])
-    return replace(
-        preset,
-        max_sources=min(preset.max_sources, max_sources)
-        if max_sources
-        else preset.max_sources,
-        max_minutes=min(preset.max_minutes, max_minutes)
-        if max_minutes
-        else preset.max_minutes,
-        max_cost_usd=(
-            min(preset.max_cost_usd, max_cost_usd)
-            if max_cost_usd is not None
-            else preset.max_cost_usd
-        ),
-        # The settings can switch these off; they never add a pause to a preset
-        # (Quick) that is meant to start at once.
-        review_plan=preset.review_plan and review_plan is not False,
-        clarify=preset.clarify and clarify is not False,
-    )
+    if max_cost_usd is not None and max_cost_usd >= 0:
+        preset = replace(preset, max_cost_usd=min(preset.max_cost_usd, max_cost_usd))
+    return preset
 
 
-def estimate_cost(
-    preset: Preset,
-    *,
-    orchestrator_price: tuple[float, float] | None,
-    worker_price: tuple[float, float] | None,
-) -> float | None:
-    """Expected US$ for a full run, from per-million (input, output) prices.
-
-    ``None`` when a price is unknown -- the UI then says so rather than
-    showing $0.00 for a model it cannot price.
-    """
-
-    if orchestrator_price is None or worker_price is None:
-        return None
-    rounds = 1 + preset.reflect_rounds
-    workers = preset.sub_questions * rounds
-    orchestrator = preset.orchestrator_tokens * (1 + rounds)
-    worker = preset.worker_tokens * workers
-
-    def cost(tokens: int, price: tuple[float, float]) -> float:
-        # Mostly input (pages read), a fifth output.
-        return (tokens * 0.8 * price[0] + tokens * 0.2 * price[1]) / 1_000_000
-
-    return round(cost(orchestrator, orchestrator_price) + cost(worker, worker_price), 4)
+__all__ = ["DEEP_ENDS", "PRESETS", "STANDARD_ENDS", "Preset", "PresetName", "resolve"]

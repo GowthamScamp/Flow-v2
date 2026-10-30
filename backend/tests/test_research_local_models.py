@@ -4,50 +4,50 @@ Found by running research live on qwen3.5:2b with DuckDuckGo (2026-10-20):
 workers read the right pages and never quoted them, one page a site keeps
 from robots announced that web verification was gone, DuckDuckGo blocked the
 burst of queries three parallel workers sent, and the workers that should take
-turns on a local model did not.
+turns on a local model did not. The staged engine (ADR-040) keeps the last
+rule: on a local model its calls take turns.
 """
 
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
 import pytest
 
+from app.agent.content import content_text
 from app.agent.events import ToolResultEvent
+from app.agent.loop import AgentLoop
+from app.llm.base import CompletionRequest, StreamEvent
 from app.realtime.schemas import ResearchOptions
-from app.research.pipeline import PipelineConfig
-from app.research.presets import resolve
+from app.research.pipeline import PipelineConfig, ResearchPipeline
+from app.research.presets import PRESETS
 from app.search import duckduckgo
 from app.search.base import SearchError
+from app.tools.base import ToolContext
+from app.tools.registry import ToolRegistry
+from app.tools.research.all import worker_registry
+from app.tools.research.notes import NotesStore
 from app.tools.research.read_source import best_quotes
 from app.ws import _Connection, _search_unavailable
-from tests.test_research_pipeline import (
-    EXCERPT,
-    PAGE_URL,
-    RoleModel,
-    _collect,
-    _pipeline,
-)
+from tests.test_research_engine import QUESTION, FakeSearch, RoleModel, _model
 
-# -- B-097: workers on a local model take turns --------------------------------
+# -- B-097: calls on a local model take turns ----------------------------------
 
 
 class _OverlapModel(RoleModel):
-    """Counts how many worker calls are in flight at once."""
+    """Counts how many evidence calls are in flight at once."""
 
     def __init__(self) -> None:
-        super().__init__(
-            sub_questions=["When was Rust 1.0 released?", "Who made Rust?"]
-        )
+        super().__init__()
         self.active = 0
         self.most = 0
 
-    async def stream(self, request):
-        system = str(request.messages[0].content)
-        worker = "You are a research worker" in system
-        if worker:
+    async def stream(self, request: CompletionRequest) -> AsyncIterator[StreamEvent]:
+        evidence = "extract evidence" in content_text(request.messages[0].content)
+        if evidence:
             self.active += 1
             self.most = max(self.most, self.active)
             await asyncio.sleep(0.01)
@@ -55,7 +55,7 @@ class _OverlapModel(RoleModel):
             async for event in super().stream(request):
                 yield event
         finally:
-            if worker:
+            if evidence:
                 self.active -= 1
 
 
@@ -64,115 +64,48 @@ class _Socket:
         del value
 
 
-def test_a_runs_own_options_keep_the_workers_taking_turns():
+def test_a_runs_own_options_keep_a_local_models_calls_taking_turns():
     model = _OverlapModel()
-    pipeline, conversation, _notes = _pipeline(model)
+    notes = NotesStore()
+    conversation = AgentLoop(
+        model,
+        ToolRegistry(ToolContext(notes=notes, search_provider=FakeSearch())),
+        "research",
+    )
     # As chat_socket builds it for an Ollama session.
-    pipeline.configure(
-        PipelineConfig(
-            preset=resolve("quick"),
-            limited_sources=True,
-            web_search_available=False,
+    pipeline = ResearchPipeline(
+        orchestrator=model,
+        worker=model,
+        orchestrator_model=_model(),
+        worker_model=_model(),
+        record_call=None,
+        conversation=conversation,
+        notes=notes,
+        worker_tools=worker_registry,
+        config=PipelineConfig(
+            preset=PRESETS["standard"],
+            limited_sources=False,
+            web_search_available=True,
             worker_concurrency=1,
-        )
+            local_model=True,
+        ),
     )
     connection = _Connection(_Socket(), conversation, mode="research")
-    connection.set_research_pipeline(pipeline, limited=True)
+    connection.set_research_pipeline(pipeline, limited=False)
 
-    # Each prompt applies that run's preset and rules; that used to put the
-    # concurrency back to three, so local workers evicted each other's cache.
-    connection.configure_research_run(ResearchOptions(preset="quick"))
-    asyncio.run(_collect(pipeline, "When was Rust 1.0 released, and who made it?"))
+    # Each prompt applies that run's mode and format; that used to put the
+    # concurrency back to three, so local calls evicted each other's cache.
+    connection.configure_research_run(ResearchOptions(preset="standard"))
+
+    async def run() -> None:
+        async for _event in pipeline.run_turn(QUESTION):
+            pass
+
+    asyncio.run(run())
 
     assert pipeline.worker_concurrency == 1
+    assert pipeline.config.local_model
     assert model.most == 1
-
-
-# -- B-098: what a worker read is evidence, even unquoted ----------------------
-
-
-def test_pages_read_but_not_quoted_still_become_evidence():
-    pipeline, _conversation, notes = _pipeline(RoleModel(save_notes=False))
-
-    asyncio.run(_collect(pipeline, "When was Rust 1.0 released?"))
-
-    report = pipeline.last_report
-    assert report is not None and report.grounded
-    kept = notes.run_notes()
-    assert kept, "the page the worker read was not kept as evidence"
-    source = notes.source_for(PAGE_URL)
-    assert source is not None
-    page_text = " ".join(source.content.split())
-    for note in kept:
-        assert note.source == PAGE_URL
-        # Verbatim from the fetched page, as save_note requires.
-        assert note.excerpt and " ".join(note.excerpt.split()) in page_text
-    assert any(EXCERPT in (note.excerpt or "") for note in kept)
-
-
-def test_a_worker_that_read_nothing_still_has_no_evidence():
-    """B-031 stands: nothing read means no sourced report."""
-
-    pipeline, _conversation, _notes = _pipeline(
-        RoleModel(save_notes=False, read_pages=False)
-    )
-    asyncio.run(_collect(pipeline, "When was Rust 1.0 released?"))
-
-    report = pipeline.last_report
-    assert report is not None
-    assert not report.grounded and report.basis == "model_knowledge"
-
-
-def test_a_worker_keeps_at_most_four_quotes(monkeypatch):
-    """ADR-038: two per page and four per worker. The cap was checked only
-    between pages, so three one-quote pages and a two-quote page kept five
-    (B-108)."""
-
-    import json
-
-    from app.agent.events import ToolCall
-    from tests import test_research_pipeline
-
-    names = ("second", "third", "fourth")
-    extra = [f"https://example.org/page-{name}" for name in names]
-    pages = {
-        url: (
-            "<html><head><title>Rust</title></head><body><article><p>"
-            f"Rust 1.0 was released on May 15, 2015, the {name} page says, "
-            "after years of development at Mozilla Research.</p>"
-            "</article></body></html>"
-        )
-        for url, name in zip(extra, names, strict=True)
-    }
-
-    original = test_research_pipeline.corpus
-
-    async def corpus(url: str) -> tuple[str, str]:
-        if url in pages:
-            return pages[url], "text/html"
-        return await original(url)
-
-    def quotes(text: str, query: str, *, count: int = 2, limit: int = 400) -> list[str]:
-        del query, limit
-        wanted = 2 if "fourth" in text else 1
-        return [text[:30], text[30:60]][:wanted][:count]
-
-    monkeypatch.setattr(test_research_pipeline, "corpus", corpus)
-    monkeypatch.setattr("app.research.pipeline.best_quotes", quotes)
-    model = RoleModel(
-        save_notes=False,
-        worker_extra=[
-            ToolCall(f"w-extra-{index}", "fetch_page", json.dumps({"url": url}))
-            for index, url in enumerate(extra)
-        ],
-    )
-    pipeline, _conversation, notes = _pipeline(model)
-
-    asyncio.run(_collect(pipeline, "When was Rust 1.0 released?"))
-
-    kept = notes.run_notes()
-    assert len({note.source for note in kept}) == 4
-    assert len(kept) == 4
 
 
 def test_kept_quotes_are_whole_sentences_that_answer():

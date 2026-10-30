@@ -6,6 +6,7 @@ the tool or the loop — same pattern as the LLM adapter.
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -86,6 +87,50 @@ class SearchFilters:
         return (now or datetime.now(UTC)) - timedelta(days=RECENCY_DAYS[self.recency])
 
 
+@dataclass
+class ExtractedPage:
+    """A page's text as an extract service returned it: with a query, the
+    passages that best answer it."""
+
+    url: str
+    content: str
+
+
+@runtime_checkable
+class PageExtractor(Protocol):
+    """A search provider that can also read pages for us (Tavily /extract)."""
+
+    async def extract(
+        self,
+        urls: list[str],
+        *,
+        query: str | None = None,
+        chunks_per_source: int = 3,
+        timeout_seconds: float = 10.0,
+    ) -> list[ExtractedPage]: ...
+
+
+def extractor_of(provider: object | None) -> PageExtractor | None:
+    """The extract-capable provider behind ``provider``'s wrappers, if any."""
+
+    seen = 0
+    current = provider
+    while current is not None and seen < 4:
+        if isinstance(current, PageExtractor):
+            return current
+        inner = getattr(current, "inner", None)
+        if inner is None:
+            providers = getattr(current, "_providers", None)
+            if isinstance(providers, list):
+                return next(
+                    (item for item in providers if isinstance(item, PageExtractor)),
+                    None,
+                )
+        current = inner
+        seen += 1
+    return None
+
+
 SearchOnce = Callable[[str, int], Awaitable["list[SearchResult]"]]
 
 
@@ -159,6 +204,18 @@ async def search_with(
     """``provider.search``, passing filters only when there are some: an engine
     written before filters existed still answers an unfiltered question."""
 
-    if filters is None:
+    if filters is None or (filters.empty and not _takes_filters(provider)):
+        # Hints alone (depth, passages) are optional: an engine that predates
+        # them answers without.
         return await provider.search(query, max_results=max_results)
     return await provider.search(query, max_results=max_results, filters=filters)
+
+
+def _takes_filters(provider: SearchProvider) -> bool:
+    try:
+        parameters = inspect.signature(provider.search).parameters
+    except (TypeError, ValueError):
+        return False
+    return "filters" in parameters or any(
+        item.kind is inspect.Parameter.VAR_KEYWORD for item in parameters.values()
+    )

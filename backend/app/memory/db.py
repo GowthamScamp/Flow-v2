@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import sqlite3
 import time
 import uuid
@@ -46,7 +47,30 @@ from ..usage import (
 )
 from . import catalog, tree
 
-_SCHEMA_VERSION = 14
+_log = logging.getLogger(__name__)
+
+_SCHEMA_VERSION = 15
+#: Full-text search over the pages research has read (migration 15).
+_RESEARCH_LIBRARY_SCHEMA = """
+CREATE VIRTUAL TABLE IF NOT EXISTS research_documents_fts USING fts5(
+    content, tokenize = 'unicode61 remove_diacritics 2'
+);
+CREATE TRIGGER IF NOT EXISTS research_documents_fts_insert
+AFTER INSERT ON research_documents BEGIN
+    INSERT INTO research_documents_fts(rowid, content)
+    VALUES (new.rowid, new.content);
+END;
+CREATE TRIGGER IF NOT EXISTS research_documents_fts_update
+AFTER UPDATE OF content ON research_documents BEGIN
+    DELETE FROM research_documents_fts WHERE rowid = old.rowid;
+    INSERT INTO research_documents_fts(rowid, content)
+    VALUES (new.rowid, new.content);
+END;
+CREATE TRIGGER IF NOT EXISTS research_documents_fts_delete
+AFTER DELETE ON research_documents BEGIN
+    DELETE FROM research_documents_fts WHERE rowid = old.rowid;
+END;
+"""
 _T = TypeVar("_T")
 
 #: How long a deleted conversation can be restored before it is purged.
@@ -286,6 +310,17 @@ _SCHEMA = (
 
 
 @dataclass
+class LibraryPassage:
+    """A passage of a page research read before, for the library lookup."""
+
+    url: str
+    title: str
+    passage: str
+    published: str | None
+    retrieved_at: float
+
+
+@dataclass
 class SessionRow:
     id: str
     mode: str
@@ -503,6 +538,7 @@ class SessionStore:
                 (12, self._migrate_to_12),
                 (13, self._migrate_to_13),
                 (14, self._migrate_to_14),
+                (15, self._migrate_to_15),
             )
             for version, apply in migrations:
                 if current < version:
@@ -725,6 +761,23 @@ class SessionStore:
         conn.execute(
             "INSERT OR IGNORE INTO session_migrations(version, applied_at) "
             "VALUES (14, ?)",
+            (time.time(),),
+        )
+
+    @staticmethod
+    def _migrate_to_15(conn: sqlite3.Connection) -> None:
+        """Research's library: every page read before, searchable, so a new
+        run can reuse what is still fresh instead of fetching it again."""
+
+        execute_statements(conn, _RESEARCH_LIBRARY_SCHEMA)
+        conn.execute("DELETE FROM research_documents_fts")
+        conn.execute(
+            "INSERT INTO research_documents_fts(rowid, content) "
+            "SELECT rowid, content FROM research_documents"
+        )
+        conn.execute(
+            "INSERT OR IGNORE INTO session_migrations(version, applied_at) "
+            "VALUES (15, ?)",
             (time.time(),),
         )
 
@@ -2207,6 +2260,57 @@ class SessionStore:
         return await asyncio.to_thread(
             self._search_sync, text, max(1, min(limit, 100)), mode
         )
+
+    def _research_library_sync(
+        self, words: list[str], since: float, limit: int
+    ) -> list[LibraryPassage]:
+        terms = [word for word in words if word.strip()][:10]
+        if not terms:
+            return []
+        # Any of the words, best match first: a question's keywords rarely all
+        # appear in one page, and BM25 ranks the pages that hold most of them.
+        query = " OR ".join('"' + term.replace('"', "") + '"' for term in terms)
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT s.url, s.title, s.published_at, s.retrieved_at, "
+                "snippet(research_documents_fts, 0, '', '', ' … ', 48) AS passage "
+                "FROM research_documents_fts f "
+                "JOIN research_documents d ON d.rowid = f.rowid "
+                "JOIN research_sources s ON s.id = d.source_id "
+                "JOIN sessions ss ON ss.id = s.session_id "
+                "WHERE research_documents_fts MATCH ? AND ss.deleted_at IS NULL "
+                "AND s.retrieved_at >= ? AND s.url NOT LIKE 'attachment:%' "
+                "ORDER BY rank LIMIT ?",
+                (query, since, limit * 3),
+            ).fetchall()
+        passages: dict[str, LibraryPassage] = {}
+        for row in rows:
+            url = str(row["url"])
+            if url in passages:
+                continue
+            passages[url] = LibraryPassage(
+                url=url,
+                title=str(row["title"] or ""),
+                passage=str(row["passage"] or ""),
+                published=row["published_at"],
+                retrieved_at=float(row["retrieved_at"] or 0.0),
+            )
+        return list(passages.values())[:limit]
+
+    async def research_library(
+        self, words: list[str], *, since: float, limit: int = 6
+    ) -> list[LibraryPassage]:
+        """Passages from pages research read on or after ``since`` (any
+        conversation still kept) that match any of ``words``."""
+
+        try:
+            return await asyncio.to_thread(
+                self._research_library_sync, words, since, max(1, min(limit, 20))
+            )
+        except sqlite3.OperationalError:
+            # A malformed match expression must not cost the run its search.
+            _log.warning("Research library lookup failed", exc_info=True)
+            return []
 
     def _in_conn(self, fn: Callable[[sqlite3.Connection], _T]) -> _T:
         with self._connect() as conn:

@@ -48,7 +48,7 @@ import sqlite3
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -121,15 +121,17 @@ from .realtime import (
 # Re-exported for the schema regression tests, which assert the strict client
 # contract through the module that actually serves it. Not used in this file.
 from .realtime.schemas import CLIENT_MESSAGE_ADAPTER
+from .research.gate import shared_reranker
 from .research.pipeline import (
+    LibraryLookup,
     PipelineConfig,
     ResearchPipeline,
     ResearchReport,
     UserFile,
     UserFileLoader,
+    output_format,
 )
 from .research.presets import resolve as resolve_preset
-from .research.sources import SourcePolicy
 from .research.verify import citation_pairs
 from .run_registry import (
     active_session_run_id,
@@ -754,6 +756,18 @@ def repository_map_hook(
     return add
 
 
+def research_library(store: SessionStore) -> LibraryLookup:
+    """Pages research read before, still fresh, for a new run to reuse."""
+
+    async def lookup(
+        words: list[str], since: float
+    ) -> list[tuple[str, str, str, str | None]]:
+        rows = await store.research_library(words, since=since)
+        return [(row.url, row.title, row.passage, row.published) for row in rows]
+
+    return lookup
+
+
 def research_file_loader(store: SessionStore, session_id: str) -> UserFileLoader:
     """The text of this conversation's attachments, for a research run to cite.
 
@@ -1145,31 +1159,20 @@ class _Connection:
         preset = resolve_preset(
             (options.preset if options else None)
             or (defaults.default_preset if defaults else None),
-            max_sources=(options.max_sources if options else None)
-            or (defaults.max_sources if defaults else None),
-            max_minutes=options.max_minutes if options else None,
-            max_cost_usd=options.max_cost_usd if options else None,
-            review_plan=defaults.review_plan if defaults else None,
-            clarify=defaults.clarify if defaults else None,
+            max_cost_usd=defaults.max_cost_usd if defaults else None,
         )
         pipeline.configure(
-            PipelineConfig(
+            replace(
+                pipeline.config,
                 preset=preset,
                 limited_sources=self._research_limited,
                 web_search_available=self._search_provider is not None,
                 context_window=pipeline_context_window(self._loop),
-                style=(options.style if options else None) or "detailed",
-                source_policy=SourcePolicy.build(
-                    only=options.only_domains if options else (),
-                    prefer=options.prefer_domains if options else (),
-                    exclude=options.exclude_domains if options else (),
-                    recency=options.recency if options else None,
+                style=output_format(
+                    (options.style if options else None)
+                    or (defaults.default_format if defaults else None)
                 ),
                 source_urls=tuple(options.source_urls) if options else (),
-                # A property of the models, set when the pipeline was built: on
-                # a local model the workers take turns (ADR-036). Each run used
-                # to put it back to three (B-097).
-                worker_concurrency=pipeline.worker_concurrency,
             )
         )
 
@@ -2220,10 +2223,13 @@ class _Connection:
                                     "fatal": False,
                                 },
                             )
-                    if event.type == "tool_result" and event.name == "web_search":
+                    if (event.type == "tool_result" and event.name == "web_search") or (
+                        event.type == "research" and event.kind == "sources"
+                    ):
                         # A fallback chain records which member actually served
                         # the query; surface a provider switch to the user once
                         # per run so degraded-but-working search is visible.
+                        # Research reports its sources after its search stage.
                         consume = getattr(self._search_provider, "consume_switch", None)
                         switched = consume() if callable(consume) else None
                         if switched is not None and not self._fallback_notified:
@@ -3574,6 +3580,10 @@ async def chat_socket(ws: WebSocket) -> None:
             selected_search_profile_id is None or research_warning is not None
         )
         main_client = loop.model_clients[0]
+        reranker = shared_reranker()
+        # The cross-encoder loads in the background (a download the first
+        # time); runs rank lexically until it is ready.
+        reranker.warm()
         pipeline = ResearchPipeline(
             orchestrator=main_client,
             worker=worker_client or main_client,
@@ -3585,21 +3595,29 @@ async def chat_socket(ws: WebSocket) -> None:
             worker_tools=worker_registry,
             config=PipelineConfig(
                 preset=resolve_preset(
-                    app_settings.research.default_preset if app_settings else None
+                    app_settings.research.default_preset if app_settings else None,
+                    max_cost_usd=(
+                        app_settings.research.max_cost_usd if app_settings else None
+                    ),
                 ),
                 limited_sources=research_limited,
                 web_search_available=selected_search_provider is not None,
                 context_window=pipeline_context_window(loop),
-                # Ollama has one prompt cache per model: workers taking turns
-                # each reuse their own, where three at once evicted each other.
-                worker_concurrency=(
-                    1 if worker_local else PipelineConfig.worker_concurrency
+                style=output_format(
+                    app_settings.research.default_format if app_settings else None
                 ),
+                # Ollama takes one request at a time per model: the engine
+                # batches its prompts instead of queueing four (ADR-036).
+                worker_concurrency=1 if worker_local else 4,
+                instructions=instructions[:6_000],
+                local_model=worker_local,
             ),
             save_state=conn.save_research_state,
             load_files=(
                 research_file_loader(store, session_id) if store is not None else None
             ),
+            library=research_library(store) if store is not None else None,
+            reranker=reranker,
         )
         conn.set_research_pipeline(
             pipeline,

@@ -37,12 +37,15 @@ class ResearchOptions(ClientMessageBase):
     """One research run's depth, budgets, report style and source rules;
     limits only tighten the preset."""
 
+    #: "quick" is accepted from older clients and runs as Standard.
     preset: Literal["quick", "standard", "deep"] | None = None
     max_sources: int | None = Field(default=None, ge=1, le=200)
     max_minutes: float | None = Field(default=None, ge=1, le=120)
     max_cost_usd: float | None = Field(default=None, ge=0, le=50)
+    #: The output format; "brief" is accepted from older clients as "chat".
     style: (
-        Literal["detailed", "brief", "comparison", "literature", "fact_check"] | None
+        Literal["chat", "detailed", "brief", "comparison", "literature", "fact_check"]
+        | None
     ) = None
     #: Only material from this recent a period.
     recency: Literal["day", "week", "month", "year"] | None = None

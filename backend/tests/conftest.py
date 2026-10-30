@@ -40,6 +40,9 @@ os.environ.setdefault("FLOW_ALLOW_NO_AUTH", "1")
 # one, and a preload would read gigabytes into memory behind the suite.
 os.environ.setdefault("FLOW_MANAGE_LOCAL_MODELS", "0")
 
+# Nor download research's cross-encoder (about 80 MB): runs rank lexically.
+os.environ.setdefault("FLOW_RESEARCH_RERANKER", "0")
+
 
 @pytest.fixture(autouse=True)
 def _duckduckgo_without_waiting(monkeypatch):

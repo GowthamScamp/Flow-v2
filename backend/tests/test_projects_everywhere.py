@@ -13,7 +13,7 @@ from contextlib import closing
 import pytest
 from fastapi.testclient import TestClient
 
-from app.memory.db import SessionStore
+from app.memory.db import _SCHEMA_VERSION, SessionStore
 from app.services import reset_services
 
 _TOKEN = "test-local-auth-token"
@@ -128,7 +128,7 @@ async def test_projects_made_before_this_build_read_as_made_in_chat(tmp_path) ->
         version = conn.execute(
             "SELECT value FROM schema_meta WHERE key='schema_version'"
         ).fetchone()[0]
-    assert version == "14"
+    assert version == str(_SCHEMA_VERSION)
 
 
 def test_the_api_creates_lists_and_filters_projects(client: TestClient) -> None:

@@ -256,6 +256,10 @@ class AgentLoop:
         """A conversation's own effort setting; None follows the profile default."""
         self._reasoning = reasoning
 
+    @property
+    def reasoning(self) -> ReasoningOptions | None:
+        return self._reasoning
+
     def restore_history(self, messages: list[ChatMessage]) -> None:
         """Replace durable conversation history while the loop is idle.
 

@@ -1,0 +1,1610 @@
+"""The staged research engine: Standard within 60 seconds, Deep within 180.
+
+The owner's architecture (2026-10-30), stage for stage:
+
+    Standard  S0 route+plan ∥ library · S1 search x3 (+papers) · S2 gate+rank
+              · S3 evidence (∥ extract when thin) · S4 write, streamed
+              · S5 verify · S6 deliver · hard stop at 57 s
+    Deep      D0 route ∥ library · D1 plan · D2 search wave 1 (+papers)
+              · D3 gate, rank, triage · D4 extract, primary-source chase,
+              chunk+index · D5 read per sub-question (interim brief by code)
+              · D6 reflect · D7 targeted wave 2 · D8 outline, sections, summary
+              · D9 verify (+entailment on risky claims, one repair)
+              · D10 deliver · hard stop at 172 s
+
+Every stage ends by its second on the clock; a stage cut off or gone wrong
+uses its fallback, so the run always delivers. No model call has tools, and
+no paper source needs a key (OpenAlex and arXiv).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import math
+import re
+import time
+from collections import Counter
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass, field
+from typing import Any, Literal, Protocol
+
+from ..agent.cancel import CancelToken
+from ..search.base import (
+    SearchError,
+    SearchFilters,
+    SearchProvider,
+    extractor_of,
+    search_with,
+)
+from ..tools.research.notes import Note, NotesStore, Source, SourceMeta
+from . import prompts, scholarly
+from .clock import RunClock, RunStopped, bounded, run_stage
+from .evidence import (
+    EVIDENCE_SYSTEM,
+    Evidence,
+    evidence_prompt,
+    floor_evidence,
+    merge,
+    parse_evidence,
+    split_sentences,
+    thin,
+)
+from .gate import TIER_LABEL, Candidate, GateResult, Rejected, Reranker, gate, tier_of
+from .presets import Preset
+from .quality import host_of, relevance_score
+from .router import (
+    FRESHNESS_DAYS,
+    PLAN_SYSTEM,
+    ROUTE_SYSTEM,
+    Route,
+    SubPlan,
+    heuristic_plan,
+    heuristic_route,
+    keywords,
+    parse_plan,
+    parse_route,
+)
+from .writer import (
+    OUTLINE_SYSTEM,
+    REPORT_FORMATS,
+    SUMMARY_SYSTEM,
+    WRITE_SYSTEM,
+    Check,
+    CitationStream,
+    check,
+    check_note,
+    cite,
+    ledger_text,
+    shape,
+    source_numbers,
+)
+
+_log = logging.getLogger(__name__)
+
+Role = Literal["worker", "reasoner"]
+#: Credits per Tavily call: fast, ultra-fast and basic 1, advanced 2; an
+#: extract 1 per five pages read (counted up front, as five-page batches).
+_CREDITS = {"ultra-fast": 1, "fast": 1, "basic": 1, "advanced": 2}
+#: Output tokens per second assumed before any call has been timed.
+_DEFAULT_TPS = {"local": 20.0, "api": 50.0}
+
+
+class Hooks(Protocol):
+    """What the engine needs from the pipeline that runs it."""
+
+    async def ask(
+        self,
+        system: str,
+        prompt: str,
+        *,
+        role: Role,
+        max_tokens: int,
+        on_text: Callable[[str], None] | None = None,
+    ) -> str: ...
+
+    def update(self, kind: str, data: dict[str, Any]) -> None: ...
+
+    def write(self, text: str) -> None: ...
+
+    def spent_usd(self) -> float: ...
+
+    async def judge(
+        self, batch: list[tuple[int, str, list[str]]]
+    ) -> dict[int, str]: ...
+
+    async def read_page(self, url: str, timeout_s: float) -> str | None: ...
+
+    async def library(
+        self, words: list[str], since: float
+    ) -> list[tuple[str, str, str, str | None]]: ...
+
+    async def persist(self, source: Source, note: Note | None) -> None: ...
+
+
+@dataclass
+class EngineResult:
+    """What a run produced: the chat text, the report, and how it got there."""
+
+    chat_markdown: str
+    report_markdown: str
+    sources: list[tuple[int, str, str | None, int]]
+    verification: dict[str, Any]
+    grounded: bool
+    follow_ups: list[str] = field(default_factory=list)
+    timings: list[dict[str, object]] = field(default_factory=list)
+    credits: int = 0
+    stopped_at_limit: bool = False
+    route: Route | None = None
+
+
+@dataclass
+class _Chunk:
+    candidate: Candidate
+    text: str
+
+
+class Engine:
+    """One research run. ``run`` returns the result; the text is streamed to
+    the user through ``hooks.write`` as it is written."""
+
+    def __init__(
+        self,
+        *,
+        hooks: Hooks,
+        preset: Preset,
+        output: str,
+        question: str,
+        notes: NotesStore,
+        search: SearchProvider | None,
+        reranker: Reranker | None,
+        slots: int,
+        local_model: bool,
+        cancel: CancelToken,
+        guidance: Callable[[], str] | None = None,
+        clock: RunClock | None = None,
+        network: bool = True,
+    ) -> None:
+        self._hooks = hooks
+        self._preset = preset
+        self._output = output
+        self._question = question
+        self._notes = notes
+        #: False when the user's permissions deny public network tools: no
+        #: search, extract or paper call then, as for the tools themselves.
+        self._network = network
+        self._search = search if network else None
+        self._reranker = reranker
+        self._slots = max(1, slots)
+        self._local = local_model
+        self._cancel = cancel
+        self._guidance_of = guidance
+        self._clock = clock or RunClock(preset.budget_s, preset.hard_stop_s)
+        self._credits = 0
+        self._queries: list[str] = []
+        self._rejected: list[Rejected] = []
+        self._tps: list[float] = []
+        self._written: list[str] = []
+        self._library_task: asyncio.Future[list[Candidate]] | None = None
+        #: The user's own files and named pages, read before the search.
+        self._user: list[Candidate] = []
+        #: The user's sources that could not be read, as "name (why)".
+        self._unread: list[str] = []
+
+    # -- plumbing -------------------------------------------------------------
+
+    @property
+    def _guidance(self) -> str:
+        """Standing instructions and the user's steering so far: read at each
+        stage, so a message typed mid-run shapes the stages after it."""
+
+        return self._guidance_of() if self._guidance_of is not None else ""
+
+    @property
+    def credits(self) -> int:
+        return self._credits
+
+    def _ends(self, stage: str) -> float:
+        return self._preset.ends[stage]
+
+    def _span(self, before: str, stage: str) -> float:
+        """How long ``stage`` has: from the end of ``before`` to its own end."""
+
+        return self._ends(stage) - self._ends(before)
+
+    def _between(self, before: str, stage: str, share: float) -> float:
+        """A point ``share`` of the way through ``stage``'s window. Inner
+        deadlines are shares, not seconds, so the timeline scales as a whole."""
+
+        return self._ends(before) + share * self._span(before, stage)
+
+    def _stage(self, stage: str, label: str, status: str = "started") -> None:
+        self._hooks.update(
+            "stage",
+            {
+                "stage": stage,
+                "label": label,
+                "status": status,
+                "elapsed_s": round(self._clock.elapsed(), 1),
+            },
+        )
+
+    async def _ask(
+        self,
+        system: str,
+        prompt: str,
+        *,
+        role: Role = "worker",
+        max_tokens: int,
+        on_text: Callable[[str], None] | None = None,
+    ) -> str:
+        started = time.monotonic()
+        reply = await self._hooks.ask(
+            system, prompt, role=role, max_tokens=max_tokens, on_text=on_text
+        )
+        seconds = time.monotonic() - started
+        if reply and seconds > 0.3:
+            # Prompt reading is in there too, so this underestimates the rate:
+            # the writer then aims a little short, never long.
+            self._tps.append((len(reply) / 4) / seconds)
+        return reply
+
+    def _tokens_per_second(self) -> float:
+        if self._tps:
+            return max(5.0, sorted(self._tps)[len(self._tps) // 2])
+        return _DEFAULT_TPS["local" if self._local else "api"]
+
+    def _write_budget(self, seconds: float, most: int) -> int:
+        """Output tokens a write can produce in ``seconds`` at the measured rate."""
+
+        return int(max(220, min(most, self._tokens_per_second() * seconds * 0.85)))
+
+    def _afford(self, credits: int) -> bool:
+        return self._credits + credits <= self._preset.tavily_credits
+
+    def _over_spend(self) -> bool:
+        return self._hooks.spent_usd() >= self._preset.max_cost_usd
+
+    # -- shared stages ----------------------------------------------------------
+
+    async def _route(self, ends_at: float) -> Route:
+        fallback = heuristic_route(self._question)
+
+        async def ask() -> Route:
+            reply = await self._ask(
+                ROUTE_SYSTEM,
+                f"Question: {self._question}{self._guidance}",
+                max_tokens=120,
+            )
+            return parse_route(reply, self._question) or fallback
+
+        return await run_stage(
+            self._clock, "route", ends_at, ask, lambda: fallback, self._cancel
+        )
+
+    async def _library(self, route: Route) -> list[Candidate]:
+        days = FRESHNESS_DAYS[route.freshness]
+        rows = await self._hooks.library(
+            keywords(self._question), time.time() - days * 86_400
+        )
+        return [
+            Candidate(
+                url=url,
+                title=title,
+                text=passage,
+                published=published,
+                origin="library",
+                query="library",
+                engine_rank=index,
+            )
+            for index, (url, title, passage, published) in enumerate(rows)
+        ]
+
+    async def _one_search(
+        self,
+        query: str,
+        *,
+        filters: SearchFilters,
+        max_results: int,
+        timeout_s: float,
+    ) -> list[Candidate]:
+        if self._search is None:
+            return []
+        credits = _CREDITS.get(filters.depth or "basic", 1)
+        if not self._afford(credits):
+            return []
+        self._credits += credits
+        self._queries.append(query)
+        try:
+            results = await bounded(
+                search_with(
+                    self._search, query, max_results=max_results, filters=filters
+                ),
+                timeout_s,
+            )
+        except SearchError as exc:
+            self._hooks.update("search_error", {"query": query, "error": str(exc)})
+            return []
+        return [
+            Candidate(
+                url=item.url,
+                title=item.title,
+                text=item.snippet,
+                published=item.published,
+                origin="web",
+                query=query,
+                engine_rank=index,
+            )
+            for index, item in enumerate(results or [])
+        ]
+
+    async def _papers(self, query: str, timeout_s: float) -> list[Candidate]:
+        """Key-free scholarly search: OpenAlex, then arXiv if OpenAlex is empty."""
+
+        if not self._network:
+            return []
+        for source in ("openalex", "arxiv"):
+            try:
+                papers = await bounded(
+                    scholarly.PAPER_SOURCES[source](query, 5, None), timeout_s
+                )
+            except scholarly.SourceUnavailable:
+                continue
+            if papers:
+                self._queries.append(f"{source}: {query}")
+                return [
+                    Candidate(
+                        url=paper.url,
+                        title=paper.title,
+                        text=paper.as_document(),
+                        published=paper.published,
+                        origin="paper",
+                        query=query,
+                        engine_rank=index,
+                    )
+                    for index, paper in enumerate(papers)
+                    if paper.abstract
+                ]
+        return []
+
+    async def _extract(
+        self, targets: list[Candidate], query: str, *, chunks: int, timeout_s: float
+    ) -> int:
+        """Fill ``extracted`` for these pages: Tavily extract when the search
+        provider has it, else read them here. Returns how many were read."""
+
+        if not targets or timeout_s <= 0.5:
+            return 0
+        extractor = extractor_of(self._search)
+        read = 0
+        if extractor is not None:
+            credits = math.ceil(len(targets) / 5)
+            if self._afford(credits):
+                self._credits += credits
+                try:
+                    pages = await bounded(
+                        extractor.extract(
+                            [item.url for item in targets],
+                            query=query,
+                            chunks_per_source=chunks,
+                            timeout_seconds=max(1.0, timeout_s - 1.0),
+                        ),
+                        timeout_s,
+                    )
+                except SearchError as exc:
+                    self._hooks.update(
+                        "search_error", {"query": query, "error": str(exc)}
+                    )
+                    pages = None
+                by_url = {page.url: page.content for page in pages or []}
+                for item in targets:
+                    content = by_url.get(item.url)
+                    if content and len(content) > len(item.text):
+                        item.extracted = content
+                        read += 1
+                return read
+
+        async def local(item: Candidate) -> None:
+            nonlocal read
+            text = await self._hooks.read_page(item.url, timeout_s)
+            if text and len(text) > len(item.text):
+                item.extracted = text[:20_000]
+                read += 1
+
+        await asyncio.gather(*(local(item) for item in targets[:3]))
+        return read
+
+    async def _evidence(
+        self,
+        question: str,
+        sources: list[Candidate],
+        ends_at: float,
+        *,
+        per_source: int = 2,
+    ) -> list[Evidence]:
+        split = {
+            index: split_sentences(item.best_text, question)
+            for index, item in enumerate(sources, start=1)
+        }
+        floor = floor_evidence(question, sources, split, per_source=per_source)
+        by_index = dict(enumerate(sources, start=1))
+        batches = _batches(list(by_index.items()), self._slots, 4)
+        gathered: list[Evidence] = []
+
+        async def one(batch: list[tuple[int, Candidate]]) -> list[Evidence]:
+            reply = await self._ask(
+                EVIDENCE_SYSTEM,
+                evidence_prompt(question, batch, split),
+                max_tokens=400,
+            )
+            return parse_evidence(reply, by_index, split, [])
+
+        async def all_batches() -> list[Evidence]:
+            gate_ = asyncio.Semaphore(self._slots)
+
+            async def guarded(batch: list[tuple[int, Candidate]]) -> None:
+                async with gate_:
+                    try:
+                        gathered.extend(await one(batch))
+                    except RunStopped:
+                        raise
+                    except Exception:
+                        _log.warning("Evidence batch failed", exc_info=True)
+
+            await asyncio.gather(*(guarded(batch) for batch in batches))
+            return gathered
+
+        model = await run_stage(
+            self._clock,
+            "evidence",
+            ends_at,
+            all_batches,
+            # What came back before the deadline still counts.
+            lambda: list(gathered),
+            self._cancel,
+        )
+        return merge(floor, model)
+
+    async def _write(
+        self,
+        system: str,
+        prompt: str,
+        ends_at: float,
+        *,
+        role: Role,
+        most_tokens: int,
+        numbers: dict[int, int],
+        stream: bool,
+    ) -> tuple[str, bool]:
+        """Write until ``ends_at``; streamed to the user with citations already
+        numbered. Returns the raw draft (with [E#] tags) and whether it was cut
+        off by the clock."""
+
+        window = self._clock.until(ends_at)
+        budget = self._write_budget(window, most_tokens)
+        parts: list[str] = []
+        citations = CitationStream(numbers)
+
+        def on_text(delta: str) -> None:
+            parts.append(delta)
+            if stream:
+                shown = citations.feed(delta)
+                if shown:
+                    self._written.append(shown)
+                    self._hooks.write(shown)
+
+        async def work() -> str:
+            return await self._ask(
+                system, prompt, role=role, max_tokens=budget, on_text=on_text
+            )
+
+        cut = False
+
+        def partial() -> str:
+            nonlocal cut
+            cut = True
+            return "".join(parts)
+
+        draft = await run_stage(
+            self._clock, "write", ends_at, work, partial, self._cancel
+        )
+        if stream:
+            rest = citations.flush()
+            if rest:
+                self._written.append(rest)
+                self._hooks.write(rest)
+        return draft or "".join(parts), cut
+
+    def _say(self, text: str) -> None:
+        """Text after the written answer: notes, sources, the check."""
+
+        self._written.append(text)
+        self._hooks.write(text)
+
+    async def _keep(self, ledger: list[Evidence], sources: list[Candidate]) -> None:
+        """Register what the answer rests on, so follow-ups, the report and its
+        exports find it like any other evidence."""
+
+        by_url = {item.url: item for item in sources}
+        registered: dict[str, Source] = {}
+        for item in ledger:
+            candidate = by_url.get(item.url)
+            if candidate is None:
+                continue
+            source = registered.get(item.url) or self._already_read(candidate)
+            if source is not None:
+                registered[item.url] = source
+            else:
+                source = self._notes.register_source(
+                    candidate.url,
+                    candidate.best_text,
+                    title=candidate.title,
+                    meta=SourceMeta(
+                        published_at=candidate.published,
+                        kind=_source_kind(candidate),
+                    ),
+                )
+                registered[item.url] = source
+                await self._hooks.persist(source, None)
+            note = self._notes.add(
+                item.claim,
+                source.url,
+                excerpt=item.quote,
+                locator=candidate.title,
+                question=self._question,
+            )
+            await self._hooks.persist(source, note)
+
+    def _already_read(self, candidate: Candidate) -> Source | None:
+        """The page as this run already read and stored it (fetch_page stores
+        what it reads), so it is not stored, or announced, twice."""
+
+        existing = self._notes.source_for(candidate.url)
+        if (
+            existing is not None
+            and candidate.extracted
+            and self._notes.source_fetched_this_run(existing)
+            and existing.content[:2_000] == candidate.extracted[:2_000]
+        ):
+            return existing
+        return None
+
+    def _sources_section(
+        self, ledger: list[Evidence], order: list[str], sources: list[Candidate]
+    ) -> str:
+        by_url = {item.url: item for item in sources}
+        lines = ["## Sources", ""]
+        for number, url in enumerate(order, start=1):
+            item = by_url.get(url)
+            title = (item.title if item else "") or host_of(url)
+            if url.startswith("attachment:"):
+                lines.extend([f"[{number}] {title} — your file.", ""])
+                continue
+            details = " · ".join(
+                part
+                for part in (
+                    host_of(url),
+                    TIER_LABEL.get(item.tier if item else tier_of(url), ""),
+                    (item.published or "")[:10] if item else "",
+                )
+                if part
+            )
+            lines.append(f"[{number}] {title} — {details}. <{url}>")
+            lines.append("")
+        return "\n".join(lines).rstrip() + "\n"
+
+    def _confidence(self, ledger: list[Evidence], sources: list[Candidate]) -> str:
+        cited = {item.url for item in ledger}
+        domains = {host_of(url) for url in cited}
+        read = sum(1 for item in sources if item.url in cited and item.extracted)
+        level = (
+            f"full text of {read} and snippets of {len(cited) - read}"
+            if read
+            else "snippet-level"
+        )
+        return (
+            f"**Confidence:** {level} reading of {len(cited)} source"
+            f"{'s' if len(cited) != 1 else ''} from {len(domains)} independent "
+            f"domain{'s' if len(domains) != 1 else ''}."
+        )
+
+    # -- entry points ---------------------------------------------------------------
+
+    async def route(self) -> Route:
+        """S0/D0: route the question, with the library lookup alongside."""
+
+        self._stage("route", "Reading the question")
+        self._library_task = asyncio.ensure_future(
+            self._library(heuristic_route(self._question))
+        )
+        route = await self._route(self._ends("route"))
+        self._hooks.update(
+            "route",
+            {
+                "mode": route.mode,
+                "intent": route.intent,
+                "freshness": route.freshness,
+                "queries": route.queries,
+            },
+        )
+        if route.mode != "research" and self._library_task is not None:
+            self._library_task.cancel()
+        return route
+
+    def add_sources(
+        self, candidates: list[Candidate], unread: Sequence[str] = ()
+    ) -> None:
+        self._user.extend(candidates)
+        self._unread.extend(unread)
+
+    async def _library_results(self) -> list[Candidate]:
+        task = self._library_task
+        if task is None:
+            return []
+        try:
+            return await bounded(asyncio.shield(task), 0.5) or []
+        except asyncio.CancelledError:
+            return []
+
+    async def answer_from(
+        self, route: Route, pairs: list[tuple[Evidence, Candidate]]
+    ) -> EngineResult:
+        """A follow-up the evidence already collected answers: write from it."""
+
+        ledger = _renumber([evidence for evidence, _ in pairs])
+        sources = list({candidate.url: candidate for _, candidate in pairs}.values())
+        return await self._finish_standard(route, sources, ledger)
+
+    # -- Standard -----------------------------------------------------------------
+
+    async def standard(self, route: Route) -> EngineResult:
+        question = self._question
+
+        self._stage("search", "Searching the web")
+        filters = SearchFilters(
+            depth="fast",
+            chunks_per_source=3,
+            topic=route.topic,
+            recency=route.time_range,
+        )
+        search_window = self._clock.until(self._ends("search"))
+        searches = [
+            self._one_search(
+                query, filters=filters, max_results=6, timeout_s=min(5.0, search_window)
+            )
+            for query in route.queries[:3]
+        ]
+        if route.scholarly:
+            searches.append(self._papers(question, min(5.0, search_window)))
+        found = await _gather_until(self._clock, self._ends("search"), searches)
+        library = await self._library_results()
+        candidates = [
+            *self._user,
+            *(item for batch in found for item in batch),
+            *library,
+        ]
+
+        self._stage("gate", "Ranking sources")
+        ranked = await run_stage(
+            self._clock,
+            "gate",
+            self._ends("gate"),
+            lambda: gate(
+                question,
+                candidates,
+                keep=self._preset.keep,
+                freshness_days=None
+                if route.freshness == "any"
+                else FRESHNESS_DAYS[route.freshness],
+                reranker=self._reranker,
+            ),
+            lambda: GateResult(candidates[: self._preset.keep]),
+            self._cancel,
+        )
+        self._rejected.extend(ranked.rejected)
+        sources = ranked.kept
+        self._announce_sources(sources, ranked.ranking)
+
+        self._stage("evidence", "Reading the evidence")
+        snippets_thin = (
+            sum(len(item.text) for item in sources) < 2_400 or len(sources) < 3
+        )
+        extract_task = (
+            asyncio.ensure_future(
+                self._extract(sources[:3], question, chunks=3, timeout_s=6.0)
+            )
+            if snippets_thin
+            else None
+        )
+        if extract_task is not None:
+            await bounded(
+                extract_task, min(6.5, self._clock.until(self._ends("evidence")))
+            )
+        ledger = await self._evidence(question, sources, self._ends("evidence"))
+        if thin(ledger) and extract_task is None and sources:
+            await self._extract(
+                sources[:3],
+                question,
+                chunks=3,
+                timeout_s=min(
+                    6.0, self._clock.until(self._between("evidence", "write", 0.2))
+                ),
+            )
+            ledger = merge(
+                floor_evidence(
+                    question,
+                    sources,
+                    {
+                        index: split_sentences(item.best_text, question)
+                        for index, item in enumerate(sources, start=1)
+                    },
+                ),
+                [],
+            )
+        self._hooks.update(
+            "evidence",
+            {"count": len(ledger), "domains": len({host_of(e.url) for e in ledger})},
+        )
+        return await self._finish_standard(route, sources, ledger)
+
+    async def _finish_standard(
+        self, route: Route, sources: list[Candidate], ledger: list[Evidence]
+    ) -> EngineResult:
+        question = self._question
+        if not ledger:
+            return await self._no_evidence(route)
+        numbers, order = source_numbers(ledger)
+        report = self._output in REPORT_FORMATS
+        words = 450 if report else 300
+        self._stage("write", "Writing the answer")
+        prompt = (
+            f"Question: {question}{self._guidance}\n\n"
+            f"{shape(self._output, words)}\n\nEvidence ledger:\n"
+            f"{ledger_text(ledger, numbers)}"
+        )
+        draft, cut = await self._write(
+            WRITE_SYSTEM,
+            prompt,
+            self._ends("write"),
+            role="worker",
+            most_tokens=900 if report else 600,
+            numbers=numbers,
+            stream=True,
+        )
+        if not draft.strip():
+            return await self._no_evidence(route, ledger=ledger, sources=sources)
+
+        self._stage("verify", "Checking the answer")
+        found = check(draft, ledger)
+        self._hooks.update("verification", found.as_dict())
+
+        self._stage("deliver", "Adding sources")
+        await self._keep(ledger, sources)
+        tail = "\n\n"
+        if cut:
+            tail += "*Cut short at the one-minute limit.*\n\n"
+        tail += check_note(found) + " " + self._confidence(ledger, sources)
+        tail += self._unread_note() + "\n\n"
+        tail += self._sources_section(ledger, order, sources)
+        self._say(tail)
+        chat = "".join(self._written)
+        return self._result(
+            route, chat, chat, ledger, order, sources, found, stopped=cut
+        )
+
+    # -- Deep -----------------------------------------------------------------------
+
+    async def deep(self, route: Route) -> EngineResult:
+        question = self._question
+        self._stage("plan", "Planning the research")
+        plan = await self._plan(route)
+        self._hooks.update(
+            "plan",
+            {
+                "sub_questions": [
+                    {"id": i, "text": s.question} for i, s in enumerate(plan, 1)
+                ]
+            },
+        )
+
+        self._stage("search", "Searching the web")
+        wave = await self._wave_one(route, plan)
+        library = await self._library_results()
+        candidates = [*self._user, *wave, *library]
+
+        self._stage("triage", "Ranking and choosing what to read")
+        ranked = await run_stage(
+            self._clock,
+            "gate",
+            self._between("search", "triage", 0.4),
+            lambda: gate(
+                question,
+                candidates,
+                keep=self._preset.keep,
+                freshness_days=None
+                if route.freshness == "any"
+                else FRESHNESS_DAYS[route.freshness],
+                reranker=self._reranker,
+            ),
+            lambda: GateResult(candidates[: self._preset.keep]),
+            self._cancel,
+        )
+        self._rejected.extend(ranked.rejected)
+        sources = ranked.kept
+        self._announce_sources(sources, ranked.ranking)
+        to_extract = await self._triage(sources)
+
+        self._stage("lanes", "Reading pages in full")
+        await self._lanes(plan, sources, to_extract)
+
+        self._stage("read", "Extracting evidence")
+        ledger = await self._read(plan, sources)
+        brief = self._interim_brief(plan, ledger)
+        self._hooks.update("brief", {"markdown": brief})
+
+        reflection: dict[str, Any] = {}
+        if not self._over_spend():
+            self._stage("reflect", "Looking for gaps")
+            reflection = await self._reflect(plan, ledger)
+            gaps = [
+                item for item in reflection.get("gaps", []) if isinstance(item, dict)
+            ]
+            if gaps:
+                self._stage("wave2", "Filling the gaps")
+                more = await self._wave_two(route, gaps, sources)
+                if more:
+                    extra = await self._evidence(
+                        question, more, self._ends("wave2"), per_source=2
+                    )
+                    sources = [*sources, *more]
+                    ledger = _renumber([*ledger, *extra])
+        return await self._finish_deep(route, plan, sources, ledger, brief, reflection)
+
+    async def _plan(self, route: Route) -> list[SubPlan]:
+        fallback = heuristic_plan(self._question, route)
+
+        async def ask() -> list[SubPlan]:
+            reply = await self._ask(
+                PLAN_SYSTEM,
+                f"Question: {self._question}{self._guidance}\n"
+                f"Intent: {route.intent}; freshness: {route.freshness}",
+                role="reasoner",
+                max_tokens=380,
+            )
+            return parse_plan(reply, self._question) or fallback
+
+        return await run_stage(
+            self._clock, "plan", self._ends("plan"), ask, lambda: fallback, self._cancel
+        )
+
+    async def _wave_one(self, route: Route, plan: list[SubPlan]) -> list[Candidate]:
+        window = self._clock.until(self._ends("search"))
+        calls: list[Awaitable[list[Candidate]]] = []
+        for sub in plan:
+            for index, query in enumerate(sub.queries[:2]):
+                depth = sub.depth if index == 0 else "fast"
+                calls.append(
+                    self._one_search(
+                        query,
+                        filters=SearchFilters(
+                            depth=depth,
+                            chunks_per_source=3,
+                            topic=route.topic,
+                            recency=route.time_range,
+                        ),
+                        max_results=8,
+                        timeout_s=min(8.0 if depth == "advanced" else 6.0, window),
+                    )
+                )
+            if sub.vertical == "scholarly" or route.scholarly:
+                calls.append(self._papers(sub.question, min(6.0, window)))
+        found = await _gather_until(self._clock, self._ends("search"), calls[:14])
+        return [item for batch in found for item in batch]
+
+    async def _triage(self, sources: list[Candidate]) -> list[Candidate]:
+        """Which pages need reading in full; the rest stay snippet-level."""
+
+        fallback = [item for item in sources if item.origin == "web"][:8]
+        if self._over_spend():
+            return fallback
+        listing = "\n".join(
+            f"{index}. {item.title} ({item.host}): {item.text[:300]}"
+            for index, item in enumerate(sources, start=1)
+        )
+
+        async def ask() -> list[Candidate]:
+            reply = await self._ask(
+                "For each numbered source, decide whether answering the question "
+                "needs its full text. Reply with ONE JSON object only: "
+                '{"read":[1,4,5]} listing at most 8 numbers.',
+                f"Question: {self._question}\n\nSources:\n{listing}",
+                max_tokens=60,
+            )
+            numbers = re.findall(r"\d+", reply.split("read", 1)[-1])
+            chosen = [
+                sources[int(n) - 1]
+                for n in dict.fromkeys(numbers)
+                if 1 <= int(n) <= len(sources) and sources[int(n) - 1].origin == "web"
+            ]
+            return chosen[:8] or fallback
+
+        return await run_stage(
+            self._clock,
+            "triage",
+            self._ends("triage"),
+            ask,
+            lambda: fallback,
+            self._cancel,
+        )
+
+    async def _lanes(
+        self, plan: list[SubPlan], sources: list[Candidate], to_extract: list[Candidate]
+    ) -> None:
+        """D4: extract (two calls of at most five pages), then chase links to
+        primary sources found in what was read, and PDFs if time allows."""
+
+        ends = self._ends("lanes")
+        batches = [to_extract[:5], to_extract[5:10]]
+
+        async def extract_all() -> None:
+            await asyncio.gather(
+                *(
+                    self._extract(
+                        batch,
+                        plan[index].question if index < len(plan) else self._question,
+                        chunks=5,
+                        timeout_s=min(10.0, self._clock.until(ends)),
+                    )
+                    for index, batch in enumerate(batches)
+                    if batch
+                )
+            )
+            chase = _primary_links(sources)
+            if chase and self._clock.until(ends) > 0.3 * self._span("triage", "lanes"):
+                extra = [
+                    Candidate(
+                        url=url, title=host_of(url), text="", origin="web", tier="T1"
+                    )
+                    for url in chase[:5]
+                ]
+                if await self._extract(
+                    extra,
+                    self._question,
+                    chunks=5,
+                    timeout_s=self._clock.until(ends) * 0.9,
+                ):
+                    sources.extend(item for item in extra if item.extracted)
+
+        await run_stage(
+            self._clock, "lanes", ends, extract_all, lambda: None, self._cancel
+        )
+
+    async def _read(
+        self, plan: list[SubPlan], sources: list[Candidate]
+    ) -> list[Evidence]:
+        """D5: per sub-question, the best chunks by BM25 then the reranker,
+        and evidence from them."""
+
+        chunks = [
+            _Chunk(item, piece) for item in sources for piece in _chunks(item.best_text)
+        ]
+        index = _BM25([chunk.text for chunk in chunks])
+        picked: dict[str, Candidate] = {}
+        for sub in plan:
+            hits = index.top(sub.question + " " + " ".join(sub.queries), 12)
+            ordered = [chunks[i] for i in hits]
+            if self._reranker is not None and self._reranker.ready and ordered:
+                scores = await self._reranker.scores(
+                    sub.question, [chunk.text for chunk in ordered]
+                )
+                if scores is not None:
+                    ordered = [
+                        chunk
+                        for _, chunk in sorted(
+                            zip(scores, ordered, strict=True),
+                            key=lambda pair: pair[0],
+                            reverse=True,
+                        )
+                    ]
+            for chunk in ordered[:7]:
+                key = chunk.candidate.url
+                current = picked.get(key)
+                text = (
+                    chunk.text if current is None else f"{current.text}\n{chunk.text}"
+                )
+                picked[key] = Candidate(
+                    url=chunk.candidate.url,
+                    title=chunk.candidate.title,
+                    text=text[:6_000],
+                    published=chunk.candidate.published,
+                    origin=chunk.candidate.origin,
+                    tier=chunk.candidate.tier,
+                    score=chunk.candidate.score,
+                )
+        readable = sorted(picked.values(), key=lambda item: item.score, reverse=True)[
+            :12
+        ]
+        return await self._evidence(self._question, readable, self._ends("read"))
+
+    def _interim_brief(self, plan: list[SubPlan], ledger: list[Evidence]) -> str:
+        """At about 82 s: what the evidence says so far, built by code."""
+
+        numbers, _ = source_numbers(ledger)
+        lines = ["## Interim brief", ""]
+        for sub in plan:
+            related = sorted(
+                ledger,
+                key=lambda item: relevance_score(sub.question, item.quote),
+                reverse=True,
+            )[:3]
+            if not related:
+                continue
+            lines.append(f"**{sub.question}**")
+            for item in related:
+                lines.append(f"- {item.claim[:240]} [{numbers[item.id]}]")
+            lines.append("")
+        return "\n".join(lines).rstrip()
+
+    async def _reflect(
+        self, plan: list[SubPlan], ledger: list[Evidence]
+    ) -> dict[str, Any]:
+        coverage = "\n".join(
+            f"- {sub.question}: {_covering(sub.question, ledger)} evidence items"
+            for sub in plan
+        )
+        domains = Counter(host_of(item.url) for item in ledger)
+
+        async def ask() -> dict[str, Any]:
+            reply = await self._ask(
+                "You review research coverage. Reply with ONE JSON object only: "
+                '{"gaps":[{"q":"what is missing","query":"a web search for it"}],'
+                '"conflicts":["…"],"stale":["…"]} with at most 4 gaps; an empty '
+                "gaps list when coverage is enough.",
+                f"Question: {self._question}\nCoverage:\n{coverage}\n"
+                f"Domains: {dict(domains.most_common(8))}",
+                role="reasoner",
+                max_tokens=200,
+            )
+            return prompts.parse_json_object(reply)
+
+        result = await run_stage(
+            self._clock,
+            "reflect",
+            self._ends("reflect"),
+            ask,
+            lambda: dict[str, Any](),
+            self._cancel,
+        )
+        self._hooks.update(
+            "reflection",
+            {
+                "gaps": [
+                    str(g.get("q", ""))
+                    for g in result.get("gaps", [])
+                    if isinstance(g, dict)
+                ],
+                "conflicts": [str(c) for c in result.get("conflicts", [])][:5],
+            },
+        )
+        return result
+
+    async def _wave_two(
+        self, route: Route, gaps: list[dict[str, Any]], known: list[Candidate]
+    ) -> list[Candidate]:
+        trusted = sorted({item.host for item in known if item.tier in {"T1", "T2"}})
+        filters = SearchFilters(
+            depth="advanced",
+            chunks_per_source=3,
+            topic=route.topic,
+            recency=route.time_range,
+            only_domains=tuple(trusted[:20]) if len(trusted) >= 2 else (),
+        )
+        window = self._clock.until(self._ends("wave2"))
+        calls = [
+            self._one_search(
+                str(gap.get("query") or gap.get("q") or ""),
+                filters=filters,
+                max_results=5,
+                timeout_s=min(8.0, window),
+            )
+            for gap in gaps[:4]
+            if str(gap.get("query") or gap.get("q") or "").strip()
+        ]
+        found = await _gather_until(
+            self._clock, self._between("reflect", "wave2", 0.7), calls
+        )
+        seen = {item.url for item in known}
+        fresh = [item for batch in found for item in batch if item.url not in seen]
+        result = await gate(
+            self._question,
+            fresh,
+            keep=6,
+            freshness_days=None,
+            reranker=self._reranker,
+        )
+        await self._extract(
+            result.kept[:5],
+            self._question,
+            chunks=5,
+            timeout_s=min(6.0, self._clock.until(self._ends("wave2"))),
+        )
+        return result.kept
+
+    async def _finish_deep(
+        self,
+        route: Route,
+        plan: list[SubPlan],
+        sources: list[Candidate],
+        ledger: list[Evidence],
+        brief: str,
+        reflection: dict[str, Any],
+    ) -> EngineResult:
+        if not ledger:
+            return await self._no_evidence(route)
+        numbers, order = source_numbers(ledger)
+        self._stage("write", "Writing the report")
+        report_draft, cut = await self._deep_report(ledger, numbers)
+        if not report_draft.strip():
+            report_draft, cut = brief.replace("## Interim brief", "## Summary"), True
+
+        self._stage("verify", "Checking claims")
+        found = check(report_draft, ledger)
+        unconfirmed = await self._entail(found, ledger)
+        report_body = cite(_mark_unconfirmed(report_draft, unconfirmed), numbers)
+        self._hooks.update(
+            "verification", {**found.as_dict(), "unconfirmed": len(unconfirmed)}
+        )
+
+        self._stage("deliver", "Delivering")
+        await self._keep(ledger, sources)
+        sources_md = self._sources_section(ledger, order, sources)
+        note = (
+            check_note(found, len(unconfirmed))
+            + " "
+            + self._confidence(ledger, sources)
+            + self._unread_note()
+        )
+        report = (
+            f"{report_body.strip()}\n\n## Limitations and confidence\n\n{note}"
+            + (" The research stopped at its time limit." if cut else "")
+            + f"\n\n{sources_md}\n{self._methodology()}"
+        )
+
+        if self._output in REPORT_FORMATS:
+            summary = await self._summary(ledger, numbers)
+            self._say(
+                "\n\n*The full report is in the Report panel, with DOCX and PDF "
+                "export.*\n\n" + note + "\n\n" + sources_md
+                if summary
+                else _section(report_body, "Summary")
+                + "\n\n"
+                + note
+                + "\n\n"
+                + sources_md
+            )
+        else:
+            self._say(report)
+        chat = "".join(self._written)
+        follow_ups = [
+            str(gap.get("q", ""))
+            for gap in reflection.get("gaps", [])
+            if isinstance(gap, dict) and gap.get("q")
+        ][:3]
+        result = self._result(
+            route, chat, report, ledger, order, sources, found, stopped=cut
+        )
+        result.follow_ups = follow_ups
+        return result
+
+    async def _deep_report(
+        self, ledger: list[Evidence], numbers: dict[int, int]
+    ) -> tuple[str, bool]:
+        """D8: outline, then sections in parallel; one pass when the model
+        takes one request at a time (a local model)."""
+
+        evidence = ledger_text(ledger, numbers)
+        guide = shape(
+            self._output if self._output in REPORT_FORMATS else "detailed", 1_200
+        )
+        if self._slots < 2 or self._over_spend():
+            self._hooks.update("draft", {"chars": 0})
+            return await self._write(
+                WRITE_SYSTEM,
+                f"Question: {self._question}{self._guidance}\n\n{guide}\n\n"
+                f"Evidence ledger:\n{evidence}",
+                self._between("wave2", "write", 0.7),
+                role="worker",
+                most_tokens=2_400,
+                numbers=numbers,
+                stream=False,
+            )
+
+        async def outline() -> list[dict[str, Any]]:
+            reply = await self._ask(
+                OUTLINE_SYSTEM,
+                f"Question: {self._question}\n\nEvidence ledger:\n{evidence}",
+                max_tokens=300,
+            )
+            raw = prompts.parse_json_object(reply).get("sections")
+            return [item for item in raw or [] if isinstance(item, dict)][:5]
+
+        sections = await run_stage(
+            self._clock,
+            "outline",
+            self._between("wave2", "write", 0.3),
+            outline,
+            lambda: list[dict[str, Any]](),
+            self._cancel,
+        )
+        if not sections:
+            return await self._write(
+                WRITE_SYSTEM,
+                f"Question: {self._question}\n\n{guide}\n\n"
+                f"Evidence ledger:\n{evidence}",
+                self._between("wave2", "write", 0.7),
+                role="worker",
+                most_tokens=2_400,
+                numbers=numbers,
+                stream=False,
+            )
+        written: dict[int, str] = {}
+        gate_ = asyncio.Semaphore(self._slots)
+        budget = self._write_budget(
+            self._clock.until(self._between("wave2", "write", 0.7)), 700
+        )
+
+        async def section(index: int, spec: dict[str, Any]) -> None:
+            heading = " ".join(str(spec.get("heading") or "Findings").split())[:120]
+            tags = {str(tag).upper() for tag in spec.get("evidence") or []}
+            chosen = [item for item in ledger if item.tag in tags] or ledger
+            async with gate_:
+                text = await self._ask(
+                    WRITE_SYSTEM,
+                    f"Question: {self._question}\n\nWrite only the section "
+                    f"'## {heading}' of a research report, two to four paragraphs, "
+                    f"from this evidence:\n{ledger_text(chosen, numbers)}",
+                    max_tokens=budget,
+                )
+            body = text.strip()
+            if not body.startswith("#"):
+                body = f"## {heading}\n\n{body}"
+            written[index] = body
+
+        async def all_sections() -> None:
+            await asyncio.gather(*(section(i, s) for i, s in enumerate(sections)))
+
+        await run_stage(
+            self._clock,
+            "sections",
+            self._between("wave2", "write", 0.7),
+            all_sections,
+            lambda: None,
+            self._cancel,
+        )
+        cut = len(written) < len(sections)
+        body = "\n\n".join(written[i] for i in sorted(written))
+        return body, cut
+
+    async def _summary(self, ledger: list[Evidence], numbers: dict[int, int]) -> str:
+        """The chat summary of a Deep report, streamed by the reasoner."""
+
+        self._say("## Summary\n\n")
+        draft, _ = await self._write(
+            SUMMARY_SYSTEM,
+            f"Question: {self._question}\n\nEvidence ledger:\n"
+            f"{ledger_text(ledger, numbers)}",
+            self._ends("deliver"),
+            role="reasoner",
+            most_tokens=350,
+            numbers=numbers,
+            stream=True,
+        )
+        return draft
+
+    async def _entail(self, found: Check, ledger: list[Evidence]) -> list[str]:
+        """D9: the model judges the risky sentences against their evidence;
+        those it cannot confirm are marked in the repair pass."""
+
+        if self._over_spend() or not found.risky:
+            return []
+        by_id = {item.id: item for item in ledger}
+        batch = [
+            (index, sentence, [by_id[tag].quote for tag in tags if tag in by_id])
+            for index, (sentence, tags) in enumerate(found.risky[:8], start=1)
+            if tags
+        ]
+        if not batch:
+            return []
+
+        async def ask() -> dict[int, str]:
+            return await self._hooks.judge(batch)
+
+        verdicts = await run_stage(
+            self._clock,
+            "entailment",
+            self._ends("verify"),
+            ask,
+            lambda: dict[int, str](),
+            self._cancel,
+        )
+        return [
+            sentence
+            for index, sentence, _ in batch
+            if verdicts.get(index) == "unsupported"
+        ]
+
+    def _unread_note(self) -> str:
+        if not self._unread:
+            return ""
+        return (
+            " Of your own sources, these could not be read: "
+            + "; ".join(self._unread)
+            + "."
+        )
+
+    def _methodology(self) -> str:
+        queries = (
+            "\n".join(f"- {query}" for query in dict.fromkeys(self._queries))
+            or "- (none)"
+        )
+        rejected = (
+            "\n".join(f"- {item.url} — {item.reason}" for item in self._rejected[:15])
+            or "- (none)"
+        )
+        timings = ", ".join(
+            f"{item['stage']} {item['end_s']}s" for item in self._clock.timings()
+        )
+        return (
+            "## Methodology\n\n"
+            f"Searches run:\n{queries}\n\nSources set aside:\n{rejected}\n\n"
+            f"Stages (seconds from the question): {timings}.\n"
+        )
+
+    async def _no_evidence(
+        self,
+        route: Route,
+        *,
+        ledger: list[Evidence] | None = None,
+        sources: list[Candidate] | None = None,
+    ) -> EngineResult:
+        """Nothing citeable came back: say so and answer from model knowledge,
+        labelled, with no citations."""
+
+        if not self._network:
+            reason = "Your permissions deny network tools, so no source was read."
+        elif self._search is None:
+            reason = "No web search is set up, so no source could be read."
+        else:
+            reason = "No source could be read and quoted in time for this question."
+        self._say(
+            f"> **Model knowledge — not verified.** {reason}{self._unread_note()}\n\n"
+        )
+        await self._write(
+            "Answer the question briefly from general knowledge. Say plainly that "
+            "it is not verified against sources, and name the kind of source that "
+            "would settle it.",
+            f"Question: {self._question}",
+            self._preset.hard_stop_s,
+            role="worker",
+            most_tokens=500,
+            numbers={},
+            stream=True,
+        )
+        chat = "".join(self._written)
+        return EngineResult(
+            chat_markdown=chat,
+            report_markdown=chat,
+            sources=[],
+            verification={"checked": 0, "supported": 0, "partial": 0, "unsupported": 0},
+            grounded=False,
+            timings=self._clock.timings(),
+            credits=self._credits,
+            route=route,
+        )
+
+    def _announce_sources(self, sources: list[Candidate], ranking: str) -> None:
+        self._hooks.update(
+            "sources",
+            {
+                "ranking": ranking,
+                "sources": [
+                    {
+                        "url": item.url,
+                        "title": item.title,
+                        "host": item.host,
+                        "tier": item.tier,
+                        "origin": item.origin,
+                    }
+                    for item in sources
+                ],
+            },
+        )
+
+    def _result(
+        self,
+        route: Route,
+        chat: str,
+        report: str,
+        ledger: list[Evidence],
+        order: list[str],
+        sources: list[Candidate],
+        found: Check,
+        *,
+        stopped: bool,
+    ) -> EngineResult:
+        by_url = {item.url: item for item in sources}
+        listed: list[tuple[int, str, str | None, int]] = []
+        for number, url in enumerate(order, start=1):
+            source = self._notes.source_for(url)
+            if source is None:
+                continue
+            title = by_url[url].title if url in by_url else source.title
+            listed.append((number, url, title, source.id))
+        return EngineResult(
+            chat_markdown=chat,
+            report_markdown=report,
+            sources=listed,
+            verification={
+                "checked": found.cited,
+                "supported": found.matched,
+                "partial": 0,
+                "unsupported": found.cited - found.matched,
+            },
+            grounded=found.matched > 0,
+            timings=self._clock.timings(),
+            credits=self._credits,
+            stopped_at_limit=stopped,
+            route=route,
+        )
+
+
+# -- helpers ----------------------------------------------------------------------
+
+
+async def _gather_until(
+    clock: RunClock, ends_at: float, calls: Sequence[Awaitable[list[Candidate]]]
+) -> list[list[Candidate]]:
+    """Run the calls together; keep what has come back by ``ends_at``."""
+
+    tasks = [asyncio.ensure_future(call) for call in calls]
+    if not tasks:
+        return []
+    done, pending = await asyncio.wait(tasks, timeout=clock.until(ends_at))
+    for task in pending:
+        task.cancel()
+    await asyncio.gather(*pending, return_exceptions=True)
+    results: list[list[Candidate]] = []
+    for task in done:
+        try:
+            results.append(task.result())
+        except Exception:
+            _log.warning("A research search failed", exc_info=True)
+    return results
+
+
+def _batches(
+    items: list[tuple[int, Candidate]], slots: int, most: int
+) -> list[list[tuple[int, Candidate]]]:
+    """Split the sources into one batch per slot (at most ``most`` batches):
+    with one slot, one larger prompt instead of four that would queue."""
+
+    count = max(1, min(most, slots, len(items)))
+    return [items[index::count] for index in range(count) if items[index::count]]
+
+
+def _covering(question: str, ledger: list[Evidence]) -> int:
+    return sum(1 for item in ledger if relevance_score(question, item.quote) > 0.2)
+
+
+def _source_kind(candidate: Candidate) -> str:
+    if candidate.url.startswith("attachment:"):
+        return "file"
+    if candidate.origin == "paper":
+        return "paper"
+    if candidate.extracted or candidate.origin in {"user", "library"}:
+        return "web"
+    return "snippet"
+
+
+def _renumber(ledger: list[Evidence]) -> list[Evidence]:
+    for number, item in enumerate(ledger, start=1):
+        item.id = number
+    return ledger
+
+
+_LINK = re.compile(r"https?://[^\s)\]>\"']+")
+
+
+def _primary_links(sources: list[Candidate]) -> list[str]:
+    """Links in what was read that point to primary sources not yet seen."""
+
+    known = {item.url for item in sources}
+    found: list[str] = []
+    for item in sources:
+        for match in _LINK.findall(item.extracted):
+            url = match.rstrip(".,;:")
+            if url not in known and tier_of(url) == "T1" and url not in found:
+                found.append(url)
+    return found
+
+
+def _chunks(text: str, size: int = 900) -> list[str]:
+    """Paragraph-aligned chunks of about ``size`` characters."""
+
+    pieces: list[str] = []
+    current = ""
+    for paragraph in re.split(r"\n\s*\n|\[\.\.\.\]", text):
+        paragraph = " ".join(paragraph.split())
+        if not paragraph:
+            continue
+        if len(current) + len(paragraph) > size and current:
+            pieces.append(current)
+            current = ""
+        current = f"{current} {paragraph}".strip()
+    if current:
+        pieces.append(current)
+    return pieces[:40]
+
+
+_TOKEN = re.compile(r"[a-z0-9]{2,}")
+
+
+class _BM25:
+    """Okapi BM25 over the chunks of one run: the lexical half of retrieval,
+    with the cross-encoder as the other."""
+
+    def __init__(self, documents: list[str], k1: float = 1.4, b: float = 0.75) -> None:
+        self._docs = [Counter(_TOKEN.findall(doc.lower())) for doc in documents]
+        self._lengths = [sum(doc.values()) for doc in self._docs]
+        self._average = (sum(self._lengths) / len(self._lengths)) if self._docs else 0.0
+        frequency: Counter[str] = Counter()
+        for doc in self._docs:
+            frequency.update(doc.keys())
+        total = len(self._docs)
+        self._idf = {
+            term: math.log(1 + (total - count + 0.5) / (count + 0.5))
+            for term, count in frequency.items()
+        }
+        self._k1, self._b = k1, b
+
+    def top(self, query: str, limit: int) -> list[int]:
+        terms = set(_TOKEN.findall(query.lower()))
+        scores: list[tuple[float, int]] = []
+        for index, doc in enumerate(self._docs):
+            score = 0.0
+            for term in terms:
+                count = doc.get(term, 0)
+                if not count:
+                    continue
+                norm = count + self._k1 * (
+                    1 - self._b + self._b * self._lengths[index] / (self._average or 1)
+                )
+                score += self._idf.get(term, 0.0) * count * (self._k1 + 1) / norm
+            if score > 0:
+                scores.append((score, index))
+        scores.sort(reverse=True)
+        return [index for _, index in scores[:limit]]
+
+
+def _mark_unconfirmed(text: str, sentences: list[str]) -> str:
+    for sentence in sentences:
+        anchor = sentence[:80]
+        position = text.find(anchor)
+        if position == -1:
+            continue
+        end = text.find("\n", position)
+        end = len(text) if end == -1 else end
+        text = text[:end] + " *(not confirmed by its sources)*" + text[end:]
+    return text
+
+
+def _section(markdown: str, heading: str) -> str:
+    match = re.search(rf"^##\s*{heading}\b.*$", markdown, re.IGNORECASE | re.MULTILINE)
+    if match is None:
+        return markdown.split("\n## ", 1)[0]
+    following = re.search(r"^##\s", markdown[match.end() :], re.MULTILINE)
+    end = match.end() + following.start() if following else len(markdown)
+    return markdown[match.start() : end].strip()
+
+
+__all__ = ["Engine", "EngineResult", "Hooks"]

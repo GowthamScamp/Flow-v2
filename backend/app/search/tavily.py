@@ -14,7 +14,13 @@ from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
-from .base import SearchError, SearchFilters, SearchProvider, SearchResult
+from .base import (
+    ExtractedPage,
+    SearchError,
+    SearchFilters,
+    SearchProvider,
+    SearchResult,
+)
 from .http_limits import SearchResponseTooLarge, request_bounded
 
 _ENDPOINT = "https://api.tavily.com/search"
@@ -24,6 +30,7 @@ _MAX_RESPONSE_BYTES = 2_000_000
 _MAX_TITLE_CHARS = 500
 _MAX_URL_CHARS = 4_000
 _MAX_SNIPPET_CHARS = 20_000
+_MAX_EXTRACT_BYTES = 4_000_000
 
 
 class TavilySearchProvider(SearchProvider):
@@ -62,6 +69,7 @@ class TavilySearchProvider(SearchProvider):
             raise ValueError("Tavily max_results must be between 1 and 100")
         netloc = "api.tavily.com" if parsed.port is None else "api.tavily.com:443"
         self._endpoint = urlunsplit(("https", netloc, "/search", "", ""))
+        self._extract_endpoint = urlunsplit(("https", netloc, "/extract", "", ""))
         self._api_key = key
         self._timeout_seconds = timeout
         self._max_results = limit
@@ -123,12 +131,7 @@ class TavilySearchProvider(SearchProvider):
         except httpx.HTTPError as exc:
             raise SearchError(f"could not reach Tavily: {exc}") from exc
 
-        if resp.status_code == 401:
-            raise SearchError("Tavily rejected the API key (401).")
-        if resp.status_code != 200:
-            raise SearchError(
-                f"Tavily returned HTTP {resp.status_code}: {resp.text[:200]}"
-            )
+        _raise_for_status(resp.status_code, resp.text)
 
         try:
             data = resp.json()
@@ -155,3 +158,79 @@ class TavilySearchProvider(SearchProvider):
             for r in results[:limit]
             if isinstance(r, dict)
         ]
+
+    async def extract(
+        self,
+        urls: list[str],
+        *,
+        query: str | None = None,
+        chunks_per_source: int = 3,
+        timeout_seconds: float = 10.0,
+    ) -> list[ExtractedPage]:
+        """Read up to 20 pages through Tavily /extract (basic depth). With a
+        query, each page comes back as its passages that best answer it."""
+
+        wanted = [url for url in dict.fromkeys(urls) if url.startswith("http")][:20]
+        if not wanted:
+            return []
+        timeout = max(1.0, min(60.0, float(timeout_seconds)))
+        payload: dict[str, object] = {
+            "api_key": self._api_key,
+            "urls": wanted,
+            "extract_depth": "basic",
+            "format": "markdown",
+            "timeout": timeout,
+        }
+        if query:
+            payload["query"] = query[:400]
+            payload["chunks_per_source"] = max(1, min(5, int(chunks_per_source)))
+        try:
+            # The service's own timeout, plus room for the response itself.
+            async with asyncio.timeout(timeout + 2.0):
+                async with httpx.AsyncClient(timeout=timeout + 2.0) as client:
+                    resp = await request_bounded(
+                        client,
+                        "POST",
+                        self._extract_endpoint,
+                        json=payload,
+                        max_bytes=_MAX_EXTRACT_BYTES,
+                    )
+        except TimeoutError as exc:
+            raise SearchError("Tavily extract did not answer in time.") from exc
+        except SearchResponseTooLarge as exc:
+            raise SearchError("Tavily extract sent an oversized response.") from exc
+        except httpx.HTTPError as exc:
+            raise SearchError(f"could not reach Tavily: {exc}") from exc
+        _raise_for_status(resp.status_code, resp.text)
+        try:
+            data = resp.json()
+        except (ValueError, UnicodeError) as exc:
+            raise SearchError("Tavily returned invalid JSON.") from exc
+        results = data.get("results") if isinstance(data, dict) else None
+        # failed_results lists the pages it could not read; they are simply
+        # not returned, and the caller keeps their snippets.
+        return [
+            ExtractedPage(
+                url=str(item.get("url") or "")[:_MAX_URL_CHARS],
+                content=str(item.get("raw_content") or "")[:_MAX_SNIPPET_CHARS],
+            )
+            for item in (results if isinstance(results, list) else [])
+            if isinstance(item, dict) and item.get("url") and item.get("raw_content")
+        ]
+
+
+def _raise_for_status(status: int, body: str) -> None:
+    """Tavily's documented failures, in words the user can act on."""
+
+    if status == 200:
+        return
+    if status == 401:
+        raise SearchError("Tavily rejected the API key (401).")
+    if status == 429:
+        raise SearchError("Tavily is rate limiting requests (429); try again shortly.")
+    if status in {432, 433}:
+        raise SearchError(
+            "Tavily credits are used up for this key (plan or pay-as-you-go "
+            f"limit, {status}). Research continues with the built-in search."
+        )
+    raise SearchError(f"Tavily returned HTTP {status}: {body[:200]}")

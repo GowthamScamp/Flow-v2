@@ -45,7 +45,10 @@ class _ResultProvider:
             SearchResult(
                 title="Registered page",
                 url="https://sources.example/one",
-                snippet="a snippet worth verifying",
+                snippet=(
+                    "The claim holds according to this registered page, which "
+                    "explains the claim in detail."
+                ),
             )
         ]
 
@@ -180,8 +183,8 @@ def test_registered_sources_stream_to_the_client_and_replay(runtime, monkeypatch
     assert payload["title"] == "Registered page"
     assert payload["ordinal"] == 1
     assert payload["source_id"]
-    # Correlated to the tool call that produced it, so the UI can attach it.
-    assert payload["tool_call_id"]
+    # Research's engine registers what its answer rests on; no tool call made
+    # it, so it is not tied to one.
 
     # Persisted before it was sent: the durable run log replays it verbatim.
     run_id = added[0]["run_id"]

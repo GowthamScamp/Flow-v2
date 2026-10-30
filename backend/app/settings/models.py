@@ -921,15 +921,27 @@ class ResearchSettings(StrictModel):
     # selected profile is down or nothing is configured yet.
     fallback_enabled: bool = True
     fallback_cooldown_seconds: float = Field(default=120.0, ge=10.0, le=3_600.0)
-    # The orchestrated pipeline (ADR-030).
-    default_preset: Literal["quick", "standard", "deep"] = "standard"
-    #: Show the plan for approval before workers start (Standard and Deep).
+    #: Standard answers within a minute, Deep within three (ADR-040).
+    default_preset: Literal["standard", "deep"] = "standard"
+    #: Chat answer, or a report: detailed, comparison, literature, fact-check.
+    default_format: Literal[
+        "chat", "detailed", "comparison", "literature", "fact_check"
+    ] = "chat"
+    #: US$ one research run may spend on an API model.
+    max_cost_usd: float = Field(default=0.50, ge=0.0, le=50.0)
+    #: Retired with plan review and clarifying questions (ADR-040): runs no
+    #: longer pause. Kept so saved settings still load; not read.
     review_plan: bool = True
-    #: Let the orchestrator ask up to three clarifying questions first.
     clarify: bool = True
     #: A cheaper provider profile for the parallel workers; None uses the
     #: conversation's model.
     worker_provider_id: str | None = Field(default=None, max_length=64)
+
+    @field_validator("default_preset", mode="before")
+    @classmethod
+    def retire_quick(cls, value: Any) -> Any:
+        # Quick became Standard when research moved to two timed modes.
+        return "standard" if value == "quick" else value
 
     @field_validator("search_backend", mode="before")
     @classmethod

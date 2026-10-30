@@ -1,20 +1,17 @@
-"""The research pipeline (ADR-030).
+"""The research pipeline: a question in, a cited answer out, on the clock.
 
     question
-      -> route (research / answer from evidence / chat / clarify)
-      -> clarify (at most three questions; the reply or "skip" continues)
-      -> plan: brief + sub-questions, shown and editable before work starts
-      -> workers, one per sub-question, in parallel, read-only tools
-      -> reflect: gaps, contradictions, weak sources -> another round, until
-         saturated or a budget is spent
-      -> synthesize from the evidence notes only, with numbered citations
-      -> verify every cited claim against its excerpts
-      -> deliver, with a "Limitations and confidence" section enforced in code
+      -> S0/D0 route (one small model call): chat, a follow-up the evidence
+         already collected answers, or research
+      -> research: the staged engine (research/engine.py), Standard within
+         60 seconds or Deep within 180 (the owner's architecture, 2026-10-30)
+      -> the answer in the chat, or a report in the report panel with a
+         summary in the chat, by the output format the user chose
 
-The orchestrator (the session's model) plans, reflects, writes and judges;
-workers (a cheaper model when configured) search, read and record evidence.
-The pipeline yields the same events as ``AgentLoop.run_turn`` plus
-``ResearchEvent`` updates, so the WebSocket drives it the same way.
+There are no pauses: no clarifying questions and no plan to approve -- the
+clock starts at the question. Messages typed during a run steer it; Stop ends
+it at once. The pipeline yields the same events as ``AgentLoop.run_turn``
+plus ``ResearchEvent`` updates, so the WebSocket drives it the same way.
 """
 
 from __future__ import annotations
@@ -24,14 +21,13 @@ import contextlib
 import json
 import logging
 import re
-import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from dataclasses import asdict, dataclass, field, replace
-from typing import Any, Literal
+from typing import Any
 
 from ..agent.budget import Budget
 from ..agent.cancel import CancelToken
-from ..agent.content import ContentPart, content_text
+from ..agent.content import ContentPart
 from ..agent.events import (
     AgentEvent,
     ChatMessage,
@@ -46,80 +42,59 @@ from ..attachments import REFERENCE_PREFIX, display_text, references_in
 from ..llm.base import LLMClient
 from ..tools.base import ToolContext
 from ..tools.registry import ToolRegistry
-from ..tools.research.notes import Note, NotesStore, SourceMeta
-from ..tools.research.read_source import best_quotes
+from ..tools.research.notes import Note, NotesStore, Source, SourceMeta
 from ..usage import CallModel, CallPurpose, ModelCallRecord
 from . import prompts
-from .presets import Preset, estimate_cost
-from .quality import AUTHORITY_LABEL, classify, relevance_score
-from .sources import SourcePolicy
-from .verify import Verdict, verify_report
+from .clock import RunClock, RunStopped, bounded
+from .engine import Engine, EngineResult, Role
+from .evidence import Evidence
+from .gate import Candidate, Reranker, tier_of
+from .presets import Preset
+from .quality import relevance_score
+from .router import keywords
+from .verify import Verdict
+from .writer import OUTPUT_FORMATS, REPORT_FORMATS, OutputFormat
 
 _log = logging.getLogger(__name__)
 
-Stage = Literal[
-    "route", "clarify", "plan", "research", "reflect", "synthesize", "verify", "deliver"
-]
 RecordCall = Callable[[ModelCallRecord], Awaitable[None]]
 WorkerTools = Callable[[ToolContext], ToolRegistry]
 SaveState = Callable[[str, dict[str, Any]], Awaitable[None]]
+#: ``(words, since)`` to ``(url, title, passage, published)`` rows.
+LibraryLookup = Callable[
+    [list[str], float], Awaitable[list[tuple[str, str, str, str | None]]]
+]
 
-#: A reply that only declines the clarifying questions. It must be the whole
-#: reply: "No preference -- focus on the EU" answers them.
-_SKIP = re.compile(
-    r"^\s*(skip|no|nope|none|go ahead|just start|start)"
-    r"(\s+(please|thanks|thank you))?[\s.!]*$",
-    re.IGNORECASE,
-)
 #: Links in a question are sources the user wants read.
 _URL = re.compile(r"https?://[^\s<>()\[\]\"']+", re.IGNORECASE)
 #: Sources the user may name for one run.
 MAX_USER_SOURCES = 10
-#: Headings a report's next steps live under, by style.
 _NEXT_STEPS = re.compile(
     r"^#{1,6}\s*(gaps and next steps|next steps|open questions|what would change"
     r" the verdict)\b.*$",
     re.IGNORECASE | re.MULTILINE,
 )
 _BULLET = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(.*)$")
-_LIMITATIONS = re.compile(r"^#{1,6}\s*Limitations\b.*$", re.IGNORECASE | re.MULTILINE)
-_HEADING = re.compile(r"^#{1,6}\s", re.MULTILINE)
-_MAX_EVIDENCE_CHARS = 60_000
-_DRAFT_PROGRESS_EVERY = 400
 _VERDICTS: dict[str, Verdict] = {
     "supported": "supported",
     "partial": "partial",
     "unsupported": "unsupported",
 }
-
-
-@dataclass
-class SubQuestion:
-    id: int
-    text: str
-    status: Literal["pending", "running", "done", "failed", "skipped"] = "pending"
-    notes: int = 0
-    round: int = 0
-    summary: str = ""
+#: The old style names a saved preference or an older client may still send.
+_FORMAT_ALIASES = {"brief": "chat"}
+#: The answer's text reaches the chat in pieces of this size.
+_STREAM_PIECE = 240
 
 
 @dataclass
 class RunState:
-    """Everything needed to resume a run, stored at each stage."""
+    """What a run needs to start again after the app closed mid-run."""
 
     question: str = ""
-    clarifications: str = ""
-    brief: str = ""
-    sub_questions: list[SubQuestion] = field(default_factory=list)
-    round: int = 0
-    steering: list[str] = field(default_factory=list)
-    contradictions: list[dict[str, Any]] = field(default_factory=list)
-    stopped_by_budget: str | None = None
     preset: str = "standard"
-    #: The report style (prompts.REPORT_STYLES).
-    style: str = "detailed"
-    #: The run's site and date rules (SourcePolicy.to_dict()).
-    policy: dict[str, Any] = field(default_factory=dict)
+    #: The output format (writer.OUTPUT_FORMATS).
+    style: str = "chat"
+    steering: list[str] = field(default_factory=list)
     #: Pages and files the user supplied: links, and attachment ids.
     user_urls: list[str] = field(default_factory=list)
     user_files: list[str] = field(default_factory=list)
@@ -129,18 +104,11 @@ class RunState:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> RunState:
-        state = cls(
-            **{
-                key: value
-                for key, value in data.items()
-                if key in cls.__dataclass_fields__ and key != "sub_questions"
-            }
-        )
-        state.sub_questions = [
-            SubQuestion(**item)
-            for item in data.get("sub_questions") or []
-            if isinstance(item, dict)
-        ]
+        known = {
+            key: value for key, value in data.items() if key in cls.__dataclass_fields__
+        }
+        state = cls(**known)
+        state.style = output_format(state.style)
         return state
 
 
@@ -161,9 +129,9 @@ class ResearchReport:
     limited_sources: bool
     basis: str
     stopped_by_budget: str | None = None
-    #: Questions worth researching next, from the report's next steps.
+    #: Questions worth researching next.
     follow_ups: list[str] = field(default_factory=list)
-    style: str = "detailed"
+    style: str = "chat"
     #: The site and date rules the run kept to, in a sentence ("" for none).
     source_rules: str = ""
 
@@ -182,13 +150,6 @@ class UserFile:
 UserFileLoader = Callable[[list[str]], Awaitable[list[UserFile]]]
 
 
-#: Tools whose successful call means a worker has read that source.
-_READING_TOOLS = frozenset({"fetch_page", "read_source"})
-#: Quotes kept from a page a worker read but did not quote, and per worker.
-_KEPT_QUOTES_PER_SOURCE = 2
-_KEPT_QUOTES_PER_WORKER = 4
-
-
 @dataclass
 class PipelineConfig:
     preset: Preset
@@ -196,12 +157,23 @@ class PipelineConfig:
     limited_sources: bool
     #: Any web search at all (including the built-in fallback).
     web_search_available: bool
-    worker_concurrency: int = 3
+    #: How many model requests may run at once: 1 on a local model.
+    worker_concurrency: int = 4
     context_window: int = 48_000
-    style: prompts.ReportStyle = "detailed"
-    source_policy: SourcePolicy = field(default_factory=SourcePolicy)
+    style: str = "chat"
     #: Links the user gave with the question, to read first.
     source_urls: tuple[str, ...] = ()
+    #: The user's standing, project and conversation instructions.
+    instructions: str = ""
+    #: The worker runs on a local model (timing defaults, batching).
+    local_model: bool = False
+
+
+def output_format(value: str | None) -> OutputFormat:
+    """A known output format; the old "brief" is the chat answer."""
+
+    name = _FORMAT_ALIASES.get(value or "", value or "")
+    return next((item for item in OUTPUT_FORMATS if item == name), "chat")
 
 
 def user_urls(question: str, given: Iterable[str] = ()) -> list[str]:
@@ -226,7 +198,6 @@ def follow_ups_from(markdown: str, fallback: Iterable[str] = ()) -> list[str]:
             bullet = _BULLET.match(line)
             if bullet is None:
                 continue
-            # Markup first: the check marks a claim "*(unverified)*".
             text = re.sub(r"[*_`]+", "", bullet.group(1))
             text = re.sub(r"\s*\[\d{1,3}\]|\s*\(unverified\)", "", text)
             text = re.sub(r"\s+([?!.,;:])", r"\1", " ".join(text.split()))
@@ -238,27 +209,11 @@ def follow_ups_from(markdown: str, fallback: Iterable[str] = ()) -> list[str]:
     return list(dict.fromkeys(found))[:3]
 
 
-def _file_reference(attachment_id: str) -> str:
-    """How a user's file is named as a source: its attachment reference."""
-
-    return REFERENCE_PREFIX + attachment_id
-
-
-def _authority(url: str, meta: SourceMeta | None) -> str:
-    if meta is not None and meta.kind == "file":
-        return "your file"
-    return AUTHORITY_LABEL[classify(url)]
-
-
 #: Why a file gave no text to research, by attachment kind.
 _NO_TEXT = {
     "image": "an image: research reads text only",
     "pdf": "a PDF with no extractable text (it may be scanned)",
 }
-
-
-class _Stopped(Exception):
-    pass
 
 
 class _StageFailed(Exception):
@@ -283,6 +238,8 @@ class ResearchPipeline:
         config: PipelineConfig,
         save_state: SaveState | None = None,
         load_files: UserFileLoader | None = None,
+        library: LibraryLookup | None = None,
+        reranker: Reranker | None = None,
     ) -> None:
         self._orchestrator = orchestrator
         self._worker = worker
@@ -295,28 +252,13 @@ class ResearchPipeline:
         self._config = config
         self._save_state = save_state
         self._load_files = load_files
+        self._library = library
+        self._reranker = reranker
         self._queue: asyncio.Queue[AgentEvent | None] = asyncio.Queue()
         self._cancel = CancelToken()
-        self._children: set[CancelToken] = set()
         self._cost = 0.0
-        self._started = time.monotonic()
         self._state = RunState()
-        #: The user's decision on the plan: brief, sub-questions, and the pages
-        #: to read first (None keeps the ones found in the question).
-        self._plan_decision: (
-            asyncio.Future[tuple[str, list[str], list[str] | None]] | None
-        ) = None
-        self._pending_clarify: str | None = None
-        #: Files attached to a question that is waiting for its clarifications.
-        self._pending_files: list[str] = []
-        #: How each of the user's own sources was read, for the dock.
         self._user_sources: list[dict[str, Any]] = []
-        #: The last reflection's gaps: follow-ups when the report names none.
-        self._last_gaps: list[str] = []
-        #: The user started this run (approved its plan, chose an auto-starting
-        #: preset, or resumed it): workers may then search and read public
-        #: pages without asking at every call. A "deny" policy still denies.
-        self._network_consent = False
         self.last_report: ResearchReport | None = None
 
     # -- public controls ---------------------------------------------------------
@@ -325,20 +267,24 @@ class ResearchPipeline:
     def preset(self) -> Preset:
         return self._config.preset
 
+    @property
+    def config(self) -> PipelineConfig:
+        return self._config
+
     def configure(self, config: PipelineConfig) -> None:
-        """Per-run settings (the preset and budgets the user chose)."""
+        """Per-run settings: the mode and output format the user chose."""
 
         self._config = config
 
     @property
     def worker_concurrency(self) -> int:
-        """How many workers run at once, as the session's models allow."""
-
         return self._config.worker_concurrency
 
     @property
     def awaiting_plan(self) -> bool:
-        return self._plan_decision is not None and not self._plan_decision.done()
+        """Plans are no longer reviewed: the clock starts at the question."""
+
+        return False
 
     def confirm_plan(
         self,
@@ -346,24 +292,11 @@ class ResearchPipeline:
         sub_questions: list[str] | None,
         source_urls: list[str] | None = None,
     ) -> bool:
-        """Start the workers, with the user's edits to the plan and the pages
-        they want read first (``None`` keeps the ones in the question)."""
-
-        if not self.awaiting_plan:
-            return False
-        assert self._plan_decision is not None
-        edited = [" ".join(item.split())[:500] for item in sub_questions or []]
-        self._plan_decision.set_result(
-            (
-                brief or self._state.brief,
-                [item for item in edited if item],
-                None if source_urls is None else list(source_urls),
-            )
-        )
-        return True
+        del brief, sub_questions, source_urls
+        return False
 
     def steer(self, text: str) -> None:
-        """Mid-run direction ("focus more on X", "skip Y"), used between stages."""
+        """Mid-run direction ("focus more on X"), used by the stages after it."""
 
         cleaned = " ".join(text.split())[:1_000]
         if cleaned:
@@ -382,11 +315,8 @@ class ResearchPipeline:
     ) -> AsyncIterator[AgentEvent]:
         self._queue = asyncio.Queue()
         self._cancel = cancel or CancelToken()
-        self._children = set()
         self._cost = 0.0
-        self._started = time.monotonic()
         self._user_sources = []
-        self._last_gaps = []
         self.last_report = None
         task = asyncio.create_task(
             self._drive(message, resume, resume_notes), name="research-pipeline"
@@ -412,9 +342,7 @@ class ResearchPipeline:
         resume: dict[str, Any] | None,
         resume_notes: list[Note] | None,
     ) -> None:
-        stop_watch = asyncio.create_task(self._watch_cancel())
         try:
-            # The question as typed; attached files are sources, not its text.
             if isinstance(message, str):
                 text, files = message, []
             else:
@@ -425,14 +353,25 @@ class ResearchPipeline:
                 )
             self._emit(StateEvent("calling_model"))
             if resume is not None:
-                self._state = RunState.from_dict(resume.get("state") or {})
+                # A run cut off by closing the app starts again, with what it
+                # had found kept as evidence.
+                state = RunState.from_dict(resume.get("state") or {})
                 self._notes.carry_forward(resume_notes or [])
-                await self._resume(str(resume.get("stage") or "research"))
+                self._emit(
+                    ResearchEvent(
+                        "resumed",
+                        {
+                            "stage": str(resume.get("stage") or ""),
+                            "question": state.question,
+                        },
+                    )
+                )
+                await self._run(state.question, state.user_files, resumed=state)
             else:
                 await self._run(text.strip(), files)
             self._emit(StateEvent("done"))
             self._emit(TurnEndEvent(stopped=False))
-        except _Stopped:
+        except RunStopped:
             self._record_incomplete("run_cancelled")
             self._emit(StateEvent("stopped"))
             self._emit(TurnEndEvent(stopped=True))
@@ -441,81 +380,24 @@ class ResearchPipeline:
             self._emit(ErrorEvent(message=exc.message, code=exc.code))
             self._emit(TurnEndEvent(stopped=False))
         finally:
-            stop_watch.cancel()
-            await asyncio.gather(stop_watch, return_exceptions=True)
             self._queue.put_nowait(None)
-
-    async def _watch_cancel(self) -> None:
-        await self._cancel.wait()
-        for token in list(self._children):
-            token.cancel()
-        if self._plan_decision is not None and not self._plan_decision.done():
-            self._plan_decision.cancel()
 
     def _check_cancel(self) -> None:
         if self._cancel.cancelled:
-            raise _Stopped
+            raise RunStopped
 
     def _record_incomplete(self, code: str) -> None:
         notes = len(self._notes.run_notes())
         summary = (
-            f"Research stopped before the report was written. {notes} evidence "
-            f"note{'s' if notes != 1 else ''} were collected and are kept with this "
-            "conversation; ask again to continue from them."
+            "Research stopped before the answer was written. "
+            f"{notes} evidence note{'s' if notes != 1 else ''} were collected and "
+            "are kept with this conversation; ask again to continue from them."
         )
         self._conversation.history.append(
             ChatMessage(
                 role="assistant", content=summary, incomplete=True, error_code=code
             )
         )
-
-    async def _stage(self, stage: Stage, status: str = "started", **data: Any) -> None:
-        self._check_cancel()
-        self._emit(ResearchEvent("stage", {"stage": stage, "status": status, **data}))
-        if (
-            status == "started"
-            and self._save_state is not None
-            and stage
-            not in {
-                "route",
-                "clarify",
-            }
-        ):
-            await self._save_state(stage, self._state.to_dict())
-
-    def _progress(self) -> None:
-        preset = self._config.preset
-        self._emit(
-            ResearchEvent(
-                "progress",
-                {
-                    "sources": len(self._notes.run_sources()),
-                    "notes": len(self._notes.run_notes()),
-                    "cost_usd": round(self._cost, 4),
-                    "elapsed_s": round(time.monotonic() - self._started, 1),
-                    "max_sources": preset.max_sources,
-                    "max_cost_usd": preset.max_cost_usd,
-                    "max_minutes": preset.max_minutes,
-                },
-            )
-        )
-
-    def _budget_spent(self, *, interrupting: bool = False) -> str | None:
-        """The budget that is spent, if any.
-
-        ``interrupting`` asks whether a worker already running must stop. The
-        source limit never interrupts: fetch_page refuses sources past it, and
-        a worker should still record what it has already read.
-        """
-
-        preset = self._config.preset
-        if not interrupting and len(self._notes.run_sources()) >= preset.max_sources:
-            return "source limit"
-        if time.monotonic() - self._started >= preset.max_minutes * 60:
-            return "time limit"
-        if self._cost >= preset.max_cost_usd:
-            return "cost limit"
-        return None
 
     async def _record(self, record: ModelCallRecord) -> None:
         if record.cost_usd:
@@ -531,38 +413,40 @@ class ResearchPipeline:
         system: str,
         prompt: str,
         *,
+        role: Role = "reasoner",
         max_tokens: int | None = None,
         history: list[ChatMessage] | None = None,
-        stream_to_user: bool = False,
-        on_progress: Callable[[int], None] | None = None,
+        on_text: Callable[[str], None] | None = None,
         purpose: CallPurpose = "conversation",
     ) -> str:
-        """One orchestrator call with no tools, accounted like any other."""
+        """One model call with no tools, accounted like any other."""
 
         self._check_cancel()
+        worker = role == "worker"
         loop = AgentLoop(
-            self._orchestrator,
+            self._worker if worker else self._orchestrator,
             ToolRegistry(),
             system,
             max_tokens=max_tokens,
             budget=Budget(max_turns=2, max_tokens=self._config.context_window),
             initial_history=history,
-            call_purpose=purpose,
+            call_purpose="worker" if worker else purpose,
         )
-        loop.configure_accounting(self._orchestrator_model, None, self._record)
+        loop.configure_accounting(
+            self._worker_model if worker else self._orchestrator_model,
+            None,
+            self._record,
+        )
+        if not worker:
+            # The reasoner thinks as the conversation's Think switch says.
+            loop.set_reasoning(self._conversation.reasoning)
         parts: list[str] = []
         failure: ErrorEvent | None = None
-        written = 0
         async for event in loop.run_turn(prompt, cancel=self._cancel):
             if event.type == "text_delta":
                 parts.append(event.delta)
-                if stream_to_user:
-                    self._emit(event)
-                if on_progress is not None:
-                    written += len(event.delta)
-                    if written >= _DRAFT_PROGRESS_EVERY:
-                        on_progress(sum(len(part) for part in parts))
-                        written = 0
+                if on_text is not None:
+                    on_text(event.delta)
             elif event.type == "retry":
                 self._emit(event)
             elif event.type == "error":
@@ -572,188 +456,290 @@ class ResearchPipeline:
             raise _StageFailed(failure.code, failure.message)
         return "".join(parts).strip()
 
+    # -- the engine's hooks ----------------------------------------------------------
+
+    async def ask(
+        self,
+        system: str,
+        prompt: str,
+        *,
+        role: Role,
+        max_tokens: int,
+        on_text: Callable[[str], None] | None = None,
+    ) -> str:
+        return await self._ask(
+            system, prompt, role=role, max_tokens=max_tokens, on_text=on_text
+        )
+
+    def update(self, kind: str, data: dict[str, Any]) -> None:
+        self._emit(ResearchEvent(kind, data))
+
+    def write(self, text: str) -> None:
+        for start in range(0, len(text), _STREAM_PIECE):
+            self._emit(TextDeltaEvent(text[start : start + _STREAM_PIECE]))
+
+    def spent_usd(self) -> float:
+        return self._cost
+
+    async def judge(self, batch: list[tuple[int, str, list[str]]]) -> dict[int, str]:
+        return {key: str(value) for key, value in (await self._judge(batch)).items()}
+
+    async def read_page(self, url: str, timeout_s: float) -> str | None:
+        """Read one page through fetch_page: address checks, robots rules,
+        pacing and the user's permissions hold as for any other read."""
+
+        registry = self._worker_tools(self._question_context(self._state.question))
+        result = await bounded(
+            registry.dispatch("fetch_page", json.dumps({"url": url})), timeout_s
+        )
+        if result is None or not result.ok:
+            return None
+        source = self._notes.source_for(url)
+        return source.content if source is not None else None
+
+    async def library(
+        self, words: list[str], since: float
+    ) -> list[tuple[str, str, str, str | None]]:
+        if self._library is None:
+            return []
+        return await self._library(words, since)
+
+    async def persist(self, source: Source, note: Note | None) -> None:
+        context = self._conversation.tool_context
+        if note is None:
+            if context.persist_source is not None:
+                await context.persist_source(source, "text/plain")
+        elif context.persist_note is not None:
+            await context.persist_note(note)
+
     # -- the run ---------------------------------------------------------------------
 
-    async def _run(self, text: str, files: list[str]) -> None:
-        prior = [note for note in self._notes.all() if note.excerpt]
-        if self._pending_clarify is not None:
-            question = self._pending_clarify
-            # Files sent with the question count, and any sent with the answers.
-            files = list(dict.fromkeys([*self._pending_files, *files]))
-            self._pending_clarify, self._pending_files = None, []
-            clarifications = "" if _SKIP.match(text) else text
-        else:
-            question, clarifications = text, ""
-            await self._stage("route")
-            route = prompts.parse_json_object(
-                await self._ask(
-                    prompts.ROUTE_SYSTEM, self._route_prompt(text, prior, files)
-                )
+    def _guidance(self) -> str:
+        parts: list[str] = []
+        if self._config.instructions:
+            parts.append(
+                "The user's standing instructions (follow them where they apply):\n"
+                + self._config.instructions[:6_000]
             )
-            mode = str(route.get("mode") or "research")
-            # Files and links to read need a run: no answer from memory reads them.
-            supplied = bool(files or user_urls(text, self._config.source_urls))
-            if mode == "chat" and not supplied:
-                await self._answer(text)
-                return
-            if mode == "evidence" and prior and not supplied:
-                relevant = self._relevant(text, prior)
-                if relevant:
-                    self._notes.carry_forward(relevant)
-                    self._state = self._new_state(text, "", [])
-                    await self._write_and_deliver()
-                    return
-                # Nothing collected earlier bears on it: research it after all,
-                # rather than answer from model knowledge.
-            questions = prompts.string_list(route.get("questions"), 3)
-            if mode == "clarify" and questions and self._config.preset.clarify:
-                self._pending_files = files
-                await self._clarify(text, questions)
-                return
-        # Earlier, already-verified evidence in this conversation counts.
-        self._notes.carry_forward(self._relevant(question, prior))
-        self._state = self._new_state(question, clarifications, files)
-        self._estimate()
-        await self._load_user_files()
-        await self._plan()
-        await self._fetch_user_urls()
-        await self._research()
-        await self._write_and_deliver()
+        if self._state.steering:
+            parts.append(
+                "The user's direction for this run: " + " | ".join(self._state.steering)
+            )
+        return ("\n\n" + "\n\n".join(parts)) if parts else ""
 
-    def _new_state(
-        self, question: str, clarifications: str, files: list[str]
-    ) -> RunState:
+    def _engine(self, question: str, clock: RunClock) -> Engine:
+        return Engine(
+            hooks=self,
+            preset=self._config.preset,
+            output=output_format(self._config.style),
+            question=question,
+            notes=self._notes,
+            search=self._conversation.tool_context.search_provider,
+            reranker=self._reranker,
+            slots=self._config.worker_concurrency,
+            local_model=self._config.local_model,
+            cancel=self._cancel,
+            guidance=self._guidance,
+            clock=clock,
+            network=self._network_allowed(),
+        )
+
+    def _network_allowed(self) -> bool:
+        """The engine searches without tools, so a "deny" for network tools
+        in the user's permissions has to hold here as well."""
+
+        policy = self._conversation.tool_context.permission_policy or {}
+        return policy.get("external_apis") != "deny"
+
+    async def _run(
+        self, text: str, files: list[str], *, resumed: RunState | None = None
+    ) -> None:
+        question = text
+        prior = [note for note in self._notes.all() if note.excerpt]
+        preset = self._config.preset
+        clock = RunClock(preset.budget_s, preset.hard_stop_s)
+        self._state = resumed or self._new_state(question, files)
+        self._emit(
+            ResearchEvent(
+                "run",
+                {
+                    "mode": preset.name,
+                    "budget_s": preset.budget_s,
+                    "format": output_format(self._state.style),
+                    "question": question[:500],
+                },
+            )
+        )
+        engine = self._engine(question, clock)
+        route = await engine.route()
+        supplied = bool(files or self._state.user_urls)
+        if route.mode == "chat" and not supplied and resumed is None:
+            await self._answer(text)
+            return
+        if route.mode == "evidence" and prior and not supplied:
+            relevant = self._relevant(question, prior)
+            if relevant:
+                self._notes.carry_forward(relevant)
+                result = await engine.answer_from(route, self._ledger(relevant))
+                await self._deliver(result)
+                return
+        if self._save_state is not None:
+            await self._save_state("research", self._state.to_dict())
+        candidates, unread = await self._user_candidates(clock)
+        engine.add_sources(candidates, unread)
+        result = await (
+            engine.deep(route) if preset.name == "deep" else engine.standard(route)
+        )
+        await self._deliver(result)
+
+    def _new_state(self, question: str, files: list[str]) -> RunState:
         config = self._config
         return RunState(
             question=question,
-            clarifications=clarifications,
             preset=config.preset.name,
-            style=config.style,
-            policy=config.source_policy.to_dict(),
-            user_urls=user_urls(f"{question}\n{clarifications}", config.source_urls),
+            style=output_format(config.style),
+            user_urls=user_urls(question, config.source_urls),
             user_files=files[:MAX_USER_SOURCES],
         )
 
-    @property
-    def _policy(self) -> SourcePolicy:
-        """The run's site and date rules, as stored with it (so a resumed run
-        keeps the rules it started with)."""
+    def _ledger(self, notes: list[Note]) -> list[tuple[Evidence, Candidate]]:
+        """Earlier evidence in this conversation, as the engine's ledger."""
 
-        return SourcePolicy.from_dict(self._state.policy)
-
-    async def _resume(self, stage: str) -> None:
-        # Asking to resume is consent to continue the run as planned.
-        self._network_consent = True
-        self._emit(
-            ResearchEvent("resumed", {"stage": stage, "question": self._state.question})
-        )
-        # Sources are citeable only once read in this run: read the user's again.
-        await self._load_user_files()
-        if stage in {"plan", "route", "clarify"} or not self._state.sub_questions:
-            await self._plan()
-        if stage in {"plan", "research", "reflect"}:
-            for item in self._state.sub_questions:
-                if item.status in {"running", "failed"}:
-                    item.status = "pending"
-            await self._fetch_user_urls()
-            await self._research()
-        await self._write_and_deliver()
-
-    def _route_prompt(self, text: str, prior: list[Note], files: list[str]) -> str:
-        evidence = "\n".join(f"- {note.text}" for note in prior[-25:]) or "(none yet)"
-        earlier = [
-            content_text(message.content)[:400]
-            for message in self._conversation.history[-7:-1]
-            if message.role in {"user", "assistant"} and message.content
-        ]
-        attached = (
-            f"\n\nThe user attached {len(files)} file(s) to research." if files else ""
-        )
-        return (
-            f"Latest message:\n{text}{attached}\n\nRecent conversation:\n"
-            + ("\n---\n".join(earlier) or "(none)")
-            + f"\n\nEvidence already collected:\n{evidence}"
-        )
-
-    # -- the user's own sources --------------------------------------------------
-
-    async def _load_user_files(self) -> None:
-        """Register the files attached to the question as sources of this run."""
-
-        ids = self._state.user_files
-        if not ids or self._load_files is None:
-            return
-        loaded = {item.id: item for item in await self._load_files(ids)}
-        persist = self._conversation.tool_context.persist_source
-        statuses: list[dict[str, Any]] = []
-        for attachment_id in ids:
-            item = loaded.get(attachment_id)
-            reference = _file_reference(attachment_id)
-            if item is None:
-                statuses.append(
-                    {
-                        "kind": "file",
-                        "source": reference,
-                        "name": "Attached file",
-                        "status": "failed",
-                        "detail": "it is no longer available",
-                    }
-                )
+        pairs: list[tuple[Evidence, Candidate]] = []
+        for index, note in enumerate(notes, start=1):
+            source = self._notes.source_for(note.source)
+            if source is None or not note.excerpt:
                 continue
-            if not item.text.strip():
+            candidate = Candidate(
+                url=source.url,
+                title=source.title or source.url,
+                text=source.content[:6_000],
+                published=source.meta.published_at,
+                origin="library",
+                tier=tier_of(source.url),
+            )
+            pairs.append(
+                (
+                    Evidence(
+                        id=index,
+                        source_index=index,
+                        url=source.url,
+                        title=candidate.title,
+                        claim=note.text,
+                        quote=note.excerpt,
+                        tier=candidate.tier,
+                        date=source.meta.published_at,
+                    ),
+                    candidate,
+                )
+            )
+        return pairs
+
+    def _relevant(
+        self, question: str, notes: list[Note], limit: int = 30
+    ) -> list[Note]:
+        # Scored on the question's keywords: "the" alone matched any note.
+        focus = " ".join(keywords(question)) or question
+        scored = sorted(
+            notes,
+            key=lambda note: relevance_score(focus, f"{note.text} {note.excerpt}"),
+            reverse=True,
+        )
+        return [
+            note
+            for note in scored[:limit]
+            if relevance_score(focus, f"{note.text} {note.excerpt}") > 0.15
+        ]
+
+    async def _answer(self, text: str) -> None:
+        history = [
+            message
+            for message in self._conversation.history[:-1]
+            if message.role in {"user", "assistant"} and not message.tool_calls
+        ][-12:]
+        answer = await self._ask(
+            prompts.ANSWER_SYSTEM + self._guidance(),
+            text,
+            history=history,
+            on_text=lambda delta: self._emit(TextDeltaEvent(delta)),
+        )
+        self._conversation.history.append(ChatMessage(role="assistant", content=answer))
+
+    # -- the user's own sources ------------------------------------------------------
+
+    async def _user_candidates(
+        self, clock: RunClock
+    ) -> tuple[list[Candidate], list[str]]:
+        """The files attached to the question and the pages named in it, read
+        before the search; they count as sources like any found page. Also
+        returns the ones that could not be read, as "name (why)"."""
+
+        candidates: list[Candidate] = []
+        statuses: list[dict[str, Any]] = []
+        if self._state.user_files and self._load_files is not None:
+            loaded = {
+                item.id: item for item in await self._load_files(self._state.user_files)
+            }
+            for attachment_id in self._state.user_files:
+                item = loaded.get(attachment_id)
+                reference = REFERENCE_PREFIX + attachment_id
+                if item is None or not item.text.strip():
+                    statuses.append(
+                        {
+                            "kind": "file",
+                            "source": reference,
+                            "name": item.name if item else "Attached file",
+                            "status": "skipped" if item else "failed",
+                            "detail": _NO_TEXT.get(item.kind, "it has no text")
+                            if item
+                            else "it is no longer available",
+                        }
+                    )
+                    continue
+                source = self._notes.register_source(
+                    reference, item.text, title=item.name, meta=SourceMeta(kind="file")
+                )
+                await self.persist(source, None)
+                candidates.append(
+                    Candidate(
+                        url=reference,
+                        title=item.name,
+                        text=item.text[:20_000],
+                        origin="user",
+                        tier="T1",
+                    )
+                )
                 statuses.append(
                     {
                         "kind": "file",
                         "source": reference,
                         "name": item.name,
-                        "status": "skipped",
-                        "detail": _NO_TEXT.get(item.kind, "it has no text"),
+                        "status": "read",
+                        "chars": len(item.text),
                     }
                 )
-                continue
-            source = self._notes.register_source(
-                reference, item.text, title=item.name, meta=SourceMeta(kind="file")
-            )
-            if persist is not None:
-                await persist(source, "text/plain")
-            statuses.append(
-                {
-                    "kind": "file",
-                    "source": source.url,
-                    "name": item.name,
-                    "status": "read",
-                    "chars": len(item.text),
-                }
-            )
-        self._user_sources = [
-            *(item for item in self._user_sources if item["kind"] != "file"),
-            *statuses,
-        ]
-        self._emit(ResearchEvent("user_sources", {"sources": self._user_sources}))
-        self._progress()
-
-    async def _fetch_user_urls(self) -> None:
-        """Read the pages the user named before the workers start: through the
-        worker tools, so the address checks, robots rules, pacing and the
-        user's permissions hold as for any other fetch."""
-
-        urls = self._state.user_urls
-        if not urls:
-            return
-        registry = self._worker_tools(self._question_context(self._state.question))
-        statuses: list[dict[str, Any]] = []
-        for url in urls:
+        for url in self._state.user_urls:
             self._check_cancel()
-            result = await registry.dispatch("fetch_page", json.dumps({"url": url}))
-            source = self._notes.source_for(url)
-            if result.ok and source is not None:
+            text = await self.read_page(url, min(8.0, clock.until(12)))
+            page = self._notes.source_for(url)
+            if text and page is not None:
+                candidates.append(
+                    Candidate(
+                        url=page.url,
+                        title=page.title or url,
+                        text=text[:20_000],
+                        published=page.meta.published_at,
+                        origin="user",
+                        tier=tier_of(page.url),
+                    )
+                )
                 statuses.append(
                     {
                         "kind": "link",
-                        "source": source.url,
-                        "name": source.title or url,
+                        "source": page.url,
+                        "name": page.title or url,
                         "status": "read",
-                        "chars": len(source.content),
+                        "chars": len(text),
                     }
                 )
             else:
@@ -763,653 +749,85 @@ class ResearchPipeline:
                         "source": url,
                         "name": url,
                         "status": "failed",
-                        "detail": (result.error or "it could not be read")[:300],
+                        "detail": "the page did not load",
                     }
                 )
-        self._user_sources = [
-            *(item for item in self._user_sources if item["kind"] != "link"),
-            *statuses,
-        ]
-        self._emit(ResearchEvent("user_sources", {"sources": self._user_sources}))
-        self._progress()
-
-    def _user_source_lines(self, *, read_only: bool) -> str:
-        """The user's sources as prompt lines: those read (with the reference
-        to open them by), and before reading, the pages still to be read."""
-
-        lines: list[str] = []
-        for item in self._user_sources:
-            if item["status"] != "read":
-                continue
-            kind = "your file" if item["kind"] == "file" else "a page you chose"
-            lines.append(f'- {item["name"]} ({kind}): source "{item["source"]}"')
-        if not read_only:
-            read = {item["source"] for item in self._user_sources}
-            lines.extend(
-                f"- {url} (a page you chose, read after the plan)"
-                for url in self._state.user_urls
-                if url not in read
-            )
-        return "\n".join(lines)
-
-    def _sources_note(self) -> str:
-        """For Limitations: the run's source rules, and the user's sources that
-        could not be read (" ..." or "")."""
-
-        note = ""
-        if rules := self._policy.describe():
-            note += f" {rules}"
+        if statuses:
+            self._user_sources = statuses
+            self._emit(ResearchEvent("user_sources", {"sources": statuses}))
         unread = [
-            f"{item['name']} ({item.get('detail') or 'not read'})"
-            for item in self._user_sources
+            f"{item['name']} ({item['detail']})"
+            for item in statuses
             if item["status"] != "read"
         ]
-        if unread:
-            note += " Of your own sources, these could not be read: "
-            note += "; ".join(unread) + "."
-        return note
-
-    def _relevant(
-        self, question: str, notes: list[Note], limit: int = 30
-    ) -> list[Note]:
-        scored = sorted(
-            notes,
-            key=lambda note: relevance_score(question, f"{note.text} {note.excerpt}"),
-            reverse=True,
-        )
-        return [
-            note
-            for note in scored[:limit]
-            if relevance_score(question, f"{note.text} {note.excerpt}") > 0.15
-        ]
-
-    def _estimate(self) -> None:
-        def price(model: CallModel) -> tuple[float, float] | None:
-            rates = model.prices
-            return (float(rates.input), float(rates.output)) if rates else None
-
-        preset = self._config.preset
-        self._emit(
-            ResearchEvent(
-                "estimate",
-                {
-                    "preset": preset.name,
-                    "estimated_cost_usd": estimate_cost(
-                        preset,
-                        orchestrator_price=price(self._orchestrator_model),
-                        worker_price=price(self._worker_model),
-                    ),
-                    "max_sources": preset.max_sources,
-                    "max_minutes": preset.max_minutes,
-                    "max_cost_usd": preset.max_cost_usd,
-                    "limited_sources": self._config.limited_sources,
-                },
-            )
-        )
-
-    async def _answer(self, text: str) -> None:
-        history = [
-            message
-            for message in self._conversation.history[:-1]
-            if message.role in {"user", "assistant"} and not message.tool_calls
-        ][-12:]
-        answer = await self._ask(
-            prompts.ANSWER_SYSTEM, text, history=history, stream_to_user=True
-        )
-        self._conversation.history.append(ChatMessage(role="assistant", content=answer))
-
-    async def _clarify(self, question: str, questions: list[str]) -> None:
-        await self._stage("clarify")
-        self._pending_clarify = question
-        self._emit(ResearchEvent("clarify", {"questions": questions}))
-        reply = (
-            "Before I start, a few questions so the research covers what you "
-            "need:\n\n"
-            + "\n".join(f"{index}. {item}" for index, item in enumerate(questions, 1))
-            + "\n\nAnswer them, or reply “skip” to start with reasonable defaults."
-        )
-        for start in range(0, len(reply), 200):
-            self._emit(TextDeltaEvent(reply[start : start + 200]))
-        self._conversation.history.append(ChatMessage(role="assistant", content=reply))
-
-    async def _plan(self) -> None:
-        state = self._state
-        preset = self._config.preset
-        await self._stage("plan")
-        prompt = f"Question: {state.question}"
-        if state.clarifications:
-            prompt += f"\nThe user clarified: {state.clarifications}"
-        if state.steering:
-            prompt += "\nUser steering: " + " | ".join(state.steering)
-        if hint := prompts.STYLE_PLAN_HINT.get(state.style, ""):
-            prompt += f"\n{hint}"
-        if rules := self._policy.instructions():
-            prompt += f"\nSource rules for this run: {rules}"
-        if supplied := self._user_source_lines(read_only=False):
-            prompt += (
-                "\nThe user supplied these sources; the research reads them first, "
-                f"so plan sub-questions they can help answer:\n{supplied}"
-            )
-        reply = prompts.parse_json_object(
-            await self._ask(
-                prompts.PLAN_SYSTEM.replace("{limit}", str(preset.sub_questions)),
-                prompt,
-            )
-        )
-        brief = " ".join(str(reply.get("brief") or "").split())[:3_000]
-        subs = prompts.string_list(reply.get("sub_questions"), preset.sub_questions)
-        state.brief = brief or f"Answer: {state.question}"
-        state.sub_questions = [
-            SubQuestion(id=index, text=text)
-            for index, text in enumerate(subs or [state.question], start=1)
-        ]
-        if preset.review_plan:
-            await self._await_plan_review()
-        self._network_consent = True
-        self._emit_plan(awaiting=False)
-        await self._stage("plan", "done")
-
-    def _emit_plan(self, *, awaiting: bool) -> None:
-        self._emit(
-            ResearchEvent(
-                "plan",
-                {
-                    "brief": self._state.brief,
-                    "sub_questions": [
-                        asdict(item) for item in self._state.sub_questions
-                    ],
-                    "awaiting_confirmation": awaiting,
-                    "style": self._state.style,
-                    "source_urls": list(self._state.user_urls),
-                    # As rules to keep: the plan is reviewed before the run.
-                    "source_rules": self._policy.instructions(),
-                },
-            )
-        )
-
-    async def _await_plan_review(self) -> None:
-        loop = asyncio.get_running_loop()
-        self._plan_decision = loop.create_future()
-        self._emit_plan(awaiting=True)
-        self._emit(StateEvent("awaiting_approval"))
-        if self._save_state is not None:
-            await self._save_state("plan", self._state.to_dict())
-        try:
-            brief, edited, sources = await self._plan_decision
-        except asyncio.CancelledError:
-            if self._cancel.cancelled:
-                raise _Stopped from None
-            raise
-        finally:
-            self._plan_decision = None
-        self._check_cancel()
-        self._state.brief = " ".join(brief.split())[:3_000] or self._state.brief
-        if sources is not None:
-            self._state.user_urls = user_urls("", sources)
-        if edited:
-            self._state.sub_questions = [
-                SubQuestion(id=index, text=text)
-                for index, text in enumerate(edited[:12], start=1)
-            ]
-        self._emit(StateEvent("calling_model"))
-
-    async def _research(self) -> None:
-        state = self._state
-        preset = self._config.preset
-        while True:
-            pending = [item for item in state.sub_questions if item.status == "pending"]
-            if pending:
-                await self._stage("research", round=state.round)
-                await self._run_workers(pending)
-                await self._stage("research", "done", round=state.round)
-            spent = self._budget_spent()
-            if spent is not None:
-                state.stopped_by_budget = spent
-                self._emit(ResearchEvent("limit", {"reason": spent}))
-                return
-            if state.round >= preset.reflect_rounds:
-                return
-            state.round += 1
-            if not await self._reflect():
-                return
-
-    async def _run_workers(self, pending: list[SubQuestion]) -> None:
-        gate = asyncio.Semaphore(max(1, self._config.worker_concurrency))
-
-        async def guarded(item: SubQuestion) -> None:
-            async with gate:
-                try:
-                    await self._run_worker(item)
-                except _Stopped:
-                    raise
-                except Exception:
-                    # One sub-question going wrong is that worker's failure, not
-                    # the run's (B-127): before, it escaped gather and took the
-                    # whole run down with the other workers still going. With
-                    # every worker failed, the run answers without evidence.
-                    _log.exception("Research worker failed: %s", item.text[:120])
-                    item.status = "failed"
-                    self._emit(
-                        ResearchEvent(
-                            "worker",
-                            {
-                                **asdict(item),
-                                "error": "This sub-question could not be researched.",
-                            },
-                        )
-                    )
-
-        await asyncio.gather(*(guarded(item) for item in pending))
-        self._check_cancel()
-
-    async def _run_worker(self, item: SubQuestion) -> None:
-        if self._cancel.cancelled:
-            return
-        spent = self._budget_spent()
-        if spent is not None:
-            item.status = "skipped"
-            self._emit(ResearchEvent("worker", {**asdict(item), "reason": spent}))
-            return
-        item.status = "running"
-        item.round = self._state.round
-        self._emit(ResearchEvent("worker", asdict(item)))
-        token = CancelToken()
-        self._children.add(token)
-        # The budget is otherwise checked between steps, so a single stalled
-        # model call could hold the run past its time limit indefinitely.
-        remaining = self._config.preset.max_minutes * 60 - (
-            time.monotonic() - self._started
-        )
-        deadline = asyncio.get_running_loop().call_later(
-            max(0.0, remaining), token.cancel
-        )
-        registry = self._worker_tools(self._question_context(item.text))
-        search_hint = (
-            "web_search for the sub-question (one or two focused queries); "
-            "search_papers for scholarly topics; search_wikipedia for background."
-            if self._config.web_search_available
-            else "search_papers for scholarly topics and search_wikipedia for "
-            "background (no general web search is configured)."
-        )
-        loop = AgentLoop(
-            self._worker,
-            registry,
-            prompts.WORKER_SYSTEM.replace("{search_hint}", search_hint),
-            budget=Budget(
-                max_turns=self._config.preset.worker_turns,
-                max_tokens=self._config.context_window,
-            ),
-            call_purpose="worker",
-        )
-        loop.configure_accounting(self._worker_model, None, self._record)
-        brief = self._state.brief
-        guidance = (
-            "\nUser steering: " + " | ".join(self._state.steering)
-            if self._state.steering
-            else ""
-        )
-        if rules := self._policy.instructions():
-            guidance += f"\nSource rules for this run: {rules}"
-        if supplied := self._user_source_lines(read_only=True):
-            guidance += (
-                "\nThe user's own sources, already read: when one bears on your "
-                "sub-question, start there -- find the passages with read_source "
-                f"and quote them with save_note.\n{supplied}"
-            )
-        failure: str | None = None
-        summary: list[str] = []
-        # What this worker read, by call: kept as evidence if it quotes nothing.
-        reading: dict[str, str] = {}
-        read: list[str] = []
-        try:
-            async for event in loop.run_turn(
-                f"Research brief: {brief}\n\nYour sub-question: {item.text}{guidance}",
-                cancel=token,
-            ):
-                if event.type in {"tool_call", "tool_result", "retry"}:
-                    self._emit(event)
-                    if event.type == "tool_call" and event.name in _READING_TOOLS:
-                        target = event.args.get("url") or event.args.get("source")
-                        if isinstance(target, str):
-                            reading[event.tool_call_id] = target
-                    if event.type == "tool_result":
-                        if event.ok and event.tool_call_id in reading:
-                            read.append(reading[event.tool_call_id])
-                        self._progress()
-                        if self._budget_spent(interrupting=True) is not None:
-                            token.cancel()
-                elif event.type == "text_delta":
-                    summary.append(event.delta)
-                elif event.type == "error":
-                    failure = event.message
-        finally:
-            deadline.cancel()
-            self._children.discard(token)
-        item.notes = sum(
-            1 for note in self._notes.run_notes() if note.question == item.text
-        )
-        kept = 0
-        if not item.notes and read:
-            kept = await self._keep_read_evidence(item, read)
-            item.notes = kept
-        item.summary = "".join(summary).strip()[:600]
-        item.status = "failed" if failure and not item.notes else "done"
-        data = asdict(item)
-        if failure:
-            data["error"] = failure
-        if kept:
-            data["kept_quotes"] = kept
-        self._emit(ResearchEvent("worker", data))
-
-    async def _keep_read_evidence(self, item: SubQuestion, read: list[str]) -> int:
-        """Quote the pages a worker read but did not quote (B-098, ADR-038).
-
-        A small local model often reads the right pages and ends without
-        calling save_note, which left the run with no evidence at all and a
-        report from model knowledge. The passages of those pages that best
-        answer the sub-question are kept instead -- verbatim, through the same
-        persistence as save_note -- so the report and its claim check rest on
-        text this run actually fetched.
-        """
-
-        context = self._question_context(item.text)
-        kept = 0
-        for target in dict.fromkeys(read):
-            source = self._notes.source_for(target)
-            if (
-                source is None
-                or not self._notes.source_fetched_this_run(source)
-                or not source.content.strip()
-            ):
-                continue
-            # The worker's allowance, not only the page's (B-108): checked only
-            # between pages, a page could take it past four.
-            allowance = min(_KEPT_QUOTES_PER_SOURCE, _KEPT_QUOTES_PER_WORKER - kept)
-            for quote in best_quotes(source.content, item.text, count=allowance)[
-                :allowance
-            ]:
-                note = self._notes.add(
-                    quote,
-                    source.url,
-                    excerpt=quote,
-                    locator=source.title,
-                    question=item.text,
-                )
-                if context.persist_note is not None:
-                    await context.persist_note(note)
-                kept += 1
-            if kept >= _KEPT_QUOTES_PER_WORKER:
-                break
-        return kept
+        return candidates, unread
 
     def _question_context(self, question: str) -> ToolContext:
         base = self._conversation.tool_context
         policy = dict(base.permission_policy or {})
-        if self._network_consent and policy.get("external_apis") == "ask":
+        # Asking for research is consent to search and read public pages.
+        if policy.get("external_apis") == "ask":
             policy["external_apis"] = "allow"
-        rules = self._policy
         return replace(
             base,
             permission_policy=policy if base.permission_policy is not None else None,
-            max_sources=self._config.preset.max_sources,
             question=question,
             plan=None,
             current_tool_call_id=None,
             current_tool_name=None,
             delivered_guidance=set(),
-            source_policy=rules if rules.active else None,
+            source_policy=None,
             user_source_urls=frozenset(self._state.user_urls),
+            web_budget=None,
         )
 
-    def _numbered_sources(self, notes: list[Note]) -> list[ReportSource]:
-        sources: list[ReportSource] = []
-        seen: set[str] = set()
-        for note in notes:
-            registered = self._notes.source_for(note.source)
-            if registered is None or registered.url in seen:
-                continue
-            seen.add(registered.url)
-            sources.append(
-                ReportSource(
-                    len(sources) + 1, registered.url, registered.title, registered.id
-                )
-            )
-        return sources
+    # -- delivering --------------------------------------------------------------------
 
-    def _evidence_text(self, notes: list[Note], sources: list[ReportSource]) -> str:
-        blocks: list[str] = []
-        for source in sources:
-            registered = self._notes.source_for(source.url)
-            meta = registered.meta if registered else None
-            about = ", ".join(
-                part
-                for part in (
-                    meta.publisher if meta else None,
-                    meta.published_at if meta else None,
-                    _authority(source.url, meta),
-                )
-                if part
-            )
-            lines = [
-                f"[{source.number}] {source.title or source.url} ({about})",
-                source.url,
-            ]
-            for note in notes:
-                if note.source == source.url and note.excerpt:
-                    where = f" ({note.locator})" if note.locator else ""
-                    lines.append(f"  - claim: {note.text}")
-                    lines.append(f'    excerpt{where}: "{note.excerpt[:1_200]}"')
-            blocks.append("\n".join(lines))
-        text = "\n\n".join(blocks)
-        return text[:_MAX_EVIDENCE_CHARS]
-
-    async def _reflect(self) -> bool:
-        """Another round? True when new sub-questions were added."""
-
-        state = self._state
-        await self._stage("reflect", round=state.round)
-        notes = self._notes.run_notes()
-        sources = self._numbered_sources(notes)
-        prompt = (
-            f"Question: {state.question}\nBrief: {state.brief}\n"
-            "Sub-questions so far:\n"
-            + "\n".join(
-                f"- {item.text} ({item.notes} notes)" for item in state.sub_questions
-            )
-            + "\n\nEvidence:\n"
-            + (self._evidence_text(notes, sources)[:30_000] or "(none)")
+    async def _deliver(self, result: EngineResult) -> None:
+        self._conversation.history.append(
+            ChatMessage(role="assistant", content=result.chat_markdown)
         )
-        if state.steering:
-            prompt += "\n\nUser steering: " + " | ".join(state.steering)
-        reply = prompts.parse_json_object(
-            await self._ask(prompts.REFLECT_SYSTEM.replace("{limit}", "3"), prompt)
-        )
-        gaps = prompts.string_list(reply.get("gaps"), 3)
-        self._last_gaps = gaps
-        contradictions = [
-            item for item in reply.get("contradictions") or [] if isinstance(item, dict)
-        ][:5]
-        state.contradictions = contradictions
-        saturated = bool(reply.get("saturated")) or not gaps
-        self._emit(
-            ResearchEvent(
-                "reflection",
-                {
-                    "saturated": saturated,
-                    "gaps": gaps,
-                    "contradictions": contradictions,
-                    "weak": prompts.string_list(reply.get("weak"), 5),
-                },
-            )
-        )
-        await self._stage("reflect", "done", round=state.round)
-        if saturated:
-            return False
-        known = {item.text.lower() for item in state.sub_questions}
-        for gap in gaps:
-            if gap.lower() not in known:
-                state.sub_questions.append(
-                    SubQuestion(
-                        id=len(state.sub_questions) + 1, text=gap, round=state.round
-                    )
-                )
-        self._emit_plan(awaiting=False)
-        return True
-
-    async def _write_and_deliver(self) -> None:
-        state = self._state
-        notes = [note for note in self._notes.run_notes() if note.excerpt]
-        sources = self._numbered_sources(notes)
-        await self._stage("synthesize", notes=len(notes), sources=len(sources))
-        if not sources:
-            await self._deliver_without_evidence()
-            return
-        prompt = (
-            f"Question: {state.question}\n"
-            + (
-                f"The user clarified: {state.clarifications}\n"
-                if state.clarifications
-                else ""
-            )
-            + f"Research brief: {state.brief}\n"
-            + (
-                "User steering: " + " | ".join(state.steering) + "\n"
-                if state.steering
-                else ""
-            )
-            + (
-                "Known contradictions: "
-                + "; ".join(
-                    str(item.get("summary") or item) for item in state.contradictions
-                )
-                + "\n"
-                if state.contradictions
-                else ""
-            )
-            + (
-                "LIMITED SOURCES: no web search provider is configured; the evidence "
-                "comes only from key-free scholarly and reference sources. Say so "
-                "in Limitations.\n"
-                if self._config.limited_sources
-                else ""
-            )
-            + (
-                f"The research stopped early at its {state.stopped_by_budget}; say "
-                "so in Limitations.\n"
-                if state.stopped_by_budget
-                else ""
-            )
-            + f"\nEvidence notes by source:\n\n{self._evidence_text(notes, sources)}"
-        )
-        draft = await self._ask(
-            prompts.synth_system(state.style),
-            prompt,
-            max_tokens=prompts.STYLE_MAX_TOKENS.get(state.style, 6_000),
-            on_progress=lambda chars: self._emit(
-                ResearchEvent("draft", {"chars": chars})
-            ),
-        )
-        if not draft:
-            raise _StageFailed(
-                "report_failed",
-                "The model returned an empty report; nothing to deliver.",
-            )
-        await self._stage("verify")
-
-        def excerpts_for(number: int) -> list[str]:
-            url = sources[number - 1].url
-            return [note.excerpt or "" for note in notes if note.source == url]
-
-        verified = await verify_report(draft, excerpts_for, len(sources), self._judge)
-        self._emit(ResearchEvent("verification", verified.as_dict()))
-        await self._stage("deliver")
-        supported = verified.supported + verified.partial
-        markdown = self._finish(verified.markdown, sources, verified.as_dict())
-        self._stream(markdown)
-        follow_ups = self._follow_ups(verified.markdown)
-        grounded = supported > 0
+        style = output_format(self._state.style)
+        report_sources = [
+            ReportSource(number, url, title, local_id)
+            for number, url, title, local_id in result.sources
+        ]
+        verified = result.verification
+        grounded = result.grounded
+        follow_ups = result.follow_ups or follow_ups_from(result.report_markdown)
         self.last_report = ResearchReport(
-            markdown=markdown,
-            sources=sources,
-            verification=verified.as_dict(),
+            markdown=result.report_markdown,
+            sources=report_sources,
+            verification=verified,
             grounded=grounded,
             limited_sources=self._config.limited_sources,
             basis=(
                 "externally_verified"
-                if grounded and not verified.unsupported
+                if grounded and not int(verified.get("unsupported") or 0)
                 else "mixed"
                 if grounded
                 else "model_knowledge"
             ),
-            stopped_by_budget=state.stopped_by_budget,
+            stopped_by_budget="time limit" if result.stopped_at_limit else None,
             follow_ups=follow_ups,
-            style=state.style,
-            source_rules=self._policy.describe(),
+            style=style,
         )
-        if self._save_state is not None:
-            await self._save_state("delivered", state.to_dict())
-
-    def _follow_ups(self, markdown: str) -> list[str]:
-        """What to research next, from the report (no extra model call)."""
-
-        follow_ups = follow_ups_from(markdown, self._last_gaps)
         if follow_ups:
             self._emit(ResearchEvent("follow_ups", {"questions": follow_ups}))
-        return follow_ups
-
-    async def _deliver_without_evidence(self) -> None:
-        """No evidence: an answer labelled as model knowledge, never a cited report.
-
-        A run that stored no evidence must not complete as a sourced success
-        (B-031). It still answers -- from the model's knowledge, labelled as
-        such, with no citations -- and says why the sources came up empty.
-        """
-
-        state = self._state
-        reason = (
-            "No source could be read and quoted for this question"
-            + (
-                f" (the run stopped at its {state.stopped_by_budget})"
-                if state.stopped_by_budget
-                else ""
+        self._emit(
+            ResearchEvent(
+                "finished",
+                {
+                    "timings": result.timings,
+                    "credits": result.credits,
+                    "sources": len(result.sources),
+                    "report": style in REPORT_FORMATS
+                    or self._config.preset.name == "deep",
+                },
             )
-            + "."
         )
-        answer = await self._ask(
-            prompts.ANSWER_SYSTEM,
-            f"{reason} Answer from general knowledge, clearly labelled as model "
-            f"knowledge that has not been verified, and say what sources would "
-            f"settle it.\n\nQuestion: {state.question}",
-            max_tokens=2_000,
-        )
-        markdown = (
-            "> **Model knowledge — not verified.** " + reason + "\n\n" + answer.strip()
-        )
-        markdown = self._ensure_limitations(
-            markdown,
-            "No evidence was collected, so nothing in this answer is cited or checked "
-            "against a source."
-            + (
-                " Only key-free sources were available (limited sources)."
-                if self._config.limited_sources
-                else ""
-            )
-            # The rules, or a source that would not open, may be why.
-            + self._sources_note(),
-        )
-        self._stream(markdown)
-        self.last_report = ResearchReport(
-            markdown=markdown,
-            sources=[],
-            verification={"checked": 0, "supported": 0, "partial": 0, "unsupported": 0},
-            grounded=False,
-            limited_sources=self._config.limited_sources,
-            basis="model_knowledge",
-            stopped_by_budget=state.stopped_by_budget,
-            follow_ups=self._follow_ups(answer),
-            style=state.style,
-            source_rules=self._policy.describe(),
-        )
+        if self._save_state is not None:
+            await self._save_state("delivered", self._state.to_dict())
 
     async def _judge(
         self, batch: list[tuple[int, str, list[str]]]
@@ -1421,7 +839,7 @@ class ResearchPipeline:
         )
         reply = prompts.parse_json_object(
             await self._ask(
-                prompts.JUDGE_SYSTEM, items, max_tokens=2_000, purpose="evaluation"
+                prompts.JUDGE_SYSTEM, items, max_tokens=600, purpose="evaluation"
             )
         )
         verdicts: dict[int, Verdict] = {}
@@ -1437,93 +855,19 @@ class ResearchPipeline:
                 continue
         return verdicts
 
-    # -- the delivered text ----------------------------------------------------------
-
-    def _finish(
-        self, markdown: str, sources: list[ReportSource], verification: dict[str, Any]
-    ) -> str:
-        checked = int(verification.get("checked") or 0)
-        supported = int(verification.get("supported") or 0) + int(
-            verification.get("partial") or 0
-        )
-        flagged = int(verification.get("unsupported") or 0)
-        note = (
-            f"Checked automatically: {supported} of {checked} cited claims are "
-            "supported by the excerpts of the sources they cite"
-            + (
-                f"; {flagged} could not be and are marked *(unverified)*."
-                if flagged
-                else "."
-            )
-        )
-        if self._config.limited_sources:
-            note += (
-                " **Limited sources:** no web search provider is configured, so this "
-                "report draws only on key-free scholarly and reference sources."
-            )
-        if self._state.stopped_by_budget:
-            note += (
-                f" The research stopped early at its {self._state.stopped_by_budget}."
-            )
-        body = self._ensure_limitations(markdown.strip(), note + self._sources_note())
-        listing = ["## Sources", ""]
-        for source in sources:
-            registered = self._notes.source_for(source.url)
-            meta = registered.meta if registered else None
-            if meta is not None and meta.kind == "file":
-                # The user's file has no address to link to.
-                listing.append(
-                    f"[{source.number}] {source.title or 'Attached file'} — your file."
-                )
-                listing.append("")
-                continue
-            details = " · ".join(
-                part
-                for part in (
-                    meta.publisher if meta else None,
-                    meta.published_at[:10] if meta and meta.published_at else None,
-                    _authority(source.url, meta),
-                )
-                if part
-            )
-            listing.append(
-                f"[{source.number}] {source.title or source.url} — {details}. "
-                f"<{source.url}>"
-            )
-            listing.append("")
-        return body + "\n\n" + "\n".join(listing).rstrip() + "\n"
-
-    @staticmethod
-    def _ensure_limitations(markdown: str, note: str) -> str:
-        """Add the verification note under "Limitations", creating the section."""
-
-        match = _LIMITATIONS.search(markdown)
-        if match is None:
-            return markdown.rstrip() + "\n\n## Limitations and confidence\n\n" + note
-        following = _HEADING.search(markdown, match.end())
-        cut = following.start() if following else len(markdown)
-        return (
-            markdown[:cut].rstrip() + "\n\n" + note + "\n\n" + markdown[cut:].lstrip()
-        ).rstrip()
-
-    def _stream(self, markdown: str) -> None:
-        for start in range(0, len(markdown), 240):
-            self._emit(TextDeltaEvent(markdown[start : start + 240]))
-        self._conversation.history.append(
-            ChatMessage(role="assistant", content=markdown)
-        )
-
 
 __all__ = [
     "MAX_USER_SOURCES",
+    "LibraryLookup",
     "PipelineConfig",
+    "RecordCall",
     "ReportSource",
     "ResearchPipeline",
     "ResearchReport",
     "RunState",
-    "SubQuestion",
     "UserFile",
     "UserFileLoader",
     "follow_ups_from",
+    "output_format",
     "user_urls",
 ]

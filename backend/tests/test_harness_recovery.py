@@ -2,12 +2,12 @@
 
 Each test replays one failure through a scripted model: a call repeated
 unchanged, an answer cut off by the output limit, an empty reply, arguments
-wrapped wrongly, a tool name misspelled, and a research worker that crashes.
+wrapped wrongly, and a tool name misspelled. (A research stage that fails is
+in test_research_pipeline.)
 """
 
 from __future__ import annotations
 
-import asyncio
 import json
 from typing import Any, ClassVar
 
@@ -26,7 +26,6 @@ from app.llm.base import (
 )
 from app.tools.base import Tool, ToolContext, ToolResult
 from app.tools.registry import ToolRegistry
-from tests.test_research_pipeline import RoleModel, _collect, _pipeline, _research
 
 
 class _Scripted:
@@ -233,30 +232,3 @@ async def test_a_misspelled_tool_gets_the_closest_name():
     result = await registry.dispatch("lookups", '{"word": "flow"}')
 
     assert not result.ok and "Did you mean lookup?" in (result.error or "")
-
-
-def test_a_research_worker_that_crashes_fails_alone(monkeypatch):
-    model = RoleModel(
-        sub_questions=["Broken sub-question?", "When was Rust 1.0 released?"]
-    )
-    pipeline, _conversation, _notes = _pipeline(model)
-    original = pipeline._run_worker
-
-    async def flaky(item):
-        if item.text.startswith("Broken"):
-            raise RuntimeError("a bug in one worker")
-        await original(item)
-
-    monkeypatch.setattr(pipeline, "_run_worker", flaky)
-
-    events = asyncio.run(_collect(pipeline, "When was Rust 1.0 released?"))
-
-    failed = [
-        data
-        for data in _research(events, "worker")
-        if data.get("status") == "failed" and data.get("error")
-    ]
-    assert [data["text"] for data in failed] == ["Broken sub-question?"]
-    report = pipeline.last_report
-    assert report is not None and report.grounded
-    assert events[-1].type == "turn_end" and not events[-1].stopped
