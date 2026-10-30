@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { backend } from "../../api/client";
 import type { Bootstrap, SearchProfile, SearchProfileKind } from "../../api/types";
+import { useResearchRun } from "../../store/researchRun";
 import { NumberRow, SelectRow, TextRow, ToggleRow, type DraftProps } from "./rows";
 
 /** Search profiles, the zero-config fallback, and the provenance boundary. */
@@ -287,27 +288,33 @@ export function ResearchSection({
 
       <h4 className="settings-subhead">Research runs</h4>
       <SelectRow
-        label="Default depth"
+        label="Default mode"
         value={research.default_preset}
-        options={["quick", "standard", "deep"]}
-        labels={{ quick: "Quick", standard: "Standard", deep: "Deep" }}
-        onChange={(value) =>
-          patch({ default_preset: value as DraftProps["draft"]["research"]["default_preset"] })
-        }
-      />
-      <ToggleRow
-        label="Show the plan for approval before research starts"
-        checked={research.review_plan}
-        onChange={(review_plan) => patch({ review_plan })}
-      />
-      <ToggleRow
-        label="Ask clarifying questions when a question is ambiguous"
-        checked={research.clarify}
-        onChange={(clarify) => patch({ clarify })}
+        options={["standard", "deep"]}
+        labels={{ standard: "Standard · about a minute", deep: "Deep · about 3 minutes" }}
+        onChange={(value) => {
+          patch({ default_preset: value as DraftProps["draft"]["research"]["default_preset"] });
+          // The composer's Mode menu shows the new default from now on.
+          useResearchRun.getState().followDefaults();
+        }}
       />
       <p className="settings-hint">
-        Quick runs never pause: they skip both. Standard and Deep runs pause for the plan when this
-        is on; you can edit the sub-questions before the workers start.
+        Standard answers in the conversation within a minute; Deep writes a cited report within
+        three. Runs start at once and stop on time, writing up what they found. Pick the mode and
+        format for one question from the menus in the composer.
+      </p>
+      <NumberRow
+        label="Spend cap per run (US$, API models)"
+        value={research.max_cost_usd}
+        step={0.05}
+        min={0}
+        max={50}
+        onChange={(max_cost_usd) => patch({ max_cost_usd })}
+      />
+      <p className="settings-hint">
+        A run on an API model stops starting new model calls once it has spent this much. Web search
+        is capped too: at most 4 Tavily credits for a Standard run and 25 for a Deep one. Local
+        models cost nothing and have no cap.
       </p>
       <SelectRow
         label="Model for research workers"
@@ -320,8 +327,9 @@ export function ResearchSection({
         onChange={(value) => patch({ worker_provider_id: value || null })}
       />
       <p className="settings-hint">
-        Workers run in parallel and read many pages; a cheaper model here keeps cost down while the
-        conversation&apos;s model plans, writes and checks the report.
+        This model routes the question, picks the evidence and writes Standard answers; the
+        conversation&apos;s model plans and reviews Deep runs. A faster model here keeps runs on
+        time.
       </p>
       <ToggleRow
         label="Fall back to built-in DuckDuckGo search"

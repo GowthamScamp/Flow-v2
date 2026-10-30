@@ -415,18 +415,12 @@ export type ServerEvent =
   | GraphUpdatedEvent
   | ResearchUpdateEvent;
 
-/** A research run's depth, limits, report style and source rules, sent with
- * its first prompt. */
+/** A research run's mode and output format (ADR-040), sent with its prompt.
+ * The server still accepts the retired depth, budget and site-rule fields
+ * from older clients and ignores them. */
 export interface ResearchRunOptions {
-  preset?: "quick" | "standard" | "deep";
-  max_sources?: number;
-  max_minutes?: number;
-  max_cost_usd?: number;
-  style?: "detailed" | "brief" | "comparison" | "literature" | "fact_check";
-  recency?: "day" | "week" | "month" | "year";
-  only_domains?: string[];
-  prefer_domains?: string[];
-  exclude_domains?: string[];
+  preset?: "standard" | "deep";
+  style?: "chat" | "detailed" | "comparison" | "literature" | "fact_check";
   /** Pages to read first, with any links in the question. */
   source_urls?: string[];
 }
@@ -447,13 +441,9 @@ export type ClientMessage =
     }
   | {
       type: "research_control";
-      action: "confirm_plan" | "steer" | "resume";
-      brief?: string;
-      sub_questions?: string[];
+      action: "steer" | "resume";
       text?: string;
       run_id?: string;
-      /** confirm_plan: the pages to read first, as edited. */
-      source_urls?: string[];
     }
   | { type: "select_branch"; seq: number }
   // `edited_content` set => the "Edit" path: apply this instead of the proposal.

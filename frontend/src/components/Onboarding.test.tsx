@@ -78,6 +78,8 @@ const bootstrap: Bootstrap = {
       fallback_enabled: true,
       fallback_cooldown_seconds: 120,
       default_preset: "standard",
+      default_format: "chat",
+      max_cost_usd: 0.5,
       review_plan: true,
       clarify: true,
       worker_provider_id: null,

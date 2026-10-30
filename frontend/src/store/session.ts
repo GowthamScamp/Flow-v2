@@ -326,7 +326,6 @@ export interface SessionState {
   stop: () => void;
   updateArtifact: (artifactId: string, content: string) => boolean;
   /** Research: start the workers on the (possibly edited) plan. */
-  confirmResearchPlan: (brief: string, subQuestions: string[], sourceUrls?: string[]) => boolean;
   /** Research: direction for the run in progress ("focus more on X"). */
   steerResearch: (text: string) => boolean;
   /** Research: continue an interrupted run. */
@@ -600,7 +599,7 @@ export const useSession = create<SessionState>((set, get) => {
       useCodeGraphLive.getState().updated(ev.files, ev.version);
       return;
     }
-    // Research pipeline updates feed the run dock, not the transcript.
+    // Research updates feed the run block under the question.
     if (ev.type === "research_update") {
       useResearchRun.getState().apply(ev.kind, ev.data);
       return;
@@ -709,7 +708,7 @@ export const useSession = create<SessionState>((set, get) => {
             if (pendingInitialPrompt !== undefined) {
               const prompt = pendingInitialPrompt;
               pendingInitialPrompt = undefined;
-              if (mode === "research") useResearchRun.getState().startRun();
+              if (mode === "research") useResearchRun.getState().startRun(get().sessionId);
               const sent = nextSocket.send(
                 promptMessage(prompt, initialAttachments, undefined, mode),
               );
@@ -906,7 +905,7 @@ export const useSession = create<SessionState>((set, get) => {
         const mode = get().mode;
         const ok = socket?.send(promptMessage(trimmed, attachments, branchFrom, mode));
         if (!ok) return false;
-        if (mode === "research") useResearchRun.getState().startRun();
+        if (mode === "research") useResearchRun.getState().startRun(get().sessionId);
         set((s) => {
           const base =
             branchFrom === undefined ? s.timeline : truncateAtPrompt(s.timeline, branchFrom);
@@ -1026,17 +1025,6 @@ export const useSession = create<SessionState>((set, get) => {
     updateArtifact: (artifactId, content) =>
       Boolean(socket?.send({ type: "artifact_update", artifact_id: artifactId, content })),
 
-    confirmResearchPlan: (brief, subQuestions, sourceUrls) =>
-      Boolean(
-        socket?.send({
-          type: "research_control",
-          action: "confirm_plan",
-          brief,
-          sub_questions: subQuestions.map((item) => item.trim()).filter(Boolean),
-          ...(sourceUrls ? { source_urls: sourceUrls } : {}),
-        }),
-      ),
-
     steerResearch: (text) => {
       const trimmed = text.trim();
       if (!trimmed) return false;
@@ -1049,7 +1037,7 @@ export const useSession = create<SessionState>((set, get) => {
         socket?.send({ type: "research_control", action: "resume", run_id: runId }),
       );
       if (sent) {
-        useResearchRun.getState().startRun();
+        useResearchRun.getState().startRun(get().sessionId);
         set({ busy: true, stopping: false });
       }
       return sent;

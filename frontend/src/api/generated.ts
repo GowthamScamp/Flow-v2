@@ -2893,7 +2893,18 @@ export interface components {
              * @default standard
              * @enum {string}
              */
-            default_preset: "quick" | "standard" | "deep";
+            default_preset: "standard" | "deep";
+            /**
+             * Default Format
+             * @default chat
+             * @enum {string}
+             */
+            default_format: "chat" | "detailed" | "comparison" | "literature" | "fact_check";
+            /**
+             * Max Cost Usd
+             * @default 0.5
+             */
+            max_cost_usd: number;
             /**
              * Review Plan
              * @default true

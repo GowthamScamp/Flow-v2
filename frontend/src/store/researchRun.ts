@@ -1,83 +1,63 @@
 import { create } from "zustand";
 import type { ResearchRunOptions, ResumableResearch } from "../ws/events";
+import { useApp } from "./app";
 
 /**
- * The research run on screen: the depth and budgets chosen for the next run,
- * and everything the pipeline has reported about the current one -- stages,
- * plan, workers, progress against the budget, reflection, verification.
- *
- * Kept beside the transcript rather than in it: the run dock renders this
- * live, while the transcript keeps only the user's question and the report.
+ * The research run on screen (ADR-040): the mode and format chosen for the
+ * next run, and what the engine reports about the current one -- its stages
+ * against the clock, the sources it ranked, the evidence it kept and the check
+ * of its answer. The transcript shows it as one block under the question.
  */
 
-export type ResearchPreset = "quick" | "standard" | "deep";
-export type ReportStyle = NonNullable<ResearchRunOptions["style"]>;
-export type Recency = NonNullable<ResearchRunOptions["recency"]>;
+export type ResearchMode = "standard" | "deep";
+export type ResearchFormat = NonNullable<ResearchRunOptions["style"]>;
 
-/** The sites and dates a run may use; each list holds at most `MAX_SITES`. */
-export interface SourceRules {
-  recency: Recency | null;
-  only: string[];
-  prefer: string[];
-  exclude: string[];
+export interface Choice<T extends string> {
+  value: T;
+  label: string;
+  hint: string;
 }
 
-export const MAX_SITES = 20;
-/** Pages the user may name for one run. */
-export const MAX_SOURCE_URLS = 10;
-
-export const NO_RULES: SourceRules = { recency: null, only: [], prefer: [], exclude: [] };
-
-const STYLES: readonly ReportStyle[] = [
-  "detailed",
-  "brief",
-  "comparison",
-  "literature",
-  "fact_check",
+export const MODES: readonly Choice<ResearchMode>[] = [
+  { value: "standard", label: "Standard", hint: "Answers in about a minute" },
+  { value: "deep", label: "Deep", hint: "A cited report in about 3 minutes" },
 ];
-const RECENCIES: readonly Recency[] = ["day", "week", "month", "year"];
-const LABEL = /^(?!-)[a-z0-9-]{1,63}(?<!-)$/;
 
-/**
- * `example.com` from `https://www.example.com/docs`, `*.example.com` or
- * `Example.com`; null for anything that is not a site name. The server
- * applies the same rule and refuses what fails it.
- */
-export function normalizeSite(value: string): string | null {
-  let text = value.trim().toLowerCase();
-  if (!text) return null;
-  if (text.includes("://")) {
-    try {
-      text = new URL(text).hostname;
-    } catch {
-      return null;
-    }
-  } else {
-    text = text.split("/", 1)[0].split(":", 1)[0];
-  }
-  text = text
-    .replace(/^\*\./, "")
-    .replace(/^www\./, "")
-    .replace(/\.$/, "");
-  const labels = text.split(".");
-  if (text.length > 253 || labels.length < 2) return null;
-  return labels.every((label) => LABEL.test(label)) ? text : null;
+export const FORMATS: readonly Choice<ResearchFormat>[] = [
+  { value: "chat", label: "Chat answer", hint: "A cited answer in the conversation" },
+  {
+    value: "detailed",
+    label: "Detailed report",
+    hint: "Findings, evidence and limits, in the report panel",
+  },
+  { value: "comparison", label: "Comparison", hint: "The options side by side, per criterion" },
+  {
+    value: "literature",
+    label: "Literature review",
+    hint: "Lines of research and what they found",
+  },
+  {
+    value: "fact_check",
+    label: "Fact-check",
+    hint: "A verdict, with the evidence for and against",
+  },
+];
+
+/** What a mode writes when nothing else was chosen. */
+export const DEFAULT_FORMAT: Record<ResearchMode, ResearchFormat> = {
+  standard: "chat",
+  deep: "detailed",
+};
+
+const MODE_VALUES = MODES.map((item) => item.value);
+const FORMAT_VALUES = FORMATS.map((item) => item.value);
+
+export function isMode(value: unknown): value is ResearchMode {
+  return MODE_VALUES.includes(value as ResearchMode);
 }
 
-/** An http(s) address, as the server accepts one for a page to read first. */
-export function isPageUrl(value: string): boolean {
-  const text = value.trim();
-  if (text.length > 2048 || !/^https?:\/\/\S+$/i.test(text)) return false;
-  try {
-    return Boolean(new URL(text).hostname);
-  } catch {
-    return false;
-  }
-}
-
-/** Whether any site or date rule is set. */
-export function hasRules(rules: SourceRules): boolean {
-  return Boolean(rules.recency || rules.only.length || rules.prefer.length || rules.exclude.length);
+export function isFormat(value: unknown): value is ResearchFormat {
+  return FORMAT_VALUES.includes(value as ResearchFormat);
 }
 
 /** One of the user's own sources -- an attached file or a page they named --
@@ -91,82 +71,80 @@ export interface UserSourceView {
   chars: number | null;
 }
 
-export interface SubQuestionView {
-  id: number;
-  text: string;
-  status: "pending" | "running" | "done" | "failed" | "skipped";
-  notes: number;
-  round: number;
-  summary: string;
-  error?: string | null;
+/** A source the engine kept after ranking. */
+export interface RankedSourceView {
+  url: string;
+  title: string;
+  host: string;
+  /** T1 primary or official, T2 reference or established news, T3 other. */
+  tier: string;
+  origin: string;
 }
 
-export interface ResearchProgress {
-  sources: number;
-  notes: number;
-  costUsd: number;
-  elapsedS: number;
-  maxSources: number;
-  maxCostUsd: number;
-  maxMinutes: number;
+export interface StageView {
+  stage: string;
+  label: string;
+  /** Seconds from the question when the stage started. */
+  startedS: number;
+}
+
+export interface TimingView {
+  stage: string;
+  endS: number;
+  /** "ok", or "deadline" when the stage's time ran out and its fallback ran. */
+  outcome: string;
 }
 
 export interface ResearchRunView {
-  /** The stage in progress, or the last one reached. */
-  stage: string | null;
-  done: string[];
-  estimate: { costUsd: number | null; limitedSources: boolean } | null;
-  plan: {
-    brief: string;
-    subQuestions: SubQuestionView[];
-    awaiting: boolean;
-    /** The pages the run will read first (editable while awaiting). */
-    sourceUrls: string[];
-    style: string;
-    /** The site and date rules, as sentences ("" for none). */
-    rules: string;
-  } | null;
-  progress: ResearchProgress | null;
-  reflection: {
-    saturated: boolean;
-    gaps: string[];
-    contradictions: { topic?: string; summary?: string }[];
-  } | null;
+  /** The conversation the run belongs to. */
+  sessionId: string | null;
+  mode: ResearchMode | null;
+  format: string | null;
+  budgetS: number;
+  /** When this client saw the run start (ms since the epoch). */
+  startedAt: number | null;
+  stages: StageView[];
+  queries: string[];
+  sources: RankedSourceView[];
+  evidence: { count: number; domains: number } | null;
+  subQuestions: string[];
+  /** Deep's interim brief, kept as the fallback answer. */
+  brief: string | null;
+  gaps: string[];
+  conflicts: string[];
   verification: {
-    checked: number;
-    supported: number;
-    partial: number;
-    unsupported: number;
-    judgeFailed: boolean;
+    cited: number;
+    matched: number;
+    unmatchedNumbers: number;
+    unconfirmed: number;
   } | null;
-  clarify: string[] | null;
+  finished: { timings: TimingView[]; credits: number; sources: number; report: boolean } | null;
+  searchErrors: string[];
   steering: string[];
-  limit: string | null;
-  draftChars: number;
   resumed: boolean;
   userSources: UserSourceView[];
-  /** What to research next, once the report is delivered. */
+  /** What to research next, once the answer is delivered. */
   followUps: string[];
 }
 
-export interface ResearchBudgets {
-  maxSources?: number;
-  maxMinutes?: number;
-  maxCostUsd?: number;
-}
-
 const EMPTY_RUN: ResearchRunView = {
-  stage: null,
-  done: [],
-  estimate: null,
-  plan: null,
-  progress: null,
-  reflection: null,
+  sessionId: null,
+  mode: null,
+  format: null,
+  budgetS: 0,
+  startedAt: null,
+  stages: [],
+  queries: [],
+  sources: [],
+  evidence: null,
+  subQuestions: [],
+  brief: null,
+  gaps: [],
+  conflicts: [],
   verification: null,
-  clarify: null,
+  finished: null,
+  searchErrors: [],
   steering: [],
-  limit: null,
-  draftChars: 0,
   resumed: false,
   userSources: [],
   followUps: [],
@@ -174,72 +152,53 @@ const EMPTY_RUN: ResearchRunView = {
 
 const STORAGE_KEY = "flow.research.options";
 
-interface StoredOptions {
-  preset: ResearchPreset;
-  budgets: ResearchBudgets;
-  style: ReportStyle;
-  rules: SourceRules;
+interface StoredChoice {
+  mode: ResearchMode | null;
+  format: ResearchFormat | null;
 }
 
-function sites(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  const found = value
-    .map((item) => (typeof item === "string" ? normalizeSite(item) : null))
-    .filter((item): item is string => item !== null);
-  return [...new Set(found)].slice(0, MAX_SITES);
-}
-
-function storedRules(value: unknown): SourceRules {
-  if (!value || typeof value !== "object") return NO_RULES;
-  const item = value as Record<string, unknown>;
-  return {
-    recency: RECENCIES.includes(item.recency as Recency) ? (item.recency as Recency) : null,
-    only: sites(item.only),
-    prefer: sites(item.prefer),
-    exclude: sites(item.exclude),
-  };
-}
-
-function loadOptions(): StoredOptions {
+/** The menus' last choice. Older builds stored `preset` and `style`, with a
+ * Quick depth and a Brief style that are now Standard and Chat answer. */
+function loadChoice(): StoredChoice {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    const parsed = raw
-      ? (JSON.parse(raw) as {
-          preset?: unknown;
-          budgets?: unknown;
-          style?: unknown;
-          rules?: unknown;
-        })
-      : {};
-    const preset =
-      parsed.preset === "quick" || parsed.preset === "deep" || parsed.preset === "standard"
-        ? parsed.preset
-        : "standard";
-    const budgets =
-      parsed.budgets && typeof parsed.budgets === "object"
-        ? (parsed.budgets as ResearchBudgets)
-        : {};
-    const style = STYLES.includes(parsed.style as ReportStyle)
-      ? (parsed.style as ReportStyle)
-      : "detailed";
-    return { preset, budgets, style, rules: storedRules(parsed.rules) };
+    const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    const mode = parsed.mode ?? (parsed.preset === "quick" ? "standard" : parsed.preset);
+    const format = parsed.format ?? (parsed.style === "brief" ? "chat" : parsed.style);
+    return { mode: isMode(mode) ? mode : null, format: isFormat(format) ? format : null };
   } catch {
     // Storage can be unavailable (private window, blocked site data).
-    return { preset: "standard", budgets: {}, style: "detailed", rules: NO_RULES };
+    return { mode: null, format: null };
   }
 }
 
-function saveOptions(options: StoredOptions): void {
+function saveChoice(choice: StoredChoice): void {
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(options));
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(choice));
   } catch {
-    // A preference that cannot be stored simply resets next time.
+    // A choice that cannot be stored resets to the defaults next time.
   }
 }
 
-function userSource(value: unknown): UserSourceView | null {
-  if (!value || typeof value !== "object") return null;
-  const item = value as Record<string, unknown>;
+function num(value: unknown, fallback = 0): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+function strings(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.map((item) => String(item ?? "")).filter((item) => item.trim())
+    : [];
+}
+
+function records(value: unknown): Record<string, unknown>[] {
+  return Array.isArray(value)
+    ? value.filter(
+        (item): item is Record<string, unknown> => Boolean(item) && typeof item === "object",
+      )
+    : [];
+}
+
+function userSource(item: Record<string, unknown>): UserSourceView | null {
   const status = String(item.status ?? "");
   if (status !== "read" && status !== "skipped" && status !== "failed") return null;
   return {
@@ -252,140 +211,99 @@ function userSource(value: unknown): UserSourceView | null {
   };
 }
 
-function num(value: unknown, fallback = 0): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
-}
-
-function strings(value: unknown): string[] {
-  return Array.isArray(value) ? value.map((item) => String(item)) : [];
-}
-
-function subQuestion(value: unknown): SubQuestionView | null {
-  if (!value || typeof value !== "object") return null;
-  const item = value as Record<string, unknown>;
-  const status = String(item.status ?? "pending");
-  return {
-    id: num(item.id),
-    text: String(item.text ?? ""),
-    status: (["pending", "running", "done", "failed", "skipped"].includes(status)
-      ? status
-      : "pending") as SubQuestionView["status"],
-    notes: num(item.notes),
-    round: num(item.round),
-    summary: String(item.summary ?? ""),
-    error: typeof item.error === "string" ? item.error : null,
-  };
-}
-
 export function applyResearchUpdate(
   run: ResearchRunView,
   kind: string,
   data: Record<string, unknown>,
 ): ResearchRunView {
   switch (kind) {
+    case "run":
+      return {
+        ...run,
+        mode: isMode(data.mode) ? data.mode : run.mode,
+        format: typeof data.format === "string" ? data.format : run.format,
+        budgetS: num(data.budget_s, run.budgetS),
+        startedAt: run.startedAt ?? Date.now(),
+      };
     case "stage": {
       const stage = String(data.stage ?? "");
-      if (data.status === "done") {
-        return { ...run, done: run.done.includes(stage) ? run.done : [...run.done, stage] };
-      }
-      return { ...run, stage };
-    }
-    case "estimate":
+      if (!stage || data.status === "done") return run;
+      const view = { stage, label: String(data.label ?? stage), startedS: num(data.elapsed_s) };
+      const known = run.stages.some((item) => item.stage === stage);
       return {
         ...run,
-        estimate: {
-          costUsd: typeof data.estimated_cost_usd === "number" ? data.estimated_cost_usd : null,
-          limitedSources: Boolean(data.limited_sources),
-        },
-      };
-    case "plan": {
-      const subQuestions = (Array.isArray(data.sub_questions) ? data.sub_questions : [])
-        .map(subQuestion)
-        .filter((item): item is SubQuestionView => item !== null);
-      return {
-        ...run,
-        clarify: null,
-        plan: {
-          brief: String(data.brief ?? ""),
-          subQuestions,
-          awaiting: Boolean(data.awaiting_confirmation),
-          sourceUrls: strings(data.source_urls),
-          style: typeof data.style === "string" ? data.style : "detailed",
-          rules: typeof data.source_rules === "string" ? data.source_rules : "",
-        },
+        stages: known
+          ? run.stages.map((item) => (item.stage === stage ? view : item))
+          : [...run.stages, view],
       };
     }
-    case "worker": {
-      const update = subQuestion(data);
-      if (!update || !run.plan) return run;
-      const known = run.plan.subQuestions.some((item) => item.id === update.id);
+    case "route":
+      return { ...run, queries: strings(data.queries).slice(0, 6) };
+    case "sources":
       return {
         ...run,
-        plan: {
-          ...run.plan,
-          subQuestions: known
-            ? run.plan.subQuestions.map((item) => (item.id === update.id ? update : item))
-            : [...run.plan.subQuestions, update],
-        },
+        sources: records(data.sources).map((item) => ({
+          url: String(item.url ?? ""),
+          title: String(item.title ?? ""),
+          host: String(item.host ?? ""),
+          tier: String(item.tier ?? "T3"),
+          origin: String(item.origin ?? "web"),
+        })),
       };
-    }
-    case "progress":
+    case "evidence":
+      return { ...run, evidence: { count: num(data.count), domains: num(data.domains) } };
+    case "plan":
       return {
         ...run,
-        progress: {
-          sources: num(data.sources),
-          notes: num(data.notes),
-          costUsd: num(data.cost_usd),
-          elapsedS: num(data.elapsed_s),
-          maxSources: num(data.max_sources),
-          maxCostUsd: num(data.max_cost_usd),
-          maxMinutes: num(data.max_minutes),
-        },
+        subQuestions: records(data.sub_questions)
+          .map((item) => String(item.text ?? ""))
+          .filter(Boolean),
       };
+    case "brief":
+      return { ...run, brief: typeof data.markdown === "string" ? data.markdown : null };
     case "reflection":
       return {
         ...run,
-        reflection: {
-          saturated: Boolean(data.saturated),
-          gaps: strings(data.gaps),
-          contradictions: Array.isArray(data.contradictions)
-            ? data.contradictions
-                .filter(
-                  (item): item is Record<string, unknown> =>
-                    Boolean(item) && typeof item === "object",
-                )
-                .map((item) => ({
-                  topic: typeof item.topic === "string" ? item.topic : undefined,
-                  summary: typeof item.summary === "string" ? item.summary : undefined,
-                }))
-            : [],
-        },
+        gaps: strings(data.gaps).slice(0, 5),
+        conflicts: strings(data.conflicts).slice(0, 5),
       };
     case "verification":
       return {
         ...run,
         verification: {
-          checked: num(data.checked),
-          supported: num(data.supported),
-          partial: num(data.partial),
-          unsupported: num(data.unsupported),
-          judgeFailed: Boolean(data.judge_failed),
+          cited: num(data.cited),
+          matched: num(data.matched),
+          unmatchedNumbers: num(data.unmatched_numbers),
+          unconfirmed: num(data.unconfirmed),
         },
       };
-    case "clarify":
-      return { ...run, clarify: strings(data.questions) };
+    case "finished":
+      return {
+        ...run,
+        finished: {
+          timings: records(data.timings).map((item) => ({
+            stage: String(item.stage ?? ""),
+            endS: num(item.end_s),
+            outcome: String(item.outcome ?? "ok"),
+          })),
+          credits: num(data.credits),
+          sources: num(data.sources),
+          report: Boolean(data.report),
+        },
+      };
+    case "search_error": {
+      const error = String(data.error ?? "").trim();
+      if (!error || run.searchErrors.includes(error)) return run;
+      return { ...run, searchErrors: [...run.searchErrors, error].slice(-3) };
+    }
     case "steer":
       return { ...run, steering: [...run.steering, String(data.text ?? "")] };
-    case "limit":
-      return { ...run, limit: String(data.reason ?? "budget") };
-    case "draft":
-      return { ...run, draftChars: num(data.chars) };
     case "resumed":
       return { ...run, resumed: true };
     case "user_sources":
       return {
         ...run,
-        userSources: (Array.isArray(data.sources) ? data.sources : [])
+        userSources: records(data.sources)
           .map(userSource)
           .filter((item): item is UserSourceView => item !== null),
       };
@@ -396,69 +314,67 @@ export function applyResearchUpdate(
   }
 }
 
+/** The default mode set in Settings -> Research. */
+function settingsMode(): ResearchMode {
+  const value = useApp.getState().bootstrap?.settings.research.default_preset;
+  return isMode(value) ? value : "standard";
+}
+
+/** The mode and format a run will use: the menus' choice, else the default
+ * mode from Settings and that mode's own format. */
+export function effectiveChoice(
+  choice: { mode: ResearchMode | null; format: ResearchFormat | null },
+  defaultMode: ResearchMode = settingsMode(),
+): { mode: ResearchMode; format: ResearchFormat } {
+  const mode = choice.mode ?? defaultMode;
+  return { mode, format: choice.format ?? DEFAULT_FORMAT[mode] };
+}
+
 interface ResearchRunState {
-  preset: ResearchPreset;
-  budgets: ResearchBudgets;
-  style: ReportStyle;
-  rules: SourceRules;
+  /** The menus' choice. A null mode is the default from Settings; a null
+   * format is the mode's own (Standard a chat answer, Deep a report). */
+  mode: ResearchMode | null;
+  format: ResearchFormat | null;
   run: ResearchRunView;
   resumable: ResumableResearch | null;
-  setPreset: (preset: ResearchPreset) => void;
-  setBudgets: (budgets: ResearchBudgets) => void;
-  setStyle: (style: ReportStyle) => void;
-  setRules: (rules: SourceRules) => void;
+  setMode: (mode: ResearchMode) => void;
+  setFormat: (format: ResearchFormat) => void;
+  /** Settings -> Research changed the default mode: the menu follows it. */
+  followDefaults: () => void;
   apply: (kind: string, data: Record<string, unknown>) => void;
-  startRun: () => void;
+  startRun: (sessionId: string | null) => void;
   setResumable: (value: ResumableResearch | null) => void;
-  /** The options the next prompt carries. */
+  /** The mode and format the next prompt carries. */
   options: () => ResearchRunOptions;
 }
 
-const initial = loadOptions();
-
-function stored(state: StoredOptions): StoredOptions {
-  const { preset, budgets, style, rules } = state;
-  return { preset, budgets, style, rules };
-}
+const initial = loadChoice();
 
 export const useResearchRun = create<ResearchRunState>((set, get) => ({
-  preset: initial.preset,
-  budgets: initial.budgets,
-  style: initial.style,
-  rules: initial.rules,
+  mode: initial.mode,
+  format: initial.format,
   run: EMPTY_RUN,
   resumable: null,
-  setPreset: (preset) => {
-    set({ preset });
-    saveOptions({ ...stored(get()), preset });
+  setMode: (mode) => {
+    set({ mode });
+    saveChoice({ mode, format: get().format });
   },
-  setBudgets: (budgets) => {
-    set({ budgets });
-    saveOptions({ ...stored(get()), budgets });
+  setFormat: (choice) => {
+    // Picking the mode's own format means "follow the mode" again.
+    const { mode } = effectiveChoice(get());
+    const format = choice === DEFAULT_FORMAT[mode] ? null : choice;
+    set({ format });
+    saveChoice({ mode: get().mode, format });
   },
-  setStyle: (style) => {
-    set({ style });
-    saveOptions({ ...stored(get()), style });
-  },
-  setRules: (rules) => {
-    set({ rules });
-    saveOptions({ ...stored(get()), rules });
+  followDefaults: () => {
+    set({ mode: null });
+    saveChoice({ mode: null, format: get().format });
   },
   apply: (kind, data) => set((state) => ({ run: applyResearchUpdate(state.run, kind, data) })),
-  startRun: () => set({ run: EMPTY_RUN, resumable: null }),
+  startRun: (sessionId) => set({ run: { ...EMPTY_RUN, sessionId }, resumable: null }),
   setResumable: (resumable) => set({ resumable }),
   options: () => {
-    const { preset, budgets, style, rules } = get();
-    return {
-      preset,
-      ...(budgets.maxSources ? { max_sources: budgets.maxSources } : {}),
-      ...(budgets.maxMinutes ? { max_minutes: budgets.maxMinutes } : {}),
-      ...(budgets.maxCostUsd !== undefined ? { max_cost_usd: budgets.maxCostUsd } : {}),
-      ...(style !== "detailed" ? { style } : {}),
-      ...(rules.recency ? { recency: rules.recency } : {}),
-      ...(rules.only.length ? { only_domains: rules.only } : {}),
-      ...(rules.prefer.length ? { prefer_domains: rules.prefer } : {}),
-      ...(rules.exclude.length ? { exclude_domains: rules.exclude } : {}),
-    };
+    const { mode, format } = effectiveChoice(get());
+    return { preset: mode, style: format };
   },
 }));

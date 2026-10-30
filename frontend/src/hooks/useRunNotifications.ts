@@ -69,19 +69,11 @@ export function useRunNotifications(enabled: boolean): void {
           state.mode,
           outcomeOf(),
           elapsed,
-          useResearchRun.getState().run.verification !== null,
+          useResearchRun.getState().run.finished?.report === true,
         );
         if (message) notify(message.title, message.body);
       }
     });
-    const stopResearch = useResearchRun.subscribe((state, previous) => {
-      if (state.run.plan?.awaiting && !previous.run.plan?.awaiting && away()) {
-        notify("Research plan ready", "Review the plan and start the research when you are ready.");
-      }
-    });
-    return () => {
-      stopSession();
-      stopResearch();
-    };
+    return stopSession;
   }, [enabled]);
 }

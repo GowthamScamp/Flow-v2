@@ -1851,319 +1851,15 @@
   color: var(--text-faint);
 }
 
-/* --- Research run dock (ADR-030) ---------------------------------------
-   Sits above the composer: the plan to review, the workers, the budget
-   spent, the sources read, and the verification of the delivered report. */
-.research-dock {
-  display: grid;
-  gap: var(--flow-space-2);
-  margin: 0 var(--flow-space-4) var(--flow-space-2);
-  padding: var(--flow-space-2) var(--flow-space-3);
-  border: 1px solid var(--line);
-  border-radius: var(--flow-radius-md);
-  background: var(--surface-raised);
-  box-shadow: var(--shadow-1);
-  font-size: var(--text-sm);
-}
-
-.research-dock > header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--flow-space-2);
-}
-
-.research-dock-toggle {
+/* --- Menus (ADR-040) ------------------------------------------------------
+   A pill that opens a list of choices, each with a line saying what it does,
+   in place of a native select whose list the operating system draws. */
+.menu-button {
+  position: relative;
   display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--text);
-  font-size: var(--text-sm);
 }
 
-.research-dock-toggle .collapsed {
-  transform: rotate(-90deg);
-}
-
-.research-dock-body {
-  display: grid;
-  gap: var(--flow-space-2);
-  max-height: 22rem;
-  overflow-y: auto;
-}
-
-.research-resume {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--flow-space-2);
-  color: var(--text-soft);
-}
-
-.research-resume svg {
-  color: var(--warning);
-}
-
-.research-resume button,
-.research-clarify button,
-.research-plan-add,
-.research-plan-row button {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 8px;
-  border: 1px solid var(--line);
-  border-radius: var(--flow-radius-xs);
-  background: var(--surface);
-  color: var(--text-soft);
-  font-size: var(--text-sm);
-}
-
-.research-resume button:hover,
-.research-clarify button:hover,
-.research-plan-add:hover,
-.research-plan-row button:hover:not(:disabled) {
-  border-color: var(--line-strong);
-  color: var(--text);
-}
-
-.research-chip {
-  padding: 1px 8px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  color: var(--text-soft);
-  font-size: var(--text-xs);
-}
-
-.research-chip.warning {
-  border-color: color-mix(in srgb, var(--warning) 45%, var(--line));
-  color: var(--warning);
-}
-
-.research-clarify {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--flow-space-2);
-  color: var(--text-soft);
-}
-
-.research-clarify p {
-  margin: 0;
-}
-
-.research-plan-editor {
-  display: grid;
-  gap: var(--flow-space-2);
-}
-
-.research-plan-editor label,
-.research-plan-editor fieldset {
-  display: grid;
-  gap: 4px;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  color: var(--text-soft);
-}
-
-.research-plan-editor legend {
-  padding: 0;
-  margin-bottom: 4px;
-}
-
-.research-plan-editor textarea,
-.research-plan-row input {
-  width: 100%;
-  min-width: 0;
-  padding: 4px 6px;
-  border: 1px solid var(--line);
-  border-radius: var(--flow-radius-xs);
-  background: var(--surface);
-  color: var(--text);
-  font: inherit;
-}
-
-.research-plan-row {
-  display: flex;
-  gap: 4px;
-}
-
-.research-plan-add {
-  justify-self: start;
-}
-
-.research-plan-actions {
-  position: sticky;
-  bottom: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px var(--flow-space-3);
-  padding: var(--flow-space-2) 0 2px;
-  border-top: 1px solid var(--line);
-  background: var(--surface-raised);
-}
-
-.research-plan-actions .research-note {
-  flex: 1 1 14rem;
-}
-
-.research-start {
-  justify-self: start;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 12px;
-  border: 1px solid var(--flow-accent-600);
-  border-radius: var(--flow-radius-sm);
-  background: var(--flow-accent-600);
-  color: var(--accent-ink);
-  font-weight: 600;
-}
-
-.research-start:disabled {
-  border-color: var(--line);
-  background: var(--surface-subtle);
-  color: var(--text-faint);
-}
-
-.research-note {
-  margin: 0;
-  color: var(--text-faint);
-  font-size: var(--text-xs);
-  line-height: var(--leading-snug);
-}
-
-.research-subquestions {
-  display: grid;
-  gap: 3px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.research-subquestions li {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 6px;
-  color: var(--text-soft);
-}
-
-.research-subquestions li.done svg {
-  color: var(--success);
-}
-
-.research-subquestions li.failed svg {
-  color: var(--danger);
-}
-
-.research-subquestions li.running {
-  color: var(--text);
-}
-
-.research-subquestions small {
-  color: var(--text-faint);
-}
-
-.research-meters {
-  display: grid;
-  gap: 3px;
-}
-
-.research-meter {
-  display: grid;
-  grid-template-columns: 4rem minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--flow-space-2);
-  color: var(--text-soft);
-  font-size: var(--text-xs);
-}
-
-.research-meter progress {
-  width: 100%;
-  accent-color: var(--accent);
-}
-
-.research-sources-live {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.research-sources-live li {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  max-width: 16rem;
-  padding: 2px 8px;
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  color: var(--text-soft);
-  font-size: var(--text-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.research-sources-live span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.research-favicon {
-  flex: none;
-  border-radius: 2px;
-  color: var(--text-faint);
-}
-
-.research-contradictions,
-.research-steering {
-  display: grid;
-  gap: 3px;
-  color: var(--text-soft);
-}
-
-.research-contradictions strong {
-  color: var(--warning);
-}
-
-.research-contradictions ul,
-.research-steering ul {
-  margin: 0;
-  padding-left: 1.1rem;
-}
-
-.research-verification {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  color: var(--text);
-}
-
-.research-verification svg {
-  color: var(--success);
-}
-
-/* Research options as pills in the composer's toolbar. A select keeps its
-   native list; only its frame is the pill's. */
-.research-options {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--flow-space-1);
-}
-
-.research-pill {
+.menu-button-trigger {
   height: var(--row-sm);
   display: inline-flex;
   align-items: center;
@@ -2181,243 +1877,306 @@
     border-color var(--motion-fast) var(--ease-standard);
 }
 
-.research-pill:hover,
-.research-pill:focus-within {
+.menu-button-trigger:hover,
+.menu-button-trigger:focus-visible,
+.menu-button-trigger.open {
   border-color: var(--line-strong);
   background: var(--surface-subtle);
   color: var(--text);
 }
 
-.research-pill > select {
-  appearance: none;
-  border: 0;
-  padding: 0 14px 0 0;
-  margin-right: -14px;
-  outline: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
+.menu-button-trigger.open {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+
+.menu-button-chevron {
+  color: var(--text-faint);
+}
+
+.menu-list {
+  position: absolute;
+  z-index: var(--z-popover);
+  left: 0;
+  width: max-content;
+  min-width: 15rem;
+  max-width: min(22rem, calc(100vw - var(--flow-space-6)));
+  display: grid;
+  gap: 2px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--flow-radius-md);
+  padding: var(--flow-space-1);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-menu);
+}
+
+.menu-list.above {
+  bottom: calc(100% + 6px);
+}
+
+.menu-list.below {
+  top: calc(100% + 6px);
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: var(--flow-space-3);
+  border-radius: var(--flow-radius-sm);
+  padding: 7px var(--flow-space-2) 7px var(--flow-space-3);
+  color: var(--text);
   cursor: pointer;
+  outline: 0;
 }
 
-.research-pill > svg:last-child {
-  pointer-events: none;
+.menu-item:hover,
+.menu-item:focus-visible {
+  background: var(--surface-subtle);
 }
 
-.research-popover > summary {
+.menu-item:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.menu-item-text {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  gap: 1px;
+}
+
+.menu-item-label {
+  font-size: var(--text-base);
+  font-weight: 550;
+}
+
+.menu-item-hint {
+  color: var(--text-faint);
+  font-size: var(--text-sm);
+  line-height: var(--leading-snug);
+}
+
+.menu-item-check {
+  flex: 0 0 auto;
+  color: var(--accent);
+  visibility: hidden;
+}
+
+.menu-item.checked .menu-item-check {
+  visibility: visible;
+}
+
+/* Research's Mode and Format menus in the composer's toolbar. */
+.research-options {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--flow-space-1);
+}
+
+/* --- A research run under its question (ADR-040) ---------------------------
+   The chat activity block's frame and head, with the run's clock, Stop and
+   the basis of the answer beside the head. */
+.research-activity.live {
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
+}
+
+.research-activity-head {
+  display: flex;
+  align-items: center;
+  gap: var(--flow-space-2);
+  padding-right: var(--flow-space-2);
+}
+
+.research-activity-head > .activity-head {
+  min-width: 0;
+  flex: 1;
+}
+
+.research-activity-stage {
+  margin-left: var(--flow-space-2);
+  color: var(--text-faint);
+  font-weight: 450;
+}
+
+.research-activity-clock {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.research-activity-stop {
+  flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  list-style: none;
-  cursor: pointer;
-}
-
-.research-popover > summary::-webkit-details-marker {
-  display: none;
-}
-
-.research-popover[open] {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
-  background: var(--accent-soft);
-  color: var(--text);
-}
-
-/* The panel opens above the composer box, on its left edge, like a menu: it
-   is placed against `.composer-row`, not the pill, so it never runs off the
-   window whatever the pill's position. */
-.research-popover-panel {
-  position: absolute;
-  z-index: var(--z-transcript-float);
-  bottom: calc(100% + var(--flow-space-2));
-  left: var(--flow-space-2);
-  width: min(34rem, calc(100% - var(--flow-space-4)));
-  max-height: min(28rem, 60vh);
-  display: grid;
-  gap: var(--flow-space-2);
-  overflow-y: auto;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--flow-radius-md);
-  padding: var(--flow-space-3);
-  background: var(--surface-raised);
-  box-shadow: var(--shadow-menu);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 2px 10px;
+  background: var(--surface);
   color: var(--text-soft);
   font-size: var(--text-xs);
-  font-weight: 400;
-  white-space: normal;
-  cursor: auto;
+  font-weight: 550;
 }
 
-.research-budgets .research-popover-panel {
-  width: min(18rem, calc(100% - var(--flow-space-4)));
+.research-activity-stop:hover {
+  border-color: var(--danger);
+  color: var(--danger);
 }
 
-.research-budgets .research-popover-panel label {
+.research-basis-chip {
+  flex: 0 0 auto;
+  border-radius: 999px;
+  padding: 2px 8px;
+  background: var(--surface-subtle);
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.research-basis-chip.externally_verified {
+  background: color-mix(in srgb, var(--success) 14%, var(--surface));
+  color: var(--success);
+}
+
+.research-basis-chip.mixed {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.research-basis-chip.model_knowledge,
+.research-basis-chip.verification_unavailable {
+  background: color-mix(in srgb, var(--warning) 14%, var(--surface));
+  color: var(--warning);
+}
+
+.research-activity-body {
+  display: grid;
+  gap: var(--flow-space-2);
+  border-top: 1px solid var(--line);
+  padding: var(--flow-space-2) var(--flow-space-3) var(--flow-space-3);
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+}
+
+.research-activity-meta {
+  margin: 0;
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+}
+
+.research-stages {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.research-stages li {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--flow-space-2);
+  gap: 7px;
 }
 
-.research-popover-panel select,
-.research-budgets input {
-  padding: 2px 4px;
-  border: 1px solid var(--line);
-  border-radius: var(--flow-radius-xs);
-  background: var(--surface);
+.research-stages li.done svg {
+  color: var(--success);
+}
+
+.research-stages li.active {
   color: var(--text);
-  font-size: var(--text-xs);
+  font-weight: 550;
 }
 
-.research-budgets input {
-  width: 6rem;
+.research-stages li.active svg {
+  color: var(--accent);
 }
 
-.research-budgets p {
-  margin: 0;
-  color: var(--text-faint);
+.research-stages li.cut svg,
+.research-stages li.cut small {
+  color: var(--warning);
 }
 
-/* Source rules: three site lists and a recency window, as chips in a field
-   that reads like one input. */
-.research-rules-badge {
-  margin-left: 6px;
-  padding: 0 6px;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--text);
-}
-
-.research-source-rules[open] {
-  gap: var(--flow-space-2);
-}
-
-.research-site-field {
-  display: grid;
-  grid-template-columns: 7.5rem minmax(0, 1fr);
-  align-items: start;
-  gap: 2px var(--flow-space-2);
-}
-
-.research-site-label {
-  padding-top: 6px;
-  color: var(--text-soft);
-}
-
-.research-site-field > select {
-  justify-self: start;
-  margin-top: 2px;
-}
-
-.research-site-hint {
-  grid-column: 2;
-  margin: 0;
+.research-stages small {
   color: var(--text-faint);
   font-size: var(--text-xs);
 }
 
-.research-rules-footer {
-  display: grid;
-  justify-items: start;
-  gap: var(--flow-space-2);
-  padding-left: calc(7.5rem + var(--flow-space-2));
+.research-stage-at {
+  margin-left: auto;
+  font-family: var(--flow-font-code);
+  font-variant-numeric: tabular-nums;
 }
 
-.research-site-input {
+.research-activity-queries {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
   gap: 4px;
-  min-height: var(--row-sm);
-  padding: 3px 4px;
-  border: 1px solid var(--line);
-  border-radius: var(--flow-radius-xs);
-  background: var(--surface);
-  cursor: text;
 }
 
-.research-site-input:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent);
-}
-
-.research-site-input input {
-  flex: 1 1 7rem;
-  min-width: 5rem;
-  padding: 2px;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--text);
-  font-size: var(--text-xs);
-}
-
-.research-site-chip {
+.research-query {
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  padding: 1px 2px 1px 8px;
+  gap: 4px;
+  overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 999px;
-  background: var(--surface-subtle);
-  color: var(--text);
-}
-
-.research-site-chip button {
-  display: inline-grid;
-  place-items: center;
-  width: 16px;
-  height: 16px;
-  padding: 0;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--text-faint);
-}
-
-.research-site-chip button:hover {
-  background: var(--line);
-  color: var(--text);
-}
-
-/* Outranks `.research-budgets p`, which would paint the error faint. */
-p.research-site-error {
-  grid-column: 2;
-  margin: 0;
-  color: var(--danger);
-  font-size: var(--text-xs);
-}
-
-.research-rules-clear {
-  justify-self: start;
-  padding: 2px 8px;
-  border: 1px solid var(--line);
-  border-radius: var(--flow-radius-xs);
-  background: var(--surface);
+  padding: 1px 8px;
   color: var(--text-soft);
   font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.research-rules-clear:hover {
-  border-color: var(--line-strong);
+.research-activity-section {
+  display: grid;
+  gap: 4px;
+}
+
+.research-activity-section > strong {
   color: var(--text);
+  font-size: var(--text-xs);
+  font-weight: 600;
 }
 
-/* The plan review's pages to read first, and the run's own sources. */
-.research-pages .research-plan-row {
+.research-activity-section ul,
+.research-activity-section ol {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+  padding-left: var(--flow-space-4);
+}
+
+.research-subquestions li {
+  line-height: var(--leading-snug);
+}
+
+.research-ranked {
+  padding-left: 0;
+  list-style: none;
+}
+
+.research-activity-section .research-ranked {
+  padding-left: 0;
+}
+
+.research-ranked a,
+.research-ranked span {
+  min-width: 0;
+  display: flex;
   align-items: center;
+  gap: 6px;
+  color: var(--text-soft);
+  text-decoration: none;
 }
 
-.research-pages p.research-site-error {
-  grid-column: auto;
+.research-ranked a:hover .research-ranked-title {
+  color: var(--accent);
+  text-decoration: underline;
 }
 
-.research-pages .research-plan-row > svg {
-  flex: none;
-  color: var(--text-faint);
-}
-
-.research-page-url {
-  flex: 1;
+.research-ranked-title {
   min-width: 0;
   overflow: hidden;
   color: var(--text);
@@ -2425,46 +2184,81 @@ p.research-site-error {
   white-space: nowrap;
 }
 
-.research-rules-line {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  color: var(--text-soft);
+.research-ranked small {
+  flex: 0 0 auto;
+  color: var(--text-faint);
   font-size: var(--text-xs);
 }
 
-.research-rules-line svg {
-  flex: none;
+.research-tier {
+  flex: 0 0 auto;
+  margin-left: auto;
+  border-radius: var(--flow-radius-xs);
+  padding: 0 5px;
+  background: var(--surface-subtle);
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+}
+
+.research-tier.T1 {
+  background: color-mix(in srgb, var(--success) 14%, var(--surface));
+  color: var(--success);
+}
+
+.research-tier.T2 {
+  background: var(--accent-soft);
   color: var(--accent);
 }
 
-.research-user-sources {
-  display: grid;
-  gap: 3px;
-  color: var(--text-soft);
+.research-activity-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  line-height: var(--leading-snug);
+}
+
+.research-activity-line svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
+
+.research-activity-line.warning {
+  color: var(--warning);
+}
+
+.research-activity-line.faint {
+  color: var(--text-faint);
+}
+
+.research-verification svg {
+  color: var(--success);
+}
+
+.research-brief summary {
+  color: var(--text);
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.research-brief[open] summary {
+  margin-bottom: var(--flow-space-2);
 }
 
 .research-user-sources ul {
-  display: grid;
-  gap: 2px;
-  margin: 0;
-  padding: 0;
+  padding-left: 0;
   list-style: none;
 }
 
 .research-user-sources li {
-  display: grid;
-  grid-template-columns: auto minmax(0, auto) minmax(0, 1fr);
+  min-width: 0;
+  display: flex;
   align-items: center;
   gap: 6px;
 }
 
-.research-user-sources li > svg {
-  color: var(--text-faint);
-}
-
 .research-user-source-name {
+  min-width: 0;
   overflow: hidden;
   color: var(--text);
   text-overflow: ellipsis;
@@ -2472,12 +2266,11 @@ p.research-site-error {
 }
 
 .research-user-source-status {
+  flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  min-width: 0;
   color: var(--text-faint);
-  font-size: var(--text-xs);
 }
 
 .research-user-sources li.read .research-user-source-status svg {
@@ -2493,7 +2286,10 @@ p.research-site-error {
 .research-follow-ups {
   display: grid;
   gap: 4px;
+  border-top: 1px solid var(--line);
+  padding: var(--flow-space-2) var(--flow-space-3) var(--flow-space-3);
   color: var(--text-soft);
+  font-size: var(--text-sm);
 }
 
 .research-follow-ups ul {
@@ -2530,21 +2326,81 @@ p.research-site-error {
   background: var(--accent-soft);
 }
 
-@media (max-width: 820px) {
-  .research-site-field {
-    grid-template-columns: minmax(0, 1fr);
-  }
+/* Research cut off by closing the app, offered again above the composer. */
+.research-resume {
+  display: flex;
+  align-items: center;
+  gap: var(--flow-space-2);
+  margin: 0 auto var(--flow-space-2);
+  width: min(var(--chat-measure), calc(100% - var(--flow-space-6)));
+  border: 1px solid var(--line);
+  border-radius: var(--flow-radius-md);
+  padding: var(--flow-space-2) var(--flow-space-3);
+  background: var(--surface-raised);
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+}
 
-  .research-site-label {
-    padding-top: 0;
-  }
+.research-resume svg {
+  flex: 0 0 auto;
+  color: var(--warning);
+}
 
-  .research-site-error,
-  .research-site-hint {
-    grid-column: 1;
-  }
+.research-resume span {
+  min-width: 0;
+  flex: 1;
+}
 
-  .research-rules-footer {
-    padding-left: 0;
-  }
+.research-resume button {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--flow-radius-sm);
+  padding: 3px 10px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--text-sm);
+}
+
+.research-resume button:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* The research empty state: the two modes in a line, and web search to set up. */
+.research-empty {
+  display: grid;
+  gap: var(--flow-space-2);
+  justify-items: center;
+}
+
+.research-empty p {
+  margin: 0;
+}
+
+.research-empty-setup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--flow-space-2);
+  color: var(--text-faint);
+  font-size: var(--text-sm);
+}
+
+.research-empty-setup button {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 3px 12px;
+  background: var(--surface);
+  color: var(--accent);
+  font-size: var(--text-sm);
+  font-weight: 550;
+}
+
+.research-empty-setup button:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
 }

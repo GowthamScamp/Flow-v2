@@ -704,32 +704,6 @@
   color: var(--danger);
 }
 
-.research-basis {
-  min-height: 2.55rem;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--flow-space-2);
-  border-bottom: 1px solid var(--line);
-  padding: 6px var(--flow-space-3);
-  background: color-mix(in srgb, var(--accent) 5%, var(--surface));
-  color: var(--text-soft);
-  font-size: var(--text-sm);
-}
-
-.research-basis strong {
-  flex: 0 0 auto;
-  color: var(--accent);
-}
-
-.research-basis-externally_verified strong {
-  color: var(--success);
-}
-
-.research-basis-verification_unavailable strong {
-  color: var(--warning);
-}
-
 .task-center-trigger {
   position: fixed;
   z-index: var(--z-floating);

@@ -502,7 +502,11 @@ export function Workbench({
       onClose={() => navigate(location.pathname)}
     />
   ) : (
-    <Conversation workspaceId={conversationWorkspaceId} modelChip={modelChip} />
+    <Conversation
+      workspaceId={conversationWorkspaceId}
+      modelChip={modelChip}
+      onOpenSettings={onOpenSettings}
+    />
   );
 
   const workArea = compact ? (

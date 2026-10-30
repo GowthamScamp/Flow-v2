@@ -12,7 +12,8 @@ import { ActivityBlock } from "./ActivityBlock";
 import { ToolCallCard } from "./ToolCallCard";
 import { VerificationCard } from "./VerificationCard";
 import { Composer } from "./Composer";
-import { ResearchRunDock } from "./research/ResearchRunDock";
+import { RESEARCH_ROW, ResearchActivity, ResearchResume } from "./research/ResearchActivity";
+import { useResearchRun } from "../store/researchRun";
 import { MarkdownMessage } from "./MarkdownMessage";
 
 /** Within this of the end, the reader is "at the latest" and it follows again. */
@@ -47,13 +48,26 @@ const STARTERS: Record<"chat" | "coding" | "research", string[]> = {
 export function Conversation({
   workspaceId,
   modelChip,
+  onOpenSettings,
 }: {
   workspaceId?: string;
   /** The model this conversation's messages go to, shown beside Send. */
   modelChip?: React.ReactNode;
+  /** Opens Settings at a section ("research" for web search). */
+  onOpenSettings?: (section?: string) => void;
 }) {
-  // Rows, not items: a reply's thinking, searching and reading share one row.
-  const rowKeys = useSession(useShallow((state) => transcriptRowKeys(state.timeline)));
+  // Rows, not items: a reply's thinking, searching and reading share one row,
+  // and a research run's progress is one row under its question.
+  const researchFor = useResearchRun((state) => (state.run.mode ? state.run.sessionId : undefined));
+  const rowKeys = useSession(
+    useShallow((state) =>
+      withResearchRow(
+        transcriptRowKeys(state.timeline),
+        state.timeline,
+        state.mode === "research" && researchFor === state.sessionId,
+      ),
+    ),
+  );
   const waiting = useSession(waitingForReply);
   const connected = useSession((state) => state.connected);
   const reconnectAttempt = useSession((state) => state.reconnectAttempt);
@@ -62,9 +76,6 @@ export function Conversation({
   const sessionId = useSession((state) => state.sessionId);
   const transportEnabled = useSession((state) => state.transportEnabled);
   const mode = useSession((state) => state.mode);
-  const researchBasis = useSession((state) => state.researchBasis);
-  const researchWebAvailable = useSession((state) => state.researchWebAvailable);
-  const researchWarning = useSession((state) => state.researchWarning);
   const usage = useSession((state) => state.usage);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const transcriptRef = useRef<HTMLDivElement>(null);
@@ -93,7 +104,7 @@ export function Conversation({
       // A header row. A live block is expanded and much taller, but that is
       // one row at the tail that `measureElement` corrects on its first frame,
       // whereas every finished block in the transcript is collapsed.
-      if (key.startsWith(ACTIVITY_PREFIX)) return 44;
+      if (key.startsWith(ACTIVITY_PREFIX) || key === RESEARCH_ROW) return 44;
       const item = useSession.getState().timeline.find((entry) => entry.id === key);
       if (item?.kind === "tool") return 112;
       if (item?.kind === "assistant") return 150;
@@ -250,17 +261,6 @@ export function Conversation({
           </button>
         </div>
       )}
-      {mode === "research" && (
-        <div className={`research-basis research-basis-${researchBasis}`} role="status">
-          <strong>{researchBasisLabel(researchBasis)}</strong>
-          <span>
-            {researchWarning ??
-              (researchWebAvailable
-                ? "Web verification is available for this run."
-                : "Answers use model knowledge unless web verification is configured. Citations will not be invented.")}
-          </span>
-        </div>
-      )}
       {contextRatio >= 0.8 && (
         <div className={`context-warning ${contextRatio >= 0.95 ? "critical" : ""}`}>
           Context is {Math.round(contextRatio * 100)}% full. Flow will preserve the plan, recent
@@ -287,7 +287,10 @@ export function Conversation({
             (sessionId && !connected ? (
               <RestoringTranscript />
             ) : (
-              <EmptyState ready={connected || (transportEnabled && !sessionId)} />
+              <EmptyState
+                ready={connected || (transportEnabled && !sessionId)}
+                onOpenSettings={onOpenSettings}
+              />
             ))}
           {rows.getVirtualItems().map((virtualRow) => {
             const id = rowKeys[virtualRow.index];
@@ -299,7 +302,11 @@ export function Conversation({
                 className="virtual-transcript-row"
                 style={{ transform: `translateY(${virtualRow.start}px)` }}
               >
-                {id.startsWith(ACTIVITY_PREFIX) ? (
+                {id === RESEARCH_ROW ? (
+                  <div className="transcript-item transcript-activity">
+                    <ResearchActivity />
+                  </div>
+                ) : id.startsWith(ACTIVITY_PREFIX) ? (
                   <div className="transcript-item transcript-activity">
                     <ActivityBlock firstId={id.slice(ACTIVITY_PREFIX.length)} />
                   </div>
@@ -337,7 +344,7 @@ export function Conversation({
           </button>
         </div>
       )}
-      {mode === "research" && <ResearchRunDock />}
+      {mode === "research" && <ResearchResume />}
       <Composer workspaceId={workspaceId} modelChip={modelChip} />
     </div>
   );
@@ -430,7 +437,13 @@ function RestoringTranscript() {
   );
 }
 
-function EmptyState({ ready }: { ready: boolean }) {
+function EmptyState({
+  ready,
+  onOpenSettings,
+}: {
+  ready: boolean;
+  onOpenSettings?: (section?: string) => void;
+}) {
   const mode = useSession((state) => state.mode);
   const researchWebAvailable = useSession((state) => state.researchWebAvailable);
   const setDraft = useComposer((state) => state.setDraft);
@@ -454,15 +467,30 @@ function EmptyState({ ready }: { ready: boolean }) {
           In the project {inProject.name}
         </p>
       )}
-      <p>
-        {kind === "research"
-          ? researchWebAvailable
-            ? "Ask a question and Flow can fetch, read, and cite sources gathered during this run."
-            : "Ask any question. Flow will answer from model knowledge, label the basis, and avoid fabricated citations."
-          : kind === "chat"
+      {kind === "research" ? (
+        <div className="research-empty">
+          <p>
+            <strong>Standard</strong> answers in about a minute; <strong>Deep</strong> writes a
+            cited report in about three. Choose a chat answer or a report under Format.
+          </p>
+          {!researchWebAvailable && (
+            <p className="research-empty-setup">
+              No web search is set up, so answers come from model knowledge, labelled as such.
+              {onOpenSettings && (
+                <button type="button" onClick={() => onOpenSettings("research")}>
+                  Set up web search
+                </button>
+              )}
+            </p>
+          )}
+        </div>
+      ) : (
+        <p>
+          {kind === "chat"
             ? "Think out loud, draft, and explore ideas. No workspace or tools, just the conversation."
             : "Ask for a code change or repository analysis. Flow keeps its plan, tool trace, and approvals visible."}
-      </p>
+        </p>
+      )}
       <div className="starter-chips">
         {STARTERS[kind].map((text) => (
           <button key={text} onClick={() => setDraft(text)}>
@@ -474,13 +502,20 @@ function EmptyState({ ready }: { ready: boolean }) {
   );
 }
 
-function researchBasisLabel(
-  basis: "model_knowledge" | "externally_verified" | "mixed" | "verification_unavailable",
-): string {
-  if (basis === "externally_verified") return "Externally verified";
-  if (basis === "mixed") return "Mixed evidence";
-  if (basis === "verification_unavailable") return "Verification unavailable";
-  return "Model knowledge";
+/** The research block's row, right after the last question: the run on
+ * screen answers it. */
+function withResearchRow(keys: string[], timeline: TimelineItem[], show: boolean): string[] {
+  if (!show) return keys;
+  let last: string | undefined;
+  for (let index = timeline.length - 1; index >= 0; index -= 1) {
+    if (timeline[index].kind === "user") {
+      last = timeline[index].id;
+      break;
+    }
+  }
+  const at = last === undefined ? -1 : keys.indexOf(last);
+  if (at < 0) return keys;
+  return [...keys.slice(0, at + 1), RESEARCH_ROW, ...keys.slice(at + 1)];
 }
 
 /**

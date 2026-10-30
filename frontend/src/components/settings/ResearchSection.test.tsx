@@ -24,6 +24,8 @@ function settings(): AppSettings {
       fallback_enabled: true,
       fallback_cooldown_seconds: 120,
       default_preset: "standard",
+      default_format: "chat",
+      max_cost_usd: 0.5,
       review_plan: true,
       clarify: true,
       worker_provider_id: null,
@@ -125,5 +127,45 @@ describe("ResearchSection selection", () => {
     expect(onSelectProfile).toHaveBeenCalledWith(
       expect.objectContaining({ selected_search_profile_id: "sx", search_backend: "searxng" }),
     );
+  });
+});
+
+describe("ResearchSection research runs", () => {
+  function showRuns() {
+    const setDraft = vi.fn();
+    render(
+      <ResearchSection
+        bootstrap={{ search_profiles: [], providers: [] } as unknown as Bootstrap}
+        refresh={vi.fn()}
+        draft={settings()}
+        setDraft={setDraft}
+        onDeactivate={vi.fn()}
+      />,
+    );
+    return { setDraft };
+  }
+
+  it("offers the two timed modes and a spend cap, and no plan review", () => {
+    const { setDraft } = showRuns();
+
+    const mode = screen.getByLabelText("Default mode");
+    expect(
+      within(mode)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["Standard · about a minute", "Deep · about 3 minutes"]);
+    fireEvent.change(mode, { target: { value: "deep" } });
+    expect(setDraft).toHaveBeenLastCalledWith(
+      expect.objectContaining({ research: expect.objectContaining({ default_preset: "deep" }) }),
+    );
+
+    fireEvent.change(screen.getByLabelText("Spend cap per run (US$, API models)"), {
+      target: { value: "1.25" },
+    });
+    expect(setDraft).toHaveBeenLastCalledWith(
+      expect.objectContaining({ research: expect.objectContaining({ max_cost_usd: 1.25 }) }),
+    );
+    expect(screen.queryByText(/plan for approval/i)).toBeNull();
+    expect(screen.queryByText(/clarifying questions/i)).toBeNull();
   });
 });

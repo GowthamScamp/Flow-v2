@@ -298,7 +298,14 @@ export interface AppSettings {
     fetch_timeout_seconds: number;
     fallback_enabled: boolean;
     fallback_cooldown_seconds: number;
-    default_preset: "quick" | "standard" | "deep";
+    /** Standard answers within a minute, Deep within three (ADR-040). */
+    default_preset: "standard" | "deep";
+    /** The format when a client chooses none (API v1; the app sends its own). */
+    default_format: "chat" | "detailed" | "comparison" | "literature" | "fact_check";
+    /** US$ one research run may spend on an API model. */
+    max_cost_usd: number;
+    /** Retired with plan review and clarifying questions; kept so saved
+     * settings round-trip. */
     review_plan: boolean;
     clarify: boolean;
     worker_provider_id: string | null;

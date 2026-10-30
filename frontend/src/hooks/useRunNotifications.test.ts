@@ -1,6 +1,5 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useResearchRun } from "../store/researchRun";
 import { useSession } from "../store/session";
 import { LONG_RUN_MS, runEndedMessage, useRunNotifications } from "./useRunNotifications";
 
@@ -54,29 +53,6 @@ describe("run notifications", () => {
     renderHook(() => useRunNotifications(false));
     run(LONG_RUN_MS * 2);
     expect(notify).not.toHaveBeenCalled();
-  });
-
-  it("calls you back when a research plan waits for review", () => {
-    renderHook(() => useRunNotifications(true));
-    act(() =>
-      useResearchRun.setState((state) => ({
-        run: {
-          ...state.run,
-          plan: {
-            brief: "b",
-            subQuestions: [],
-            awaiting: true,
-            sourceUrls: [],
-            style: "detailed",
-            rules: "",
-          },
-        },
-      })),
-    );
-    expect(notify).toHaveBeenCalledWith(
-      "Research plan ready",
-      "Review the plan and start the research when you are ready.",
-    );
   });
 
   it("words each ending for what happened, and skips a stop you made", () => {
