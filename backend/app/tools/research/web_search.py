@@ -9,9 +9,10 @@ from __future__ import annotations
 
 from typing import Any, ClassVar
 
-from ...search.base import search_with
+from ...search.base import SearchFilters, search_with
 from ..base import Tool, ToolContext, ToolResult
 from .scholarly import ranked_search_lines
+from .web_time import within_web_budget
 
 
 class WebSearchTool(Tool):
@@ -44,6 +45,9 @@ class WebSearchTool(Tool):
         self._searched.clear()
 
     async def execute(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+        return await within_web_budget(ctx, lambda: self._search(args, ctx))
+
+    async def _search(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         if ctx.search_provider is None:
             return ToolResult.failure("no search provider is configured for this run.")
         query = str(args["query"]).strip()
@@ -64,6 +68,8 @@ class WebSearchTool(Tool):
         if policy is not None and not policy.active:
             policy = None
         filters = policy.filters() if policy is not None else None
+        if ctx.search_hints is not None:
+            filters = (filters or SearchFilters()).tuned(ctx.search_hints)
         try:
             results = await search_with(
                 ctx.search_provider, query, max_results=max_results, filters=filters

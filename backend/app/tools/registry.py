@@ -18,6 +18,7 @@ import json
 import re
 import time
 from contextvars import ContextVar
+from dataclasses import replace
 from typing import Any
 
 from .base import (
@@ -102,6 +103,14 @@ class ToolRegistry:
         for tool in self._tools.values():
             if isinstance(tool, TurnScoped):
                 tool.start_turn()
+        if self._ctx.web_budget is not None:
+            self._ctx.web_budget.reset()
+
+    @property
+    def web_budget_spent(self) -> bool:
+        """True once this turn's time on the web has run out (chat)."""
+        budget = self._ctx.web_budget
+        return budget is not None and budget.spent
 
     def set_output_callback(self, callback: ToolOutputCallback | None) -> None:
         self._ctx.emit_output = callback
@@ -224,14 +233,83 @@ class ToolRegistry:
             )
             return result
 
-    async def _dispatch(
+    def runs_alongside(self, name: str) -> bool:
+        """Whether a call to ``name`` may run at the same time as others.
+
+        Only reads (the web, the user's documents, the workspace) qualify, and
+        only when nothing has to be asked first: an approval is a dialog the
+        user answers one at a time.
+        """
+
+        name = self.resolve_name(name)
+        tool = self._tools.get(name)
+        if tool is None or name not in _PARALLEL_SAFE:
+            return False
+        capability = _TOOL_CAPABILITIES.get(name)
+        decision = (
+            self._ctx.permission_policy.get(capability)
+            if capability and self._ctx.permission_policy
+            else None
+        )
+        override = self._ctx.tool_permissions.get(name)
+        if override is None:
+            override = next(
+                (
+                    self._ctx.tool_permissions[alias]
+                    for alias in tool.aliases
+                    if alias in self._ctx.tool_permissions
+                ),
+                None,
+            )
+        return (override or decision) != "ask"
+
+    async def dispatch_alongside(
         self, name: str, raw_arguments: str, *, tool_call_id: str | None = None
+    ) -> ToolResult:
+        """``dispatch`` for a call ``runs_alongside`` admits, run concurrently
+        with others: it gets its own copy of the per-call context fields, so it
+        does not wait for the registry's lock."""
+
+        name = self.resolve_name(name)
+        started = time.monotonic()
+        ctx = replace(
+            self._ctx,
+            current_tool_call_id=tool_call_id,
+            current_tool_name=name,
+            current_decision="policy_allow",
+            current_decided_by="policy",
+        )
+        try:
+            async with asyncio.timeout(ctx.tool_timeout_seconds):
+                result = await self._dispatch(
+                    name, raw_arguments, tool_call_id=tool_call_id, context=ctx
+                )
+        except TimeoutError:
+            ctx.current_decision, ctx.current_decided_by = "timed_out", "timeout"
+            result = ToolResult.failure(
+                f"{name} exceeded its {ctx.tool_timeout_seconds:g}-second "
+                "execution timeout"
+            )
+        result.duration_ms = round((time.monotonic() - started) * 1000)
+        result.decision = ctx.current_decision
+        result.decided_by = ctx.current_decided_by
+        return result
+
+    async def _dispatch(
+        self,
+        name: str,
+        raw_arguments: str,
+        *,
+        tool_call_id: str | None = None,
+        context: ToolContext | None = None,
     ) -> ToolResult:
         """Run the named tool with raw (string) JSON arguments.
 
         Never raises for a bad call — the failure is returned so the loop feeds
-        it back to the model.
+        it back to the model. ``context`` is the context the call runs with: the
+        registry's own, or a copy for a call run alongside others.
         """
+        ctx = self._ctx if context is None else context
         tool = self._tools.get(name)
         if tool is None:
             available = ", ".join(self._tools) or "(none)"
@@ -257,23 +335,23 @@ class ToolRegistry:
 
         capability = _TOOL_CAPABILITIES.get(name)
         decision = (
-            self._ctx.permission_policy.get(capability)
-            if capability and self._ctx.permission_policy
+            ctx.permission_policy.get(capability)
+            if capability and ctx.permission_policy
             else None
         )
-        override = self._ctx.tool_permissions.get(name)
+        override = ctx.tool_permissions.get(name)
         if override is None:
             # A permission saved under a tool's former name still governs it.
             override = next(
                 (
-                    self._ctx.tool_permissions[alias]
+                    ctx.tool_permissions[alias]
                     for alias in tool.aliases
-                    if alias in self._ctx.tool_permissions
+                    if alias in ctx.tool_permissions
                 ),
                 None,
             )
         if decision == "deny" or override == "deny":
-            self._ctx.current_decision = "denied"
+            ctx.current_decision = "denied"
             return ToolResult.failure(
                 f"{name} refused: the '{capability}' capability is denied for "
                 "this workspace."
@@ -287,7 +365,7 @@ class ToolRegistry:
         decision = override or decision
         if decision == "ask" and name not in _GATED_TOOLS:
             summary, detail = _approval_text(name, capability, parsed.value)
-            approval = await self._ctx.approve(
+            approval = await ctx.approve(
                 ApprovalRequest(
                     kind=capability or "tool",
                     summary=summary,
@@ -302,19 +380,19 @@ class ToolRegistry:
                     else f"{name} was not approved."
                 )
 
-        previous_call_id = self._ctx.current_tool_call_id
-        previous_name = self._ctx.current_tool_name
-        self._ctx.current_tool_call_id = tool_call_id
-        self._ctx.current_tool_name = name
+        previous_call_id = ctx.current_tool_call_id
+        previous_name = ctx.current_tool_name
+        ctx.current_tool_call_id = tool_call_id
+        ctx.current_tool_name = name
         token = CURRENT_TOOL_CALL.set(tool_call_id)
         try:
-            return await tool.execute(parsed.value, self._ctx)
+            return await tool.execute(parsed.value, ctx)
         except Exception as exc:  # a tool bug shouldn't kill the turn
             return ToolResult.failure(f"{name} raised an unexpected error: {exc}")
         finally:
             CURRENT_TOOL_CALL.reset(token)
-            self._ctx.current_tool_call_id = previous_call_id
-            self._ctx.current_tool_name = previous_name
+            ctx.current_tool_call_id = previous_call_id
+            ctx.current_tool_name = previous_name
 
 
 def _approval_text(
@@ -442,3 +520,20 @@ _TOOL_CAPABILITIES = {
 }
 
 _GATED_TOOLS = {"write_file", "edit_file", "run_command", "run_tests"}
+#: Reads that may run at the same time as one another (``runs_alongside``).
+_PARALLEL_SAFE = frozenset(
+    {
+        "web_search",
+        "fetch_page",
+        "read_source",
+        "search_papers",
+        "search_wikipedia",
+        "search_documents",
+        "recall_memory",
+        "read_file",
+        "list_dir",
+        "glob",
+        "grep",
+        "graph_query",
+    }
+)

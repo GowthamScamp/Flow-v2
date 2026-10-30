@@ -7,11 +7,14 @@ the tool or the loop — same pattern as the LLM adapter.
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Literal, Protocol, runtime_checkable
 
 Recency = Literal["day", "week", "month", "year"]
+#: Tavily's search depths, fastest first: what a search may trade for speed.
+SearchDepth = Literal["ultra-fast", "fast", "basic", "advanced"]
+Topic = Literal["general", "news", "finance"]
 
 #: How far back each recency window reaches.
 RECENCY_DAYS: dict[str, int] = {"day": 1, "week": 7, "month": 31, "year": 366}
@@ -47,6 +50,12 @@ class SearchFilters:
     only_domains: tuple[str, ...] = ()
     prefer_domains: tuple[str, ...] = ()
     exclude_domains: tuple[str, ...] = ()
+    #: How to run the search, for engines that let us choose (Tavily); the
+    #: rest ignore these. They narrow nothing, so they are not filters for
+    #: ``empty``.
+    depth: SearchDepth | None = None
+    chunks_per_source: int | None = None
+    topic: Topic | None = None
 
     @property
     def empty(self) -> bool:
@@ -55,6 +64,18 @@ class SearchFilters:
             or self.only_domains
             or self.prefer_domains
             or self.exclude_domains
+        )
+
+    def tuned(self, hints: SearchFilters | None) -> SearchFilters:
+        """These filters with ``hints``' depth, chunks and topic, where set."""
+
+        if hints is None:
+            return self
+        return replace(
+            self,
+            depth=hints.depth or self.depth,
+            chunks_per_source=hints.chunks_per_source or self.chunks_per_source,
+            topic=hints.topic or self.topic,
         )
 
     def since(self, now: datetime | None = None) -> datetime | None:

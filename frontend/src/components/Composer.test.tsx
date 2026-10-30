@@ -30,6 +30,16 @@ describe("Composer", () => {
     });
   });
 
+  it("shows the conversation's model beside Send, as Claude's composer does", () => {
+    render(<Composer modelChip={<button type="button">qwen3.5:2b</button>} />);
+
+    const model = screen.getByRole("button", { name: "qwen3.5:2b" });
+    const send = screen.getByRole("button", { name: "Send" });
+    // One toolbar group on the right: the model, then Send.
+    expect(model.closest(".composer-submit")).toBe(send.closest(".composer-submit"));
+    expect(model.compareDocumentPosition(send) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   /**
    * The prompt box grew from `rows={1}` and never again: a two-line prompt was
    * read through a one-line slot with its own scrollbar, so you could not see

@@ -5,8 +5,9 @@ import { ArrowDown, RefreshCw, WifiOff } from "lucide-react";
 import { rememberScroll, savedScroll } from "../lib/modeMemory";
 import { useSession, type TimelineItem } from "../store/session";
 import { useComposer } from "../store/composer";
+import { ACTIVITY_PREFIX, transcriptRowKeys } from "../store/activity";
 import { AnswerControls, AttachmentList, PromptControls } from "./MessageControls";
-import { ThinkingCard } from "./ThinkingCard";
+import { ActivityBlock } from "./ActivityBlock";
 import { ToolCallCard } from "./ToolCallCard";
 import { VerificationCard } from "./VerificationCard";
 import { Composer } from "./Composer";
@@ -42,8 +43,16 @@ const STARTERS: Record<"chat" | "coding" | "research", string[]> = {
 };
 
 /** Interleaved message/tool timeline with reconnect-safe composition. */
-export function Conversation({ workspaceId }: { workspaceId?: string }) {
-  const itemIds = useSession(useShallow((state) => state.timeline.map((item) => item.id)));
+export function Conversation({
+  workspaceId,
+  modelChip,
+}: {
+  workspaceId?: string;
+  /** The model this conversation's messages go to, shown beside Send. */
+  modelChip?: React.ReactNode;
+}) {
+  // Rows, not items: a reply's thinking, searching and reading share one row.
+  const rowKeys = useSession(useShallow((state) => transcriptRowKeys(state.timeline)));
   const waiting = useSession(waitingForReply);
   const connected = useSession((state) => state.connected);
   const reconnectAttempt = useSession((state) => state.reconnectAttempt);
@@ -56,8 +65,6 @@ export function Conversation({ workspaceId }: { workspaceId?: string }) {
   const researchWebAvailable = useSession((state) => state.researchWebAvailable);
   const researchWarning = useSession((state) => state.researchWarning);
   const usage = useSession((state) => state.usage);
-  const contextSummary = useSession((state) => state.contextSummary);
-  const contextSummarySource = useSession((state) => state.contextSummarySource);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const transcriptRef = useRef<HTMLDivElement>(null);
   // Whether new output keeps the view pinned to the end. The ref is the truth:
@@ -77,17 +84,18 @@ export function Conversation({ workspaceId }: { workspaceId?: string }) {
   const frameRef = useRef(0);
   const contextRatio = usage?.budget ? usage.context / usage.budget : 0;
   const rows = useVirtualizer({
-    count: itemIds.length,
+    count: rowKeys.length,
     getScrollElement: () => scrollerRef.current,
-    getItemKey: (index) => itemIds[index] ?? index,
+    getItemKey: (index) => rowKeys[index] ?? index,
     estimateSize: (index) => {
-      const item = useSession.getState().timeline[index];
+      const key = rowKeys[index] ?? "";
+      // A header row. A live block is expanded and much taller, but that is
+      // one row at the tail that `measureElement` corrects on its first frame,
+      // whereas every finished block in the transcript is collapsed.
+      if (key.startsWith(ACTIVITY_PREFIX)) return 44;
+      const item = useSession.getState().timeline.find((entry) => entry.id === key);
       if (item?.kind === "tool") return 112;
       if (item?.kind === "assistant") return 150;
-      // A header row. A live card is expanded and much taller, but that is one
-      // row at the tail that `measureElement` corrects on its first frame,
-      // whereas every thinking card already in the transcript is collapsed.
-      if (item?.kind === "thinking") return 44;
       return 76;
     },
     overscan: 8,
@@ -101,7 +109,7 @@ export function Conversation({ workspaceId }: { workspaceId?: string }) {
   // unless you were following the latest output, which stays the default.
   const restoredFor = useRef<string | null>(null);
   useEffect(() => {
-    if (!sessionId || !itemIds.length || restoredFor.current === sessionId) return;
+    if (!sessionId || !rowKeys.length || restoredFor.current === sessionId) return;
     restoredFor.current = sessionId;
     const memory = savedScroll(sessionId);
     if (!memory || memory.atBottom) return;
@@ -112,7 +120,7 @@ export function Conversation({ workspaceId }: { workspaceId?: string }) {
       scrollerRef.current.scrollTop = memory.top;
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [sessionId, itemIds.length, setFollowing]);
+  }, [sessionId, rowKeys.length, setFollowing]);
 
   /**
    * Pin the view to the end, at most once per frame.
@@ -258,26 +266,18 @@ export function Conversation({ workspaceId }: { workspaceId?: string }) {
           turns, and referenced artifacts while compacting older completed rounds.
         </div>
       )}
-      <TailObserver following={following} count={itemIds.length} followTail={followTail} />
-      {contextSummary && (
-        <details className="context-warning context-summary">
-          <summary>
-            Earlier messages summarized{contextSummarySource === "fallback" ? " · fallback" : ""}
-          </summary>
-          <pre>{contextSummary}</pre>
-        </details>
-      )}
+      <TailObserver following={following} count={rowKeys.length} followTail={followTail} />
       <div className="conversation-scroll" ref={scrollerRef} onScroll={onScroll}>
         <div
           ref={transcriptRef}
-          className={`transcript ${itemIds.length ? "virtual-transcript" : ""}`}
+          className={`transcript ${rowKeys.length ? "virtual-transcript" : ""}`}
           style={
-            itemIds.length
+            rowKeys.length
               ? { height: rows.getTotalSize() + (waiting ? PENDING_ROW_PX : 0) }
               : undefined
           }
         >
-          {itemIds.length === 0 &&
+          {rowKeys.length === 0 &&
             // Reopening a conversation resets the store to FRESH -- empty
             // timeline, not yet connected -- with the session id already set.
             // That used to fall through to the empty state, which announced
@@ -289,7 +289,7 @@ export function Conversation({ workspaceId }: { workspaceId?: string }) {
               <EmptyState ready={connected || (transportEnabled && !sessionId)} />
             ))}
           {rows.getVirtualItems().map((virtualRow) => {
-            const id = itemIds[virtualRow.index];
+            const id = rowKeys[virtualRow.index];
             return (
               <div
                 key={id}
@@ -298,11 +298,17 @@ export function Conversation({ workspaceId }: { workspaceId?: string }) {
                 className="virtual-transcript-row"
                 style={{ transform: `translateY(${virtualRow.start}px)` }}
               >
-                <ConversationItemById id={id} />
+                {id.startsWith(ACTIVITY_PREFIX) ? (
+                  <div className="transcript-item transcript-activity">
+                    <ActivityBlock firstId={id.slice(ACTIVITY_PREFIX.length)} />
+                  </div>
+                ) : (
+                  <ConversationItemById id={id} />
+                )}
               </div>
             );
           })}
-          {waiting && itemIds.length > 0 && (
+          {waiting && rowKeys.length > 0 && (
             // One more row after the last message, so the follow-tail scroll
             // reaches it like any other.
             <div
@@ -314,20 +320,24 @@ export function Conversation({ workspaceId }: { workspaceId?: string }) {
           )}
         </div>
       </div>
-      {!following && itemIds.length > 0 && (
+      {!following && rowKeys.length > 0 && (
         // Anchored to the composer's top edge rather than offset from the
         // bottom of the view: the composer's height varies (hint row,
         // attachments, a grown prompt), and a fixed offset parked the button
         // on top of Send.
         <div className="jump-latest-anchor">
-          <button className="jump-latest" onClick={jumpToLatest}>
-            <ArrowDown aria-hidden size={14} />
-            Jump to latest
+          <button
+            className="jump-latest"
+            onClick={jumpToLatest}
+            aria-label="Jump to latest"
+            title="Jump to latest"
+          >
+            <ArrowDown aria-hidden size={16} />
           </button>
         </div>
       )}
       {mode === "research" && <ResearchRunDock />}
-      <Composer workspaceId={workspaceId} />
+      <Composer workspaceId={workspaceId} modelChip={modelChip} />
     </div>
   );
 }
@@ -514,7 +524,8 @@ const ConversationItem = memo(function ConversationItem({ item }: { item: Timeli
   } else if (item.kind === "tool") {
     content = <ToolCardWithSources card={item} />;
   } else if (item.kind === "thinking") {
-    content = <ThinkingCard card={item} />;
+    // Thinking is always part of an activity row; this is the same view.
+    content = <ActivityBlock firstId={item.id} />;
   } else if (item.kind === "verification") {
     content = <VerificationCard item={item} />;
   } else if (item.kind === "retry") {

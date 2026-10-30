@@ -101,6 +101,9 @@ export interface ToolCard {
   decision?: string;
   decidedBy?: string;
   outputRunId?: string | null;
+  /** When the call was announced, for a live block's elapsed time; absent on
+   * calls restored from history. */
+  startedAt?: number;
 }
 export interface ErrorItem {
   kind: "error";
@@ -228,8 +231,6 @@ export interface SessionState {
   usage: { context: number; budget: number; estimated?: boolean; reserve?: number } | null;
   usageTotals: UsageTotals | null;
   lastCallUsage: Usage | null;
-  contextSummary?: string | null;
-  contextSummarySource?: "model" | "fallback";
   approval: PendingApproval | null;
   /**
    * Approve the rest of this turn's file writes without a dialog each time.
@@ -764,8 +765,6 @@ export const useSession = create<SessionState>((set, get) => {
     usage: null,
     usageTotals: null,
     lastCallUsage: null,
-    contextSummary: null,
-    contextSummarySource: undefined,
     approval: null,
     autoApproveWrites: false,
     autoApproveWeb: false,
@@ -1068,8 +1067,6 @@ const FRESH = {
   usage: null,
   usageTotals: null,
   lastCallUsage: null,
-  contextSummary: null as string | null,
-  contextSummarySource: undefined,
   approval: null,
   // Opening another conversation must not inherit a grant made in this one.
   autoApproveWrites: false,
@@ -1116,9 +1113,7 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
       }
       return {
         adapters: ev.adapters,
-        contextSummary: ev.context_summary ?? null,
         usageTotals: ev.usage_totals ?? null,
-        contextSummarySource: undefined,
         mode: ev.mode as Mode,
         sessionId: ev.session_id,
         // A resumed session arrives with its history; redraw it as a timeline.
@@ -1300,6 +1295,7 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
             name: ev.name,
             args: ev.args,
             status: "running",
+            startedAt: Date.now(),
           },
         ],
       };
@@ -1358,7 +1354,9 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
         },
       };
     case "context_summary":
-      return { contextSummary: ev.summary, contextSummarySource: ev.source };
+      // Compaction is the model's business: the summary stays with the
+      // conversation for the model, and is no longer shown in the transcript.
+      return {};
     case "usage_cumulative":
       return { usageTotals: ev.totals };
     case "usage": {

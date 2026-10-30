@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useSession } from "../store/session";
+import { reduce, useSession } from "../store/session";
 import { Conversation } from "./Conversation";
 
 describe("Conversation", () => {
@@ -18,7 +18,6 @@ describe("Conversation", () => {
       usage: null,
       busy: false,
       stopping: false,
-      contextSummary: null,
     });
   });
 
@@ -47,17 +46,19 @@ describe("Conversation", () => {
     expect(screen.queryByText(/connect a model to begin/i)).toBeNull();
   });
 
-  it("shows the summary that replaced earlier messages, expandable to read", () => {
+  it("keeps the summary of earlier messages out of the transcript", () => {
     useSession.setState({
       connected: true,
-      contextSummary: "Earlier: the user set up the project.",
-      contextSummarySource: "model",
+      ...reduce(useSession.getState(), {
+        type: "context_summary",
+        summary: "Fallback summary (bounded extract): tool:web_search ...",
+        source: "fallback",
+      }),
     });
     render(<Conversation />);
 
-    const summary = screen.getByText("Earlier messages summarized");
-    expect(summary.closest("details")).not.toHaveAttribute("open");
-    expect(screen.getByText("Earlier: the user set up the project.")).toBeInTheDocument();
+    expect(screen.queryByText(/earlier messages summarized/i)).toBeNull();
+    expect(screen.queryByText(/fallback summary/i)).toBeNull();
   });
 
   it("still offers the empty state on a brand-new conversation", () => {

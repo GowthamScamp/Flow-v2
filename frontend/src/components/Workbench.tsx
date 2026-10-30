@@ -20,12 +20,14 @@ import { CommandPalette } from "./CommandPalette";
 import { useConfirm } from "./ConfirmDialog";
 import { Conversation } from "./Conversation";
 import { InterruptedRunBanner } from "./InterruptedRunBanner";
+import { ModelStatus } from "./ModelStatus";
 import { ConversationSettingsDialog } from "./ConversationSettingsDialog";
 import { RuntimePanel } from "./RuntimePanel";
 import { SessionSidebar } from "./SessionSidebar";
 import { TaskCenter } from "./TaskCenter";
 import { TopBar } from "./TopBar";
 import { canSwitchThinking, useConversationModel } from "../store/conversationModel";
+import { useActivityToggle } from "../store/activity";
 
 type WorkbenchMode = "coding" | "research" | "chat";
 
@@ -285,6 +287,12 @@ export function Workbench({
         void copyLastResponse();
         return;
       }
+      // Works from the composer too: no text editing uses this combination.
+      if (matchesShortcut(event, shortcuts, "toggle_activity")) {
+        event.preventDefault();
+        useActivityToggle.getState().toggleAll();
+        return;
+      }
       if (isEditableTarget(event.target)) return;
       if (matchesShortcut(event, shortcuts, "toggle_sidebar")) {
         event.preventDefault();
@@ -460,13 +468,24 @@ export function Workbench({
   // and hiding the panel left the library unreachable. Only coding reads the
   // workspace, so only coding offers @file mentions of it.
   const chatOnly = requestedMode === "chat";
+  // The model a message goes to sits beside Send, as in Claude's composer.
+  const modelChip = (
+    <ModelStatus
+      provider={provider}
+      label={providerLabel}
+      healthy={connected && provider?.last_health === "healthy"}
+      keepLoaded={bootstrap.settings.local_models?.keep_loaded ?? "until_close"}
+      useIntegratedGpu={bootstrap.settings.local_models?.use_integrated_gpu ?? true}
+      onOpenSettings={() => onOpenSettings("providers")}
+    />
+  );
   const conversationWorkspaceId = requestedMode === "coding" ? workspace?.id : undefined;
 
   const workArea = compact ? (
     <div className="work-area">
       <section className="center-surface">
         <ErrorBoundary panel name="Conversation">
-          <Conversation workspaceId={conversationWorkspaceId} />
+          <Conversation workspaceId={conversationWorkspaceId} modelChip={modelChip} />
         </ErrorBoundary>
       </section>
       {artifactOpen && (
@@ -510,7 +529,7 @@ export function Workbench({
       <Panel id="conversation" order={1} defaultSize={artifactOpen ? 62 : 100} minSize={30}>
         <section className="center-surface">
           <ErrorBoundary panel name="Conversation">
-            <Conversation workspaceId={conversationWorkspaceId} />
+            <Conversation workspaceId={conversationWorkspaceId} modelChip={modelChip} />
           </ErrorBoundary>
         </section>
       </Panel>
@@ -536,13 +555,6 @@ export function Workbench({
         onSelectWorkspace={(id) => void selectWorkspace(id)}
         onManageWorkspaces={() => onOpenSettings("workspaces")}
         mode={mode}
-        provider={providerLabel}
-        providerProfile={provider}
-        healthy={provider?.last_health === "healthy"}
-        connected={connected}
-        keepLoaded={bootstrap.settings.local_models?.keep_loaded}
-        useIntegratedGpu={bootstrap.settings.local_models?.use_integrated_gpu}
-        onModelSettings={() => onOpenSettings("providers")}
         permission={
           binding?.permission?.mode ??
           workspace?.permission_mode ??

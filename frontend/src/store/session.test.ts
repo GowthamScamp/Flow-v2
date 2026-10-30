@@ -121,7 +121,7 @@ describe("reopening a conversation", () => {
     expect(next.timeline?.[0]).toMatchObject({ text: "Weighing two greetings." });
   });
 
-  it("shows the stored summary of earlier messages again", () => {
+  it("does not put the stored summary of earlier messages on screen", () => {
     const next = reduce(useSession.getState(), {
       type: "ready",
       mode: "chat",
@@ -131,7 +131,8 @@ describe("reopening a conversation", () => {
       adapters,
       context_summary: "Earlier: the user set up the project.",
     });
-    expect(next.contextSummary).toBe("Earlier: the user set up the project.");
+    expect(next.timeline).toEqual(useSession.getState().timeline);
+    expect(JSON.stringify(next)).not.toContain("Earlier: the user set up the project.");
   });
 });
 

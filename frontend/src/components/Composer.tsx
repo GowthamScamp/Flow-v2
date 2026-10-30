@@ -83,7 +83,14 @@ function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, value: st
 const MAX_MENTION_CANDIDATES = 8;
 
 /** The prompt input at the bottom of the conversation. Enter sends; Shift+Enter newlines. */
-export function Composer({ workspaceId }: { workspaceId?: string }) {
+export function Composer({
+  workspaceId,
+  modelChip,
+}: {
+  workspaceId?: string;
+  /** The conversation's model, beside Send (Workbench supplies it). */
+  modelChip?: React.ReactNode;
+}) {
   const text = useComposer((state) => state.draft);
   const setText = useComposer((state) => state.setDraft);
   const clearDraft = useComposer((state) => state.clearDraft);
@@ -701,6 +708,7 @@ export function Composer({ workspaceId }: { workspaceId?: string }) {
             {mode === "research" && !busy && <ResearchOptions />}
           </div>
           <div className="composer-submit">
+            {modelChip && <div className="composer-model">{modelChip}</div>}
             {/* While a turn runs, Send becomes Stop: always reachable, never
                 behind a menu, so a runaway loop is one click from halting. */}
             {busy && mode === "research" && (

@@ -23,7 +23,7 @@ export function hostnameOf(url: string): string {
  * applies to model output — keeping it here means a future producer cannot
  * quietly turn a stored `javascript:` URL into a navigable link.
  */
-function safeHref(url: string): string | undefined {
+export function safeHref(url: string): string | undefined {
   return /^https?:\/\//i.test(url) ? url : undefined;
 }
 

@@ -23,7 +23,6 @@ describe("the waiting row", () => {
       mode: "chat",
       busy: false,
       stopping: false,
-      contextSummary: null,
       modelStatus: null,
     });
   });

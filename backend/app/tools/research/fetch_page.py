@@ -30,6 +30,7 @@ from .extract import (
     validate_url,
 )
 from .notes import SourceMeta
+from .web_time import within_web_budget
 
 _TIMEOUT_S = 15.0
 _MAX_BYTES = 2_000_000
@@ -134,6 +135,22 @@ class _Fetched:
     content_type: str
 
 
+#: Sites whose pages are video players or feeds, not text to read.
+NO_TEXT_HOSTS = frozenset(
+    {
+        "youtube.com",
+        "youtu.be",
+        "tiktok.com",
+        "instagram.com",
+        "facebook.com",
+        "x.com",
+        "twitter.com",
+        "vimeo.com",
+        "twitch.tv",
+    }
+)
+
+
 class FetchPageTool(Tool):
     name = "fetch_page"
     description = (
@@ -156,6 +173,15 @@ class FetchPageTool(Tool):
     }
 
     async def execute(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+        budget = ctx.web_budget
+        if budget is not None and budget.pages >= budget.max_pages and not budget.spent:
+            return ToolResult.success(
+                f"You have read {budget.pages} pages for this reply, the most one "
+                "reply reads. Answer from them now."
+            )
+        return await within_web_budget(ctx, lambda: self._fetch(args, ctx))
+
+    async def _fetch(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         try:
             requested_url = validate_url(str(args["url"]))
         except UrlError as exc:
@@ -172,6 +198,17 @@ class FetchPageTool(Tool):
             policy = None
         if policy is not None and (refused := policy.refusal(requested_url)):
             return ToolResult.failure(refused)
+        host = (urlsplit(requested_url).hostname or "").lower()
+        if normalize_url(requested_url) not in chosen and any(
+            host == item or host.endswith("." + item) for item in NO_TEXT_HOSTS
+        ):
+            # A video or a feed is mostly script: reading it costs the full
+            # timeout and returns a few lines of boilerplate. A page the user
+            # named themselves is still read.
+            return ToolResult.success(
+                f"Skipped {host}: video and social pages have no readable text. "
+                "Read another result instead."
+            )
         if ctx.notes is not None and ctx.max_sources is not None:
             existing_source = ctx.notes.source_for(requested_url)
             already_fetched_this_run = bool(
@@ -294,6 +331,8 @@ class FetchPageTool(Tool):
             if part
         )
         about_line = f"({about})\n" if about else ""
+        if ctx.web_budget is not None:
+            ctx.web_budget.pages += 1
         # Explicit data boundaries make prompt-injection text visibly and
         # semantically separate from agent instructions.
         return ToolResult.success(

@@ -12,6 +12,7 @@ instead of crashing the turn.
 from __future__ import annotations
 
 import abc
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from enum import Enum, StrEnum
@@ -23,7 +24,7 @@ if TYPE_CHECKING:
     from ..rag.service import LibraryService
     from ..research.sources import SourcePolicy
     from ..sandbox.base import Sandbox
-    from ..search.base import SearchProvider
+    from ..search.base import SearchFilters, SearchProvider
     from .research.notes import Note, NotesStore, Source
 
     #: The session's own past conversations, for the `recall_memory` tool.
@@ -53,6 +54,41 @@ class ToolResult:
     @classmethod
     def failure(cls, error: str) -> ToolResult:
         return cls(ok=False, error=error)
+
+
+@dataclass
+class WebBudget:
+    """How long one chat reply may spend searching and reading the web.
+
+    The clock starts with the turn's first web call. Once it has run out, web
+    tools answer that time is up instead of running, a call still in flight
+    is cut off at the deadline, and the loop asks the model for its answer
+    (AgentLoop). Reading is capped as well: a page budget keeps one question
+    from turning into a crawl.
+    """
+
+    seconds: float = 45.0
+    max_pages: int = 4
+    clock: Callable[[], float] = time.monotonic
+    started_at: float | None = None
+    pages: int = 0
+
+    def reset(self) -> None:
+        self.started_at = None
+        self.pages = 0
+
+    def start(self) -> None:
+        if self.started_at is None:
+            self.started_at = self.clock()
+
+    def remaining(self) -> float:
+        if self.started_at is None:
+            return self.seconds
+        return max(0.0, self.seconds - (self.clock() - self.started_at))
+
+    @property
+    def spent(self) -> bool:
+        return self.started_at is not None and self.remaining() <= 0.0
 
 
 class ApprovalMode(StrEnum):
@@ -190,6 +226,11 @@ class ToolContext:
     fetch_timeout_seconds: float | None = None
     #: A research run's site and date rules (research/sources.py).
     source_policy: SourcePolicy | None = None
+    #: How searches should be run where the engine lets us choose (depth,
+    #: content chunks), merged into each web_search's filters.
+    search_hints: SearchFilters | None = None
+    #: Chat only: the time and pages one reply may spend on the web.
+    web_budget: WebBudget | None = None
     #: Pages the user asked for by URL: their choice, not held to the rules.
     user_source_urls: frozenset[str] = field(default_factory=frozenset)
     # Research workers: the sub-question this context's notes answer.

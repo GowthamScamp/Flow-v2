@@ -12,6 +12,7 @@ import {
   Keyboard,
   LayoutPanelLeft,
   ListChecks,
+  ListCollapse,
   MessageCircle,
   MessageSquare,
   Microscope,
@@ -30,6 +31,7 @@ import { modeRoute, type AppMode } from "../lib/modeMemory";
 import { useReturnFocus } from "../lib/returnFocus";
 import { plural } from "../lib/time";
 import type { ArtifactTab } from "../store/app";
+import { useActivityToggle } from "../store/activity";
 import { useSession } from "../store/session";
 
 type WorkspaceProfile = Bootstrap["workspaces"][number];
@@ -256,6 +258,13 @@ export function CommandPalette({
       run: onToggleArtifact,
     });
   }
+  view.push({
+    id: "activity",
+    label: "Collapse or expand searching and thinking",
+    shortcut: "toggle_activity",
+    icon: ListCollapse,
+    run: () => useActivityToggle.getState().toggleAll(),
+  });
   if (onToggleRuntime) {
     view.push({
       id: "runtime",

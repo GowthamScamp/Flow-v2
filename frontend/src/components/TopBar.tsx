@@ -12,12 +12,11 @@ import {
   Search,
   SlidersHorizontal,
 } from "lucide-react";
-import type { Bootstrap, LocalModelSettings, PermissionMode, ProviderProfile } from "../api/types";
+import type { Bootstrap, PermissionMode } from "../api/types";
 import { isAppMode } from "../lib/modeMemory";
 import { PERMISSION_MODES, permissionLabel } from "../lib/permissionModes";
 import { byRecentUse } from "../lib/recentWorkspaces";
 import { ModeSwitcher } from "./ModeSwitcher";
-import { ModelStatus } from "./ModelStatus";
 
 type WorkspaceProfile = Bootstrap["workspaces"][number];
 
@@ -28,14 +27,6 @@ interface Props {
   onSelectWorkspace: (id: string) => void;
   onManageWorkspaces: () => void;
   mode: string;
-  provider: string;
-  /** The model this conversation runs on, for the model chip (ADR-036). */
-  providerProfile?: ProviderProfile;
-  healthy: boolean;
-  connected: boolean;
-  keepLoaded?: LocalModelSettings["keep_loaded"];
-  useIntegratedGpu?: boolean;
-  onModelSettings?: () => void;
   permission: string;
   paletteShortcut: string;
   onOpenPalette: () => void;
@@ -55,8 +46,8 @@ interface Props {
 }
 
 /**
- * The single row of run context: which folder, which conversation kind, which
- * model, and how much of the budget is gone. Everything here is either status
+ * The single row of run context: which folder and which conversation kind.
+ * The model sits in the composer, beside Send. Everything here is either status
  * or a picker — no destructive control lives in the topbar.
  */
 export function TopBar(props: Props) {
@@ -158,14 +149,6 @@ export function TopBar(props: Props) {
           <span>Search</span>
           <kbd>{props.paletteShortcut}</kbd>
         </button>
-        <ModelStatus
-          provider={props.providerProfile}
-          label={props.provider}
-          healthy={props.connected && props.healthy}
-          keepLoaded={props.keepLoaded ?? "until_close"}
-          useIntegratedGpu={props.useIntegratedGpu ?? true}
-          onOpenSettings={props.onModelSettings ?? (() => undefined)}
-        />
         {!chat &&
           (props.onPermissionChange ? (
             <label className={`posture-picker posture-${props.permission}`}>

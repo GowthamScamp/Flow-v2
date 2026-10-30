@@ -6,7 +6,12 @@
  * are what users actually read.
  */
 export type ShortcutAction =
-  "command_palette" | "toggle_sidebar" | "toggle_bottom" | "new_session" | "toggle_inspector";
+  | "command_palette"
+  | "toggle_sidebar"
+  | "toggle_bottom"
+  | "new_session"
+  | "toggle_inspector"
+  | "toggle_activity";
 
 export interface ShortcutDefinition {
   action: ShortcutAction;
@@ -20,6 +25,11 @@ export const SHORTCUT_DEFINITIONS: readonly ShortcutDefinition[] = [
   { action: "toggle_bottom", label: "Show tool output", defaultValue: "Mod+J" },
   { action: "new_session", label: "New conversation", defaultValue: "Mod+N" },
   { action: "toggle_inspector", label: "Toggle artifact panel", defaultValue: "Mod+Shift+I" },
+  {
+    action: "toggle_activity",
+    label: "Collapse or expand searching and thinking",
+    defaultValue: "Mod+Shift+E",
+  },
 ] as const;
 
 const DEFAULT_SHORTCUTS = Object.fromEntries(

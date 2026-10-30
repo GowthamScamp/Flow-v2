@@ -31,6 +31,7 @@ import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from contextlib import aclosing
 from dataclasses import replace
+from typing import Any
 
 from ..llm.base import (
     CompletionRequest,
@@ -110,11 +111,60 @@ _EMPTY_NUDGE = (
     "Your last reply was empty. Answer the user's last message now, in plain "
     "text, or call a tool if you need one."
 )
+_ANSWER_NOW_NUDGE = (
+    "The time for searching the web in this reply is up. Answer the user's "
+    "question now from the results above, citing the pages you used, and say "
+    "briefly what you could not check."
+)
 #: Tools whose success changes the workspace, so a repeated read or test may
 #: now answer differently.
 _STATE_CHANGING = frozenset(
     {"write_file", "edit_file", "run_command", "run_tests", "git"}
 )
+
+
+def _as_plain_text(messages: list[ChatMessage]) -> list[ChatMessage]:
+    """The conversation with its tool calls and results written out as text.
+
+    For the one request sent with no tools (the reply's web time is up): a
+    provider rejects tool calls in a request that declares no tools, and the
+    results must still be in front of the model it asks to answer from them.
+    """
+
+    plain: list[ChatMessage] = []
+    for message in messages:
+        if message.role == "assistant" and message.tool_calls:
+            calls = "; ".join(
+                f"{call.name}({call.arguments or ''})" for call in message.tool_calls
+            )
+            text = content_text(message.content).strip()
+            plain.append(
+                ChatMessage(
+                    role="assistant",
+                    content=f"{text}\n(Called {calls})".strip(),
+                )
+            )
+        elif message.role == "tool":
+            plain.append(
+                ChatMessage(
+                    role="user",
+                    content=f"Result of {message.name or 'a tool'}:\n"
+                    + content_text(message.content),
+                )
+            )
+        else:
+            plain.append(message)
+    return plain
+
+
+def _display_args(arguments: str | None) -> dict[str, Any]:
+    """A call's arguments for the transcript; {} when they are not JSON."""
+
+    try:
+        value = json.loads(arguments) if arguments else {}
+    except json.JSONDecodeError:
+        return {}
+    return value if isinstance(value, dict) else {}
 
 
 def _call_key(name: str, arguments: str | None) -> str:
@@ -899,6 +949,9 @@ class AgentLoop:
         nudge: str | None = None
         continuing: ChatMessage | None = None
         repeats: dict[str, int] = {}
+        # The reply's time on the web is up (chat): from here on the model is
+        # asked without tools, so it answers instead of searching again.
+        answer_now = False
 
         for turn_index in range(self._budget.max_turns + 1):
             # Cooperative Stop: checked before each model call — a safe point where
@@ -949,8 +1002,10 @@ class AgentLoop:
             yield StateEvent(state="calling_model")
 
             request = CompletionRequest(
-                messages=request_history,
-                tools=self._tools.schemas(),
+                messages=(
+                    _as_plain_text(request_history) if answer_now else request_history
+                ),
+                tools=[] if answer_now else self._tools.schemas(),
                 temperature=self._temperature,
                 max_tokens=self._max_tokens,
                 reasoning=self._reasoning,
@@ -1100,20 +1155,34 @@ class AgentLoop:
 
             any_ok = False
             calls = assistant.tool_calls
+            # Reads that need no approval start together: three pages fetched
+            # at once take as long as the slowest, not as long as all three.
+            # Their results are still handed back in the order they were asked.
+            early: dict[str, asyncio.Task[ToolResult]] = {}
+            if len(calls) > 1 and all(
+                self._tools.runs_alongside(call.name) for call in calls
+            ):
+                for call in calls:
+                    yield ToolCallEvent(
+                        name=call.name,
+                        args=_display_args(call.arguments),
+                        tool_call_id=call.id,
+                    )
+                    early[call.id] = asyncio.create_task(
+                        self._tools.dispatch_alongside(
+                            call.name, call.arguments, tool_call_id=call.id
+                        )
+                    )
             for call_index, call in enumerate(calls):
                 yield StateEvent(state="running_tool")
 
-                try:
-                    args_for_display = (
-                        json.loads(call.arguments) if call.arguments else {}
+                started_early = early.pop(call.id, None)
+                if started_early is None:
+                    yield ToolCallEvent(
+                        name=call.name,
+                        args=_display_args(call.arguments),
+                        tool_call_id=call.id,
                     )
-                except json.JSONDecodeError:
-                    args_for_display = {}
-                yield ToolCallEvent(
-                    name=call.name,
-                    args=args_for_display,
-                    tool_call_id=call.id,
-                )
 
                 # The same call, unchanged, a third time with nothing changed in
                 # between is not run (B-123): small models loop on it, and the
@@ -1121,11 +1190,19 @@ class AgentLoop:
                 repeat_key = _call_key(call.name, call.arguments)
                 repeated = repeats.get(repeat_key, 0) >= 2
                 repeats[repeat_key] = repeats.get(repeat_key, 0) + 1
-                dispatch = asyncio.create_task(
-                    _refuse_repeat(call.name)
-                    if repeated
-                    else self._tools.dispatch(
-                        call.name, call.arguments, tool_call_id=call.id
+                if repeated and started_early is not None:
+                    started_early.cancel()
+                    await asyncio.gather(started_early, return_exceptions=True)
+                    started_early = None
+                dispatch = (
+                    started_early
+                    if started_early is not None
+                    else asyncio.create_task(
+                        _refuse_repeat(call.name)
+                        if repeated
+                        else self._tools.dispatch(
+                            call.name, call.arguments, tool_call_id=call.id
+                        )
                     )
                 )
                 cancel_wait = (
@@ -1139,13 +1216,18 @@ class AgentLoop:
                         waiters, return_when=asyncio.FIRST_COMPLETED
                     )
                 except BaseException:
-                    for waiter in waiters:
+                    for waiter in (*waiters, *early.values()):
                         waiter.cancel()
-                    await asyncio.gather(*waiters, return_exceptions=True)
+                    await asyncio.gather(
+                        *waiters, *early.values(), return_exceptions=True
+                    )
                     raise
                 if cancel_wait is not None and cancel_wait in done:
-                    dispatch.cancel()
-                    await asyncio.gather(dispatch, return_exceptions=True)
+                    for task in (dispatch, *early.values()):
+                        task.cancel()
+                    await asyncio.gather(
+                        dispatch, *early.values(), return_exceptions=True
+                    )
                     # Complete every requested call with a cancellation observation
                     # so provider history remains valid on the next prompt.
                     for pending_call in calls[call_index:]:
@@ -1211,6 +1293,12 @@ class AgentLoop:
             # already intact — so the checklist ticks as the agent progresses.
             for e in self._plan_events_if_changed():
                 yield e
+
+            if not answer_now and self._tools.web_budget_spent:
+                answer_now = True
+                nudge = _ANSWER_NOW_NUDGE
+                # Refused web calls are not the model failing at tools.
+                any_ok = True
 
             # Circuit breaker: bail if the model only produces failing calls.
             if any_ok:

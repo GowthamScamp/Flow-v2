@@ -78,8 +78,15 @@ class TavilySearchProvider(SearchProvider):
             "api_key": self._api_key,
             "query": query,
             "max_results": limit,
-            "search_depth": "basic",
+            "search_depth": (filters.depth if filters else None) or "basic",
         }
+        if filters is not None:
+            # Content chunks are what make a result readable without fetching
+            # the page; ultra-fast returns a summary per page instead.
+            if filters.chunks_per_source and filters.depth != "ultra-fast":
+                payload["chunks_per_source"] = max(1, min(3, filters.chunks_per_source))
+            if filters.topic:
+                payload["topic"] = filters.topic
         if filters is not None and not filters.empty:
             # Dates let the caller drop what falls outside the window.
             payload["include_published_date"] = True
