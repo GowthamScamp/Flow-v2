@@ -631,6 +631,23 @@ async def test_the_gate_dedupes_tiers_and_keeps_two_per_domain():
     )
 
 
+async def test_a_freshness_window_never_leaves_no_sources():
+    # The live run (2026-10-31): "the latest stable version of Python" read as
+    # "this week", every result was older, and the answer had no source.
+    results = [
+        Candidate(f"https://site{n}.org/p", f"P{n}", "python release text", published=d)
+        for n, d in enumerate(["2025-10-07", "2024-10-01", "2025-04-08", "2023-06-06"])
+    ]
+
+    result = await gate(
+        "latest stable python", results, keep=8, freshness_days=7, reranker=None
+    )
+
+    kept = {item.published for item in result.kept}
+    assert kept == {"2025-10-07", "2025-04-08", "2024-10-01"}
+    assert [item.url for item in result.rejected] == ["https://site3.org/p"]
+
+
 def test_the_router_reads_the_model_or_falls_back_to_heuristics():
     route = parse_route(
         '```json\n{"mode":"research","intent":"news","fresh":"week",'
@@ -645,7 +662,10 @@ def test_the_router_reads_the_model_or_falls_back_to_heuristics():
     assert parse_route("I cannot do that", "q") is None
 
     fallback = heuristic_route("What is the latest news about the Kerr metric study?")
-    assert fallback.intent == "scholarly" and fallback.freshness == "week"
+    assert fallback.intent == "scholarly" and fallback.freshness == "month"
+    # "Latest" alone is recent, not this week's: a release can be months old.
+    assert heuristic_route("What is the latest stable Python?").freshness == "year"
+    assert heuristic_route("What happened in the markets today?").freshness == "week"
     assert len(fallback.queries) == 3 and not fallback.from_model
     assert heuristic_route("thanks!").mode == "chat"
     plan = parse_plan(

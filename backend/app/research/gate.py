@@ -109,6 +109,11 @@ def _fingerprint(text: str) -> str:
     return " ".join(_FINGERPRINT.findall(text.lower()))[:240]
 
 
+#: Fewer sources than this inside the freshness window, and the newest older
+#: ones are kept too.
+_FRESH_FLOOR = 3
+
+
 def _too_old(
     published: str | None, freshness_days: float | None, now: datetime
 ) -> bool:
@@ -137,6 +142,7 @@ async def gate(
     seen_urls: set[str] = set()
     seen_text: set[str] = set()
     unique: list[Candidate] = []
+    stale: list[Candidate] = []
     for item in candidates:
         key = normalize_url(item.url)
         if not key.startswith(("http://", "https://")) and item.origin != "user":
@@ -148,11 +154,6 @@ async def gate(
         if stamp and stamp in seen_text:
             rejected.append(Rejected(item.url, "the same text as another result"))
             continue
-        if _too_old(item.published, freshness_days, moment):
-            rejected.append(
-                Rejected(item.url, f"older than the question allows ({item.published})")
-            )
-            continue
         if not item.text.strip():
             rejected.append(Rejected(item.url, "no text to read"))
             continue
@@ -161,7 +162,20 @@ async def gate(
             seen_text.add(stamp)
         item.url = key
         item.tier = tier_of(key)
+        if _too_old(item.published, freshness_days, moment):
+            stale.append(item)
+            continue
         unique.append(item)
+    # Freshness narrows the sources but never empties them: with too few
+    # inside the window, the newest older ones still count, so the answer is
+    # dated rather than missing (a "latest version" can be months old).
+    stale.sort(key=lambda item: item.published or "", reverse=True)
+    revive = max(0, _FRESH_FLOOR - len(unique))
+    unique.extend(stale[:revive])
+    rejected.extend(
+        Rejected(item.url, f"older than the question allows ({item.published})")
+        for item in stale[revive:]
+    )
 
     ranking = "lexical"
     relevance: list[float] | None = None

@@ -444,8 +444,11 @@ class Engine:
         if self._local and self._preset.name == "standard":
             # A local model reads the sources' sentences slower than Standard's
             # 11 s allow, so the call ended at its deadline with the floor
-            # anyway: write from the floor at once (time to first token).
-            return merge(floor, [])
+            # anyway: write from the floor at once (time to first token). One
+            # sentence a source: on a CPU the writer reads its prompt at about
+            # 80 tokens a second (measured, qwen3.5:2b), so a shorter ledger
+            # is a sooner first token.
+            return merge(floor_evidence(question, sources, split, per_source=1), [])
         by_index = dict(enumerate(sources, start=1))
         batches = _batches(list(by_index.items()), self._slots, 4)
         gathered: list[Evidence] = []

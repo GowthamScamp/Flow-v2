@@ -173,6 +173,10 @@ _NEWS = re.compile(
     r"currently|this month|recent(ly)?)\b",
     re.IGNORECASE,
 )
+_BREAKING = re.compile(
+    r"\b(today|breaking|this week|right now|just announced|yesterday)\b",
+    re.IGNORECASE,
+)
 _FINANCE = re.compile(
     r"\b(stock|share price|market cap|earnings|ipo|dividend|inflation rate|"
     r"interest rate|crypto|bitcoin|exchange rate)\b",
@@ -217,9 +221,13 @@ def heuristic_route(question: str, now: datetime | None = None) -> Route:
     elif _HOWTO.match(text):
         intent = "howto"
     freshness: Freshness = "any"
-    if _NEWS.search(text):
+    if _BREAKING.search(text):
         freshness = "week"
-    elif years & {year, year - 1}:
+    elif re.search(r"\b(news|this month)\b", text, re.IGNORECASE):
+        freshness = "month"
+    elif _NEWS.search(text) or years & {year, year - 1}:
+        # "the latest stable version", "recent research": recent, not this
+        # week's -- a release or a study can be months old and still current.
         freshness = "year"
     topic: Topic = (
         "finance"

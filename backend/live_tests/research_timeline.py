@@ -11,13 +11,18 @@ records:
 
 Keys come from the environment or from ``--env-file`` (``label = value``
 lines). They stay in this process: they are never printed, logged or written,
-and the report holds none. The run stops before 200 Tavily credits or US$2 of
-model spend.
+and the report holds none.
+
+The owner's limits for live testing (2026-10-31): at most 750 Tavily credits
+and 750 OpenRouter requests in all, across every run, and US$2 of model spend.
+``--ledger`` keeps the running totals in a file, so a restarted run cannot
+reset them. A question is not started unless its worst case still fits.
 
     python live_tests/research_timeline.py --provider openrouter \
-        --env-file ../credits.env --standard 10 --deep 4 --out report.json
+        --env-file ../credits.env --ledger usage.json --out report.json
     python live_tests/research_timeline.py --provider ollama \
-        --ollama-url http://127.0.0.1:11436 --model qwen3.5:2b --out report.json
+        --ollama-url http://127.0.0.1:11436 --model qwen3.5:2b \
+        --env-file ../credits.env --ledger usage.json --out report.json
 """
 
 from __future__ import annotations
@@ -47,7 +52,7 @@ from app.search.fallback import FallbackSearchProvider
 from app.search.tavily import TavilySearchProvider
 from app.tools.research.all import worker_registry
 from app.tools.research.notes import NotesStore
-from app.usage import CallModel
+from app.usage import CallModel, ModelCallRecord
 
 STANDARD_QUESTIONS = [
     "When was the James Webb Space Telescope launched and where does it orbit?",
@@ -70,8 +75,53 @@ DEEP_QUESTIONS = [
     "What are the main approaches to carbon capture and how far along is each?",
 ]
 
-MAX_CREDITS = 200
+MAX_CREDITS = 750
+MAX_REQUESTS = 750
 MAX_SPEND_USD = 2.0
+#: The most one question can use: Deep's credit cap, and its model calls.
+WORST_CASE = {"standard": (4, 12), "deep": (25, 40)}
+
+
+class Ledger:
+    """Tavily credits, OpenRouter requests and spend used by live testing so
+    far, kept in a file across runs."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        self.credits = int(data.get("tavily_credits", 0))
+        self.requests = int(data.get("openrouter_requests", 0))
+        self.spend = float(data.get("spend_usd", 0.0))
+
+    def fits(self, mode: str, api: bool) -> bool:
+        credits, requests = WORST_CASE[mode]
+        return (
+            self.credits + credits <= MAX_CREDITS
+            and (not api or self.requests + requests <= MAX_REQUESTS)
+            and self.spend < MAX_SPEND_USD
+        )
+
+    def add(self, credits: int, requests: int, spend: float) -> None:
+        self.credits += credits
+        self.requests += requests
+        self.spend += spend
+        self.path.write_text(
+            json.dumps(
+                {
+                    "tavily_credits": self.credits,
+                    "openrouter_requests": self.requests,
+                    "spend_usd": round(self.spend, 4),
+                    "limits": {
+                        "tavily_credits": MAX_CREDITS,
+                        "openrouter_requests": MAX_REQUESTS,
+                        "spend_usd": MAX_SPEND_USD,
+                    },
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+
 
 _CITATION = re.compile(r"\[(\d+)\]")
 _TAG = re.compile(r"\[E\d+")
@@ -113,14 +163,19 @@ def _search() -> SearchProvider:
     )
 
 
-def _client(args: argparse.Namespace) -> tuple[LLMClient, CallModel, bool]:
+async def _client(args: argparse.Namespace) -> tuple[LLMClient, CallModel, bool]:
     if args.provider == "ollama":
         model = args.model or "qwen3.5:2b"
+        # As the app does: /api/show says whether the model thinks, so Think
+        # can be sent off. Without it qwen3.5 spends its output thinking.
+        info = await OllamaClient(model=model, base_url=args.ollama_url).show_model()
         client = OllamaClient(
             model=model,
             base_url=args.ollama_url,
             context_window=8_192,
             keep_alive="30m",
+            capabilities=info.capabilities,
+            supports_reasoning=info.capabilities.reasoning,
         )
         return client, CallModel(model=model, token_kind="ollama"), True
     key = os.environ.get("OPENROUTER_API_KEY", "")
@@ -152,12 +207,17 @@ async def _one(
     )
     reranker = shared_reranker()
     reranker.warm()
+    calls: list[ModelCallRecord] = []
+
+    async def record(item: ModelCallRecord) -> None:
+        calls.append(item)
+
     pipeline = ResearchPipeline(
         orchestrator=client,
         worker=client,
         orchestrator_model=call_model,
         worker_model=call_model,
-        record_call=None,
+        record_call=record,
         conversation=loop,
         notes=notes,
         worker_tools=worker_registry,
@@ -205,6 +265,7 @@ async def _one(
         "citations_resolve": cited <= numbers,
         "tag_leaked": bool(_TAG.search(answer)),
         "credits": int(finished.get("credits") or 0),
+        "model_requests": len(calls),
         "spend_usd": round(pipeline.spent_usd(), 4),
         "timings": finished.get("timings", []),
         "errors": errors,
@@ -222,29 +283,40 @@ async def main() -> None:
     parser.add_argument("--standard", type=int, default=10)
     parser.add_argument("--deep", type=int, default=4)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--ledger", type=Path, required=True)
     args = parser.parse_args()
     if args.env_file:
         print("Loaded from the env file:", ", ".join(load_env_file(args.env_file)))
-    client, call_model, local = _client(args)
-    print(f"Model: {call_model.model} ({'local' if local else 'API'})")
+    ledger = Ledger(args.ledger)
+    print(
+        f"Used so far: {ledger.credits}/{MAX_CREDITS} Tavily credits, "
+        f"{ledger.requests}/{MAX_REQUESTS} OpenRouter requests, "
+        f"US${ledger.spend:.2f}/{MAX_SPEND_USD:.2f}",
+        flush=True,
+    )
+    client, call_model, local = await _client(args)
+    print(f"Model: {call_model.model} ({'local' if local else 'API'})", flush=True)
     search = _search()
     plan = [("standard", q) for q in STANDARD_QUESTIONS[: args.standard]] + [
         ("deep", q) for q in DEEP_QUESTIONS[: args.deep]
     ]
     runs: list[dict[str, Any]] = []
     for mode, question in plan:
-        credits = sum(run["credits"] for run in runs)
-        spend = sum(run["spend_usd"] for run in runs)
-        if credits >= MAX_CREDITS - 25 or spend >= MAX_SPEND_USD:
-            print(f"Stopping: {credits} credits and US${spend:.2f} spent.")
+        if not ledger.fits(mode, api=not local):
+            print(f"Stopping before a {mode} run: it could pass a limit.")
             break
         run = await _one(question, mode, client, call_model, local, search)
+        ledger.add(
+            run["credits"], 0 if local else run["model_requests"], run["spend_usd"]
+        )
         runs.append(run)
         print(
             f"{mode:8} first token {run['first_token_s']}s, total {run['total_s']}s "
             f"(of {run['budget_s']}s), {run['sources']} sources, "
-            f"{run['credits']} credits, cites ok {run['citations_resolve']}, "
-            f"leak {run['tag_leaked']} :: {question[:60]}"
+            f"{run['credits']} credits, {run['model_requests']} model requests, "
+            f"cites ok {run['citations_resolve']}, leak {run['tag_leaked']} "
+            f":: {question[:60]}",
+            flush=True,
         )
         args.out.write_text(json.dumps({"runs": runs}, indent=2), encoding="utf-8")
     print(f"Wrote {args.out}")
