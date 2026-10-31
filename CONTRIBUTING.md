@@ -48,10 +48,12 @@ The sequential CI gate also runs locally:
 backend/.venv/Scripts/python.exe scripts/verify.py --coverage --browser
 npm --prefix e2e test -- --project=electron
 backend/.venv/Scripts/python.exe scripts/audit-python.py
-npm --prefix frontend audit --audit-level=moderate
-npm --prefix desktop audit --audit-level=moderate
-npm --prefix e2e audit --audit-level=moderate
+node scripts/audit-node.mjs
 ```
+
+`scripts/audit-node.mjs` runs `npm audit` in frontend, desktop and e2e. It fails on any advisory of
+moderate severity or above unless the advisory is reviewed in the script by ID, and fails on a reviewed
+one too once it reaches a production dependency.
 
 On Linux, use `backend/.venv/bin/python` and omit the Electron command. The
 browser project runs Chat and Code against the local scripted provider and

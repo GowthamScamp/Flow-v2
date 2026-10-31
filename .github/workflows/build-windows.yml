@@ -103,11 +103,8 @@ jobs:
           npm --prefix desktop ls --all
           npm --prefix e2e ls --all
 
-      - name: Audit locked Node dependencies
-        run: |
-          npm --prefix frontend audit --audit-level=moderate
-          npm --prefix desktop audit --audit-level=moderate
-          npm --prefix e2e audit --audit-level=moderate
+      - name: Audit locked Node dependencies (reviewed exceptions by ID)
+        run: node scripts/audit-node.mjs
 
       - name: Audit Python locks outside the frozen app environment
         run: python scripts/audit-python.py

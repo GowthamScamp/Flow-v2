@@ -66,12 +66,8 @@ jobs:
         env:
           AUDIT_LABEL: ci-electron
         run: npm --prefix e2e test -- --project=electron
-      - name: Audit frontend dependencies
-        run: npm --prefix frontend audit --audit-level=moderate
-      - name: Audit desktop dependencies
-        run: npm --prefix desktop audit --audit-level=moderate
-      - name: Audit acceptance dependencies
-        run: npm --prefix e2e audit --audit-level=moderate
+      - name: Audit Node dependencies (reviewed exceptions by ID)
+        run: node scripts/audit-node.mjs
       - name: Audit Python locks in an isolated environment
         run: python scripts/audit-python.py
       - name: Upload verification evidence

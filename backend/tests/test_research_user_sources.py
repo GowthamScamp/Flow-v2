@@ -254,6 +254,25 @@ async def test_a_link_that_cannot_be_read_is_said_so():
     )
 
 
+async def test_a_link_is_read_within_the_modes_search_time(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    # B-144: a pasted link was read for a fixed 12 s, past Standard's search
+    # deadline.
+    pipeline, _ = _build(RoleModel(), search=FakeSearch())
+    windows: list[float] = []
+
+    async def read_page(url: str, timeout_s: float) -> str | None:
+        del url
+        windows.append(timeout_s)
+        return None
+
+    monkeypatch.setattr(pipeline, "read_page", read_page)
+    await _run(pipeline, "Is https://missing.example/page right about the Kerr metric?")
+
+    assert windows and windows[0] <= pipeline.config.preset.ends["search"]
+
+
 async def test_a_denied_network_policy_still_denies():
     search = FakeSearch()
     pipeline, _ = _build(RoleModel(), search=search, policy="deny")

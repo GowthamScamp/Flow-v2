@@ -14,8 +14,10 @@ AUDIT = ROOT / ".test-runtime" / "security-audit"
 #: fails the audit. Pillow 12.3.0: every one is fixed only in 13.0, which
 #: fastembed (0.8 and 0.9 alike) does not allow. No user's image reaches Pillow:
 #: no Flow module imports it, fastembed's image models are unused, and the PDF
-#: export escapes all text, so no `<img>` reaches reportlab. Drop these when
-#: fastembed allows Pillow 13.
+#: export escapes all text, so no `<img>` reaches reportlab. The two added on
+#: 2026-10-31 (PYSEC-2026-4327, raw P;2L/P;4L decoding; PYSEC-2026-4332, JPEG
+#: draft scaling) are image decoders too (B-145). Drop these when fastembed
+#: allows Pillow 13.
 ACCEPTED = [
     "CVE-2026-112390",
     "CVE-2026-112391",
@@ -54,6 +56,8 @@ ACCEPTED = [
     "CVE-2026-96644",
     "CVE-2026-96778",
     "GHSA-78g4-xqwv-q3g8",
+    "PYSEC-2026-4327",
+    "PYSEC-2026-4332",
 ]
 
 if __name__ == "__main__":
