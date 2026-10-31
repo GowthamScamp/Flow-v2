@@ -271,6 +271,9 @@ async def _one(
         "errors": errors,
         "answer_chars": len(answer),
         "answer_start": answer[:300],
+        "verification": dict(report.verification) if report else {},
+        "report_chars": len(report.markdown) if report else 0,
+        "report_start": report.markdown[:1_200] if report else "",
     }
 
 

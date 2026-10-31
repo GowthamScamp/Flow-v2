@@ -73,6 +73,12 @@ WRITE_SYSTEM = (
     "it is added for you.\n" + prompts.UNTRUSTED_RULE
 )
 
+#: The tagging rule again, after a long ledger, for a small model.
+TAG_REMINDER = (
+    "Remember: tag every factual sentence with the evidence it rests on, "
+    "like [E3], using only the tags above."
+)
+
 SUMMARY_SYSTEM = (
     "You write the chat summary of a finished research report from its "
     "evidence ledger: four to six sentences that answer the question, the "
@@ -130,6 +136,7 @@ _TAG_GROUP = re.compile(r"\[(\s*E\d+(?:\s*[,;]?\s*E?\d+)*\s*)\]")
 _SPACED_GROUP = re.compile(r"([ \t]*)" + _TAG_GROUP.pattern)
 _TAG = re.compile(r"E?(\d+)")
 _ADJACENT_SAME = re.compile(r"\[(\d+)\](?:\s*\[\1\])+")
+_LAST_CITATION = re.compile(r"\[(\d+)\]$")
 
 
 def cite(text: str, numbers: dict[int, int]) -> str:
@@ -158,6 +165,8 @@ class CitationStream:
     def __init__(self, numbers: dict[int, int]) -> None:
         self._numbers = numbers
         self._held = ""
+        #: The citation the text shown so far ends with, if it ends with one.
+        self._last: str | None = None
 
     def feed(self, delta: str) -> str:
         text = self._held + delta
@@ -168,11 +177,22 @@ class CitationStream:
             self._held, ready = "", text
         kept = ready.rstrip(" \t")
         self._held = ready[len(kept) :] + self._held
-        return cite(kept, self._numbers)
+        return self._shown(cite(kept, self._numbers))
 
     def flush(self) -> str:
         held, self._held = self._held, ""
-        return cite(held, self._numbers)
+        return self._shown(cite(held, self._numbers))
+
+    def _shown(self, text: str) -> str:
+        """``text`` without a citation that repeats the one just shown: two
+        tags of one source can arrive in different chunks ("[4]" + "[4]")."""
+
+        if self._last is not None:
+            text = re.sub(rf"^(?:\s*\[{self._last}\])+", "", text)
+        if text:
+            end = _LAST_CITATION.search(text)
+            self._last = end.group(1) if end else None
+        return text
 
 
 # -- checking (S5 / D9) ---------------------------------------------------------
@@ -290,6 +310,7 @@ __all__ = [
     "OUTPUT_FORMATS",
     "REPORT_FORMATS",
     "SUMMARY_SYSTEM",
+    "TAG_REMINDER",
     "WRITE_SYSTEM",
     "Check",
     "CitationStream",

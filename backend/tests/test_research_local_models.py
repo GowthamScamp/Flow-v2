@@ -18,13 +18,19 @@ import httpx
 import pytest
 
 from app.agent.content import content_text
-from app.agent.events import ToolResultEvent
+from app.agent.events import ChatMessage, ToolResultEvent
 from app.agent.loop import AgentLoop
-from app.llm.base import CompletionRequest, StreamEvent
+from app.llm.base import (
+    CompletionRequest,
+    CompletionResult,
+    StreamDone,
+    StreamEvent,
+    StreamTextDelta,
+)
 from app.realtime.schemas import ResearchOptions
 from app.research.pipeline import PipelineConfig, ResearchPipeline
 from app.research.presets import PRESETS
-from app.research.writer import SUMMARY_SYSTEM, WRITE_SYSTEM
+from app.research.writer import SUMMARY_SYSTEM, TAG_REMINDER, WRITE_SYSTEM
 from app.search import duckduckgo
 from app.search.base import SearchError
 from app.tools.base import ToolContext
@@ -52,12 +58,14 @@ class _OverlapModel(RoleModel):
         self.active = 0
         self.most = 0
         self.prefilled: list[str] = []
+        self.prompts: list[str] = []
 
     async def prefill(self, request: CompletionRequest) -> int | None:
         self.prefilled.append(content_text(request.messages[0].content))
         return 1
 
     async def stream(self, request: CompletionRequest) -> AsyncIterator[StreamEvent]:
+        self.prompts.append(content_text(request.messages[-1].content))
         self.active += 1
         self.most = max(self.most, self.active)
         await asyncio.sleep(0.01)
@@ -128,14 +136,9 @@ def test_a_runs_own_options_keep_a_local_models_calls_taking_turns(
     assert model.prefilled == [WRITE_SYSTEM]
 
 
-def test_deep_on_a_local_model_streams_its_summary_before_the_report(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    # Live on qwen3.5:2b (2026-10-31): the plan, triage and evidence calls each
-    # ran to their deadlines, so writing began at 110 s and the summary, last,
-    # at 130-140 s. Now those come from code and the summary is written first.
-    monkeypatch.setattr("app.research.pipeline.OllamaClient", _OverlapModel)
-    model = _OverlapModel()
+def _local_deep(model: _OverlapModel) -> tuple[ResearchPipeline, str]:
+    """A Deep run in a report format on a local model; the chat it wrote."""
+
     notes = NotesStore()
     conversation = AgentLoop(
         model,
@@ -168,7 +171,19 @@ def test_deep_on_a_local_model_streams_its_summary_before_the_report(
                 text.append(event.delta)
         return "".join(text)
 
-    chat = asyncio.run(run())
+    return pipeline, asyncio.run(run())
+
+
+def test_deep_on_a_local_model_streams_its_summary_before_the_report(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    # Live on qwen3.5:2b (2026-10-31): the plan, triage and evidence calls each
+    # ran to their deadlines, so writing began at 110 s and the summary, last,
+    # at 130-140 s. Now those come from code and the summary is written first.
+    monkeypatch.setattr("app.research.pipeline.OllamaClient", _OverlapModel)
+    model = _OverlapModel()
+
+    pipeline, chat = _local_deep(model)
 
     assert model.most == 1
     for role in ("plan deep research", "needs its full text", "extract evidence"):
@@ -183,6 +198,46 @@ def test_deep_on_a_local_model_streams_its_summary_before_the_report(
     )
     assert pipeline.last_report is not None
     assert "Roy Kerr in 1963 [1]" in pipeline.last_report.markdown
+    # The report's prompt ends with the tagging rule, for a small model.
+    assert model.prompts[report].endswith(TAG_REMINDER)
+
+
+class _UntaggedReport(_OverlapModel):
+    """Writes its report without a single evidence tag, as qwen3.5:2b did."""
+
+    async def stream(self, request: CompletionRequest) -> AsyncIterator[StreamEvent]:
+        if "write a research answer" not in content_text(request.messages[0].content):
+            async for event in super().stream(request):
+                yield event
+            return
+        self.systems.append(content_text(request.messages[0].content))
+        self.prompts.append(content_text(request.messages[-1].content))
+        text = "The Kerr metric is old. It describes rotating black holes."
+        yield StreamTextDelta(delta=text)
+        yield StreamDone(
+            CompletionResult(
+                message=ChatMessage(role="assistant", content=text),
+                stop_reason="end_turn",
+            )
+        )
+
+
+def test_a_report_without_tags_keeps_the_sources_words_and_says_so(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    # Live: the report tagged nothing, so the run counted as model knowledge
+    # though its summary was cited from the web.
+    monkeypatch.setattr("app.research.pipeline.OllamaClient", _UntaggedReport)
+
+    pipeline, _ = _local_deep(_UntaggedReport())
+
+    report = pipeline.last_report
+    assert report is not None
+    assert "The Kerr metric is old." in report.markdown
+    assert "## What the sources say" in report.markdown
+    assert "2 sentences of the report name no source" in report.markdown
+    assert report.grounded and report.basis == "mixed"
+    assert report.verification["unsupported"] >= 2
 
 
 def test_kept_quotes_are_whole_sentences_that_answer():

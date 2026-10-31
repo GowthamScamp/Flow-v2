@@ -583,6 +583,10 @@ def test_citations_are_renumbered_by_source_even_across_chunks():
     stream = CitationStream(numbers)
     shown = stream.feed("A rotating hole ") + stream.feed("[E9].") + stream.flush()
     assert shown == "A rotating hole."
+    # Two tags of one source, streamed apart, are one citation (live: "[4][4]").
+    stream = CitationStream(numbers)
+    shown = stream.feed("Fact [E1]") + stream.feed("[E3]. Other [E2]") + stream.flush()
+    assert shown == "Fact [1]. Other [2]"
 
 
 def test_the_check_flags_a_number_the_evidence_does_not_contain():

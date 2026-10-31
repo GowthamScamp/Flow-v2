@@ -69,6 +69,7 @@ from .writer import (
     OUTLINE_SYSTEM,
     REPORT_FORMATS,
     SUMMARY_SYSTEM,
+    TAG_REMINDER,
     WRITE_SYSTEM,
     Check,
     CitationStream,
@@ -1135,18 +1136,20 @@ class Engine:
         out of time) but evidence is in: the sources' own sentences, tagged
         like a written draft. Built by code, so it claims no more than they say."""
 
+        return (
+            "*The model did not write an answer in time, so here is what the "
+            "sources say, in their own words.*\n\n" + self._quotes(ledger)
+        )
+
+    def _quotes(self, ledger: list[Evidence]) -> str:
+        """The six entries that best fit the question, quoted and tagged."""
+
         best = sorted(
             ledger,
             key=lambda item: relevance_score(self._question, item.quote),
             reverse=True,
         )[:6]
-        lines = [
-            "*The model did not write an answer in time, so here is what the "
-            "sources say, in their own words.*",
-            "",
-        ]
-        lines.extend(f"- “{item.quote[:400]}” [{item.tag}]" for item in best)
-        return "\n".join(lines)
+        return "\n".join(f"- “{item.quote[:400]}” [{item.tag}]" for item in best)
 
     def _interim_brief(self, plan: list[SubPlan], ledger: list[Evidence]) -> str:
         """At about 82 s: what the evidence says so far, built by code."""
@@ -1272,6 +1275,17 @@ class Engine:
 
         self._stage("verify", "Checking claims")
         found = check(report_draft, ledger)
+        uncited = 0
+        if not found.cited:
+            # The model wrote without tags: its sentences stay, counted as
+            # unverified, and the sources' own words follow them, cited.
+            uncited = found.sentences
+            report_draft += (
+                "\n\n## What the sources say\n\n*The report above names no "
+                "source for its sentences; these are the sources' own words.*\n\n"
+                + self._quotes(ledger)
+            )
+            found = check(report_draft, ledger)
         unconfirmed = await self._entail(found, ledger)
         report_body = cite(_mark_unconfirmed(report_draft, unconfirmed), numbers)
         self._hooks.update(
@@ -1283,6 +1297,7 @@ class Engine:
         sources_md = self._sources_section(ledger, order, sources)
         note = (
             check_note(found, len(unconfirmed))
+            + (f" {uncited} sentences of the report name no source." if uncited else "")
             + " "
             + self._confidence(ledger, sources)
             + self._unread_note()
@@ -1314,6 +1329,9 @@ class Engine:
         result = self._result(
             route, chat, report, ledger, order, sources, found, stopped=cut
         )
+        if uncited:
+            result.verification["checked"] += uncited
+            result.verification["unsupported"] += uncited
         result.follow_ups = follow_ups
         return result
 
@@ -1329,6 +1347,15 @@ class Engine:
         )
         if self._slots < 2 or self._over_spend():
             self._hooks.update("draft", {"chars": 0})
+            if self._local:
+                # Live (qwen3.5:2b): with the whole ledger the report ran to
+                # 7,000 characters and tagged nothing. A small model keeps the
+                # rule when the prompt is shorter and repeats it last.
+                evidence = (
+                    ledger_text(_best(self._question, ledger, 16), numbers)
+                    + "\n\n"
+                    + TAG_REMINDER
+                )
             return await self._write(
                 WRITE_SYSTEM,
                 f"Question: {self._question}{self._guidance}\n\n{guide}\n\n"
