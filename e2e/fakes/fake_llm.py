@@ -45,6 +45,11 @@ LOADS: list[dict[str, object]] = []
 
 #: How long a model takes to load into memory on its first request.
 LOAD_SECONDS = 1.5
+#: How long a research answer takes to begin, as a model's would. On a local
+#: model the engine asks the model only to write (ADR-040), so without it a
+#: run ended within a second, before its live "Researching" header could be
+#: seen.
+WRITE_SECONDS = 1.5
 CONTEXT_LENGTH = 32768
 #: Two models: a text model, and one that also reads images.
 MODELS = {
@@ -375,6 +380,8 @@ async def chat(request: Request):  # noqa: ANN201 - returns either response type
             return
 
         if research is not None:
+            if "chat summary" in system or "You write a research answer" in system:
+                await asyncio.sleep(WRITE_SECONDS)
             for offset in range(0, len(research), 48):
                 yield _line({"content": research[offset : offset + 48]})
                 await asyncio.sleep(0.005)
