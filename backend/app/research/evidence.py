@@ -17,8 +17,12 @@ from .gate import Candidate
 from .quality import relevance_score
 
 #: Sentences are cut at a full stop, question or exclamation mark followed by
-#: space and a capital or digit, or at a line break.
-_SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[\"'(\[]?[A-Z0-9])|\n+")
+#: space and a capital or digit, at a line break, or at a heading mark inside
+#: a line (a page's menu, title and heading joined into one).
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[\"'(\[]?[A-Z0-9])|\n+|\s+#{1,6}\s+")
+#: A sentence ends in a full stop, question or exclamation mark, perhaps
+#: inside a closing quote or bracket; a title, a menu or a table cell does not.
+_PROSE_END = re.compile(r"[.!?][\"'\u201d\u2019)\]]*$")
 _NUMBER = re.compile(
     r"(?<![\w.])[-+]?\d[\d,]*(?:\.\d+)?(?:\s?%|\s?(?:km|kg|m|s|K|°C|°F))?"
 )
@@ -73,11 +77,13 @@ def _plain_text(piece: str) -> str:
 
 def _fit(question: str, sentence: str) -> float:
     """How well a sentence answers: fit to the question, numbers first
-    among equals."""
+    among equals, and half as well for a title or a menu, which name the
+    question's words without saying anything about them."""
 
-    return relevance_score(question, sentence) + (
+    score = relevance_score(question, sentence) + (
         0.1 if _NUMBER.search(sentence) else 0.0
     )
+    return score if _PROSE_END.search(sentence) else score / 2
 
 
 def _best_in_order(scores: list[float], most: int) -> list[int]:

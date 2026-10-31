@@ -441,14 +441,17 @@ class Engine:
             for index, item in enumerate(sources, start=1)
         }
         floor = floor_evidence(question, sources, split, per_source=per_source)
-        if self._local and self._preset.name == "standard":
-            # A local model reads the sources' sentences slower than Standard's
-            # 11 s allow, so the call ended at its deadline with the floor
-            # anyway: write from the floor at once (time to first token). One
-            # sentence a source: on a CPU the writer reads its prompt at about
-            # 80 tokens a second (measured, qwen3.5:2b), so a shorter ledger
-            # is a sooner first token.
-            return merge(floor_evidence(question, sources, split, per_source=1), [])
+        if self._local:
+            # A local model reads the sources' sentences slower than the stage
+            # allows (Standard's 11 s; Deep's 40 s ran out too, live), so the
+            # call ended at its deadline with the floor anyway: write from the
+            # floor at once (time to first token). Standard keeps one sentence
+            # a source: on a CPU the writer reads its prompt at about 80 tokens
+            # a second (measured, qwen3.5:2b), so a shorter ledger is a sooner
+            # first token.
+            if self._preset.name == "standard":
+                floor = floor_evidence(question, sources, split, per_source=1)
+            return merge(floor, [])
         by_index = dict(enumerate(sources, start=1))
         batches = _batches(list(by_index.items()), self._slots, 4)
         gathered: list[Evidence] = []
@@ -880,6 +883,13 @@ class Engine:
         )
 
         self._stage("search", "Searching the web")
+        if self._local:
+            # As in Standard: the model reads its next instructions while the
+            # web is searched. In a report format that is the summary's.
+            if self._output in REPORT_FORMATS:
+                self._hooks.warm(SUMMARY_SYSTEM, "reasoner")
+            else:
+                self._hooks.warm(WRITE_SYSTEM, "worker")
         wave = await self._wave_one(route, plan)
         library = await self._library_results()
         early = await self._early_results()
@@ -915,6 +925,18 @@ class Engine:
         brief = self._interim_brief(plan, ledger)
         self._hooks.update("brief", {"markdown": brief})
 
+        summary: str | None = None
+        if self._local and self._output in REPORT_FORMATS and ledger:
+            # On a local model the report takes most of the run, and a summary
+            # written after it began at 130-140 s (live, qwen3.5:2b). It is
+            # written now from the best of the first wave's evidence; the
+            # report reads all of it. Gaps filled later only append to the
+            # ledger, so the summary's citation numbers stay right.
+            numbers, _ = source_numbers(ledger)
+            summary = await self._summary(
+                _best(question, ledger, 8), numbers, self._ends("read")
+            )
+
         reflection: dict[str, Any] = {}
         if not self._over_spend():
             self._stage("reflect", "Looking for gaps")
@@ -931,10 +953,16 @@ class Engine:
                     )
                     sources = [*sources, *more]
                     ledger = _renumber([*ledger, *extra])
-        return await self._finish_deep(route, plan, sources, ledger, reflection)
+        return await self._finish_deep(
+            route, plan, sources, ledger, reflection, summary
+        )
 
     async def _plan(self, route: Route) -> list[SubPlan]:
         fallback = heuristic_plan(self._question, route)
+        if self._local:
+            # The reasoner's plan ran to its 12 s deadline on every live local
+            # run and the heuristic plan was used; take it at once.
+            return fallback
 
         async def ask() -> list[SubPlan]:
             reply = await self._ask(
@@ -978,7 +1006,9 @@ class Engine:
         """Which pages need reading in full; the rest stay snippet-level."""
 
         fallback = [item for item in sources if item.origin == "web"][:8]
-        if self._over_spend():
+        if self._over_spend() or self._local:
+            # A local model took 17 s of the 10 s stage (live); the gate's
+            # ranking chooses the pages instead.
             return fallback
         listing = "\n".join(
             f"{index}. {item.title} ({item.host}): {item.text[:300]}"
@@ -1229,6 +1259,7 @@ class Engine:
         sources: list[Candidate],
         ledger: list[Evidence],
         reflection: dict[str, Any],
+        summary: str | None,
     ) -> EngineResult:
         if not ledger:
             return await self._no_evidence(route)
@@ -1263,7 +1294,8 @@ class Engine:
         )
 
         if self._output in REPORT_FORMATS:
-            summary = await self._summary(ledger, numbers)
+            if summary is None:
+                summary = await self._summary(ledger, numbers, self._ends("deliver"))
             if not summary.strip():
                 # "## Summary" is on screen already; the evidence fills it.
                 self._say(cite(self._from_sources(ledger), numbers))
@@ -1374,7 +1406,9 @@ class Engine:
         body = "\n\n".join(written[i] for i in sorted(written))
         return body, cut
 
-    async def _summary(self, ledger: list[Evidence], numbers: dict[int, int]) -> str:
+    async def _summary(
+        self, ledger: list[Evidence], numbers: dict[int, int], ends_at: float
+    ) -> str:
         """The chat summary of a Deep report, streamed by the reasoner."""
 
         self._say("## Summary\n\n")
@@ -1382,7 +1416,7 @@ class Engine:
             SUMMARY_SYSTEM,
             f"Question: {self._question}\n\nEvidence ledger:\n"
             f"{ledger_text(ledger, numbers)}",
-            self._ends("deliver"),
+            ends_at,
             role="reasoner",
             most_tokens=350,
             numbers=numbers,
@@ -1597,6 +1631,16 @@ def _source_kind(candidate: Candidate) -> str:
     if candidate.extracted or candidate.origin in {"user", "library"}:
         return "web"
     return "snippet"
+
+
+def _best(question: str, ledger: list[Evidence], most: int) -> list[Evidence]:
+    """The ``most`` entries that best fit the question, in ledger order: a
+    shorter prompt for a model that reads it slowly."""
+
+    chosen = sorted(
+        ledger, key=lambda item: relevance_score(question, item.quote), reverse=True
+    )[:most]
+    return [item for item in ledger if item in chosen]
 
 
 def _renumber(ledger: list[Evidence]) -> list[Evidence]:

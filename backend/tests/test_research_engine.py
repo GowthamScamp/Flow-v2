@@ -440,6 +440,30 @@ def test_quotes_carry_no_markdown_from_the_page():
     ]
 
 
+def test_a_quote_is_a_sentence_not_the_pages_title_or_menu():
+    # Live (2026-10-31): a page's breadcrumb, title and first heading came on
+    # one line, and the floor quoted them as its best "sentence".
+    source = Candidate(
+        "https://a.org",
+        "A",
+        "Home News LFP vs NMC Batteries: A Deep Dive for Home Storage "
+        "# LFP vs NMC batteries for home storage\n"
+        "LFP batteries last about 6000 cycles, while NMC lasts about 2000.",
+    )
+    split = {1: split_sentences(source.text)}
+
+    assert "LFP vs NMC batteries for home storage" in split[1].items
+    floor = floor_evidence(
+        "How do LFP and NMC batteries compare for home storage?",
+        [source],
+        split,
+        per_source=1,
+    )
+    assert [item.quote for item in floor] == [
+        "LFP batteries last about 6000 cycles, while NMC lasts about 2000."
+    ]
+
+
 async def test_slow_searches_are_cut_off_and_the_run_still_answers():
     preset = _scaled(PRESETS["standard"], 0.02)
     pipeline, _, _ = _pipeline(RoleModel(), FakeSearch(delay=5), preset)

@@ -24,7 +24,7 @@ from app.llm.base import CompletionRequest, StreamEvent
 from app.realtime.schemas import ResearchOptions
 from app.research.pipeline import PipelineConfig, ResearchPipeline
 from app.research.presets import PRESETS
-from app.research.writer import WRITE_SYSTEM
+from app.research.writer import SUMMARY_SYSTEM, WRITE_SYSTEM
 from app.search import duckduckgo
 from app.search.base import SearchError
 from app.tools.base import ToolContext
@@ -33,7 +33,13 @@ from app.tools.research.all import worker_registry
 from app.tools.research.notes import NotesStore
 from app.tools.research.read_source import best_quotes
 from app.ws import _Connection, _search_unavailable
-from tests.test_research_engine import QUESTION, FakeSearch, RoleModel, _model
+from tests.test_research_engine import (
+    QUESTION,
+    FakeSearch,
+    RoleModel,
+    _model,
+    _scaled,
+)
 
 # -- B-097: calls on a local model take turns ----------------------------------
 
@@ -120,6 +126,63 @@ def test_a_runs_own_options_keep_a_local_models_calls_taking_turns(
     assert [s for s in model.systems if "write a research answer" in s]
     # ...and the writer's instructions were read into its cache during search.
     assert model.prefilled == [WRITE_SYSTEM]
+
+
+def test_deep_on_a_local_model_streams_its_summary_before_the_report(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    # Live on qwen3.5:2b (2026-10-31): the plan, triage and evidence calls each
+    # ran to their deadlines, so writing began at 110 s and the summary, last,
+    # at 130-140 s. Now those come from code and the summary is written first.
+    monkeypatch.setattr("app.research.pipeline.OllamaClient", _OverlapModel)
+    model = _OverlapModel()
+    notes = NotesStore()
+    conversation = AgentLoop(
+        model,
+        ToolRegistry(ToolContext(notes=notes, search_provider=FakeSearch())),
+        "research",
+    )
+    pipeline = ResearchPipeline(
+        orchestrator=model,
+        worker=model,
+        orchestrator_model=_model(),
+        worker_model=_model(),
+        record_call=None,
+        conversation=conversation,
+        notes=notes,
+        worker_tools=worker_registry,
+        config=PipelineConfig(
+            preset=_scaled(PRESETS["deep"], 0.05),
+            limited_sources=False,
+            web_search_available=True,
+            style="detailed",
+            worker_concurrency=1,
+            local_model=True,
+        ),
+    )
+
+    async def run() -> str:
+        text: list[str] = []
+        async for event in pipeline.run_turn(QUESTION):
+            if event.type == "text_delta":
+                text.append(event.delta)
+        return "".join(text)
+
+    chat = asyncio.run(run())
+
+    assert model.most == 1
+    for role in ("plan deep research", "needs its full text", "extract evidence"):
+        assert not [s for s in model.systems if role in s]
+    summary = next(i for i, s in enumerate(model.systems) if "chat summary" in s)
+    report = next(i for i, s in enumerate(model.systems) if "research answer" in s)
+    assert summary < report
+    assert model.prefilled == [SUMMARY_SYSTEM]
+    assert chat.count("## Summary") == 1
+    assert chat.index("Roy Kerr found the metric in 1963 [1]") < chat.index(
+        "full report is in the Report panel"
+    )
+    assert pipeline.last_report is not None
+    assert "Roy Kerr in 1963 [1]" in pipeline.last_report.markdown
 
 
 def test_kept_quotes_are_whole_sentences_that_answer():
