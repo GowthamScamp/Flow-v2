@@ -55,6 +55,22 @@ class Sentences:
         return " ".join(chosen)
 
 
+#: Markdown a page's extracted text carries: heading, quote and list marks at
+#: a line's start, table bars, emphasis and link brackets.
+_LEADING_MARKS = re.compile(r"^(?:[#>*+\-|]+\s*|\d+[.)]\s+)+")
+_INLINE_MARKS = re.compile(r"\*\*|__|`|\s\|\s|^\||\|$")
+_LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
+
+
+def _plain_text(piece: str) -> str:
+    """One sentence as words: a quote read from a page should not carry its
+    Markdown into the answer ("# LiFePO4 vs NMC ...")."""
+
+    text = _LINK.sub(r"\1", " ".join(piece.split()))
+    text = _LEADING_MARKS.sub("", text)
+    return " ".join(_INLINE_MARKS.sub(" ", text).split())
+
+
 def _fit(question: str, sentence: str) -> float:
     """How well a sentence answers: fit to the question, numbers first
     among equals."""
@@ -75,7 +91,7 @@ def split_sentences(text: str, question: str = "") -> Sentences:
     """At most 60 sentences: the first ones, or for a long text (a whole page
     or the user's file), the ones that best fit the question, in order."""
 
-    pieces = [" ".join(part.split()) for part in _SENTENCE_END.split(text)]
+    pieces = [_plain_text(part) for part in _SENTENCE_END.split(text)]
     kept = [piece[:_MAX_SENTENCE_CHARS] for piece in pieces if len(piece) >= 25]
     if len(kept) > _MAX_SENTENCES and question:
         scores = [_fit(question, piece) for piece in kept]

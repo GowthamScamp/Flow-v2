@@ -838,7 +838,10 @@ class Engine:
             stream=True,
         )
         if not draft.strip():
-            return await self._no_evidence(route, ledger=ledger, sources=sources)
+            # Evidence is in but the model wrote nothing: answer from the
+            # evidence itself rather than claim no source could be read.
+            draft = self._from_sources(ledger)
+            self._say(cite(draft, numbers))
 
         self._stage("verify", "Checking the answer")
         found = check(draft, ledger)
@@ -925,7 +928,7 @@ class Engine:
                     )
                     sources = [*sources, *more]
                     ledger = _renumber([*ledger, *extra])
-        return await self._finish_deep(route, plan, sources, ledger, brief, reflection)
+        return await self._finish_deep(route, plan, sources, ledger, reflection)
 
     async def _plan(self, route: Route) -> list[SubPlan]:
         fallback = heuristic_plan(self._question, route)
@@ -1094,6 +1097,24 @@ class Engine:
         ]
         return await self._evidence(self._question, readable, self._ends("read"))
 
+    def _from_sources(self, ledger: list[Evidence]) -> str:
+        """The answer when the model wrote nothing (failed, rate-limited or
+        out of time) but evidence is in: the sources' own sentences, tagged
+        like a written draft. Built by code, so it claims no more than they say."""
+
+        best = sorted(
+            ledger,
+            key=lambda item: relevance_score(self._question, item.quote),
+            reverse=True,
+        )[:6]
+        lines = [
+            "*The model did not write an answer in time, so here is what the "
+            "sources say, in their own words.*",
+            "",
+        ]
+        lines.extend(f"- “{item.quote[:400]}” [{item.tag}]" for item in best)
+        return "\n".join(lines)
+
     def _interim_brief(self, plan: list[SubPlan], ledger: list[Evidence]) -> str:
         """At about 82 s: what the evidence says so far, built by code."""
 
@@ -1204,7 +1225,6 @@ class Engine:
         plan: list[SubPlan],
         sources: list[Candidate],
         ledger: list[Evidence],
-        brief: str,
         reflection: dict[str, Any],
     ) -> EngineResult:
         if not ledger:
@@ -1213,7 +1233,8 @@ class Engine:
         self._stage("write", "Writing the report")
         report_draft, cut = await self._deep_report(ledger, numbers)
         if not report_draft.strip():
-            report_draft, cut = brief.replace("## Interim brief", "## Summary"), True
+            # No section came back: the report is the evidence itself, cited.
+            report_draft = "## What the sources say\n\n" + self._from_sources(ledger)
 
         self._stage("verify", "Checking claims")
         found = check(report_draft, ledger)
@@ -1240,15 +1261,12 @@ class Engine:
 
         if self._output in REPORT_FORMATS:
             summary = await self._summary(ledger, numbers)
+            if not summary.strip():
+                # "## Summary" is on screen already; the evidence fills it.
+                self._say(cite(self._from_sources(ledger), numbers))
             self._say(
                 "\n\n*The full report is in the Report panel, with DOCX and PDF "
                 "export.*\n\n" + note + "\n\n" + sources_md
-                if summary
-                else _section(report_body, "Summary")
-                + "\n\n"
-                + note
-                + "\n\n"
-                + sources_md
             )
         else:
             self._say(report)
@@ -1668,15 +1686,6 @@ def _mark_unconfirmed(text: str, sentences: list[str]) -> str:
         end = len(text) if end == -1 else end
         text = text[:end] + " *(not confirmed by its sources)*" + text[end:]
     return text
-
-
-def _section(markdown: str, heading: str) -> str:
-    match = re.search(rf"^##\s*{heading}\b.*$", markdown, re.IGNORECASE | re.MULTILINE)
-    if match is None:
-        return markdown.split("\n## ", 1)[0]
-    following = re.search(r"^##\s", markdown[match.end() :], re.MULTILINE)
-    end = match.end() + following.start() if following else len(markdown)
-    return markdown[match.start() : end].strip()
 
 
 __all__ = ["Engine", "EngineResult", "Hooks"]

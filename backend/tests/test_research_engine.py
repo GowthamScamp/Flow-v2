@@ -381,6 +381,65 @@ async def test_standard_keeps_its_deadlines_when_the_writer_stalls():
     assert pipeline.last_report.stopped_by_budget == "time limit"
 
 
+class SilentWriter(RoleModel):
+    """A model that routes and picks evidence, then writes nothing: what a
+    rate-limited free model did on the live run (2026-10-31)."""
+
+    async def stream(self, request: CompletionRequest) -> AsyncIterator[StreamEvent]:
+        system = content_text(request.messages[0].content)
+        if "write a research answer" in system or "chat summary" in system:
+            yield StreamDone(
+                CompletionResult(
+                    message=ChatMessage(role="assistant", content=""),
+                    stop_reason="end_turn",
+                )
+            )
+            return
+        async for event in super().stream(request):
+            yield event
+
+
+async def test_evidence_with_no_written_answer_is_given_in_the_sources_words():
+    pipeline, _, _ = _pipeline(
+        SilentWriter(), FakeSearch(), _scaled(PRESETS["standard"], 0.05)
+    )
+
+    text = _text(await _run(pipeline))
+
+    assert "here is what the sources say" in text
+    assert "No source could be read" not in text
+    assert "“The Kerr metric describes" in text and "[1]" in text
+    assert "[E" not in text and "## Sources" in text
+    assert pipeline.last_report is not None and pipeline.last_report.grounded
+
+
+async def test_a_deep_report_with_no_written_summary_has_one_summary_heading():
+    pipeline, _, _ = _pipeline(
+        SilentWriter(), FakeSearch(), _scaled(PRESETS["deep"], 0.05), style="detailed"
+    )
+
+    chat = _text(await _run(pipeline))
+
+    assert chat.count("## Summary") == 1
+    assert "here is what the sources say" in chat and "[1]" in chat
+    report = pipeline.last_report
+    assert report is not None and "## Methodology" in report.markdown
+
+
+def test_quotes_carry_no_markdown_from_the_page():
+    split = split_sentences(
+        "# LiFePO4 vs NMC Home Solar Batteries compared in full\n"
+        "- **LFP** cells last 6000 cycles in [lab tests](https://x.org/a).\n"
+        "| Chemistry | lasts much longer than NMC in home use |"
+    )
+
+    assert split.items == [
+        "LiFePO4 vs NMC Home Solar Batteries compared in full",
+        "LFP cells last 6000 cycles in lab tests.",
+        "Chemistry lasts much longer than NMC in home use",
+    ]
+
+
 async def test_slow_searches_are_cut_off_and_the_run_still_answers():
     preset = _scaled(PRESETS["standard"], 0.02)
     pipeline, _, _ = _pipeline(RoleModel(), FakeSearch(delay=5), preset)
