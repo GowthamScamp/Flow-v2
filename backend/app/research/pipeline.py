@@ -39,7 +39,9 @@ from ..agent.events import (
 )
 from ..agent.loop import AgentLoop
 from ..attachments import REFERENCE_PREFIX, display_text, references_in
-from ..llm.base import LLMClient
+from ..llm.base import CompletionRequest, LLMClient
+from ..llm.errors import ProviderError
+from ..llm.ollama_client import OllamaClient
 from ..tools.base import ToolContext
 from ..tools.registry import ToolRegistry
 from ..tools.research.notes import Note, NotesStore, Source, SourceMeta
@@ -216,6 +218,16 @@ _NO_TEXT = {
 }
 
 
+async def _prefill(client: OllamaClient, request: CompletionRequest) -> None:
+    """A warm-up is an optimisation: when it fails the stage reads the
+    prompt itself, as it would have anyway."""
+
+    try:
+        await client.prefill(request)
+    except (ProviderError, OSError):
+        _log.debug("Warming a research prompt failed", exc_info=True)
+
+
 class _StageFailed(Exception):
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
@@ -259,6 +271,8 @@ class ResearchPipeline:
         self._cost = 0.0
         self._state = RunState()
         self._user_sources: list[dict[str, Any]] = []
+        #: Prompt-cache warm-ups in flight (kept so they are not collected).
+        self._warming: set[asyncio.Task[None]] = set()
         self.last_report: ResearchReport | None = None
 
     # -- public controls ---------------------------------------------------------
@@ -473,6 +487,25 @@ class ResearchPipeline:
 
     def update(self, kind: str, data: dict[str, Any]) -> None:
         self._emit(ResearchEvent(kind, data))
+
+    def warm(self, system: str, role: Role) -> None:
+        """Read a stage's fixed instructions into a local model's prompt cache
+        while the run waits on the network, as ADR-036 does for a conversation:
+        the stage's request then starts from the cache (time to first token)."""
+
+        client = self._worker if role == "worker" else self._orchestrator
+        if not isinstance(client, OllamaClient):
+            return
+        request = CompletionRequest(
+            messages=[
+                ChatMessage(role="system", content=system),
+                ChatMessage(role="user", content="."),
+            ],
+            max_tokens=1,
+        )
+        task = asyncio.create_task(_prefill(client, request), name="research-warm")
+        self._warming.add(task)
+        task.add_done_callback(self._warming.discard)
 
     def write(self, text: str) -> None:
         for start in range(0, len(text), _STREAM_PIECE):
@@ -720,7 +753,8 @@ class ResearchPipeline:
                 )
         for url in self._state.user_urls:
             self._check_cancel()
-            text = await self.read_page(url, min(8.0, clock.until(12)))
+            search_ends = self._config.preset.ends.get("search", 12.0)
+            text = await self.read_page(url, min(8.0, clock.until(search_ends)))
             page = self._notes.source_for(url)
             if text and page is not None:
                 candidates.append(

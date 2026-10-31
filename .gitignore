@@ -1,5 +1,7 @@
 # Secrets — never commit a real .env (.env.example is the committed template).
 .env
+# The owner's keys for live tests; read only by the live-test runner.
+/credits.env
 
 # Persistent runtime state: the session DB, the vector index, and the audit log.
 # The audit log records real commands run against a real machine — local forensic

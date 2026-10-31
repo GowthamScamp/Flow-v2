@@ -105,6 +105,8 @@ class Hooks(Protocol):
 
     def update(self, kind: str, data: dict[str, Any]) -> None: ...
 
+    def warm(self, system: str, role: Role) -> None: ...
+
     def write(self, text: str) -> None: ...
 
     def spent_usd(self) -> float: ...
@@ -191,6 +193,7 @@ class Engine:
         self._tps: list[float] = []
         self._written: list[str] = []
         self._library_task: asyncio.Future[list[Candidate]] | None = None
+        self._early_task: asyncio.Future[list[Candidate]] | None = None
         #: The user's own files and named pages, read before the search.
         self._user: list[Candidate] = []
         #: The user's sources that could not be read, as "name (why)".
@@ -274,6 +277,10 @@ class Engine:
 
     async def _route(self, ends_at: float) -> Route:
         fallback = heuristic_route(self._question)
+        if self._local:
+            # On a local model the router's call took most of its 4 s and often
+            # fell back to the heuristic route anyway; take it at once.
+            return fallback
 
         async def ask() -> Route:
             reply = await self._ask(
@@ -434,6 +441,11 @@ class Engine:
             for index, item in enumerate(sources, start=1)
         }
         floor = floor_evidence(question, sources, split, per_source=per_source)
+        if self._local and self._preset.name == "standard":
+            # A local model reads the sources' sentences slower than Standard's
+            # 11 s allow, so the call ended at its deadline with the floor
+            # anyway: write from the floor at once (time to first token).
+            return merge(floor, [])
         by_index = dict(enumerate(sources, start=1))
         batches = _batches(list(by_index.items()), self._slots, 4)
         gathered: list[Evidence] = []
@@ -621,9 +633,27 @@ class Engine:
         """S0/D0: route the question, with the library lookup alongside."""
 
         self._stage("route", "Reading the question")
-        self._library_task = asyncio.ensure_future(
-            self._library(heuristic_route(self._question))
-        )
+        heuristic = heuristic_route(self._question)
+        self._library_task = asyncio.ensure_future(self._library(heuristic))
+        # A conversation that already holds evidence may be asking a follow-up
+        # it answers; no search is spent before the router has said.
+        earlier = any(note.excerpt for note in self._notes.all())
+        if (
+            heuristic.mode == "research"
+            and self._search is not None
+            and not self._local
+            and not earlier
+        ):
+            # The question itself is searched while the router decides, so the
+            # first results are in when the route is: the answer starts sooner.
+            self._early_task = asyncio.ensure_future(
+                self._one_search(
+                    self._question,
+                    filters=SearchFilters(depth="fast", chunks_per_source=3),
+                    max_results=6,
+                    timeout_s=5.0,
+                )
+            )
         route = await self._route(self._ends("route"))
         self._hooks.update(
             "route",
@@ -634,8 +664,12 @@ class Engine:
                 "queries": route.queries,
             },
         )
-        if route.mode != "research" and self._library_task is not None:
-            self._library_task.cancel()
+        if route.mode != "research":
+            if self._library_task is not None:
+                self._library_task.cancel()
+            if self._early_task is not None:
+                self._early_task.cancel()
+                self._early_task = None
         return route
 
     def add_sources(
@@ -643,6 +677,18 @@ class Engine:
     ) -> None:
         self._user.extend(candidates)
         self._unread.extend(unread)
+
+    async def _early_results(self) -> list[Candidate]:
+        """The question's own search, started during routing."""
+
+        task, self._early_task = self._early_task, None
+        if task is None:
+            return []
+        try:
+            wait = max(0.1, self._clock.until(self._ends("search")))
+            return await bounded(asyncio.shield(task), wait) or []
+        except asyncio.CancelledError:
+            return []
 
     async def _library_results(self) -> list[Candidate]:
         task = self._library_task
@@ -668,6 +714,10 @@ class Engine:
         question = self._question
 
         self._stage("search", "Searching the web")
+        if self._local:
+            # The local model is idle while the web is searched: it reads the
+            # writer's instructions now, and the answer starts from its cache.
+            self._hooks.warm(WRITE_SYSTEM, "worker")
         filters = SearchFilters(
             depth="fast",
             chunks_per_source=3,
@@ -675,12 +725,21 @@ class Engine:
             recency=route.time_range,
         )
         search_window = self._clock.until(self._ends("search"))
+        early = self._early_task is not None
+        asked = question.strip().lower()
+        queries = [
+            query
+            for query in route.queries
+            if not (early and query.strip().lower() == asked)
+        ][: 2 if early else 3]
         searches = [
             self._one_search(
                 query, filters=filters, max_results=6, timeout_s=min(5.0, search_window)
             )
-            for query in route.queries[:3]
+            for query in queries
         ]
+        if early:
+            searches.append(self._early_results())
         if route.scholarly:
             searches.append(self._papers(question, min(5.0, search_window)))
         found = await _gather_until(self._clock, self._ends("search"), searches)
@@ -817,7 +876,8 @@ class Engine:
         self._stage("search", "Searching the web")
         wave = await self._wave_one(route, plan)
         library = await self._library_results()
-        candidates = [*self._user, *wave, *library]
+        early = await self._early_results()
+        candidates = [*self._user, *wave, *early, *library]
 
         self._stage("triage", "Ranking and choosing what to read")
         ranked = await run_stage(

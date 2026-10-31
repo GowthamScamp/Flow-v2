@@ -134,7 +134,9 @@ def _build(
         notes=notes,
         worker_tools=worker_registry,
         config=PipelineConfig(
-            preset=_scaled(PRESETS["standard"], 0.05),
+            # Room for a page read's address check (a DNS lookup) inside the
+            # timeline; stages still end as soon as their work is done.
+            preset=_scaled(PRESETS["standard"], 0.25),
             limited_sources=search is None,
             web_search_available=search is not None,
         ),

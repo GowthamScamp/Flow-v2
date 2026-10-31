@@ -839,6 +839,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/usage/research-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Research Runs Usage
+         * @description Settings → Usage: the latest research runs, their time against the
+         *     mode's, the stages that ran out of time, and web-search credits.
+         */
+        get: operations["research_runs_usage_api_v1_usage_research_runs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/runs/{run_id}/usage": {
         parameters: {
             query?: never;
@@ -2856,6 +2877,89 @@ export interface components {
              */
             format: "markdown" | "html" | "pdf" | "docx" | "bibtex" | "ris";
         };
+        /** ResearchModeUsage */
+        ResearchModeUsage: {
+            /** Mode */
+            mode: string;
+            /**
+             * Runs
+             * @default 0
+             */
+            runs: number;
+            /**
+             * Credits
+             * @default 0
+             */
+            credits: number;
+            /**
+             * Searches
+             * @default 0
+             */
+            searches: number;
+            /**
+             * Extracts
+             * @default 0
+             */
+            extracts: number;
+            /**
+             * Average S
+             * @default 0
+             */
+            average_s: number;
+            /**
+             * Over Time
+             * @default 0
+             */
+            over_time: number;
+        };
+        /**
+         * ResearchRunUsage
+         * @description One delivered research run (ADR-040), as Settings → Usage lists it.
+         *     Kept with the run on this computer; never sent anywhere.
+         */
+        ResearchRunUsage: {
+            /** Run Id */
+            run_id: string;
+            /** Session Id */
+            session_id: string;
+            /** Mode */
+            mode: string;
+            /** Format */
+            format: string;
+            /** Took S */
+            took_s: number;
+            /** Budget S */
+            budget_s: number;
+            /**
+             * Credits
+             * @default 0
+             */
+            credits: number;
+            /**
+             * Searches
+             * @default 0
+             */
+            searches: number;
+            /**
+             * Extracts
+             * @default 0
+             */
+            extracts: number;
+            /**
+             * Sources
+             * @default 0
+             */
+            sources: number;
+            /**
+             * Grounded
+             * @default false
+             */
+            grounded: boolean;
+            /** Deadlines */
+            deadlines?: string[];
+            /** Finished At */
+            finished_at: number;
+        };
         /** ResearchSettings */
         ResearchSettings: {
             /** Selected Search Profile Id */
@@ -2917,6 +3021,16 @@ export interface components {
             clarify: boolean;
             /** Worker Provider Id */
             worker_provider_id?: string | null;
+        };
+        /**
+         * ResearchUsage
+         * @description The latest research runs, newest first, and their totals by mode.
+         */
+        ResearchUsage: {
+            /** Runs */
+            runs: components["schemas"]["ResearchRunUsage"][];
+            /** Modes */
+            modes: components["schemas"]["ResearchModeUsage"][];
         };
         /** RuntimeLogTail */
         RuntimeLogTail: {
@@ -10670,6 +10784,120 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UsageSummary"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Content Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    research_runs_usage_api_v1_usage_research_runs_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchUsage"];
                 };
             };
             /** @description Bad Request */

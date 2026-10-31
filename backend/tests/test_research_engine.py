@@ -338,6 +338,32 @@ async def test_standard_answers_with_numbered_citations_and_sources():
     assert events[-1].type == "turn_end" and not events[-1].stopped
 
 
+async def test_the_question_is_searched_while_the_router_decides():
+    # Time to first token: the first results are in when the route is, and the
+    # run still makes three searches in all (within Standard's four credits).
+    search = FakeSearch()
+    pipeline, _, _ = _pipeline(RoleModel(), search, _scaled(PRESETS["standard"], 0.05))
+
+    events = await _run(pipeline)
+
+    asked = [query for query, _ in search.queries]
+    assert asked[0] == QUESTION and len(asked) == 3
+    assert "kerr metric discovery" in asked
+    assert _updates(events, "finished")[0]["credits"] <= 4
+
+
+async def test_a_greeting_spends_no_search_on_the_early_look():
+    search = FakeSearch()
+    pipeline, _, _ = _pipeline(
+        RoleModel(route="chat"), search, _scaled(PRESETS["standard"], 0.05)
+    )
+
+    events = [event async for event in pipeline.run_turn("thanks!")]
+
+    assert _text(events) == "A plain answer."
+    assert search.queries == []
+
+
 async def test_standard_keeps_its_deadlines_when_the_writer_stalls():
     preset = _scaled(PRESETS["standard"], 0.02)  # the whole run in about 1.2 s
     pipeline, _, _ = _pipeline(RoleModel(stall_writer=True), FakeSearch(), preset)
@@ -385,7 +411,9 @@ async def test_a_greeting_is_answered_without_research():
     text = _text(await _run(pipeline))
 
     assert text == "A plain answer."
-    assert search.queries == []
+    # The question looked like research, so its own search had started while
+    # the router decided; nothing more is searched once it says "chat".
+    assert [query for query, _ in search.queries] == [QUESTION]
 
 
 async def test_stop_ends_a_run_at_once():

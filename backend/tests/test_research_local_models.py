@@ -24,6 +24,7 @@ from app.llm.base import CompletionRequest, StreamEvent
 from app.realtime.schemas import ResearchOptions
 from app.research.pipeline import PipelineConfig, ResearchPipeline
 from app.research.presets import PRESETS
+from app.research.writer import WRITE_SYSTEM
 from app.search import duckduckgo
 from app.search.base import SearchError
 from app.tools.base import ToolContext
@@ -38,25 +39,27 @@ from tests.test_research_engine import QUESTION, FakeSearch, RoleModel, _model
 
 
 class _OverlapModel(RoleModel):
-    """Counts how many evidence calls are in flight at once."""
+    """Counts how many model calls are in flight at once, and which roles."""
 
     def __init__(self) -> None:
         super().__init__()
         self.active = 0
         self.most = 0
+        self.prefilled: list[str] = []
+
+    async def prefill(self, request: CompletionRequest) -> int | None:
+        self.prefilled.append(content_text(request.messages[0].content))
+        return 1
 
     async def stream(self, request: CompletionRequest) -> AsyncIterator[StreamEvent]:
-        evidence = "extract evidence" in content_text(request.messages[0].content)
-        if evidence:
-            self.active += 1
-            self.most = max(self.most, self.active)
-            await asyncio.sleep(0.01)
+        self.active += 1
+        self.most = max(self.most, self.active)
+        await asyncio.sleep(0.01)
         try:
             async for event in super().stream(request):
                 yield event
         finally:
-            if evidence:
-                self.active -= 1
+            self.active -= 1
 
 
 class _Socket:
@@ -64,7 +67,11 @@ class _Socket:
         del value
 
 
-def test_a_runs_own_options_keep_a_local_models_calls_taking_turns():
+def test_a_runs_own_options_keep_a_local_models_calls_taking_turns(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    # The scripted model stands in for Ollama, whose prompt cache it warms.
+    monkeypatch.setattr("app.research.pipeline.OllamaClient", _OverlapModel)
     model = _OverlapModel()
     notes = NotesStore()
     conversation = AgentLoop(
@@ -106,6 +113,13 @@ def test_a_runs_own_options_keep_a_local_models_calls_taking_turns():
     assert pipeline.worker_concurrency == 1
     assert pipeline.config.local_model
     assert model.most == 1
+    # For the first token's sake a local Standard run asks the model only to
+    # write: the route is the heuristic one and the evidence is the floor.
+    assert not [s for s in model.systems if "route a research question" in s]
+    assert not [s for s in model.systems if "extract evidence" in s]
+    assert [s for s in model.systems if "write a research answer" in s]
+    # ...and the writer's instructions were read into its cache during search.
+    assert model.prefilled == [WRITE_SYSTEM]
 
 
 def test_kept_quotes_are_whole_sentences_that_answer():
