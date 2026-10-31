@@ -14,11 +14,13 @@ Usage (from ``backend/``, with the app's data directory holding the
 settings and the provider profile -- keys stay in the credential store):
 
     python -m evals.research.score --profile <provider-profile-id> \\
-        [--preset quick] [--limit 5] [--legacy] [--out results.json]
+        [--preset standard|deep] [--limit 5] [--legacy] [--out results.json]
 
-``--legacy`` runs the single research loop that preceded the orchestrated
-pipeline, for the before/after comparison. Spend is bounded by the preset's
-cost budget per question; keep runs small.
+``--preset`` is one of the two timed modes (ADR-040): Standard answers in the
+chat within 60 s, Deep writes a detailed report within 180 s. ``--legacy``
+runs the single research loop that preceded the staged engine, for the
+before/after comparison. Spend is bounded by the mode's cost cap per
+question; keep runs small.
 """
 
 from __future__ import annotations
@@ -31,7 +33,10 @@ import sys
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from app.research.pipeline import PipelineConfig
 
 HERE = Path(__file__).resolve().parent
 
@@ -75,13 +80,28 @@ def cited_good_source(urls: list[str], good: list[str]) -> bool:
     return any(domain in url for url in urls for domain in good)
 
 
+def pipeline_config(preset: str, *, search_available: bool) -> PipelineConfig:
+    """A run as the app makes it: Standard answers in the chat, Deep writes a
+    detailed report. The DuckDuckGo fallback is a web search too; only no
+    search at all limits a run to the key-free sources."""
+
+    from app.research.pipeline import PipelineConfig
+    from app.research.presets import resolve
+
+    return PipelineConfig(
+        preset=resolve(preset),
+        limited_sources=not search_available,
+        web_search_available=search_available,
+        style="chat" if preset == "standard" else "detailed",
+    )
+
+
 async def _run_one(question: dict[str, Any], args: argparse.Namespace) -> QuestionScore:
     from app.agent.cancel import CancelToken
     from app.agent.loop import AgentLoop
     from app.llm.factory import build_provider_client
     from app.prompts.research import research_system_prompt
-    from app.research.pipeline import PipelineConfig, ResearchPipeline
-    from app.research.presets import resolve
+    from app.research.pipeline import ResearchPipeline
     from app.research.verify import lexical_support, split_claims
     from app.search.select import wrap_with_fallback
     from app.services import get_settings_service
@@ -155,12 +175,8 @@ async def _run_one(question: dict[str, Any], args: argparse.Namespace) -> Questi
                 conversation=conversation,
                 notes=notes,
                 worker_tools=worker_registry,
-                config=PipelineConfig(
-                    preset=resolve(args.preset, review_plan=False, clarify=False),
-                    # The DuckDuckGo fallback is a web search too; only no
-                    # search at all limits a run to the key-free sources.
-                    limited_sources=search is None,
-                    web_search_available=search is not None,
+                config=pipeline_config(
+                    args.preset, search_available=search is not None
                 ),
             )
             async for _event in pipeline.run_turn(
@@ -228,17 +244,19 @@ def summarise(scores: list[QuestionScore]) -> dict[str, Any]:
     }
 
 
+def parser() -> argparse.ArgumentParser:
+    built = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    built.add_argument("--profile", required=True, help="provider profile id")
+    built.add_argument("--search-profile", default=None)
+    built.add_argument("--preset", default="standard", choices=["standard", "deep"])
+    built.add_argument("--limit", type=int, default=None)
+    built.add_argument("--legacy", action="store_true")
+    built.add_argument("--out", type=Path, default=None)
+    return built
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--profile", required=True, help="provider profile id")
-    parser.add_argument("--search-profile", default=None)
-    parser.add_argument(
-        "--preset", default="quick", choices=["quick", "standard", "deep"]
-    )
-    parser.add_argument("--limit", type=int, default=None)
-    parser.add_argument("--legacy", action="store_true")
-    parser.add_argument("--out", type=Path, default=None)
-    args = parser.parse_args(argv)
+    args = parser().parse_args(argv)
     questions = load_questions()[: args.limit]
     scores = []
     for question in questions:

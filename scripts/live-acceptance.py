@@ -14,9 +14,9 @@ Scenarios:
   called. Rolling the turn back restores every file byte for byte.
 * research-limited: no search provider and no fallback; a run completes and
   is labelled limited sources.
-* research-deep: Deep preset with web search, plan reviewed and started; the
-  verification summary is recorded.
-* research-resume: a run stopped mid-research resumes and delivers.
+* research-deep: Deep mode with web search, within its 180 s; the
+  verification summary and stage timings are recorded.
+* research-resume: a run stopped while it searches resumes and delivers.
 
 Spend is checked after every scenario against ``--budget`` (US$) from the
 usage ledger; the run stops before exceeding it. Results go to
@@ -464,29 +464,17 @@ class Live:
             {"mode": "research", "title": title, "provider_id": provider},
         )
 
-        async def confirm_plan(
+        async def maybe_stop(
             ws: Any, event: dict[str, Any], record: dict[str, Any]
         ) -> None:
-            data = event.get("data") or {}
-            if (
-                event.get("type") == "research_update"
-                and event.get("kind") == "plan"
-                and data.get("awaiting_confirmation")
-            ):
-                await ws.send(
-                    json.dumps({"type": "research_control", "action": "confirm_plan"})
-                )
-
-        async def confirm_and_maybe_stop(
-            ws: Any, event: dict[str, Any], record: dict[str, Any]
-        ) -> None:
-            await confirm_plan(ws, event, record)
+            # The staged engine (ADR-040) never pauses; a run is stopped while
+            # it searches the web.
             data = event.get("data") or {}
             if (
                 stop_during_research
                 and event.get("type") == "research_update"
-                and event.get("kind") == "worker"
-                and data.get("status") == "running"
+                and event.get("kind") == "stage"
+                and data.get("stage") == "search"
                 and not record.get("stop_sent")
             ):
                 record["stop_sent"] = True
@@ -500,7 +488,7 @@ class Live:
                 "text": question,
                 "research": {"preset": preset, **budget},
             },
-            on_event=confirm_and_maybe_stop,
+            on_event=maybe_stop,
         )
         result: dict[str, Any] = {
             "session": session["id"],
@@ -536,8 +524,6 @@ class Live:
                         "action": "resume",
                         "run_id": resumable["run_id"],
                     },
-                    # Only confirm: this turn must be allowed to finish.
-                    on_event=confirm_plan,
                 )
                 result["resumed_turn"] = summarise(resumed)
         return result
@@ -559,7 +545,7 @@ class Live:
                     "Live acceptance: limited sources",
                     "What did the 2017 paper 'Attention Is All You Need' propose, and who were its authors?",
                     provider=self.cheap_id,
-                    preset="quick",
+                    preset="standard",
                     budget={"max_cost_usd": 0.3},
                 )
                 self.results["spent_after_limited"] = round(self.spent(), 4)
@@ -589,7 +575,7 @@ class Live:
                     "do those obligations apply?",
                     provider=self.strong_id,
                     preset=self.deep_preset,
-                    budget={"max_cost_usd": 1.2, "max_minutes": 15},
+                    budget={"max_cost_usd": 1.2},
                 )
                 self.results["spent_after_deep"] = round(self.spent(), 4)
                 self.check_budget()
@@ -648,7 +634,7 @@ def summarise(record: dict[str, Any]) -> dict[str, Any]:
     verification = next(
         (u["data"] for u in reversed(updates) if u["kind"] == "verification"), None
     )
-    estimate = next((u["data"] for u in updates if u["kind"] == "estimate"), None)
+    finished = next((u["data"] for u in updates if u["kind"] == "finished"), None)
     stages = [
         u["data"].get("stage") for u in updates if u["kind"] == "stage" and u["data"]
     ]
@@ -658,7 +644,9 @@ def summarise(record: dict[str, Any]) -> dict[str, Any]:
         "errors": record["errors"],
         "stages": list(dict.fromkeys(s for s in stages if s)),
         "update_kinds": sorted(set(kinds)),
-        "limited_sources": (estimate or {}).get("limited_sources"),
+        # Without web search the answer says so (ADR-040's labelled fallback).
+        "limited_sources": "no web search is set up" in text.lower(),
+        "finished": finished,
         "verification": verification,
         "report_chars": len(text),
         "report_mentions_limited_sources": "limited sources" in text.lower(),
@@ -682,9 +670,9 @@ def main() -> int:
     )
     parser.add_argument(
         "--deep-preset",
-        choices=["quick", "standard", "deep"],
+        choices=["standard", "deep"],
         default="deep",
-        help="preset for the research-with-search scenario",
+        help="mode for the research-with-search scenario",
     )
     parser.add_argument("--turn-timeout", type=float, default=900)
     parser.add_argument(
