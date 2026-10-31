@@ -28,11 +28,15 @@ code, the harness guards of ADR-039 and a faster first local reply, with B-119 �
 On 2026-10-30 the owner's review "Changes in the flow application" brought one activity block per reply
 with a 45-second chat web budget (ADR-042), projects in every mode (ADR-041) and research as a staged
 engine with two timed modes, Standard ≤ 60 s and Deep ≤ 180 s (ADR-040), with B-131 – B-136 fixed on the
-way. Still to do for that round: the full gates and packaging, and the live runs with the owner's Tavily
-and OpenRouter keys (entered by the owner in Settings).
+way. Its live runs with the owner's Tavily key on a local `qwen3.5:2b` and on OpenRouter's free model found
+B-137 – B-144, all fixed; every Standard answer came within 60 s and every Deep one within 180 s. The
+gates' audits found B-145, dependency advisories published since 2026-10-25, fixed or reviewed. Every gate
+and the packages passed again on the final code (FINAL_REPORT section 2.13). The owner tests OpenRouter
+with a paid model themselves.
 
 Open items need the owner: a LICENSE (B-029), the version bump, a code-signing certificate, a push for
-hosted CI, and OpenRouter credit for the strong-model live run (tasks 1.4 and 2.3 live checks). B-059 stays
+hosted CI, and the strong-model run on OpenRouter, which the owner is doing themselves (tasks 1.4 and 2.3
+live checks). B-059 stays
 open until it recurs under the stall watchdog.
 
 ## Execution ledger
@@ -50,11 +54,28 @@ Single agent, from the approved plan (`lively-petting-tide`). Commits, local onl
   frontend 84 files, 621 tests
 - [x] `cf65d91` research run records in Settings › Usage; e2e on the staged engine; ADR-040 – 042
 - [x] docs: README, ARCHITECTURE, AUDIT (B-131 – B-136), CHANGELOG, PROGRESS
-- [ ] full gates (verify.py, release venv, full e2e with the accessibility rerun, audits) and packaging
-  (dist:win, smokes, self-check, verify:release-version, local-RAG)
-- [ ] live runs with the owner's keys: 10 Standard and 4 Deep on Ollama `qwen3.5:2b` (port 11436, temp
-  data) and OpenRouter; ≤ 200 Tavily credits, ≤ US$2
-- [ ] FINAL_REPORT section 2.13 with the measured stage timings, and screenshots for the owner
+- [x] `d05a02b`, `b8e65e1`, `15b3f78`, `58f8cce`, `320f433` live runs with the owner's keys (from
+  `credits.env`, never printed or committed; the owner's limits of 750 Tavily credits, 750 OpenRouter
+  requests and US$2, kept in a ledger; used 221 credits with the live gate's one, about 100 requests,
+  US$0): 10 Standard and 4 Deep
+  on Ollama `qwen3.5:2b` (port 11436, temporary data) and on OpenRouter's free model; B-137 – B-144 fixed,
+  and a sooner first token (Deep on a local model 6–26 s, was 130–140 s). The owner tests OpenRouter with
+  a paid model themselves
+- [x] `fe9ed90` the research eval and the live acceptance script run the two timed modes
+- [x] `38b975e` B-145: `pypdf` 6.21.4; two more Pillow IDs reviewed; `scripts/audit-node.mjs` reviews npm
+  advisories by ID (`minimatch` in dev tooling only) and CI runs it; a test for B-144
+- [x] `5e0b589` the e2e scripted model takes 1.5 s to begin a research answer, so a run's live header can
+  be seen (the dev-build Deep test had looked after the run delivered)
+- [x] full gates on the final code (FINAL_REPORT 2.13):
+  - `verify.py` (backend 1457 + 4 skips, Vitest 622, desktop 23) and `.release-venv` (rebuilt clean;
+    1457 + 4 skips);
+  - the full e2e 51/51 (axe and the screen audit clean) and `test:dev` 22/22;
+  - both audits;
+  - `dist:win` with fuses and checksums, both smokes, the local-RAG smoke, self-check 6/6 and the release
+    version;
+  - the live Ollama, Tavily and FastEmbed gates
+- [x] FINAL_REPORT section 2.13 with the measured timings; the screen audit's screenshots for the owner in
+  `qa-artifacts/owner-review-2026-10-31/`
 
 ### Owner's review (2026-10-25)
 

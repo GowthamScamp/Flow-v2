@@ -6,7 +6,7 @@ model providers. This report closes the overhaul specified in
 [OVERHAUL_SPEC.md](OVERHAUL_SPEC.md): what was built and fixed, how it was
 verified, the numbers measured, and what is left.
 
-All work is in local commits on `overhaul/production` (77 commits from
+All work is in local commits on `overhaul/production` (92 commits from
 `712c441`); nothing has been pushed, tagged or released. The version is still
 2.1.3.
 
@@ -31,6 +31,7 @@ All work is in local commits on `overhaul/production` (77 commits from
 | Final production review | The last round's code and every document read against the code; the local model's speed measured; the message box aligned; B-102 – B-111 fixed and everything re-verified and re-packaged (section 2.11) | `05a591d`…`66a92c6` |
 | Last verification | The local model on computers with a discrete GPU; dependency advisories; the coding top bar in a small window; the run log; a question sent with a first file; B-112 – B-118 fixed, then every gate and the packages again (section 2.11) | `851bf6f`…`7a6dd41` |
 | Owner's review | One Claude-style composer in every mode; Think without reconnecting; Settings → Usage by mode, Ollama and API apart, with usage and cost gone from the conversation; a code map cut to what explains code; read-before-write and five more harness guards; a faster first local reply; B-119 – B-130 fixed (section 2.12) | `607b2e6`…`766dd48` |
+| Owner's review "Changes in the flow application" | One activity block per reply and a 45-second chat web budget; a structured composer; projects in every mode's sidebar; research as a staged engine with two timed modes, Standard ≤ 60 s and Deep ≤ 180 s, and Claude-style menus; live runs with the owner's Tavily key; a sooner first token; B-131 – B-145 fixed (section 2.13) | `ab09452`…`5e0b589` |
 
 ## 2. Verification
 
@@ -550,6 +551,158 @@ The plan was approved first, and each code defect was reproduced by a failing te
     11436.
   - Port 11434 was never touched, and nothing was left running on either port.
 
+### 2.13 Owner's review "Changes in the flow application" (2026-10-30 – 31)
+
+The owner's document asked for:
+
+- **Chat:**
+  - one collapsible activity block per reply, with a shortcut;
+  - web search finished within about 45 s;
+  - no "Earlier messages summarized" panel;
+  - a properly structured composer;
+  - projects in the sidebar of Chat, Research and Code, each row ending with the mode it was made
+    in, with search.
+- **Research:**
+  - Claude-style menus;
+  - no Sources or Budgets sections;
+  - exactly two modes on the owner's stage plan: Standard (S0–S6) within 60 s and Deep (D0–D10)
+    within 180 s;
+  - no arXiv key;
+  - the answer in the chat or as a detailed report, by the chosen format;
+  - the best local research harness.
+- **Production level,** with Tavily and OpenRouter keys.
+
+What was built, from the approved plan:
+
+- **Chat (ADR-042):**
+  - Thinking, searches and pages read form one block per reply. It is open while the reply runs and
+    collapses when the answer starts. `Mod+Shift+E` opens or closes every block.
+  - Web search stops at 45 s and four pages, and the model then answers with what it found. Searches
+    return passages, pages time out at 8 s, video and social sites are skipped, and read-only calls
+    run side by side.
+  - The summary panel is gone. The composer holds the model picker beside Send, and "Jump to latest"
+    is centred over the conversation.
+- **Projects (ADR-041):**
+  - A Projects section in every mode's sidebar, with search over projects and conversations.
+  - Each project row ends with a Chat, Research or Code badge.
+  - Each conversation can be moved to a project or removed from one.
+- **Research (ADR-040):** a staged engine in which every stage has its own deadline and a result
+  made by code, so a slow model gives a thinner answer, never a late one.
+  - **Search:** Tavily search and extract within per-run credit caps (Standard 4, Deep 25).
+  - **Ranking:** a gate (tiers, freshness, two pages per site) and the FastEmbed cross-encoder.
+  - **Evidence:** numbered sentences, so every quote is the source's own words.
+  - **Checks:** of each citation, number and date.
+  - **Deep:** reading lanes, a BM25 index, a reflection step and a second search wave.
+  - **Interface:** the Mode and Format menus are Claude-style. Progress shows in the run's block
+    under the question. The Sources and Budgets sections are gone.
+  - **Paper search:** OpenAlex and arXiv, with no key.
+
+**Live runs with the owner's keys (2026-10-31):**
+
+- **Keys:** the live harness (`backend/live_tests/research_timeline.py`) read them from the owner's
+  `credits.env`.
+  - They were never printed, logged or written. `credits.env` is in `.gitignore`, and the secret scan
+    passed on every commit.
+  - The keys were used for these tests only.
+- **The owner's testing limits:** 750 Tavily credits and 750 OpenRouter requests in all, and US$2. The
+  harness kept a ledger across runs and started a question only if its worst case still fit. Used: 221
+  credits (one of them the live Tavily gate's), about 100 requests, US$0.
+- **Local `qwen3.5:2b`**, on a CPU-only `ollama serve` on port 11436 with a temporary data folder:
+
+  | Mode | Questions | First token | Total | Limit | Sources | Credits |
+  | ---- | --------- | ----------- | ----- | ----- | ------- | ------- |
+  | Standard | 10 (factual, news, scholarly, comparison, how-to) | 11.5–20.7 s, median 15.4 s | 26.4–44.0 s, median 38.0 s | 60 s | 7–8 each | 3 each |
+  | Deep | 4 (energy storage, microplastics, RAG, carbon capture) | 6.0–25.8 s | 129.6–150.0 s | 180 s | 6–16 each | 6–11 each |
+
+  Every citation resolved to a listed source, and no `[E#]` tag reached an answer. Standard was
+  measured on `15b3f78` and Deep on `58f8cce`. After `320f433`, two Deep questions gave their first
+  token at 9.9 and 13.2 s and finished at 150.0 and 129.6 s.
+- **OpenRouter's free `nvidia/nemotron-3.5-super-vl:free`:** Standard took 3.4–34.7 s and Deep
+  15.7–21.3 s, all within their limits. The free model answered HTTP 429 to most calls, so most
+  Standard answers had no written text and, before B-137, no source either. The owner is testing
+  OpenRouter themselves.
+- **Found by these runs, or while reading the code for them, and fixed with tests (B-137 – B-144):**
+  - **A false "No source could be read".** When the writer returned nothing but evidence was in, the
+    answer said this. It is now the sources' own sentences, cited.
+  - **A doubled Summary heading** in a Deep report that had no written section.
+  - **Page Markdown, menus and titles in quotes.**
+  - **"Latest" read as "this week" on a local model.** The gate then dropped every result, and the
+    answer had no source.
+  - **A late first token for local Deep, at 130–140 s.** The plan, triage and evidence calls ran to
+    their deadlines, and the summary came last. Those steps now come from code on a local model, and
+    the summary streams first.
+  - **An untagged local report labelled model knowledge.** It is now counted as "mixed", with the
+    sources' own words after it.
+  - **"[4][4]"** across streamed chunks.
+  - **A pasted link read for a fixed 12 s,** past Standard's search deadline.
+- **Speed work:** time to first token, as the owner asked, not only the whole answer.
+  - On a local model, Standard asks the model only to write. The route is the heuristic one and the
+    evidence is the deterministic floor, because on a CPU both model calls ran out their windows
+    anyway.
+  - The writer's instructions are read into Ollama's prompt cache while the web is searched. Prompt
+    reading on this CPU was measured at about 79 tokens a second, so the local ledger keeps one
+    sentence a source.
+  - On an API model, the question is searched while the route is decided.
+- **Found while preparing the gates:**
+  - `evals/research/score.py` still passed the removed plan-review and clarify options, so every
+    eval question failed.
+  - `scripts/live-acceptance.py` waited for a plan to confirm, and stopped on an update the engine no
+    longer sends.
+  - Both now run the two timed modes, and a test builds the eval's run.
+- **Dependency advisories published since 2026-10-25 (B-145)**, found by the audits:
+  - `pypdf` 6.21.2 had seven crafted-PDF hangs and memory blow-ups. Flow parses PDFs from the web
+    and from the user, though in a bounded, killable subprocess. It is now 6.21.4, in the lock and as
+    the security floor, and the 22 PDF tests pass on it.
+  - Two Pillow decoder advisories are fixed only in Pillow 13. They join B-114's reviewed list, since
+    no Flow module decodes an image.
+  - `minimatch` below 11.0.1 is in the lint, API-type and desktop build tooling only, and has no
+    fixed release on the lines those tools use. No tool raises the `optimizationLevel` the advisory
+    needs. The new `scripts/audit-node.mjs`, which CI now runs, reviews it by ID: it fails on any
+    other advisory, and on this one if it ever reaches a shipped dependency.
+  - Stopping a stale Windows build midway had left the release environment half-installed. It was
+    rebuilt cleanly by `prepare:backend` before the gates ran again.
+- **The development-build e2e run** failed once. A Deep run on the scripted model now ends within a
+  second, because on a local model only the writing is the model's. So the Deep acceptance test
+  looked for the live "Researching · Deep" header after the run had already delivered, with its
+  answer, report and citation correct. The scripted model now takes 1.5 s to begin a research
+  answer, as a model would (`5e0b589`).
+
+**Verified on the final code, 2026-10-31.** The app is at `38b975e`; the browser suites ran at
+`5e0b589`, which changes only the e2e scripted model.
+
+- **CI gate.** `scripts/verify.py` passed:
+  - Ruff and format (324 files) and strict mypy (180 files);
+  - the secret scan (680 files) and the desktop suite (23);
+  - Vitest (622 in 84 files), the production build and bundle sizes (entry 68.4 KiB);
+  - API freshness and backend pytest: 1457 passed, 4 skipped, warnings as errors.
+- **Shipped dependency set.** `.release-venv` was rebuilt clean from the locks. The same backend
+  suite, with warnings as errors, passed 1457 with 4 skipped, and `pip check` is clean.
+- **Browser.**
+  - The full e2e suite passed 51/51 (28.0 min). axe was clean, and there were no console problems
+    and no errors in the backend's log.
+  - The screen audit's 35 screens were clean at 360, 768, 1280 and 1920 px in both themes. Its 292
+    screenshots are in `qa-artifacts/owner-review-2026-10-31/`.
+  - The development build passed 22/22 (3.0 min).
+- **Audits.**
+  - `scripts/audit-node.mjs` passed: the one advisory, `minimatch`, is reviewed and in development
+    tooling only.
+  - `scripts/audit-python.py`: no known vulnerabilities, with 39 reviewed Pillow IDs.
+- **Packages.**
+  - `dist:win` built the installer and the portable on Electron 43.8.3, with 7 fuses and both
+    checksums verified.
+  - `smoke:packaged`, `smoke:portable` and the packaged local-RAG smoke PASS;
+    `flow-server.exe --self-check` 6/6; `verify:release-version` agrees.
+  - Both executables report `NotSigned`, as expected without a certificate.
+  - SHA-256: installer `71c00df7…315ce16a3`, portable `df6735c4…bfa75cd3` (full values in
+    `desktop/release/SHA256SUMS-win32.txt` and README).
+- **Live gates.**
+  - Ollama 0.40.6 on port 11436, with model discovery and a streamed answer from `qwen3.5:2b`.
+  - Tavily search; this is its first live pass.
+  - FastEmbed with embedded Qdrant, from a clean cache.
+  - OpenRouter was skipped, since the owner is testing it, and so was remote Qdrant, since none is
+    set up.
+  - Port 11436 was stopped afterwards, and 11434 was never touched.
+
 ## 3. Measured performance
 
 | Measure | Result | How |
@@ -570,7 +723,11 @@ The plan was approved first, and each code defect was reproduced by a failing te
 | Local model, first chat reply after the load | 3.1 s (10.0 s before; prompt reading 0.9 s, was 7.9 s) | `scripts/bench-local-inference.py`, Flow's runtime on port 11436, `qwen3.5:2b` on the Arc, 2026-10-25 |
 | Local model, a new coding conversation's first reply (~3,060-token prefix) | Arc 8.6 s cold, 2.2 s with the prefix cached; CPU only 40.2 s cold, 14 s cached | same, GPU and CPU only |
 | Local model, CPU only, 16k against 32k context | 76 prompt tokens/s and about 20 output tokens/s either way; 16k saves 230 MB | same |
-| Bundle | entry 69.9 KiB; largest lazy chunk 622.6 KiB (budgets 500 / 700) | `check-bundle-size.mjs`, 2026-10-25 |
+| Research, Standard, local model (10 questions) | first token 11.5–20.7 s (median 15.4 s); answer 26.4–44.0 s (median 38.0 s) of 60 s; 7–8 sources and 3 Tavily credits each | live, `qwen3.5:2b` on a CPU-only `ollama serve` (port 11436), Tavily, `research_timeline.py`, 2026-10-31 |
+| Research, Deep, local model (4 questions) | first token 6.0–25.8 s (was 130–140 s before `58f8cce`); report 129.6–150.0 s of 180 s; 6–16 sources and 6–11 credits each | same |
+| Research, OpenRouter's free `nvidia/nemotron-3.5-super-vl:free` | Standard 3.4–34.7 s, Deep 15.7–21.3 s, all within their limits; the model answered HTTP 429 to most calls | same harness, 2026-10-31 |
+| Local model, CPU prompt reading | about 79 tokens a second (`qwen3.5:2b`), which is why a local run's prompt is kept short | measured for the research prompts, 2026-10-31 |
+| Bundle | entry 68.4 KiB; largest lazy chunk 622.6 KiB (budgets 500 / 700) | `check-bundle-size.mjs`, 2026-10-31 |
 
 ## 4. Known limitations and what is left
 
@@ -587,17 +744,20 @@ The plan was approved first, and each code defect was reproduced by a failing te
 
 **Not run live**
 
-- **Strong-model acceptance through OpenRouter.** The account has no credit. Once credit is added,
-  run `python scripts/live-acceptance.py`, which keeps its own spend cap.
+- **Research on OpenRouter with a paid model.** One live run used the free
+  `nvidia/nemotron-3.5-super-vl:free` with Tavily, and every answer kept to its time limit. That
+  model answered HTTP 429 to most calls, though, so the answers were mostly the sources' own words
+  (B-137). The owner is testing OpenRouter themselves. `python scripts/live-acceptance.py`, updated for
+  the staged engine, keeps its own spend cap.
 - **The research eval.** Run
-  `python -m evals.research.score --profile <id> [--search-profile <id>] --preset quick` (add
-  `--legacy` for the old loop), from `backend/`.
+  `python -m evals.research.score --profile <id> [--search-profile <id>] --preset standard` (or
+  `deep`; add `--legacy` for the old single loop), from `backend/`.
 - **Live OpenRouter fixtures** (task 1.4): the OpenRouter recordings are still made offline, because
   recording them live needs credit. The live OpenAI-compatible check (task 2.3) no longer applies: that
   adapter was removed with the native Anthropic one (ADR-035).
-- **Recorded fixtures only, never live:** the Tavily, Exa and Brave search adapters, including the site
-  and date filters research now sends them (checked against mocked transports and each API's
-  documentation).
+- **Recorded fixtures only, never live:** the Exa and Brave search adapters, including the site and
+  date filters research sends them (checked against mocked transports and each API's documentation).
+  Tavily's search and extract ran live in this round's research runs (section 2.13).
 - **The Ubuntu build:** defined in CI, never built here.
 
 **Known limitations**
@@ -607,13 +767,15 @@ The plan was approved first, and each code defect was reproduced by a failing te
   - The same page and the same stop-and-resume sequence run cleanly offline through the real server.
   - Since this fix, any freeze of 30 s or more writes every thread's stack to `logs/stall-*.log`, so
     the next occurrence will name its cause.
-- **Research time budget:**
-  - It interrupts workers, including a model call in flight.
-  - Orchestrator calls (route, plan, reflect, write) are bounded only by their token caps and the
-    provider's timeouts.
+- **Research deadlines** (ADR-040): every stage has its own deadline and a result made by code if it
+  runs out, so a slow model gives a thinner answer, never a late one. A provider that ignores a
+  cancelled request may still bill for it.
 - **Small local models:**
-  - They run every flow. They rarely save evidence themselves; since ADR-038 the passages of the pages
-    they read are kept for them, so a report rests on fetched text, but it reads more like quotations.
+  - On `qwen3.5:2b`, Standard and Deep keep to their 60 s and 180 s (section 2.13). On a local model
+    the route, the Deep plan, the choice of pages and the evidence come from code, so the model only
+    writes.
+  - A Deep report from such a model sometimes names no source for its sentences. Those sentences are
+    then counted as unverified (the basis is "mixed"), and the sources' own words follow them, cited.
   - The built-in DuckDuckGo search blocks bursts of automated queries; a configured Tavily, Exa, Brave
     or SearXNG profile is more reliable.
   - Research quality still needs a stronger model.

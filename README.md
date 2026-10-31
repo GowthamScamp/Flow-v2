@@ -643,54 +643,60 @@ See [UBUNTU.md](UBUNTU.md). Do not cross-compile the Python backend from Windows
 The native pipeline launches the unpacked app, AppImage, and installed Debian
 package and writes `SHA256SUMS-linux.txt`.
 
-### Status of the last full run (2026-10-25 – 26, Windows 11 x64, v2.1.3)
+### Status of the last full run (2026-10-31, Windows 11 x64, v2.1.3)
 
-Everything below ran on the final code, commit `766dd48`.
+Everything below ran on the final code: the app at commit `38b975e`, and the
+browser suites at `5e0b589`, which changes only the e2e scripted model.
 
 | Gate | Result |
 | ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
 | Release toolchains | Node.js 24.18.1 and Python 3.14.6 (Windows); Python 3.12 (Linux) |
-| `scripts/verify.py` (the CI gate) | passed: Ruff and format (313 files), strict mypy (173 files), compileall, `pip check`, secret scan (656 files), LF, ESLint and Prettier, the desktop `node --test` suite (23), `tsc`, Vitest, the production build, bundle sizes, API freshness, backend pytest |
-| Backend `pytest -W error` (`.venv`) | 1437 passed, 4 platform-capability skips |
-| Backend `pytest -W error` (`.release-venv`) | 1437 passed, 4 platform-capability skips; `pip check` clean |
-| Frontend Vitest | 611 passed (78 files) |
-| Frontend `vite build` | 69.9 KiB entry; largest lazy chunk 622.6 KiB (budgets 500 / 700 KiB) |
-| Playwright e2e, production build (`npm --prefix e2e test`) | 51/51; axe clean; the screen audit's 35 screens clean at 360, 768, 1280 and 1920 px in both themes; no backend errors in its log |
-| Playwright e2e, development build (`test:dev`) | 22/22 |
-| `npm audit` (frontend, desktop, e2e) | 0 vulnerabilities each |
-| `scripts/audit-python.py` (pip-audit, Windows lock) | no known vulnerabilities; Pillow 12.3.0's 37 advisories are a reviewed exception, listed by ID (B-114) |
-| `dist:win` (NSIS + portable) | built `Flow Setup 2.1.3.exe` and `Flow-2.1.3-portable.exe` (Electron 43.8.3); 7 production fuses verified; both artifacts and checksums verified |
+| `scripts/verify.py` (the CI gate) | passed: Ruff and format (324 files), strict mypy (180 files), compileall, `pip check`, secret scan (680 files), LF, ESLint and Prettier, the desktop `node --test` suite (23), `tsc`, Vitest, the production build, bundle sizes, API freshness, backend pytest |
+| Backend `pytest -W error` (`.venv`) | 1457 passed, 4 platform-capability skips |
+| Backend `pytest -W error` (`.release-venv`, rebuilt clean from the locks) | 1457 passed, 4 platform-capability skips; `pip check` clean |
+| Frontend Vitest | 622 passed (84 files) |
+| Frontend `vite build` | 68.4 KiB entry; largest lazy chunk 622.6 KiB (budgets 500 / 700 KiB) |
+| Playwright e2e, production build (`npm --prefix e2e test`) | 51/51 (28.0 min); axe clean; the screen audit's 35 screens clean at 360, 768, 1280 and 1920 px in both themes; no backend errors in its log |
+| Playwright e2e, development build (`test:dev`) | 22/22 (3.0 min); no backend errors in its log |
+| `scripts/audit-node.mjs` (npm audit: frontend, desktop, e2e) | passed: no unreviewed advisory; the one reviewed, GHSA-g3hv-75wg-m249 (`minimatch`), is in development tooling only (B-145) |
+| `scripts/audit-python.py` (pip-audit, Windows lock) | no known vulnerabilities; 39 Pillow 12.3.0 advisories are a reviewed exception, listed by ID (B-114, B-145) |
+| `dist:win` (NSIS + portable) | built `Flow Setup 2.1.3.exe` and `Flow-2.1.3-portable.exe` (Electron 43.8.3); 7 production fuses verified; both artifacts and checksums verified; both report `NotSigned` |
 | `smoke:packaged` | PASS — frozen backend, authenticated transport, renderer |
 | `smoke:portable` | PASS — the same from the portable executable |
 | `flow-server.exe --self-check` | 6/6: page extraction and metadata, DOCX and PDF export, tokenizer, 9 code grammars |
 | `verify:release-version` | Flow 2.1.3; all metadata agrees |
-| `smoke:local-rag:packaged` | PASS — clean-cache frozen-backend document index, authenticated retrieval, delete, cleanup |
-| Local model through Flow's runtime (`scripts/bench-local-inference.py`) | PASS on port 11436 with a temporary data folder: `qwen3.5:2b` fully on the Intel Arc (2.75 GB, 32k context); first chat reply 3.1 s; a new coding conversation's 3,061-token prefix 8.8 s cold, 1.9 s cached; stopped with nothing left running |
-| Direct FastEmbed + embedded-Qdrant live gate | PASS — clean-cache model download, inference, recall, delete, cleanup |
-| Live Ollama gate (`CODECHAT_RUN_LIVE_OLLAMA=1`) | PASS against a separate `ollama serve` 0.40.6 on port 11436: model discovery and a streamed answer from `qwen3.5:2b` (on the CPU, where a plain `ollama serve` puts it here without Flow's integrated-GPU setting); stopped with nothing left running |
+| `smoke:local-rag:packaged` (`CODECHAT_RUN_LIVE_FASTEMBED=1`) | PASS — model download, inference, embedded Qdrant indexing, authenticated retrieval, deletion |
+| Live research runs (`backend/live_tests/research_timeline.py`, the owner's Tavily key) | `qwen3.5:2b` on a CPU-only `ollama serve` on port 11436: 10 Standard answers in 26.4–44.0 s of 60 s, with the first token at 11.5–20.7 s; 4 Deep reports in 129.6–150.0 s of 180 s, with the first token at 6.0–25.8 s. Every citation resolves and no tag leaks. 221 Tavily credits used in all (FINAL_REPORT section 2.13) |
+| Live gates (`backend/live_tests`, `CODECHAT_RUN_LIVE_*`) | PASS: Ollama 0.40.6 on port 11436 (discovery and a streamed answer from `qwen3.5:2b`); Tavily search; FastEmbed with embedded Qdrant from a clean cache. OpenRouter is skipped (the owner is testing it) and so is remote Qdrant (none set up); 11436 was stopped afterwards and 11434 never touched |
+| Local model through Flow's runtime (`scripts/bench-local-inference.py`, 2026-10-25; chat inference is unchanged since) | `qwen3.5:2b` fully on the Intel Arc (2.75 GB, 32k context); first chat reply 3.1 s; a new coding conversation's 3,061-token prefix 8.8 s cold, 1.9 s cached |
 
 The four backend skips are explicit Windows symlink-capability checks covering
 API, graph, workspace guidance, and workspace entry handling. Their fail-closed
 branches remain covered without relying on that host capability. Live
 integrations are not counted as backend skips because they live under
-`backend/live_tests`, outside the normal offline suite. The FastEmbed and
-Ollama gates passed; OpenRouter, Tavily and remote Qdrant were skipped because
-their prerequisites (credit or keys) were unavailable.
+`backend/live_tests`, outside the normal offline suite.
 
 Checksums for the current artifacts are in
 `desktop/release/SHA256SUMS-win32.txt`; treat that file as authoritative rather
-than any hash quoted in prose. For this exact 2026-10-26 build they are:
+than any hash quoted in prose. For this exact 2026-10-31 build they are:
 
-- installer: `27f2b48c4ba406f0142fcc13d7792a09210c4c53d5ee3f69d74c15ea6f80c04e`;
-- portable: `eb340b98dcdeb750bedfaf64799da0d8e425a981f5d0df86e1ce50b00fcb7e24`.
+- installer: `71c00df73353b1b3533b6b11cd0289aaa8ec8d68bbd7f3ce77a0014315ce16a3`;
+- portable: `df6735c448bcc45caa1d216c489e0ff8a6a3c2b2779a54617b13a1a3bfa75cd3`.
 
-`npm audit` reached zero by upgrading rather than suppressing. The 2.1.3 locks
-retain the patched Browserslist release in the frontend toolchain and
-`@xmldom/xmldom` in the desktop build tree. The Python lock uses `pypdf` 6.21.2,
-also its security floor. Pillow is the one reviewed exception: every advisory
-is fixed only in 13.0, which fastembed does not allow yet, and no user's image
-reaches Pillow (B-114). Remove its IDs from `scripts/audit-python.py` when
-fastembed allows Pillow 13.
+Advisories are fixed by upgrading wherever a fixed release can be used. The
+2.1.3 locks retain the patched Browserslist release in the frontend toolchain
+and `@xmldom/xmldom` in the desktop build tree. The Python lock uses `pypdf`
+6.21.4, also its security floor (B-145). Two exceptions are reviewed, each by
+ID, so a new advisory still fails its audit:
+
+- **Pillow** (`scripts/audit-python.py`): every advisory is fixed only in 13.0,
+  which fastembed does not allow yet, and no user's image reaches Pillow
+  (B-114, B-145). Remove its IDs when fastembed allows Pillow 13.
+- **minimatch below 11.0.1** (`scripts/audit-node.mjs`, GHSA-g3hv-75wg-m249):
+  in the lint, API-type and desktop build tooling only, never shipped. Its glob
+  patterns are this repository's own configuration, and no tool raises the
+  `optimizationLevel` the advisory needs above its default. Remove it when
+  those tools move to minimatch 11 (B-145).
 
 The `js-yaml` override in both `frontend/package.json` and
 `desktop/package.json` is pinned to **`4.3.2`, and must stay on the 4.x line.**

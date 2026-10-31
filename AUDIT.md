@@ -21,11 +21,19 @@ UX · **P3** polish. Every issue has an ID; `Status` is updated as phases land.
   The largest missing pieces are the Anthropic provider, chat branching and attachments, the real terminal and
   per-hunk review, the WebGL code graph, and the orchestrated research pipeline.
 
-**Status (2026-10-31).** 136 defects are logged (B-001 – B-136); B-131 – B-136 were found while building the
-owner's review of 2026-10-30 (ADR-040 – ADR-042). All are fixed except
-B-029 (the LICENSE, the owner's decision), B-114's Pillow (an accepted, unreachable exception until fastembed allows
-Pillow 13) and B-059 (an event-loop freeze seen twice on live Ollama; open, and
-instrumented to name its cause next time; the live runs since 2026-10-20 left no stall log). B-066 – B-082 came from a second review of the code itself
+**Status (2026-10-31).** 145 defects are logged (B-001 – B-145). B-131 – B-136 were found while building the
+owner's review of 2026-10-30 (ADR-040 – ADR-042), and B-137 – B-144 in its live runs with the owner's Tavily key,
+on OpenRouter and on a local `qwen3.5:2b`. B-145 is a set of dependency advisories published since the last audit.
+All are fixed except:
+
+- B-029, the LICENSE, which is the owner's decision.
+- B-114 and B-145's Pillow, an accepted exception that no code path reaches, until fastembed allows Pillow 13.
+- B-145's `minimatch`, an accepted exception in development tooling only, until that tooling moves to
+  `minimatch` 11.
+- B-059, an event-loop freeze seen twice on live Ollama. It is open, and instrumented to name its cause next
+  time; the live runs since 2026-10-20 left no stall log.
+
+B-066 – B-082 came from a second review of the code itself
 (2026-10-17), B-083 – B-090 were found while building the code map and the research features, B-091 – B-101
 while making local inference fast and research work on it (ADR-036, ADR-038), B-102 – B-111 in the final
 production review (2026-10-21 – 22), B-112 – B-118 in its last verification (2026-10-24), B-119 – B-127 in the owner's
@@ -437,6 +445,15 @@ by a test that failed before the fix, or, for B-089, in the production build.
 | B-134 | P3 | Research | A citation tag that matched no evidence was dropped but left its space ("a rotating hole ."), also when the space and the tag streamed in different chunks. | The engine's event trace | code | Fixed (2026-10-30): the space goes with the tag; the stream holds a trailing space until it knows | owner review |
 | B-135 | P3 | Research | A page fetch_page had already stored was stored and announced again by the engine, so the Sources tab showed it twice. | `test_ws_research_sources` | code | Fixed (2026-10-30): a page read in this run with the same text is reused | owner review |
 | B-136 | P3 | Chat | Skipping video and social hosts ran before the site rules, so an excluded x.com was reported as "skipped" instead of refused by the rule. | `test_research_source_rules` | code | Fixed (2026-10-30): the rules run first, and links the user chose are never skipped | owner review |
+| B-137 | P2 | Research | When the writer returned nothing (a free OpenRouter model answering HTTP 429) though evidence was in, a Standard answer said "No source could be read", which was false. | Live run on OpenRouter with Tavily, 2026-10-31 | live | Fixed (2026-10-31, `b8e65e1`): the answer is the sources' own sentences, tagged and cited, with the usual check note and sources | owner review |
+| B-138 | P3 | Research | A Deep report with no written section showed "## Summary" twice, then the interim brief. | Same live run | live | Fixed (2026-10-31, `b8e65e1`): the report is the cited evidence, and a missing summary is filled from it under the one heading | owner review |
+| B-139 | P3 | Research | Quotes read from full pages carried the page's Markdown ("# LiFePO4 …", table bars, link brackets), and a page's menu, title and heading joined on one line was quoted as its best sentence. | Live runs, OpenRouter and local | live | Fixed (2026-10-31, `b8e65e1`, `58f8cce`): sentences are plain text, a heading mark inside a line ends a sentence, and a title or menu counts half in the floor's ranking | owner review |
+| B-140 | P1 | Research | On a local model the heuristic route read "latest" and "recent" as "this week", and the gate then dropped every result as too old, so the answer had no source. | Live local run, 2026-10-31 | live | Fixed (2026-10-31, `15b3f78`): "latest" and "recent" mean a year, "news" and "this month" a month, "today" and "this week" a week; with fewer than three sources in the window, the newest older ones are kept | owner review |
+| B-141 | P2 | Research | Deep on a local model gave its first token at 130–140 s: the plan, triage and evidence calls each ran to their deadlines, and the summary came after the whole report. | Live local run, 4 Deep questions | live | Fixed (2026-10-31, `58f8cce`): those steps come from code on a local model and the summary streams first; first token 6–26 s | owner review |
+| B-142 | P2 | Research | A local Deep report written from the whole ledger tagged none of its sentences, so the run was labelled model knowledge though its summary was cited from the web. | Live local run; the harness now records the report's check | live | Fixed (2026-10-31, `320f433`): a shorter ledger and the tagging rule repeated after it; a report that still tags nothing keeps its sentences as unverified ("mixed"), followed by the sources' own words, cited | owner review |
+| B-143 | P3 | Research | Two tags of one source streamed in different chunks showed as "[4][4]". | Live local run | live | Fixed (2026-10-31, `320f433`): the citation stream drops a citation that repeats the one just shown | owner review |
+| B-144 | P3 | Research | A pasted link was read with a fixed 12 s window, past Standard's search deadline. | Reading the pipeline for the live runs; `test_a_link_is_read_within_the_modes_search_time` | code | Fixed (2026-10-31, `d05a02b`): the read keeps to the mode's search deadline | owner review |
+| B-145 | P1 | Security | Advisories published since the 2026-10-25 audit: <br>• `pypdf` 6.21.2: CVE-2026-119203 – 119209, crafted PDFs that loop forever or use large memory; fixed in 6.21.3 and 6.21.4. Flow parses untrusted PDFs, though in a bounded, killable subprocess. <br>• Pillow 12.3.0: PYSEC-2026-4327 (raw P;2L/P;4L decoding) and PYSEC-2026-4332 (JPEG draft scaling); fixed only in 13.0. <br>• `minimatch` below 11.0.1 (GHSA-g3hv-75wg-m249), in the lint and build tooling; fixed only in 11.0.1. | `scripts/audit-python.py`; `npm audit` in frontend and desktop | tool | Fixed (2026-10-31): <br>• `pypdf` 6.21.4, in the lock and as the security floor. <br>• The two Pillow advisories are reviewed like B-114: no Flow module decodes an image. <br>• `minimatch` is reviewed by ID in the new `scripts/audit-node.mjs`, which CI now runs. It is dev-only, and no tool raises `optimizationLevel` from its default of 1, below the advisory's 2. The script fails on any other advisory, and on this one too if it ever reaches a production dependency. | owner review |
 
 ## 6. Spec gaps
 

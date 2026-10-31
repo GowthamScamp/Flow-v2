@@ -127,6 +127,11 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
   run for API models; the plan-review and clarify switches are gone.
 - A "deny" for network tools in Permissions now also stops research's own
   searches, extracts and paper look-ups.
+- **Research starts answering sooner.** On a local model, Standard writes
+  from the sources' sentences at once, and Deep streams its summary before
+  the report (first token 6–26 s on `qwen3.5:2b`, was 130–140 s); the model
+  reads its instructions into its cache while the web is searched. On an API
+  model the question is searched while the route is decided.
 - **Renamed from open Friday to Flow,** with a new wave icon. Conversations,
   provider keys, settings, preferences and indexed documents carry over; old
   `OPEN_FRIDAY_*` variables and `open-friday/1` exports are still accepted
@@ -185,6 +190,15 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
 
 ### Fixed
 
+- Research, found in live runs (B-137 – B-144):
+  - an answer the model did not write is the sources' own words, cited,
+    instead of a false "No source could be read";
+  - "latest" or "recent" no longer filter every result out as too old;
+  - quotes are sentences, without page Markdown, menus or titles;
+  - a Deep report has one Summary heading, and a report the model wrote
+    without citations is labelled mixed, not model knowledge;
+  - one source cited twice in a row shows one number;
+  - a pasted link is read within the mode's search time.
 - A provider failure is saved as a failed run with its specific error, and an
   interrupted answer is kept in the transcript and the model's context.
 - Fenced code without a language renders as a block; Ctrl+N works in the
@@ -350,6 +364,12 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
 - Content Security Policy on every response, redaction of secrets in every log
   handler, SSRF-guarded fetching with robots.txt and per-host pacing, and
   Electron fuses verified at build time. npm and pip audits are clean.
+- Advisories published since 2026-10-25 (B-145):
+  - `pypdf` is 6.21.4, against seven crafted-PDF hangs and memory blow-ups.
+  - Two Pillow decoder advisories join B-114's reviewed list.
+  - `minimatch` below 11.0.1, which is in the lint and build tooling only, is reviewed by ID in the new
+    `scripts/audit-node.mjs`. CI now runs that script instead of plain `npm audit`; it fails on any
+    other advisory, and on this one if it reaches a shipped dependency.
 - Dependency advisories published since the review (B-113, B-114): DOMPurify
   3.4.17, Zod 4.6.7, Electron 43.8.3, Vite 8.1.6, Vitest 4.1.12, undici and
   fast-uri; pypdf 6.21.2, certifi 2026.10.23, filelock 4.2.4, setuptools and
