@@ -25,11 +25,36 @@ brought one Claude-style composer for every mode, Settings → Usage, a code map
 code, the harness guards of ADR-039 and a faster first local reply, with B-119 – B-130 fixed
 (FINAL_REPORT section 2.12).
 
+On 2026-10-30 the owner's review "Changes in the flow application" brought one activity block per reply
+with a 45-second chat web budget (ADR-042), projects in every mode (ADR-041) and research as a staged
+engine with two timed modes, Standard ≤ 60 s and Deep ≤ 180 s (ADR-040), with B-131 – B-136 fixed on the
+way. Still to do for that round: the full gates and packaging, and the live runs with the owner's Tavily
+and OpenRouter keys (entered by the owner in Settings).
+
 Open items need the owner: a LICENSE (B-029), the version bump, a code-signing certificate, a push for
 hosted CI, and OpenRouter credit for the strong-model live run (tasks 1.4 and 2.3 live checks). B-059 stays
 open until it recurs under the stall watchdog.
 
 ## Execution ledger
+
+### Owner's review (2026-10-30)
+
+Single agent, from the approved plan (`lively-petting-tide`). Commits, local only:
+
+- [x] `ab09452` one activity block per reply, a 45-second web budget, parallel read-only calls, no summary
+  panel, a structured composer with the model picker in it (ADR-042)
+- [x] `c627c75` projects in the sidebar of every mode, with origin, search and move-to-project (ADR-041)
+- [x] `ef2228a` the staged research engine: clock, router, Tavily search and extract, gate and rerank,
+  evidence, writer and check, Standard and Deep (ADR-040); backend 1444 passed, 4 skipped
+- [x] `8ae81dd` research UI: Mode and Format menus, progress under the question, Settings › Research;
+  frontend 84 files, 621 tests
+- [x] `cf65d91` research run records in Settings › Usage; e2e on the staged engine; ADR-040 – 042
+- [x] docs: README, ARCHITECTURE, AUDIT (B-131 – B-136), CHANGELOG, PROGRESS
+- [ ] full gates (verify.py, release venv, full e2e with the accessibility rerun, audits) and packaging
+  (dist:win, smokes, self-check, verify:release-version, local-RAG)
+- [ ] live runs with the owner's keys: 10 Standard and 4 Deep on Ollama `qwen3.5:2b` (port 11436, temp
+  data) and OpenRouter; ≤ 200 Tavily credits, ≤ US$2
+- [ ] FINAL_REPORT section 2.13 with the measured stage timings, and screenshots for the owner
 
 ### Owner's review (2026-10-25)
 

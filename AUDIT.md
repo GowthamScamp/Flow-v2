@@ -21,7 +21,8 @@ UX · **P3** polish. Every issue has an ID; `Status` is updated as phases land.
   The largest missing pieces are the Anthropic provider, chat branching and attachments, the real terminal and
   per-hunk review, the WebGL code graph, and the orchestrated research pipeline.
 
-**Status (2026-10-26).** 130 defects are logged (B-001 – B-130). All are fixed except
+**Status (2026-10-31).** 136 defects are logged (B-001 – B-136); B-131 – B-136 were found while building the
+owner's review of 2026-10-30 (ADR-040 – ADR-042). All are fixed except
 B-029 (the LICENSE, the owner's decision), B-114's Pillow (an accepted, unreachable exception until fastembed allows
 Pillow 13) and B-059 (an event-loop freeze seen twice on live Ollama; open, and
 instrumented to name its cause next time; the live runs since 2026-10-20 left no stall log). B-066 – B-082 came from a second review of the code itself
@@ -430,6 +431,12 @@ by a test that failed before the fix, or, for B-089, in the production build.
 | B-128 | P3 | Chat | With Think on, an answer continued after the output limit (B-124) streamed the continuation's thinking between its two halves, though the transcript saves it as one message. | Re-reading this round's code before release; a scripted model that thinks before each part | review | Fixed (2026-10-26): a continuation forwards no thinking, so the live view matches the saved message | 5 |
 | B-129 | P3 | Chat | Two quick Think clicks sent both saves at once, so the server could keep the first and reopen the conversation with the opposite of the button. | Re-reading B-121's fix; a test holding the first save open | review | Fixed (2026-10-26): saves go one at a time in click order, and a failed earlier save leaves a later choice alone | 2 |
 | B-130 | P3 | Settings | Custom pricing, moved to Settings → Usage, offered Ollama models, which cost nothing, and its "Use catalog prices" button had no style. | The Usage screenshots at 1920 px; no test covered it | review | Fixed (2026-10-26): API models only, with a pointer to Providers when there are none, set out like the other sub-sections | 3 |
+| B-131 | P1 | Research | The staged engine (ADR-040) searched, extracted and looked up papers without the tool registry, so a Permissions "deny" for network tools no longer stopped research. | Porting the old pipeline's deny test to the engine | code | Fixed (2026-10-30): the pipeline turns the engine's network off under "deny"; the answer says why | owner review |
+| B-132 | P2 | Research | A follow-up routed to "answer from earlier evidence" matched unrelated notes: relevance counted "the", so one shared stopword passed the bar and the question was never researched. | `test_an_evidence_follow_up_with_nothing_relevant_is_researched` | code | Fixed (2026-10-30): earlier notes are scored on the question's keywords | owner review |
+| B-133 | P2 | Research | The evidence step saw only a source's first 60 sentences and first 2,400 characters, so the answer deep in an attached file or a fully read page never reached it. | A test file with the answer at sentence 82 | code | Fixed (2026-10-30): long sources keep the sentences that best fit the question, in reading order | owner review |
+| B-134 | P3 | Research | A citation tag that matched no evidence was dropped but left its space ("a rotating hole ."), also when the space and the tag streamed in different chunks. | The engine's event trace | code | Fixed (2026-10-30): the space goes with the tag; the stream holds a trailing space until it knows | owner review |
+| B-135 | P3 | Research | A page fetch_page had already stored was stored and announced again by the engine, so the Sources tab showed it twice. | `test_ws_research_sources` | code | Fixed (2026-10-30): a page read in this run with the same text is reused | owner review |
+| B-136 | P3 | Chat | Skipping video and social hosts ran before the site rules, so an excluded x.com was reported as "skipped" instead of refused by the rule. | `test_research_source_rules` | code | Fixed (2026-10-30): the rules run first, and links the user chose are never skipped | owner review |
 
 ## 6. Spec gaps
 

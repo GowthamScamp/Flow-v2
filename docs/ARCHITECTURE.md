@@ -12,7 +12,7 @@ Electron shell (desktop/electron)        main.cjs: backend supervisor, window,
        └─ authenticated WebSocket /api/v2/ws   one socket per open conversation
             └─ FastAPI backend (backend/app)
                  ├─ ws.py ── agent/loop.py ── tools/  (coding, chat)
-                 │      └─ research/pipeline.py ── worker loops (research)
+                 │      └─ research/pipeline.py ── engine.py, timed stages (research)
                  ├─ llm/        Ollama (+ ollama_runtime: start, load, keep,
                  │              unload) and OpenRouter
                  ├─ memory/     SQLite: sessions, message tree, runs, evidence
@@ -189,25 +189,32 @@ map with Sigma (WebGL) and graphology in a lazy chunk; layouts run in a worker.
 ### Research
 
 `backend/app/research/`, `backend/app/search/`, `backend/app/tools/research/`
-(ADR-030)
+(ADR-040, which replaced ADR-030's worker loops)
 
 ```text
-route ─▶ clarify? ─▶ plan (editable) ─▶ workers ×N ─▶ reflect ─┐
-  │                                       ▲                    │ gaps
-  └─ chat / evidence follow-up            └────────────────────┘
-                                   synthesize (notes only) ─▶ verify ─▶ deliver
+Standard (≤60 s)  route ∥ library ─▶ search ×3 (+papers) ─▶ gate+rerank
+                  ─▶ evidence (∥ extract when thin) ─▶ write ─▶ check ─▶ deliver
+Deep (≤180 s)     route ∥ library ─▶ plan ─▶ wave 1 (+papers) ─▶ gate, triage
+                  ─▶ extract lanes, primary-source chase ─▶ read per sub-question
+                  ─▶ interim brief ─▶ reflect ─▶ wave 2 (gaps) ─▶ outline, sections,
+                  summary ─▶ check (+entailment) ─▶ deliver + methodology
 ```
 
-- `pipeline.py` runs the stages, enforces the preset's source, time and cost
-  budgets, takes steering messages between stages, and saves state to
-  `research_runs` so an interrupted run resumes. It emits `research_update`
-  events for the run dock.
-- Workers are ordinary agent loops over a read-only registry
-  (`tools/research/all.py`: web search, scholarly search, Wikipedia,
-  `fetch_page`, `read_source`, `save_note`). The approval of a plan is the
-  run's consent for network access. On a local model the workers take turns
-  (one prompt cache), and a worker that read pages but quoted none keeps their
-  best passages as its evidence (ADR-038).
+- `clock.py`: the run clock; every stage runs in `run_stage` with its end
+  second and a deterministic fallback, so a late or failed stage thins the
+  answer instead of ending the run. Stop cancels every lane.
+- `router.py` (route and Deep's plan, each with a heuristic fallback),
+  `gate.py` (dedupe, tiers, freshness, two per domain, cross-encoder rerank),
+  `evidence.py` (numbered sentences, so quotes are verbatim; a deterministic
+  floor), `writer.py` (`[E#]` tags mapped live to `[n]`; the check of tags,
+  numbers and dates) and `engine.py` (the two stage graphs, credit and spend
+  caps, the library lookup over migration 15's FTS5 index).
+- `pipeline.py` routes chat replies and evidence follow-ups, reads the user's
+  files and links first, saves state to `research_runs` (resume, and each
+  delivered run's record for Settings › Usage) and emits `research_update`
+  events for the run's block in the transcript. No research model call has
+  tools; pages the engine reads itself go through `fetch_page`, so its SSRF,
+  robots and permission rules hold.
 - `web.py` is the fetch policy: an honest user agent, robots.txt, per-host
   pacing and a 24-hour page cache, behind the existing SSRF guard
   (redirect, DNS, port, size and time limits). Pages are reduced to main

@@ -274,60 +274,53 @@ key-free scholarly and reference sources — arXiv, OpenAlex, Semantic Scholar
 and Wikipedia — so a run with no search profile still finds evidence; it is
 labelled **Limited sources** in the run and in the report.
 
-**How a research run works.** A research question goes through a pipeline
-rather than a single chat loop:
+**How a research run works (ADR-040).** Pick a mode and a format from the two
+menus beside the message box, then ask. The run starts at once and keeps to a
+fixed timeline:
 
-1. **Route.** Greetings and rewording answer directly. A follow-up that earlier
-   evidence already covers is answered from that evidence. Everything else is
-   researched.
-2. **Clarify** (optional). At most three questions, only when the answer
-   depends on them. Reply "skip" to start with stated defaults.
-3. **Plan.** A short brief and a list of sub-questions appear in the run dock
-   above the composer. With the Standard and Deep presets you can edit, add or
-   remove sub-questions and the **pages to read first**, then press **Start
-   research**. Starting is your consent for that run's searches and page reads;
-   a permission set to *deny* still wins.
-4. **Investigate.** One worker per sub-question searches, reads pages
-   (main content only, via trafilatura) and records evidence notes. Each note
-   holds a claim, the URL, a verbatim excerpt that is checked against the page,
-   and publisher, author and date where known. Workers have read-only tools;
-   text in a page can never make them write files, run commands or send data.
-5. **Reflect.** The run looks for gaps and contradictions and does another
-   round until the evidence is enough or a budget runs out.
-6. **Write and verify.** The report is written only from the notes. Every
-   cited claim is then checked against its excerpts; unsupported claims are
-   marked *(unverified)*. Every report ends with **Limitations and confidence**
-   and a numbered source list.
+- **Standard**: an answer in about a minute (at most 60 s). Three searches
+  with passages, the sources ranked, evidence picked sentence by sentence, the
+  answer written and checked.
+- **Deep**: a cited report in about three minutes (at most 180 s). A plan of
+  three to five sub-questions, a wider search (with papers from OpenAlex and
+  arXiv, no key needed), the most useful pages read in full, a review for
+  gaps and a second search for them, then a report written section by section.
 
-The dock shows the plan, each worker's progress, the sources read (with their
-icons), and meters for sources, time and cost. Pick **Quick**, **Standard** or
-**Deep** next to the composer and lower any budget; the estimate updates as you
-do. A message sent while a run is going steers it ("prefer official sources")
-instead of starting another. An interrupted run — app closed, connection lost —
-is offered for **Resume** when you reopen the conversation. Hovering a `[n]`
-citation shows the excerpt behind it. Reports export as Markdown, HTML, PDF or
-DOCX, tables included, and their sources as BibTeX or RIS for a reference
-manager. URLs and DOCX files can also be added to the document library.
+Every stage has its own deadline and a fallback, so a slow model or search
+makes the answer thinner, never missing. Greetings and rewording are answered
+directly, and a follow-up that earlier evidence covers is answered from it. A
+permission set to *deny* for network tools still wins.
 
-Next to the depth, choose how the run reports and where it may look:
-
-- **Report:** a detailed report, a brief, a comparison (a table of options
+- **Format:** a chat answer, or a report: detailed, a comparison (options
   against criteria), a literature review, or a fact-check (a verdict with the
-  evidence for and against). Every style ends with Limitations and confidence.
-- **Sources:** only these sites, sites to prefer, sites never to use, and how
-  recent the material must be. Each search engine receives the rules as its own
-  filters, and every result, page and paper is checked against them again; the
-  report states which rules applied. A site name that is not one is refused as
-  you type it.
+  evidence for and against). The format follows the mode (a chat answer for
+  Standard, a detailed report for Deep) until you pick another. A report opens
+  in the Report panel, and the conversation gets its summary.
+- **Evidence:** each source's text is split into numbered sentences and the
+  model only says which sentences support which claim, so every quote is the
+  source's own words. Citations `[n]` appear as the answer streams. A check
+  then confirms that each cited statement's numbers and dates appear in its
+  evidence. Deep also has a model confirm the riskiest claims, and marks any
+  claim it cannot confirm *(unverified)*. Every answer ends with its
+  confidence and a numbered source list showing each source's site, tier
+  (primary, reference, other) and date.
 - **Your own sources:** attach text or PDF files to the question, or paste
   links in it, and the run reads them first. They are cited like any source
-  (a file as "your file") and are always read, whatever the site rules say. A
-  long document is read on, or searched for the passage that answers, rather
-  than cut at its first page.
+  (a file as "your file"); any that cannot be read are named in the answer.
+- **Limits:** a Standard run spends at most 4 Tavily credits and a Deep run at
+  most 25. Settings › Research sets a spend cap per run for API models
+  (default US$0.50). Settings › Usage › Research runs lists each run's time,
+  the stages whose time ran out, and the credits it spent.
 
-When the report is in, the dock and the end of the Report tab suggest up to
-three questions to research next, taken from the report's open questions; one
-click starts that run.
+While the run works, a block under your question shows the stage against the
+clock ("0:23 of 1:00"), the searches, the sources kept and Stop. It closes when
+the answer starts; Mod+Shift+E opens or closes every such block. A message sent
+while a run is going steers it ("prefer official sources") instead of starting
+another. An interrupted run is offered for **Resume** when you reopen the
+conversation. Hovering a `[n]` citation shows the excerpt behind it. Reports
+export as Markdown, HTML, PDF or DOCX, tables included, and their sources as
+BibTeX or RIS. When the answer is in, the block suggests up to three questions
+to research next; one click starts that run.
 
 **Web access outside research.** In coding and chat, every permission preset
 asks before external network access. The review dialog names the query or URL,
