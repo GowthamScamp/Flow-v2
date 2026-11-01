@@ -101,6 +101,9 @@ class RunTestsTool(Tool):
         },
     }
 
+    def time_limit(self, args: dict[str, Any]) -> float:
+        return _int(args.get("timeout_s"), DEFAULT_TIMEOUT_S)
+
     async def execute(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         if ctx.sandbox is None:
             return ToolResult.failure("no sandbox is configured for this run.")

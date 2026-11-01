@@ -235,9 +235,10 @@ else:
             return self._proc.poll() is None
 
         async def terminate(self) -> None:
-            if self._proc.poll() is None:
-                with contextlib.suppress(ProcessLookupError, PermissionError):
-                    os.killpg(self._proc.pid, signal.SIGKILL)
+            # The group too when the process itself has gone: what it left running
+            # ends with it, as a Windows job does.
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(self._proc.pid, signal.SIGKILL)
             with contextlib.suppress(subprocess.TimeoutExpired):
                 self.exit_code = await asyncio.to_thread(self._proc.wait, 5)
             with contextlib.suppress(OSError):

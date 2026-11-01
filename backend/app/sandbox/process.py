@@ -14,6 +14,16 @@ from typing import TypedDict
 from urllib.parse import urlsplit
 
 from .base import OutputChunk
+from .job import CommandJob
+
+#: Once a command has exited, the wait for the rest of its output ends after this
+#: long with nothing arriving, or this long in all. What it started in the background
+#: may hold the pipes open for good, and the tool used to wait out its timeout.
+_QUIET_AFTER_EXIT_S = 1.0
+_MOST_AFTER_EXIT_S = 10.0
+#: How often a command is checked for having exited while it prints nothing.
+#: ``proc.wait()`` cannot say: it only returns once the pipes have closed.
+_EXIT_POLL_S = 0.1
 
 # A bare `key` term is included because `api_key`/`access_key` alone let
 # SSH_KEY, DEPLOY_KEY, OPENAI_KEY and LICENSE_KEY through. `pat` catches the
@@ -146,6 +156,25 @@ async def terminate_process_tree(proc: asyncio.subprocess.Process) -> None:
         await asyncio.wait_for(proc.wait(), timeout=5)
 
 
+async def end_command(proc: asyncio.subprocess.Process, job: CommandJob | None) -> None:
+    """End what is left of a command: itself, and whatever it left running.
+
+    A command's processes end with it. A server it put in the background would
+    otherwise run on with no one able to reach or stop it.
+    """
+
+    if proc.returncode is None:
+        if job is not None and job.terminate():
+            with contextlib.suppress(TimeoutError, ProcessLookupError):
+                await asyncio.wait_for(proc.wait(), timeout=5)
+        await terminate_process_tree(proc)
+    if job is not None:
+        job.close()
+    elif sys.platform != "win32":
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(proc.pid, signal.SIGKILL)
+
+
 async def stream_process(
     proc: asyncio.subprocess.Process,
     timeout_s: int | float,
@@ -179,24 +208,44 @@ async def stream_process(
         asyncio.create_task(drain(proc.stderr, "stderr")),
     ]
     finished = 0
-    deadline = asyncio.get_running_loop().time() + max(0.001, float(timeout_s))
+    clock = asyncio.get_running_loop().time
+    deadline = clock() + max(0.001, float(timeout_s))
+    getter: asyncio.Task[OutputChunk | object] | None = None
+    most: float | None = None
+    quiet = 0.0
     try:
         while finished < 2:
-            remaining = deadline - asyncio.get_running_loop().time()
-            if remaining <= 0:
-                yield OutputChunk(stream="_timeout", text="")
-                return
-            try:
-                item = await asyncio.wait_for(queue.get(), timeout=remaining)
-            except TimeoutError:
-                yield OutputChunk(stream="_timeout", text="")
-                return
+            now = clock()
+            if proc.returncode is None:
+                if now >= deadline:
+                    yield OutputChunk(stream="_timeout", text="")
+                    return
+                give_up = deadline
+            else:
+                if most is None:
+                    most = now + _MOST_AFTER_EXIT_S
+                    quiet = now + _QUIET_AFTER_EXIT_S
+                give_up = min(most, quiet)
+                if now >= give_up:
+                    return
+            if getter is None:
+                getter = asyncio.ensure_future(queue.get())
+            await asyncio.wait({getter}, timeout=min(give_up - now, _EXIT_POLL_S))
+            if not getter.done():
+                continue
+            item = getter.result()
+            getter = None
             if item is done:
                 finished += 1
             else:
                 assert isinstance(item, OutputChunk)
+                if most is not None:
+                    quiet = clock() + _QUIET_AFTER_EXIT_S
                 yield item
     finally:
         for task in tasks:
             task.cancel()
+        if getter is not None:
+            getter.cancel()
+            await asyncio.gather(getter, return_exceptions=True)
         await asyncio.gather(*tasks, return_exceptions=True)

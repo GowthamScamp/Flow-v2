@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..sandbox.base import Sandbox
+from .cancel import CancelToken, until_cancelled
 
 #: Seconds one check may run.
 CHECK_TIMEOUT_S = 300
@@ -128,12 +129,20 @@ def detect_checks(workspace: Path, overrides: list[str] | None = None) -> list[C
     return checks[:_MAX_CHECKS]
 
 
-async def run_checks(sandbox: Sandbox, checks: list[Check]) -> list[CheckResult]:
+async def run_checks(
+    sandbox: Sandbox, checks: list[Check], *, cancel: CancelToken | None = None
+) -> list[CheckResult]:
+    """Run the checks in order. Stop ends the one running, and none are returned:
+    part of a set says nothing about the work."""
+
     results: list[CheckResult] = []
     for check in checks:
-        outcome = await sandbox.run(
-            check.command, timeout_s=CHECK_TIMEOUT_S, network=False
+        outcome = await until_cancelled(
+            sandbox.run(check.command, timeout_s=CHECK_TIMEOUT_S, network=False),
+            cancel,
         )
+        if outcome is None:
+            return []
         output = "\n".join(part for part in (outcome.stdout, outcome.stderr) if part)
         results.append(
             CheckResult(

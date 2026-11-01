@@ -36,6 +36,9 @@ from .base import (
 from .validate import validate_against_schema
 
 _MAX_RAW_ARGUMENT_BYTES = 2 * 1024 * 1024
+#: Added to a tool's own limit, so it reports its timeout itself and has the time
+#: to end what it started before the registry gives up on it.
+STOP_MARGIN_S = 15.0
 
 #: The tool call executing in this task. Concurrent research workers each run
 #: in their own task, so a callback a tool invokes (announcing a source, say)
@@ -93,6 +96,21 @@ class ToolRegistry:
 
     def get(self, name: str) -> Tool | None:
         return self._tools.get(self.resolve_name(name))
+
+    def _time_limit(self, name: str, raw_arguments: str, ctx: ToolContext) -> float:
+        """How long a call may take.
+
+        The user's timeout, or for a tool with a limit of its own that limit: every
+        tool used to stop at the 60-second default, so a test suite over a minute
+        was killed although run_tests offers 300 s.
+        """
+
+        tool = self._tools.get(name)
+        parsed = _parse_arguments(raw_arguments)
+        own = tool.time_limit(parsed.value) if tool is not None and parsed.ok else None
+        if own is None:
+            return ctx.tool_timeout_seconds
+        return max(ctx.tool_timeout_seconds, own + STOP_MARGIN_S)
 
     def schemas(self) -> list[dict[str, Any]]:
         """Advertised signatures for every registered tool, for the model."""
@@ -152,7 +170,8 @@ class ToolRegistry:
             )
             ctx.current_tool_call_id, ctx.current_tool_name = tool_call_id, name
             ctx.current_decision, ctx.current_decided_by = "policy_allow", "policy"
-            timeout = asyncio.timeout(ctx.tool_timeout_seconds)
+            limit = self._time_limit(name, raw_arguments, ctx)
+            timeout = asyncio.timeout(limit)
 
             async def approve(request: ApprovalRequest) -> ApprovalDecision:
                 # Exact JSON command arguments are the command pattern: changing
@@ -181,7 +200,7 @@ class ToolRegistry:
                 remaining = (
                     max(0.0, deadline - asyncio.get_running_loop().time())
                     if deadline
-                    else ctx.tool_timeout_seconds
+                    else limit
                 )
                 timeout.reschedule(None)
                 try:
@@ -217,8 +236,7 @@ class ToolRegistry:
             except TimeoutError:
                 ctx.current_decision, ctx.current_decided_by = "timed_out", "timeout"
                 result = ToolResult.failure(
-                    f"{name} exceeded its {ctx.tool_timeout_seconds:g}-second "
-                    "execution timeout"
+                    f"{name} exceeded its {limit:g}-second execution timeout"
                 )
             finally:
                 ctx.approve = original_approve
@@ -279,16 +297,16 @@ class ToolRegistry:
             current_decision="policy_allow",
             current_decided_by="policy",
         )
+        limit = self._time_limit(name, raw_arguments, ctx)
         try:
-            async with asyncio.timeout(ctx.tool_timeout_seconds):
+            async with asyncio.timeout(limit):
                 result = await self._dispatch(
                     name, raw_arguments, tool_call_id=tool_call_id, context=ctx
                 )
         except TimeoutError:
             ctx.current_decision, ctx.current_decided_by = "timed_out", "timeout"
             result = ToolResult.failure(
-                f"{name} exceeded its {ctx.tool_timeout_seconds:g}-second "
-                "execution timeout"
+                f"{name} exceeded its {limit:g}-second execution timeout"
             )
         result.duration_ms = round((time.monotonic() - started) * 1000)
         result.decision = ctx.current_decision

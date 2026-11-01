@@ -21,11 +21,11 @@ UX · **P3** polish. Every issue has an ID; `Status` is updated as phases land.
   The largest missing pieces are the Anthropic provider, chat branching and attachments, the real terminal and
   per-hunk review, the WebGL code graph, and the orchestrated research pipeline.
 
-**Status (2026-11-01).** 153 defects are logged (B-001 – B-153). B-131 – B-136 were found while building the
+**Status (2026-11-01).** 156 defects are logged (B-001 – B-156). B-131 – B-136 were found while building the
 owner's review of 2026-10-30 (ADR-040 – ADR-042), and B-137 – B-144 in its live runs with the owner's Tavily key,
 on OpenRouter and on a local `qwen3.5:2b`. B-145 is a set of dependency advisories published since the last audit.
-B-146 – B-150 were found reviewing the code map on a real repository (ADR-044), and B-151 – B-153 in the first
-evaluation of the coding agent (ADR-045). All are fixed except:
+B-146 – B-150 were found reviewing the code map on a real repository (ADR-044), and B-151 – B-156 in the first
+evaluation of the coding agent and in Phase 1 of its plan (ADR-045, ADR-046). All are fixed except:
 
 - B-029, the LICENSE, which is the owner's decision.
 - B-114 and B-145's Pillow, an accepted exception that no code path reaches, until fastembed allows Pillow 13.
@@ -463,6 +463,9 @@ by a test that failed before the fix, or, for B-089, in the production build.
 | B-151 | P1 | Coding agent | The agent was never told its operating system or shell, and commands ran in Windows PowerShell 5.1, where `&&` is a syntax error and `head` and `mkdir -p` do not exist. Failed shell commands were most of the wasted steps in the first evaluation. | First evaluation on `qwen3.5:2b` | `test_command_environment.py` | Fixed (2026-11-01, ADR-045): Git Bash where it is installed, and the prompt says which. |
 | B-152 | P2 | Coding agent | A command waiting for input hung until its timeout, on a terminal Vitest sat in watch mode the same way, and output kept only its start, so an error at the end of a long test run was lost. A test printing a check mark raised under Python's cp1252 pipe on Windows. | Reading `sandbox/local_sandbox.py` against the design document | `test_command_environment.py` | Fixed (2026-11-01, ADR-045). |
 | B-153 | P2 | Coding agent | `run_tests` required a command, and a small model called it with none or an empty one, which was refused and cost a step. | First evaluation on `qwen3.5:2b` | `test_command_environment.py` | Fixed (2026-11-01): it runs what the project declares. |
+| B-154 | P1 | Coding agent | Every tool stopped at the 60-second setting whatever it asked for, so a test suite over a minute was killed although `run_tests` offers 300 s. | Reading `tools/registry.py` against the design document | `test_tool_time_limits.py` | Fixed (2026-11-01, ADR-046). |
+| B-155 | P1 | Coding agent | Stop did not reach the project's checks: up to 300 s each, up to six of them. | Reading `agent/verify.py` against the design document | `test_tool_time_limits.py` | Fixed (2026-11-01, ADR-046): about half a second. |
+| B-156 | P2 | Coding agent | A process whose parent had gone survived the kill, and nothing ended a command's processes if Flow crashed. A server a command left running held the output pipe, so the tool waited out its whole timeout: `sleep 60 & echo started` took 45 s to return. | Writing real process-tree tests | `test_command_job.py` | Fixed (2026-11-01, ADR-046): Job Objects on Windows, and the same tool call returns in about a second. |
 
 ## 6. Spec gaps
 

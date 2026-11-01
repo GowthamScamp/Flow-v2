@@ -15,6 +15,10 @@ next real request; a cooperative stop can't produce one.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Coroutine
+from typing import Any, TypeVar
+
+_T = TypeVar("_T")
 
 
 class CancelToken:
@@ -42,3 +46,27 @@ class CancelToken:
         against Stop instead of waiting for the next cooperative polling point.
         """
         await self._event.wait()
+
+
+async def until_cancelled(
+    work: Coroutine[Any, Any, _T], cancel: CancelToken | None
+) -> _T | None:
+    """Run ``work`` until it finishes or Stop is pressed; None if it was stopped.
+
+    Stopping cancels it and waits for it to end, so what it started (a command's
+    process tree, say) is gone by the time this returns.
+    """
+
+    if cancel is None:
+        return await work
+    task = asyncio.ensure_future(work)
+    stopper = asyncio.ensure_future(cancel.wait())
+    try:
+        await asyncio.wait({task, stopper}, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        stopper.cancel()
+        task_running = not task.done()
+        if task_running:
+            task.cancel()
+        await asyncio.gather(task, stopper, return_exceptions=True)
+    return None if task_running or task.cancelled() else task.result()

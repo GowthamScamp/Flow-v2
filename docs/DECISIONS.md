@@ -1078,3 +1078,25 @@ Short ADR-style records of significant choices made during the production overha
   through `python -m` so the active environment's runs. Long output keeps its start and, with twice the room, its end.
 - **Consequences:** `CI=1` makes a few tools stricter, such as Jest refusing to write new snapshots. That matches
   what a project's own CI does, and a test that behaves differently under it would fail there too.
+
+## ADR-046 — A command's limits, and how it ends
+
+- **Status:** Implemented (2026-11-01), Phase 1 of the coding agent plan.
+- **Context:** every tool stopped at the 60-second setting, so a test suite over a minute was killed although
+  `run_tests` offers 300 s. Stop did not reach the project's checks: up to 300 s each, up to six of them. `taskkill /T`
+  follows parent links, so it misses a child whose parent has gone, nothing ended a command's processes if Flow
+  crashed, and a server a command left running held the output pipe until the tool's timeout.
+- **Decision:** a tool may state its own time limit (`Tool.time_limit`). `run_command` defaults to 120 s and
+  `run_tests` to 300 s, and the registry allows that plus 15 s for the tool to end what it started. The user's setting
+  still covers every other tool, and is now labelled that way.
+- **Decision:** on Windows each command runs in a Job Object. Ending one is immediate, it covers children however they
+  were started, and Windows ends what is left when the handle closes, which includes Flow's own death. A job also caps
+  a command at half this machine's memory, at least 2 GiB, so a runaway test cannot starve the model. Git Bash runs
+  inside a job without trouble: tests use real process trees, on a pipe and on a terminal.
+- **Decision:** a command's processes end with it. Once it exits, the wait for its output ends after a second of
+  quiet, or ten seconds in all. Running something in the background is a tool of its own in Phase 2, which can read its
+  output later and stop it.
+- **Decision:** Stop reaches running checks: about half a second here against a 1 s target, and none of a set is
+  reported, since part of a set says nothing about the work.
+- **Consequences:** this is limits and clean-up, not isolation. A process in a job can still read and write what the
+  user can; Docker remains the isolation option on Windows.

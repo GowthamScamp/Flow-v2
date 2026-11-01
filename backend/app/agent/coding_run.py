@@ -75,8 +75,10 @@ class CodingRun:
         if self._report is not None:
             await self._report(payload)
 
-    async def _verification(self, attempt: int) -> list[CheckResult] | None:
-        """Run the project's checks; None when they cannot or may not run."""
+    async def verification(
+        self, attempt: int, cancel: CancelToken | None = None
+    ) -> list[CheckResult] | None:
+        """Run the project's checks; None when they cannot, may not or did not."""
 
         setup = self._verify
         if setup is None:
@@ -130,7 +132,10 @@ class CodingRun:
                 "checks": [{"name": c.name, "command": c.command} for c in checks],
             }
         )
-        results = await run_checks(setup.sandbox, checks)
+        results = await run_checks(setup.sandbox, checks, cancel=cancel)
+        if cancel is not None and cancel.cancelled:
+            await skipped("Stopped before the checks finished.")
+            return None
         await self._send(
             {
                 "status": "passed" if all(r.ok for r in results) else "failed",
@@ -173,7 +178,7 @@ class CodingRun:
         ):
             self._files_changed = 0
             attempt += 1
-            results = await self._verification(attempt)
+            results = await self.verification(attempt, cancel)
             if results is None or all(result.ok for result in results):
                 return
             if attempt > setup.rounds:

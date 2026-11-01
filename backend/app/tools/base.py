@@ -328,6 +328,14 @@ class Tool(abc.ABC):
     @abc.abstractmethod
     async def execute(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult: ...
 
+    def time_limit(self, args: dict[str, Any]) -> float | None:
+        """Seconds this call may run, for a tool that enforces a limit of its own.
+
+        None means it has none, and the user's tool timeout applies.
+        """
+
+        return None
+
     def schema(self) -> dict[str, Any]:
         """The advertised signature: name, description, JSON-Schema parameters."""
         return {

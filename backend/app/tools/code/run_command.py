@@ -22,7 +22,7 @@ from .policy import (
     review_detail,
 )
 
-DEFAULT_TIMEOUT_S = 60
+DEFAULT_TIMEOUT_S = 120
 
 
 class RunCommandTool(Tool):
@@ -57,6 +57,9 @@ class RunCommandTool(Tool):
         },
         "required": ["command"],
     }
+
+    def time_limit(self, args: dict[str, Any]) -> float:
+        return _int(args.get("timeout_s"), DEFAULT_TIMEOUT_S)
 
     async def execute(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         command = str(args["command"]).strip()

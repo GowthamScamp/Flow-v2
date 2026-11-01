@@ -13,11 +13,12 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 
 from .base import DEFAULT_TIMEOUT_S, BoundedText, ExecResult, OutputChunk, Sandbox
+from .job import contain
 from .process import (
     command_environment,
+    end_command,
     stream_process,
     subprocess_group_options,
-    terminate_process_tree,
 )
 from .pty_process import PtyProcess, pty_available, strip_terminal_codes
 from .shell import host_platform, host_shell
@@ -90,14 +91,14 @@ class LocalSandbox(Sandbox):
             **subprocess_group_options(),
         )
         self._last_proc = proc
+        job = contain(proc.pid)
         try:
             async for chunk in stream_process(proc, timeout_s):
                 if chunk.stream == "_timeout":
                     self._last_timed_out = True
                 yield chunk
         finally:
-            if proc.returncode is None:
-                await terminate_process_tree(proc)
+            await end_command(proc, job)
             self._last_exit_code = proc.returncode
 
     async def _stream_pty(
@@ -110,6 +111,7 @@ class LocalSandbox(Sandbox):
             cwd=self._workspace,
             env=command_environment(),
         )
+        job = contain(session.pid)
         loop = asyncio.get_running_loop()
         deadline = loop.time() + max(0.001, float(timeout_s))
         try:
@@ -132,9 +134,14 @@ class LocalSandbox(Sandbox):
                     yield OutputChunk(stream="stdout", text=text)
         finally:
             # Always: it ends a process still running and releases the terminal's
-            # handles either way.
+            # handles either way. Stopping the job first is immediate, and closing
+            # it ends whatever the command left running.
+            if job is not None and session.alive():
+                job.terminate()
             await session.terminate()
             self._last_exit_code = session.exit_code
+            if job is not None:
+                job.close()
 
     async def run(
         self,

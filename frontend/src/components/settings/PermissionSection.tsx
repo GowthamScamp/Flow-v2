@@ -209,7 +209,7 @@ export function PermissionSection({
           onChange={(tool_overrides) => setTools({ ...tools, tool_overrides })}
         />
         <NumberRow
-          label="Tool execution timeout (seconds)"
+          label="Timeout for tools other than commands (seconds)"
           value={tools.tool_timeout_seconds ?? 60}
           min={1}
           max={600}
