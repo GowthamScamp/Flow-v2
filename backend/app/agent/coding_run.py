@@ -1,0 +1,215 @@
+"""One agent turn as it really runs: the model's work, then the project's checks.
+
+The app drives this from its WebSocket connection and the coding evals drive it
+directly, so what is measured is what ships. It knows nothing about sockets or
+storage: what it has to say goes through ``report``, and what it has to ask goes
+through ``approve``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from ..sandbox.base import Sandbox
+from ..tools.base import ApprovalCallback, ApprovalRequest
+from .cancel import CancelToken
+from .content import ContentPart
+from .events import AgentEvent
+from .loop import AgentLoop
+from .verify import CheckResult, detect_checks, feedback_message, run_checks
+
+if TYPE_CHECKING:
+    from ..codegraph.runtime import CodeGraphRuntime
+
+#: How long a coding session's first turn waits for its code graph to finish
+#: building before going ahead without a repository map.
+REPO_MAP_WAIT_S = 2.5
+
+#: Receives each verification update: running, passed, failed or skipped.
+VerificationReport = Callable[[dict[str, Any]], Awaitable[None]]
+
+
+@dataclass(frozen=True)
+class VerifySetup:
+    """What automatic verification needs for one coding conversation."""
+
+    sandbox: Sandbox
+    workspace: str
+    #: The code_execution decision: allow, ask or deny.
+    decision: str
+    rounds: int
+    overrides: list[str] | None
+
+
+class CodingRun:
+    """Runs a user's turn, then any automatic verification rounds after it."""
+
+    def __init__(self, loop: AgentLoop) -> None:
+        self._loop = loop
+        self._verify: VerifySetup | None = None
+        self._approve: ApprovalCallback | None = None
+        self._report: VerificationReport | None = None
+        self._files_changed = 0
+        self._remembered = False
+
+    def configure_verification(
+        self,
+        setup: VerifySetup | None,
+        *,
+        approve: ApprovalCallback | None = None,
+        report: VerificationReport | None = None,
+    ) -> None:
+        self._verify = setup
+        self._approve = approve
+        self._report = report
+
+    def note_file_change(self) -> None:
+        """A file landed: this turn's work will need checking."""
+        self._files_changed += 1
+
+    async def _send(self, payload: dict[str, Any]) -> None:
+        if self._report is not None:
+            await self._report(payload)
+
+    async def _verification(self, attempt: int) -> list[CheckResult] | None:
+        """Run the project's checks; None when they cannot or may not run."""
+
+        setup = self._verify
+        if setup is None:
+            return None
+        checks = await asyncio.to_thread(
+            detect_checks, Path(setup.workspace), setup.overrides
+        )
+        if not checks:
+            return None
+        commands = [check.command for check in checks]
+
+        async def skipped(reason: str) -> None:
+            await self._send(
+                {
+                    "status": "skipped",
+                    "round": attempt,
+                    "reason": reason,
+                    "checks": [{"name": c.name, "command": c.command} for c in checks],
+                }
+            )
+
+        if not setup.sandbox.can_execute:
+            await skipped(
+                "Command execution is off for this workspace, so its checks did not "
+                "run. Choose an execution profile in Settings > Workspaces."
+            )
+            return None
+        if setup.decision == "deny":
+            await skipped("This permission mode does not run commands.")
+            return None
+        if setup.decision == "ask" and not self._remembered:
+            if self._approve is None:
+                await skipped("Checks were not approved.")
+                return None
+            answer = await self._approve(
+                ApprovalRequest(
+                    kind="verify",
+                    summary="Run the project's checks on the agent's edits",
+                    detail="\n".join(commands),
+                )
+            )
+            if not answer.approved:
+                await skipped("Checks were not approved.")
+                return None
+            if answer.remember_session:
+                self._remembered = True
+        await self._send(
+            {
+                "status": "running",
+                "round": attempt,
+                "checks": [{"name": c.name, "command": c.command} for c in checks],
+            }
+        )
+        results = await run_checks(setup.sandbox, checks)
+        await self._send(
+            {
+                "status": "passed" if all(r.ok for r in results) else "failed",
+                "round": attempt,
+                "checks": [result.wire() for result in results],
+            }
+        )
+        return results
+
+    async def turns(
+        self,
+        prompt: str | list[ContentPart],
+        *,
+        cancel: CancelToken | None = None,
+    ) -> AsyncIterator[AgentEvent]:
+        """The user's turn, then any automatic verification rounds after it."""
+
+        self._files_changed = 0
+        healthy = True
+
+        async def one(message: str | list[ContentPart]) -> AsyncIterator[AgentEvent]:
+            nonlocal healthy
+            async for event in self._loop.run_turn(message, cancel=cancel):
+                if event.type == "error" or (
+                    event.type == "turn_end" and event.stopped
+                ):
+                    healthy = False
+                yield event
+
+        async for event in one(prompt):
+            yield event
+        setup = self._verify
+        if setup is None:
+            return
+        attempt = 0
+        while (
+            healthy
+            and self._files_changed
+            and not (cancel is not None and cancel.cancelled)
+        ):
+            self._files_changed = 0
+            attempt += 1
+            results = await self._verification(attempt)
+            if results is None or all(result.ok for result in results):
+                return
+            if attempt > setup.rounds:
+                return
+            async for event in one(feedback_message(results, attempt, setup.rounds)):
+                yield event
+
+
+def repository_map_hook(
+    runtime: CodeGraphRuntime, workspace: str, loop: AgentLoop
+) -> Callable[[], Awaitable[None]]:
+    """Add the repository map to ``loop``'s instructions once the graph is ready.
+
+    Run before the first turn: the agent starts out knowing the codebase's
+    layout instead of spending its first tool calls finding it. A graph still
+    building after a short wait means this conversation goes without; the
+    graph_query tool still answers.
+    """
+
+    async def add() -> None:
+        from ..codegraph import services as codegraph_services
+
+        graph = await runtime.graph(workspace, wait=REPO_MAP_WAIT_S)
+        if graph is None:
+            return
+        text = await asyncio.to_thread(codegraph_services.repo_map, graph)
+        if text:
+            loop.extend_system_prompt(text)
+
+    return add
+
+
+__all__ = [
+    "REPO_MAP_WAIT_S",
+    "CodingRun",
+    "VerificationReport",
+    "VerifySetup",
+    "repository_map_hook",
+]

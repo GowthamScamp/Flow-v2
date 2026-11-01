@@ -60,6 +60,7 @@ from pydantic import ValidationError
 from . import config as config_module
 from .agent.budget import Budget
 from .agent.cancel import CancelToken
+from .agent.coding_run import CodingRun, VerifySetup, repository_map_hook
 from .agent.content import ContentPart, content_text
 from .agent.events import AgentEvent, ChatMessage, ToolResultEvent
 from .agent.factory import (
@@ -69,13 +70,11 @@ from .agent.factory import (
     build_research_loop,
 )
 from .agent.loop import AgentLoop
-from .agent.verify import CheckResult, detect_checks, feedback_message, run_checks
 from .api_chat import attachment_service
 from .attachments import AttachmentError
 from .audit import AuditLog, get_audit_log, redact_sensitive
 from .auth import auth_required, authorize_websocket, websocket_subprotocol
 from .checkpoints import CheckpointError, TurnCheckpoints, git_available
-from .codegraph import services as codegraph_services
 from .codegraph.runtime import CodeGraphRuntime, get_codegraph_runtime
 from .errors import ErrorCode, error_fields, resolve_error_code
 from .llm.base import LLMClient
@@ -729,33 +728,6 @@ def _conversation_settings(row: SessionRow | None) -> ConversationSettings | Non
         return None
 
 
-#: How long a coding session's first turn waits for its code graph to finish
-#: building before going ahead without a repository map.
-REPO_MAP_WAIT_S = 2.5
-
-
-def repository_map_hook(
-    runtime: CodeGraphRuntime, workspace: str, loop: AgentLoop
-) -> Callable[[], Awaitable[None]]:
-    """Add the repository map to ``loop``'s instructions once the graph is ready.
-
-    Run before the first turn: the agent starts out knowing the codebase's
-    layout instead of spending its first tool calls finding it. A graph still
-    building after a short wait means this conversation goes without; the
-    graph_query tool still answers.
-    """
-
-    async def add() -> None:
-        graph = await runtime.graph(workspace, wait=REPO_MAP_WAIT_S)
-        if graph is None:
-            return
-        text = await asyncio.to_thread(codegraph_services.repo_map, graph)
-        if text:
-            loop.extend_system_prompt(text)
-
-    return add
-
-
 def research_library(store: SessionStore) -> LibraryLookup:
     """Pages research read before, still fresh, for a new run to reuse."""
 
@@ -829,18 +801,6 @@ async def _standing_instructions(
             "Instructions for this conversation:\n" + conversation.system_prompt.strip()
         )
     return "\n\n".join(sections)
-
-
-@dataclass(frozen=True)
-class _VerifySetup:
-    """What automatic verification needs for one coding connection."""
-
-    sandbox: Sandbox
-    workspace: str
-    #: The code_execution decision: allow, ask or deny.
-    decision: str
-    rounds: int
-    overrides: list[str] | None
 
 
 def _path_messages(path: list[PathEntry]) -> list[ChatMessage]:
@@ -966,10 +926,8 @@ class _Connection:
         self._transport_attached = True
         self._search_provider = search_provider
         self._fallback_notified = False
-        # Automatic verification (5.5): set by configure_verification.
-        self._verify: _VerifySetup | None = None
-        self._files_changed = 0
-        self._verify_remembered = False
+        # The turn and its automatic verification (5.5), shared with the evals.
+        self._run = CodingRun(loop)
         # Run once, right before this connection's first turn (the coding
         # agent's repository map): late enough not to delay the ready frame,
         # early enough that the whole conversation sees the same prompt.
@@ -1229,8 +1187,11 @@ class _Connection:
         )
         return None
 
-    def configure_verification(self, setup: _VerifySetup | None) -> None:
-        self._verify = setup
+    def configure_verification(self, setup: VerifySetup | None) -> None:
+        async def report(payload: dict[str, Any]) -> None:
+            await self.send("verification", payload)
+
+        self._run.configure_verification(setup, approve=self.approve, report=report)
 
     def configure_checkpoints(self, checkpoints: TurnCheckpoints | None) -> None:
         self._checkpoints = checkpoints
@@ -1276,71 +1237,6 @@ class _Connection:
                 metadata={"commit": commit, "workspace": root},
             )
 
-    async def _verification(self, attempt: int) -> list[CheckResult] | None:
-        """Run the project's checks; None when they cannot or may not run."""
-
-        setup = self._verify
-        if setup is None:
-            return None
-        checks = await asyncio.to_thread(
-            detect_checks, Path(setup.workspace), setup.overrides
-        )
-        if not checks:
-            return None
-        commands = [check.command for check in checks]
-
-        async def skipped(reason: str) -> None:
-            await self.send(
-                "verification",
-                {
-                    "status": "skipped",
-                    "round": attempt,
-                    "reason": reason,
-                    "checks": [{"name": c.name, "command": c.command} for c in checks],
-                },
-            )
-
-        if not setup.sandbox.can_execute:
-            await skipped(
-                "Command execution is off for this workspace, so its checks did not "
-                "run. Choose an execution profile in Settings > Workspaces."
-            )
-            return None
-        if setup.decision == "deny":
-            await skipped("This permission mode does not run commands.")
-            return None
-        if setup.decision == "ask" and not self._verify_remembered:
-            answer = await self.approve(
-                ApprovalRequest(
-                    kind="verify",
-                    summary="Run the project's checks on the agent's edits",
-                    detail="\n".join(commands),
-                )
-            )
-            if not answer.approved:
-                await skipped("Checks were not approved.")
-                return None
-            if answer.remember_session:
-                self._verify_remembered = True
-        await self.send(
-            "verification",
-            {
-                "status": "running",
-                "round": attempt,
-                "checks": [{"name": c.name, "command": c.command} for c in checks],
-            },
-        )
-        results = await run_checks(setup.sandbox, checks)
-        await self.send(
-            "verification",
-            {
-                "status": "passed" if all(r.ok for r in results) else "failed",
-                "round": attempt,
-                "checks": [result.wire() for result in results],
-            },
-        )
-        return results
-
     def set_before_first_turn(self, hook: Callable[[], Awaitable[None]]) -> None:
         self._before_first_turn = hook
 
@@ -1350,8 +1246,6 @@ class _Connection:
         """The user's turn, then any automatic verification rounds after it."""
 
         await self._first_turn_setup()
-        self._files_changed = 0
-        healthy = True
         if self._mode == "research" and self._research_pipeline is not None:
             resume, self._research_resume = self._research_resume, None
             async for event in self._research_pipeline.run_turn(
@@ -1362,36 +1256,8 @@ class _Connection:
             ):
                 yield event
             return
-
-        async def one(message: str | list[ContentPart]) -> AsyncIterator[AgentEvent]:
-            nonlocal healthy
-            async for event in self._loop.run_turn(message, cancel=self._cancel):
-                if event.type == "error" or (
-                    event.type == "turn_end" and event.stopped
-                ):
-                    healthy = False
-                yield event
-
-        async for event in one(prompt):
+        async for event in self._run.turns(prompt, cancel=self._cancel):
             yield event
-        setup = self._verify
-        if setup is None:
-            return
-        attempt = 0
-        while (
-            healthy
-            and self._files_changed
-            and not (self._cancel is not None and self._cancel.cancelled)
-        ):
-            self._files_changed = 0
-            attempt += 1
-            results = await self._verification(attempt)
-            if results is None or all(result.ok for result in results):
-                return
-            if attempt > setup.rounds:
-                return
-            async for event in one(feedback_message(results, attempt, setup.rounds)):
-                yield event
 
     @property
     def busy(self) -> bool:
@@ -1632,7 +1498,7 @@ class _Connection:
     async def record_file_change(self, change: dict[str, Any]) -> None:
         """Persist the pre-change file body as a session-owned revert point."""
 
-        self._files_changed += 1
+        self._run.note_file_change()
         if not self._retain_history or self._store is None or self._session_id is None:
             return
         before_content = str(change.get("before_content", ""))
@@ -3486,7 +3352,7 @@ async def chat_socket(ws: WebSocket) -> None:
                 ApprovalMode.READ_ONLY.value: "deny",
             }.get(approval, "ask")
         conn.configure_verification(
-            _VerifySetup(
+            VerifySetup(
                 sandbox=selected_sandbox,
                 workspace=workspace,
                 decision=execution_decision,

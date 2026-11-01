@@ -8,13 +8,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from app.agent.coding_run import repository_map_hook
 from app.agent.content import content_text
 from app.agent.loop import AgentLoop
 from app.codegraph.runtime import CodeGraphRuntime
 from app.llm.mock_client import MockLLMClient, MockTurn
 from app.settings.models import CodeGraphSettings, DesktopSettings
 from app.tools.registry import ToolRegistry
-from app.ws import repository_map_hook
 from tests.test_codegraph import _workspace
 
 
@@ -47,11 +47,11 @@ async def test_the_map_is_added_once_the_graph_is_ready(tmp_path: Path) -> None:
 async def test_a_graph_still_building_leaves_the_prompt_alone(
     tmp_path: Path, monkeypatch
 ) -> None:
-    import app.ws as ws_module
+    import app.agent.coding_run as coding_run
 
     workspace = _workspace(tmp_path / "ws")
     runtime = CodeGraphRuntime(tmp_path / "data")
-    monkeypatch.setattr(ws_module, "REPO_MAP_WAIT_S", 0.0)
+    monkeypatch.setattr(coding_run, "REPO_MAP_WAIT_S", 0.0)
 
     async def never_ready(root: object, *, wait: float = 0.0) -> None:
         del root, wait

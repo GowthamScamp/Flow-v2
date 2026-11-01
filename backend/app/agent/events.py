@@ -75,6 +75,10 @@ class Usage:
     cache_read_tokens: int | None = None
     cache_write_tokens: int | None = None
     estimated: bool = False
+    # Seconds the server spent reading the prompt and writing the reply, when
+    # it reports them (Ollama does). Local measurement only: never on the wire.
+    prompt_seconds: float | None = None
+    output_seconds: float | None = None
 
 
 # ---- Events the loop yields -------------------------------------------------

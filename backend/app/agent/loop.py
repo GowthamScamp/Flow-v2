@@ -78,6 +78,7 @@ from .events import (
     Usage,
     UsageEvent,
 )
+from .flags import HarnessFlags
 from .plan import PlanStore
 from .tokens import TokenCounter
 
@@ -204,8 +205,10 @@ class AgentLoop:
         initial_history: list[ChatMessage] | None = None,
         plan: PlanStore | None = None,
         call_purpose: CallPurpose = "conversation",
+        flags: HarnessFlags | None = None,
     ) -> None:
         self._llm = llm
+        self._flags = flags or HarnessFlags()
         # What this loop's own model calls are booked as in the usage ledger.
         self._call_purpose: CallPurpose = call_purpose
         self._tools = tools
@@ -522,7 +525,8 @@ class AgentLoop:
         input_tokens, estimated = await self._token_counter.count(self._llm, request)
         events: list[AgentEvent] = []
         if (
-            input_tokens + reserve >= int(self._budget.max_tokens * 0.80)
+            self._flags.compaction
+            and input_tokens + reserve >= int(self._budget.max_tokens * 0.80)
             and self._budget.max_tokens >= 1024
         ):
             tool_tokens = self._token_counter.estimate(
@@ -1127,7 +1131,8 @@ class AgentLoop:
 
             if result.stop_reason != "tool_calls" or not assistant.tool_calls:
                 if (
-                    result.stop_reason == "max_tokens"
+                    self._flags.recovery
+                    and result.stop_reason == "max_tokens"
                     and wrote
                     and continuations < _MAX_CONTINUATIONS
                 ):
@@ -1141,7 +1146,7 @@ class AgentLoop:
                     # Nothing to show (B-125): small models sometimes spend the
                     # whole reply thinking, or answer with whitespace.
                     self._history.remove(assistant)
-                    if empty_retries < 1:
+                    if self._flags.recovery and empty_retries < 1:
                         empty_retries += 1
                         nudge = _EMPTY_NUDGE
                         continue
@@ -1192,7 +1197,7 @@ class AgentLoop:
                 # between is not run (B-123): small models loop on it, and the
                 # result is already above.
                 repeat_key = _call_key(call.name, call.arguments)
-                repeated = repeats.get(repeat_key, 0) >= 2
+                repeated = self._flags.repeat_guard and repeats.get(repeat_key, 0) >= 2
                 repeats[repeat_key] = repeats.get(repeat_key, 0) + 1
                 if repeated and started_early is not None:
                     started_early.cancel()

@@ -80,9 +80,12 @@ class OllamaClient:
         keep_alive: int | str | None = None,
         think_by_default: bool = False,
         stream_timeout: float = STREAM_SILENCE_SECONDS,
+        seed: int | None = None,
     ) -> None:
         self._base_url = normalize_provider_base_url(ProviderKind.OLLAMA, base_url)
         self._keep_alive = keep_alive
+        # Repeatable runs for the evals; the app leaves sampling alone.
+        self._seed = seed
         self._think_by_default = think_by_default
         self._stream_timeout = max(1.0, float(stream_timeout))
         self._model = model.strip()
@@ -344,6 +347,8 @@ class OllamaClient:
         }
         if self._context_window is not None:
             options["num_ctx"] = self._context_window
+        if self._seed is not None:
+            options["seed"] = self._seed
         if request.stop:
             options["stop"] = request.stop
         payload: dict[str, Any] = {
@@ -546,6 +551,8 @@ class OllamaClient:
                             cache_read_tokens=token_count(
                                 chunk.get("prompt_eval_cached_count")
                             ),
+                            prompt_seconds=_seconds(chunk.get("prompt_eval_duration")),
+                            output_seconds=_seconds(chunk.get("eval_duration")),
                         )
                     break
         if not saw_done:
@@ -671,6 +678,13 @@ def _find_context_window(model_info: Any) -> int | None:
 
 def _content_limit(max_tokens: int) -> int:
     return min(8_000_000, max(16_384, max(1, int(max_tokens)) * 16))
+
+
+def _seconds(nanoseconds: Any) -> float | None:
+    """One of Ollama's durations in seconds; it reports them in nanoseconds."""
+
+    value = _as_int(nanoseconds)
+    return value / 1e9 if value is not None and value >= 0 else None
 
 
 def _as_int(value: Any) -> int | None:

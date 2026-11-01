@@ -41,6 +41,7 @@ from ..tools.research.all import research_tools
 from ..tools.research.notes import NotesStore
 from .budget import Budget
 from .events import ChatMessage
+from .flags import HarnessFlags
 from .loop import AgentLoop
 from .plan import PlanStore
 
@@ -208,6 +209,7 @@ def build_coding_loop(
     max_tokens: int | None = None,
     initial_history: list[ChatMessage] | None = None,
     graph_available: bool = False,
+    flags: HarnessFlags | None = None,
 ) -> AgentLoop:
     """Build the coding-mode loop: the seven coding tools, the coding system
     prompt, a sandbox (Docker if available, else local), and the approval gate.
@@ -217,7 +219,8 @@ def build_coding_loop(
     routes every file edit through the approval callback as a diff (the browser
     review flow); off by default so scripted/headless runs aren't gated.
     ``graph_available`` registers the ``graph_query`` tool and its prompt section
-    when the workspace code graph is enabled (built or building).
+    when the workspace code graph is enabled (built or building). ``flags`` turns
+    safeguards off for the evals; the app leaves them all on.
     """
     box = sandbox or build_sandbox(workspace_dir)
     ws = str(workspace_dir) if workspace_dir is not None else str(box_workspace(box))
@@ -244,6 +247,7 @@ def build_coding_loop(
         max_tokens=max_tokens,
         plan=plan,
         initial_history=initial_history,
+        flags=flags,
     )
 
 
