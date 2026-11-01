@@ -317,7 +317,9 @@ def test_areas_are_named_after_their_dominant_folder(index: WorkspaceIndex):
     # Two areas in one folder are told apart by their central file.
     assert len(set(names)) == len(names)
     for area in areas:
-        folders = [path.rpartition("/")[0] or "root" for path in area["files"]]
+        # Named for its code; tests only name an area that is nothing else.
+        code = [p for p in area["files"] if not is_test_path(p)] or area["files"]
+        folders = [path.rpartition("/")[0] or "root" for path in code]
         most = max(folders.count(folder) for folder in folders)
         if area["size"] == 1 and "/" in area["name"]:
             assert area["name"] == area["files"][0]

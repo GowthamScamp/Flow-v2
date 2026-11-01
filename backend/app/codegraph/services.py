@@ -35,6 +35,12 @@ MAX_OUTLINE_ITEMS = 300
 REPO_MAP_CHARS = 6_000
 #: File names that say little about what an area does.
 _PLAIN_STEMS = frozenset({"__init__", "index", "mod", "main", "lib"})
+#: With more groups than this, the small ones fold into one area.
+_FOLD_AREAS_ABOVE = 8
+_MIN_AREA_FILES = 3
+_MAX_AREAS = 24
+#: The area holding the groups too small to stand alone.
+FOLDED_AREA_NAME = "Smaller groups"
 
 _T = TypeVar("_T")
 _cache_lock = threading.Lock()
@@ -683,26 +689,111 @@ def pagerank(
     return _memo(_PAGERANK, graph, compute)
 
 
+def _grouped_files(files: CodeGraph) -> list[set[str]]:
+    """Files grouped by the code that connects them; tests follow what they test.
+
+    Clustered with the tests in, a test that imports from all over pulled
+    unrelated code together, and the group was then named after the tests. So the
+    code groups first, and each test joins the group it uses most.
+    """
+
+    undirected = files.to_undirected()
+    code = [node for node, data in files.nodes(data=True) if not data.get("test")]
+    if not code:
+        return [
+            set(group)
+            for group in nx.community.louvain_communities(
+                undirected, weight="weight", seed=7, resolution=1.0
+            )
+        ]
+    groups = [
+        set(group)
+        for group in nx.community.louvain_communities(
+            undirected.subgraph(code), weight="weight", seed=7, resolution=1.0
+        )
+    ]
+    owner = {member: index for index, group in enumerate(groups) for member in group}
+    unattached: dict[str, set[str]] = {}
+    for node, data in files.nodes(data=True):
+        if not data.get("test"):
+            continue
+        links: Counter[int] = Counter()
+        for neighbour, edge in undirected[node].items():
+            if neighbour in owner:
+                links[owner[neighbour]] += int(edge.get("weight", 1))
+        if links:
+            groups[min(links, key=lambda index: (-links[index], index))].add(node)
+        else:
+            directory = str(data.get("directory") or ".")
+            unattached.setdefault(directory, set()).add(node)
+    return [*groups, *unattached.values()]
+
+
+def _fold_small_groups(groups: list[set[str]]) -> tuple[list[set[str]], set[str]]:
+    """The groups that stand alone, largest first, and the small ones together.
+
+    A map of a hundred dots, most of them one or two files, says nothing about a
+    codebase. A small repository keeps every group: there they are the map.
+    """
+
+    ordered = sorted(groups, key=lambda group: (-len(group), min(group)))
+    if len(ordered) <= _FOLD_AREAS_ABOVE:
+        return ordered, set()
+    kept = [group for group in ordered if len(group) >= _MIN_AREA_FILES][:_MAX_AREAS]
+    # All tiny: the largest still stand alone, or the map would be a single dot.
+    kept = kept or ordered[:_MAX_AREAS]
+    return kept, set().union(*ordered[len(kept) :])
+
+
+def _name_areas_uniquely(areas: list[dict[str, Any]]) -> None:
+    """Tell apart areas that share a folder, by the file each leans on most."""
+
+    named = Counter(item["name"] for item in areas)
+    for item in areas:
+        central = str(item["central"])
+        if named[item["name"]] > 1:
+            item["name"] = (
+                central
+                if item["size"] == 1
+                else f"{item['name']} ({PurePosixPath(central).stem})"
+            )
+    # Files named alike (three base.py) in different folders: say which folder.
+    named = Counter(item["name"] for item in areas)
+    for item in areas:
+        if named[item["name"]] > 1:
+            place = PurePosixPath(str(item["central"]))
+            base = str(item["name"]).split(" (", 1)[0]
+            item["name"] = f"{base} ({place.parent.name}/{place.stem})"
+    seen: Counter[str] = Counter()
+    for item in areas:
+        seen[item["name"]] += 1
+        if seen[item["name"]] > 1:
+            item["name"] = f"{item['name']} {seen[item['name']]}"
+        del item["central"]
+
+
 def communities(graph: CodeGraph) -> list[dict[str, Any]]:
-    """Louvain clusters of files, each named after its dominant directory."""
+    """Louvain clusters of files, each named after its code's dominant directory."""
 
     def compute() -> list[dict[str, Any]]:
         files = _file_graph(graph)
         if files.number_of_nodes() == 0:
             return []
-        groups = nx.community.louvain_communities(
-            files.to_undirected(), weight="weight", seed=7, resolution=1.0
-        )
-        result = []
-        for index, members in enumerate(sorted(groups, key=len, reverse=True)):
+        kept, folded = _fold_small_groups(_grouped_files(files))
+        result: list[dict[str, Any]] = []
+        for index, members in enumerate(kept):
+            # Named for its code: tests only name an area that is nothing else.
+            code = [m for m in members if not files.nodes[m].get("test")] or list(
+                members
+            )
             directories = Counter(
-                str(files.nodes[m].get("directory") or ".") for m in members
+                str(files.nodes[m].get("directory") or ".") for m in code
             )
             top_dir, _ = directories.most_common(1)[0]
             # The file most of the area leans on -- a real module rather than
             # a package's __init__ where there is one -- to tell apart two
             # areas in the same folder.
-            ordered = sorted(members, key=lambda m: (-files.degree(m), str(m)))
+            ordered = sorted(code, key=lambda m: (-files.degree(m), str(m)))
             central = next(
                 (m for m in ordered if PurePosixPath(str(m)).stem not in _PLAIN_STEMS),
                 ordered[0],
@@ -716,15 +807,16 @@ def communities(graph: CodeGraph) -> list[dict[str, Any]]:
                     "central": str(central)[5:],
                 }
             )
-        named = Counter(item["name"] for item in result)
-        for item in result:
-            central = str(item.pop("central"))
-            if named[item["name"]] > 1:
-                item["name"] = (
-                    central
-                    if item["size"] == 1
-                    else f"{item['name']} ({PurePosixPath(central).stem})"
-                )
+        _name_areas_uniquely(result)
+        if folded:
+            result.append(
+                {
+                    "id": f"community:{len(result)}",
+                    "name": FOLDED_AREA_NAME,
+                    "size": len(folded),
+                    "files": sorted(str(m)[5:] for m in folded),
+                }
+            )
         return result
 
     return _memo(_COMMUNITIES, graph, compute)
@@ -797,9 +889,13 @@ def insights(graph: CodeGraph) -> dict[str, Any]:
         )
         and not files.nodes[node].get("test")
     ][:30]
+    # The files the code leans on: a test or generated file is no place to start.
+    central_files = [
+        (score, node) for score, node in file_ranks if not _excluded(files.nodes[node])
+    ] or file_ranks
     hubs = [
         _node(graph, node, degree=graph.degree(node), rank=round(score * 1000, 3))
-        for score, node in file_ranks[:15]
+        for score, node in central_files[:15]
     ]
     orphans = [
         _node(graph, node)
@@ -820,7 +916,16 @@ def insights(graph: CodeGraph) -> dict[str, Any]:
         "orphans": orphans,
         "communities": [
             {k: v for k, v in item.items() if k != "files"}
-            | {"sample": item["files"][:5]}
+            # An example of what the area does, not of what tests it.
+            | {
+                "sample": sorted(
+                    item["files"],
+                    key=lambda path: (
+                        bool(files.nodes[f"file:{path}"].get("test")),
+                        path,
+                    ),
+                )[:5]
+            }
             for item in communities(graph)[:12]
         ],
         "hotspots": hotspots(graph),
@@ -1173,27 +1278,37 @@ def view(
 
     if level == "clusters":
         files = _file_graph(graph)
-        nodes = [
-            {
-                "id": item["id"],
-                "label": item["name"],
-                "kind": "community",
-                "community": index,
-                "degree": item["size"],
-                "rank": item["size"],
-                "loc": sum(
-                    graph.nodes[f"file:{p}"].get("loc", 0) for p in item["files"]
-                ),
-                "churn": sum(
-                    int(graph.nodes[f"file:{p}"].get("churn") or 0)
-                    for p in item["files"]
-                ),
-                "size": item["size"],
-            }
-            for index, item in enumerate(comms)
-        ]
+        # The filters apply here too: an area counts what is shown, and one
+        # holding nothing else goes with its files.
+        hidden_files = {
+            str(node)
+            for node, data in files.nodes(data=True)
+            if _hidden(data, hide_set)
+        }
+        nodes = []
+        for index, item in enumerate(comms):
+            shown = [p for p in item["files"] if f"file:{p}" not in hidden_files]
+            if not shown:
+                continue
+            nodes.append(
+                {
+                    "id": item["id"],
+                    "label": item["name"],
+                    "kind": "community",
+                    "community": index,
+                    "degree": len(shown),
+                    "rank": len(shown),
+                    "loc": sum(graph.nodes[f"file:{p}"].get("loc", 0) for p in shown),
+                    "churn": sum(
+                        int(graph.nodes[f"file:{p}"].get("churn") or 0) for p in shown
+                    ),
+                    "size": len(shown),
+                }
+            )
         weights: Counter[tuple[int, int]] = Counter()
         for u, v, d in files.edges(data=True):
+            if str(u) in hidden_files or str(v) in hidden_files:
+                continue
             a, b = community_of.get(str(u)[5:]), community_of.get(str(v)[5:])
             if a is not None and b is not None and a != b:
                 weights[(a, b)] += int(d.get("weight", 1))

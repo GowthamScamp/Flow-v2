@@ -57,8 +57,10 @@ MAX_INDEX_FILES = 40_000
 MAX_FILE_BYTES = 1_500_000
 
 _TEST_FILE = re.compile(
-    r"(^|/)(tests?|__tests__|spec)/|(^|/)test_[^/]*\.py$|_test\.(py|go)$"
-    r"|\.(test|spec)\.[jt]sx?$|Tests?\.java$",
+    r"(^|/)([\w-]+[_-])?(tests?|specs?)/"
+    r"|(^|/)(__tests__|e2e|evals|fixtures?|__fixtures__|testdata)/"
+    r"|(^|/)test_[^/]*\.py$|_test\.(py|go)$"
+    r"|\.(test|spec)\.([cm]?[jt]s|[jt]sx)$|Tests?\.java$",
     re.IGNORECASE,
 )
 _VENDORED = re.compile(
