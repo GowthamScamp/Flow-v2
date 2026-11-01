@@ -87,6 +87,8 @@ class WriteFileTool(Tool):
         if isinstance(gate, str):
             content = gate
 
+        if ctx.before_change is not None:
+            await ctx.before_change()
         try:
             new_hash = atomic_write_text(
                 path,

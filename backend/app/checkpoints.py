@@ -3,14 +3,17 @@
 A shadow git repository per workspace lives in app data
 (``<DATA_DIR>/checkpoints/<id>.git``) and uses the workspace as its work tree.
 It never touches the user's own repository, index or branches, and works in
-folders that are not git repositories at all. Before a turn, everything not
-ignored is committed to it; rolling a turn back restores that commit —
-including files the turn (or a command it ran) deleted — and removes files the
+folders that are not git repositories at all. Before a turn's first change,
+everything not ignored is committed to it; rolling a turn back restores that commit
+— including files the turn (or a command it ran) deleted — and removes files the
 turn created. A snapshot of the state being rolled back is taken first, so a
 rollback can itself be undone.
 
 The workspace's ``.gitignore`` applies, plus a built-in list of dependency
-and build folders that are never worth snapshotting.
+and build folders that are never worth snapshotting. Files over
+``MAX_SNAPSHOT_FILE_BYTES`` stay out and are reported, and only the newest
+``MAX_SNAPSHOTS`` are kept. Each snapshot is a commit of its own under a ref of its
+own, not a step in one long history, which is what lets the old ones be dropped.
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ import hashlib
 import os
 import shutil
 import subprocess
+import time
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
@@ -29,6 +33,11 @@ from .tools.code.workspace_files import SKIP_DIRS
 
 _TIMEOUT_S = 120.0
 _EXCLUDES = [*(f"/{name}/" for name in sorted(SKIP_DIRS)), "*.pyc", ".DS_Store"]
+#: A database dump or a model file would make every snapshot slow and the shadow
+#: repository huge, for something that is rarely what a turn changed.
+MAX_SNAPSHOT_FILE_BYTES = 50 * 1024 * 1024
+MAX_SNAPSHOTS = 100
+_REF_PREFIX = "refs/checkpoints/"
 
 
 class CheckpointError(RuntimeError):
@@ -44,6 +53,17 @@ class RollbackResult:
     #: Paths left as they are: reached through a link that predates the turn,
     #: or a file another program holds open.
     skipped: list[str] = field(default_factory=list)
+
+
+@dataclass
+class RollbackPreview:
+    """What rolling back would do, without doing it."""
+
+    restore: list[str] = field(default_factory=list)
+    remove: list[str] = field(default_factory=list)
+    #: Changed after the turn ended, by the user or by a later turn. Rolling back
+    #: takes these edits with it, so the user is told first.
+    changed_since: list[str] = field(default_factory=list)
 
 
 def git_available() -> bool:
@@ -82,6 +102,8 @@ def _remove_link(path: Path) -> None:
 class TurnCheckpoints:
     def __init__(self, data_dir: Path) -> None:
         self._root = data_dir / "checkpoints"
+        #: What the latest snapshot left out for being too large.
+        self.skipped_large: list[str] = []
 
     def _git_dir(self, workspace: Path) -> Path:
         key = os.path.normcase(str(workspace.resolve()))
@@ -144,44 +166,143 @@ class TurnCheckpoints:
             "\n".join(_EXCLUDES) + "\n", encoding="utf-8"
         )
 
-    def _snapshot_sync(self, workspace: Path, label: str) -> str:
+    def _too_large(self, workspace: Path) -> list[str]:
+        """New or changed files over the limit, as paths relative to the workspace."""
+
+        listed = self._run(
+            workspace, "ls-files", "-z", "--others", "--modified", "--exclude-standard"
+        )
+        large: list[str] = []
+        for relative in sorted({item for item in listed.split("\0") if item}):
+            try:
+                path = workspace / relative
+                if (
+                    not path.is_symlink()
+                    and path.stat().st_size > MAX_SNAPSHOT_FILE_BYTES
+                ):
+                    large.append(relative)
+            except OSError:
+                continue
+        return large
+
+    def _stage(self, workspace: Path) -> str:
+        """The workspace as it is now, as a tree in the shadow repository."""
+
         self._ensure_repo(workspace)
+        self.skipped_large = self._too_large(workspace)
         # A file another program holds locked is skipped, not fatal: the rest
         # of the workspace is still worth having.
-        self._run(workspace, "add", "--all", "--ignore-errors", check=False)
+        if self.skipped_large:
+            self._run(
+                workspace,
+                "add",
+                "--all",
+                "--ignore-errors",
+                "--pathspec-from-file=-",
+                "--pathspec-file-nul",
+                check=False,
+                stdin_text="\0".join(
+                    [".", *(f":(exclude,literal){p}" for p in self.skipped_large)]
+                ),
+            )
+        else:
+            self._run(workspace, "add", "--all", "--ignore-errors", check=False)
+        return self._run(workspace, "write-tree").strip()
+
+    def _prune(self, workspace: Path) -> None:
+        """Drop the oldest snapshots, a batch at a time: gc is not free."""
+
+        refs = self._run(
+            workspace,
+            "for-each-ref",
+            "--sort=-refname",
+            "--format=%(refname)",
+            _REF_PREFIX,
+        ).split()
+        if len(refs) <= MAX_SNAPSHOTS + MAX_SNAPSHOTS // 5:
+            return
+        # Snapshots from before each had a ref of its own hang off one branch.
+        legacy = self._run(
+            workspace, "for-each-ref", "--format=%(refname)", "refs/heads/"
+        ).split()
         self._run(
-            workspace, "commit", "--quiet", "--allow-empty", "--no-verify", "-m", label
+            workspace,
+            "update-ref",
+            "--stdin",
+            "-z",
+            # NUL-separated: a newline in text sent to git becomes CRLF on Windows.
+            stdin_text="".join(
+                f"delete {ref}\0\0" for ref in (*refs[MAX_SNAPSHOTS:], *legacy)
+            ),
         )
-        return self._run(workspace, "rev-parse", "HEAD").strip()
+        self._run(workspace, "reflog", "expire", "--expire=now", "--all", check=False)
+        self._run(workspace, "gc", "--prune=now", "--quiet", check=False)
+
+    def _snapshot_sync(self, workspace: Path, label: str) -> str:
+        tree = self._stage(workspace)
+        commit = self._run(workspace, "commit-tree", tree, "-m", label).strip()
+        # By time, so the newest is known even within a second, when commit dates tie.
+        self._run(
+            workspace,
+            "update-ref",
+            f"{_REF_PREFIX}{time.time_ns():020d}-{commit}",
+            commit,
+        )
+        self._prune(workspace)
+        return commit
 
     async def snapshot(self, workspace: str | Path, label: str) -> str:
         return await asyncio.to_thread(self._snapshot_sync, Path(workspace), label)
 
-    def _rollback_sync(self, workspace: Path, commit: str) -> RollbackResult:
+    def _require(self, workspace: Path, commit: str) -> None:
         if not all(c in "0123456789abcdef" for c in commit) or len(commit) < 7:
             raise CheckpointError("not a checkpoint id")
-        self._run(workspace, "cat-file", "-e", f"{commit}^{{commit}}")
+        try:
+            self._run(workspace, "cat-file", "-e", f"{commit}^{{commit}}")
+        except CheckpointError as exc:
+            raise CheckpointError(
+                "This turn's snapshot is no longer kept: only the newest "
+                f"{MAX_SNAPSHOTS} are. Its files can still be reverted one at a time."
+            ) from exc
+
+    def _names(self, workspace: Path, old: str, new: str, *flags: str) -> list[str]:
+        """Paths that differ. NUL-separated, or git quotes any non-ASCII name and the
+        quoted form then names no file."""
+
+        listed = self._run(
+            workspace, "diff", "--name-only", "--no-renames", "-z", *flags, old, new
+        )
+        return [item for item in listed.split("\0") if item]
+
+    def _preview_sync(
+        self, workspace: Path, commit: str, after_commit: str | None
+    ) -> RollbackPreview:
+        self._require(workspace, commit)
+        now = self._stage(workspace)
+        created = self._names(workspace, commit, now, "--diff-filter=A")
+        changed = self._names(workspace, commit, now)
+        since: list[str] = []
+        if after_commit:
+            self._require(workspace, after_commit)
+            since = self._names(workspace, after_commit, now)
+        return RollbackPreview(
+            restore=[path for path in changed if path not in set(created)],
+            remove=created,
+            changed_since=since,
+        )
+
+    async def preview(
+        self, workspace: str | Path, commit: str, *, after_commit: str | None = None
+    ) -> RollbackPreview:
+        return await asyncio.to_thread(
+            self._preview_sync, Path(workspace), commit, after_commit
+        )
+
+    def _rollback_sync(self, workspace: Path, commit: str) -> RollbackResult:
+        self._require(workspace, commit)
         undo = self._snapshot_sync(workspace, f"before rolling back to {commit[:12]}")
-        created = [
-            line
-            for line in self._run(
-                workspace,
-                "diff",
-                "--name-only",
-                "--no-renames",
-                "--diff-filter=A",
-                commit,
-                undo,
-            ).splitlines()
-            if line.strip()
-        ]
-        changed = [
-            line
-            for line in self._run(
-                workspace, "diff", "--name-only", "--no-renames", commit, undo
-            ).splitlines()
-            if line.strip()
-        ]
+        created = self._names(workspace, commit, undo, "--diff-filter=A")
+        changed = self._names(workspace, commit, undo)
         removed: list[str] = []
         skipped: list[str] = []
         for relative in created:

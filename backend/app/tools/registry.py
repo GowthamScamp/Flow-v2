@@ -12,11 +12,13 @@ hallucinated call therefore becomes a correctable observation, never a crash.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import difflib
 import hashlib
 import json
 import re
 import time
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextvars import ContextVar
 from dataclasses import replace
 from typing import Any
@@ -46,6 +48,22 @@ STOP_MARGIN_S = 15.0
 CURRENT_TOOL_CALL: ContextVar[str | None] = ContextVar(
     "current_tool_call", default=None
 )
+
+
+@contextlib.asynccontextmanager
+async def _time_limit_paused(
+    scope: asyncio.Timeout, limit: float
+) -> AsyncIterator[None]:
+    """Time spent here is not the tool's: a person answering, or a snapshot."""
+
+    deadline = scope.when()
+    clock = asyncio.get_running_loop().time
+    remaining = max(0.0, deadline - clock()) if deadline else limit
+    scope.reschedule(None)
+    try:
+        yield
+    finally:
+        scope.reschedule(clock() + remaining)
 
 
 class ToolRegistry:
@@ -141,6 +159,11 @@ class ToolRegistry:
     def set_file_change_callback(self, callback: FileChangeCallback | None) -> None:
         self._ctx.record_file_change = callback
 
+    def set_before_change_callback(
+        self, callback: Callable[[], Awaitable[None]] | None
+    ) -> None:
+        self._ctx.before_change = callback
+
     def set_persist_source_callback(
         self, callback: PersistSourceCallback | None
     ) -> None:
@@ -166,6 +189,7 @@ class ToolRegistry:
             started = time.monotonic()
             ctx = self._ctx
             original_approve = ctx.approve
+            original_before_change = ctx.before_change
             previous_call_id, previous_name = (
                 ctx.current_tool_call_id,
                 ctx.current_tool_name,
@@ -200,20 +224,12 @@ class ToolRegistry:
                     if command_scope
                     else _ASKED_EVERY_TIME.get(request.kind, f"{name} requests")
                 )
-                deadline = timeout.when()
-                remaining = (
-                    max(0.0, deadline - asyncio.get_running_loop().time())
-                    if deadline
-                    else limit
-                )
-                timeout.reschedule(None)
-                try:
-                    async with asyncio.timeout(ctx.approval_timeout_seconds + 1.0):
-                        answer = await original_approve(request)
-                except TimeoutError:
-                    answer = ApprovalDecision(approved=False, timed_out=True)
-                finally:
-                    timeout.reschedule(asyncio.get_running_loop().time() + remaining)
+                async with _time_limit_paused(timeout, limit):
+                    try:
+                        async with asyncio.timeout(ctx.approval_timeout_seconds + 1.0):
+                            answer = await original_approve(request)
+                    except TimeoutError:
+                        answer = ApprovalDecision(approved=False, timed_out=True)
                 ctx.current_decision = (
                     "timed_out"
                     if answer.timed_out
@@ -231,7 +247,14 @@ class ToolRegistry:
                     self._remembered.add(key)
                 return answer
 
+            async def before_change() -> None:
+                if original_before_change is not None:
+                    async with _time_limit_paused(timeout, limit):
+                        await original_before_change()
+
             ctx.approve = approve
+            if original_before_change is not None:
+                ctx.before_change = before_change
             try:
                 async with timeout:
                     result = await self._dispatch(
@@ -244,6 +267,7 @@ class ToolRegistry:
                 )
             finally:
                 ctx.approve = original_approve
+                ctx.before_change = original_before_change
                 ctx.current_tool_call_id, ctx.current_tool_name = (
                     previous_call_id,
                     previous_name,

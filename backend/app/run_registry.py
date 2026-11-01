@@ -23,6 +23,10 @@ class ActiveRun:
     run_id: str | None = None
 
 
+class WorkspaceBusyError(RuntimeError):
+    """Another conversation's run is working in this folder."""
+
+
 _SESSION_RUNS: dict[str, ActiveRun] = {}
 _MUTATING_WORKSPACES: set[str] = set()
 
@@ -98,6 +102,13 @@ def register_session_run(
     )
     if workspace_key is not None and workspace_key in _MUTATING_WORKSPACES:
         raise RuntimeError("workspace has an active file mutation")
+    # Two agents in one folder overwrite each other's edits and test each other's
+    # half-finished work.
+    if workspace_root is not None and workspace_run_active(workspace_root):
+        raise WorkspaceBusyError(
+            "Another conversation is working in this folder. Wait for it to finish, or "
+            "stop it, then send this again."
+        )
     _SESSION_RUNS[session_id] = ActiveRun(task, workspace_key, cancel, approval, run_id)
 
     def release(done: asyncio.Task[None], sid: str = session_id) -> None:
@@ -176,6 +187,7 @@ def end_workspace_mutation(key: str) -> None:
 
 
 __all__ = [
+    "WorkspaceBusyError",
     "active_session_run_id",
     "active_session_task",
     "begin_workspace_mutation",

@@ -145,6 +145,8 @@ class EditFileTool(Tool):
         if isinstance(gate, str):
             updated = gate
 
+        if ctx.before_change is not None:
+            await ctx.before_change()
         try:
             new_hash = atomic_write_text(
                 path,

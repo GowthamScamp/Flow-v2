@@ -221,6 +221,9 @@ class ToolContext:
     # Coding mode: persist a durable, session-owned pre-change checkpoint after
     # an approved atomic write has landed.
     record_file_change: FileChangeCallback | None = None
+    # Called just before the first thing that may change the workspace, so a
+    # checkpoint is only taken by a turn that needs one. Plain questions never do.
+    before_change: Callable[[], Awaitable[None]] | None = None
     # Per-run research limits from persisted application settings.
     max_sources: int | None = None
     fetch_timeout_seconds: float | None = None

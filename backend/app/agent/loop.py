@@ -358,6 +358,12 @@ class AgentLoop:
         """Install the durable checkpoint sink used by coding write tools."""
         self._tools.set_file_change_callback(callback)
 
+    def set_before_change_callback(
+        self, callback: Callable[[], Awaitable[None]] | None
+    ) -> None:
+        """Run this just before a tool may change the workspace (coding only)."""
+        self._tools.set_before_change_callback(callback)
+
     def set_retained_output_callback(self, callback: ToolOutputCallback | None) -> None:
         self._tools.set_retained_output_callback(callback)
 

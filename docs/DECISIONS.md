@@ -1143,3 +1143,26 @@ Short ADR-style records of significant choices made during the production overha
   the sandbox tier badge in Phase 4 is part of this decision. Running a project's tests runs its code, so the safe list
   is a statement about intent, and not isolation. A parser can be wrong about a shell, so it errs toward asking, and
   Docker remains the boundary for code you do not trust.
+
+## ADR-049 — One run per folder; snapshots only when something is about to change
+
+- **Status:** Implemented (2026-11-01), Phase 1 of the coding agent plan. Keeps the shadow repository (the plan's
+  departure from the design's hidden refs in the user's own repository).
+- **Context:** two conversations could edit one folder at the same time. The whole workspace was snapshotted before
+  every turn, plain questions included, which on a large workspace could hold back the first token for up to two
+  minutes. Nothing limited file size or how many snapshots were kept, so disk use only grew. Undo gave no preview, and
+  took the user's own later edits with it unannounced.
+- **Decision:** a second run in a folder is refused, with a message saying why.
+- **Decision:** a snapshot is taken just before the turn's first change: a file about to land, or a command that does
+  more than read. A plain question takes none, and a slow snapshot does not count against a tool's time limit.
+- **Decision:** files over 50 MB stay out, and the user is told which. The newest 100 snapshots per workspace are kept,
+  pruned in batches because `gc` is not free. To allow that, each snapshot is now a commit of its own under its own ref,
+  not a step in one long history; older snapshots keep working until they are pruned.
+- **Decision:** rolling back first shows what will happen: files restored, files removed, and, first of all, what
+  changed after the turn ended and would be lost. A snapshot at the end of the turn is what makes that knowable. This
+  cannot tell the user's edits from a later turn's, so the warning says "changed since", not "your edits".
+- **Verified:** a rollback restores the exact tree on randomized changes (the plan's exit test for this phase),
+  including moves, deletions, binary files, CRLF and non-ASCII names. That test found non-ASCII names broke rollback:
+  git quoted them in its output, and the quoted form named no file.
+- **Consequences:** a command that only reads takes no snapshot, by the same list that decides what Auto runs. A
+  program on that list that wrote files would not be covered; none on it does.

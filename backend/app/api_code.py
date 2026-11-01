@@ -14,7 +14,7 @@ from fastapi import Path as ApiPath
 from . import config as config_module
 from .auth import require_http_auth
 from .checkpoints import CheckpointError, TurnCheckpoints
-from .memory.db import SessionStore
+from .memory.db import ArtifactRow, SessionStore
 from .run_registry import (
     begin_workspace_mutation,
     end_workspace_mutation,
@@ -28,47 +28,11 @@ def _store() -> SessionStore:
     return SessionStore(config_module.config.db_path)
 
 
-@router.get("/sessions/{session_id}/turns")
-async def turns(
-    session_id: str = ApiPath(min_length=1, max_length=64),
-) -> dict[str, Any]:
-    """Every turn in this conversation that can be rolled back, newest first."""
+async def _reserve_turn(
+    store: SessionStore, session_id: str, run_id: str
+) -> tuple[ArtifactRow, str, str, str]:
+    """A turn's checkpoint, with the workspace reserved until the caller ends it."""
 
-    store = _store()
-    if await store.get_session(session_id) is None:
-        raise HTTPException(status_code=404, detail={"code": "session_not_found"})
-    rows = [
-        row
-        for row in await store.artifacts(session_id, limit=500)
-        if row.kind == "turn_checkpoint"
-    ]
-    rows.sort(key=lambda row: row.created_at, reverse=True)
-    return {
-        "turns": [
-            {
-                "run_id": row.run_id,
-                "title": row.title,
-                "created_at": row.created_at,
-                "rolled_back": bool(row.metadata.get("rolled_back_at")),
-            }
-            for row in rows
-        ]
-    }
-
-
-@router.post("/sessions/{session_id}/turns/{run_id}/rollback")
-async def rollback_turn(
-    session_id: str = ApiPath(min_length=1, max_length=64),
-    run_id: str = ApiPath(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$"),
-) -> dict[str, Any]:
-    """Put the workspace back as it was before this turn, in one step.
-
-    Covers edits, files created or deleted, and side effects of commands the
-    turn ran. Refused while a run owns the workspace. The state being replaced
-    is snapshotted first and returned, so the rollback can be undone.
-    """
-
-    store = _store()
     session = await store.get_session(session_id)
     if session is None:
         raise HTTPException(status_code=404, detail={"code": "session_not_found"})
@@ -104,6 +68,78 @@ async def rollback_turn(
                 "message": "Another run is changing this workspace.",
             },
         )
+    return checkpoint, commit, root, key
+
+
+@router.get("/sessions/{session_id}/turns")
+async def turns(
+    session_id: str = ApiPath(min_length=1, max_length=64),
+) -> dict[str, Any]:
+    """Every turn in this conversation that can be rolled back, newest first."""
+
+    store = _store()
+    if await store.get_session(session_id) is None:
+        raise HTTPException(status_code=404, detail={"code": "session_not_found"})
+    rows = [
+        row
+        for row in await store.artifacts(session_id, limit=500)
+        if row.kind == "turn_checkpoint"
+    ]
+    rows.sort(key=lambda row: row.created_at, reverse=True)
+    return {
+        "turns": [
+            {
+                "run_id": row.run_id,
+                "title": row.title,
+                "created_at": row.created_at,
+                "rolled_back": bool(row.metadata.get("rolled_back_at")),
+            }
+            for row in rows
+        ]
+    }
+
+
+@router.get("/sessions/{session_id}/turns/{run_id}/rollback-preview")
+async def preview_rollback(
+    session_id: str = ApiPath(min_length=1, max_length=64),
+    run_id: str = ApiPath(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$"),
+) -> dict[str, Any]:
+    """What rolling this turn back would change, without changing it."""
+
+    store = _store()
+    checkpoint, commit, root, key = await _reserve_turn(store, session_id, run_id)
+    after = checkpoint.metadata.get("after_commit")
+    try:
+        preview = await TurnCheckpoints(config_module.config.data_dir).preview(
+            root, commit, after_commit=after if isinstance(after, str) else None
+        )
+    except CheckpointError as exc:
+        raise HTTPException(
+            status_code=409, detail={"code": "preview_failed", "message": str(exc)}
+        ) from exc
+    finally:
+        end_workspace_mutation(key)
+    return {
+        "restore": preview.restore,
+        "remove": preview.remove,
+        "changed_since": preview.changed_since,
+    }
+
+
+@router.post("/sessions/{session_id}/turns/{run_id}/rollback")
+async def rollback_turn(
+    session_id: str = ApiPath(min_length=1, max_length=64),
+    run_id: str = ApiPath(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$"),
+) -> dict[str, Any]:
+    """Put the workspace back as it was before this turn, in one step.
+
+    Covers edits, files created or deleted, and side effects of commands the
+    turn ran. Refused while a run owns the workspace. The state being replaced
+    is snapshotted first and returned, so the rollback can be undone.
+    """
+
+    store = _store()
+    checkpoint, commit, root, key = await _reserve_turn(store, session_id, run_id)
     try:
         result = await TurnCheckpoints(config_module.config.data_dir).rollback(
             root, commit

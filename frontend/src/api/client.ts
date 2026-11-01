@@ -535,6 +535,17 @@ export const backend = {
         turns: { run_id: string | null; title: string; created_at: number; rolled_back: boolean }[];
       }>(`/sessions/${encodeURIComponent(sessionId)}/turns`)
     ).turns,
+  previewRollback: (sessionId: string, runId: string) =>
+    api<{
+      restore: string[];
+      remove: string[];
+      /** Changed after the turn ended, and lost if it is rolled back. */
+      changed_since: string[];
+    }>(
+      `/sessions/${encodeURIComponent(sessionId)}/turns/${encodeURIComponent(runId)}/rollback-preview`,
+      undefined,
+      120_000,
+    ),
   rollbackTurn: (sessionId: string, runId: string) =>
     api<{
       status: string;

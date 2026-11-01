@@ -133,6 +133,7 @@ from .research.pipeline import (
 from .research.presets import resolve as resolve_preset
 from .research.verify import citation_pairs
 from .run_registry import (
+    WorkspaceBusyError,
     active_session_run_id,
     active_session_task,
     cancel_session_run,
@@ -935,6 +936,9 @@ class _Connection:
         self._before_first_turn: Callable[[], Awaitable[None]] | None = None
         # Turn checkpoints (5.8): set for coding sessions with a workspace.
         self._checkpoints: TurnCheckpoints | None = None
+        self._turn_prompt = ""
+        self._turn_snapshot: tuple[str, str] | None = None
+        self._turn_snapshot_tried = False
         # Library documents cited during this connection, mapped to the [n]
         # the transcript shows. Per-connection, not per-turn: a document cited
         # again in a later turn keeps the number the reader already learned.
@@ -1196,10 +1200,22 @@ class _Connection:
 
     def configure_checkpoints(self, checkpoints: TurnCheckpoints | None) -> None:
         self._checkpoints = checkpoints
+        self._loop.set_before_change_callback(
+            self._snapshot_turn if checkpoints is not None else None
+        )
 
-    async def _snapshot_turn(self, prompt: str) -> None:
-        """Record the workspace before this turn so the turn can be rolled back."""
+    async def _snapshot_turn(self) -> None:
+        """Record the workspace before this turn's first change, once, so the turn
+        can be rolled back.
 
+        Not before the turn begins: a plain question changes nothing, and snapshotting
+        a large workspace could hold back its first token for up to two minutes.
+        """
+
+        if self._turn_snapshot_tried:
+            return
+        self._turn_snapshot_tried = True
+        prompt = self._turn_prompt
         workspace = self._run_snapshot.get("workspace")
         root = workspace.get("path") if isinstance(workspace, dict) else None
         run_id = self._identity.run_id
@@ -1224,6 +1240,20 @@ class _Connection:
                 },
             )
             return
+        self._turn_snapshot = (commit, root)
+        large = self._checkpoints.skipped_large
+        if large:
+            shown = ", ".join(large[:3]) + (
+                f" and {len(large) - 3} more" if len(large) > 3 else ""
+            )
+            await self.send(
+                "notification",
+                {
+                    "level": "warning",
+                    "title": "Rolling back will not cover some large files",
+                    "message": f"Over 50 MB, so left out of the snapshot: {shown}.",
+                },
+            )
         with reported_failure(
             "turn checkpoint record",
             expected=(OSError, sqlite3.Error, SessionStoreError, ValueError),
@@ -1237,6 +1267,48 @@ class _Connection:
                 content="",
                 metadata={"commit": commit, "workspace": root},
             )
+
+    async def _finish_turn_snapshot(self) -> None:
+        """Record where a snapshotted turn ended, so a rollback preview can tell what
+        changed after it: the user's own edits, which rolling back would take too."""
+
+        taken, self._turn_snapshot = self._turn_snapshot, None
+        run_id = self._identity.run_id
+        if (
+            taken is None
+            or self._checkpoints is None
+            or self._store is None
+            or self._session_id is None
+            or run_id is None
+        ):
+            return
+        commit, root = taken
+        with reported_failure(
+            "turn checkpoint end",
+            expected=(
+                OSError,
+                sqlite3.Error,
+                SessionStoreError,
+                ValueError,
+                CheckpointError,
+            ),
+        ):
+            after = await self._checkpoints.snapshot(root, f"after run {run_id}")
+            row = await self._store.artifact(f"turn-{run_id}")
+            if row is not None:
+                await self._store.upsert_artifact(
+                    row.id,
+                    self._session_id,
+                    run_id=row.run_id,
+                    kind="turn_checkpoint",
+                    title=row.title,
+                    content="",
+                    metadata={
+                        "commit": commit,
+                        "workspace": root,
+                        "after_commit": after,
+                    },
+                )
 
     def set_before_first_turn(self, hook: Callable[[], Awaitable[None]]) -> None:
         self._before_first_turn = hook
@@ -1563,12 +1635,12 @@ class _Connection:
             },
         )
 
-    async def send_busy(self) -> None:
+    async def send_busy(self, reason: str | None = None) -> None:
         await self.send(
             "error",
             {
-                "code": "session_busy",
-                "message": "This session already has an active run.",
+                "code": "workspace_busy" if reason else "session_busy",
+                "message": reason or "This session already has an active run.",
                 "retryable": True,
             },
         )
@@ -1970,7 +2042,9 @@ class _Connection:
                     await flush_text()
 
                 first_turn = self._persisted <= 1
-                await self._snapshot_turn(text)
+                self._turn_prompt = text
+                self._turn_snapshot = None
+                self._turn_snapshot_tried = False
                 async for event in self._turns(
                     content if content is not None else text
                 ):
@@ -2130,6 +2204,7 @@ class _Connection:
                         await self._audit_event(audit, event)
 
                 await flush_deltas()
+                await self._finish_turn_snapshot()
                 # Persist on the *normal* path, not in `finally`. If the task is
                 # being cancelled (client vanished mid-turn), every `await` — including
                 # the thread hop SQLite needs — raises CancelledError immediately, so a
@@ -3836,9 +3911,13 @@ async def chat_socket(ws: WebSocket) -> None:
                                 approval=conn.resolve_approval,
                                 run_id=run_id,
                             )
-                        except RuntimeError:
+                        except RuntimeError as exc:
                             task.cancel()
-                            await conn.send_busy()
+                            await conn.send_busy(
+                                str(exc)
+                                if isinstance(exc, WorkspaceBusyError)
+                                else None
+                            )
                             continue
                     conn.attach_task(task)
                 elif isinstance(message, ResearchControlMessage):
@@ -3891,9 +3970,13 @@ async def chat_socket(ws: WebSocket) -> None:
                                     approval=conn.resolve_approval,
                                     run_id=run_id,
                                 )
-                            except RuntimeError:
+                            except RuntimeError as exc:
                                 task.cancel()
-                                await conn.send_busy()
+                                await conn.send_busy(
+                                    str(exc)
+                                    if isinstance(exc, WorkspaceBusyError)
+                                    else None
+                                )
                                 continue
                         conn.attach_task(task)
                 elif isinstance(message, SelectBranchMessage):

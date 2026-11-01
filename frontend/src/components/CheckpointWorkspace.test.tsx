@@ -7,7 +7,7 @@ import { CheckpointWorkspace } from "./CheckpointWorkspace";
 import { ConfirmProvider } from "./ConfirmDialog";
 
 vi.mock("../api/client", () => ({
-  backend: { revertCheckpoint: vi.fn(), rollbackTurn: vi.fn() },
+  backend: { revertCheckpoint: vi.fn(), rollbackTurn: vi.fn(), previewRollback: vi.fn() },
 }));
 
 function checkpoint(
@@ -184,9 +184,117 @@ describe("CheckpointWorkspace", () => {
     await waitFor(() => expect(backend.revertCheckpoint).not.toHaveBeenCalled());
   });
 
+  const snapshotted = () => [
+    checkpoint("a", "one.ts", "run-1", 1),
+    {
+      id: "turn-run-1",
+      session_id: "s1",
+      run_id: "run-1",
+      kind: "turn_checkpoint",
+      title: "Turn",
+      content: "",
+      metadata: { commit: "abc1234", workspace: "C:/ws" },
+      created_at: 1,
+      updated_at: 1,
+    },
+  ];
+
+  it("says what a rollback will change before it happens", async () => {
+    vi.mocked(backend.previewRollback).mockResolvedValue({
+      restore: ["one.ts", "two.ts"],
+      remove: ["new.ts"],
+      changed_since: [],
+    });
+    show(snapshotted());
+
+    fireEvent.click(screen.getByRole("button", { name: /Roll back turn/ }));
+
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent("2 files restored, 1 file removed");
+    expect(dialog).not.toHaveTextContent("lost if you roll back");
+    expect(backend.rollbackTurn).not.toHaveBeenCalled();
+    await confirmDialog(/Cancel/);
+  });
+
+  it("warns about edits made after the turn, which a rollback would lose", async () => {
+    vi.mocked(backend.previewRollback).mockResolvedValue({
+      restore: ["one.ts", "mine.ts"],
+      remove: [],
+      changed_since: ["mine.ts", "a.ts", "b.ts", "c.ts", "d.ts", "e.ts", "f.ts"],
+    });
+    show(snapshotted());
+
+    fireEvent.click(screen.getByRole("button", { name: /Roll back turn/ }));
+
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent(
+      "Changed since this turn ended, and lost if you roll back: mine.ts, a.ts, b.ts, c.ts, d.ts and 2 more.",
+    );
+    await confirmDialog(/Cancel/);
+  });
+
+  it("cannot open a second dialog while the preview loads", async () => {
+    let answer: (value: {
+      restore: string[];
+      remove: string[];
+      changed_since: string[];
+    }) => void = () => undefined;
+    vi.mocked(backend.previewRollback)
+      .mockReset()
+      .mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            answer = resolve;
+          }),
+      );
+    show(snapshotted());
+
+    const button = screen.getByRole("button", { name: /Roll back turn/ });
+    fireEvent.click(button);
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(backend.previewRollback).toHaveBeenCalledTimes(1);
+
+    answer({ restore: ["one.ts"], remove: [], changed_since: [] });
+    await screen.findByRole("alertdialog");
+    await confirmDialog(/Cancel/);
+  });
+
+  it("does not ask when there is nothing to roll back", async () => {
+    vi.mocked(backend.previewRollback).mockResolvedValue({
+      restore: [],
+      remove: [],
+      changed_since: [],
+    });
+    show(snapshotted());
+
+    fireEvent.click(screen.getByRole("button", { name: /Roll back turn/ }));
+
+    expect(await screen.findByText(/Nothing to roll back/)).toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(backend.rollbackTurn).not.toHaveBeenCalled();
+  });
+
+  it("says so when the snapshot is no longer kept", async () => {
+    vi.mocked(backend.previewRollback).mockRejectedValue(
+      new Error("This turn's snapshot is no longer kept."),
+    );
+    show(snapshotted());
+
+    fireEvent.click(screen.getByRole("button", { name: /Roll back turn/ }));
+
+    expect(await screen.findByText(/no longer kept/)).toBeInTheDocument();
+    expect(backend.rollbackTurn).not.toHaveBeenCalled();
+  });
+
   it("says which paths a turn rollback left as they were", async () => {
     // B-066: a rollback no longer acts through a link, and reports what it
     // left in place rather than failing halfway.
+    vi.mocked(backend.previewRollback).mockResolvedValue({
+      restore: ["one.ts", "held.txt"],
+      remove: ["alias"],
+      changed_since: [],
+    });
     vi.mocked(backend.rollbackTurn).mockResolvedValue({
       status: "rolled_back",
       run_id: "run-1",
@@ -194,23 +302,12 @@ describe("CheckpointWorkspace", () => {
       removed: ["alias"],
       skipped: ["held.txt"],
     });
-    show([
-      checkpoint("a", "one.ts", "run-1", 1),
-      {
-        id: "turn-run-1",
-        session_id: "s1",
-        run_id: "run-1",
-        kind: "turn_checkpoint",
-        title: "Turn",
-        content: "",
-        metadata: { commit: "abc1234", workspace: "C:/ws" },
-        created_at: 1,
-        updated_at: 1,
-      },
-    ]);
+    show(snapshotted());
 
     fireEvent.click(screen.getByRole("button", { name: /Roll back turn/ }));
-    await confirmDialog(/Roll back turn/);
+    // Opens once the preview is back; until then the page's own button matches too.
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: /Roll back turn/ }));
 
     expect(
       await screen.findByText(

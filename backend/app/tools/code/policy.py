@@ -205,7 +205,36 @@ _FILESYSTEM_DELETE_PATTERN = re.compile(
 #: only reads. Each is a prefix of whole words, and is checked with every part of the
 #: command by ``command_allowlisted``. Running a project's tests runs its code; that
 #: is the point of them, and why this is not a claim of isolation.
+READ_ONLY_COMMANDS: tuple[str, ...] = (
+    "git blame",
+    "git branch --list",
+    "git branch --show-current",
+    "git describe",
+    "git diff",
+    "git log",
+    "git ls-files",
+    "git remote -v",
+    "git rev-parse",
+    "git show",
+    "git status",
+    "cat",
+    "cd",
+    "diff",
+    "echo",
+    "grep",
+    "head",
+    "ls",
+    "node --version",
+    "npm --version",
+    "pwd",
+    "python --version",
+    "rg",
+    "tail",
+    "wc",
+)
+
 DEFAULT_SAFE_COMMANDS: tuple[str, ...] = (
+    *READ_ONLY_COMMANDS,
     "cargo check",
     "cargo clippy",
     "cargo fmt",
@@ -250,31 +279,6 @@ DEFAULT_SAFE_COMMANDS: tuple[str, ...] = (
     "ruff",
     "tsc",
     "vitest",
-    "git blame",
-    "git branch --list",
-    "git branch --show-current",
-    "git describe",
-    "git diff",
-    "git log",
-    "git ls-files",
-    "git remote -v",
-    "git rev-parse",
-    "git show",
-    "git status",
-    "cat",
-    "cd",
-    "diff",
-    "echo",
-    "grep",
-    "head",
-    "ls",
-    "node --version",
-    "npm --version",
-    "pwd",
-    "python --version",
-    "rg",
-    "tail",
-    "wc",
 )
 
 #: Setting these in front of a listed command changes nothing that matters. PATH or
@@ -504,6 +508,19 @@ def command_allowlisted(
                 return False
             depth = _depth_after(target, depth)
     return True
+
+
+def command_only_reads(command: str, *, workspace: Path | None = None) -> bool:
+    """Whether a command leaves the workspace as it found it, so needs no snapshot."""
+
+    if not command_allowlisted(command, READ_ONLY_COMMANDS, workspace=workspace):
+        return False
+    parsed = parse_command(command.strip())
+    return not any(
+        operator in _WRITES
+        for item in parsed.commands
+        for operator, _ in item.redirects
+    )
 
 
 def review_detail(result: PolicyResult) -> str:
