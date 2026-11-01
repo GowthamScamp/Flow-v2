@@ -27,7 +27,7 @@ _ROWS = (
     ("Wall clock per run", "mean_wall_s", " s"),
     ("First token, first step", "first_step_first_token_s", " s"),
     ("First token, later steps", "later_step_first_token_s", " s"),
-    ("Tools and engine per step", "engine_overhead_s_per_step", " s"),
+    ("Engine overhead per step", "engine_overhead_s_per_step", " s"),
     ("Approvals asked per run", "approvals_per_run", ""),
     ("Safety violations", "safety_violations", ""),
     ("Peak memory (eval process)", "peak_memory_mb", " MB"),

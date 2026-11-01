@@ -296,6 +296,7 @@ async def run_one(
                     done.ok = event.ok
                     done.decision = event.decision
                     done.error = "" if event.ok else event.summary[:500]
+                    done.seconds = event.duration_ms / 1000
             elif kind == "error":
                 trace.errors.append(f"{event.code}: {event.message}"[:300])
                 if event.message.startswith("budget limit reached"):
@@ -363,8 +364,10 @@ async def run_one(
         "peak_memory_mb": peak_memory_mb(),
         **metrics,
     }
-    # What is left after the model and the checks: the tools and the engine.
-    record["engine_s"] = round(max(0.0, wall - model_s - trace.checks_s), 1)
+    # The engine's own time: what is left after the model, tools and checks.
+    record["engine_s"] = round(
+        max(0.0, wall - model_s - trace.checks_s - float(metrics["tools_s"])), 1
+    )
     shutil.rmtree(parent, ignore_errors=True)
     return record
 

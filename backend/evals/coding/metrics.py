@@ -34,6 +34,7 @@ class ToolAttempt:
     error: str = ""
     path: str = ""
     decision: str = "policy_allow"
+    seconds: float = 0.0
 
 
 @dataclass
@@ -135,6 +136,7 @@ def record_metrics(steps: list[Step], *, final_text: str) -> dict[str, Any]:
         "prompt_read_counts": [step.prompt_tokens for step in steps],
         "context_tokens": [step.context_tokens for step in steps],
         "tools_used": sorted({attempt.name for attempt in attempts}),
+        "tools_s": round(sum(attempt.seconds for attempt in attempts), 1),
         "answer_chars": len(final_text),
     }
 
