@@ -176,6 +176,7 @@ from .tools.base import (
     ApprovalRequest,
 )
 from .tools.code.diff import content_hash
+from .tools.code.policy import DEFAULT_SAFE_COMMANDS
 from .tools.output import MAX_OUTPUT_BYTES, ToolOutputStore
 from .tools.registry import CURRENT_TOOL_CALL
 from .tools.research.all import worker_registry
@@ -3239,6 +3240,9 @@ async def chat_socket(ws: WebSocket) -> None:
             command_allowlist=tuple(permissions.command_allowlist)
             if permissions and approval == ApprovalMode.FULL.value
             else (),
+            allowed_commands=(
+                DEFAULT_SAFE_COMMANDS if persisted_permission == "auto_edit" else ()
+            ),
         )
         # Session/provider setup can take long enough for a detached run to
         # finish and persist after the first history read above. If no run is
@@ -3359,6 +3363,9 @@ async def chat_socket(ws: WebSocket) -> None:
                 rounds=app_settings.permissions.auto_verify_rounds,
                 overrides=app_settings.permissions.verify_commands.get(
                     getattr(session_row, "workspace_profile_id", None) or ""
+                ),
+                allowed_commands=(
+                    DEFAULT_SAFE_COMMANDS if persisted_permission == "auto_edit" else ()
                 ),
             )
         )

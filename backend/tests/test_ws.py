@@ -326,7 +326,7 @@ def test_ws_demo_mode_runs_the_real_coding_workflow(tmp_path, monkeypatch):
 
             ws.send_json({"type": "prompt", "text": "Fix the overdraft bug."})
 
-            events, approved, network_approved = [], False, False
+            events, approved = [], False
             while True:
                 msg = ws.receive_json()
                 events.append(msg)
@@ -337,11 +337,9 @@ def test_ws_demo_mode_runs_the_real_coding_workflow(tmp_path, monkeypatch):
                         assert "-" in payload["detail"] and "+" in payload["detail"]
                         assert payload["proposed_content"] is not None
                         approved = True
-                    elif payload["kind"] == "network":
-                        # Host execution is conservatively network-capable because
-                        # process policy cannot prove arbitrary Python is offline.
-                        network_approved = True
                     else:
+                        # Running the tests needs no network, so it does not ask
+                        # about it (ADR-048).
                         raise AssertionError(
                             f"unexpected approval kind: {payload['kind']}"
                         )
@@ -352,9 +350,6 @@ def test_ws_demo_mode_runs_the_real_coding_workflow(tmp_path, monkeypatch):
                     break
 
         assert approved, "a file edit must be reviewed before it lands"
-        assert network_approved, (
-            "host commands must receive the separate egress decision"
-        )
         assert any(e["type"] == "plan_updated" for e in events), (
             "the plan must reach the client"
         )

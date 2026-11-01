@@ -249,6 +249,9 @@ class ToolContext:
     delivered_guidance: set[str] = field(default_factory=set)
     # Full-auto command prefixes; when non-empty, other commands ask first.
     command_allowlist: tuple[str, ...] = ()
+    # Command prefixes that run without asking, in a mode where others ask. Auto
+    # starts from policy.DEFAULT_SAFE_COMMANDS.
+    allowed_commands: tuple[str, ...] = ()
     # What the agent last saw of each file, by resolved path: the SHA-256 that
     # read_file reported or a write left. write_file never overwrites a file
     # the agent has not read, or that changed since it did, and edit_file never

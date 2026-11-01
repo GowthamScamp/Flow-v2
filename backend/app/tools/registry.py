@@ -64,6 +64,7 @@ class ToolRegistry:
         timeout_seconds: float = 60.0,
         approval_timeout_seconds: float = 600.0,
         command_allowlist: tuple[str, ...] = (),
+        allowed_commands: tuple[str, ...] = (),
     ) -> None:
         if (
             self._ctx.session_id != session_id
@@ -75,6 +76,7 @@ class ToolRegistry:
         self._ctx.tool_timeout_seconds = timeout_seconds
         self._ctx.approval_timeout_seconds = approval_timeout_seconds
         self._ctx.command_allowlist = tuple(command_allowlist)
+        self._ctx.allowed_commands = tuple(allowed_commands)
 
     @property
     def context(self) -> ToolContext:

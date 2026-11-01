@@ -157,6 +157,21 @@ async def gate_command(
     return None
 
 
+def gate_listed_command(ctx: ToolContext, capability: str) -> ToolResult | None:
+    """A listed command runs without a question, where commands may run at all."""
+
+    decision = ctx.permission(capability)
+    if decision == "deny":
+        return _denied(ctx, "command", capability)
+    if decision is None and ctx.approval_mode == ApprovalMode.READ_ONLY:
+        return _read_only(
+            ctx,
+            "command refused: the agent is in read-only mode, which cannot execute "
+            "commands.",
+        )
+    return None
+
+
 async def gate_network(ctx: ToolContext, *, command: str) -> ToolResult | None:
     """Require a separate one-shot decision for network egress.
 

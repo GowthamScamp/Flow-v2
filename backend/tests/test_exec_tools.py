@@ -75,7 +75,7 @@ async def test_destructive_command_runs_when_approved(tmp_path):
         {"command": "rm victim.txt"}, _ctx(tmp_path, approve=_yes)
     )
     assert r.ok
-    assert seen == ["destructive_command", "network"]
+    assert seen == ["destructive_command"]
     assert not (tmp_path / "victim.txt").exists()
 
 
@@ -129,7 +129,7 @@ async def test_the_network_question_says_why_it_is_separate(tmp_path):
 
     async def _approve(req: ApprovalRequest) -> ApprovalDecision:
         seen.append(req)
-        return ApprovalDecision.approve()
+        return ApprovalDecision(approved=req.kind != "network")
 
     ctx = ToolContext(
         workspace_dir=str(tmp_path),
@@ -138,7 +138,7 @@ async def test_the_network_question_says_why_it_is_separate(tmp_path):
         approve=_approve,
         permission_policy={"shell_commands": "ask", "external_apis": "ask"},
     )
-    await RunCommandTool().execute({"command": "echo hi"}, ctx)
+    await RunCommandTool().execute({"command": "curl https://example.test"}, ctx)
 
     assert [req.kind for req in seen] == ["command", "network"]
     assert "not network-isolated" in seen[1].detail

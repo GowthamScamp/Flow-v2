@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..sandbox.base import Sandbox
 from ..tools.base import ApprovalCallback, ApprovalRequest
+from ..tools.code.policy import command_allowlisted
 from .cancel import CancelToken
 from .content import ContentPart
 from .events import AgentEvent
@@ -43,6 +44,8 @@ class VerifySetup:
     decision: str
     rounds: int
     overrides: list[str] | None
+    #: Command prefixes that run without asking in this mode.
+    allowed_commands: tuple[str, ...] = ()
 
 
 class CodingRun:
@@ -109,7 +112,13 @@ class CodingRun:
         if setup.decision == "deny":
             await skipped("This permission mode does not run commands.")
             return None
-        if setup.decision == "ask" and not self._remembered:
+        listed = all(
+            command_allowlisted(
+                command, setup.allowed_commands, workspace=Path(setup.workspace)
+            )
+            for command in commands
+        )
+        if setup.decision == "ask" and not self._remembered and not listed:
             if self._approve is None:
                 await skipped("Checks were not approved.")
                 return None

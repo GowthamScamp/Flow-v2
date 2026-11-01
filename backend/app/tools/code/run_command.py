@@ -7,12 +7,18 @@ by the sandbox and returned combined.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, ClassVar
 
 from ...sandbox.base import ExecResult
 from ..base import Tool, ToolContext, ToolResult
 from .execution import execute_command
-from .gate import gate_command, gate_network, gate_unrecognized_command
+from .gate import (
+    gate_command,
+    gate_listed_command,
+    gate_network,
+    gate_unrecognized_command,
+)
 from .policy import (
     Verdict,
     command_allowlisted,
@@ -68,12 +74,31 @@ class RunCommandTool(Tool):
         if ctx.sandbox is None:
             return ToolResult.failure("no sandbox is configured for this run.")
 
-        policy = evaluate_command(command)
+        workspace = Path(ctx.workspace_dir) if ctx.workspace_dir else None
+        policy = evaluate_command(command, workspace=workspace)
         if policy.verdict == Verdict.DENY:
             ctx.current_decision = "denied"
             return ToolResult.failure(f"command refused by policy — {policy.reason}.")
-        if ctx.command_allowlist and not command_allowlisted(
-            command, ctx.command_allowlist
+        listed = bool(ctx.allowed_commands) and command_allowlisted(
+            command, ctx.allowed_commands, workspace=workspace
+        )
+        if policy.always_ask:
+            asked = await gate_unrecognized_command(
+                ctx,
+                command=command,
+                kind="protected_command",
+                detail=review_detail(policy),
+                capability="shell_commands",
+            )
+            if asked is not None:
+                return asked
+            listed = True  # just answered; nothing else needs asking
+        elif listed:
+            refused = gate_listed_command(ctx, "shell_commands")
+            if refused is not None:
+                return refused
+        elif ctx.command_allowlist and not command_allowlisted(
+            command, ctx.command_allowlist, workspace=workspace
         ):
             # Full auto runs only what the user listed; anything else is asked
             # about, whatever the capability says.
@@ -91,37 +116,36 @@ class RunCommandTool(Tool):
             if unlisted is not None:
                 return unlisted
 
-        gate = await gate_command(
-            ctx,
-            needs_approval=policy.verdict == Verdict.NEEDS_APPROVAL,
-            summary=command,
-            detail=review_detail(policy),
-            kind="destructive_command"
-            if policy.verdict == Verdict.NEEDS_APPROVAL
-            else "command",
-        )
-        if gate is not None:
-            return gate
-        for capability in command_capabilities(command):
-            capability_gate = await gate_command(
+        if not listed:
+            gate = await gate_command(
                 ctx,
-                needs_approval=False,
+                needs_approval=policy.verdict == Verdict.NEEDS_APPROVAL,
                 summary=command,
-                detail=f"This command requires the '{capability}' capability.",
-                kind=capability,
-                capability=capability,
+                detail=review_detail(policy),
+                kind="destructive_command"
+                if policy.verdict == Verdict.NEEDS_APPROVAL
+                else "command",
             )
-            if capability_gate is not None:
-                return capability_gate
+            if gate is not None:
+                return gate
+            for capability in command_capabilities(command):
+                capability_gate = await gate_command(
+                    ctx,
+                    needs_approval=False,
+                    summary=command,
+                    detail=f"This command requires the '{capability}' capability.",
+                    kind=capability,
+                    capability=capability,
+                )
+                if capability_gate is not None:
+                    return capability_gate
 
         timeout_s = _int(args.get("timeout_s"), DEFAULT_TIMEOUT_S)
-        # Docker enforces `--network none`; trusted-host execution cannot stop
-        # arbitrary Python, Node, PowerShell, aliases, or renamed programs from
-        # creating sockets. Treat every non-isolated command as network-capable.
-        network = (
-            not bool(getattr(ctx.sandbox, "network_isolated", False))
-            or bool(args.get("network", False))
-            or command_requests_network(command)
+        # Only a command that may need the network asks about it. Docker enforces
+        # `--network none`. A trusted host cannot stop a program opening a socket, so
+        # this is a question about intent, not a limit, and the sandbox tier says so.
+        network = bool(args.get("network", False)) or (
+            not listed and command_requests_network(command)
         )
         if network:
             network_gate = await gate_network(ctx, command=command)

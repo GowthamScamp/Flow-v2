@@ -8,10 +8,16 @@ Docker remains the isolation boundary; this module is the human policy layer.
 
 from __future__ import annotations
 
+import posixpath
 import re
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from enum import Enum
+from pathlib import Path
+
+from ...sandbox.jail import _real
+from ...sandbox.protected import is_secret_path
+from .shell_parse import ParsedCommand, SimpleCommand, parse_command
 
 
 class Verdict(Enum):
@@ -24,6 +30,8 @@ class Verdict(Enum):
 class PolicyResult:
     verdict: Verdict
     reason: str
+    #: Asked about in every mode, Full auto included.
+    always_ask: bool = False
 
 
 # Windows commands and switches are case-insensitive, so all platforms use the
@@ -193,7 +201,201 @@ _FILESYSTEM_DELETE_PATTERN = re.compile(
 )
 
 
-def evaluate_command(command: str, allowlist: Sequence[str] = ()) -> PolicyResult:
+#: What Auto mode runs without asking: test runners, formatters, linters, and what
+#: only reads. Each is a prefix of whole words, and is checked with every part of the
+#: command by ``command_allowlisted``. Running a project's tests runs its code; that
+#: is the point of them, and why this is not a claim of isolation.
+DEFAULT_SAFE_COMMANDS: tuple[str, ...] = (
+    "cargo check",
+    "cargo clippy",
+    "cargo fmt",
+    "cargo test",
+    "go build",
+    "go test",
+    "go vet",
+    "gofmt",
+    "jest",
+    "make check",
+    "make lint",
+    "make test",
+    "node --test",
+    "npm run check",
+    "npm run format",
+    "npm run lint",
+    "npm run test",
+    "npm run typecheck",
+    "npm test",
+    "npx eslint",
+    "npx jest",
+    "npx prettier",
+    "npx tsc",
+    "npx vitest",
+    "pnpm test",
+    "yarn test",
+    "pytest",
+    "python -m black",
+    "python -m isort",
+    "python -m mypy",
+    "python -m pytest",
+    "python -m ruff",
+    "python -m unittest",
+    "python3 -m pytest",
+    "black",
+    "eslint",
+    "flake8",
+    "isort",
+    "mypy",
+    "prettier",
+    "pylint",
+    "ruff",
+    "tsc",
+    "vitest",
+    "git blame",
+    "git branch --list",
+    "git branch --show-current",
+    "git describe",
+    "git diff",
+    "git log",
+    "git ls-files",
+    "git remote -v",
+    "git rev-parse",
+    "git show",
+    "git status",
+    "cat",
+    "cd",
+    "diff",
+    "echo",
+    "grep",
+    "head",
+    "ls",
+    "node --version",
+    "npm --version",
+    "pwd",
+    "python --version",
+    "rg",
+    "tail",
+    "wc",
+)
+
+#: Setting these in front of a listed command changes nothing that matters. PATH or
+#: LD_PRELOAD would decide which code runs.
+_SAFE_ENV = frozenset(
+    {"CI", "DEBUG", "FORCE_COLOR", "NODE_ENV", "NO_COLOR", "PYTHONPATH", "TZ"}
+)
+_ASSIGNMENT = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=")
+#: A program named by its place in the project's own environment.
+_ENV_PROGRAM = re.compile(
+    r"^(?:\./)?(?:\.?venv|env)/(?:scripts|bin)/([\w.-]+?)(?:\.exe)?$"
+    r"|^(?:\./)?node_modules/\.bin/([\w.-]+?)(?:\.cmd)?$",
+    re.IGNORECASE,
+)
+_GIT_RISKY_FLAGS = ("--output", "--ext-diff", "--exec-path", "--upload-pack")
+
+#: Writing here reaches no file anyone keeps.
+_NOWHERE = frozenset(
+    {"/dev/null", "/dev/stderr", "/dev/stdin", "/dev/stdout", "nul", "$null"}
+)
+_DRIVE = re.compile(r"^[a-z]:(?:/|$)", re.IGNORECASE)
+_GIT_BASH_DRIVE = re.compile(r"^/([a-z])(/.*)?$", re.IGNORECASE)
+_WRITES = frozenset({">", ">>", ">|", "&>", "&>>"})
+_VCS_PARTS = frozenset({".git", ".hg", ".svn"})
+
+
+def _inside_workspace(absolute: str, workspace: Path | None) -> bool:
+    if workspace is None:
+        return False
+    drive = _GIT_BASH_DRIVE.match(absolute)
+    if drive:
+        absolute = f"{drive.group(1)}:{drive.group(2) or '/'}"
+    target = posixpath.normpath(absolute).casefold()
+    root = _real(workspace).as_posix().casefold()
+    return target == root or target.startswith(root + "/")
+
+
+def _escapes(word: str, *, depth: int = 0, workspace: Path | None = None) -> bool:
+    """Whether a path leaves the workspace, from ``depth`` folders down inside it."""
+
+    text = word.strip().replace("\\", "/")
+    lowered = text.lower()
+    if lowered in _NOWHERE or lowered == "/tmp" or lowered.startswith("/tmp/"):
+        return False
+    if text.startswith("~"):
+        return True
+    if text.startswith("/") or _DRIVE.match(text):
+        return not _inside_workspace(text, workspace)
+    for part in text.split("/"):
+        if part == "..":
+            depth -= 1
+            if depth < 0:
+                return True
+        elif part not in {"", "."}:
+            depth += 1
+    return False
+
+
+def _depth_after(word: str, depth: int) -> int:
+    """How many folders below the workspace a relative ``cd`` leaves the command."""
+
+    for part in word.replace("\\", "/").split("/"):
+        if part == "..":
+            depth -= 1
+        elif part not in {"", "."}:
+            depth += 1
+    return depth
+
+
+def _paths_in(words: Sequence[str]) -> Iterator[str]:
+    """The arguments that could name a path: bare words and ``--flag=value``."""
+
+    for word in words:
+        if not word.startswith("-"):
+            yield word
+        elif "=" in word:
+            yield word.split("=", 1)[1]
+
+
+def _parts(path: str) -> set[str]:
+    return {
+        part.rstrip(" .").lower() for part in path.replace("\\", "/").split("/") if part
+    }
+
+
+def _refused_redirect(parsed: ParsedCommand, workspace: Path | None) -> str | None:
+    """Why a command's redirects cannot run at all, or None."""
+
+    for item in parsed.commands:
+        for operator, target in item.redirects:
+            if operator not in _WRITES or "$" in target.replace("$null", ""):
+                continue
+            if _VCS_PARTS.intersection(_parts(target)):
+                return "writes into version control's own files"
+            if _escapes(target, workspace=workspace):
+                return "writes outside the workspace"
+    return None
+
+
+def _touches_protected(parsed: ParsedCommand) -> str | None:
+    """What a command does that is asked about in every mode, or None."""
+
+    for item in parsed.commands:
+        targets = [target for _, target in item.redirects]
+        for word in (*_paths_in(item.words[1:]), *targets):
+            if is_secret_path(word):
+                return f"touching {word}, which may hold secrets"
+            if _VCS_PARTS.intersection(_parts(word)):
+                return "touching version control's own files"
+        for operator, target in item.redirects:
+            if operator in _WRITES and "$" in target.replace("$null", ""):
+                return "writing to a path a variable decides"
+    return None
+
+
+def evaluate_command(
+    command: str,
+    allowlist: Sequence[str] = (),
+    *,
+    workspace: Path | None = None,
+) -> PolicyResult:
     """Block, ask about, or allow one command.
 
     The built-in denylist always wins. ``allowlist`` is the user's Full-auto
@@ -207,34 +409,101 @@ def evaluate_command(command: str, allowlist: Sequence[str] = ()) -> PolicyResul
     for pattern, why in _DENY_PATTERNS:
         if pattern.search(text):
             return PolicyResult(Verdict.DENY, f"blocked: {why}")
+    parsed = parse_command(text)
+    refused = _refused_redirect(parsed, workspace)
+    if refused:
+        return PolicyResult(Verdict.DENY, f"blocked: {refused}")
+    if parsed.opaque:
+        return PolicyResult(
+            Verdict.NEEDS_APPROVAL,
+            f"impossible to read to the end ({parsed.opaque})",
+            always_ask=True,
+        )
+    protected = _touches_protected(parsed)
+    if protected:
+        return PolicyResult(Verdict.NEEDS_APPROVAL, protected, always_ask=True)
     for pattern, why in _DESTRUCTIVE_PATTERNS:
         if pattern.search(text):
             return PolicyResult(Verdict.NEEDS_APPROVAL, f"destructive: {why}")
-    if allowlist and not command_allowlisted(text, allowlist):
+    if allowlist and not command_allowlisted(text, allowlist, workspace=workspace):
         return PolicyResult(
             Verdict.NEEDS_APPROVAL, "not on this workspace's command allowlist"
         )
     return PolicyResult(Verdict.ALLOW, "ordinary command")
 
 
-def command_allowlisted(command: str, allowlist: Sequence[str]) -> bool:
-    """Whether every part of a command chain starts with an allowed prefix.
+def _program_words(item: SimpleCommand) -> list[str] | None:
+    """A command's words as a prefix is compared with them, or None if it cannot be.
 
-    ``npm test && rm x`` is two commands; allowing ``npm test`` must not allow
-    what is chained after it.
+    Harmless variables in front are dropped, and any other refuses the command.
+    ``python.exe`` and ``.venv/Scripts/python`` are ``python``. ``evil/pytest`` stays
+    what it is.
     """
 
-    parts = [
-        part.strip() for part in re.split(r"&&|\|\||;|\||\n", command) if part.strip()
-    ]
-    prefixes = [item.strip().lower() for item in allowlist if item.strip()]
-    return bool(parts) and all(
-        any(
-            part.lower() == prefix or part.lower().startswith(prefix + " ")
-            for prefix in prefixes
-        )
-        for part in parts
-    )
+    words = list(item.words)
+    while words:
+        assignment = _ASSIGNMENT.match(words[0])
+        if assignment is None:
+            break
+        if assignment.group(1) not in _SAFE_ENV:
+            return None
+        words.pop(0)
+    if not words:
+        return None
+    lowered = [word.lower() for word in words]
+    environment = _ENV_PROGRAM.match(words[0].replace("\\", "/"))
+    if environment:
+        lowered[0] = (environment.group(1) or environment.group(2)).lower()
+    elif lowered[0].endswith((".exe", ".cmd")):
+        lowered[0] = lowered[0].rsplit(".", 1)[0]
+    return lowered
+
+
+def command_allowlisted(
+    command: str,
+    allowlist: Sequence[str],
+    *,
+    workspace: Path | None = None,
+) -> bool:
+    """Whether every part of a command is on the list, and stays in the workspace.
+
+    ``npm test && rm x`` is two commands, and so are ``npm test $(rm x)`` and
+    ``npm test `rm x```: allowing ``npm test`` allows none of what comes with it. Nor
+    does it allow ``pytest > ../../x``. What cannot be read, or depends on a variable
+    that could point anywhere, is not on any list.
+    """
+
+    prefixes = [item.lower().split() for item in allowlist if item.strip()]
+    parsed = parse_command(command.strip())
+    if not prefixes or not parsed.commands or parsed.opaque:
+        return False
+    if _touches_protected(parsed):
+        return False
+    depth = 0
+    for item in parsed.commands:
+        words = _program_words(item)
+        if words is None or item.expands:
+            return False
+        if not any(words[: len(prefix)] == prefix for prefix in prefixes):
+            return False
+        if words[0] == "git" and any(w.startswith(_GIT_RISKY_FLAGS) for w in words):
+            return False
+        arguments = item.words[len(item.words) - len(words) + 1 :]
+        for path in _paths_in(arguments):
+            if _escapes(path, depth=depth, workspace=workspace):
+                return False
+        for _, target in item.redirects:
+            if _escapes(target, depth=depth, workspace=workspace):
+                return False
+        if words[0] == "cd":
+            # Bare `cd` goes home, and `cd -` wherever it was before.
+            if len(arguments) != 1 or arguments[0] == "-":
+                return False
+            target = arguments[0].replace("\\", "/")
+            if target.startswith("/") or _DRIVE.match(target):
+                return False
+            depth = _depth_after(target, depth)
+    return True
 
 
 def review_detail(result: PolicyResult) -> str:

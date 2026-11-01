@@ -130,7 +130,11 @@ async def test_network_rejection_prevents_execution():
         "renamed-helper --opaque-arguments",
     ],
 )
-async def test_nonisolated_host_commands_always_require_network_permission(command):
+async def test_a_host_command_is_not_asked_about_the_network_it_might_use(command):
+    # Any of these could open a socket, and a trusted host cannot stop them. Asking
+    # about every command could not stop them either, and it taught people to click
+    # through a question they could not answer. ADR-048 records the trade-off, and the
+    # app shows the sandbox tier so this limit stays visible.
     sandbox = _RecordingSandbox()
     sandbox.network_isolated = False
     approvals: list[str] = []
@@ -148,9 +152,9 @@ async def test_nonisolated_host_commands_always_require_network_permission(comma
         ),
     )
 
-    assert not result.ok
-    assert approvals == ["network"]
-    assert sandbox.calls == []
+    assert result.ok
+    assert approvals == []
+    assert len(sandbox.calls) == 1
 
 
 @pytest.mark.asyncio

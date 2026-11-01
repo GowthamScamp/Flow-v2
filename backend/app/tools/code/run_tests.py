@@ -15,9 +15,15 @@ from typing import Any, ClassVar
 
 from ..base import Tool, ToolContext, ToolResult
 from .execution import execute_command
-from .gate import gate_command, gate_network, gate_unrecognized_command
+from .gate import (
+    gate_command,
+    gate_listed_command,
+    gate_network,
+    gate_unrecognized_command,
+)
 from .policy import (
     Verdict,
+    command_allowlisted,
     command_capabilities,
     command_requests_network,
     evaluate_command,
@@ -120,15 +126,30 @@ class RunTestsTool(Tool):
                 "command to run, or the runner (pytest, npm, go, cargo)."
             )
 
-        policy = evaluate_command(command)
+        workspace = Path(ctx.workspace_dir) if ctx.workspace_dir else None
+        policy = evaluate_command(command, workspace=workspace)
         if policy.verdict == Verdict.DENY:
             ctx.current_decision = "denied"
             return ToolResult.failure(
                 f"test command refused by policy — {policy.reason}."
             )
 
+        listed = bool(ctx.allowed_commands) and command_allowlisted(
+            command, ctx.allowed_commands, workspace=workspace
+        )
         is_known = raw in _KNOWN or _looks_like_known_test_command(command)
-        if is_known:
+        if policy.always_ask:
+            gate = await gate_unrecognized_command(
+                ctx,
+                command=command,
+                kind="protected_command",
+                detail=review_detail(policy),
+                capability="code_execution",
+            )
+            listed = True  # just answered; nothing else needs asking
+        elif listed:
+            gate = gate_listed_command(ctx, "code_execution")
+        elif is_known:
             gate = await gate_command(
                 ctx,
                 needs_approval=policy.verdict == Verdict.NEEDS_APPROVAL,
@@ -162,21 +183,23 @@ class RunTestsTool(Tool):
             )
         if gate is not None:
             return gate
-        for capability in command_capabilities(command):
-            capability_gate = await gate_command(
-                ctx,
-                needs_approval=False,
-                summary=command,
-                detail=f"This test command requires the '{capability}' capability.",
-                kind=capability,
-                capability=capability,
-            )
-            if capability_gate is not None:
-                return capability_gate
+        if not listed:
+            for capability in command_capabilities(command):
+                capability_gate = await gate_command(
+                    ctx,
+                    needs_approval=False,
+                    summary=command,
+                    detail=(
+                        f"This test command requires the '{capability}' capability."
+                    ),
+                    kind=capability,
+                    capability=capability,
+                )
+                if capability_gate is not None:
+                    return capability_gate
 
-        network = not bool(
-            getattr(ctx.sandbox, "network_isolated", False)
-        ) or command_requests_network(command)
+        # Only a command that may need the network asks about it (run_command).
+        network = not listed and command_requests_network(command)
         if network:
             network_gate = await gate_network(ctx, command=command)
             if network_gate is not None:

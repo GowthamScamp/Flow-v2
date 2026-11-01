@@ -343,6 +343,7 @@ class AgentLoop:
         timeout_seconds: float = 60.0,
         approval_timeout_seconds: float = 600.0,
         command_allowlist: tuple[str, ...] = (),
+        allowed_commands: tuple[str, ...] = (),
     ) -> None:
         self._tools.configure_runtime(
             session_id=session_id,
@@ -350,6 +351,7 @@ class AgentLoop:
             timeout_seconds=timeout_seconds,
             approval_timeout_seconds=approval_timeout_seconds,
             command_allowlist=command_allowlist,
+            allowed_commands=allowed_commands,
         )
 
     def set_file_change_callback(self, callback: FileChangeCallback | None) -> None:
