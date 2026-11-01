@@ -22,7 +22,6 @@ RUNTIME_IMAGES = {
     "rust": "rust:1.88-bookworm",
     "python": DEFAULT_IMAGE,
 }
-_MAX_OUTPUT_CHARS = 40_000
 _PROBE_TTL_S = 60.0
 _probe_cache: tuple[float, bool] | None = None
 
@@ -147,6 +146,7 @@ class DockerSandbox(Sandbox):
         name = f"flow-{uuid.uuid4().hex[:16]}"
         proc = await asyncio.create_subprocess_exec(
             *self._docker_argv(command, network=network, name=name),
+            stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             env=scrubbed_environment(),
@@ -211,12 +211,3 @@ async def _kill_container(name: str) -> None:
         logging.getLogger(__name__).warning(
             "Handled failure in _kill_container", exc_info=True
         )
-
-
-def _cap(text: str) -> str:
-    if len(text) <= _MAX_OUTPUT_CHARS:
-        return text
-    return (
-        text[:_MAX_OUTPUT_CHARS]
-        + f"\n[output truncated — {len(text) - _MAX_OUTPUT_CHARS} more chars]"
-    )

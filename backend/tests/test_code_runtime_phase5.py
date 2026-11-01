@@ -238,11 +238,7 @@ async def test_checks_run_in_the_sandbox_and_failures_become_feedback(
 ) -> None:
     sandbox = LocalSandbox(tmp_path, allow_host_execution=True)
     ok = "exit 0" if sys.platform == "win32" else "true"
-    fail = (
-        "Write-Output 'boom'; exit 2"
-        if sys.platform == "win32"
-        else "echo boom; exit 2"
-    )
+    fail = "echo boom; exit 2"
     results = await run_checks(sandbox, [Check("good", ok), Check("bad", fail)])
     assert [r.ok for r in results] == [True, False]
     message = feedback_message(results, 1, 2)
@@ -327,12 +323,7 @@ async def test_commands_on_a_pty_stream_and_report_their_exit_code(
     tmp_path: Path,
 ) -> None:
     sandbox = LocalSandbox(tmp_path, allow_host_execution=True, use_pty=True)
-    command = (
-        "Write-Output 'hello pty'; exit 3"
-        if sys.platform == "win32"
-        else "echo hello pty; exit 3"
-    )
-    result = await sandbox.run(command, timeout_s=60)
+    result = await sandbox.run("echo hello pty; exit 3", timeout_s=60)
     assert "hello pty" in result.stdout
     assert "\x1b" not in result.stdout
     assert result.exit_code == 3
@@ -341,8 +332,7 @@ async def test_commands_on_a_pty_stream_and_report_their_exit_code(
 @pytest.mark.skipif(not pty_available(), reason="no pseudo-terminal support")
 async def test_a_pty_command_that_runs_too_long_is_killed(tmp_path: Path) -> None:
     sandbox = LocalSandbox(tmp_path, allow_host_execution=True, use_pty=True)
-    command = "Start-Sleep -Seconds 30" if sys.platform == "win32" else "sleep 30"
-    result = await sandbox.run(command, timeout_s=2)
+    result = await sandbox.run("sleep 30", timeout_s=2)
     assert result.timed_out
 
 

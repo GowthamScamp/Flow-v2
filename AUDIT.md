@@ -21,10 +21,11 @@ UX · **P3** polish. Every issue has an ID; `Status` is updated as phases land.
   The largest missing pieces are the Anthropic provider, chat branching and attachments, the real terminal and
   per-hunk review, the WebGL code graph, and the orchestrated research pipeline.
 
-**Status (2026-11-01).** 150 defects are logged (B-001 – B-150). B-131 – B-136 were found while building the
+**Status (2026-11-01).** 153 defects are logged (B-001 – B-153). B-131 – B-136 were found while building the
 owner's review of 2026-10-30 (ADR-040 – ADR-042), and B-137 – B-144 in its live runs with the owner's Tavily key,
 on OpenRouter and on a local `qwen3.5:2b`. B-145 is a set of dependency advisories published since the last audit.
-B-146 – B-150 were found reviewing the code map on a real repository (ADR-044). All are fixed except:
+B-146 – B-150 were found reviewing the code map on a real repository (ADR-044), and B-151 – B-153 in the first
+evaluation of the coding agent (ADR-045). All are fixed except:
 
 - B-029, the LICENSE, which is the owner's decision.
 - B-114 and B-145's Pillow, an accepted exception that no code path reaches, until fastembed allows Pillow 13.
@@ -459,6 +460,9 @@ by a test that failed before the fix, or, for B-089, in the production build.
 | B-148 | P2 | Code map | The Folders level sized folders by links, so `frontend` (221 files) was an unlabelled speck, and stacked everything unlinked in one column. | Reviewing the map on this repository | `codeGraph.test.ts` | Fixed (2026-11-01): sized by files, always labelled, a grid for what has no links. |
 | B-149 | P3 | Code map | Jumping to a symbol zoomed in so far that the neighbours it opened to show were off screen, and a list row removed while focused left its highlight behind. | Reviewing the map on this repository | `CodeMap.test.tsx` | Fixed (2026-11-01): a map small enough to see whole stays whole. |
 | B-150 | P3 | Evaluation | The code map's frame-rate check measured about 25 dots, not the 1,500-node cap it is named for: once large repositories began opening on Areas, it stayed on that level and kept reporting a healthy figure. | Reading a failed check's page snapshot | `performance.spec.ts` now selects the Files level and waits for its list | Fixed (2026-11-01): 1,500 nodes at a median 16.7 ms a frame, p95 116.5 ms, in headless software WebGL with an evaluation running on the same machine. |
+| B-151 | P1 | Coding agent | The agent was never told its operating system or shell, and commands ran in Windows PowerShell 5.1, where `&&` is a syntax error and `head` and `mkdir -p` do not exist. Failed shell commands were most of the wasted steps in the first evaluation. | First evaluation on `qwen3.5:2b` | `test_command_environment.py` | Fixed (2026-11-01, ADR-045): Git Bash where it is installed, and the prompt says which. |
+| B-152 | P2 | Coding agent | A command waiting for input hung until its timeout, on a terminal Vitest sat in watch mode the same way, and output kept only its start, so an error at the end of a long test run was lost. A test printing a check mark raised under Python's cp1252 pipe on Windows. | Reading `sandbox/local_sandbox.py` against the design document | `test_command_environment.py` | Fixed (2026-11-01, ADR-045). |
+| B-153 | P2 | Coding agent | `run_tests` required a command, and a small model called it with none or an empty one, which was refused and cost a step. | First evaluation on `qwen3.5:2b` | `test_command_environment.py` | Fixed (2026-11-01): it runs what the project declares. |
 
 ## 6. Spec gaps
 

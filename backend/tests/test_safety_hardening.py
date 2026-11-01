@@ -274,11 +274,10 @@ async def test_untrusted_local_sandbox_refuses_host_execution(tmp_path):
 
 @pytest.mark.asyncio
 async def test_local_timeout_is_wall_clock_not_output_idle_timeout(tmp_path):
+    # Keeps printing, so a timeout that restarted on output would never fire.
     command = (
-        "$end=(Get-Date).AddSeconds(5); "
-        "while ((Get-Date) -lt $end) { "
-        "Write-Output tick; Start-Sleep "
-        "-Milliseconds 100 }"
+        'python -c "import time; '
+        '[(print(1, flush=True), time.sleep(0.1)) for _ in range(50)]"'
     )
     started = time.monotonic()
     result = await LocalSandbox(tmp_path).run(command, timeout_s=1)

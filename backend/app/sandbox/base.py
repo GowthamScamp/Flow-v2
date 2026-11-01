@@ -23,27 +23,41 @@ MAX_OUTPUT_CHARS = 40_000
 
 
 class BoundedText:
-    """Incrementally retain a bounded prefix while still draining a process."""
+    """Keep the start and the end of a process's output while draining all of it.
+
+    Only the start used to be kept, and the end is where a test run or a build says
+    what failed. Two thirds of the limit go to the end for that reason.
+    """
 
     def __init__(self, limit: int = MAX_OUTPUT_CHARS) -> None:
         self.limit = max(1, int(limit))
-        self._buffer = io.StringIO()
-        self._kept = 0
+        self._head_limit = self.limit // 3
+        self._tail_limit = self.limit - self._head_limit
+        self._head = io.StringIO()
+        self._head_kept = 0
+        self._tail = ""
         self._dropped = 0
 
     def append(self, value: str) -> None:
-        remaining = self.limit - self._kept
-        retained = value[: max(0, remaining)]
-        if retained:
-            self._buffer.write(retained)
-            self._kept += len(retained)
-        self._dropped += len(value) - len(retained)
+        room = self._head_limit - self._head_kept
+        if room > 0:
+            start = value[:room]
+            self._head.write(start)
+            self._head_kept += len(start)
+            value = value[room:]
+        if not value:
+            return
+        self._tail += value
+        excess = len(self._tail) - self._tail_limit
+        if excess > 0:
+            self._tail = self._tail[excess:]
+            self._dropped += excess
 
     def value(self) -> str:
-        text = self._buffer.getvalue()
-        if self._dropped:
-            text += f"\n[output truncated — {self._dropped} more chars]"
-        return text
+        head = self._head.getvalue()
+        if not self._dropped:
+            return head + self._tail
+        return f"{head}\n[output truncated — {self._dropped} more chars]\n{self._tail}"
 
 
 @dataclass
@@ -72,6 +86,10 @@ class Sandbox(abc.ABC):
     # False means commands can create sockets regardless of the `network`
     # argument, so every command needs a separate egress policy decision.
     network_isolated: bool = False
+    #: The shell commands run in ("bash" or "powershell") and the system around it,
+    #: which the coding prompt states so the model writes commands that work here.
+    shell: str = "bash"
+    platform: str = "Linux"
 
     @property
     def can_execute(self) -> bool:

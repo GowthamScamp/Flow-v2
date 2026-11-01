@@ -9,20 +9,18 @@ from __future__ import annotations
 
 import asyncio
 import os
-import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
 
 from .base import DEFAULT_TIMEOUT_S, BoundedText, ExecResult, OutputChunk, Sandbox
 from .process import (
-    scrubbed_environment,
+    command_environment,
     stream_process,
     subprocess_group_options,
     terminate_process_tree,
 )
 from .pty_process import PtyProcess, pty_available, strip_terminal_codes
-
-_MAX_OUTPUT_CHARS = 40_000
+from .shell import host_platform, host_shell
 
 
 class LocalSandbox(Sandbox):
@@ -39,9 +37,14 @@ class LocalSandbox(Sandbox):
         self._workspace = Path(workspace_dir).resolve()
         self._workspace.mkdir(parents=True, exist_ok=True)
         self._allow_host_execution = allow_host_execution
+        self._shell = host_shell()
+        self.shell = self._shell.kind
+        self.platform = host_platform()
         # A pseudo-terminal makes programs flush line by line, so output streams
-        # while the command runs rather than all at once when it exits.
-        self._use_pty = use_pty and pty_available()
+        # while the command runs rather than all at once when it exits. Only bash
+        # can close a terminal's input for the command (Shell.argv); under
+        # PowerShell a program asking a question would wait out its timeout.
+        self._use_pty = use_pty and pty_available() and self.shell == "bash"
         self._last_proc: asyncio.subprocess.Process | None = None
         self._last_timed_out = False
         self._last_exit_code: int | None = None
@@ -78,11 +81,12 @@ class LocalSandbox(Sandbox):
             return
 
         proc = await asyncio.create_subprocess_exec(
-            *_shell_argv(command),
+            *self._shell.argv(command),
             cwd=str(self._workspace),
+            stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
-            env=scrubbed_environment(),
+            env=command_environment(),
             **subprocess_group_options(),
         )
         self._last_proc = proc
@@ -101,14 +105,11 @@ class LocalSandbox(Sandbox):
     ) -> AsyncIterator[OutputChunk]:
         """Run on a pseudo-terminal: one merged stream, control codes removed."""
 
-        env = {
-            **scrubbed_environment(),
-            # Plain output for a reader that is not a terminal emulator.
-            "NO_COLOR": "1",
-            "TERM": "dumb",
-            "PYTHONUNBUFFERED": "1",
-        }
-        session = PtyProcess.spawn(_shell_argv(command), cwd=self._workspace, env=env)
+        session = PtyProcess.spawn(
+            self._shell.argv(command),
+            cwd=self._workspace,
+            env=command_environment(),
+        )
         loop = asyncio.get_running_loop()
         deadline = loop.time() + max(0.001, float(timeout_s))
         try:
@@ -163,18 +164,3 @@ class LocalSandbox(Sandbox):
             stderr=stderr,
             timed_out=self._last_timed_out,
         )
-
-
-def _shell_argv(command: str) -> list[str]:
-    if sys.platform == "win32":
-        return ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command]
-    return ["bash", "-c", command]
-
-
-def _cap(text: str) -> str:
-    if len(text) <= _MAX_OUTPUT_CHARS:
-        return text
-    return (
-        text[:_MAX_OUTPUT_CHARS]
-        + f"\n[output truncated — {len(text) - _MAX_OUTPUT_CHARS} more chars]"
-    )

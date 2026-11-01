@@ -1,0 +1,310 @@
+"""What a command meets when the agent runs it, and what the agent is told.
+
+The first evaluation's largest waste was commands written for the wrong shell:
+``cd /workspace && pytest`` and ``head -20`` in PowerShell, on a prompt that never
+said which shell it was. A command that waited for input sat out its timeout, and
+errors at the end of long output were lost.
+"""
+
+from __future__ import annotations
+
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from app.agent.factory import build_coding_loop
+from app.llm.mock_client import MockLLMClient
+from app.prompts.coding import coding_system_prompt
+from app.sandbox import shell as shell_module
+from app.sandbox.base import BoundedText
+from app.sandbox.local_sandbox import LocalSandbox
+from app.sandbox.process import command_environment
+from app.sandbox.pty_process import pty_available
+from app.sandbox.shell import POWERSHELL, Shell, git_bash_candidates, host_shell
+from app.tools.base import ApprovalDecision, ApprovalMode, ToolContext
+from app.tools.code.run_tests import RunTestsTool, detect_test_command
+
+
+def _touch(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("", encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize(
+    "git",
+    ["Git/cmd/git.exe", "Git/bin/git.exe", "Git/mingw64/bin/git.exe"],
+)
+def test_git_bash_is_found_beside_git(tmp_path: Path, git: str) -> None:
+    bash = _touch(tmp_path / "Git" / "bin" / "bash.exe")
+    found = [c for c in git_bash_candidates(str(tmp_path / git), {}) if c.is_file()]
+    assert found[0] == bash
+
+
+def test_git_bash_is_found_in_the_usual_folders_without_git_on_path(
+    tmp_path: Path,
+) -> None:
+    bash = _touch(tmp_path / "Git" / "bin" / "bash.exe")
+    found = git_bash_candidates(None, {"ProgramFiles": str(tmp_path)})
+    assert bash in found
+
+
+def test_the_wsl_launcher_is_never_taken_for_git_bash(tmp_path: Path) -> None:
+    # System32\bash.exe is on PATH and starts a different machine.
+    system32 = tmp_path / "Windows" / "System32"
+    wsl = _touch(system32 / "bash.exe")
+    found = git_bash_candidates(None, {"SystemRoot": str(tmp_path / "Windows")})
+    assert wsl not in found
+
+
+def test_windows_falls_back_to_powershell_without_git_bash(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(shell_module, "find_git_bash", lambda: None)
+    assert host_shell() is POWERSHELL
+
+
+def test_windows_prefers_git_bash(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(shell_module, "find_git_bash", lambda: r"C:\Git\bin\bash.exe")
+    assert host_shell() == Shell("bash", r"C:\Git\bin\bash.exe")
+
+
+def test_bash_closes_input_for_the_whole_command() -> None:
+    argv = Shell("bash", "bash").argv("cat")
+    assert argv[:2] == ["bash", "-c"]
+    assert argv[2].startswith("exec </dev/null\n")
+    assert argv[2].endswith("cat")
+
+
+needs_bash = pytest.mark.skipif(
+    host_shell().kind != "bash", reason="commands here run in PowerShell"
+)
+
+
+@needs_bash
+@pytest.mark.asyncio
+async def test_the_commands_models_write_work(tmp_path: Path) -> None:
+    box = LocalSandbox(tmp_path)
+    result = await box.run(
+        "mkdir -p a/b && echo 'one two' > a/b/f.txt && head -1 a/b/f.txt | tr a-z A-Z",
+        timeout_s=30,
+    )
+    assert result.exit_code == 0, result.stderr
+    assert "ONE TWO" in result.stdout
+
+
+@needs_bash
+@pytest.mark.asyncio
+async def test_quotes_reach_a_windows_program_intact(tmp_path: Path) -> None:
+    box = LocalSandbox(tmp_path)
+    program = "import sys; print(sys.argv[1])"
+    result = await box.run(f'python -c "{program}" "two words"', timeout_s=30)
+    assert result.exit_code == 0, result.stderr
+    assert "two words" in result.stdout
+
+
+def _boxes(tmp_path: Path) -> list[LocalSandbox]:
+    boxes = [LocalSandbox(tmp_path)]
+    if pty_available() and host_shell().kind == "bash":
+        boxes.append(LocalSandbox(tmp_path, use_pty=True))
+    return boxes
+
+
+@pytest.mark.asyncio
+async def test_a_command_asking_a_question_ends_at_once(tmp_path: Path) -> None:
+    for box in _boxes(tmp_path):
+        started = time.monotonic()
+        result = await box.run('python -c "input()"', timeout_s=60)
+        assert not result.timed_out
+        assert result.exit_code not in (0, None)
+        assert "EOF" in result.stdout + result.stderr
+        assert time.monotonic() - started < 45
+
+
+@pytest.mark.asyncio
+async def test_output_that_is_not_ascii_survives_a_windows_program(
+    tmp_path: Path,
+) -> None:
+    # On a pipe Python writes cp1252 on Windows, where this raises and the test
+    # run being checked falls over for a reason that has nothing to do with it.
+    for box in _boxes(tmp_path):
+        result = await box.run(
+            "python -c \"print('passed \\u2713')\"",
+            timeout_s=30,
+        )
+        assert result.exit_code == 0, result.stderr
+        assert "passed \u2713" in result.stdout
+
+
+def test_commands_get_plain_output_and_no_secrets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("FLOW_TEST_API_KEY", "not-for-commands")
+    monkeypatch.setenv("FORCE_COLOR", "3")
+    env = command_environment()
+    assert "FLOW_TEST_API_KEY" not in env
+    assert "FORCE_COLOR" not in env
+    assert env["NO_COLOR"] == "1"
+    assert env["GIT_PAGER"] == "cat"
+    assert env["GIT_TERMINAL_PROMPT"] == "0"
+    # Vitest and Create React App wait in watch mode on a terminal without it.
+    assert env["CI"] == "1"
+
+
+def test_long_output_keeps_its_start_and_its_end() -> None:
+    output = BoundedText(limit=30)
+    output.append("START-of-the-output-")
+    output.append("x" * 1_000)
+    output.append("-FAILED at the end")
+
+    text = output.value()
+    assert text.startswith("START")
+    assert text.endswith("FAILED at the end")
+    assert "more chars" in text
+    assert len(text) < 100
+
+
+def test_short_output_is_left_alone() -> None:
+    output = BoundedText(limit=30)
+    output.append("all ")
+    output.append("fine")
+    assert output.value() == "all fine"
+
+
+def test_the_prompt_says_which_shell_and_platform(tmp_path: Path) -> None:
+    prompt = coding_system_prompt(tmp_path, shell="bash", platform="Windows")
+    assert "Windows" in prompt
+    assert "Git Bash" in prompt
+    assert "relative" in prompt
+    assert "python3" in prompt
+
+
+def test_the_prompt_warns_about_powershell_syntax(tmp_path: Path) -> None:
+    prompt = coding_system_prompt(tmp_path, shell="powershell", platform="Windows")
+    assert "PowerShell" in prompt
+    assert "&&" in prompt
+    assert "Git Bash" not in prompt
+
+
+def test_the_prompt_says_bash_elsewhere(tmp_path: Path) -> None:
+    prompt = coding_system_prompt(tmp_path, shell="bash", platform="Linux")
+    assert "Linux" in prompt
+    assert "Git Bash" not in prompt
+
+
+def test_the_prompt_says_when_commands_are_off(tmp_path: Path) -> None:
+    prompt = coding_system_prompt(
+        tmp_path, shell="bash", platform="Windows", can_execute=False
+    )
+    assert "turned off" in prompt
+    assert "Git Bash" not in prompt
+
+
+def test_the_prompt_says_whether_this_is_a_git_repository(tmp_path: Path) -> None:
+    plain = coding_system_prompt(tmp_path, shell="bash", platform="Linux")
+    assert "not a git repository" in plain
+    (tmp_path / ".git").mkdir()
+    repo = coding_system_prompt(tmp_path, shell="bash", platform="Linux")
+    assert "not a git repository" not in repo
+
+
+def test_the_prompt_does_not_carry_this_machines_folder(tmp_path: Path) -> None:
+    # It names the user's home to any cloud provider, and a stable prompt keeps
+    # Ollama's cache between workspaces.
+    prompt = coding_system_prompt(tmp_path, shell="bash", platform="Windows")
+    assert str(tmp_path) not in prompt
+    assert tmp_path.as_posix() not in prompt
+
+
+def test_the_real_agent_is_told_about_its_own_sandbox(tmp_path: Path) -> None:
+    box = LocalSandbox(tmp_path, allow_host_execution=False)
+    loop = build_coding_loop(workspace_dir=tmp_path, llm=MockLLMClient(), sandbox=box)
+    assert "turned off" in str(loop.history[0].content)
+
+
+async def _yes(_request: object) -> ApprovalDecision:
+    return ApprovalDecision.approve()
+
+
+def _ctx(tmp_path: Path) -> ToolContext:
+    return ToolContext(
+        workspace_dir=str(tmp_path),
+        sandbox=LocalSandbox(tmp_path),
+        approval_mode=ApprovalMode.AUTO,
+        approve=_yes,
+    )
+
+
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [
+        ({"package.json": '{"scripts": {"test": "node --test"}}'}, "npm test"),
+        (
+            {"package.json": '{"scripts": {"test": "echo \\"no test specified\\""}}'},
+            None,
+        ),
+        ({"pyproject.toml": ""}, "python -m pytest -q"),
+        ({"pytest.ini": ""}, "python -m pytest -q"),
+        ({"tests/test_a.py": ""}, "python -m pytest -q"),
+        ({"test_a.py": ""}, "python -m pytest -q"),
+        ({"Cargo.toml": ""}, "cargo test"),
+        ({"go.mod": ""}, "go test ./..."),
+        ({"Makefile": "test:\n\techo hi\n"}, "make test"),
+        ({"Makefile": "build:\n\techo hi\n"}, None),
+        ({"notes.txt": ""}, None),
+    ],
+)
+def test_the_projects_test_command_is_found(
+    tmp_path: Path, files: dict[str, str], expected: str | None
+) -> None:
+    for name, content in files.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+    assert detect_test_command(tmp_path) == expected
+
+
+def test_a_broken_manifest_is_not_a_crash(tmp_path: Path) -> None:
+    (tmp_path / "package.json").write_text("{ not json", encoding="utf-8")
+    assert detect_test_command(tmp_path) is None
+
+
+def test_run_tests_needs_no_command_from_the_model() -> None:
+    parameters = RunTestsTool().schema()["parameters"]
+    assert "command" not in parameters.get("required", [])
+    assert "minLength" not in parameters["properties"]["command"]
+
+
+@pytest.mark.parametrize("args", [{}, {"command": ""}, {"command": "   "}])
+@pytest.mark.asyncio
+async def test_run_tests_runs_the_projects_own_tests(
+    tmp_path: Path, args: dict[str, str]
+) -> None:
+    (tmp_path / "test_ok.py").write_text(
+        "def test_ok():\n    assert True\n", encoding="utf-8"
+    )
+    result = await RunTestsTool().execute(args, _ctx(tmp_path))
+    assert result.ok, result.error
+    assert "python -m pytest -q" in (result.output or "")
+    assert "1 passed" in (result.output or "")
+
+
+@pytest.mark.asyncio
+async def test_run_tests_says_when_it_cannot_tell(tmp_path: Path) -> None:
+    result = await RunTestsTool().execute({}, _ctx(tmp_path))
+    assert not result.ok
+    assert "command" in (result.error or "")
+
+
+@pytest.mark.asyncio
+async def test_naming_pytest_uses_the_active_python(tmp_path: Path) -> None:
+    (tmp_path / "test_ok.py").write_text(
+        "def test_ok():\n    assert True\n", encoding="utf-8"
+    )
+    result = await RunTestsTool().execute({"command": "pytest"}, _ctx(tmp_path))
+    assert result.ok, result.error
+    assert "1 passed" in (result.output or "")

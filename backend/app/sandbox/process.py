@@ -81,6 +81,31 @@ def scrubbed_environment(source: dict[str, str] | None = None) -> dict[str, str]
     }
 
 
+def command_environment() -> dict[str, str]:
+    """The environment for a command the agent runs: nothing to wait on or to read.
+
+    No credentials. ``CI`` keeps test runners out of watch mode, which Vitest and
+    Create React App enter on a terminal and then wait in until the timeout. The
+    pager and credential prompts would wait the same way. ``PYTHONIOENCODING``
+    stops Python writing cp1252 on a Windows pipe, where a test printing a check
+    mark raises for a reason that has nothing to do with what is being tested.
+    """
+
+    env = scrubbed_environment()
+    env.pop("FORCE_COLOR", None)
+    return {
+        **env,
+        "CI": "1",
+        "GIT_PAGER": "cat",
+        "GIT_TERMINAL_PROMPT": "0",
+        "NO_COLOR": "1",
+        "PAGER": "cat",
+        "PYTHONIOENCODING": "utf-8",
+        "PYTHONUNBUFFERED": "1",
+        "TERM": "dumb",
+    }
+
+
 class ProcessGroupOptions(TypedDict, total=False):
     creationflags: int
     start_new_session: bool

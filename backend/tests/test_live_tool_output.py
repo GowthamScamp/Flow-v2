@@ -86,12 +86,13 @@ async def test_approval_inherits_active_tool_call_id() -> None:
     assert observed == ["call-approval-7"]
 
 
-def test_incremental_output_buffer_retains_a_bounded_prefix() -> None:
+def test_incremental_output_buffer_stays_bounded() -> None:
     output = BoundedText(limit=10)
-    for value in ("12345", "67890", "discarded"):
+    for value in ("12345", "67890", "the end"):
         output.append(value)
 
     text = output.value()
-    assert text.startswith("1234567890")
-    assert "9 more chars" in text
+    assert text.startswith("123")
+    assert text.endswith("the end")
+    assert "7 more chars" in text
     assert len(text) < 100

@@ -1057,3 +1057,24 @@ Short ADR-style records of significant choices made during the production overha
   - Small: copy a path, Ask in chat on an area, the level and filters remembered per workspace.
 - **Consequences:** a file's links are still found from imports and names, so the panel says a dynamic call can
   be missed. Rejected: a treemap for folders, and restoring path finding or the removed switchers.
+
+## ADR-045 — Commands run in Git Bash on Windows, and the agent is told where it is
+
+- **Status:** Implemented (2026-11-01), Phase 1 of the coding agent plan, reordered from the first evaluation runs.
+- **Context:** the first runs on a real model showed edits and tool calls were mostly fine and the wasted steps
+  were shell commands. The model assumes Linux (`cd /workspace && pytest`, `head -20`, `/tmp/...`), commands ran in
+  Windows PowerShell 5.1, where `&&` is not valid syntax, and the prompt never said which shell it was.
+  `ts-fix-slugify` spent 11 of its 17 steps this way and stopped when every call in a row failed.
+- **Decision:** on Windows, commands run in Git Bash when Git for Windows is installed, and in PowerShell when it is
+  not. It is found beside `git` and in the usual install folders, never as `bash` on PATH: System32's `bash.exe`
+  starts WSL, a different machine. The workbench terminal stays PowerShell, since that is the person's own shell.
+- **Decision:** the coding prompt states the platform, the shell, whether the folder is a git repository and whether
+  commands can run at all, and PowerShell's traps when that is the shell. It gives no absolute path: that would name
+  the user's home to a cloud provider, and a prompt that differs by folder cannot share Ollama's cache.
+- **Decision:** nothing a command does can wait on a person. Input is closed, on a terminal too (`exec </dev/null`,
+  which is why a terminal is only used under bash). `CI=1` keeps test runners out of watch mode, and pagers and
+  credential prompts are off.
+- **Decision:** `run_tests` needs no command: it runs what the project declares, and says so. Naming `pytest` goes
+  through `python -m` so the active environment's runs. Long output keeps its start and, with twice the room, its end.
+- **Consequences:** `CI=1` makes a few tools stricter, such as Jest refusing to write new snapshots. That matches
+  what a project's own CI does, and a test that behaves differently under it would fail there too.

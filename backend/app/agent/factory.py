@@ -241,7 +241,13 @@ def build_coding_loop(
     return AgentLoop(
         llm=llm or build_llm_client(),
         tools=registry,
-        system_prompt=coding_system_prompt(ws, graph_available=graph_available),
+        system_prompt=coding_system_prompt(
+            ws,
+            graph_available=graph_available,
+            shell=box.shell,
+            platform=box.platform,
+            can_execute=box.can_execute,
+        ),
         budget=budget,
         temperature=temperature,
         max_tokens=max_tokens,

@@ -7,6 +7,10 @@ a first-class step for the coding mode's explore→plan→verify discipline.
 
 from __future__ import annotations
 
+import asyncio
+import json
+import re
+from pathlib import Path
 from typing import Any, ClassVar
 
 from ..base import Tool, ToolContext, ToolResult
@@ -24,8 +28,10 @@ DEFAULT_TIMEOUT_S = 300
 
 # Recognized runners the model may name; anything else must go via run_command.
 _KNOWN = {
-    "pytest": "pytest -q",
-    "python": "pytest -q",
+    # Through Python, so the active environment's pytest runs with the project's
+    # folder importable; a bare `pytest` may be another install, or none.
+    "pytest": "python -m pytest -q",
+    "python": "python -m pytest -q",
     "npm": "npm test",
     "node": "npm test",
     "jest": "npx jest",
@@ -35,11 +41,44 @@ _KNOWN = {
 }
 
 
+def detect_test_command(workspace: Path) -> str | None:
+    """The command that runs this project's tests, from the files declaring it."""
+
+    try:
+        manifest = json.loads((workspace / "package.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        manifest = None
+    if isinstance(manifest, dict):
+        scripts = manifest.get("scripts")
+        test = scripts.get("test") if isinstance(scripts, dict) else None
+        if isinstance(test, str) and "no test specified" not in test:
+            return "npm test"
+    markers = ("pyproject.toml", "pytest.ini", "setup.py", "tox.ini", "conftest.py")
+    if (
+        any((workspace / name).is_file() for name in markers)
+        or any((workspace / name).is_dir() for name in ("tests", "test"))
+        or any(workspace.glob("test_*.py"))
+    ):
+        return "python -m pytest -q"
+    if (workspace / "Cargo.toml").is_file():
+        return "cargo test"
+    if (workspace / "go.mod").is_file():
+        return "go test ./..."
+    try:
+        makefile = (workspace / "Makefile").read_text(
+            encoding="utf-8", errors="replace"
+        )
+    except OSError:
+        return None
+    return "make test" if re.search(r"^test\s*:", makefile, re.MULTILINE) else None
+
+
 class RunTestsTool(Tool):
     name = "run_tests"
     description = (
-        "Run the project's tests in the sandbox and return the results. Give the "
-        "runner (pytest, npm, jest, vitest, go, cargo) or a full test command."
+        "Run the project's tests and return the results. Leave out command to run "
+        "them the way the project declares; give a runner (pytest, npm, jest, vitest, "
+        "go, cargo) or a full test command to run something narrower."
     )
     requires_approval = True
     parameters: ClassVar[dict[str, object]] = {
@@ -47,10 +86,10 @@ class RunTestsTool(Tool):
         "properties": {
             "command": {
                 "type": "string",
-                "minLength": 1,
                 "maxLength": 32_768,
                 "description": (
-                    "A test runner name (e.g. 'pytest') or a full test command."
+                    "A test runner name (e.g. 'pytest') or a full test command. "
+                    "Optional."
                 ),
             },
             "timeout_s": {
@@ -60,16 +99,23 @@ class RunTestsTool(Tool):
                 "description": f"Max seconds (default {DEFAULT_TIMEOUT_S}).",
             },
         },
-        "required": ["command"],
     }
 
     async def execute(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         if ctx.sandbox is None:
             return ToolResult.failure("no sandbox is configured for this run.")
-        raw = str(args["command"]).strip()
-        command = _KNOWN.get(raw, raw)
+        raw = str(args.get("command") or "").strip()
+        detected = None
+        if not raw and ctx.workspace_dir:
+            detected = await asyncio.to_thread(
+                detect_test_command, Path(ctx.workspace_dir)
+            )
+        command = detected or _KNOWN.get(raw, raw)
         if not command:
-            return ToolResult.failure("no test command given.")
+            return ToolResult.failure(
+                "this project does not declare how to run its tests. Name the "
+                "command to run, or the runner (pytest, npm, go, cargo)."
+            )
 
         policy = evaluate_command(command)
         if policy.verdict == Verdict.DENY:
@@ -142,6 +188,8 @@ class RunTestsTool(Tool):
         if result.timed_out:
             return ToolResult.failure(f"tests timed out after {timeout_s}s\n{body}")
         header = f"tests exited with code {result.exit_code}"
+        if detected:
+            header += f" (ran {detected})"
         text = f"{header}\n{body}" if body else f"{header}\n(no output)"
         return ToolResult.success(text) if result.ok else ToolResult.failure(text)
 
@@ -162,12 +210,11 @@ _TEST_COMMANDS = (
     r"^npx\s+(?:jest|vitest)(?:\s|$)",
     r"^go\s+test(?:\s|$)",
     r"^cargo\s+test(?:\s|$)",
+    r"^make\s+test(?:\s|$)",
 )
 
 
 def _looks_like_known_test_command(command: str) -> bool:
-    import re
-
     if re.search(r"(?:&&|\|\||[;&|<>`]|\$\(|\r|\n)", command):
         return False
     return any(re.search(pattern, command, re.IGNORECASE) for pattern in _TEST_COMMANDS)
