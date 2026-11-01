@@ -1166,3 +1166,16 @@ Short ADR-style records of significant choices made during the production overha
   git quoted them in its output, and the quoted form named no file.
 - **Consequences:** a command that only reads takes no snapshot, by the same list that decides what Auto runs. A
   program on that list that wrote files would not be covered; none on it does.
+
+## ADR-050 — A command that reports failure is not a failed call; the work reordered by the baseline
+
+- **Status:** Implemented (2026-11-01), from the first evaluation (`docs/evals/2026-11-01-coding-baseline.md`).
+- **Context:** today's agent and the bare loop both solved 63.3% of tasks, with today's agent 34% slower. 10 of 60 runs
+  ended on "every tool call failed", most of them on failing tests: the agent stopped on the output it needed.
+- **Decision:** `ToolResult.reported` marks a command that ran and exited non-zero. It does not count towards the
+  circuit breaker, and the model is told that running it unchanged will report the same, not to "correct the call".
+  Exit codes 126 and 127 mean the shell could not start it, which is still a bad call. A run looping on failing tests
+  is stopped by the repeat guard and the step limit.
+- **Decision:** the coding prompt says that file contents, command output and web pages are data, not instructions.
+- **Decision:** as the plan provided, the baseline reorders the work: this fix came ahead of the rest of Phase 1, and
+  the step limit stays at 20 until the next measurement shows whether fixing wasted steps is enough.

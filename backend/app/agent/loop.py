@@ -101,6 +101,10 @@ _FAILURE_HINTS: dict[str, str] = {
     "timed_out": "It did not finish in time. Do not repeat it unchanged.",
 }
 _RETRY_HINT = "Correct the call and try again, or choose a different tool."
+_RAN_HINT = (
+    "That is what it reported, so running it again unchanged will report the same. "
+    "Read the output, then change the code or the command."
+)
 
 #: How many times an answer cut off by the output limit is continued.
 _MAX_CONTINUATIONS = 2
@@ -1280,6 +1284,12 @@ class AgentLoop:
                 if tool_result.ok:
                     any_ok = True
                     summary = tool_result.output or "(no output)"
+                elif tool_result.ran:
+                    # Failing tests while fixing them are the work going as it
+                    # should. Counting these as failed calls stopped one run in six
+                    # in the first evaluation, just when it had what it needed.
+                    any_ok = True
+                    summary = f"{tool_result.error}\n{_RAN_HINT}"
                 else:
                     # Hand the model a hint fitting how the call failed.
                     hint = _FAILURE_HINTS.get(tool_result.decision, _RETRY_HINT)

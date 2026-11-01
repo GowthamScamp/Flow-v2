@@ -217,7 +217,11 @@ class RunTestsTool(Tool):
         if detected:
             header += f" (ran {detected})"
         text = f"{header}\n{body}" if body else f"{header}\n(no output)"
-        return ToolResult.success(text) if result.ok else ToolResult.failure(text)
+        return (
+            ToolResult.success(text)
+            if result.ok
+            else ToolResult.reported(text, result.exit_code)
+        )
 
 
 def _int(value: Any, fallback: int) -> int:

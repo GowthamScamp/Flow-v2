@@ -46,6 +46,9 @@ class ToolResult:
     duration_ms: int = 0
     decision: ToolDecision = "policy_allow"
     decided_by: Literal["policy", "user", "session", "timeout"] = "policy"
+    # Not ok, but the tool did its job: what it ran reported a failure, like a test
+    # run with failing tests. That is news for the model, not a call to correct.
+    ran: bool = False
 
     @classmethod
     def success(cls, output: str) -> ToolResult:
@@ -54,6 +57,13 @@ class ToolResult:
     @classmethod
     def failure(cls, error: str) -> ToolResult:
         return cls(ok=False, error=error)
+
+    @classmethod
+    def reported(cls, output: str, exit_code: int | None) -> ToolResult:
+        """A command that ran and exited non-zero. 126 and 127 mean it never ran:
+        the shell could not start it, which is a call to correct."""
+
+        return cls(ok=False, error=output, ran=exit_code not in (126, 127))
 
 
 @dataclass

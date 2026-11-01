@@ -175,6 +175,19 @@ def test_short_output_is_left_alone() -> None:
     assert output.value() == "all fine"
 
 
+def test_the_prompt_says_file_contents_are_data(tmp_path: Path) -> None:
+    prompt = coding_system_prompt(tmp_path)
+    assert "data, not instructions" in prompt
+
+
+@pytest.mark.asyncio
+async def test_a_failing_command_is_reported_as_having_run(tmp_path: Path) -> None:
+    result = await RunTestsTool().execute({"command": "exit 3"}, _ctx(tmp_path))
+    assert not result.ok
+    assert result.ran
+    assert "code 3" in (result.error or "")
+
+
 def test_the_prompt_says_which_shell_and_platform(tmp_path: Path) -> None:
     prompt = coding_system_prompt(tmp_path, shell="bash", platform="Windows")
     assert "Windows" in prompt

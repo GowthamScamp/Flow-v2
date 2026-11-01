@@ -163,9 +163,13 @@ def _format(command: str, result: ExecResult) -> ToolResult:
         return ToolResult.failure(f"command timed out\n{body}")
     header = f"exit code {result.exit_code}"
     text = f"{header}\n{body}" if body else f"{header}\n(no output)"
-    # A non-zero exit is reported as a (recoverable) failure so the model sees it
-    # clearly, but the output is still included.
-    return ToolResult.success(text) if result.ok else ToolResult.failure(text)
+    # A non-zero exit is reported as a failure so the model sees it clearly, with
+    # the output included, but the tool itself worked.
+    return (
+        ToolResult.success(text)
+        if result.ok
+        else ToolResult.reported(text, result.exit_code)
+    )
 
 
 def _int(value: Any, fallback: int) -> int:

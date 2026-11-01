@@ -51,7 +51,10 @@ async def test_a_title_request_leaves_room_for_a_model_that_thinks_first() -> No
 class _Act(Tool):
     name = "act"
     description = "Does something."
-    parameters: ClassVar[dict[str, object]] = {"type": "object", "properties": {}}
+    parameters: ClassVar[dict[str, object]] = {
+        "type": "object",
+        "properties": {"n": {"type": "integer"}},
+    }
 
     def __init__(self, outcome: ToolResult | None = None) -> None:
         self.calls = 0
@@ -127,6 +130,61 @@ async def test_a_failure_while_running_asks_for_a_corrected_call() -> None:
 
     assert seen.startswith("ERROR: disk full")
     assert "Correct the call and try again, or choose a different tool." in seen
+
+
+async def test_a_command_that_reports_failure_is_news_not_a_bad_call() -> None:
+    seen = await _observation(
+        _registry(_Act(ToolResult.reported("tests exited with code 1\n2 failed", 1)))
+    )
+
+    assert seen.startswith("tests exited with code 1")
+    assert "ERROR" not in seen
+    assert "Correct the call" not in seen
+    assert "change the code or the command" in seen
+
+
+async def test_a_command_the_shell_could_not_start_is_a_bad_call() -> None:
+    for code in (126, 127):
+        assert not ToolResult.reported("sh: nope: not found", code).ran
+    assert ToolResult.reported("2 failed", 1).ran
+    assert ToolResult.reported("killed", None).ran
+
+
+async def _rounds_of(result: ToolResult, rounds: int) -> tuple[list[str], int]:
+    tool = _Act(result)
+    turns = [
+        MockTurn(
+            tool_calls=[ToolCall(id=f"call-{n}", name="act", arguments=f'{{"n":{n}}}')]
+        )
+        for n in range(rounds)
+    ]
+    loop = AgentLoop(
+        MockLLMClient([*turns, MockTurn(text="Fixed.")]),
+        _registry(tool),
+        "You are helpful.",
+    )
+    errors = [
+        event.message async for event in loop.run_turn("Go.") if event.type == "error"
+    ]
+    return errors, tool.calls
+
+
+async def test_failing_tests_do_not_stop_the_run_that_is_fixing_them() -> None:
+    # B-164. One run in six in the first evaluation ended this way, on the very
+    # output it needed.
+    errors, calls = await _rounds_of(
+        ToolResult.reported("tests exited with code 1\n2 failed", 1), 6
+    )
+
+    assert errors == []
+    assert calls == 6
+
+
+async def test_calls_that_never_work_still_stop_the_run() -> None:
+    errors, calls = await _rounds_of(ToolResult.failure("no such tool setting"), 6)
+
+    assert errors == ["Stopped after 4 rounds in which every tool call failed."]
+    assert calls == 4
 
 
 async def test_the_breaker_does_not_blame_the_model_for_refused_calls() -> None:

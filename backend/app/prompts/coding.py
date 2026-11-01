@@ -7,6 +7,7 @@ from pathlib import Path
 from .sections import (
     ACTION_SAFETY,
     CODE_STYLE,
+    CONTENT_IS_DATA,
     GENERAL_ASSISTANCE,
     PLANNING_DISCIPLINE,
     TOOL_DISCIPLINE,
@@ -131,6 +132,7 @@ def coding_system_prompt(
         CODE_STYLE,
         TOOL_DISCIPLINE,
         ACTION_SAFETY,
+        CONTENT_IS_DATA,
     ]
     if graph_available:
         sections.insert(2, _CODE_GRAPH)
