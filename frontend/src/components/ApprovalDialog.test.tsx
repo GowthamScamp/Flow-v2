@@ -107,6 +107,38 @@ describe("ApprovalDialog: approving the rest of a turn", () => {
     expect(answerApproval).toHaveBeenCalledWith(true);
   });
 
+  it("still stops for a protected file once the turn's writes are approved", () => {
+    // A lockfile, or settings that can run commands, is asked about even in Full auto.
+    useSession.setState({
+      autoApproveWrites: true,
+      approval: {
+        ...writeRequest(),
+        kind: "protected_write",
+        summary: "write .vscode/tasks.json: settings that can run commands",
+      },
+    });
+    render(<ApprovalDialog />);
+
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(answerApproval).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: /Approve this turn/ })).not.toBeInTheDocument();
+  });
+
+  it("explains what reading a secret means", () => {
+    useSession.setState({
+      approval: {
+        id: "approval-secret",
+        kind: "secret_read",
+        summary: "Read .env, which may hold secrets",
+        detail: "",
+        proposedContent: null,
+      },
+    });
+    render(<ApprovalDialog />);
+
+    expect(screen.getByRole("dialog")).toHaveAccessibleDescription(/go to the model/);
+  });
+
   it("still stops for a command even once the turn's writes are approved", () => {
     // The important one. A turn whose writes were waved through must still open
     // the dialog for `git push`.

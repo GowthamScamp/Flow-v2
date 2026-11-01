@@ -17,6 +17,7 @@ from typing import Any, ClassVar
 from ...logging_security import reported_failure
 from ...sandbox.jail import JailError, resolve_in_jail
 from ...sandbox.process import scrubbed_environment
+from ...sandbox.protected import is_secret_path
 from ..base import Tool, ToolContext, ToolResult
 from .workspace_files import (
     SKIP_DIRS,
@@ -86,6 +87,11 @@ class SearchCodeTool(Tool):
             return ToolResult.failure(str(exc))
         if workspace is None:
             return ToolResult.failure(f"path not found: {root_rel}")
+        if is_secret_path(root_rel):
+            return ToolResult.failure(
+                f"{root_rel} may hold secrets and is not searched. Reading it with "
+                "read_file asks the user first."
+            )
 
         rg = ripgrep_binary()
         if rg:
@@ -111,6 +117,9 @@ def _ripgrep(
         rg,
         "--line-number",
         "--no-heading",
+        # With one file to search ripgrep leaves its name out, and the filter
+        # below goes by name.
+        "--with-filename",
         "--color",
         "never",
         "--path-separator",
@@ -157,9 +166,12 @@ def _ripgrep(
         lines: list[str] = []
         try:
             for line in proc.stdout:
-                lines.append(
-                    line.rstrip("\r\n").removeprefix("./")[:_MAX_MATCH_LINE_CHARS]
-                )
+                match = line.rstrip("\r\n").removeprefix("./")
+                # What may hold a secret stays out of the prompt: read_file asks
+                # first, and a search cannot.
+                if is_secret_path(match.split(":", 1)[0]):
+                    continue
+                lines.append(match[:_MAX_MATCH_LINE_CHARS])
                 if len(lines) > _MAX_MATCHES:
                     proc.kill()
                     break
@@ -213,6 +225,8 @@ def _python_search(pattern: str, root: Path, workspace: Path, glob: Any) -> Tool
     matches: list[str] = []
     for file in iter_workspace_files(root, workspace):
         if glob and not fnmatch.fnmatch(file.name, str(glob)):
+            continue
+        if is_secret_path(file.relative_to(workspace).as_posix()):
             continue
         try:
             resolved = file.resolve(strict=True)

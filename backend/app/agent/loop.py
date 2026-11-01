@@ -1169,7 +1169,7 @@ class AgentLoop:
             # Their results are still handed back in the order they were asked.
             early: dict[str, asyncio.Task[ToolResult]] = {}
             if len(calls) > 1 and all(
-                self._tools.runs_alongside(call.name) for call in calls
+                self._tools.runs_alongside(call.name, call.arguments) for call in calls
             ):
                 for call in calls:
                     yield ToolCallEvent(

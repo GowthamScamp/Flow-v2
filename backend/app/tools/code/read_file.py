@@ -9,8 +9,10 @@ from typing import Any, ClassVar
 
 from ...prompts.coding import nested_guidance
 from ...sandbox.jail import JailError, resolve_in_jail
+from ...sandbox.protected import read_refusal_reason
 from ..base import Tool, ToolContext, ToolResult
 from .diff import text_hash
+from .gate import gate_secret_read
 
 _MAX_READABLE_BYTES = 16 * 1024 * 1024
 _MAX_LINES = 2_000
@@ -48,6 +50,14 @@ class ReadFileTool(Tool):
         "required": ["file_path"],
     }
 
+    def asks_first(self, args: dict[str, Any], ctx: ToolContext) -> bool:
+        root = ctx.workspace_dir or "."
+        try:
+            path = resolve_in_jail(root, str(args.get("file_path") or ""))
+        except JailError:
+            return False
+        return read_refusal_reason(path, Path(root)) is not None
+
     async def execute(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         try:
             path = resolve_in_jail(ctx.workspace_dir or ".", str(args["file_path"]))
@@ -59,6 +69,10 @@ class ReadFileTool(Tool):
             return ToolResult.failure(
                 f"{args['file_path']} is a directory; use list_dir."
             )
+        if read_refusal_reason(path, Path(ctx.workspace_dir or ".")) is not None:
+            refused = await gate_secret_read(ctx, str(args["file_path"]))
+            if refused is not None:
+                return refused
 
         # Clamp: a model may pass 0, a negative, or a huge value; a naive slice
         # would then return the wrong lines or nothing.

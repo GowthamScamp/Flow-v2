@@ -1100,3 +1100,23 @@ Short ADR-style records of significant choices made during the production overha
   reported, since part of a set says nothing about the work.
 - **Consequences:** this is limits and clean-up, not isolation. A process in a job can still read and write what the
   user can; Docker remains the isolation option on Windows.
+
+## ADR-047 — What the agent may not touch, and what it must ask about
+
+- **Status:** Implemented (2026-11-01), Phase 1 of the coding agent plan.
+- **Context:** the jail keeps the agent inside the workspace, and nothing guarded what is inside it. `write_file` could
+  create `.git/hooks/pre-commit`, which runs at the next commit even in a workspace where commands are off. `.env` and
+  private keys could be read or searched into the prompt, the stored history and, on a cloud model, off this machine.
+- **Decision:** rules hold in every permission mode and are judged after the jail has resolved the path, so a link, a
+  different case or a trailing dot cannot spell around them (`sandbox/protected.py`).
+  - **Never written:** `.git`, `.hg`, `.svn`, and Flow's data folder when it sits inside the workspace.
+  - **Ask before reading:** files likely to hold secrets. `.env.example` and its like are templates, and are not.
+    Search leaves these files out, since a search cannot stop to ask. Their names still appear in listings: knowing
+    `.env` exists is useful and tells nothing.
+  - **Ask before writing:** those same files, lockfiles, settings a tool acts on by itself (`.vscode`, `.husky`,
+    `.claude`, `.codechat`), and rules files such as `AGENTS.md`, which every later run obeys.
+- **Decision:** an approval here covers one exact file or change, however it is remembered, and "Approve this turn"
+  does not reach it. A protected write asks once, showing the diff, not twice.
+- **Consequences:** the names are a judgement call, and a fixture called `test.key` will ask. The reverse also holds: a
+  secret in `config.py` is not recognised, which is why this sits beside the prompt rule on file contents and does
+  not replace it.

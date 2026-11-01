@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, ClassVar
 
 from ...sandbox.jail import JailError, resolve_in_jail
+from ...sandbox.protected import write_rule
 from ..base import Tool, ToolContext, ToolResult
 from .diff import (
     WriteConflictError,
@@ -41,6 +43,10 @@ class WriteFileTool(Tool):
         content = str(args["content"])
         try:
             path = resolve_in_jail(ctx.workspace_dir or ".", rel)
+            rule = write_rule(path, Path(ctx.workspace_dir or "."))
+            if rule is not None and rule.refuse:
+                ctx.current_decision = "denied"
+                return ToolResult.failure(f"writing {rel} refused: {rule.reason}.")
             snapshot = read_snapshot(path)
         except JailError as exc:
             return ToolResult.failure(str(exc))
@@ -74,6 +80,7 @@ class WriteFileTool(Tool):
             detail=diff or content[:400],
             proposed_content=content,
             original_content=snapshot.content if snapshot.exists else "",
+            protected_reason=rule.reason if rule is not None else None,
         )
         if isinstance(gate, ToolResult):
             return gate

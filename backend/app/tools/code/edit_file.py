@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, ClassVar
 
 from ...sandbox.jail import JailError, resolve_in_jail
+from ...sandbox.protected import write_rule
 from ..base import Tool, ToolContext, ToolResult
 from .diff import (
     WriteConflictError,
@@ -62,6 +64,10 @@ class EditFileTool(Tool):
             path = resolve_in_jail(ctx.workspace_dir or ".", rel)
         except JailError as exc:
             return ToolResult.failure(str(exc))
+        rule = write_rule(path, Path(ctx.workspace_dir or "."))
+        if rule is not None and rule.refuse:
+            ctx.current_decision = "denied"
+            return ToolResult.failure(f"editing {rel} refused: {rule.reason}.")
         if not path.exists() or path.is_dir():
             return ToolResult.failure(f"file not found: {rel}")
         try:
@@ -132,6 +138,7 @@ class EditFileTool(Tool):
             detail=diff,
             proposed_content=updated,
             original_content=snapshot.content,
+            protected_reason=rule.reason if rule is not None else None,
         )
         if isinstance(gate, ToolResult):
             return gate

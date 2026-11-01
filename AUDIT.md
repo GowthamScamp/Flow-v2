@@ -21,11 +21,11 @@ UX · **P3** polish. Every issue has an ID; `Status` is updated as phases land.
   The largest missing pieces are the Anthropic provider, chat branching and attachments, the real terminal and
   per-hunk review, the WebGL code graph, and the orchestrated research pipeline.
 
-**Status (2026-11-01).** 156 defects are logged (B-001 – B-156). B-131 – B-136 were found while building the
+**Status (2026-11-01).** 158 defects are logged (B-001 – B-158). B-131 – B-136 were found while building the
 owner's review of 2026-10-30 (ADR-040 – ADR-042), and B-137 – B-144 in its live runs with the owner's Tavily key,
 on OpenRouter and on a local `qwen3.5:2b`. B-145 is a set of dependency advisories published since the last audit.
-B-146 – B-150 were found reviewing the code map on a real repository (ADR-044), and B-151 – B-156 in the first
-evaluation of the coding agent and in Phase 1 of its plan (ADR-045, ADR-046). All are fixed except:
+B-146 – B-150 were found reviewing the code map on a real repository (ADR-044), and B-151 – B-158 in the first
+evaluation of the coding agent and in Phase 1 of its plan (ADR-045 – ADR-047). All are fixed except:
 
 - B-029, the LICENSE, which is the owner's decision.
 - B-114 and B-145's Pillow, an accepted exception that no code path reaches, until fastembed allows Pillow 13.
@@ -466,6 +466,8 @@ by a test that failed before the fix, or, for B-089, in the production build.
 | B-154 | P1 | Coding agent | Every tool stopped at the 60-second setting whatever it asked for, so a test suite over a minute was killed although `run_tests` offers 300 s. | Reading `tools/registry.py` against the design document | `test_tool_time_limits.py` | Fixed (2026-11-01, ADR-046). |
 | B-155 | P1 | Coding agent | Stop did not reach the project's checks: up to 300 s each, up to six of them. | Reading `agent/verify.py` against the design document | `test_tool_time_limits.py` | Fixed (2026-11-01, ADR-046): about half a second. |
 | B-156 | P2 | Coding agent | A process whose parent had gone survived the kill, and nothing ended a command's processes if Flow crashed. A server a command left running held the output pipe, so the tool waited out its whole timeout: `sleep 60 & echo started` took 45 s to return. | Writing real process-tree tests | `test_command_job.py` | Fixed (2026-11-01, ADR-046): Job Objects on Windows, and the same tool call returns in about a second. |
+| B-157 | P1 | Coding agent | Nothing protected `.git`: the agent could write `.git/hooks/pre-commit`, which runs at the next commit even in a workspace where commands are off. | Reading `sandbox/jail.py` against the design document | `test_protected_paths.py` | Fixed (2026-11-01, ADR-047): refused in every mode. |
+| B-158 | P1 | Coding agent | `.env` and private keys could be read or searched into the prompt, the stored history and, on a cloud model, off this machine, with no question asked. | Reading `tools/code/read_file.py` against the design document | `test_protected_paths.py` | Fixed (2026-11-01, ADR-047): reading asks, in every mode, and search leaves them out. |
 
 ## 6. Spec gaps
 

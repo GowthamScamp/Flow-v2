@@ -47,6 +47,9 @@ export function ApprovalDialog() {
   }, [approval?.id, approval?.proposedContent]);
 
   const isWrite = approval !== null && approval.proposedContent !== null;
+  // A lockfile, a secret, or settings that can run commands: "approve the rest of
+  // this turn" does not reach these, which is why the backend asks at all.
+  const autoWrite = autoApproveWrites && isWrite && approval.kind !== "protected_write";
   // A web search or page read: research's own network access.
   const isWeb = approval !== null && !isWrite && approval.kind.toLowerCase() === "external_apis";
 
@@ -55,26 +58,28 @@ export function ApprovalDialog() {
   // arrives with no proposed content, so `isWrite` is false and this skips it.
   // Web access works the same way, and only for web requests.
   useEffect(() => {
-    if (approval && ((isWrite && autoApproveWrites) || (isWeb && autoApproveWeb))) {
+    if (approval && (autoWrite || (isWeb && autoApproveWeb))) {
       answer(true);
     }
-  }, [approval, isWrite, isWeb, autoApproveWrites, autoApproveWeb, answer]);
+  }, [approval, autoWrite, isWeb, autoApproveWeb, answer]);
 
   if (!approval) return null;
-  if (isWrite && autoApproveWrites) return null;
+  if (autoWrite) return null;
   if (isWeb && autoApproveWeb) return null;
 
   const looksLikeDiff = approval.detail.startsWith("---") || approval.detail.includes("@@");
   const kind = approval.kind.toLowerCase();
   const risk = isWeb
     ? "This sends a request outside your machine: the query to your search service, or a request to the site being read."
-    : kind.includes("network")
-      ? "This action can send data outside your machine."
-      : kind.includes("command") || kind.includes("shell") || kind.includes("process")
-        ? "This command can change files or system state. Review the exact command before allowing it."
-        : isWrite
-          ? "Only the reviewed content below will be applied. Flow will reject the write if the file changed meanwhile."
-          : "Review the requested action and its scope before allowing it.";
+    : kind === "secret_read"
+      ? "This file's contents go to the model and stay in this conversation's history. A cloud model sends them off this machine."
+      : kind.includes("network")
+        ? "This action can send data outside your machine."
+        : kind.includes("command") || kind.includes("shell") || kind.includes("process")
+          ? "This command can change files or system state. Review the exact command before allowing it."
+          : isWrite
+            ? "Only the reviewed content below will be applied. Flow will reject the write if the file changed meanwhile."
+            : "Review the requested action and its scope before allowing it.";
 
   return (
     <Dialog.Root open modal>
@@ -167,7 +172,7 @@ export function ApprovalDialog() {
               <X aria-hidden size={14} />
               Reject
             </button>
-            {isWrite && !editing && (
+            {isWrite && approval.kind !== "protected_write" && !editing && (
               <button
                 className="approval-secondary"
                 onClick={approveRemaining}

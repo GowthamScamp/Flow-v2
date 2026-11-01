@@ -39,6 +39,24 @@ def _read_only(ctx: ToolContext, message: str) -> ToolResult:
     return ToolResult.failure(message)
 
 
+async def gate_secret_read(ctx: ToolContext, rel: str) -> ToolResult | None:
+    """Ask before a file that may hold secrets goes to the model, in every mode."""
+
+    decision = await ctx.approve(
+        ApprovalRequest(
+            kind="secret_read",
+            summary=f"Read {rel}, which may hold secrets",
+            tool_call_id=ctx.current_tool_call_id,
+        )
+    )
+    if decision.approved:
+        return None
+    return ToolResult.failure(
+        f"{rel} may hold secrets, and the user did not allow reading it. Work "
+        "without it, or ask the user for what you need from it."
+    )
+
+
 async def gate_write(
     ctx: ToolContext,
     summary: str,
@@ -46,6 +64,7 @@ async def gate_write(
     *,
     proposed_content: str | None = None,
     original_content: str | None = None,
+    protected_reason: str | None = None,
 ) -> ToolResult | str | None:
     """Gate a file write/edit.
 
@@ -54,6 +73,8 @@ async def gate_write(
     * auto with ``confirm_writes`` on -> the user is shown the diff and must approve;
       rejecting refuses the write, and choosing "Edit" returns the edited content
       (a ``str``) for the tool to write instead.
+    * ``protected_reason`` (sandbox/protected.py) -> the user is asked in every mode
+      that can write, and the request says why.
     """
     capability_decision = ctx.permission("filesystem_write")
     if capability_decision == "deny":
@@ -67,15 +88,23 @@ async def gate_write(
 
     # Only interactive review (confirm_writes) gates a write; otherwise permit it so
     # demos/tests and `full` mode aren't blocked by the default deny-all callback.
-    if capability_decision == "ask" or (
-        capability_decision is None
-        and ctx.approval_mode == ApprovalMode.AUTO
-        and ctx.confirm_writes
+    if (
+        protected_reason is not None
+        or capability_decision == "ask"
+        or (
+            capability_decision is None
+            and ctx.approval_mode == ApprovalMode.AUTO
+            and ctx.confirm_writes
+        )
     ):
         decision = await ctx.approve(
             ApprovalRequest(
-                kind="write",
-                summary=summary,
+                kind="write" if protected_reason is None else "protected_write",
+                summary=(
+                    summary
+                    if protected_reason is None
+                    else f"{summary}: {protected_reason}"
+                ),
                 detail=detail,
                 proposed_content=proposed_content,
                 original_content=original_content,

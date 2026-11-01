@@ -177,9 +177,11 @@ class ToolRegistry:
                 # Exact JSON command arguments are the command pattern: changing
                 # cwd, timeout, flags or command invalidates the remembered grant.
                 command_scope = name in {"run_command", "run_tests"}
+                # Allowing .env for the session says nothing about another secret.
+                exact = command_scope or request.kind in _ASKED_EVERY_TIME
                 scope = (
                     hashlib.sha256(raw_arguments.encode()).hexdigest()
-                    if command_scope
+                    if exact
                     else "tool"
                 )
                 key = (ctx.session_id or "", name, request.kind, scope)
@@ -194,7 +196,7 @@ class ToolRegistry:
                 request.scope_description = (
                     "This exact command and its arguments"
                     if command_scope
-                    else f"{name} requests"
+                    else _ASKED_EVERY_TIME.get(request.kind, f"{name} requests")
                 )
                 deadline = timeout.when()
                 remaining = (
@@ -251,7 +253,7 @@ class ToolRegistry:
             )
             return result
 
-    def runs_alongside(self, name: str) -> bool:
+    def runs_alongside(self, name: str, raw_arguments: str = "{}") -> bool:
         """Whether a call to ``name`` may run at the same time as others.
 
         Only reads (the web, the user's documents, the workspace) qualify, and
@@ -262,6 +264,9 @@ class ToolRegistry:
         name = self.resolve_name(name)
         tool = self._tools.get(name)
         if tool is None or name not in _PARALLEL_SAFE:
+            return False
+        parsed = _parse_arguments(raw_arguments)
+        if not parsed.ok or tool.asks_first(parsed.value, self._ctx):
             return False
         capability = _TOOL_CAPABILITIES.get(name)
         decision = (
@@ -538,6 +543,11 @@ _TOOL_CAPABILITIES = {
 }
 
 _GATED_TOOLS = {"write_file", "edit_file", "run_command", "run_tests"}
+#: Approvals remembered for one exact call, not for the tool, and how they read.
+_ASKED_EVERY_TIME = {
+    "secret_read": "This file",
+    "protected_write": "This exact change",
+}
 #: Reads that may run at the same time as one another (``runs_alongside``).
 _PARALLEL_SAFE = frozenset(
     {

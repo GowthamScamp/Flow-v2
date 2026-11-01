@@ -328,6 +328,15 @@ class Tool(abc.ABC):
     @abc.abstractmethod
     async def execute(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult: ...
 
+    def asks_first(self, args: dict[str, Any], ctx: ToolContext) -> bool:
+        """Whether this call needs an answer from the user before it can run.
+
+        Such a call does not run alongside others: an approval is a dialog answered
+        one at a time.
+        """
+
+        return False
+
     def time_limit(self, args: dict[str, Any]) -> float | None:
         """Seconds this call may run, for a tool that enforces a limit of its own.
 
