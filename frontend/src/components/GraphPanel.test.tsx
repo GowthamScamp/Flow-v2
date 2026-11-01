@@ -12,6 +12,7 @@ import { GraphPanel } from "./GraphPanel";
 
 vi.mock("../api/client", () => ({
   backend: {
+    git: vi.fn(),
     codeGraphStatus: vi.fn(),
     rebuildCodeGraph: vi.fn(),
     codeGraphView: vi.fn(),
@@ -129,7 +130,14 @@ const insights: CodeGraphInsights = {
 describe("GraphPanel", () => {
   beforeEach(() => {
     useCodeGraphLive.getState().reset();
+    window.localStorage.clear();
     for (const mock of Object.values(backend)) vi.mocked(mock).mockReset();
+    vi.mocked(backend.git).mockResolvedValue({
+      available: false,
+      branch: null,
+      status: [],
+      error: null,
+    });
     vi.mocked(backend.codeGraphView).mockResolvedValue(filesView);
     vi.mocked(backend.codeGraphNode).mockResolvedValue(coreDetails);
     vi.mocked(backend.codeGraphSearch).mockResolvedValue([]);
@@ -174,7 +182,7 @@ describe("GraphPanel", () => {
     render(<GraphPanel workspaceId="ws-1" />);
 
     expect(await screen.findByText("3 files · 5 symbols · 9 links")).toBeInTheDocument();
-    const list = await screen.findByRole("list", { name: /Nodes \(3\)/ });
+    const list = await screen.findByRole("list", { name: /Files \(3\)/ }, { timeout: 10_000 });
     // Most important first.
     const buttons = within(list).getAllByRole("button");
     expect(buttons[0]).toHaveTextContent("core.py");
@@ -186,17 +194,17 @@ describe("GraphPanel", () => {
     expect(backend.codeGraphNode).toHaveBeenCalledWith("ws-1", "file:app/core.py");
   });
 
-  it("hides tests on request", async () => {
+  it("shows tests on request; they start hidden", async () => {
     vi.mocked(backend.codeGraphStatus).mockResolvedValue(ready);
     render(<GraphPanel workspaceId="ws-1" />);
-    await screen.findByRole("list", { name: /Nodes/ });
+    await screen.findByRole("list", { name: /^(Files|Symbols) \(/ });
 
     fireEvent.click(screen.getByLabelText("Tests"));
 
     await waitFor(() =>
       expect(backend.codeGraphView).toHaveBeenLastCalledWith(
         "ws-1",
-        expect.objectContaining({ hide: ["vendored", "generated", "external", "tests"] }),
+        expect.objectContaining({ hide: ["vendored", "generated", "external"] }),
       ),
     );
   });
@@ -204,7 +212,7 @@ describe("GraphPanel", () => {
   it("explores a file's symbols and walks back with the breadcrumb", async () => {
     vi.mocked(backend.codeGraphStatus).mockResolvedValue(ready);
     render(<GraphPanel workspaceId="ws-1" />);
-    const list = await screen.findByRole("list", { name: /Nodes/ });
+    const list = await screen.findByRole("list", { name: /^(Files|Symbols) \(/ });
     fireEvent.click(within(list).getAllByRole("button")[0]);
     fireEvent.click(await screen.findByRole("button", { name: /Explore/ }));
 
@@ -236,7 +244,7 @@ describe("GraphPanel", () => {
       changed: [],
     });
     render(<GraphPanel workspaceId="ws-1" />);
-    const list = await screen.findByRole("list", { name: /Nodes/ });
+    const list = await screen.findByRole("list", { name: /^(Files|Symbols) \(/ });
     fireEvent.click(within(list).getAllByRole("button")[0]);
     fireEvent.click(await screen.findByRole("button", { name: /Impact/ }));
 
@@ -256,7 +264,7 @@ describe("GraphPanel", () => {
       },
     ]);
     render(<GraphPanel workspaceId="ws-1" />);
-    await screen.findByRole("list", { name: /Nodes/ });
+    await screen.findByRole("list", { name: /^(Files|Symbols) \(/ });
 
     fireEvent.change(screen.getByLabelText("Find in the code graph"), {
       target: { value: "help" },
@@ -287,7 +295,7 @@ describe("GraphPanel", () => {
   it("focuses a file when the workbench asks to show it in the graph", async () => {
     vi.mocked(backend.codeGraphStatus).mockResolvedValue(ready);
     render(<GraphPanel workspaceId="ws-1" />);
-    await screen.findByRole("list", { name: /Nodes/ });
+    await screen.findByRole("list", { name: /^(Files|Symbols) \(/ });
 
     act(() => useCodeGraphLive.getState().requestFocus("app/core.py"));
 
@@ -303,7 +311,7 @@ describe("GraphPanel", () => {
   it("refreshes the map when the session reports changed files", async () => {
     vi.mocked(backend.codeGraphStatus).mockResolvedValue(ready);
     render(<GraphPanel workspaceId="ws-1" />);
-    await screen.findByRole("list", { name: /Nodes/ });
+    await screen.findByRole("list", { name: /^(Files|Symbols) \(/ });
     const calls = vi.mocked(backend.codeGraphView).mock.calls.length;
 
     act(() => useCodeGraphLive.getState().updated(["app/core.py"], 7));

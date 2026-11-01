@@ -142,7 +142,8 @@ export function buildLegend(
   const directories = new Map<string, Map<string, number>>();
   for (const node of nodes) {
     const key = categoryOf(node, colorBy);
-    counts.set(key, (counts.get(key) ?? 0) + 1);
+    // Colours go to the largest: an area counts the files it holds, not as one dot.
+    counts.set(key, (counts.get(key) ?? 0) + (isGroup(node) ? (node.size ?? 1) : 1));
     if (colorBy === "community") {
       const perCommunity = directories.get(key) ?? new Map<string, number>();
       const label = node.kind === "community" ? (node.label ?? key) : (node.directory ?? "(root)");
@@ -180,13 +181,88 @@ export function buildLegend(
   };
 }
 
-/** A node's size: bigger means more connected. */
+/** Areas and folders are measured by what they hold. */
+export function isGroup(node: { kind: string | null }): boolean {
+  return node.kind === "community" || node.kind === "directory";
+}
+
+function weightOf(node: CodeGraphViewNode): number {
+  return isGroup(node) ? (node.size ?? node.degree) : node.degree;
+}
+
+/**
+ * A node's size: an area or folder by how many files it holds, anything else
+ * by its links. By links, a 221-file folder with no links drew as a speck.
+ */
 export function sizeScale(nodes: CodeGraphViewNode[]) {
-  const max = Math.max(1, ...nodes.map((node) => node.degree));
+  const max = Math.max(1, ...nodes.map(weightOf));
   return (node: CodeGraphViewNode) => {
-    const base = node.kind === "community" ? 6 : node.kind === "package" ? 2.5 : 3;
-    return base + Math.sqrt(Math.max(0, node.degree) / max) * 13;
+    const base = isGroup(node) ? 6 : node.kind === "package" ? 2.5 : 3;
+    return base + Math.sqrt(Math.max(0, weightOf(node)) / max) * 13;
   };
+}
+
+/**
+ * A long area or folder name, kept readable on the map: its first and last
+ * folders, and what tells it from its neighbours. The full name is in the list.
+ */
+export function shortLabel(label: string, longest = 30): string {
+  if (label.length <= longest) return label;
+  const opening = label.indexOf(" (");
+  const path = opening === -1 ? label : label.slice(0, opening);
+  const suffix = opening === -1 ? "" : label.slice(opening);
+  const parts = path.split("/");
+  const shortened = parts.length > 2 ? `${parts[0]}/…/${parts[parts.length - 1]}` : path;
+  const text = `${shortened}${suffix}`;
+  return text.length <= longest ? text : `${text.slice(0, longest - 1)}…`;
+}
+
+/**
+ * How far an edge at rest fades toward the background. A few edges can be read
+ * one by one; thousands only say that things connect, and drawn at full
+ * strength they hide the nodes. Focusing a node draws its own edges strongly.
+ */
+export function edgeFade(count: number): number {
+  if (count <= 150) return 0;
+  return Math.min(0.82, 0.25 + 0.12 * Math.log2(count / 150));
+}
+
+export interface Point {
+  x: number;
+  y: number;
+}
+
+/**
+ * Where the camera must look to centre a node, computed from the graph.
+ *
+ * Sigma's own `getNodeDisplayData` looks like the answer and usually is, but a
+ * refresh re-indexes at once and rescales on the next frame, and any highlight
+ * schedules one. Read in that gap it returns raw layout coordinates: the camera
+ * flew off to (-42, -614) and the map stayed blank until "Fit", every time on a
+ * graph large enough for frames to take a while. This is Sigma's normalization
+ * (its `createNormalizationFunction`), with no gap to fall into.
+ */
+export function framedPosition(point: Point, all: Iterable<Point>): Point | null {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const item of all) {
+    if (item.x < minX) minX = item.x;
+    if (item.x > maxX) maxX = item.x;
+    if (item.y < minY) minY = item.y;
+    if (item.y > maxY) maxY = item.y;
+  }
+  const span = Math.max(maxX - minX, maxY - minY);
+  const ratio = span === 0 || !Number.isFinite(span) ? 1 : span;
+  const x = 0.5 + (point.x - (minX + maxX) / 2) / ratio;
+  const y = 0.5 + (point.y - (minY + maxY) / 2) / ratio;
+  return Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null;
+}
+
+/** Whether a point in viewport pixels falls on a canvas of this size. */
+export function inView(point: Point, size: { width: number; height: number }): boolean {
+  return point.x >= 0 && point.x <= size.width && point.y >= 0 && point.y <= size.height;
 }
 
 /** How an edge relates to the node in focus: what it uses, or what uses it. */

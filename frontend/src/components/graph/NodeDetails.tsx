@@ -1,7 +1,11 @@
 import { lazy, Suspense, useState } from "react";
 import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
   ChevronDown,
   ChevronRight,
+  Copy,
   Crosshair,
   ExternalLink,
   GitCompareArrows,
@@ -37,6 +41,48 @@ export function nodeName(node: { qualname?: string | null; label?: string | null
   return node.qualname ?? node.label ?? node.id;
 }
 
+/** A file can import dozens of names from another: the first few, then a choice. */
+const NAMES_SHOWN = 6;
+
+function RefNames({ names }: { names: string[] }) {
+  const [all, setAll] = useState(false);
+  if (!names.length) return null;
+  const hidden = all ? 0 : names.length - NAMES_SHOWN;
+  return (
+    <span className="cg-ref-names">
+      {(hidden > 0 ? names.slice(0, NAMES_SHOWN) : names).join(", ")}
+      {hidden > 0 && (
+        <>
+          {" "}
+          <button type="button" className="cg-link" onClick={() => setAll(true)}>
+            and {hidden} more
+          </button>
+        </>
+      )}
+    </span>
+  );
+}
+
+function CopyPath({ path }: { path: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      className="cg-copy"
+      aria-label={copied ? "Path copied" : "Copy path"}
+      title={copied ? "Copied" : "Copy path"}
+      onClick={() => {
+        void navigator.clipboard?.writeText(path).then(() => {
+          setCopied(true);
+          window.setTimeout(() => setCopied(false), 1_500);
+        });
+      }}
+    >
+      {copied ? <Check size={11} aria-hidden /> : <Copy size={11} aria-hidden />}
+    </button>
+  );
+}
+
 function RefList({
   title,
   items,
@@ -64,9 +110,7 @@ function RefList({
             <button type="button" onClick={() => onJump(item)} title={item.path ?? item.id}>
               {nodeName(item)}
             </button>
-            {item.names && item.names.length > 0 && (
-              <span className="cg-ref-names">{item.names.join(", ")}</span>
-            )}
+            <RefNames names={item.names ?? []} />
             {onConnection && (
               <button
                 type="button"
@@ -157,6 +201,8 @@ export function NodeDetails({
   details,
   error,
   onClose,
+  onBack,
+  onForward,
   onOpen,
   onExplore,
   onFocus,
@@ -170,6 +216,8 @@ export function NodeDetails({
   details: CodeGraphDetails | null;
   error: string | null;
   onClose: () => void;
+  onBack?: () => void;
+  onForward?: () => void;
   onOpen?: (path: string, line: number | null) => void;
   onExplore: () => void;
   onFocus: () => void;
@@ -193,6 +241,28 @@ export function NodeDetails({
   return (
     <div className="cg-details" role="region" aria-label={`Details for ${name}`}>
       <div className="cg-details-head">
+        {(onBack || onForward) && (
+          <span className="cg-history">
+            <button
+              type="button"
+              onClick={onBack}
+              disabled={!onBack}
+              aria-label="Back"
+              title="Back (Alt+Left)"
+            >
+              <ArrowLeft size={12} aria-hidden />
+            </button>
+            <button
+              type="button"
+              onClick={onForward}
+              disabled={!onForward}
+              aria-label="Forward"
+              title="Forward (Alt+Right)"
+            >
+              <ArrowRight size={12} aria-hidden />
+            </button>
+          </span>
+        )}
         <strong>{name}</strong>
         <button type="button" onClick={onClose} aria-label="Close details">
           <X size={12} aria-hidden />
@@ -201,6 +271,7 @@ export function NodeDetails({
       <p className="cg-details-meta">
         {kind}
         {path ? ` · ${path}${line ? `:${line}` : ""}` : ""}
+        {path && <CopyPath path={path} />}
       </p>
       {metrics && (
         <p className="cg-metrics">
@@ -232,7 +303,7 @@ export function NodeDetails({
             </button>
           </>
         )}
-        {onAsk && kind !== "community" && (
+        {onAsk && (
           <button type="button" onClick={onAsk}>
             <MessageSquareText size={12} aria-hidden /> Ask in chat
           </button>

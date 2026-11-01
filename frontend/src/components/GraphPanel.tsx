@@ -160,7 +160,35 @@ export function GraphPanel({
       <div className="graph-panel-header">
         <Network size={16} aria-hidden />
         <h3>{expanded ? "Code map" : "Code graph"}</h3>
-        <span className="graph-panel-state" role="status">
+        {ready && (
+          <div className="graph-view-tabs" role="tablist" aria-label="Graph views">
+            {(Object.keys(TAB_LABELS) as GraphTab[]).map((item) => (
+              <button
+                key={item}
+                type="button"
+                role="tab"
+                id={`graph-tab-${item}`}
+                aria-selected={tab === item}
+                aria-controls={`graph-panel-${item}`}
+                tabIndex={tab === item ? 0 : -1}
+                className={tab === item ? "active" : undefined}
+                onClick={() => setTab(item)}
+                onKeyDown={handleTabKeyDown}
+              >
+                {TAB_LABELS[item]}
+              </button>
+            ))}
+          </div>
+        )}
+        <span
+          className="graph-panel-state"
+          role="status"
+          title={
+            ready
+              ? `${(status?.files ?? 0).toLocaleString()} files · ${(status?.symbols ?? 0).toLocaleString()} symbols · ${(status?.edges ?? 0).toLocaleString()} links`
+              : undefined
+          }
+        >
           {ready
             ? `${(status?.files ?? 0).toLocaleString()} files · ${(status?.symbols ?? 0).toLocaleString()} symbols · ${(status?.edges ?? 0).toLocaleString()} links`
             : status?.state === "error"
@@ -212,25 +240,6 @@ export function GraphPanel({
 
       {ready && (
         <>
-          <div className="graph-view-tabs" role="tablist" aria-label="Graph views">
-            {(Object.keys(TAB_LABELS) as GraphTab[]).map((item) => (
-              <button
-                key={item}
-                type="button"
-                role="tab"
-                id={`graph-tab-${item}`}
-                aria-selected={tab === item}
-                aria-controls={`graph-panel-${item}`}
-                tabIndex={tab === item ? 0 : -1}
-                className={tab === item ? "active" : undefined}
-                onClick={() => setTab(item)}
-                onKeyDown={handleTabKeyDown}
-              >
-                {TAB_LABELS[item]}
-              </button>
-            ))}
-          </div>
-
           {/* The map stays mounted behind the overview so its layout and
               camera survive a look at it. */}
           <div

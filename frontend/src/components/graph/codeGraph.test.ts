@@ -1,10 +1,13 @@
+import { createNormalizationFunction, graphExtent } from "sigma/utils";
+import Graph from "graphology";
 import { describe, expect, it } from "vitest";
-import type { CodeGraphViewNode } from "../../api/types";
+import type { CodeGraphImpact, CodeGraphViewNode } from "../../api/types";
 import {
   computeLayout,
   hashUnit,
   hierarchyLayout,
   seedPositions,
+  separateLabels,
   type LayoutRequest,
 } from "./codeGraphLayout";
 import { fenced, fenceLanguage, sliceLines } from "./CodePreview";
@@ -12,13 +15,18 @@ import {
   buildLegend,
   directionColor,
   edgeDirection,
+  edgeFade,
   edgeGroupOf,
+  framedPosition,
+  inView,
   mix,
+  shortLabel,
   sizeScale,
   themedHover,
   themedLabel,
   type GraphTheme,
 } from "./graphStyle";
+import { dependentsByFolder, impactPrompt, pathsFromGitStatus } from "./impact";
 
 const theme: GraphTheme = {
   palette: ["#111111", "#222222", "#333333", "#444444", "#555555", "#666666", "#777777", "#888888"],
@@ -267,5 +275,187 @@ describe("node labels", () => {
 
   it("draws nothing for a node without a label", () => {
     expect(draw({ label: null })).toEqual([]);
+  });
+});
+
+describe("centring on a node", () => {
+  const points = [
+    { x: -500, y: 20 },
+    { x: 300, y: -614 },
+    { x: -42, y: 100 },
+  ];
+
+  it("finds the node where Sigma draws it", () => {
+    const graph = new Graph();
+    points.forEach((point, index) => graph.addNode(String(index), point));
+    const sigmas = createNormalizationFunction(graphExtent(graph));
+    for (const point of points) {
+      const expected = sigmas({ ...point });
+      const found = framedPosition(point, points);
+      expect(found?.x).toBeCloseTo(expected.x, 10);
+      expect(found?.y).toBeCloseTo(expected.y, 10);
+    }
+  });
+
+  it("never sends the camera outside the map", () => {
+    // B-146: the raw coordinates (-42, -614) took the whole map off screen.
+    for (const point of points) {
+      const found = framedPosition(point, points);
+      expect(found?.x).toBeGreaterThanOrEqual(0);
+      expect(found?.x).toBeLessThanOrEqual(1);
+      expect(found?.y).toBeGreaterThanOrEqual(0);
+      expect(found?.y).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it("knows when a node has been dragged off the canvas", () => {
+    const size = { width: 400, height: 300 };
+    expect(inView({ x: 200, y: 150 }, size)).toBe(true);
+    expect(inView({ x: 0, y: 300 }, size)).toBe(true);
+    expect(inView({ x: -1, y: 150 }, size)).toBe(false);
+    expect(inView({ x: 200, y: 301 }, size)).toBe(false);
+  });
+
+  it("handles one node, and refuses what is not a number", () => {
+    expect(framedPosition({ x: 7, y: 7 }, [{ x: 7, y: 7 }])).toEqual({ x: 0.5, y: 0.5 });
+    expect(framedPosition({ x: Number.NaN, y: 0 }, [{ x: 0, y: 0 }])).toBeNull();
+  });
+});
+
+describe("drawing a large map so it can be read", () => {
+  it("sizes a folder by the files it holds, not its links", () => {
+    const folder = (id: string, size: number): CodeGraphViewNode =>
+      ({ id, kind: "directory", degree: 0, size, rank: 0 }) as unknown as CodeGraphViewNode;
+    const big = folder("dir:frontend", 221);
+    const small = folder("dir:scripts", 9);
+    const scale = sizeScale([big, small]);
+    expect(scale(big)).toBeGreaterThan(scale(small) * 1.5);
+  });
+
+  it("shortens a long area name and keeps what tells it apart", () => {
+    expect(shortLabel("backend/app/tools")).toBe("backend/app/tools");
+    expect(shortLabel("backend/evals/coding/tasks/ts-feature/repo/src")).toBe("backend/…/src");
+    expect(shortLabel("backend/a/very/long/way/down/here (fetch_page)")).toBe(
+      "backend/…/here (fetch_page)",
+    );
+    expect(shortLabel("x".repeat(60)).length).toBeLessThanOrEqual(30);
+  });
+
+  it("fades edges at rest as they multiply, and never to nothing", () => {
+    expect(edgeFade(10)).toBe(0);
+    expect(edgeFade(1_000)).toBeGreaterThan(edgeFade(300));
+    expect(edgeFade(100_000)).toBeLessThan(1);
+  });
+
+  it("lays out folders with no links in a grid, not one column", () => {
+    const nodes = ["a", "b", "c", "d", "e", "f"].map((id) => ({ id, group: null, size: 3 }));
+    const placed = hierarchyLayout({
+      nodes,
+      edges: [{ source: "a", target: "b", weight: 1 }],
+      mode: "hierarchy",
+    });
+    const loose = ["c", "d", "e", "f"].map((id) => placed[id]);
+    expect(new Set(loose.map((point) => point.x)).size).toBeGreaterThan(1);
+    // Under what is linked, so they never collide with it.
+    const linkedLowest = Math.min(placed.a.y, placed.b.y);
+    for (const point of loose) expect(point.y).toBeLessThan(linkedLowest);
+  });
+
+  it("gives each node a place when nothing is linked", () => {
+    const nodes = ["a", "b", "c"].map((id) => ({ id, group: null, size: 3 }));
+    const placed = hierarchyLayout({ nodes, edges: [], mode: "hierarchy" });
+    expect(Object.keys(placed).sort()).toEqual(["a", "b", "c"]);
+  });
+});
+
+describe("what a change reaches", () => {
+  const impact: CodeGraphImpact = {
+    count: 5,
+    files: ["web/a.py", "web/b.py", "core.py", "tests/test_a.py", "app/changed.py"],
+    file_count: 5,
+    tests: ["tests/test_a.py"],
+    nodes: [],
+    changed: ["app/changed.py"],
+  };
+
+  it("groups dependents by folder, largest first, without the tests or the changes", () => {
+    expect(dependentsByFolder(impact)).toEqual([
+      { folder: "web", files: ["web/a.py", "web/b.py"] },
+      { folder: "(root)", files: ["core.py"] },
+    ]);
+  });
+
+  it("asks a different question before a change and after one", () => {
+    const before = impactPrompt({ kind: "impact", title: "", subject: "helper", data: impact });
+    expect(before).toContain("I am about to change helper");
+    expect(before).toContain("tests/test_a.py");
+    const after = impactPrompt({
+      kind: "changes",
+      title: "",
+      subject: "app/changed.py",
+      data: { ...impact, tests: [] },
+    });
+    expect(after).toContain("These files have changed: app/changed.py");
+    expect(after).toContain("No test files cover it");
+  });
+
+  it("reads git's short status", () => {
+    expect(
+      pathsFromGitStatus([
+        " M app/a.py",
+        "M  app/b.py",
+        "?? new.py",
+        "?? folder/",
+        "R  old.py -> moved.py",
+        'A  "with space.py"',
+        "!! [status truncated at 500 lines]",
+        "",
+      ]),
+    ).toEqual(["app/a.py", "app/b.py", "new.py", "moved.py", "with space.py"]);
+  });
+});
+
+describe("keeping area names readable", () => {
+  it("moves apart nodes whose labels would overlap", () => {
+    const label = "backend/app/tools/code";
+    const nodes = ["a", "b", "c", "far"].map((id) => ({ id, group: null, size: 3, label }));
+    const placed = separateLabels(
+      { a: { x: 0, y: 0 }, b: { x: 1, y: 1 }, c: { x: 2, y: 0 }, far: { x: 800, y: 800 } },
+      nodes,
+      800,
+    );
+    const ys = [placed.a.y, placed.b.y, placed.c.y].sort((first, second) => first - second);
+    // The map spans about 800 units over 800 pixels here, so a unit is about a pixel.
+    expect(ys[1] - ys[0]).toBeGreaterThanOrEqual(25);
+    expect(ys[2] - ys[1]).toBeGreaterThanOrEqual(25);
+  });
+
+  it("leaves alone what already has room, and always ends", () => {
+    const nodes = [
+      { id: "a", group: null, size: 3, label: "a" },
+      { id: "b", group: null, size: 3, label: "b" },
+    ];
+    const positions = { a: { x: 0, y: 0 }, b: { x: 1_000, y: 1_000 } };
+    expect(separateLabels(positions, nodes)).toEqual(positions);
+    // All in one spot: nothing to tell them apart by but their names.
+    const piled = separateLabels({ a: { x: 5, y: 5 }, b: { x: 5, y: 5 } }, nodes);
+    expect(piled.a.y).not.toBe(piled.b.y);
+  });
+
+  it("gives colours to the largest areas", () => {
+    const area = (id: number, size: number) =>
+      ({
+        id: `community:${id}`,
+        kind: "community",
+        community: id,
+        label: `a${id}`,
+        size,
+        degree: size,
+        rank: size,
+      }) as unknown as CodeGraphViewNode;
+    const nodes = [...Array(12).keys()].map((id) => area(id, id === 11 ? 500 : 2));
+    const legend = buildLegend(nodes, "community", theme);
+    expect(legend.entries[0]?.label).toBe("a11");
+    expect(legend.colorOf(nodes[11])).toBe(theme.palette[0]);
   });
 });

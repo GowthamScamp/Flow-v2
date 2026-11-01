@@ -414,7 +414,7 @@ test.describe("acceptance (scripted model)", () => {
     expect(box).toMatchObject({ x: 0, y: 0, width: 1280, height: 800 });
 
     await map
-      .getByRole("list", { name: /Nodes/ })
+      .getByRole("list", { name: /^(Files|Symbols) \(/ })
       .getByRole("button", { name: /util\.py/ })
       .click();
     const details = map.getByRole("region", { name: "Details for util.py" });

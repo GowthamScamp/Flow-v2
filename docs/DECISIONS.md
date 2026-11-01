@@ -1011,3 +1011,49 @@ Short ADR-style records of significant choices made during the production overha
   one model message run side by side, each on its own copy of the tool context, when none needs
   approval.
 - **Decision:** the "Earlier messages summarized" panel is gone; compaction itself stays.
+
+## ADR-043 — The coding agent runs outside the socket, and is measured
+
+- **Status:** Phase 0 of the coding agent plan (2026-11-01), from the owner's design "CODE_CHAT Harness
+  Engine". The owner chose to keep Python over the design's Rust layout: the wait on this hardware is the
+  model, and the loop, tools, sandbox, checkpoints and code graph already exist and are tested.
+- **Context:** nothing recorded whether the agent can finish a real task on a local model. Verification,
+  checkpoints and the repository map lived in the WebSocket connection, so nothing but the app could run
+  the real agent, and anything measuring it would have measured something else.
+- **Decision:** `agent/coding_run.py` holds a turn and its verification rounds; the connection delegates to
+  it. `agent/flags.py` turns each safeguard off for the evals, and `BARE_LOOP` is the design's baseline. The
+  app leaves them all on.
+- **Decision:** `backend/evals/coding/` holds small repositories judged by hidden tests. A test proves every
+  task passes with its reference solution and fails untouched, so a broken task fails the build instead of
+  skewing a result. Runs use `CodingRun` on 127.0.0.1:11436 with temporary data, refuse 11434, and append
+  each result at once, so an interrupted evaluation resumes.
+- **Consequences:** every later change to a prompt, tool description or safeguard can be compared with these
+  numbers. A full run takes hours on this laptop, so prompts and tools get a smaller set per change.
+
+## ADR-044 — The code map, reviewed on a real repository (extends ADR-032)
+
+- **Status:** Implemented (2026-11-01), at the owner's request to improve its UI/UX and "add useful additional
+  features only". What the owner removed in ADR-032 stays removed.
+- **Context:** the map had only been looked at on a 3-file fixture. On this repository (660 files, 20,910
+  links) selecting a file blanked the map (B-146), the top level was 103 dots (B-147), the largest folders
+  were specks (B-148) and the Files level was a hairball.
+- **Decision:** **areas describe the code.** Files cluster without their tests; each test then joins the area
+  it uses most, so a test that imports from all over no longer merges unrelated code or names the area. With
+  more than eight groups, those under three files fold into "Smaller groups", at most 24 stand alone, and no
+  two share a name. The Tests filter applies at this level too. This repository went from 103 areas to 23,
+  and to 13 with tests hidden.
+- **Decision:** **tests start hidden**, one click away with the choice remembered per workspace. A map of a
+  codebase's structure is about its code, and the Tests link on each file still says what covers it.
+  `evals/`, `e2e/`, `*_tests/` and fixtures now count as tests.
+- **Decision:** **every level can be read.** Areas and folders are sized by the files they hold and always
+  labelled; a label that would overlap another moves the node; edges fade at rest as they multiply and draw
+  strongly only for what is in focus; lists say which folder a file is in.
+- **Decision:** **added, because each answers a question developers ask:**
+  - "What breaks if I change this, and which tests do I run?": Impact was one status line and is now a panel
+    of tests and of dependents by folder, each clickable, with Ask in chat.
+  - "What do my uncommitted changes touch?": Changes now includes what `git status` lists, not only this
+    conversation's edits.
+  - Getting back: Back and Forward through what was opened, Alt+Left and Alt+Right.
+  - Small: copy a path, Ask in chat on an area, the level and filters remembered per workspace.
+- **Consequences:** a file's links are still found from imports and names, so the panel says a dynamic call can
+  be missed. Rejected: a treemap for folders, and restoring path finding or the removed switchers.

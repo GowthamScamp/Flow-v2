@@ -164,7 +164,11 @@ test.describe("accessibility", () => {
       await check("coding-code-map", async () => {
         await page.getByRole("button", { name: "Open the code map" }).click();
         const map = page.getByRole("dialog", { name: "Code map" });
-        await map.getByRole("list", { name: /Nodes/ }).getByRole("button").first().click();
+        await map
+          .getByRole("list", { name: /^(Files|Symbols) \(/ })
+          .getByRole("button")
+          .first()
+          .click();
         await map.getByRole("region", { name: /Details for/ }).waitFor();
       });
       await page.keyboard.press("Escape");

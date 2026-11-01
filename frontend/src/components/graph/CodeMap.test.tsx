@@ -16,6 +16,7 @@ import { askPrompt, focusRatio } from "./CodeGraphMap";
 
 vi.mock("../../api/client", () => ({
   backend: {
+    git: vi.fn(),
     codeGraphStatus: vi.fn(),
     rebuildCodeGraph: vi.fn(),
     codeGraphView: vi.fn(),
@@ -199,7 +200,7 @@ function checkpoint(path: string): ArtifactRecord {
 }
 
 async function openFirstNode() {
-  const list = await screen.findByRole("list", { name: /Nodes/ });
+  const list = await screen.findByRole("list", { name: /^(Files|Symbols) \(/ });
   fireEvent.click(within(list).getAllByRole("button")[0]);
   return screen.findByRole("region", { name: "Details for core.py" });
 }
@@ -208,10 +209,17 @@ describe("the code map", () => {
   beforeEach(() => {
     // The key's open/closed choice is remembered between maps.
     window.localStorage.removeItem("flow:code-map-key");
+    window.localStorage.removeItem("flow:code-map:ws-1");
     useCodeGraphLive.getState().reset();
     useSession.setState({ artifacts: [] });
     useComposer.getState().setDraft("");
     for (const mock of Object.values(backend)) vi.mocked(mock).mockReset();
+    vi.mocked(backend.git).mockResolvedValue({
+      available: false,
+      branch: null,
+      status: [],
+      error: null,
+    });
     vi.mocked(backend.codeGraphStatus).mockResolvedValue(ready);
     vi.mocked(backend.codeGraphView).mockResolvedValue(filesView);
     vi.mocked(backend.codeGraphNode).mockImplementation(async (_ws, id) =>
@@ -233,7 +241,7 @@ describe("the code map", () => {
 
   it("grows over the whole window and back, keeping focus inside", async () => {
     render(<GraphPanel workspaceId="ws-1" />);
-    await screen.findByRole("list", { name: /Nodes/ });
+    await screen.findByRole("list", { name: /^(Files|Symbols) \(/ });
 
     fireEvent.click(screen.getByRole("button", { name: "Show the map over the whole window" }));
     const dialog = await screen.findByRole("dialog", { name: "Code map" });
@@ -331,7 +339,7 @@ describe("the code map", () => {
 
   it("opens the folders level, with a key to the kinds of connection", async () => {
     render(<GraphPanel workspaceId="ws-1" />);
-    await screen.findByRole("list", { name: /Nodes/ });
+    await screen.findByRole("list", { name: /^(Files|Symbols) \(/ });
 
     // In the side panel the key starts folded away, leaving the map the room.
     expect(screen.queryByRole("list", { name: "Connection kinds" })).not.toBeInTheDocument();
@@ -366,16 +374,16 @@ describe("the code map", () => {
     };
     try {
       const { container } = render(<GraphPanel workspaceId="ws-1" />);
-      await screen.findByRole("list", { name: /Nodes/ });
+      await screen.findByRole("list", { name: /^(Files|Symbols) \(/ });
       expect(container.querySelector(".cg-map")).toHaveClass("cg-map-narrow");
 
       fireEvent.click(screen.getByRole("button", { name: "Hide the list" }));
-      expect(screen.queryByRole("list", { name: /Nodes/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole("list", { name: /^(Files|Symbols) \(/ })).not.toBeInTheDocument();
       const show = screen.getByRole("button", { name: "Show the list" });
       expect(show).toHaveAttribute("aria-expanded", "false");
 
       fireEvent.click(show);
-      const list = await screen.findByRole("list", { name: /Nodes/ });
+      const list = await screen.findByRole("list", { name: /^(Files|Symbols) \(/ });
       // Selecting a node shows its details in the same place.
       fireEvent.click(within(list).getAllByRole("button")[0]);
       expect(await screen.findByRole("region", { name: "Details for core.py" })).toBeVisible();
@@ -387,7 +395,7 @@ describe("the code map", () => {
 
   it("explains how to read the map, and closes the help on Escape", async () => {
     render(<GraphPanel workspaceId="ws-1" />);
-    await screen.findByRole("list", { name: /Nodes/ });
+    await screen.findByRole("list", { name: /^(Files|Symbols) \(/ });
     const help = screen.getByRole("button", { name: "How to read and use the map" });
 
     fireEvent.click(help);
@@ -405,13 +413,13 @@ describe("the code map", () => {
 
   it("remembers whether the colour key was left open", async () => {
     const first = render(<GraphPanel workspaceId="ws-1" />);
-    await screen.findByRole("list", { name: /Nodes/ });
+    await screen.findByRole("list", { name: /^(Files|Symbols) \(/ });
     fireEvent.click(screen.getByRole("button", { name: "Key" }));
     expect(screen.getByRole("button", { name: "Hide key" })).toBeInTheDocument();
     first.unmount();
 
     render(<GraphPanel workspaceId="ws-1" />);
-    await screen.findByRole("list", { name: /Nodes/ });
+    await screen.findByRole("list", { name: /^(Files|Symbols) \(/ });
 
     expect(screen.getByRole("button", { name: "Hide key" })).toBeInTheDocument();
   });
@@ -427,18 +435,209 @@ describe("the code map", () => {
       changed: ["app/core.py"],
     });
     render(<GraphPanel workspaceId="ws-1" />);
-    await screen.findByRole("list", { name: /Nodes/ });
+    await screen.findByRole("list", { name: /^(Files|Symbols) \(/ });
 
     const changes = screen.getByRole("button", { name: /Changes \(1\)/ });
     fireEvent.click(changes);
 
     expect(
-      await screen.findByText(
-        "1 changed file · 1 file depends on them · tests: tests/test_core.py",
-      ),
+      await screen.findByText("1 changed file · 1 file depends on them · 1 test file"),
     ).toBeInTheDocument();
     expect(backend.codeGraphImpactOfFiles).toHaveBeenCalledWith("ws-1", ["app/core.py"]);
     expect(changes).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("hides tests until asked, and remembers the choice for the workspace", async () => {
+    const first = render(<GraphPanel workspaceId="ws-1" />);
+    await screen.findByRole("list", { name: /^Files \(/ });
+    expect(vi.mocked(backend.codeGraphView).mock.calls[0]?.[1]?.hide).toContain("tests");
+
+    fireEvent.click(screen.getByRole("button", { name: "Show them" }));
+
+    await waitFor(() => {
+      const last = vi.mocked(backend.codeGraphView).mock.lastCall;
+      expect(last?.[1]?.hide).not.toContain("tests");
+    });
+    first.unmount();
+    vi.mocked(backend.codeGraphView).mockClear();
+
+    render(<GraphPanel workspaceId="ws-1" />);
+    await screen.findByRole("list", { name: /^Files \(/ });
+    expect(vi.mocked(backend.codeGraphView).mock.calls[0]?.[1]?.hide).not.toContain("tests");
+  });
+
+  it("opens where it was left, level included", async () => {
+    const first = render(<GraphPanel workspaceId="ws-1" />);
+    await screen.findByRole("list", { name: /^Files \(/ });
+    fireEvent.click(screen.getByRole("button", { name: "Folders" }));
+    await waitFor(() =>
+      expect(vi.mocked(backend.codeGraphView).mock.lastCall?.[1]?.level).toBe("folders"),
+    );
+    first.unmount();
+    vi.mocked(backend.codeGraphView).mockClear();
+
+    render(<GraphPanel workspaceId="ws-1" />);
+
+    await waitFor(() =>
+      expect(vi.mocked(backend.codeGraphView).mock.calls[0]?.[1]?.level).toBe("folders"),
+    );
+  });
+
+  it("says where each file lives, so three base.py can be told apart", async () => {
+    render(<GraphPanel workspaceId="ws-1" />);
+    const list = await screen.findByRole("list", { name: /^Files \(/ });
+    expect(within(list).getAllByText(/^app · \d+ links?$/).length).toBeGreaterThan(0);
+  });
+
+  it("lists what a change reaches: tests to run, then dependents by folder", async () => {
+    vi.mocked(backend.codeGraphImpact).mockResolvedValue({
+      count: 4,
+      files: ["app/main.py", "web/ui.py", "web/api.py", "tests/test_core.py"],
+      file_count: 4,
+      tests: ["tests/test_core.py"],
+      nodes: [],
+      changed: [],
+    });
+    render(<GraphPanel workspaceId="ws-1" onOpenFile={vi.fn()} />);
+    const details = await openFirstNode();
+
+    fireEvent.click(within(details).getByRole("button", { name: /Impact/ }));
+
+    const panel = await screen.findByRole("region", { name: /^What changing .* reaches$/ });
+    expect(within(panel).getByText("4 files can be affected.", { exact: false })).toBeVisible();
+    expect(within(panel).getByRole("button", { name: "tests/test_core.py" })).toBeVisible();
+    // Largest folder first; the test is listed once, under the tests.
+    const folders = within(panel)
+      .getAllByRole("button", { expanded: true })
+      .map((item) => item.textContent);
+    expect(folders).toEqual(["web2", "app1"]);
+
+    // Opening one result keeps the way back to the rest of the list.
+    fireEvent.click(within(panel).getByRole("button", { name: "web/ui.py" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Show the list" }));
+    expect(await screen.findByRole("region", { name: /^What changing .* reaches$/ })).toBeVisible();
+  });
+
+  it("turns an impact into a question for the agent, unsent", async () => {
+    vi.mocked(backend.codeGraphImpact).mockResolvedValue({
+      count: 1,
+      files: ["app/main.py"],
+      file_count: 1,
+      tests: ["tests/test_core.py"],
+      nodes: [],
+      changed: [],
+    });
+    render(<GraphPanel workspaceId="ws-1" />);
+    const details = await openFirstNode();
+    fireEvent.click(within(details).getByRole("button", { name: /Impact/ }));
+    const panel = await screen.findByRole("region", { name: /^What changing .* reaches$/ });
+
+    fireEvent.click(within(panel).getByRole("button", { name: /Ask in chat/ }));
+
+    const draft = useComposer.getState().draft;
+    expect(draft).toContain("I am about to change");
+    expect(draft).toContain("tests/test_core.py");
+  });
+
+  it("includes uncommitted files in Changes, not only this conversation's", async () => {
+    useSession.setState({ artifacts: [checkpoint("app/core.py")] });
+    vi.mocked(backend.git).mockResolvedValue({
+      available: true,
+      branch: "main",
+      status: [" M app/main.py", "?? notes/"],
+      error: null,
+    });
+    vi.mocked(backend.codeGraphImpactOfFiles).mockResolvedValue({
+      count: 0,
+      files: [],
+      file_count: 0,
+      tests: [],
+      nodes: [],
+      changed: ["app/core.py", "app/main.py"],
+    });
+    render(<GraphPanel workspaceId="ws-1" />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Changes (2)" }));
+
+    await screen.findByRole("region", { name: "What your changes reach" });
+    expect(backend.codeGraphImpactOfFiles).toHaveBeenCalledWith("ws-1", [
+      "app/core.py",
+      "app/main.py",
+    ]);
+  });
+
+  it("goes back and forward through what was opened", async () => {
+    vi.mocked(backend.codeGraphNode).mockImplementation(async (_ws, id) => ({
+      ...coreDetails,
+      id,
+      qualname: null,
+      label: id,
+    }));
+    render(<GraphPanel workspaceId="ws-1" />);
+    const nodes = await screen.findByRole("list", { name: /^Files \(/ });
+    fireEvent.click(within(nodes).getAllByRole("button")[0]);
+    const opened = await screen.findByRole("region", { name: /^Details for file:/ });
+    const firstName = opened.getAttribute("aria-label");
+    // Nothing to go back to yet.
+    expect(within(opened).queryByRole("button", { name: "Back" })).not.toBeInTheDocument();
+
+    fireEvent.click(within(opened).getByRole("button", { name: "Close details" }));
+    const again = await screen.findByRole("list", { name: /^Files \(/ });
+    fireEvent.click(within(again).getAllByRole("button")[1]);
+    const later = await screen.findByRole("region", { name: /^Details for file:/ });
+    await waitFor(() => expect(later.getAttribute("aria-label")).not.toBe(firstName));
+    const secondName = later.getAttribute("aria-label");
+
+    fireEvent.click(within(later).getByRole("button", { name: "Back" }));
+    await waitFor(() =>
+      expect(screen.getByRole("region", { name: /^Details for file:/ })).toHaveAttribute(
+        "aria-label",
+        firstName,
+      ),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Forward" }));
+    await waitFor(() =>
+      expect(screen.getByRole("region", { name: /^Details for file:/ })).toHaveAttribute(
+        "aria-label",
+        secondName,
+      ),
+    );
+  });
+
+  it("offers a question about an area, and a copy of a path", async () => {
+    expect(askPrompt({ kind: "community", label: "app", path: null, line: null })).toContain(
+      "the app area",
+    );
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    render(<GraphPanel workspaceId="ws-1" />);
+    const details = await openFirstNode();
+
+    fireEvent.click(within(details).getByRole("button", { name: "Copy path" }));
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    expect(writeText.mock.calls[0]?.[0]).toContain("/");
+  });
+
+  it("shows a long list of tests a few at a time", async () => {
+    const tests = [...Array(20).keys()].map((index) => `tests/test_${index}.py`);
+    vi.mocked(backend.codeGraphImpact).mockResolvedValue({
+      count: 20,
+      files: tests,
+      file_count: 20,
+      tests,
+      nodes: [],
+      changed: [],
+    });
+    render(<GraphPanel workspaceId="ws-1" />);
+    const details = await openFirstNode();
+    fireEvent.click(within(details).getByRole("button", { name: /Impact/ }));
+    const panel = await screen.findByRole("region", { name: /^What changing .* reaches$/ });
+
+    expect(within(panel).queryByRole("button", { name: "tests/test_19.py" })).toBeNull();
+    fireEvent.click(within(panel).getByRole("button", { name: "and 8 more" }));
+    expect(within(panel).getByRole("button", { name: "tests/test_19.py" })).toBeVisible();
   });
 
   it("keeps only the controls that help read the code", async () => {
@@ -454,6 +653,7 @@ describe("the code map", () => {
         .map((box) => box.closest("label")?.textContent),
     ).toEqual(["Tests", "External packages"]);
     expect(within(filters).getByRole("checkbox", { name: "External packages" })).toBeChecked();
+    expect(within(filters).getByRole("checkbox", { name: "Tests" })).toBeChecked();
     for (const removed of ["Layout", "Colour", "Size", "Hops"]) {
       expect(within(filters).queryByText(removed)).not.toBeInTheDocument();
     }
@@ -485,7 +685,14 @@ describe("the overview and imports", () => {
   beforeEach(() => {
     useCodeGraphLive.getState().reset();
     useSession.setState({ artifacts: [] });
+    window.localStorage.removeItem("flow:code-map:ws-1");
     for (const mock of Object.values(backend)) vi.mocked(mock).mockReset();
+    vi.mocked(backend.git).mockResolvedValue({
+      available: false,
+      branch: null,
+      status: [],
+      error: null,
+    });
     vi.mocked(backend.codeGraphStatus).mockResolvedValue(ready);
     vi.mocked(backend.codeGraphView).mockResolvedValue(filesView);
     vi.mocked(backend.codeGraphSearch).mockResolvedValue([]);

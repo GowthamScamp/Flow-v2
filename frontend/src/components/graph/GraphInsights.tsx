@@ -108,7 +108,7 @@ export function GraphOverview({
       </section>
       <section>
         <h4>Main areas</h4>
-        <ul className="cg-insight-list">
+        <ul className="cg-insight-list cg-area-list">
           {value.areas.map((area) => (
             <li key={area.id}>
               <button type="button" className="cg-link" onClick={() => onFocus(area.id)}>

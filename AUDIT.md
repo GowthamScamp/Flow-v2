@@ -21,10 +21,10 @@ UX · **P3** polish. Every issue has an ID; `Status` is updated as phases land.
   The largest missing pieces are the Anthropic provider, chat branching and attachments, the real terminal and
   per-hunk review, the WebGL code graph, and the orchestrated research pipeline.
 
-**Status (2026-10-31).** 145 defects are logged (B-001 – B-145). B-131 – B-136 were found while building the
+**Status (2026-11-01).** 150 defects are logged (B-001 – B-150). B-131 – B-136 were found while building the
 owner's review of 2026-10-30 (ADR-040 – ADR-042), and B-137 – B-144 in its live runs with the owner's Tavily key,
 on OpenRouter and on a local `qwen3.5:2b`. B-145 is a set of dependency advisories published since the last audit.
-All are fixed except:
+B-146 – B-150 were found reviewing the code map on a real repository (ADR-044). All are fixed except:
 
 - B-029, the LICENSE, which is the owner's decision.
 - B-114 and B-145's Pillow, an accepted exception that no code path reaches, until fastembed allows Pillow 13.
@@ -454,6 +454,11 @@ by a test that failed before the fix, or, for B-089, in the production build.
 | B-143 | P3 | Research | Two tags of one source streamed in different chunks showed as "[4][4]". | Live local run | live | Fixed (2026-10-31, `320f433`): the citation stream drops a citation that repeats the one just shown | owner review |
 | B-144 | P3 | Research | A pasted link was read with a fixed 12 s window, past Standard's search deadline. | Reading the pipeline for the live runs; `test_a_link_is_read_within_the_modes_search_time` | code | Fixed (2026-10-31, `d05a02b`): the read keeps to the mode's search deadline | owner review |
 | B-145 | P1 | Security | Advisories published since the 2026-10-25 audit: <br>• `pypdf` 6.21.2: CVE-2026-119203 – 119209, crafted PDFs that loop forever or use large memory; fixed in 6.21.3 and 6.21.4. Flow parses untrusted PDFs, though in a bounded, killable subprocess. <br>• Pillow 12.3.0: PYSEC-2026-4327 (raw P;2L/P;4L decoding) and PYSEC-2026-4332 (JPEG draft scaling); fixed only in 13.0. <br>• `minimatch` below 11.0.1 (GHSA-g3hv-75wg-m249), in the lint and build tooling; fixed only in 11.0.1. | `scripts/audit-python.py`; `npm audit` in frontend and desktop | tool | Fixed (2026-10-31): <br>• `pypdf` 6.21.4, in the lock and as the security floor. <br>• The two Pillow advisories are reviewed like B-114: no Flow module decodes an image. <br>• `minimatch` is reviewed by ID in the new `scripts/audit-node.mjs`, which CI now runs. It is dev-only, and no tool raises `optimizationLevel` from its default of 1, below the advisory's 2. The script fails on any other advisory, and on this one too if it ever reaches a production dependency. | owner review |
+| B-146 | P1 | Code map | Selecting a file or a search result blanked the map until "Fit". Sigma re-indexes at once and rescales on the next frame, and any highlight schedules that, so `getNodeDisplayData` read in the gap returned raw layout coordinates and the camera flew to (-42, -614). On the 3-file fixture frames are too quick for it to show. | Reviewing the map on this repository, then reading the camera in a debug build | `codeGraph.test.ts` pins the position to Sigma's own normalization; a labels-layer check on the 3,000-file map in `performance.spec.ts` | Fixed (2026-11-01): the target is computed from the graph, with no gap to fall into. |
+| B-147 | P2 | Code map | The Tests filter did nothing at the Areas level, and tests took part in clustering and naming: this repository had 103 areas, 96 sharing a colour, application code under "backend/tests (ws)", and two areas both called "backend/tests (base)". | Reviewing the map on this repository | `test_codegraph_areas.py` | Fixed (2026-11-01, ADR-044): 13 areas here. |
+| B-148 | P2 | Code map | The Folders level sized folders by links, so `frontend` (221 files) was an unlabelled speck, and stacked everything unlinked in one column. | Reviewing the map on this repository | `codeGraph.test.ts` | Fixed (2026-11-01): sized by files, always labelled, a grid for what has no links. |
+| B-149 | P3 | Code map | Jumping to a symbol zoomed in so far that the neighbours it opened to show were off screen, and a list row removed while focused left its highlight behind. | Reviewing the map on this repository | `CodeMap.test.tsx` | Fixed (2026-11-01): a map small enough to see whole stays whole. |
+| B-150 | P3 | Evaluation | The code map's frame-rate check measured about 25 dots, not the 1,500-node cap it is named for: once large repositories began opening on Areas, it stayed on that level and kept reporting a healthy figure. | Reading a failed check's page snapshot | `performance.spec.ts` now selects the Files level and waits for its list | Fixed (2026-11-01): 1,500 nodes at a median 16.7 ms a frame, p95 116.5 ms, in headless software WebGL with an evaluation running on the same machine. |
 
 ## 6. Spec gaps
 

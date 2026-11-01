@@ -235,6 +235,11 @@ test.describe("performance", () => {
     await tabs.getByRole("tab", { name: /^Graph/ }).click();
     const canvas = page.locator(".artifact-panel canvas").first();
     await canvas.waitFor({ timeout: 60_000 });
+    // A repository this size opens on Areas, a couple of dozen dots. The cap is
+    // at the Files level, and that is the map being measured here.
+    const levels = page.getByRole("group", { name: "Zoom level" });
+    await levels.getByRole("button", { name: "Files" }).click();
+    await page.getByRole("list", { name: /^Files \(/ }).waitFor({ timeout: 60_000 });
     // Layout runs in a worker; give it time to settle before measuring.
     await page.waitForTimeout(5_000);
 
@@ -268,6 +273,42 @@ test.describe("performance", () => {
       await page.mouse.wheel(0, 400);
     }
     const intervals = (await sampling).slice(1).sort((a, b) => a - b);
+
+    // The labels layer is a plain 2D canvas, unlike the WebGL ones, and a selected
+    // node's label is forced, so a map that can be seen has something on it.
+    const labelPixels = () =>
+      page.evaluate(() => {
+        const layer = document.querySelector<HTMLCanvasElement>(".cg-canvas canvas.sigma-labels");
+        const context = layer?.getContext("2d");
+        if (!layer || !context) throw new Error("the map has no labels layer");
+        const { data } = context.getImageData(0, 0, layer.width, layer.height);
+        let painted = 0;
+        for (let index = 3; index < data.length; index += 4) if (data[index] > 0) painted += 1;
+        return painted;
+      });
+
+    // B-146: selecting a node on a map this size sent the camera off the map, and
+    // it stayed blank until "Fit".
+    await page.locator(".cg-node-list button").first().click();
+    await page.waitForTimeout(1_500);
+    expect(await labelPixels(), "the map is blank after selecting a node").toBeGreaterThan(50);
+
+    // A small map stays framed on selection, but one dragged off screen comes back,
+    // or what was just selected could not be seen.
+    await levels.getByRole("button", { name: "Areas" }).click();
+    await page.getByRole("list", { name: /^Areas \(/ }).waitFor({ timeout: 60_000 });
+    await page.waitForTimeout(2_000);
+    expect(await labelPixels(), "the areas are drawn").toBeGreaterThan(50);
+    await page.mouse.move(cx, cy);
+    await page.mouse.down();
+    await page.mouse.move(cx - box.width, cy - box.height, { steps: 20 });
+    await page.mouse.up();
+    await page.waitForTimeout(1_500);
+    expect(await labelPixels(), "the map was dragged off screen").toBe(0);
+    await page.locator(".cg-node-list button").first().click();
+    await page.waitForTimeout(1_500);
+    expect(await labelPixels(), "the map came back for the selection").toBeGreaterThan(50);
+
     const at = (q: number) =>
       intervals[Math.min(intervals.length - 1, Math.floor(intervals.length * q))];
     const map = {

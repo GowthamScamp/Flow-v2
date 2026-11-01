@@ -18,6 +18,8 @@ export interface LayoutNode {
   /** Community or other grouping; seeds related nodes near each other. */
   group: number | null;
   size: number;
+  /** Drawn beside the node at rest; given, the layout keeps it clear of others. */
+  label?: string;
 }
 
 export interface LayoutEdge {
@@ -33,6 +35,8 @@ export interface LayoutRequest {
   iterations?: number;
   /** Positions to keep, so a refreshed map does not rearrange itself. */
   previous?: Positions;
+  /** The canvas width in pixels, which decides how much room a label takes. */
+  widthPx?: number;
 }
 
 export type Positions = Record<string, { x: number; y: number }>;
@@ -90,6 +94,58 @@ function buildGraph(request: LayoutRequest, positions: Positions): Graph {
   return graph;
 }
 
+/** Above this many nodes, labels are not all drawn anyway. */
+const MAX_SEPARATED_NODES = 80;
+const LABEL_CHAR_PX = 7.5;
+const LABEL_HEIGHT_PX = 26;
+const NODE_GUTTER_PX = 34;
+const SEPARATION_ROUNDS = 80;
+
+/**
+ * Move labelled nodes apart until no two labels overlap. A force layout
+ * thinks in points, so what it leaves unlinked it piles together, and the
+ * names of the areas are the point of drawing them.
+ */
+export function separateLabels(
+  positions: Positions,
+  nodes: LayoutNode[],
+  widthPx = 800,
+): Positions {
+  const boxes = nodes
+    .filter((node) => positions[node.id])
+    .map((node) => ({
+      id: node.id,
+      x: positions[node.id].x,
+      y: positions[node.id].y,
+      width: NODE_GUTTER_PX + (node.label?.length ?? 0) * LABEL_CHAR_PX,
+    }));
+  for (let round = 0; round < SEPARATION_ROUNDS; round += 1) {
+    const xs = boxes.map((box) => box.x);
+    const ys = boxes.map((box) => box.y);
+    const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+    const perPx = (span || 1) / widthPx;
+    let moved = false;
+    for (let i = 0; i < boxes.length; i += 1) {
+      for (let j = i + 1; j < boxes.length; j += 1) {
+        const a = boxes[i];
+        const b = boxes[j];
+        const across = Math.min(a.x + a.width * perPx, b.x + b.width * perPx) - Math.max(a.x, b.x);
+        const down = LABEL_HEIGHT_PX * perPx - Math.abs(a.y - b.y);
+        if (across <= 0 || down <= 0) continue;
+        moved = true;
+        // Up and down costs a label far less room than side to side.
+        const direction = a.y > b.y || (a.y === b.y && a.id > b.id) ? 1 : -1;
+        a.y += (direction * down) / 2 + direction * perPx;
+        b.y -= (direction * down) / 2 + direction * perPx;
+      }
+    }
+    if (!moved) break;
+  }
+  const separated: Positions = { ...positions };
+  for (const box of boxes) separated[box.id] = { x: box.x, y: box.y };
+  return separated;
+}
+
 export function forceLayout(request: LayoutRequest): Positions {
   const seeded = seedPositions(request.nodes, request.previous);
   if (request.nodes.length < 2) return seeded;
@@ -101,7 +157,7 @@ export function forceLayout(request: LayoutRequest): Positions {
   // A refresh that keeps most positions only needs to settle the newcomers.
   const fresh = keptCount < request.nodes.length * 0.8;
   const iterations = request.iterations ?? (fresh ? 300 : 60);
-  return forceAtlas2(graph, {
+  const placed = forceAtlas2(graph, {
     iterations,
     getEdgeWeight: "weight",
     settings: {
@@ -112,29 +168,52 @@ export function forceLayout(request: LayoutRequest): Positions {
       adjustSizes: false,
     },
   });
+  return request.nodes.length <= MAX_SEPARATED_NODES && request.nodes.some((node) => node.label)
+    ? separateLabels(placed, request.nodes, request.widthPx)
+    : placed;
 }
+
+/** Room for a label beside each node that has no links to place it by. */
+const LOOSE_CELL = { width: 170, height: 90 };
 
 export function hierarchyLayout(request: LayoutRequest): Positions {
   if (request.nodes.length > MAX_HIERARCHY_NODES) return forceLayout(request);
+  const known = new Set(request.nodes.map((node) => node.id));
+  const edges = request.edges.filter(
+    (edge) => edge.source !== edge.target && known.has(edge.source) && known.has(edge.target),
+  );
+  const linked = new Set(edges.flatMap((edge) => [edge.source, edge.target]));
   const graph = new DagreGraph({ multigraph: false });
   graph.setGraph({ rankdir: "LR", nodesep: 14, ranksep: 70, marginx: 10, marginy: 10 });
   graph.setDefaultEdgeLabel(() => ({}));
   for (const node of request.nodes) {
-    graph.setNode(node.id, { width: 24 + node.size * 2, height: 14 + node.size });
-  }
-  const known = new Set(request.nodes.map((node) => node.id));
-  for (const edge of request.edges) {
-    if (edge.source !== edge.target && known.has(edge.source) && known.has(edge.target)) {
-      graph.setEdge(edge.source, edge.target);
+    if (linked.has(node.id)) {
+      graph.setNode(node.id, { width: 24 + node.size * 2, height: 14 + node.size });
     }
   }
+  for (const edge of edges) graph.setEdge(edge.source, edge.target);
   dagreLayout(graph);
   const positions: Positions = {};
+  let lowest = 0;
   for (const node of request.nodes) {
+    if (!linked.has(node.id)) continue;
     const placed = graph.node(node.id) as { x?: number; y?: number } | undefined;
     // Graph coordinates grow upward; dagre's grow downward.
     positions[node.id] = { x: placed?.x ?? 0, y: -(placed?.y ?? 0) };
+    lowest = Math.max(lowest, placed?.y ?? 0);
   }
+  // A hierarchy has nowhere to put what has no links, and stacking it in one
+  // column left most of the map empty: a grid under the linked part fills it.
+  const loose = request.nodes.filter((node) => !linked.has(node.id));
+  const columns = Math.max(1, Math.ceil(Math.sqrt(loose.length * 1.6)));
+  loose.forEach((node, index) => {
+    positions[node.id] = {
+      x: (index % columns) * LOOSE_CELL.width,
+      y:
+        -(lowest + (linked.size ? LOOSE_CELL.height : 0)) -
+        Math.floor(index / columns) * LOOSE_CELL.height,
+    };
+  });
   return positions;
 }
 
