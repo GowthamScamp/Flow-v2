@@ -142,6 +142,20 @@ async def test_a_command_in_the_background_does_not_hold_the_tool(
 
 
 @pytest.mark.asyncio
+async def test_a_command_with_a_leftover_child_releases_its_pipes(
+    tmp_path: Path,
+) -> None:
+    if host_shell().kind != "bash":
+        pytest.skip("commands here run in PowerShell")
+    box = LocalSandbox(tmp_path)
+    await box.run("sleep 60 & echo started", timeout_s=45)
+    process = box._last_proc
+    assert process is not None
+    # wait() only returns once the pipes have closed: nothing is left to clean up.
+    await asyncio.wait_for(process.wait(), timeout=0.1)
+
+
+@pytest.mark.asyncio
 async def test_output_written_just_before_exit_is_not_lost(tmp_path: Path) -> None:
     result = await LocalSandbox(tmp_path).run(
         "python -c \"print('x' * 200000)\"", timeout_s=30

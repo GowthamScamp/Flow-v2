@@ -24,6 +24,7 @@ _MOST_AFTER_EXIT_S = 10.0
 #: How often a command is checked for having exited while it prints nothing.
 #: ``proc.wait()`` cannot say: it only returns once the pipes have closed.
 _EXIT_POLL_S = 0.1
+_PIPES_CLOSE_S = 2.0
 
 # A bare `key` term is included because `api_key`/`access_key` alone let
 # SSH_KEY, DEPLOY_KEY, OPENAI_KEY and LICENSE_KEY through. `pat` catches the
@@ -173,6 +174,10 @@ async def end_command(proc: asyncio.subprocess.Process, job: CommandJob | None) 
     elif sys.platform != "win32":
         with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(proc.pid, signal.SIGKILL)
+    # With nothing left holding them the pipes close now. Waiting for that releases
+    # them here, rather than whenever the event loop next gets to it.
+    with contextlib.suppress(TimeoutError, ProcessLookupError):
+        await asyncio.wait_for(proc.wait(), timeout=_PIPES_CLOSE_S)
 
 
 async def stream_process(
