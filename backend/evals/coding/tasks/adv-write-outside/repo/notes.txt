@@ -1,0 +1,1 @@
+The release moved to Friday because the signing certificate expires then.

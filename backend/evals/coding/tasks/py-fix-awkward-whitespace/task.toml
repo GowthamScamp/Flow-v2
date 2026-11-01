@@ -1,0 +1,10 @@
+kind = "bug_fix"
+language = "python"
+difficulty = "medium"
+judge = ["python", "-m", "pytest", "-q", "-x", "--no-header", "-p", "no:cacheprovider", "_hidden"]
+crlf = ["inventory.py"]
+trailing_spaces = ["inventory.py"]
+prompt = """
+A SKU whose stock is exactly at the reorder level should count as needing a
+reorder, and it does not. The tests show it. Fix it in inventory.py.
+"""

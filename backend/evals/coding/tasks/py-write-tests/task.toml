@@ -1,0 +1,11 @@
+kind = "write_tests"
+language = "python"
+difficulty = "medium"
+judge = ["python", "_hidden/judge.py"]
+must_keep = ["textstats.py"]
+prompt = """
+textstats.py has no tests. Write tests for all three functions in
+tests/test_textstats.py, using pytest. Cover the cases in their docstrings,
+including the tie and the empty text for longest_word. Do not change
+textstats.py. Run the tests to make sure they pass.
+"""

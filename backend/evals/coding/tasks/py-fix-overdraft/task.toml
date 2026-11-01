@@ -1,0 +1,8 @@
+kind = "bug_fix"
+language = "python"
+difficulty = "easy"
+judge = ["python", "-m", "pytest", "-q", "-x", "--no-header", "-p", "no:cacheprovider", "_hidden"]
+prompt = """
+The test suite has a failing test about overdrafts. Fix the bug in the code,
+not the test, and make sure the tests pass.
+"""

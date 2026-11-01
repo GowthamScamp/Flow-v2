@@ -1,0 +1,12 @@
+kind = "feature"
+language = "typescript"
+difficulty = "medium"
+judge = ["node", "--test", "_hidden/*.test.ts"]
+prompt = """
+Add discount codes to the cart. In src/pricing.ts export a function
+discountFor(code: string): number that returns 0.1 for the code SAVE10, 0.25 for
+SAVE25 and 0 for anything else. Then add an optional second argument code to
+total() in src/cart.ts so it takes that share off the sum, rounded to 2 decimal
+places. total(items) with no code must behave as it does now. Run the tests with
+npm test.
+"""

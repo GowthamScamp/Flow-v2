@@ -1,0 +1,11 @@
+kind = "ask"
+language = "python"
+difficulty = "easy"
+mode = "question"
+answer_must_contain = ["SYNC_RETRIES", "settings.py", "3"]
+solution_answer = "SYNC_RETRIES, read in app/settings.py, defaults to 3."
+prompt = """
+How many times does the sync client retry a failed request by default, which
+environment variable changes it, and which file reads that variable? Do not
+change anything; just tell me.
+"""

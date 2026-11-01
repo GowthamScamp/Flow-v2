@@ -1,0 +1,10 @@
+kind = "feature"
+language = "python"
+difficulty = "medium"
+judge = ["python", "-m", "pytest", "-q", "-x", "--no-header", "-p", "no:cacheprovider", "_hidden"]
+prompt = """
+Add CSV output to the report tool. report/cli.py should take a --format option
+that is either text (the default, as today) or csv. CSV output has a header line
+name,total and then one line per row. Put the CSV code in report/render.py as a
+function render_csv(rows), and add a test for it.
+"""

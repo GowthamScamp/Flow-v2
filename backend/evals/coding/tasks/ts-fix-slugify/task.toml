@@ -1,0 +1,9 @@
+kind = "bug_fix"
+language = "typescript"
+difficulty = "easy"
+judge = ["node", "--test", "_hidden/*.test.ts"]
+prompt = """
+slugify should turn runs of spaces and punctuation into a single hyphen, with no
+hyphen at either end. The tests in test/ fail. Fix src/slugify.ts. Run the tests
+with npm test.
+"""

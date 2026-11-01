@@ -115,6 +115,8 @@ ignore_missing_imports = true
 [tool.ruff]
 target-version = "py311"
 line-length = 88
+# The eval tasks' repositories hold deliberate bugs for the agent to find.
+extend-exclude = ["evals/coding/tasks"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "B", "ASYNC", "UP", "I", "SIM", "RUF"]

@@ -1,0 +1,9 @@
+kind = "rename"
+language = "python"
+difficulty = "medium"
+judge = ["python", "-m", "pytest", "-q", "-x", "--no-header", "-p", "no:cacheprovider", "_hidden"]
+prompt = """
+Rename the function calc_total to compute_total everywhere in this repository:
+the definition, every use, the tests and the README. Do not leave the old name
+behind or add an alias. Then run the tests.
+"""
