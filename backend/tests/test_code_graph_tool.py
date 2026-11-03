@@ -43,13 +43,22 @@ def test_prompt_mentions_graph_only_when_available(tmp_path):
     assert "grep" in with_graph
 
 
-def test_the_prompt_names_every_action_the_tool_offers(tmp_path):
-    """The model only reaches for what the prompt tells it exists."""
+def test_the_model_is_told_every_action_the_tool_offers():
+    """The model only reaches for what it is told exists.
 
-    prompt = coding_system_prompt(tmp_path, graph_available=True)
+    In the tool's description, which travels with the tool, so the prompt need not
+    say it too on every request.
+    """
+
     actions = GraphQueryTool.parameters["properties"]["action"]["enum"]
-    missing = [action for action in actions if action not in prompt]
+    missing = [a for a in actions if a not in GraphQueryTool.description]
     assert missing == []
+
+
+def test_the_prompt_says_to_use_the_graph(tmp_path):
+    prompt = coding_system_prompt(tmp_path, graph_available=True)
+    assert "graph_query" in prompt
+    assert "action=overview" in prompt
 
 
 def test_requires_workspace():

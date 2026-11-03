@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from ...sandbox.base import ExecResult
+from ..background import MAX_RUNNING
 from ..base import Tool, ToolContext, ToolResult
 from .execution import execute_command
 from .gate import (
@@ -23,6 +24,7 @@ from .policy import (
     Verdict,
     command_allowlisted,
     command_capabilities,
+    command_only_reads,
     command_requests_network,
     evaluate_command,
     review_detail,
@@ -35,9 +37,8 @@ DEFAULT_TIMEOUT_S = 120
 class RunCommandTool(Tool):
     name = "run_command"
     description = (
-        "Run a shell command in the sandboxed workspace and return its combined "
-        "stdout/stderr and exit code. Destructive commands require user approval; "
-        "some commands are blocked outright. Network is off unless explicitly allowed."
+        "Run a shell command in the workspace and return its output and exit code. "
+        "Destructive commands ask the user first, and some are refused."
     )
     requires_approval = True
     parameters: ClassVar[dict[str, object]] = {
@@ -59,6 +60,13 @@ class RunCommandTool(Tool):
                 "type": "boolean",
                 "description": (
                     "Allow network egress (default false). Sandbox-enforced."
+                ),
+            },
+            "background": {
+                "type": "boolean",
+                "description": (
+                    "Start it and return at once, for a server or a long run. Read "
+                    "it with command_status."
                 ),
             },
         },
@@ -160,10 +168,32 @@ class RunCommandTool(Tool):
             network_gate = await gate_network(ctx, command=command)
             if network_gate is not None:
                 return network_gate
+        if args.get("background"):
+            return await _start_in_background(ctx, command, network, workspace)
         result = await execute_command(
             ctx, command, timeout_s=timeout_s, network=network
         )
         return _format(command, result)
+
+
+async def _start_in_background(
+    ctx: ToolContext, command: str, network: bool, workspace: Path | None
+) -> ToolResult:
+    assert ctx.sandbox is not None
+    if ctx.before_change is not None and not command_only_reads(
+        command, workspace=workspace
+    ):
+        await ctx.before_change(None)
+    started = ctx.background.start(ctx.sandbox, command, network=network)
+    if started is None:
+        return ToolResult.failure(
+            f"{MAX_RUNNING} background commands are already running. Stop one with "
+            "command_status first."
+        )
+    return ToolResult.success(
+        f"Started in the background as {started.id}. Read how it is doing with "
+        "command_status."
+    )
 
 
 def _format(command: str, result: ExecResult) -> ToolResult:

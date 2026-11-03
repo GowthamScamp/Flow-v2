@@ -132,6 +132,17 @@ export interface VerificationItem {
   checks: VerificationCheck[];
 }
 
+export interface TurnReportItem {
+  kind: "turn_report";
+  id: string;
+  runId: string;
+  files: { path: string; added: number | null; removed: number | null }[];
+  fileCount: number;
+  added: number;
+  removed: number;
+  checks: string | null;
+}
+
 export type TimelineItem =
   | UserMessage
   | AssistantMessage
@@ -139,7 +150,8 @@ export type TimelineItem =
   | ToolCard
   | ErrorItem
   | RetryItem
-  | VerificationItem;
+  | VerificationItem
+  | TurnReportItem;
 
 /**
  * An error worth surfacing as a problem. A stop the user asked for is recorded
@@ -322,6 +334,8 @@ export interface SessionState {
   regenerate: () => Promise<boolean>;
   /** Show the branch through the prompt with this seq. */
   selectBranch: (seq: number) => boolean;
+  /** Shorten older context at the next request. */
+  compactNext: () => boolean;
   /** Go back to the prompt with this seq: its files, its messages, or both. */
   rewind: (seq: number, parts: { code: boolean; conversation: boolean }) => boolean;
   /** The prompt being gone back to, for the composer once the server has done it. */
@@ -347,6 +361,8 @@ export interface SessionState {
   /** Research: start the workers on the (possibly edited) plan. */
   /** Research: direction for the run in progress ("focus more on X"). */
   steerResearch: (text: string) => boolean;
+  /** Coding: hand the running agent something to read at its next step. */
+  steerAgent: (text: string) => boolean;
   /** Research: continue an interrupted run. */
   resumeResearch: (runId: string) => boolean;
   /** Research: no configured web search provider (key-free sources only). */
@@ -990,6 +1006,11 @@ export const useSession = create<SessionState>((set, get) => {
       return Boolean(socket?.send({ type: "select_branch", seq }));
     },
 
+    compactNext: () => {
+      if (get().busy) return false;
+      return Boolean(socket?.send({ type: "compact" }));
+    },
+
     rewinding: null,
 
     rewind: (seq, parts) => {
@@ -1073,6 +1094,16 @@ export const useSession = create<SessionState>((set, get) => {
       const trimmed = text.trim();
       if (!trimmed) return false;
       return Boolean(socket?.send({ type: "research_control", action: "steer", text: trimmed }));
+    },
+
+    steerAgent: (text) => {
+      const trimmed = text.trim();
+      if (!trimmed || !get().busy) return false;
+      if (!socket?.send({ type: "prompt", text: trimmed })) return false;
+      set((state) => ({
+        timeline: [...state.timeline, { kind: "user", id: nextId(), text: trimmed }],
+      }));
+      return true;
     },
 
     resumeResearch: (runId) => {
@@ -1184,6 +1215,23 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
       else tl.push(card);
       return { timeline: tl };
     }
+
+    case "turn_report":
+      return {
+        timeline: [
+          ...s.timeline,
+          {
+            kind: "turn_report",
+            id: nextId(),
+            runId: ev.run_id,
+            files: ev.files,
+            fileCount: ev.file_count,
+            added: ev.added,
+            removed: ev.removed,
+            checks: ev.checks,
+          },
+        ],
+      };
 
     case "rewound":
       if (ev.code) window.dispatchEvent(new CustomEvent("flow:file-reverted"));

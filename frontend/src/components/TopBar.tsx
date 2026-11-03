@@ -1,4 +1,6 @@
 import * as Popover from "@radix-ui/react-popover";
+import { sandboxTier } from "../lib/sandboxTier";
+import { useSession } from "../store/session";
 import { Tip } from "./Tip";
 import {
   ArrowLeft,
@@ -55,6 +57,25 @@ interface Props {
  * The model sits in the composer, beside Send. Everything here is either status
  * or a picker — no destructive control lives in the topbar.
  */
+/** How far a command can reach here, always in view while a run can start one. */
+function SandboxBadge({ onManage }: { onManage: () => void }) {
+  const name = useSession((state) => state.adapters?.sandbox);
+  const tier = sandboxTier(name);
+  if (!tier) return null;
+  return (
+    <Tip label={tier.detail}>
+      <button
+        type="button"
+        className={`sandbox-badge sandbox-${tier.tone}`}
+        aria-label={`${tier.label}: ${tier.detail} Open workspace settings.`}
+        onClick={onManage}
+      >
+        {tier.label}
+      </button>
+    </Tip>
+  );
+}
+
 export function TopBar(props: Props) {
   // Three modes, not two. Collapsing "not research" to code badged every chat
   // conversation "code" and described it as exploring and editing a repository.
@@ -154,6 +175,7 @@ export function TopBar(props: Props) {
           <span>Search</span>
           <kbd>{props.paletteShortcut}</kbd>
         </button>
+        {props.mode === "coding" && <SandboxBadge onManage={props.onManageWorkspaces} />}
         {!chat &&
           (props.onPermissionChange ? (
             <label className={`posture-picker posture-${props.permission}`}>

@@ -1224,3 +1224,28 @@ Short ADR-style records of significant choices made during the production overha
   compared by name without line numbers, since an edit above an old failure moves it. `pytest -x` went: stopping at an old
   failure would hide a new one.
 - **Decision:** both are `HarnessFlags` (`edit_matching`, `stuck_detection`), off in the bare loop, so the comparison stays honest.
+
+## ADR-053 — Working alongside the agent, at local speed
+
+- **Status:** Implemented (2026-11-03).
+- **Context:** the composer blocked while the agent worked, a dev server held a run until its timeout, and two things cost a
+  local model far more than they looked: every plan update rewrote the turn's message, and compaction on the agent's own
+  model replaced the conversation in Ollama's one prompt cache. A cold coding prompt was 3,060 tokens: 40 seconds on a CPU.
+- **Decision:** what is typed during a coding run reaches the agent at its next step, following the tool results so that every
+  call in history is still answered. A message typed during the final answer or the checks still gets read. Stop can leave one
+  unread, and the person is told. Once the run is over, it is refused rather than lost, and the text stays in the composer.
+- **Decision:** `run_command(background=true)` returns at once, and one small tool reads or stops it. Three at most, an hour at
+  most, and all of them stop with the conversation. Each has its own copy of the sandbox: a sandbox remembers its last exit code,
+  and one finishing in the background must not answer for the command the agent is waiting on.
+- **Decision:** once sent, a message's context block never changes, because the model's cache runs up to the first difference.
+  The plan tool's own reply carries the new plan. On a local model, older context is cut down by rule, unless the user has
+  chosen a model for summaries.
+- **Decision:** the coding prompt fell from 4,353 to under 2,300 characters, and tool schemas from 7,580 to under 6,500 with one
+  tool more. Tests hold both limits. Chat and research keep their fuller wording: the coding prompt alone carries the cost on
+  each step of a run.
+- **Decision:** a turn's report is counted from the snapshots either side of it, never from what the model said it did, and
+  offers Undo. The app says where commands run, in the top bar, because ADR-048 relies on it: on this computer, the command
+  rules are questions about intent and not a boundary.
+- **Decision:** a project's own commands come from `.codechat/commands` and `.claude/commands`. A built-in keeps its name, a
+  link is not followed, and a command only reaches the model when the person chooses it. `CODE_CHAT.md` is read first among rules
+  files, and `/init` writes it.

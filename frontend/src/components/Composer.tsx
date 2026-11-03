@@ -123,6 +123,8 @@ export function Composer({
   const transportEnabled = useSession((s) => s.transportEnabled);
   const mode = useSession((s) => s.mode);
   const steerResearch = useSession((s) => s.steerResearch);
+  const steerAgent = useSession((s) => s.steerAgent);
+  const compactNext = useSession((s) => s.compactNext);
   const sendPrompt = useSession((s) => s.sendPrompt);
   const stop = useSession((s) => s.stop);
   const editing = useSession((s) => s.editing);
@@ -130,7 +132,34 @@ export function Composer({
   const ensureSession = useSession((s) => s.ensureSession);
   // What was in the box before an edit replaced it, so Cancel can put it back.
   const draftBeforeEdit = useRef<string | null>(null);
-  const commands = SLASH_COMMANDS[mode] ?? [];
+  // The project's own commands; a built-in keeps its name.
+  const [customCommands, setCustomCommands] = useState<readonly CustomCommand[]>([]);
+  useEffect(() => {
+    if (mode !== "coding" || !workspaceId) {
+      setCustomCommands([]);
+      return;
+    }
+    let current = true;
+    backend
+      .workspaceCommands(workspaceId)
+      .then((result) => {
+        if (current) setCustomCommands(result.commands);
+      })
+      .catch(() => {
+        // Only a convenience: the built-in commands still work.
+        if (current) setCustomCommands([]);
+      });
+    return () => {
+      current = false;
+    };
+  }, [mode, workspaceId]);
+  const builtIn = SLASH_COMMANDS[mode] ?? [];
+  const taken = new Set(builtIn.map(([name]) => name));
+  const available = customCommands.filter((item) => !taken.has(`/${item.name}`));
+  const commands: readonly (readonly [string, string])[] = [
+    ...builtIn,
+    ...available.map((item) => [`/${item.name}`, item.description] as const),
+  ];
   const showCommands =
     commands.length > 0 && text.trimStart().startsWith("/") && !text.includes(" ");
   useAutoGrow(inputRef, text);
@@ -294,6 +323,22 @@ export function Composer({
       }
       return;
     }
+    if (busy && mode === "coding" && text.trim()) {
+      // So does a coding run: the agent reads it at its next step.
+      if (steerAgent(text)) {
+        clearDraft(useComposer.getState().context);
+        setText("");
+      }
+      return;
+    }
+    const word = text.trim();
+    if (mode === "coding" && !busy && (word === "/clear" || word === "/compact")) {
+      if (word === "/clear") window.dispatchEvent(new CustomEvent("flow:new-conversation"));
+      else if (!compactNext()) return;
+      clearDraft(useComposer.getState().context);
+      setText("");
+      return;
+    }
     if (uploading && text.trim() && !busy) {
       // Sent the moment the files are in: dropping the press silently left a
       // typed question unsent with nothing on screen saying why.
@@ -305,7 +350,7 @@ export function Composer({
     const typedIn = useComposer.getState().context;
     const typed = text;
     const expanded = text.trim()
-      ? expandSlashCommand(text.trim(), commands)
+      ? expandSlashCommand(text.trim(), commands, available)
       : "Review the attached files and help with their contents.";
     sendingRef.current = true;
     let sent: boolean;
@@ -711,14 +756,18 @@ export function Composer({
             {modelChip && <div className="composer-model">{modelChip}</div>}
             {/* While a turn runs, Send becomes Stop: always reachable, never
                 behind a menu, so a runaway loop is one click from halting. */}
-            {busy && mode === "research" && (
+            {busy && (mode === "research" || mode === "coding") && (
               <button
                 type="button"
                 className="composer-send"
                 onClick={() => void submit()}
                 disabled={!text.trim()}
-                aria-label="Steer"
-                title="Send this as direction for the research run"
+                aria-label={mode === "research" ? "Steer" : "Send to the agent"}
+                title={
+                  mode === "research"
+                    ? "Send this as direction for the research run"
+                    : "Send now. The agent reads it at its next step."
+                }
               >
                 <ArrowUp aria-hidden size={17} />
               </button>
@@ -776,6 +825,12 @@ export function Composer({
  * no web tools, and expanded them into instructions the model could not carry
  * out.
  */
+interface CustomCommand {
+  name: string;
+  description: string;
+  body: string;
+}
+
 const SLASH_COMMANDS: Record<string, readonly (readonly [string, string])[]> = {
   coding: [
     ["/plan", "Create or update the run plan"],
@@ -784,6 +839,9 @@ const SLASH_COMMANDS: Record<string, readonly (readonly [string, string])[]> = {
     ["/review", "Review the uncommitted changes for bugs"],
     ["/explain", "Explain a file, a function, or the project"],
     ["/tour", "A guided tour of this codebase"],
+    ["/init", "Write CODE_CHAT.md, so future runs start knowing this project"],
+    ["/compact", "Shorten older context before the next message"],
+    ["/clear", "Start a new conversation in this folder"],
   ],
   research: [
     ["/research", "Request sourced research"],
@@ -792,13 +850,24 @@ const SLASH_COMMANDS: Record<string, readonly (readonly [string, string])[]> = {
   chat: [],
 };
 
+/** A project's own command, with what was typed after it put where it asks. */
+function expandCustomCommand(body: string, request: string): string {
+  if (body.includes("$ARGUMENTS")) return body.replaceAll("$ARGUMENTS", request);
+  return request ? `${body}\n\n${request}` : body;
+}
+
 function expandSlashCommand(
   value: string,
   available: readonly (readonly [string, string])[],
+  custom: readonly CustomCommand[] = [],
 ): string {
   const [command, ...rest] = value.split(/\s+/);
   if (!available.some(([name]) => name === command)) return value;
   const request = rest.join(" ").trim();
+  if (command === "/init")
+    return `Read this project, then write CODE_CHAT.md at its root${request ? `, focusing on ${request}` : ""}: how to build, test and run it, how its main parts fit together, and the conventions someone new would not guess. Keep it under 60 lines, and if it already exists, improve it. Future runs read it first.`;
+  const own = custom.find((item) => `/${item.name}` === command);
+  if (own) return expandCustomCommand(own.body, request);
   if (command === "/plan")
     return `Create and maintain a concrete execution plan${request ? ` for: ${request}` : " for this task"}.`;
   if (command === "/research")

@@ -268,7 +268,9 @@ def apply_reading_mode(loop: AgentLoop, permission_mode: object) -> None:
     note = {"ask_only": ASK_MODE, "strict": PLAN_MODE}.get(str(permission_mode))
     if note is None:
         return
-    loop.remove_tools("write_file", "edit_file", "run_command", "run_tests")
+    loop.remove_tools(
+        "write_file", "edit_file", "run_command", "run_tests", "command_status"
+    )
     loop.extend_system_prompt(note)
 
 

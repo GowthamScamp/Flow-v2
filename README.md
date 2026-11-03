@@ -243,6 +243,21 @@ touches files or runs commands. Its only tools are read-only retrieval over the
 document library and past conversations, and they exist only while semantic
 memory is on.
 
+**How the agent may act (coding).** The menu beside the workspace sets it for the
+conversation. **Ask** only reads. **Plan** reads and writes a plan, then a card continues
+as Edit or Auto. **Edit**, the default, asks before each write and command. **Auto** applies
+writes and runs tests, linters and read-only commands, and asks about anything destructive,
+unknown or reaching the network. **Full auto** is a workspace option in Settings. A review
+can **Always allow** a command in this folder (see them in Settings > Permissions), and a
+rejection can say what to do instead. The chip beside the menu says where commands run: only
+Docker isolates them, and on this computer the rules decide what runs, not a boundary.
+
+**Working with the agent (coding).** Type while it works, and it reads your message at its next
+step. **Rewind** on any of your messages goes back in its files, its messages, or both, and
+what came after stays as another version. After a turn that changed files, a report says what
+really changed and offers **Undo**. It can run a dev server or long test in the background and
+stops them when you leave the conversation. See [docs/CODING_AGENT.md](docs/CODING_AGENT.md).
+
 **Context and runtime.** One contextual panel shows what applies to the
 conversation: Plan, Files, Changes, Graph, and Trace in coding; Plan, Sources,
 Report, and Trace in research; Library (and Trace, once retrieval runs) in chat.
@@ -341,7 +356,9 @@ repeated text searches. Once the graph is ready, each coding conversation also
 starts with a short **repository map** (the most-connected files and their main
 definitions, about 1,500 tokens), so the agent knows the layout before it reads
 anything; Settings > Code graph switches it off. The coding composer offers
-`/fix`, `/review`, `/explain` and `/tour`. The Graph panel has two tabs, and
+`/fix`, `/review`, `/explain`, `/tour`, `/init` (writes `CODE_CHAT.md`, which every run
+then reads), `/compact` and `/clear`, and your own from `.codechat/commands/*.md` or
+`.claude/commands/*.md`. The Graph panel has two tabs, and
 keeps only what helps you read the code:
 
 - **Map** draws the graph with WebGL. **Open the code map** in the top bar (or

@@ -488,6 +488,15 @@ export function Workbench({
     goto(`/${requestedMode}/new`);
   }
 
+  // /clear in the composer.
+  const newConversationRef = useRef(newConversation);
+  newConversationRef.current = newConversation;
+  useEffect(() => {
+    const handle = () => newConversationRef.current();
+    window.addEventListener("flow:new-conversation", handle);
+    return () => window.removeEventListener("flow:new-conversation", handle);
+  }, []);
+
   const sidebar = (
     <ErrorBoundary panel name="Conversations">
       <SessionSidebar

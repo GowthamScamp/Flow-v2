@@ -164,6 +164,15 @@ async def test_reasoning_deltas_are_batched_ordered_and_replayable(
             self.events.append(value)
 
     class ReasoningLoop:
+        def take_steering(self) -> list[str]:
+            return []
+
+        def background_commands(self) -> list[str]:
+            return []
+
+        async def stop_background_commands(self) -> None:
+            return None
+
         def __init__(self):
             self.history = [ChatMessage(role="system", content="system")]
 

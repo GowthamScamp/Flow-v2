@@ -71,6 +71,23 @@ class CodingRun:
         #: How each check stood before this turn's first change to its project.
         self._before: dict[Check, CheckResult] = {}
         self._cancel: CancelToken | None = None
+        #: How the last checks of this turn came out, for its report.
+        self.last_checks: str | None = None
+        #: Whether a message typed now would still be read.
+        self._listening = False
+        self._unread: list[str] = []
+
+    def steer(self, text: str) -> bool:
+        """Hand the agent something typed while it works. False once it is too late."""
+        if not self._listening:
+            return False
+        self._loop.steer(text)
+        return True
+
+    def unread(self) -> list[str]:
+        """What was typed but never read, because the run was stopped first."""
+        taken, self._unread = self._unread, []
+        return taken
 
     def configure_verification(
         self,
@@ -140,6 +157,9 @@ class CodingRun:
             self._before[result.check] = result
 
     async def _send(self, payload: dict[str, Any]) -> None:
+        status = payload.get("status")
+        if status != "running" and isinstance(status, str):
+            self.last_checks = status
         if self._report is not None:
             await self._report(payload)
 
@@ -231,12 +251,36 @@ class CodingRun:
         *,
         cancel: CancelToken | None = None,
     ) -> AsyncIterator[AgentEvent]:
-        """The user's turn, then any automatic verification rounds after it."""
+        """The user's turn, its checks, and anything typed before they finished."""
 
-        self._files_changed = 0
         self._changed_paths = []
         self._before = {}
         self._cancel = cancel
+        self._listening = True
+        self.last_checks = None
+        message = prompt
+        try:
+            while True:
+                async for event in self._turn_and_checks(message, cancel):
+                    yield event
+                typed = self._loop.take_steering()
+                if not typed or (cancel is not None and cancel.cancelled):
+                    self._unread.extend(typed)
+                    return
+                message = "\n\n".join(typed)
+        finally:
+            # With nothing awaited since the last look, nothing can slip in between.
+            self._listening = False
+            self._unread.extend(self._loop.take_steering())
+
+    async def _turn_and_checks(
+        self,
+        prompt: str | list[ContentPart],
+        cancel: CancelToken | None,
+    ) -> AsyncIterator[AgentEvent]:
+        """The user's turn, then any automatic verification rounds after it."""
+
+        self._files_changed = 0
         healthy = True
 
         async def one(message: str | list[ContentPart]) -> AsyncIterator[AgentEvent]:

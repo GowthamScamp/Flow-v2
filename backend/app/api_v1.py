@@ -42,6 +42,7 @@ from .api.schemas import (
 from .api_chat import deleted_payload
 from .audit import get_audit_log, redact_sensitive
 from .auth import auth_required, require_http_auth
+from .custom_commands import discover_commands
 from .diagnostics import export_diagnostics
 from .llm.errors import ProviderError
 from .llm.ollama_runtime import ModelRuntimeStatus, RuntimeLogTail
@@ -771,6 +772,20 @@ def _workspace_root(workspace_id: str) -> Path:
             },
         )
     return root
+
+
+@router.get("/workspaces/{workspace_id}/commands")
+async def workspace_commands(workspace_id: str) -> dict[str, list[dict[str, str]]]:
+    """The slash commands this project declares for itself."""
+
+    root = await asyncio.to_thread(_workspace_root, workspace_id)
+    commands = await asyncio.to_thread(discover_commands, root)
+    return {
+        "commands": [
+            {"name": item.name, "description": item.description, "body": item.body}
+            for item in commands
+        ]
+    }
 
 
 @router.get("/workspaces/{workspace_id}/tree")

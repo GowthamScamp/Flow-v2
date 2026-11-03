@@ -48,7 +48,7 @@ class EditFileTool(Tool):
             },
             "expected_sha256": {
                 "type": "string",
-                "description": "Optional prior SHA-256; refuse if stale.",
+                "description": "Refuse if the file's SHA-256 differs.",
             },
         },
         "required": ["file_path", "new_string"],

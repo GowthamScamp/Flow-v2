@@ -47,16 +47,10 @@ class GraphQueryTool(Tool):
     name = "graph_query"
     aliases = ("code_graph",)
     description = (
-        "Answer structural questions about this workspace from its code graph "
-        "(built locally from the source). Actions: find_symbol (where is X defined), "
-        "callers / callees (who calls X, what X calls), path (how A connects to B), "
-        "impact (what depends on X, with a count, including tests), module_summary "
-        "(a file's symbols, imports and importers), imports (what a file imports, "
-        "from where, by name), importers (who imports a file or a function or "
-        "class, and which names), hotspots (files that change most and are "
-        "largest), overview (languages, areas, entry points, hubs). Prefer this to "
-        "repeated grep for 'where/what calls/what breaks if' questions; use grep "
-        "for exact text."
+        "Answer structural questions from the code graph. Actions: find_symbol, "
+        "callers, callees, path (A to B), impact (what depends on X, including tests), "
+        "module_summary, imports, importers, hotspots, overview. Prefer it to repeated "
+        "grep; use grep for exact text."
     )
     parameters: ClassVar[dict[str, object]] = {
         "type": "object",
@@ -79,12 +73,12 @@ class GraphQueryTool(Tool):
             "name": {
                 "type": "string",
                 "maxLength": 500,
-                "description": "A symbol name, qualified name, or workspace file path.",
+                "description": "Symbol, qualified name or file path.",
             },
             "target": {
                 "type": "string",
                 "maxLength": 500,
-                "description": "path action: where the path should end.",
+                "description": "path action: where it ends.",
             },
         },
         "required": ["action"],

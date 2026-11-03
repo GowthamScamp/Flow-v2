@@ -260,6 +260,15 @@ class _SummarizingLoop:
     def seal_failed_turn(self) -> None:
         return None
 
+    def take_steering(self) -> list[str]:
+        return []
+
+    def background_commands(self) -> list[str]:
+        return []
+
+    async def stop_background_commands(self) -> None:
+        return None
+
 
 @pytest.mark.asyncio
 async def test_the_summary_is_stored_with_the_conversation(tmp_path: Path) -> None:

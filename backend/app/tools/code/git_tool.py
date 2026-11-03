@@ -28,11 +28,9 @@ _BRANCH_NAME = re.compile(r"^(?!-)(?!.*\.\.)(?!.*//)[A-Za-z0-9._/-]{1,120}(?<![.
 class GitTool(Tool):
     name = "git"
     description = (
-        "Inspect or record work in the workspace's git repository. Actions: status, "
-        "diff (optionally staged and/or for one path), log, show (a commit), branch "
-        "(list, or create and switch to a new one), commit (stage the given paths, "
-        "or everything with add_all, then commit with a message). branch and commit "
-        "change the repository and may ask the user first. No remote operations."
+        "Inspect or record work in the git repository: status, diff, log, show, branch "
+        "(list, or create and switch), commit (the given paths or add_all, with a "
+        "message). No remote operations."
     )
     parameters: ClassVar[dict[str, object]] = {
         "type": "object",

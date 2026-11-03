@@ -282,7 +282,9 @@ test.describe("acceptance (scripted model)", () => {
 
       await expect(page.getByRole("dialog")).toHaveCount(0);
       expect(notes()).toEqual(before);
-      const card = page.locator(".tool-card", { hasText: "write_file" });
+      const card = page.locator(".tool-card", {
+        has: page.getByRole("button", { name: /write_file/ }),
+      });
       await openCard(card);
       await expect(card).toContainText("Denied by your permission settings");
       await expect(card).toContainText("set to Deny");
@@ -306,7 +308,9 @@ test.describe("acceptance (scripted model)", () => {
       await waitForRunToFinish(page);
       await expect(page.getByRole("dialog")).toHaveCount(0);
       expect(notes()).toHaveLength(before + 2);
-      const second = page.locator(".tool-card", { hasText: "write_file" }).last();
+      const second = page
+        .locator(".tool-card", { has: page.getByRole("button", { name: /write_file/ }) })
+        .last();
       await openCard(second);
       await expect(second).toContainText("Approved for this session");
       await context.close();
@@ -348,7 +352,9 @@ test.describe("acceptance (scripted model)", () => {
       await waitForRunToFinish(page);
 
       // What the user said is in what the agent was told, and nothing was written.
-      const card = page.locator(".tool-card", { hasText: "write_file" });
+      const card = page.locator(".tool-card", {
+        has: page.getByRole("button", { name: /write_file/ }),
+      });
       await openCard(card);
       await expect(card).toContainText('The user said: "put it in the README instead"');
       expect(notes()).toEqual(before);
@@ -376,6 +382,13 @@ test.describe("acceptance (scripted model)", () => {
       await waitForRunToFinish(page);
       const written = notes().filter((name) => !before.includes(name));
       expect(written).toHaveLength(1);
+
+      // One line per tool, and a report counted from what really changed.
+      await expect(page.locator(".tool-card-name", { hasText: "Write" }).first()).toBeVisible();
+      await expect(page.locator(".tool-card-change").first()).toContainText("+");
+      const report = page.getByRole("region", { name: "What this turn changed" });
+      await expect(report).toContainText("1 file changed");
+      await expect(report.getByRole("button", { name: "Undo" })).toBeEnabled();
 
       await page.getByRole("button", { name: "Rewind to this message" }).click();
       const rewind = page.getByRole("dialog");

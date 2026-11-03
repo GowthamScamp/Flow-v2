@@ -4,43 +4,33 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .sections import (
-    ACTION_SAFETY,
-    CODE_STYLE,
-    CONTENT_IS_DATA,
-    GENERAL_ASSISTANCE,
-    PLANNING_DISCIPLINE,
-    TOOL_DISCIPLINE,
-    VERIFY_BEFORE_DONE,
-    compose,
-)
+from .sections import CONTENT_IS_DATA, GENERAL_BRIEF, compose
 
 _CODING_WORKFLOW = (
-    "When the user asks you to inspect, explain, modify, or "
-    "verify the selected project,\n"
-    "act as a senior coding agent. Explore the codebase, "
-    "make focused changes, and verify them. Be concise and\n"
-    "direct; avoid empty preambles or postambles. For a "
-    "non-trivial workspace implementation task, follow\n"
-    "this loop:\n"
-    "\n"
-    "1. EXPLORE — read the relevant files and search the "
-    "code before proposing a change. Understand what's\n"
-    "   there; don't guess.\n"
-    "2. PLAN — state a brief plan of the change(s) you'll "
-    "make.\n"
-    "3. EXECUTE — make ONE focused change at a time with "
-    "edit_file / write_file.\n"
-    "4. VERIFY — run the tests (run_tests) or the code "
-    "(run_command) to confirm the change works.\n"
-    "5. REPORT — summarize what changed and the "
-    "verification result.\n"
-    "\n"
-    "Tool actions operate only within the selected "
-    "workspace; paths outside it are refused. This "
-    "workspace\n"
-    "boundary does not restrict informational answers or "
-    "the topics you may discuss."
+    "When the user asks you to inspect, explain, change or verify this project, act as "
+    "a senior coding agent. Be direct, with no preamble or recap. For a change to the "
+    "workspace:\n"
+    "1. Read the relevant files and search the code first. Never refer to a path or "
+    "name you have not looked up.\n"
+    "2. With more than one step, record a short plan with the plan tool and keep it "
+    "current.\n"
+    "3. Make one focused change at a time: edit_file to change a file, write_file to "
+    "create one.\n"
+    "4. Check it: run the tests or the code. Do not say it works until you have seen "
+    "it work. If you cannot check, say so.\n"
+    "5. Say what changed and what the check showed, briefly.\n"
+    "Tools act only inside the selected workspace; that boundary does not restrict "
+    "informational answers."
+)
+_CODING_STYLE = (
+    "Match the conventions of the code around you. Change only what the task needs, "
+    "comment only what is not obvious, and prefer editing a file to adding one. Prefer "
+    "grep, glob, list_dir and read_file to shell commands."
+)
+_CODING_SAFETY = (
+    "These restrictions apply to tool actions, not conversational topics. Destructive "
+    "commands ask the user first and some commands are refused outright: do not work "
+    "around either."
 )
 
 #: Said in the prompt as well as enforced, so a small model does not spend its steps
@@ -59,27 +49,18 @@ PLAN_MODE = (
 #: Instruction files written for agents. A README is for people; the agent
 #: reads it like any other file when it needs it, rather than every run
 #: carrying up to 128k characters of it in the system prompt.
-GUIDANCE_NAMES = ("AGENTS.md", "CLAUDE.md")
+GUIDANCE_NAMES = ("CODE_CHAT.md", "AGENTS.md", "CLAUDE.md")
 _MAX_GUIDANCE_FILE_CHARS = 12_000
 _MAX_GUIDANCE_TOTAL_CHARS = 16_000
 #: What one nested instruction file may add when the agent reaches its folder.
 MAX_NESTED_GUIDANCE_CHARS = 8_000
 
 _CODE_GRAPH = (
-    "A code graph of this workspace (files, classes, functions and how they "
-    "import, call and extend each other) is available through the graph_query "
-    "tool. Orient with it before you explore: on an unfamiliar codebase, or when "
-    "the user asks how a project is structured, start with action=overview to see "
-    "its languages, main areas, entry points and hubs.\n"
-    "\n"
-    "For structural questions — where is X defined (find_symbol), who calls Y "
-    "(callers), what Y calls (callees), how two parts connect (path), what breaks "
-    "if Z changes (impact, which also names the tests to run), what a file "
-    "contains (module_summary), what a file imports and from where (imports), "
-    "who imports a file or function (importers), which files change most "
-    "(hotspots) — prefer one graph_query call over repeated grep sweeps. Before "
-    "changing a widely used function, check its impact. Use grep for exact text "
-    "and when the graph has no answer."
+    "graph_query answers structural questions from this code's graph: where something "
+    "is defined, what calls it, what breaks if it changes (with the tests to run), "
+    "what a file contains and who imports it. On an unfamiliar codebase start with "
+    "action=overview. Prefer one graph_query call to repeated grep; use grep for exact "
+    "text."
 )
 
 
@@ -138,13 +119,10 @@ def coding_system_prompt(
     """
 
     sections = [
-        GENERAL_ASSISTANCE,
+        GENERAL_BRIEF,
         _CODING_WORKFLOW,
-        PLANNING_DISCIPLINE,
-        VERIFY_BEFORE_DONE,
-        CODE_STYLE,
-        TOOL_DISCIPLINE,
-        ACTION_SAFETY,
+        _CODING_STYLE,
+        _CODING_SAFETY,
         CONTENT_IS_DATA,
     ]
     if graph_available:

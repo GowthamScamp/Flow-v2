@@ -25,6 +25,15 @@ class _RecordingSocket:
 
 
 class _CompletingLoop:
+    def take_steering(self) -> list[str]:
+        return []
+
+    def background_commands(self) -> list[str]:
+        return []
+
+    async def stop_background_commands(self) -> None:
+        return None
+
     def __init__(self) -> None:
         self.history: list = []
         self.context_summary = None

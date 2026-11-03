@@ -106,6 +106,8 @@ attacker-controlled.
 - approvals and streamed command output.
 
 Subject matter is unrestricted, while side effects remain constrained.
+[CODING_AGENT.md](CODING_AGENT.md) covers how one coding turn runs, what stops a command, and
+how to measure a change.
 
 ### Persistence
 

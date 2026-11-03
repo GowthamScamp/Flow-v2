@@ -21,8 +21,7 @@ from .gate import gate_write
 class WriteFileTool(Tool):
     name = "write_file"
     description = (
-        "Create or atomically overwrite a workspace file. Optionally provide the "
-        "current SHA-256 to reject a stale write. Use edit_file for partial edits."
+        "Create or overwrite a workspace file. Use edit_file for partial edits."
     )
     requires_approval = True
     parameters: ClassVar[dict[str, object]] = {
@@ -32,7 +31,7 @@ class WriteFileTool(Tool):
             "content": {"type": "string", "description": "Full file content."},
             "expected_sha256": {
                 "type": "string",
-                "description": "Optional prior SHA-256; refuse if the file changed.",
+                "description": "Refuse if the file's SHA-256 differs.",
             },
         },
         "required": ["file_path", "content"],

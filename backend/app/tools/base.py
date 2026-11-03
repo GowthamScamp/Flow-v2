@@ -18,6 +18,8 @@ from dataclasses import dataclass, field
 from enum import Enum, StrEnum
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, runtime_checkable
 
+from .background import BackgroundCommands
+
 if TYPE_CHECKING:
     from ..agent.plan import PlanStore
     from ..memory.vector import VectorStore
@@ -243,6 +245,8 @@ class ToolContext:
     # checkpoint is only taken by a turn that needs one. Plain questions never do.
     # It is told which file, or None for a command, whose effects nobody can name.
     before_change: Callable[[str | None], Awaitable[None]] | None = None
+    # Commands started with background=true, which stop with the conversation.
+    background: BackgroundCommands = field(default_factory=BackgroundCommands)
     # The bare-loop baseline: an edit's old_string must match exactly (HarnessFlags).
     exact_edits_only: bool = False
     # Keeps a command prefix the user chose to always allow in this workspace. Without

@@ -10,6 +10,7 @@ import { useProjects } from "../store/projects";
 import { AnswerControls, AttachmentList, PromptControls } from "./MessageControls";
 import { ActivityBlock } from "./ActivityBlock";
 import { ToolCallCard } from "./ToolCallCard";
+import { TurnReportCard } from "./TurnReportCard";
 import { VerificationCard } from "./VerificationCard";
 import { Composer } from "./Composer";
 import { RESEARCH_ROW, ResearchActivity, ResearchResume } from "./research/ResearchActivity";
@@ -579,6 +580,8 @@ const ConversationItem = memo(function ConversationItem({ item }: { item: Timeli
     content = <ActivityBlock firstId={item.id} />;
   } else if (item.kind === "verification") {
     content = <VerificationCard item={item} />;
+  } else if (item.kind === "turn_report") {
+    content = <TurnReportCard item={item} />;
   } else if (item.kind === "retry") {
     content = (
       <div className="retry-message" role="status">

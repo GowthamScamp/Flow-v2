@@ -36,8 +36,8 @@ class SearchCodeTool(Tool):
     name = "grep"
     aliases = ("search_code",)
     description = (
-        "Search the workspace for a regular expression and return matching lines "
-        "as path:line:text. Honours .gitignore and skips binary files. Read-only."
+        "Search the workspace for a regular expression; returns path:line:text. "
+        "Honours .gitignore and skips binary files."
     )
     parameters: ClassVar[dict[str, object]] = {
         "type": "object",
@@ -46,12 +46,12 @@ class SearchCodeTool(Tool):
                 "type": "string",
                 "minLength": 1,
                 "maxLength": _MAX_PATTERN_CHARS,
-                "description": "Regular expression to search for.",
+                "description": "Regular expression.",
             },
             "path": {
                 "type": "string",
                 "maxLength": 2_000,
-                "description": "Subdirectory to limit the search to (optional).",
+                "description": "Folder to limit the search to.",
             },
             "glob": {
                 "type": "string",

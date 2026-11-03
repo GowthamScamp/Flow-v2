@@ -214,6 +214,8 @@ class AgentLoop:
     ) -> None:
         self._llm = llm
         self._flags = flags or HarnessFlags()
+        self._steering: list[str] = []
+        self._compact_next = False
         tools.context.exact_edits_only = not self._flags.edit_matching
         # What this loop's own model calls are booked as in the usage ledger.
         self._call_purpose: CallPurpose = call_purpose
@@ -364,6 +366,26 @@ class AgentLoop:
         """Install the durable checkpoint sink used by coding write tools."""
         self._tools.set_file_change_callback(callback)
 
+    def steer(self, text: str) -> None:
+        """Hold a message from the user for the model's next step."""
+        self._steering.append(text)
+
+    def take_steering(self) -> list[str]:
+        """What the user has typed since the last time this was asked."""
+        taken, self._steering = self._steering, []
+        return taken
+
+    def background_commands(self) -> list[str]:
+        """The commands still running in the background."""
+        return [item.command for item in self._tools.context.background.running()]
+
+    async def stop_background_commands(self) -> None:
+        await self._tools.context.background.stop_all()
+
+    def compact_next(self) -> None:
+        """Shorten older context at the next request, whatever its size by then."""
+        self._compact_next = True
+
     def forget_tool_views(self) -> None:
         """The conversation went back: what tools told the model is no longer in it."""
         context = self._tools.context
@@ -496,14 +518,14 @@ class AgentLoop:
             ),
             None,
         )
-        if refresh and newest is not None:
-            block = self._context_block()
-            if block:
-                self._sent_context[newest] = block
-            else:
-                self._sent_context.pop(newest, None)
+        # Once sent, a message's block stays as it was, even if the plan changes during
+        # the turn: changing it made the model read the turn's every tool output again
+        # after each plan update, on a CPU the longest wait there is. The plan tool's
+        # own reply carries the new plan.
+        if refresh and newest is not None and newest not in self._sent_context:
+            self._sent_context[newest] = self._context_block()
         for index, block in self._sent_context.items():
-            if index < len(messages) and messages[index].role == "user":
+            if block and index < len(messages) and messages[index].role == "user":
                 messages[index] = _with_context(messages[index], block)
         if compact:
             compacted, summary = compact_context(messages, self._budget.max_tokens)
@@ -554,9 +576,10 @@ class AgentLoop:
         )
         input_tokens, estimated = await self._token_counter.count(self._llm, request)
         events: list[AgentEvent] = []
+        asked, self._compact_next = self._compact_next, False
         if (
             self._flags.compaction
-            and input_tokens + reserve >= int(self._budget.max_tokens * 0.80)
+            and (asked or input_tokens + reserve >= int(self._budget.max_tokens * 0.80))
             and self._budget.max_tokens >= 1024
         ):
             tool_tokens = self._token_counter.estimate(
@@ -999,6 +1022,11 @@ class AgentLoop:
                 async for e in self._stopped_by_user():
                     yield e
                 return
+
+            # What the user typed while the last step ran. It follows the tool
+            # results, so every call in history is still answered.
+            for typed in self.take_steering():
+                self._history.append(ChatMessage(role="user", content=typed))
 
             # Budget backstop, checked before each model call. Hitting either
             # ceiling ends the turn with a graceful summary, not a hard stop.

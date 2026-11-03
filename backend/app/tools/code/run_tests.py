@@ -83,9 +83,8 @@ def detect_test_command(workspace: Path) -> str | None:
 class RunTestsTool(Tool):
     name = "run_tests"
     description = (
-        "Run the project's tests and return the results. Leave out command to run "
-        "them the way the project declares; give a runner (pytest, npm, jest, vitest, "
-        "go, cargo) or a full test command to run something narrower."
+        "Run the project's tests. Leave out command to run them as the project "
+        "declares; name a runner or a full command for something narrower."
     )
     requires_approval = True
     parameters: ClassVar[dict[str, object]] = {

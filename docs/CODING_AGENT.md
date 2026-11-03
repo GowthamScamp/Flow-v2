@@ -1,0 +1,117 @@
+# The coding agent
+
+How Flow's coding agent works, for someone changing it. The reasons behind each choice are in
+[DECISIONS.md](DECISIONS.md) (ADR-043 onward), and the measurements are in [evals/](evals/).
+
+## What it is built around
+
+A local model is small and slow. Its mistakes are mostly about form (whitespace, a command for the wrong shell), and each
+wasted step costs a whole context read on a CPU. So the harness absorbs what it can, and refuses what would be unsafe,
+rather than trusting the model to be careful. It raises the floor, not the ceiling: a 2-billion-parameter model will still
+fail hard tasks, and a harder task may need a larger model.
+
+## One turn
+
+`agent/coding_run.py` is one turn as it really runs, and the app and the evals both drive it, so what is measured is what
+ships.
+
+1. `AgentLoop.run_turn` calls the model, runs its tools, feeds the results back, and repeats until it answers or a budget
+   ends the turn. What the user typed in the meantime joins at the next step.
+2. Before the first change, a snapshot is taken in a shadow git repository (never the user's own), so the turn can be undone.
+   A turn that only reads takes none.
+3. Before the first change to a project, its checks run once where they may run unasked, to note what is already failing.
+4. After a turn that changed files, the checks of each changed project run. New failures go back to the model, for up to
+   `auto_verify_rounds` rounds. What was already failing is labelled and left alone.
+5. The app reports what changed, counted from the snapshots, and offers Undo.
+
+## Modes
+
+| Label | Stored value | What it may do |
+|---|---|---|
+| Ask | `ask_only` | Read and search. The tools that change things are not offered. |
+| Plan | `strict` | The same, then a card continues as Edit or Auto. |
+| Edit (default) | `supervised` | Writes and commands ask. |
+| Auto | `auto_edit` | Writes apply and safe commands run. Destructive commands, unknown commands and the network ask. |
+| Full auto | `full` | A workspace option in Settings, with its own confirmation. |
+
+The permission mode is fixed for a connection: changing it updates the session and reconnects.
+
+## Tools
+
+`tools/code/all.py` lists them. Every result is `ok`, or an error the model can act on.
+
+- **`edit_file`** goes down a ladder when `old_string` is not exact (`tools/code/match.py`): trailing spaces, indentation,
+  then closely similar text. Every step needs exactly one place. A miss returns the closest real text with line numbers,
+  and a success returns the changed lines, so neither costs a step reading.
+- **`read_file`** returns 400 lines unless asked for more, and says how to go on.
+- **`run_command`** runs in Git Bash on Windows where there is one, because models write POSIX. `background=true` returns at
+  once, and `command_status` reads or stops it. Three at most, and they stop with the conversation.
+- **`run_tests`** finds the project's own test command when none is given.
+
+The newest observation may take a quarter of the window, cut from the middle (`agent/context.py`).
+
+## What stops a command
+
+Checked in this order (`tools/code/run_command.py`, `tools/code/policy.py`, `tools/code/shell_parse.py`):
+
+1. **Denied outright:** a catastrophic pattern, or a redirect out of the workspace or into version control's files.
+2. **Asked in every mode:** what cannot be read to the end, what touches secrets, what writes to a path a variable decides.
+3. **Destructive:** asks, even if its prefix is listed.
+4. **Listed:** every part of the command is on the workspace's list and stays inside it, so it runs unasked. Auto starts from
+   `DEFAULT_SAFE_COMMANDS`, and "Always allow" adds to it. The server works the prefix out from the command.
+5. **Otherwise:** what the mode says.
+
+A command asks about the network only if it may need it. On this computer that is a question about intent and not a limit,
+which is why the top bar always says where commands run. Only Docker enforces it.
+
+Files are protected separately (`sandbox/protected.py`): `.git` and the app's data folder are refused, while `.env`, keys and
+credentials ask before they are read, searched or written.
+
+## Getting unstuck
+
+`agent/stuck.py` watches for the same failure three times, a repeated call, and ten steps with nothing changed. It tells the
+model once what it is doing, and stops the run the second time. A failing test is not a loop: that is the work going as it
+should (ADR-050).
+
+## Keeping local models fast
+
+Ollama reuses what a request shares with the one before it, up to the first difference. So:
+
+- Once sent, a message's context block never changes. The plan tool's reply carries the new plan.
+- On a local model, older context is cut down by rule, because summarizing on the same model would replace the conversation
+  in its one cache.
+- The prompt and tool schemas have size limits, enforced by `tests/test_prompt_cache.py`.
+- Instructions that vary by folder or change often stay out of the system prompt, and absolute paths never go in it.
+
+## Going back
+
+- **Undo** on a turn's report restores the snapshot from before that turn.
+- **Rewind** on a prompt restores its files, its messages, or both. Files go first, so if they cannot be restored, nothing moves.
+  The messages stay as another version of the conversation.
+- Nothing is lost by either: restoring takes a snapshot of what it replaces.
+
+## Customizing
+
+- **Rules:** `CODE_CHAT.md`, then `AGENTS.md` and `CLAUDE.md` at the root, and nested ones as the agent reaches their folders.
+  `/init` writes `CODE_CHAT.md`.
+- **Commands:** `.codechat/commands/*.md` and `.claude/commands/*.md` become slash commands. Front matter's `description:` shows in
+  the menu, and `$ARGUMENTS` is where what you type goes. A built-in keeps its name.
+- **Checks:** Settings > Permissions overrides the detected ones per workspace.
+
+## Measuring a change
+
+```powershell
+cd backend
+.venv\Scripts\python.exe -m evals.coding.run --out ..\qa-artifacts\evals\run.jsonl --configs harness,bare --repeats 3
+.venv\Scripts\python.exe -m evals.coding.report ..\qa-artifacts\evals\run.jsonl
+```
+
+It starts its own Ollama on port 11436, so it never touches one running on 11434, and a stopped run resumes with the same
+command. Tasks are folders in `evals/coding/tasks/`, each with a repository, tests the agent never sees, and a solution that
+proves it can be solved. The configurations are:
+
+- `harness`: everything on.
+- `bare`: the same model and tools with no safeguards, which is what every claim is measured against.
+- `no-verify` and `no-map`: one feature off, to see whether it earns its cost.
+
+Keep a prompt or tool description change only if the evals hold. Every real failure should become a task.

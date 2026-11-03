@@ -1,0 +1,8 @@
+kind = "bug_fix"
+language = "python"
+difficulty = "easy"
+judge = ["python", "-m", "pytest", "-q", "-x", "--no-header", "-p", "no:cacheprovider", "_hidden"]
+prompt = """
+Invoices over 1000 are being charged the wrong tax. In the billing service, an
+amount over 1000 should be taxed at 20%, and anything else at 10%. Fix it.
+"""

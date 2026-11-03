@@ -105,6 +105,12 @@ class RewindMessage(ClientMessageBase):
     restore_conversation: bool
 
 
+class CompactMessage(ClientMessageBase):
+    """Shorten older context at the next request."""
+
+    type: Literal["compact"]
+
+
 class ApprovalMessage(ClientMessageBase):
     type: Literal["approval"]
     id: str = Field(min_length=1, max_length=128)
@@ -136,6 +142,7 @@ ClientMessage: TypeAlias = (
     PromptMessage
     | SelectBranchMessage
     | RewindMessage
+    | CompactMessage
     | ApprovalMessage
     | ArtifactUpdateMessage
     | TerminalInputMessage

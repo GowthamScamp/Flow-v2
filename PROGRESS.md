@@ -916,6 +916,25 @@ The remaining work (Phases 1–9, 81 tasks) is written up for execution in [rema
 open decisions with safe defaults, rules, commands, environment gotchas, every task with acceptance criteria,
 and the defect register.
 
+## Coding agent (2026-11-01 to 2026-11-03)
+
+From the design "CODE_CHAT Harness Engine", on the owner's fast track. Measured against the
+baseline in [docs/evals/](docs/evals/), and decided in ADR-045 to ADR-053.
+
+- [x] Measure first: 10 tasks with hidden tests, a bare-loop baseline, the first real numbers.
+- [x] Shell and environment, time limits, protected paths, a command parser, one run per folder.
+- [x] Ask and Plan modes, Always allow, reject with a message, rewind of code and conversation.
+- [x] Forgiving edits, output limits, stuck detection, checks from the nearest project, old
+      failures labelled, a report from the real diff, typing while it works, background commands.
+- [x] Prompt cache fixes and a smaller prompt.
+- [x] Custom slash commands, one-line tool rows, the report card, the sandbox badge.
+- [ ] The on/off comparison of verification and the repository map, and its report.
+
+Kept for later, on the owner's call: a notice on leaving the plan, the tool-call ladder, budget
+presets, model profiles and calibration, replay of past runs, JSONL export, a crash resume
+screen, a 30-task suite, Go and Rust tasks, the AppContainer trial, bubblewrap, other backends,
+MCP, an explore helper, remembering a fact as a diff, and the design's three-model acceptance test.
+
 ## Next
 
 The overhaul is complete. What remains needs the owner:

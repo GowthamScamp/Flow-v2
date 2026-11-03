@@ -199,6 +199,15 @@ export interface ApprovalRequestEvent {
   /** The command prefix "Always allow" would add; null when it cannot be offered. */
   allow_prefix?: string | null;
 }
+export interface TurnReportEvent {
+  type: "turn_report";
+  run_id: string;
+  files: { path: string; added: number | null; removed: number | null }[];
+  file_count: number;
+  added: number;
+  removed: number;
+  checks: string | null;
+}
 export interface RewoundEvent {
   type: "rewound";
   seq: number;
@@ -407,6 +416,7 @@ export type ServerEvent =
   | ApprovalRequestEvent
   | ApprovalExpiredEvent
   | RewoundEvent
+  | TurnReportEvent
   | ArtifactUpsertedEvent
   | ResearchBasisEvent
   | RunSnapshotEvent
@@ -456,6 +466,7 @@ export type ClientMessage =
       run_id?: string;
     }
   | { type: "select_branch"; seq: number }
+  | { type: "compact" }
   | { type: "rewind"; seq: number; restore_code: boolean; restore_conversation: boolean }
   // `edited_content` set => the "Edit" path: apply this instead of the proposal.
   | {
@@ -1127,6 +1138,30 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
         rawPayload,
       );
       return payload ? { type: "history_replaced", history: payload.history } : null;
+    }
+    case "turn_report": {
+      const payload = decodePayload(
+        z
+          .object({
+            run_id: z.string().min(1),
+            files: z.array(
+              z
+                .object({
+                  path: z.string(),
+                  added: z.number().int().nullable(),
+                  removed: z.number().int().nullable(),
+                })
+                .strict(),
+            ),
+            file_count: z.number().int().nonnegative(),
+            added: z.number().int().nonnegative(),
+            removed: z.number().int().nonnegative(),
+            checks: z.string().nullable(),
+          })
+          .strict(),
+        rawPayload,
+      );
+      return payload ? { type: "turn_report", ...payload } : null;
     }
     case "rewound": {
       const payload = decodePayload(

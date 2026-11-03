@@ -45,6 +45,14 @@ class CheckpointError(RuntimeError):
 
 
 @dataclass
+class FileChange:
+    path: str
+    #: None for a binary file, which has no lines to count.
+    added: int | None
+    removed: int | None
+
+
+@dataclass
 class RollbackResult:
     restored: int
     removed: list[str] = field(default_factory=list)
@@ -273,6 +281,32 @@ class TurnCheckpoints:
             workspace, "diff", "--name-only", "--no-renames", "-z", *flags, old, new
         )
         return [item for item in listed.split("\0") if item]
+
+    def _changes_sync(self, workspace: Path, old: str, new: str) -> list[FileChange]:
+        self._require(workspace, old)
+        self._require(workspace, new)
+        listed = self._run(
+            workspace, "diff", "--numstat", "--no-renames", "-z", old, new
+        )
+        changes: list[FileChange] = []
+        for item in listed.split("\0"):
+            parts = item.split("\t", 2)
+            if len(parts) == 3:
+                added, removed, path = parts
+                changes.append(
+                    FileChange(
+                        path,
+                        int(added) if added.isdigit() else None,
+                        int(removed) if removed.isdigit() else None,
+                    )
+                )
+        return changes
+
+    async def changes(
+        self, workspace: str | Path, old: str, new: str
+    ) -> list[FileChange]:
+        """Each file that differs between two snapshots, with lines added and gone."""
+        return await asyncio.to_thread(self._changes_sync, Path(workspace), old, new)
 
     def _preview_sync(
         self, workspace: Path, commit: str, after_commit: str | None

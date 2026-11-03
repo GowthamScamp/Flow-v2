@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, TerminalSquare } from "lucide-react";
 import type { DocumentCitation, LiveSource, ToolCard } from "../store/session";
 import { SourceChipRow } from "./SourceCard";
 import { backend } from "../api/client";
+import { toolChange, toolVerb } from "../lib/toolLine";
 
 /**
  * The single most useful argument to show in the collapsed header.
@@ -66,6 +67,7 @@ export function ToolCallCard({
   const argKeys = Object.keys(card.args);
   const output = fullOutput ?? card.liveOutput ?? card.result;
   const summary = summarize(card.args);
+  const change = toolChange(card);
 
   // A finished call shows the duration the server measured (B-017). The
   // client timer only covers a call still running: a card remounted by the
@@ -90,10 +92,17 @@ export function ToolCallCard({
 
   return (
     <div className={`tool-card ${card.status}`}>
-      <button onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+      <button
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        aria-label={`${card.name} ${summary} ${card.status}`}
+      >
         <span className={`tool-card-dot ${card.status}`} aria-hidden />
-        <span className="tool-card-name">{card.name}</span>
+        <span className="tool-card-name" title={card.name}>
+          {toolVerb(card.name)}
+        </span>
         <span className="tool-card-args">{summary}</span>
+        {change && <span className="tool-card-change">{change}</span>}
         {card.durationMs !== undefined && card.status !== "running"
           ? card.durationMs >= 100 && (
               <span className="tool-card-elapsed">{formatElapsed(card.durationMs)}</span>
@@ -101,7 +110,7 @@ export function ToolCallCard({
           : card.status === "running" &&
             elapsed !== null &&
             elapsed >= 100 && <span className="tool-card-elapsed">{formatElapsed(elapsed)}</span>}
-        <span className="tool-card-status">{card.status}</span>
+        {card.status !== "ok" && <span className="tool-card-status">{card.status}</span>}
         {open ? <ChevronDown aria-hidden size={14} /> : <ChevronRight aria-hidden size={14} />}
       </button>
 

@@ -28,6 +28,15 @@ class _Socket:
 class _HoldingLoop:
     """A turn that stays open until released, like a long model run."""
 
+    def take_steering(self) -> list[str]:
+        return []
+
+    def background_commands(self) -> list[str]:
+        return []
+
+    async def stop_background_commands(self) -> None:
+        return None
+
     def __init__(self) -> None:
         self.history: list[ChatMessage] = []
         self.context_summary = None

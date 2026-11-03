@@ -21,11 +21,11 @@ UX · **P3** polish. Every issue has an ID; `Status` is updated as phases land.
   The largest missing pieces are the Anthropic provider, chat branching and attachments, the real terminal and
   per-hunk review, the WebGL code graph, and the orchestrated research pipeline.
 
-**Status (2026-11-03).** 169 defects are logged (B-001 – B-169). B-131 – B-136 were found while building the
+**Status (2026-11-03).** 171 defects are logged (B-001 – B-171). B-131 – B-136 were found while building the
 owner's review of 2026-10-30 (ADR-040 – ADR-042), and B-137 – B-144 in its live runs with the owner's Tavily key,
 on OpenRouter and on a local `qwen3.5:2b`. B-145 is a set of dependency advisories published since the last audit.
-B-146 – B-150 were found reviewing the code map on a real repository (ADR-044), and B-151 – B-169 in the first
-evaluation of the coding agent and in its plan (ADR-045 – ADR-052). All are fixed except:
+B-146 – B-150 were found reviewing the code map on a real repository (ADR-044), and B-151 – B-171 in the first
+evaluation of the coding agent and in its plan (ADR-045 – ADR-053). All are fixed except:
 
 - B-029, the LICENSE, which is the owner's decision.
 - B-114 and B-145's Pillow, an accepted exception that no code path reaches, until fastembed allows Pillow 13.
@@ -479,6 +479,8 @@ by a test that failed before the fix, or, for B-089, in the production build.
 | B-167 | P1 | Coding agent | The newest tool output was never shortened and one read could return 2,000 lines, so a single large read could end a run on a small model's window. | Reading `agent/context.py` against the design document | `test_stuck_detection.py` | Fixed: reads default to 400 lines, and one output takes at most a quarter of the window, cut from the middle. |
 | B-168 | P1 | Coding agent | Checks were detected only at the workspace root, so a repository with `backend/` and `frontend/` got no verification at all. | Reading `agent/verify.py` against the design document | `test_verification_scope.py` | Fixed: each changed file counts for the nearest project above it. |
 | B-169 | P2 | Coding agent | Failures that were already there were reported as the agent's to fix, and it spent its rounds on them. | Reading `agent/verify.py` against the design document | `test_verification_scope.py` | Fixed: checks run once before the first change where they may run unasked, and failures are compared by name. |
+| B-170 | P1 | Coding agent | Each plan update rewrote the turn's user message, so the model re-read every tool output of that turn after it: the longest wait there is on a CPU. | Reading `agent/loop.py` against the design document | `test_prompt_cache.py` | Fixed: once sent, a message's context never changes, and the plan tool's reply carries the new plan. |
+| B-171 | P2 | Coding agent | Compaction used the same local model by default, and its summary replaced the conversation in Ollama's one prompt cache, up to three times a turn. | Reading `ws.py` against the design document | `test_prompt_cache.py` | Fixed: on a local model, older context is cut down by rule unless a summary model is chosen. |
 
 ## 6. Spec gaps
 

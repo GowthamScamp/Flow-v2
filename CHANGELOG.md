@@ -9,6 +9,41 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
 
 ### Added
 
+- **Modes as they should read (ADR-051):** Ask only reads, Plan reads and proposes then
+  waits for a card to continue as Edit or Auto, Edit asks before writes and commands, and
+  Auto runs what is safe. Full auto moves to a workspace option in Settings.
+- **Always allow a command in this folder**, from the review dialog. Flow works out the
+  prefix from the command, offers it only for a single plain command that is not
+  destructive, protected or reaching the network, and lists it in Settings to remove.
+- **Reject with a message:** what you type in the review dialog reaches the agent.
+- **Rewind** a coding conversation to any of your messages: its files, its messages, or
+  both. What came after stays as another version of the conversation.
+- **Type while the agent works.** Your message reaches it at its next step (ADR-053).
+- **Background commands:** the agent can start a dev server or long test run, read its
+  output later and stop it. They stop when you leave the conversation.
+- **A report after each turn** that changed files, counted from what really changed, with
+  how the checks went and Undo.
+- **Your own slash commands** from `.codechat/commands` and `.claude/commands`, plus
+  `/init` (writes `CODE_CHAT.md`, which every run then reads), `/compact` and `/clear`.
+- **One line per tool:** "Edit a.py +3 −1", with the detail a click away.
+- **Where commands run** is always in the top bar: on this computer, in Docker, or off.
+
+### Changed
+
+- **Edits forgive what small models get wrong (ADR-052):** trailing spaces, indentation,
+  and small differences when one place clearly fits. A miss shows the closest real text,
+  and a success shows the changed lines, so neither costs a step reading.
+- **A read returns 400 lines** unless it asks for more, and one output takes at most a
+  quarter of the model's window, so one large read can no longer end a run.
+- **A run going round in circles** is told once, then stopped, rather than using up its
+  steps.
+- **Checks come from the project nearest each changed file**, so a repository with
+  `backend/` and `frontend/` gets checks at all. What was already failing is labelled, and
+  is not the agent's to fix.
+- **Faster on local models:** a plan update no longer makes the model re-read the turn,
+  summarizing older context no longer evicts the conversation from Ollama's cache, and the
+  coding prompt is about half its size.
+
 - **Research, a staged engine (ADR-040):** two modes on a fixed timeline,
   Standard (an answer within a minute) and Deep (a cited report within three).
   Every stage ends by its second and falls back to a deterministic result, so

@@ -23,28 +23,26 @@ class PlanTool(Tool):
     # The name agents trained on other tools reach for first.
     aliases = ("todo",)
     description = (
-        "Publish or update your working plan as an ordered checklist. Call this "
-        "early with the steps you intend to take, then call it again to mark steps "
-        "done and the next one active as you progress. Pass the FULL list every "
-        "time (it replaces the previous plan)."
+        "Publish or update your plan as an ordered checklist. Pass the full list "
+        "every time; it replaces the previous one."
     )
     parameters: ClassVar[dict[str, object]] = {
         "type": "object",
         "properties": {
             "steps": {
                 "type": "array",
-                "description": "The full ordered list of plan steps.",
+                "description": "The ordered steps.",
                 "items": {
                     "type": "object",
                     "properties": {
                         "text": {
                             "type": "string",
-                            "description": "What this step accomplishes.",
+                            "description": "What this step does.",
                         },
                         "status": {
                             "type": "string",
                             "enum": ["pending", "active", "done"],
-                            "description": "Step state; default pending.",
+                            "description": "Default pending.",
                         },
                     },
                     "required": ["text"],
@@ -80,4 +78,7 @@ class PlanTool(Tool):
 
         ctx.plan.set(steps)
         done = sum(1 for s in steps if s.status == "done")
-        return ToolResult.success(f"Plan updated: {len(steps)} steps, {done} done.")
+        listed = "\n".join(f"- [{step.status}] {step.text}" for step in steps)
+        return ToolResult.success(
+            f"Plan updated: {len(steps)} steps, {done} done.\n{listed}"
+        )

@@ -32,6 +32,15 @@ GENERAL_ASSISTANCE = (
     "answer you can."
 )
 
+#: The same promise for the coding prompt, whose every word is read on each cold start.
+GENERAL_BRIEF = (
+    "You are Flow, a general-purpose AI assistant with coding and research "
+    "capabilities. The mode changes which tools you have; it does not limit which "
+    "topics you may discuss. Do not refuse a request merely because it is unrelated to "
+    "the workspace. If a question needs no tools, answer it without creating a plan or "
+    "forcing a tool call."
+)
+
 PLANNING_DISCIPLINE = (
     "For a tool-driven task with more than one action, "
     "record a short plan before\n"

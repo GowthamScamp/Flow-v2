@@ -44,17 +44,14 @@ def test_every_mode_accepts_general_questions(prompt: str) -> None:
     assert "general-purpose AI assistant" in normalized
     assert "does not limit which topics you may discuss" in normalized
     assert "Do not refuse a request merely because it is unrelated" in normalized
-    assert "science" in normalized
-    assert "mathematics" in normalized
-    assert "programming concepts" in normalized
     assert "without creating a plan or forcing a tool call" in normalized
 
 
 def test_coding_prompt_limits_workspace_actions_not_conversation() -> None:
     prompt = " ".join(coding_system_prompt().split())
 
-    assert "For a non-trivial workspace implementation task" in prompt
-    assert "This workspace boundary does not restrict informational answers" in prompt
+    assert "For a change to the workspace" in prompt
+    assert "that boundary does not restrict informational answers" in prompt
     assert (
         "These restrictions apply to tool actions, not conversational topics" in prompt
     )

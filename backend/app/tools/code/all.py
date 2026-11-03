@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from ..base import Tool
+from .command_status import CommandStatusTool
 from .edit_file import EditFileTool
 from .git_tool import GitTool
 from .glob_files import GlobTool
@@ -32,6 +33,7 @@ def coding_tools(*, include_graph: bool = False) -> list[Tool]:
         GitTool(),
         RunCommandTool(),
         RunTestsTool(),
+        CommandStatusTool(),
     ]
     if include_graph:
         tools.append(GraphQueryTool())

@@ -1097,6 +1097,27 @@
   gap: var(--flow-space-2);
 }
 
+.sandbox-badge {
+  flex: 0 0 auto;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  padding: 2px 7px;
+  background: transparent;
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.sandbox-open {
+  border-color: var(--warning);
+}
+
+@media (max-width: 820px) {
+  .sandbox-badge {
+    display: none;
+  }
+}
+
 .posture {
   border: 1px solid var(--line);
   border-radius: 99px;

@@ -8,6 +8,7 @@ import { Composer } from "./Composer";
 vi.mock("../api/client", () => ({
   backend: {
     workspaceTree: vi.fn(),
+    workspaceCommands: vi.fn(async () => ({ commands: [] })),
     codeGraphSearch: vi.fn(),
     addDocument: vi.fn(),
     uploadAttachment: vi.fn(),
@@ -27,6 +28,125 @@ describe("Composer", () => {
       busy: false,
       stopping: false,
       sendPrompt,
+    });
+  });
+
+  describe("while a coding run works", () => {
+    const steerAgent = vi.fn();
+
+    beforeEach(() => {
+      steerAgent.mockReset().mockReturnValue(true);
+      useSession.setState({ busy: true, mode: "coding", steerAgent });
+    });
+
+    it("sends what is typed to the agent, and keeps Stop in reach", () => {
+      render(<Composer />);
+      fireEvent.change(screen.getByRole("textbox"), { target: { value: "use the other file" } });
+
+      fireEvent.click(screen.getByRole("button", { name: "Send to the agent" }));
+
+      expect(steerAgent).toHaveBeenCalledWith("use the other file");
+      expect(sendPrompt).not.toHaveBeenCalled();
+      expect(screen.getByRole("textbox")).toHaveValue("");
+      expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
+    });
+
+    it("keeps the text when it came too late", () => {
+      steerAgent.mockReturnValue(false);
+      render(<Composer />);
+      fireEvent.change(screen.getByRole("textbox"), { target: { value: "hold on" } });
+
+      fireEvent.click(screen.getByRole("button", { name: "Send to the agent" }));
+
+      expect(screen.getByRole("textbox")).toHaveValue("hold on");
+    });
+  });
+
+  describe("slash commands in a coding conversation", () => {
+    const compactNext = vi.fn();
+
+    beforeEach(() => {
+      compactNext.mockReset().mockReturnValue(true);
+      useSession.setState({ busy: false, mode: "coding", compactNext });
+      vi.mocked(backend.workspaceCommands).mockResolvedValue({
+        commands: [
+          { name: "ship", description: "Prepare a release", body: "Release $ARGUMENTS now." },
+          { name: "tidy", description: "Tidy up", body: "Tidy the code." },
+          { name: "fix", description: "Would shadow a built-in", body: "Not this one." },
+        ],
+      });
+    });
+
+    function typeAndSend(value: string) {
+      fireEvent.change(screen.getByLabelText("Message"), { target: { value } });
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    }
+
+    it("puts what was typed where a project's command asks", async () => {
+      render(<Composer workspaceId="w1" />);
+      await waitFor(() => expect(backend.workspaceCommands).toHaveBeenCalledWith("w1"));
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      typeAndSend("/ship v2");
+
+      await waitFor(() => expect(sendPrompt).toHaveBeenCalledWith("Release v2 now."));
+    });
+
+    it("adds what was typed to a project's command that does not ask for it", async () => {
+      render(<Composer workspaceId="w1" />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      typeAndSend("/tidy the imports");
+
+      await waitFor(() => expect(sendPrompt).toHaveBeenCalledWith("Tidy the code.\n\nthe imports"));
+    });
+
+    it("never lets a project replace a built-in command", async () => {
+      render(<Composer workspaceId="w1" />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      typeAndSend("/fix");
+
+      await waitFor(() =>
+        expect(sendPrompt).toHaveBeenCalledWith(
+          expect.stringContaining("Run the project's checks"),
+        ),
+      );
+    });
+
+    it("/init asks for the project's rules file", async () => {
+      render(<Composer />);
+      typeAndSend("/init");
+
+      await waitFor(() =>
+        expect(sendPrompt).toHaveBeenCalledWith(expect.stringContaining("write CODE_CHAT.md")),
+      );
+    });
+
+    it("/compact goes to the server and sends no prompt", () => {
+      render(<Composer />);
+      typeAndSend("/compact");
+
+      expect(compactNext).toHaveBeenCalled();
+      expect(sendPrompt).not.toHaveBeenCalled();
+      expect(screen.getByLabelText("Message")).toHaveValue("");
+    });
+
+    it("/clear starts a new conversation and sends no prompt", () => {
+      const started = vi.fn();
+      window.addEventListener("flow:new-conversation", started);
+      render(<Composer />);
+      typeAndSend("/clear");
+      window.removeEventListener("flow:new-conversation", started);
+
+      expect(started).toHaveBeenCalled();
+      expect(sendPrompt).not.toHaveBeenCalled();
     });
   });
 

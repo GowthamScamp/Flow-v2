@@ -110,6 +110,7 @@ from .realtime import (
     ApprovalMessage,
     ArtifactUpdateMessage,
     CancelMessage,
+    CompactMessage,
     PromptMessage,
     ResearchControlMessage,
     ResearchOptions,
@@ -774,6 +775,21 @@ def research_file_loader(store: SessionStore, session_id: str) -> UserFileLoader
     return load
 
 
+#: Files named in a turn's report. It counts them all, and this many is plenty to read.
+MAX_REPORTED_FILES = 40
+
+
+def _summarizer_for(client: LLMClient | None, *, demo: bool) -> LLMClient | None:
+    """The model that summarizes older context, unless the user chose another.
+
+    A local server keeps one prompt cache. Summarizing on the agent's own model would
+    replace the conversation in it, so that the next step reads everything again, up
+    to three times a turn. There, older context is cut down by rule instead.
+    """
+
+    return None if demo or isinstance(client, OllamaClient) else client
+
+
 def _allowed_commands(
     mode: object, permissions: PermissionSettings | None, row: SessionRow | None
 ) -> tuple[str, ...]:
@@ -1106,6 +1122,14 @@ class _Connection:
     def research_running(self) -> bool:
         return self._research_pipeline is not None and self.busy
 
+    def compact_next(self) -> None:
+        """Shorten older context at the next request, whatever its size by then."""
+        self._loop.compact_next()
+
+    def steer_agent(self, text: str) -> bool:
+        """Hand a coding run something typed while it works. False if it is too late."""
+        return self._mode == "coding" and self._run.steer(text)
+
     def steer_research(self, text: str) -> bool:
         if not self.research_running:
             return False
@@ -1286,6 +1310,31 @@ class _Connection:
                 metadata={"commit": commit, "workspace": root},
             )
 
+    async def _say_what_is_left(self) -> None:
+        """After a run: what was never read, and what is still going."""
+
+        unread = self._run.unread()
+        if unread:
+            await self.send(
+                "notification",
+                {
+                    "level": "warning",
+                    "title": "The run ended before reading your message",
+                    "message": " ".join(unread)[:500],
+                },
+            )
+        running = self._loop.background_commands()
+        if running:
+            shown = ", ".join(running[:3])
+            await self.send(
+                "notification",
+                {
+                    "level": "info",
+                    "title": "Still running in the background",
+                    "message": f"{shown}. It stops when you leave this conversation.",
+                },
+            )
+
     async def _finish_turn_snapshot(self) -> None:
         """Record where a snapshotted turn ended, so a rollback preview can tell what
         changed after it: the user's own edits, which rolling back would take too."""
@@ -1325,6 +1374,26 @@ class _Connection:
                         "commit": commit,
                         "workspace": root,
                         "after_commit": after,
+                    },
+                )
+            changes = await self._checkpoints.changes(root, commit, after)
+            if changes:
+                await self.send(
+                    "turn_report",
+                    {
+                        "run_id": run_id,
+                        "files": [
+                            {
+                                "path": change.path,
+                                "added": change.added,
+                                "removed": change.removed,
+                            }
+                            for change in changes[:MAX_REPORTED_FILES]
+                        ],
+                        "file_count": len(changes),
+                        "added": sum(change.added or 0 for change in changes),
+                        "removed": sum(change.removed or 0 for change in changes),
+                        "checks": self._run.last_checks,
                     },
                 )
 
@@ -2302,6 +2371,7 @@ class _Connection:
 
                 await flush_deltas()
                 await self._finish_turn_snapshot()
+                await self._say_what_is_left()
                 # Persist on the *normal* path, not in `finally`. If the task is
                 # being cancelled (client vanished mid-turn), every `await` — including
                 # the thread hop SQLite needs — raises CancelledError immediately, so a
@@ -2800,6 +2870,7 @@ class _Connection:
         """Release this connection and cancel a run only for an explicit close."""
         self._transport_attached = False
         self.stop()
+        await self._loop.stop_background_commands()
         task = self._active_task
         current = asyncio.current_task()
         if task is not None and task is not current and not task.done():
@@ -3360,7 +3431,7 @@ async def chat_socket(ws: WebSocket) -> None:
             session_id=session_id,
         )
         permissions = app_settings.permissions if app_settings else None
-        compaction_client = provider_client if not demo else None
+        compaction_client = _summarizer_for(provider_client, demo=demo)
         compaction_profile = selected_profile
         compaction_id = (
             app_settings.agent.compaction_provider_id if app_settings else None
@@ -3917,6 +3988,9 @@ async def chat_socket(ws: WebSocket) -> None:
                         # Research keeps the composer open: a message during a run
                         # steers it ("focus more on X") instead of being refused.
                         continue
+                    if conn.busy and conn.steer_agent(text):
+                        # So does a coding run, at its next step.
+                        continue
                     if (
                         conn.busy
                         or active is not None
@@ -4102,6 +4176,19 @@ async def chat_socket(ws: WebSocket) -> None:
                                 "fatal": False,
                             },
                         )
+                elif isinstance(message, CompactMessage):
+                    if conn.busy or active_session_task(session_id) is not None:
+                        await conn.send_busy()
+                        continue
+                    conn.compact_next()
+                    await conn.send(
+                        "notification",
+                        {
+                            "level": "info",
+                            "title": "Older context will be shortened",
+                            "message": "It happens with your next message.",
+                        },
+                    )
                 elif isinstance(message, RewindMessage):
                     if conn.busy or active_session_task(session_id) is not None:
                         await conn.send_busy()

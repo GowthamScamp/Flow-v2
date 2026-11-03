@@ -10,11 +10,7 @@ from ..base import Tool, ToolContext, ToolResult
 
 class ListDirTool(Tool):
     name = "list_dir"
-    description = (
-        "List the entries of a directory in the "
-        "workspace (directories marked with a "
-        "trailing /)."
-    )
+    description = "List a workspace directory; directories end in /."
     parameters: ClassVar[dict[str, object]] = {
         "type": "object",
         "properties": {

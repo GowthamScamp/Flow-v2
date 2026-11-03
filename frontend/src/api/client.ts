@@ -299,6 +299,10 @@ export const backend = {
     }),
   deleteWorkspace: (id: string) =>
     api<WorkspaceProfile>(`/workspaces/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  workspaceCommands: (id: string) =>
+    api<{ commands: { name: string; description: string; body: string }[] }>(
+      `/workspaces/${encodeURIComponent(id)}/commands`,
+    ),
   workspaceTree: (id: string) =>
     api<{ root: string; entries: WorkspaceTreeNode[] }>(
       `/workspaces/${encodeURIComponent(id)}/tree?depth=4`,

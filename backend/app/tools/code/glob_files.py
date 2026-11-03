@@ -18,9 +18,7 @@ _MAX_RESULTS = 500
 class GlobTool(Tool):
     name = "glob"
     description = (
-        "List workspace files whose path matches a glob pattern, e.g. '**/*.py' or "
-        "'src/**/test_*.ts'. Honours .gitignore. Faster than list_dir for finding "
-        "files by name. Read-only."
+        "List workspace files matching a glob, such as **/*.py. Honours .gitignore."
     )
     parameters: ClassVar[dict[str, object]] = {
         "type": "object",
