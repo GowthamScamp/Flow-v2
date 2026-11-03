@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 
 from ..llm.base import LLMClient
 from ..llm.select import build_llm_client
-from ..prompts.coding import coding_system_prompt
+from ..prompts.coding import ASK_MODE, PLAN_MODE, coding_system_prompt
 from ..prompts.research import research_system_prompt
 from ..prompts.sections import GENERAL_ASSISTANCE, compose
 from ..sandbox.base import Sandbox
@@ -255,6 +255,21 @@ def build_coding_loop(
         initial_history=initial_history,
         flags=flags,
     )
+
+
+def apply_reading_mode(loop: AgentLoop, permission_mode: object) -> None:
+    """Ask and Plan offer only what they allow, and say so.
+
+    The permission policy already refuses writes and commands in these modes. Not
+    offering them also saves their schemas from every prompt, and the steps a small
+    model would spend finding out.
+    """
+
+    note = {"ask_only": ASK_MODE, "strict": PLAN_MODE}.get(str(permission_mode))
+    if note is None:
+        return
+    loop.remove_tools("write_file", "edit_file", "run_command", "run_tests")
+    loop.extend_system_prompt(note)
 
 
 def box_workspace(sandbox: Sandbox) -> object:

@@ -14,7 +14,12 @@ import {
 } from "lucide-react";
 import type { Bootstrap, PermissionMode } from "../api/types";
 import { isAppMode } from "../lib/modeMemory";
-import { PERMISSION_MODES, permissionLabel } from "../lib/permissionModes";
+import {
+  ALL_PERMISSION_MODES,
+  FULL_AUTO,
+  PERMISSION_MODES,
+  permissionLabel,
+} from "../lib/permissionModes";
 import { byRecentUse } from "../lib/recentWorkspaces";
 import { ModeSwitcher } from "./ModeSwitcher";
 
@@ -155,12 +160,18 @@ export function TopBar(props: Props) {
               <span className="sr-only">How the agent may act</span>
               <select
                 value={props.permission}
-                title={PERMISSION_MODES.find((item) => item.id === props.permission)?.description}
+                title={
+                  ALL_PERMISSION_MODES.find((item) => item.id === props.permission)?.description
+                }
                 onChange={(event) =>
                   props.onPermissionChange?.(event.target.value as PermissionMode)
                 }
               >
-                {PERMISSION_MODES.map((item) => (
+                {[
+                  ...PERMISSION_MODES,
+                  // Turned on in Settings; shown here only for one already using it.
+                  ...(props.permission === FULL_AUTO.id ? [FULL_AUTO] : []),
+                ].map((item) => (
                   <option key={item.id} value={item.id}>
                     {item.label}
                   </option>

@@ -64,6 +64,7 @@ from .agent.coding_run import CodingRun, VerifySetup, repository_map_hook
 from .agent.content import ContentPart, content_text
 from .agent.events import AgentEvent, ChatMessage, ToolResultEvent
 from .agent.factory import (
+    apply_reading_mode,
     build_coding_loop,
     build_general_loop,
     build_loop,
@@ -112,6 +113,7 @@ from .realtime import (
     PromptMessage,
     ResearchControlMessage,
     ResearchOptions,
+    RewindMessage,
     SelectBranchMessage,
     TerminalInputMessage,
     parse_client_message,
@@ -132,6 +134,7 @@ from .research.pipeline import (
 )
 from .research.presets import resolve as resolve_preset
 from .research.verify import citation_pairs
+from .rewind import checkpoint_to_restore, restore_checkpoint
 from .run_registry import (
     WorkspaceBusyError,
     active_session_run_id,
@@ -159,6 +162,7 @@ from .services import (
 from .settings import (
     AppSettings,
     ConversationSettings,
+    PermissionSettings,
     ProviderKind,
     ProviderProfile,
     ResearchSettings,
@@ -770,6 +774,18 @@ def research_file_loader(store: SessionStore, session_id: str) -> UserFileLoader
     return load
 
 
+def _allowed_commands(
+    mode: object, permissions: PermissionSettings | None, row: SessionRow | None
+) -> tuple[str, ...]:
+    """What runs unasked: Auto's safe list, and what the user allowed for this."""
+
+    if mode not in ("supervised", "auto_edit"):
+        return ()
+    workspace_id = getattr(row, "workspace_profile_id", None) or ""
+    kept = permissions.workspace_commands.get(workspace_id, []) if permissions else []
+    return (*(DEFAULT_SAFE_COMMANDS if mode == "auto_edit" else ()), *kept)
+
+
 async def _standing_instructions(
     store: SessionStore | None,
     row: SessionRow | None,
@@ -1200,9 +1216,11 @@ class _Connection:
 
     def configure_checkpoints(self, checkpoints: TurnCheckpoints | None) -> None:
         self._checkpoints = checkpoints
-        self._loop.set_before_change_callback(
-            self._snapshot_turn if checkpoints is not None else None
-        )
+        self._loop.set_before_change_callback(self._before_change)
+
+    async def _before_change(self, path: str | None) -> None:
+        await self._snapshot_turn()
+        await self._run.before_change(path)
 
     async def _snapshot_turn(self) -> None:
         """Record the workspace before this turn's first change, once, so the turn
@@ -1571,7 +1589,7 @@ class _Connection:
     async def record_file_change(self, change: dict[str, Any]) -> None:
         """Persist the pre-change file body as a session-owned revert point."""
 
-        self._run.note_file_change()
+        self._run.note_file_change(str(change.get("path", "")))
         if not self._retain_history or self._store is None or self._session_id is None:
             return
         before_content = str(change.get("before_content", ""))
@@ -1669,6 +1687,7 @@ class _Connection:
                 "tool_name": req.tool_name,
                 "scope_description": req.scope_description,
                 "expires_at": time.time() + req.timeout_seconds,
+                "allow_prefix": req.allow_prefix,
             },
         )
         try:
@@ -1682,10 +1701,15 @@ class _Connection:
                 )
             # The accountability record: what was proposed, and what the human said.
             if self._audit_enabled:
+                always = (
+                    f" (always allow: {req.allow_prefix})"
+                    if decision.approved and decision.always_allow and req.allow_prefix
+                    else ""
+                )
                 await get_audit_log().approval(
                     self._session_id,
                     kind=req.kind,
-                    summary=req.summary,
+                    summary=f"{req.summary}{always}",
                     approved=decision.approved,
                     edited=decision.edited_content is not None,
                     decision="timed_out"
@@ -1739,6 +1763,8 @@ class _Connection:
         approved: bool,
         edited: str | None = None,
         remember_session: bool = False,
+        always_allow: bool = False,
+        note: str | None = None,
     ) -> None:
         fut = self._pending.get(req_id)
         if fut is not None and not fut.done():
@@ -1747,8 +1773,32 @@ class _Connection:
                     approved=approved,
                     edited_content=edited,
                     remember_session=remember_session,
+                    always_allow=always_allow,
+                    note=note,
                 )
             )
+
+    async def remember_command(self, prefix: str) -> None:
+        """Keep a prefix the user chose to always allow in this workspace."""
+
+        self._run.allow_command(prefix)
+        workspace_id = self._run_snapshot.get("workspace_profile_id")
+        if self._settings_service is None or not isinstance(workspace_id, str):
+            return
+        service = self._settings_service
+
+        def save() -> None:
+            settings = service.get_settings()
+            kept = settings.permissions.workspace_commands.setdefault(workspace_id, [])
+            if prefix not in kept:
+                kept.append(prefix)
+                service.save_settings(settings)
+
+        with reported_failure(
+            "keeping an always-allowed command",
+            expected=(OSError, sqlite3.Error, ValueError),
+        ):
+            await asyncio.to_thread(save)
 
     def stop(self) -> None:
         """Trip the current turn's cancel token (the UI's Stop button).
@@ -1836,6 +1886,53 @@ class _Connection:
             for row in await self._store.attachments(session_id=self._session_id)
         }
         await self.send("history_replaced", {"history": path_wire(path, attachments)})
+
+    async def rewind(self, seq: int, *, code: bool, conversation: bool) -> None:
+        """Go back to prompt ``seq``. Files go first: if they cannot, nothing moves."""
+
+        if self._store is None or self._session_id is None:
+            raise BranchError("this conversation is not stored")
+        checkpoint = await checkpoint_to_restore(self._store, self._session_id, seq)
+        said: list[str] = []
+        if code and checkpoint is not None:
+            result = await restore_checkpoint(
+                self._store,
+                self._session_id,
+                checkpoint,
+                config_module.config.data_dir,
+            )
+            said.append(
+                f"{result.restored} file{'' if result.restored == 1 else 's'} restored"
+                f", {len(result.removed)} removed"
+                + (f", {len(result.skipped)} left unchanged" if result.skipped else "")
+                + "."
+            )
+        elif code:
+            said.append("No file changed since that message.")
+        if conversation:
+            path = await self._store.begin_branch(self._session_id, seq)
+            self._loop.restore_history(_path_messages(path))
+            self._persisted = len(self._loop.history)
+            self._loop.forget_tool_views()
+            attachments = {
+                row.id: row
+                for row in await self._store.attachments(session_id=self._session_id)
+            }
+            await self.send(
+                "history_replaced", {"history": path_wire(path, attachments)}
+            )
+            said.append(
+                "Send a message to continue from here. What came after stays as "
+                "another version of the conversation."
+            )
+        await self.send(
+            "rewound",
+            {"seq": seq, "code": code, "conversation": conversation},
+        )
+        await self.send(
+            "notification",
+            {"level": "info", "title": "Rewound", "message": " ".join(said)},
+        )
 
     async def suggest_title(self, prompt: str) -> None:
         """Replace a first-line title with a model-written one (4.5)."""
@@ -2937,6 +3034,7 @@ async def chat_socket(ws: WebSocket) -> None:
         if auth_required()
         else ws.query_params.get("approval", ApprovalMode.AUTO.value)
     )
+    persisted_permission: object = None
     demo_enabled = config_module.load_config().enable_demos
     demo = ws.query_params.get("demo", "").lower() in ("1", "true", "yes") and (
         demo_enabled or not auth_required()
@@ -3003,6 +3101,7 @@ async def chat_socket(ws: WebSocket) -> None:
                 }
             approval = {
                 "supervised": ApprovalMode.AUTO.value,
+                "ask_only": ApprovalMode.READ_ONLY.value,
                 "strict": ApprovalMode.READ_ONLY.value,
                 # Writes are allowed by capability; everything else still asks.
                 "auto_edit": ApprovalMode.AUTO.value,
@@ -3315,8 +3414,8 @@ async def chat_socket(ws: WebSocket) -> None:
             command_allowlist=tuple(permissions.command_allowlist)
             if permissions and approval == ApprovalMode.FULL.value
             else (),
-            allowed_commands=(
-                DEFAULT_SAFE_COMMANDS if persisted_permission == "auto_edit" else ()
+            allowed_commands=_allowed_commands(
+                persisted_permission, permissions, session_row
             ),
         )
         # Session/provider setup can take long enough for a detached run to
@@ -3439,16 +3538,25 @@ async def chat_socket(ws: WebSocket) -> None:
                 overrides=app_settings.permissions.verify_commands.get(
                     getattr(session_row, "workspace_profile_id", None) or ""
                 ),
-                allowed_commands=(
-                    DEFAULT_SAFE_COMMANDS if persisted_permission == "auto_edit" else ()
+                allowed_commands=_allowed_commands(
+                    persisted_permission, app_settings.permissions, session_row
                 ),
             )
         )
+    if (
+        mode == "coding"
+        and workspace
+        and persisted_permission in ("supervised", "auto_edit")
+        and getattr(session_row, "workspace_profile_id", None)
+    ):
+        loop.set_remember_command_callback(conn.remember_command)
     if mode == "coding" and workspace and not demo and git_available():
         conn.configure_checkpoints(TurnCheckpoints(config_module.config.data_dir))
     instructions = await _standing_instructions(store, session_row, app_settings)
     if instructions:
         loop.extend_system_prompt(instructions)
+    if mode == "coding" and workspace:
+        apply_reading_mode(loop, persisted_permission)
     if (
         graph_runtime is not None
         and workspace
@@ -3994,6 +4102,25 @@ async def chat_socket(ws: WebSocket) -> None:
                                 "fatal": False,
                             },
                         )
+                elif isinstance(message, RewindMessage):
+                    if conn.busy or active_session_task(session_id) is not None:
+                        await conn.send_busy()
+                        continue
+                    try:
+                        await conn.rewind(
+                            message.seq,
+                            code=message.restore_code,
+                            conversation=message.restore_conversation,
+                        )
+                    except (BranchError, CheckpointError) as exc:
+                        await conn.send(
+                            "error",
+                            {
+                                "code": "rewind_failed",
+                                "message": str(exc),
+                                "fatal": False,
+                            },
+                        )
                 elif isinstance(message, ApprovalMessage):
                     edited = message.edited_content
                     if (
@@ -4014,12 +4141,16 @@ async def chat_socket(ws: WebSocket) -> None:
                         message.approved,
                         edited,
                         message.remember_session,
+                        message.always_allow,
+                        message.message,
                     ):
                         conn.resolve_approval(
                             message.id,
                             message.approved,
                             edited,
                             message.remember_session,
+                            message.always_allow,
+                            message.message,
                         )
                 elif isinstance(message, ArtifactUpdateMessage):
                     artifact_id = message.artifact_id

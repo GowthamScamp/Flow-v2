@@ -1,0 +1,85 @@
+"""Noticing a run that is going round in circles.
+
+Small models loop: the same call again, the same failure in a new form, or step after
+step of reading with nothing changing. Each costs the whole context again on a CPU, so
+the run is told once, with what it is doing, and stopped if that does not help.
+
+A failing test is not a loop: that is the work going as it should, and it is what the
+model needs to see. Running it again with nothing changed is what the repeat guard is
+for, and that does count here.
+"""
+
+from __future__ import annotations
+
+#: The same failure this many times, in any words around it, is a loop.
+SAME_FAILURE_LIMIT = 3
+#: Rounds without anything changing. Half a default run: long enough to explore.
+ROUNDS_WITHOUT_CHANGE_LIMIT = 10
+
+REPLAN_NUDGE = (
+    "You are going round in circles: {problem}. Trying the same thing again will not "
+    "help. Say in one line what you have learned, then take a different approach, or "
+    "tell the user what is blocking you. If you already have what you need, answer now."
+)
+
+
+class StuckDetector:
+    """One turn's record of its calls. ``end_round`` says what looks wrong, if any."""
+
+    def __init__(self) -> None:
+        #: The run has been told once; the next time it is stopped.
+        self.told_once = False
+        self._failures: dict[tuple[str, str], int] = {}
+        self._rounds_without_change = 0
+        self._changed = False
+        self._problem: str | None = None
+
+    def note_call(
+        self,
+        name: str,
+        *,
+        repeated: bool,
+        ok: bool,
+        ran: bool,
+        error: str | None,
+        changes_state: bool,
+    ) -> None:
+        if ok and changes_state:
+            self._changed = True
+            self._failures.clear()
+        if repeated:
+            self._problem = f"calling {name} again with the same arguments"
+            return
+        if ok or ran:
+            return
+        first_line = (error or "").split("\n", 1)[0].strip()
+        key = (name, first_line)
+        self._failures[key] = self._failures.get(key, 0) + 1
+        if self._failures[key] >= SAME_FAILURE_LIMIT:
+            self._problem = f"{name} keeps failing the same way ({first_line[:120]})"
+
+    def end_round(self) -> str | None:
+        """What is going wrong after this round of calls, or None."""
+
+        self._rounds_without_change = (
+            0 if self._changed else self._rounds_without_change + 1
+        )
+        self._changed = False
+        if self._problem is None:
+            if self._rounds_without_change < ROUNDS_WITHOUT_CHANGE_LIMIT:
+                return None
+            self._problem = (
+                f"{self._rounds_without_change} steps have gone by with nothing changed"
+            )
+        problem, self._problem = self._problem, None
+        self._failures.clear()
+        self._rounds_without_change = 0
+        return problem
+
+
+__all__ = [
+    "REPLAN_NUDGE",
+    "ROUNDS_WITHOUT_CHANGE_LIMIT",
+    "SAME_FAILURE_LIMIT",
+    "StuckDetector",
+]

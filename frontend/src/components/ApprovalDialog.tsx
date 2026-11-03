@@ -37,6 +37,8 @@ export function ApprovalDialog() {
   const [draft, setDraft] = useState("");
   // What hunk-by-hunk review leaves; equals the proposal until a hunk is rejected.
   const [reviewed, setReviewed] = useState<string | null>(null);
+  // Sent with a rejection, so the agent hears what to do instead.
+  const [note, setNote] = useState("");
   const rejectRef = useRef<HTMLButtonElement>(null);
 
   // Reset the editor whenever a new review opens.
@@ -44,6 +46,7 @@ export function ApprovalDialog() {
     setEditing(false);
     setDraft(approval?.proposedContent ?? "");
     setReviewed(approval?.proposedContent ?? null);
+    setNote("");
   }, [approval?.id, approval?.proposedContent]);
 
   const isWrite = approval !== null && approval.proposedContent !== null;
@@ -156,6 +159,23 @@ export function ApprovalDialog() {
             )}
           </div>
 
+          <label className="approval-note">
+            <span>If you reject, tell the agent what to do instead (optional)</span>
+            <input
+              type="text"
+              value={note}
+              maxLength={2000}
+              placeholder="For example: use the existing helper in utils"
+              onChange={(event) => setNote(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && note.trim()) {
+                  event.preventDefault();
+                  answer(false, undefined, undefined, { message: note });
+                }
+              }}
+            />
+          </label>
+
           <footer>
             {isWrite && !editing && (
               <button className="approval-secondary" onClick={() => setEditing(true)}>
@@ -168,7 +188,11 @@ export function ApprovalDialog() {
                 ← Back to diff
               </button>
             )}
-            <button className="approval-reject" onClick={() => answer(false)} ref={rejectRef}>
+            <button
+              className="approval-reject"
+              onClick={() => answer(false, undefined, undefined, { message: note })}
+              ref={rejectRef}
+            >
               <X aria-hidden size={14} />
               Reject
             </button>
@@ -215,6 +239,15 @@ export function ApprovalDialog() {
             {!editing && approval.toolName && (
               <button className="approval-secondary" onClick={() => answer(true, undefined, true)}>
                 Allow for this session
+              </button>
+            )}
+            {!editing && approval.allowPrefix && (
+              <button
+                className="approval-secondary"
+                title="Also run this kind of command without asking in this folder. You can remove it in Settings > Permissions."
+                onClick={() => answer(true, undefined, undefined, { alwaysAllow: true })}
+              >
+                Always allow <code>{approval.allowPrefix}</code>
               </button>
             )}
           </footer>

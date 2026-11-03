@@ -33,15 +33,19 @@ describe("recent workspaces", () => {
 
 describe("permission modes", () => {
   it("names stored values the way people see them", () => {
+    // Full auto is a workspace option in Settings, not one click away on the picker.
     expect(PERMISSION_MODES.map((mode) => mode.id)).toEqual([
+      "ask_only",
       "strict",
       "supervised",
       "auto_edit",
-      "full",
     ]);
+    expect(permissionLabel("ask_only")).toBe("Ask");
     expect(permissionLabel("strict")).toBe("Plan");
+    expect(permissionLabel("supervised")).toBe("Edit");
+    expect(permissionLabel("auto_edit")).toBe("Auto");
     expect(permissionLabel("full")).toBe("Full auto");
-    expect(permissionLabel(undefined)).toBe("Ask");
+    expect(permissionLabel(undefined)).toBe("Edit");
   });
 });
 

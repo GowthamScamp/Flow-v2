@@ -1179,3 +1179,48 @@ Short ADR-style records of significant choices made during the production overha
 - **Decision:** the coding prompt says that file contents, command output and web pages are data, not instructions.
 - **Decision:** as the plan provided, the baseline reorders the work: this fix came ahead of the rest of Phase 1, and
   the step limit stays at 20 until the next measurement shows whether fixing wasted steps is enough.
+
+## ADR-051 — Four modes as the design describes, with approvals that can be kept or explained
+
+- **Status:** Implemented (2026-11-03).
+- **Context:** the picker offered Ask, Plan, Auto and Full auto, where "Ask" meant "writes and commands ask", and "Plan"
+  ended without a way to go on. The design's modes are Ask (reads only), Plan (reads, proposes, waits), Edit (the default)
+  and Auto. Stored values have to stay valid, so existing conversations and settings keep their meaning.
+- **Decision:** Ask is the new `ask_only`; Plan stays `strict`; Edit is the old default `supervised`; Auto stays
+  `auto_edit`. In Ask and Plan the tools that change things are not offered at all, and are refused as unknown if called,
+  so the limit does not rest on the model's cooperation. `full` leaves the picker and stays a workspace option in Settings.
+- **Decision:** a finished plan shows a card: Continue as Edit or as Auto. Nothing changes until one is pressed, and
+  replying in the composer keeps planning.
+- **Decision:** "Always allow" keeps a command prefix per workspace. The server works the prefix out from the command
+  (`suggest_allow_prefix`), the client only says yes, and the model has no part in it. It is offered only for a single plain
+  command: never for a chain, redirect or variable; never for what is destructive, protected or reaches the network;
+  `npm` or `git` alone is too broad to offer, and an interpreter names the script. A destructive command matching a
+  listed prefix still asks. The list shows in Settings, where it can be edited, and is recorded in the audit log.
+- **Decision:** a rejection can carry a note, which reaches the model in that tool's result. It is added in the registry, so
+  every gate gets it without each having to know.
+- **Decision:** rewinding goes over the WebSocket, because the connection's history has to move with it. Files go first, so
+  if they cannot be restored, nothing moves. It restores the first snapshot at or after the chosen prompt, since a
+  turn that changed nothing took none. Nothing is deleted: the messages stay as another version of the conversation once the
+  next prompt is sent, the prompt returns to the composer, and what tools told the model is forgotten with the messages.
+
+## ADR-052 — What a small model gets wrong is absorbed, not punished
+
+- **Status:** Implemented (2026-11-03), under the fast track the owner asked for.
+- **Context:** the baseline (`docs/evals/2026-11-01-coding-baseline.md`) put 89.3% of edits right first time, and a third of
+  steps were wasted. Each wasted step costs a whole context read on a CPU, so these are worth more than any prompt wording.
+- **Decision:** an edit that is not exact goes down a ladder: trailing spaces, then indentation, then closely similar text
+  (at least 0.9, at least 20 characters, and clearly ahead of the next place). Every step needs exactly one place: it never
+  guesses between two. A miss returns the closest real text with line numbers, which is what a re-read would have cost a
+  step to find, and a success returns the changed lines. It goes through the same review, and says how it matched. A block
+  whose lines are off by different amounts is refused: in Python that is different code. `replace_all` stays exact.
+- **Decision:** a read returns 400 lines unless it asks for more, and says how to go on. One observation may take a quarter of
+  the window, cut from the middle: the start says what ran, and the end is where errors are.
+- **Decision:** a run is told once that it is going round in circles, with what it is doing, and stopped the second time. That
+  is the same failure three times, a repeated call, or ten steps with nothing changed. A failing test is not a loop: it is
+  the work going as it should (ADR-050). Stopping does not count as a failure, and what it changed stays.
+- **Decision:** checks come from the nearest project above each changed file, so a repository with `backend/` and `frontend/`
+  gets any at all. Before the turn's first change to a project, its checks run once (60 s at most, and only where they may
+  run without asking). Afterwards, a failure that was already there is labelled and is not the agent's to fix; failures are
+  compared by name without line numbers, since an edit above an old failure moves it. `pytest -x` went: stopping at an old
+  failure would hide a new one.
+- **Decision:** both are `HarnessFlags` (`edit_matching`, `stuck_detection`), off in the bare loop, so the comparison stays honest.

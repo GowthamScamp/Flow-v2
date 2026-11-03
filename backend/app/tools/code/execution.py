@@ -25,7 +25,7 @@ async def execute_command(
     if ctx.before_change is not None and not command_only_reads(
         command, workspace=Path(ctx.workspace_dir) if ctx.workspace_dir else None
     ):
-        await ctx.before_change()
+        await ctx.before_change(None)
     if ctx.emit_output is None:
         return await sandbox.run(command, timeout_s=timeout_s, network=network)
 

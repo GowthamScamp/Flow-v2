@@ -207,7 +207,7 @@ async def test_without_a_compaction_model_the_summary_is_a_labelled_extract() ->
 
 @pytest.mark.asyncio
 async def test_one_long_turn_shortens_its_older_tool_outputs() -> None:
-    # Four different parts: the same call repeated would be refused the third
+    # Different parts: the same call repeated would be refused the third
     # time (B-123) and never grow the turn.
     main = _Recording(
         [
@@ -218,11 +218,11 @@ async def test_one_long_turn_shortens_its_older_tool_outputs() -> None:
                     )
                 ]
             )
-            for part in range(4)
+            for part in range(7)
         ]
         + [MockTurn(text="done")]
     )
-    loop = _loop(main, max_tokens=8_192, history=[])
+    loop = _loop(main, max_tokens=11_000, history=[])
 
     events = await _events(loop, "investigate")
 

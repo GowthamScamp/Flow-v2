@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -16,21 +17,22 @@ from .diff import (
     unified_diff,
 )
 from .gate import gate_write
+from .match import Found, locate, region_after, several_places
 
 
 class EditFileTool(Tool):
     name = "edit_file"
     description = (
-        "Apply a hash-checked edit to a workspace file. Replace an exact old_string, "
-        "or replace an inclusive start_line/end_line hunk. expected_sha256 rejects "
-        "stale edits. Use write_file for new files."
+        "Edit a workspace file: replace old_string, or an inclusive start_line to "
+        "end_line hunk. Returns the changed lines, so there is no need to read them "
+        "again. Use write_file for new files."
     )
     requires_approval = True
     parameters: ClassVar[dict[str, object]] = {
         "type": "object",
         "properties": {
             "file_path": {"type": "string", "description": "Workspace-relative path."},
-            "old_string": {"type": "string", "description": "Exact text to replace."},
+            "old_string": {"type": "string", "description": "Text to replace."},
             "new_string": {"type": "string", "description": "Replacement text."},
             "replace_all": {
                 "type": "boolean",
@@ -89,6 +91,8 @@ class EditFileTool(Tool):
                 return ToolResult.failure(stale)
 
         content = snapshot.content
+        #: Where the new text went, to show it: (start, length). Not for replace_all.
+        changed: tuple[int, int] | None
         if "old_string" in args:
             old = str(args["old_string"])
             if old == new:
@@ -98,22 +102,38 @@ class EditFileTool(Tool):
             if not old:
                 return ToolResult.failure("old_string must not be empty.")
             count = content.count(old)
-            if count == 0:
+            if count == 0 and (replace_all or ctx.exact_edits_only):
                 return ToolResult.failure(
                     f"old_string not found in {rel}. It must match the current "
                     f"content exactly."
                 )
-            if count > 1 and not replace_all:
-                return ToolResult.failure(
-                    f"old_string appears {count} times in {rel}; it must be unique. "
-                    "Include more context, or set replace_all to true."
+            if count == 0:
+                outcome = await asyncio.to_thread(locate, content, old, new)
+                if not isinstance(outcome, Found):
+                    return ToolResult.failure(
+                        f"old_string not found in {rel}. {outcome.hint}"
+                    )
+                updated = (
+                    content[: outcome.start]
+                    + outcome.replacement
+                    + content[outcome.end :]
                 )
-            updated = (
-                content.replace(old, new)
-                if replace_all
-                else content.replace(old, new, 1)
-            )
-            where = f"{count} occurrences" if replace_all else "1 occurrence"
+                where = f"1 occurrence, matched {outcome.how},"
+                changed = (outcome.start, len(outcome.replacement))
+            else:
+                if count > 1 and not replace_all:
+                    return ToolResult.failure(
+                        f"old_string is not unique in {rel}. "
+                        f"{several_places(content, old)} Add lines around it to tell "
+                        "them apart, or set replace_all to true."
+                    )
+                updated = (
+                    content.replace(old, new)
+                    if replace_all
+                    else content.replace(old, new, 1)
+                )
+                where = f"{count} occurrences" if replace_all else "1 occurrence"
+                changed = None if replace_all else (content.index(old), len(new))
         else:
             try:
                 start = int(args["start_line"])
@@ -128,8 +148,10 @@ class EditFileTool(Tool):
                 return ToolResult.failure(
                     f"invalid line hunk {start}-{end}; {rel} has {len(lines)} lines."
                 )
-            updated = "".join(lines[: start - 1]) + new + "".join(lines[end:])
+            before = "".join(lines[: start - 1])
+            updated = before + new + "".join(lines[end:])
             where = f"lines {start}-{end}"
+            changed = (len(before), len(new))
 
         diff = unified_diff(rel, content, updated)
         gate = await gate_write(
@@ -143,10 +165,12 @@ class EditFileTool(Tool):
         if isinstance(gate, ToolResult):
             return gate
         if isinstance(gate, str):
+            # The person's own version: what the agent asked for no longer locates it.
             updated = gate
+            changed = None
 
         if ctx.before_change is not None:
-            await ctx.before_change()
+            await ctx.before_change(rel)
         try:
             new_hash = atomic_write_text(
                 path,
@@ -173,6 +197,11 @@ class EditFileTool(Tool):
             after_sha256=new_hash,
         )
         suffix = f" Warning: {checkpoint_error}." if checkpoint_error else ""
+        region = (
+            f"\nThose lines now read:\n{region_after(updated, changed[0], changed[1])}"
+            if changed is not None
+            else ""
+        )
         return ToolResult.success(
-            f"Edited {rel} ({where} replaced, sha256 {new_hash}).{suffix}"
+            f"Edited {rel} ({where} replaced, sha256 {new_hash}).{suffix}{region}"
         )

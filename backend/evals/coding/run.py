@@ -220,10 +220,11 @@ async def run_one(
     )
     run = CodingRun(loop)
 
-    async def changed(_change: dict[str, Any]) -> None:
-        run.note_file_change()
+    async def changed(change: dict[str, Any]) -> None:
+        run.note_file_change(str(change.get("path", "")))
 
     loop.set_file_change_callback(changed)
+    loop.set_before_change_callback(run.before_change)
 
     checks_started = [0.0]
 

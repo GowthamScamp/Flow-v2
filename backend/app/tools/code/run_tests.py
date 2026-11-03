@@ -28,6 +28,7 @@ from .policy import (
     command_requests_network,
     evaluate_command,
     review_detail,
+    suggest_allow_prefix,
 )
 
 DEFAULT_TIMEOUT_S = 300
@@ -134,8 +135,11 @@ class RunTestsTool(Tool):
                 f"test command refused by policy — {policy.reason}."
             )
 
-        listed = bool(ctx.allowed_commands) and command_allowlisted(
-            command, ctx.allowed_commands, workspace=workspace
+        # A destructive command still asks, whatever prefix it happens to match.
+        listed = (
+            policy.verdict == Verdict.ALLOW
+            and bool(ctx.allowed_commands)
+            and command_allowlisted(command, ctx.allowed_commands, workspace=workspace)
         )
         is_known = raw in _KNOWN or _looks_like_known_test_command(command)
         if policy.always_ask:
@@ -164,6 +168,7 @@ class RunTestsTool(Tool):
                     else "command"
                 ),
                 capability="code_execution",
+                allow_prefix=suggest_allow_prefix(command, workspace=workspace),
             )
         else:
             gate = await gate_unrecognized_command(
@@ -183,6 +188,11 @@ class RunTestsTool(Tool):
             )
         if gate is not None:
             return gate
+        # "Always allow" just answered every question about this command.
+        if bool(ctx.allowed_commands) and command_allowlisted(
+            command, ctx.allowed_commands, workspace=workspace
+        ):
+            listed = True
         if not listed:
             for capability in command_capabilities(command):
                 capability_gate = await gate_command(

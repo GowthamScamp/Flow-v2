@@ -9,11 +9,13 @@ import {
   Pencil,
   PenSquare,
   RotateCcw,
+  Undo2,
 } from "lucide-react";
 import { authToken } from "../api/client";
 import { openInCanvas } from "../lib/canvas";
 import { useSession, type AssistantMessage, type UserMessage } from "../store/session";
 import type { AttachmentInfo } from "../ws/events";
+import { RewindDialog } from "./RewindDialog";
 
 function CopyButton({ text, label }: { text: string; label: string }) {
   const [copied, setCopied] = useState(false);
@@ -72,6 +74,8 @@ function BranchSwitcher({ item }: { item: UserMessage }) {
 export function PromptControls({ item }: { item: UserMessage }) {
   const busy = useSession((state) => state.busy);
   const startEdit = useSession((state) => state.startEdit);
+  const coding = useSession((state) => state.mode === "coding");
+  const [rewinding, setRewinding] = useState(false);
   return (
     <div className="message-actions">
       <BranchSwitcher item={item} />
@@ -86,6 +90,20 @@ export function PromptControls({ item }: { item: UserMessage }) {
           <Pencil aria-hidden size={12} />
           Edit
         </button>
+      )}
+      {coding && item.seq !== undefined && (
+        <button
+          onClick={() => setRewinding(true)}
+          disabled={busy}
+          aria-label="Rewind to this message"
+          title="Go back to this message: its files, the conversation, or both."
+        >
+          <Undo2 aria-hidden size={12} />
+          Rewind
+        </button>
+      )}
+      {rewinding && item.seq !== undefined && (
+        <RewindDialog seq={item.seq} onClose={() => setRewinding(false)} />
       )}
     </div>
   );

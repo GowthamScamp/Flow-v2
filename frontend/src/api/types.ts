@@ -2,7 +2,7 @@
 export type ProviderKind = "ollama" | "openrouter";
 export type SearchProfileKind = "tavily" | "searxng" | "duckduckgo" | "exa" | "brave";
 export type SearchProfileHealth = "unknown" | "healthy" | "unhealthy";
-export type PermissionMode = "supervised" | "strict" | "auto_edit" | "full";
+export type PermissionMode = "ask_only" | "supervised" | "strict" | "auto_edit" | "full";
 export type PermissionDecision = "allow" | "ask" | "deny";
 export type PermissionCapability =
   | "filesystem_read"
@@ -144,6 +144,7 @@ export interface PermissionSettings {
   auto_verify_rounds?: number;
   /** Per-workspace check commands replacing the detected ones. */
   verify_commands?: Record<string, string[]>;
+  workspace_commands?: Record<string, string[]>;
 }
 export type ResearchBasis =
   "model_knowledge" | "externally_verified" | "mixed" | "verification_unavailable";

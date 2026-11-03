@@ -96,12 +96,25 @@ class SelectBranchMessage(ClientMessageBase):
     seq: int = Field(ge=0)
 
 
+class RewindMessage(ClientMessageBase):
+    """Go back to the prompt with this seq: its files, its messages, or both."""
+
+    type: Literal["rewind"]
+    seq: int = Field(ge=0)
+    restore_code: bool
+    restore_conversation: bool
+
+
 class ApprovalMessage(ClientMessageBase):
     type: Literal["approval"]
     id: str = Field(min_length=1, max_length=128)
     approved: bool
     remember_session: bool = False
     edited_content: str | None = Field(default=None, max_length=2 * 1024 * 1024)
+    #: Also allow the prefix the server offered, in this workspace, from now on.
+    always_allow: bool = False
+    #: Rejecting: what the agent should do instead.
+    message: str | None = Field(default=None, max_length=2_000)
 
 
 class ArtifactUpdateMessage(ClientMessageBase):
@@ -122,6 +135,7 @@ class CancelMessage(ClientMessageBase):
 ClientMessage: TypeAlias = (
     PromptMessage
     | SelectBranchMessage
+    | RewindMessage
     | ApprovalMessage
     | ArtifactUpdateMessage
     | TerminalInputMessage

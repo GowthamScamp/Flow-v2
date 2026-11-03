@@ -13,6 +13,7 @@ import { formatShortcut, matchesShortcut, modalIsOpen } from "../lib/shortcuts";
 import { useApp } from "../store/app";
 import { useCodeGraphLive } from "../store/codeGraphLive";
 import { isProblem, useSession } from "../store/session";
+import { PLAN_APPROVED_PROMPT, PlanApprovalCard } from "./PlanApprovalCard";
 import { toast } from "../store/toasts";
 import { ArtifactPanel } from "./ArtifactPanel";
 import { CapabilityChips } from "./CapabilityChips";
@@ -41,6 +42,27 @@ type WorkbenchMode = "coding" | "research" | "chat";
  * There is no activity rail, no surface-tab strip, and no bottom panel — those
  * three showed overlapping views of the same run state.
  */
+/** Resolves true once the socket is ready, or false if it does not come back. */
+function untilConnected(timeoutMs = 15_000): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (useSession.getState().connected) {
+      resolve(true);
+      return;
+    }
+    const timer = setTimeout(() => {
+      unsubscribe();
+      resolve(false);
+    }, timeoutMs);
+    const unsubscribe = useSession.subscribe((state) => {
+      if (state.connected) {
+        clearTimeout(timer);
+        unsubscribe();
+        resolve(true);
+      }
+    });
+  });
+}
+
 export function Workbench({
   bootstrap,
   mode: requestedMode,
@@ -101,6 +123,8 @@ export function Workbench({
   useRunNotifications(bootstrap.settings.desktop?.notify_when_done !== false);
   const setShortcutsOpen = useApp((state) => state.setShortcutsOpen);
   const busy = useSession((state) => state.busy);
+  const lastIsAnswer = useSession((state) => state.timeline.at(-1)?.kind === "assistant");
+  const [approvingPlan, setApprovingPlan] = useState(false);
   const stop = useSession((state) => state.stop);
 
   const compact = useMediaQuery("(max-width: 1100px)");
@@ -367,7 +391,8 @@ export function Workbench({
         }
       : undefined;
 
-  async function changePermission(permission_mode: PermissionMode): Promise<void> {
+  /** Whether the mode changed. */
+  async function changePermission(permission_mode: PermissionMode): Promise<boolean> {
     if (!sessionId || busy) {
       toast({
         level: "warning",
@@ -376,7 +401,7 @@ export function Workbench({
           ? "The permission mode changes between runs."
           : "The mode applies to a conversation once it exists.",
       });
-      return;
+      return false;
     }
     if (
       permission_mode === "full" &&
@@ -387,21 +412,38 @@ export function Workbench({
         tone: "danger",
       }))
     ) {
-      return;
+      return false;
     }
     try {
       const updated = await backend.updateSession(sessionId, { permission_mode });
       setBinding(updated);
       // The mode is fixed when the conversation connects.
       connect(requestedMode, sessionId);
+      return true;
     } catch (cause) {
       toast({
         level: "error",
         title: "Could not change the permission mode",
         message: cause instanceof Error ? cause.message : String(cause),
       });
+      return false;
     }
   }
+
+  /** Switch to what was chosen, then tell the agent to go ahead. */
+  async function approvePlan(permission_mode: PermissionMode): Promise<void> {
+    setApprovingPlan(true);
+    try {
+      if ((await changePermission(permission_mode)) && (await untilConnected())) {
+        await useSession.getState().sendPrompt(PLAN_APPROVED_PROMPT);
+      }
+    } finally {
+      setApprovingPlan(false);
+    }
+  }
+
+  const planWaiting =
+    binding?.permission?.mode === "strict" && !busy && lastIsAnswer && Boolean(sessionId);
 
   async function rebindProvider(): Promise<void> {
     const selected = bootstrap.settings.selected_provider_id;
@@ -506,6 +548,11 @@ export function Workbench({
       workspaceId={conversationWorkspaceId}
       modelChip={modelChip}
       onOpenSettings={onOpenSettings}
+      aboveComposer={
+        planWaiting ? (
+          <PlanApprovalCard onApprove={(next) => void approvePlan(next)} disabled={approvingPlan} />
+        ) : undefined
+      }
     />
   );
 

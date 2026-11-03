@@ -8,7 +8,7 @@ import type {
   ToolPermissionMap,
   PermissionSettings,
 } from "../../api/types";
-import { PERMISSION_MODES } from "../../lib/permissionModes";
+import { ALL_PERMISSION_MODES } from "../../lib/permissionModes";
 import { useConfirm } from "../ConfirmDialog";
 import { NumberRow, SelectRow, ToggleRow } from "./rows";
 import { useSession } from "../../store/session";
@@ -266,12 +266,15 @@ export function PermissionSection({
           <SelectRow
             label="Permission mode"
             value={workspace.permission_mode}
-            options={PERMISSION_MODES.map((item) => item.id)}
-            labels={Object.fromEntries(PERMISSION_MODES.map((item) => [item.id, item.label]))}
+            options={ALL_PERMISSION_MODES.map((item) => item.id)}
+            labels={Object.fromEntries(ALL_PERMISSION_MODES.map((item) => [item.id, item.label]))}
             onChange={(permission_mode) => changePermission(workspace, permission_mode)}
           />
           <p className="permission-mode-help">
-            {PERMISSION_MODES.find((item) => item.id === workspace.permission_mode)?.description}
+            {
+              ALL_PERMISSION_MODES.find((item) => item.id === workspace.permission_mode)
+                ?.description
+            }
           </p>
           <label className="setting-row setting-row-stacked">
             <span>Checks to run after the agent edits (one command per line)</span>
@@ -292,6 +295,29 @@ export function PermissionSection({
               }}
             />
             <small>Save defaults applies these. Leave empty to use the detected checks.</small>
+          </label>
+          <label className="setting-row setting-row-stacked">
+            <span>Commands that run without asking (one prefix per line)</span>
+            <textarea
+              rows={3}
+              placeholder="Added when you choose Always allow in a review"
+              value={(tools.workspace_commands?.[workspace.id] ?? []).join("\n")}
+              onChange={(event) => {
+                const commands = event.target.value
+                  .split("\n")
+                  .map((line) => line.trim())
+                  .filter(Boolean)
+                  .slice(0, 200);
+                const next = { ...tools.workspace_commands };
+                if (commands.length) next[workspace.id] = commands;
+                else delete next[workspace.id];
+                setTools({ ...tools, workspace_commands: next });
+              }}
+            />
+            <small>
+              Applies in Edit and Auto, from the next time a conversation opens. Destructive
+              commands and secrets still ask. Save defaults applies these.
+            </small>
           </label>
           <SelectRow
             label="Execution profile"

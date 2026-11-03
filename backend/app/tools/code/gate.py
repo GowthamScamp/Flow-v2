@@ -126,6 +126,7 @@ async def gate_command(
     detail: str = "",
     kind: str = "command",
     capability: str = "shell_commands",
+    allow_prefix: str | None = None,
 ) -> ToolResult | None:
     """Gate a command execution against the approval mode + policy verdict."""
     capability_decision = ctx.permission(capability)
@@ -150,6 +151,7 @@ async def gate_command(
                 summary=summary,
                 detail=detail,
                 tool_call_id=ctx.current_tool_call_id,
+                allow_prefix=allow_prefix if ctx.remember_command else None,
             )
         )
         if not decision.approved:

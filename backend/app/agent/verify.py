@@ -12,7 +12,8 @@ from __future__ import annotations
 import json
 import re
 import tomllib
-from dataclasses import dataclass
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ..sandbox.base import Sandbox
@@ -23,12 +24,26 @@ CHECK_TIMEOUT_S = 300
 #: Output kept from a failing check, from its end (where errors usually are).
 _TAIL_CHARS = 6_000
 _MAX_CHECKS = 6
+#: Seconds a check gets before the agent's first change. It holds up that change, so
+#: past this the agent goes without knowing what was already failing.
+BASELINE_TIMEOUT_S = 60
+#: What marks a folder as a project with its own checks.
+_MANIFESTS = (
+    "package.json",
+    "pyproject.toml",
+    "setup.py",
+    "Makefile",
+    "Cargo.toml",
+    "go.mod",
+)
 
 
 @dataclass(frozen=True)
 class Check:
     name: str
     command: str
+    #: Where it runs, relative to the workspace; "" is the workspace itself.
+    folder: str = ""
 
 
 @dataclass(frozen=True)
@@ -38,6 +53,14 @@ class CheckResult:
     exit_code: int | None
     timed_out: bool
     output: str
+    #: It failed the same way before the agent changed anything.
+    pre_existing: bool = False
+    #: Of its failures, those that were there before the agent changed anything.
+    old_failures: tuple[str, ...] = ()
+
+    @property
+    def needs_fixing(self) -> bool:
+        return not self.ok and not self.pre_existing
 
     def wire(self) -> dict[str, object]:
         return {
@@ -47,6 +70,7 @@ class CheckResult:
             "exit_code": self.exit_code,
             "timed_out": self.timed_out,
             "output": "" if self.ok else self.output,
+            "pre_existing": self.pre_existing,
         }
 
 
@@ -92,7 +116,8 @@ def _python_checks(root: Path) -> list[Check]:
     if "pytest" in tool or (
         has_tests and (pyproject.is_file() or (root / "setup.py").is_file())
     ):
-        checks.append(Check("pytest", "python -m pytest -q -x"))
+        # Not -x: stopping at a failure that was already there would hide a new one.
+        checks.append(Check("pytest", "python -m pytest -q"))
     return checks
 
 
@@ -110,8 +135,41 @@ def _make_checks(root: Path) -> list[Check]:
     ][:1]
 
 
-def detect_checks(workspace: Path, overrides: list[str] | None = None) -> list[Check]:
-    """The checks this workspace declares, or the user's own list when set."""
+def _folder_checks(folder: Path) -> list[Check]:
+    checks = _package_checks(folder) + _python_checks(folder)
+    if not checks:
+        checks = _make_checks(folder)
+    if not checks and (folder / "Cargo.toml").is_file():
+        checks = [Check("cargo test", "cargo test")]
+    if not checks and (folder / "go.mod").is_file():
+        checks = [Check("go test", "go test ./...")]
+    return checks
+
+
+def _nearest_project(workspace: Path, relative: str) -> str | None:
+    """The closest folder at or above this file that declares a project, or None."""
+
+    parts = Path(relative.replace("\\", "/")).parts[:-1]
+    if ".." in parts or Path(relative).is_absolute():
+        return None
+    for depth in range(len(parts), -1, -1):
+        folder = workspace.joinpath(*parts[:depth])
+        if any((folder / name).is_file() for name in _MANIFESTS):
+            return "/".join(parts[:depth])
+    return None
+
+
+def detect_checks(
+    workspace: Path,
+    overrides: list[str] | None = None,
+    changed: Iterable[str] = (),
+) -> list[Check]:
+    """The checks to run: the user's own list, or those of what actually changed.
+
+    A repository with ``backend/`` and ``frontend/`` declares nothing at its root, and
+    used to get no checks at all. Each changed file now counts for the nearest project
+    above it, and with no file named, the workspace itself is that project.
+    """
 
     if overrides:
         return [
@@ -119,18 +177,88 @@ def detect_checks(workspace: Path, overrides: list[str] | None = None) -> list[C
             for command in overrides
             if command.strip()
         ][:_MAX_CHECKS]
-    checks = _package_checks(workspace) + _python_checks(workspace)
-    if not checks:
-        checks = _make_checks(workspace)
-    if not checks and (workspace / "Cargo.toml").is_file():
-        checks = [Check("cargo test", "cargo test")]
-    if not checks and (workspace / "go.mod").is_file():
-        checks = [Check("go test", "go test ./...")]
+    folders: list[str] = []
+    for relative in changed:
+        folder = _nearest_project(workspace, relative)
+        if folder is not None and folder not in folders:
+            folders.append(folder)
+    if not folders:
+        folders = [""]
+    checks: list[Check] = []
+    for folder in folders:
+        for check in _folder_checks(workspace / folder if folder else workspace):
+            checks.append(
+                replace(check, name=f"{folder}: {check.name}", folder=folder)
+                if folder
+                else check
+            )
     return checks[:_MAX_CHECKS]
 
 
+def _in_folder(sandbox: Sandbox, check: Check) -> str:
+    """The command as this sandbox's shell runs it in the check's folder."""
+
+    if not check.folder:
+        return check.command
+    quoted = "'" + check.folder.replace("'", "''") + "'"
+    if sandbox.shell == "powershell":
+        return f"Set-Location -LiteralPath {quoted}; {check.command}"
+    posix = "'" + check.folder.replace("'", "'\\''") + "'"
+    return f"cd {posix} && {check.command}"
+
+
+#: What names one failure, in the output of the usual tools. Line numbers are left out:
+#: an edit above an old failure moves it without changing it.
+_FAILURE_PATTERNS = (
+    re.compile(r"^(?:FAILED|ERROR)\s+(\S+)", re.MULTILINE),  # pytest
+    re.compile(r"^\s*(?:FAIL|\u00d7|\u2715)\s+(.+?)\s*$", re.MULTILINE),  # vitest, jest
+    re.compile(r"^(.+?)\(\d+,\d+\): error (TS\d+)", re.MULTILINE),  # tsc
+    re.compile(r"^(\S+?):\d+(?::\d+)?: (?:error: )?(.+)$", re.MULTILINE),  # ruff, mypy
+    re.compile(r"^--- FAIL: (\S+)", re.MULTILINE),  # go
+    re.compile(r"^test (\S+) \.\.\. FAILED", re.MULTILINE),  # cargo
+)
+_VARYING = re.compile(r"\d+(?:\.\d+)?")
+
+
+def failure_names(output: str) -> frozenset[str]:
+    """The individual failures a check's output reports, as far as it can be read."""
+
+    names: set[str] = set()
+    for pattern in _FAILURE_PATTERNS:
+        for match in pattern.finditer(output):
+            parts = [part for part in match.groups() if part]
+            names.add(" ".join(parts).replace("\\", "/"))
+    return frozenset(names)
+
+
+def _same_output(first: str, second: str) -> bool:
+    """Whether two runs said the same, apart from timings and counts."""
+
+    return _VARYING.sub("#", first).strip() == _VARYING.sub("#", second).strip()
+
+
+def compared_with(result: CheckResult, before: CheckResult | None) -> CheckResult:
+    """``result``, labelled with what of it was already so before the agent's edits."""
+
+    if result.ok or before is None or before.ok or before.timed_out:
+        return result
+    now, earlier = failure_names(result.output), failure_names(before.output)
+    if now and earlier:
+        old = now & earlier
+        return replace(
+            result,
+            pre_existing=now <= earlier,
+            old_failures=tuple(sorted(old)),
+        )
+    return replace(result, pre_existing=_same_output(result.output, before.output))
+
+
 async def run_checks(
-    sandbox: Sandbox, checks: list[Check], *, cancel: CancelToken | None = None
+    sandbox: Sandbox,
+    checks: list[Check],
+    *,
+    cancel: CancelToken | None = None,
+    timeout_s: int = CHECK_TIMEOUT_S,
 ) -> list[CheckResult]:
     """Run the checks in order. Stop ends the one running, and none are returned:
     part of a set says nothing about the work."""
@@ -138,7 +266,7 @@ async def run_checks(
     results: list[CheckResult] = []
     for check in checks:
         outcome = await until_cancelled(
-            sandbox.run(check.command, timeout_s=CHECK_TIMEOUT_S, network=False),
+            sandbox.run(_in_folder(sandbox, check), timeout_s=timeout_s, network=False),
             cancel,
         )
         if outcome is None:
@@ -159,7 +287,7 @@ async def run_checks(
 def feedback_message(results: list[CheckResult], attempt: int, limit: int) -> str:
     """The follow-up the model receives when checks fail after its edits."""
 
-    failed = [result for result in results if not result.ok]
+    failed = [result for result in results if result.needs_fixing]
     lines = [
         f"[Automatic verification, round {attempt} of {limit}] The project's checks "
         "ran after your edits and some failed. Fix the causes (not the checks), "
@@ -169,7 +297,18 @@ def feedback_message(results: list[CheckResult], attempt: int, limit: int) -> st
         reason = "timed out" if result.timed_out else f"exit code {result.exit_code}"
         lines.append(f"\n## {result.check.name} — `{result.check.command}` ({reason})")
         lines.append("```\n" + (result.output.strip() or "(no output)") + "\n```")
+        if result.old_failures:
+            lines.append(
+                "These were already failing before your edits, so they are not yours "
+                "to fix unless asked: " + ", ".join(result.old_failures[:10])
+            )
     passed = [result.check.name for result in results if result.ok]
     if passed:
         lines.append("\nPassing: " + ", ".join(passed))
+    untouched = [result.check.name for result in results if result.pre_existing]
+    if untouched:
+        lines.append(
+            "\nAlready failing before your edits, so leave them unless asked: "
+            + ", ".join(untouched)
+        )
     return "\n".join(lines)

@@ -21,11 +21,11 @@ UX · **P3** polish. Every issue has an ID; `Status` is updated as phases land.
   The largest missing pieces are the Anthropic provider, chat branching and attachments, the real terminal and
   per-hunk review, the WebGL code graph, and the orchestrated research pipeline.
 
-**Status (2026-11-01).** 164 defects are logged (B-001 – B-164). B-131 – B-136 were found while building the
+**Status (2026-11-03).** 169 defects are logged (B-001 – B-169). B-131 – B-136 were found while building the
 owner's review of 2026-10-30 (ADR-040 – ADR-042), and B-137 – B-144 in its live runs with the owner's Tavily key,
 on OpenRouter and on a local `qwen3.5:2b`. B-145 is a set of dependency advisories published since the last audit.
-B-146 – B-150 were found reviewing the code map on a real repository (ADR-044), and B-151 – B-164 in the first
-evaluation of the coding agent and in Phase 1 of its plan (ADR-045 – ADR-050). All are fixed except:
+B-146 – B-150 were found reviewing the code map on a real repository (ADR-044), and B-151 – B-169 in the first
+evaluation of the coding agent and in its plan (ADR-045 – ADR-052). All are fixed except:
 
 - B-029, the LICENSE, which is the owner's decision.
 - B-114 and B-145's Pillow, an accepted exception that no code path reaches, until fastembed allows Pillow 13.
@@ -474,6 +474,11 @@ by a test that failed before the fix, or, for B-089, in the production build.
 | B-162 | P2 | Coding agent | The whole workspace was snapshotted before every turn, even a plain question, for up to two minutes before the first token, with no file size limit and no pruning. | Reading `ws.py` and `checkpoints.py` against the design document | `test_turn_snapshots.py` | Fixed (2026-11-01, ADR-049): taken before the first change, 50 MB per file, newest 100 kept. |
 | B-163 | P1 | Coding agent | Rolling back failed for any file with a non-ASCII name: git quoted the name in its output, and the quoted form named no file. | Randomized rollback test | `test_turn_snapshots.py` | Fixed (2026-11-01, ADR-049): names are read NUL-separated. |
 | B-164 | P1 | Coding agent | A test run reporting failures counted as a failed tool call, so 10 of 60 runs in the first evaluation ended on "every tool call failed", on the very output they needed. The model was also told to "correct the call and try again", which encouraged rerunning it unchanged. | First evaluation on `qwen3.5:2b` | `test_agent_loop_calls.py` | Fixed (2026-11-01, ADR-050). |
+| B-165 | P1 | Coding agent | A destructive command that matched a listed prefix ran without asking, so listing `git` in Auto would have let `git push` through. | Designing Always allow | `test_always_allow.py` | Fixed: only a command the policy finds ordinary can be listed. |
+| B-166 | P2 | Coding agent | A connection with no stored conversation could reach the permission mode before it was set, and fail on a missing name. | Reading `ws.py` while adding modes | `test_permission_modes.py` | Fixed: set before anything can read it. |
+| B-167 | P1 | Coding agent | The newest tool output was never shortened and one read could return 2,000 lines, so a single large read could end a run on a small model's window. | Reading `agent/context.py` against the design document | `test_stuck_detection.py` | Fixed: reads default to 400 lines, and one output takes at most a quarter of the window, cut from the middle. |
+| B-168 | P1 | Coding agent | Checks were detected only at the workspace root, so a repository with `backend/` and `frontend/` got no verification at all. | Reading `agent/verify.py` against the design document | `test_verification_scope.py` | Fixed: each changed file counts for the nearest project above it. |
+| B-169 | P2 | Coding agent | Failures that were already there were reported as the agent's to fix, and it spent its rounds on them. | Reading `agent/verify.py` against the design document | `test_verification_scope.py` | Fixed: checks run once before the first change where they may run unasked, and failures are compared by name. |
 
 ## 6. Spec gaps
 

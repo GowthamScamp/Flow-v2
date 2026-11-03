@@ -669,14 +669,18 @@ class SearchProfilePublic(StrictModel):
 
 class WorkspacePermissionMode(StrEnum):
     __str__ = Enum.__str__
-    #: Ask: edits and commands are approved one by one.
-    SUPERVISED = "supervised"
-    #: Plan: the agent reads and plans; nothing in the workspace changes.
+    #: Ask: the agent reads and answers; it changes nothing and runs nothing.
+    ASK_ONLY = "ask_only"
+    #: Plan: as Ask, and it writes a plan the user approves, to continue as Edit or
+    #: Auto.
     STRICT = "strict"
-    #: Auto-edit: edits apply; commands and repository changes ask.
+    #: Edit: edits and commands are approved one by one.
+    SUPERVISED = "supervised"
+    #: Auto: edits apply and safe commands run; deletes, other commands and network
+    #: ask.
     AUTO_EDIT = "auto_edit"
     #: Full auto: everything except the built-in denylist runs (and, with an
-    #: allowlist, anything not on it asks).
+    #: allowlist, anything not on it asks). A workspace option, not on the picker.
     FULL = "full"
 
 
@@ -716,8 +720,8 @@ def permission_preset(
     policy[PermissionCapability.FILESYSTEM_READ] = PermissionDecision.ALLOW
     policy[PermissionCapability.GIT_READ] = PermissionDecision.ALLOW
     policy[PermissionCapability.LOCAL_MODELS] = PermissionDecision.ALLOW
-    if mode is WorkspacePermissionMode.STRICT:
-        # Plan: read-only for the agent. Writes, deletes, commands and
+    if mode in (WorkspacePermissionMode.ASK_ONLY, WorkspacePermissionMode.STRICT):
+        # Ask and Plan: read-only for the agent. Writes, deletes, commands and
         # repository changes are denied rather than asked about, so a planning
         # session cannot drift into changing things. The user's own terminal
         # and web research stay available behind a question.
@@ -794,6 +798,15 @@ class PermissionSettings(StrictModel):
     command_allowlist: list[Annotated[str, Field(min_length=1, max_length=200)]] = (
         Field(default_factory=list, max_length=200)
     )
+    #: Per-workspace command prefixes that run without asking in Edit and Auto, added
+    #: by "Always allow" in the approval dialog and removable in Settings.
+    workspace_commands: dict[
+        Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")],
+        Annotated[
+            list[Annotated[str, Field(min_length=1, max_length=200)]],
+            Field(max_length=200),
+        ],
+    ] = Field(default_factory=dict, max_length=1_000)
     #: Run detected project checks after a turn that edited files (5.5).
     auto_verify: bool = True
     #: Verification rounds the agent may spend fixing failures in one turn.

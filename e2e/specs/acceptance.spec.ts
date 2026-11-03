@@ -313,6 +313,120 @@ test.describe("acceptance (scripted model)", () => {
     });
   });
 
+  test("code: Ask mode changes nothing, whatever the model tries", async ({ browser }) => {
+    const before = notes();
+    const { context, page } = await openApp(browser, { width: 1280, height: 800 }, "light");
+    await page.goto("/coding/new");
+    await sendPrompt(page, "Say hello.");
+    await waitForRunToFinish(page);
+    const picker = page.getByLabel("How the agent may act");
+    await picker.selectOption("ask_only");
+    await expect(picker).toHaveValue("ask_only");
+
+    await sendPrompt(page, "Explore this project, then write a short note.");
+    await waitForRunToFinish(page);
+
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect(notes().filter((name) => !before.includes(name))).toEqual([]);
+    await context.close();
+  });
+
+  test("code: a rejection can tell the agent what to do instead", async ({ browser, request }) => {
+    await withToolPermissions(request, { write_file: "ask" }, async () => {
+      const before = notes();
+      const { context, page } = await openApp(browser, { width: 1280, height: 800 }, "light");
+      await page.goto("/coding/new");
+      await sendPrompt(page, "Explore this project, then write a short note.");
+
+      const dialog = page.getByRole("dialog");
+      await dialog.waitFor({ timeout: 30_000 });
+      await dialog
+        .getByLabel("If you reject, tell the agent what to do instead (optional)")
+        .fill("put it in the README instead");
+      await dialog.locator(".approval-reject").click();
+      await expect(dialog).toHaveCount(0);
+      await waitForRunToFinish(page);
+
+      // What the user said is in what the agent was told, and nothing was written.
+      const card = page.locator(".tool-card", { hasText: "write_file" });
+      await openCard(card);
+      await expect(card).toContainText('The user said: "put it in the README instead"');
+      expect(notes()).toEqual(before);
+      await context.close();
+    });
+  });
+
+  test("code: rewinding takes back the files and the conversation", async ({
+    browser,
+    request,
+  }) => {
+    await withToolPermissions(request, { write_file: "ask" }, async () => {
+      const before = notes();
+      const { context, page, problems } = await openApp(
+        browser,
+        { width: 1280, height: 800 },
+        "light",
+      );
+      await page.goto("/coding/new");
+      const prompt = "Explore this project, then write a short note.";
+      await sendPrompt(page, prompt);
+      const dialog = page.getByRole("dialog");
+      await dialog.waitFor({ timeout: 30_000 });
+      await dialog.getByRole("button", { name: "Approve", exact: true }).click();
+      await waitForRunToFinish(page);
+      const written = notes().filter((name) => !before.includes(name));
+      expect(written).toHaveLength(1);
+
+      await page.getByRole("button", { name: "Rewind to this message" }).click();
+      const rewind = page.getByRole("dialog");
+      await expect(rewind).toContainText("1 file removed", { timeout: 15_000 });
+      await rewind.getByRole("button", { name: "Code and conversation" }).click();
+
+      // The file is gone, the prompt is back in the composer, and the message left.
+      await expect.poll(() => notes().filter((name) => !before.includes(name))).toEqual([]);
+      await expect(page.locator("textarea.composer-input")).toHaveValue(prompt);
+      await expect(page.getByRole("button", { name: "Rewind to this message" })).toHaveCount(0);
+      expect(problems).toEqual([]);
+      await context.close();
+    });
+  });
+
+  test("code: a plan waits for approval, then continues as Edit", async ({ browser }) => {
+    const { context, page, problems } = await openApp(
+      browser,
+      { width: 1280, height: 800 },
+      "light",
+    );
+    await page.goto("/coding/new");
+    await sendPrompt(page, "Say hello.");
+    await waitForRunToFinish(page);
+    const card = page.getByRole("region", { name: "Approve the plan" });
+    await expect(card).toHaveCount(0);
+
+    const picker = page.getByLabel("How the agent may act");
+    await picker.selectOption("strict");
+    await expect(picker).toHaveValue("strict");
+    await sendPrompt(page, "Plan a small change.");
+    await waitForRunToFinish(page);
+    await expect(card).toContainText("Nothing has changed yet");
+
+    await card.getByRole("button", { name: "Continue as Edit" }).click();
+
+    // The mode changes, the conversation reconnects, and the agent is told to go on.
+    await expect(picker).toHaveValue("supervised", { timeout: 15_000 });
+    await expect(page.getByText("The plan is approved.")).toBeVisible({ timeout: 15_000 });
+    await waitForRunToFinish(page);
+    await expect(card).toHaveCount(0);
+
+    // Reloaded, it is still in Edit, with nothing left to approve.
+    await page.reload();
+    await page.locator("textarea.composer-input").waitFor();
+    await expect(page.getByLabel("How the agent may act")).toHaveValue("supervised");
+    await expect(card).toHaveCount(0);
+    expect(problems.filter((problem) => problem.kind === "pageerror")).toEqual([]);
+    await context.close();
+  });
+
   test("settings: a change saves as it is made and survives a reload", async ({
     browser,
     request,

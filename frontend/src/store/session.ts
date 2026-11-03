@@ -163,6 +163,16 @@ export interface PendingApproval {
   toolName?: string | null;
   scopeDescription?: string | null;
   expiresAt?: number;
+  /** The command prefix "Always allow" would add; null when it cannot be offered. */
+  allowPrefix?: string | null;
+}
+
+/** The rarer answers to a review. */
+export interface ApprovalAnswerOptions {
+  /** Also allow the offered command prefix in this workspace from now on. */
+  alwaysAllow?: boolean;
+  /** Rejecting: what the agent should do instead. */
+  message?: string;
 }
 
 export interface Adapters {
@@ -312,12 +322,21 @@ export interface SessionState {
   regenerate: () => Promise<boolean>;
   /** Show the branch through the prompt with this seq. */
   selectBranch: (seq: number) => boolean;
+  /** Go back to the prompt with this seq: its files, its messages, or both. */
+  rewind: (seq: number, parts: { code: boolean; conversation: boolean }) => boolean;
+  /** The prompt being gone back to, for the composer once the server has done it. */
+  rewinding: EditingPrompt | null;
   /** A stored conversation to attach files to, creating one when needed. */
   ensureSession: () => Promise<string | null>;
   /** Bumped when the backend renames the conversation; lists refresh on it. */
   titleRevision: number;
   /** Approve (optionally with hand-edited content) or reject the pending review. */
-  answerApproval: (approved: boolean, editedContent?: string, rememberSession?: boolean) => void;
+  answerApproval: (
+    approved: boolean,
+    editedContent?: string,
+    rememberSession?: boolean,
+    options?: ApprovalAnswerOptions,
+  ) => void;
   /** Approve this write and every later write in the same turn. */
   approveRemainingWrites: () => void;
   /** Allow this web request and every later one in the same turn. */
@@ -971,6 +990,28 @@ export const useSession = create<SessionState>((set, get) => {
       return Boolean(socket?.send({ type: "select_branch", seq }));
     },
 
+    rewinding: null,
+
+    rewind: (seq, parts) => {
+      if (get().busy) return false;
+      const item = get().timeline.find(
+        (entry): entry is UserMessage => entry.kind === "user" && entry.seq === seq,
+      );
+      if (!item) return false;
+      const sent = Boolean(
+        socket?.send({
+          type: "rewind",
+          seq,
+          restore_code: parts.code,
+          restore_conversation: parts.conversation,
+        }),
+      );
+      if (sent) {
+        set({ rewinding: { seq, text: item.text, attachments: item.attachments ?? [] } });
+      }
+      return sent;
+    },
+
     ensureSession: async () => {
       const current = get().sessionId;
       if (current) return current;
@@ -1001,15 +1042,18 @@ export const useSession = create<SessionState>((set, get) => {
       get().answerApproval(true);
     },
 
-    answerApproval: (approved, editedContent, rememberSession) => {
+    answerApproval: (approved, editedContent, rememberSession, options) => {
       const pending = get().approval;
       if (!pending) return;
+      const note = options?.message?.trim();
       const sent = socket?.send({
         type: "approval",
         id: pending.id,
         approved,
         ...(rememberSession ? { remember_session: true } : {}),
         ...(editedContent !== undefined ? { edited_content: editedContent } : {}),
+        ...(options?.alwaysAllow ? { always_allow: true } : {}),
+        ...(note ? { message: note } : {}),
       });
       if (sent) set({ approval: null });
     },
@@ -1140,6 +1184,14 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
       else tl.push(card);
       return { timeline: tl };
     }
+
+    case "rewound":
+      if (ev.code) window.dispatchEvent(new CustomEvent("flow:file-reverted"));
+      return {
+        rewinding: null,
+        // The prompt comes back to the composer, ready to change and send again.
+        ...(ev.conversation && s.rewinding?.seq === ev.seq ? { editing: s.rewinding } : {}),
+      };
 
     case "session_title":
       return { titleRevision: s.titleRevision + 1 };
@@ -1394,6 +1446,7 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
           toolName: ev.tool_name,
           scopeDescription: ev.scope_description,
           expiresAt: ev.expires_at,
+          allowPrefix: ev.allow_prefix ?? null,
         },
         agentState: "awaiting_approval",
       };

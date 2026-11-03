@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -21,7 +21,15 @@ from .cancel import CancelToken
 from .content import ContentPart
 from .events import AgentEvent
 from .loop import AgentLoop
-from .verify import CheckResult, detect_checks, feedback_message, run_checks
+from .verify import (
+    BASELINE_TIMEOUT_S,
+    Check,
+    CheckResult,
+    compared_with,
+    detect_checks,
+    feedback_message,
+    run_checks,
+)
 
 if TYPE_CHECKING:
     from ..codegraph.runtime import CodeGraphRuntime
@@ -58,6 +66,11 @@ class CodingRun:
         self._report: VerificationReport | None = None
         self._files_changed = 0
         self._remembered = False
+        #: Every file this turn changed, for finding which projects to check.
+        self._changed_paths: list[str] = []
+        #: How each check stood before this turn's first change to its project.
+        self._before: dict[Check, CheckResult] = {}
+        self._cancel: CancelToken | None = None
 
     def configure_verification(
         self,
@@ -70,9 +83,61 @@ class CodingRun:
         self._approve = approve
         self._report = report
 
-    def note_file_change(self) -> None:
+    def allow_command(self, prefix: str) -> None:
+        """Checks in this conversation stop asking about a newly allowed prefix."""
+        if self._verify is not None:
+            self._verify = replace(
+                self._verify,
+                allowed_commands=(*self._verify.allowed_commands, prefix),
+            )
+
+    def note_file_change(self, path: str = "") -> None:
         """A file landed: this turn's work will need checking."""
         self._files_changed += 1
+        if path and path not in self._changed_paths:
+            self._changed_paths.append(path)
+
+    def _may_run_unasked(self, setup: VerifySetup, commands: list[str]) -> bool:
+        if setup.decision == "allow" or self._remembered:
+            return True
+        return setup.decision == "ask" and all(
+            command_allowlisted(
+                command, setup.allowed_commands, workspace=Path(setup.workspace)
+            )
+            for command in commands
+        )
+
+    async def before_change(self, path: str | None) -> None:
+        """Note how the checks stand before the first change to a project this turn.
+
+        So that what was already failing is not the agent's to chase: it used to spend
+        its rounds on failures it did not cause. It only runs what may run without
+        asking, since this question would make no sense to the person, and it has to
+        be quick, since the agent's change is waiting on it.
+        """
+
+        setup = self._verify
+        if setup is None or not setup.sandbox.can_execute or setup.decision == "deny":
+            return
+        checks = await asyncio.to_thread(
+            detect_checks,
+            Path(setup.workspace),
+            setup.overrides,
+            (path,) if path else (),
+        )
+        pending = [check for check in checks if check not in self._before]
+        if not pending:
+            return
+        if not self._may_run_unasked(setup, [check.command for check in pending]):
+            return
+        results = await run_checks(
+            setup.sandbox,
+            pending,
+            cancel=self._cancel,
+            timeout_s=BASELINE_TIMEOUT_S,
+        )
+        for result in results:
+            self._before[result.check] = result
 
     async def _send(self, payload: dict[str, Any]) -> None:
         if self._report is not None:
@@ -87,7 +152,10 @@ class CodingRun:
         if setup is None:
             return None
         checks = await asyncio.to_thread(
-            detect_checks, Path(setup.workspace), setup.overrides
+            detect_checks,
+            Path(setup.workspace),
+            setup.overrides,
+            tuple(self._changed_paths),
         )
         if not checks:
             return None
@@ -112,13 +180,7 @@ class CodingRun:
         if setup.decision == "deny":
             await skipped("This permission mode does not run commands.")
             return None
-        listed = all(
-            command_allowlisted(
-                command, setup.allowed_commands, workspace=Path(setup.workspace)
-            )
-            for command in commands
-        )
-        if setup.decision == "ask" and not self._remembered and not listed:
+        if not self._may_run_unasked(setup, commands):
             if self._approve is None:
                 await skipped("Checks were not approved.")
                 return None
@@ -141,13 +203,22 @@ class CodingRun:
                 "checks": [{"name": c.name, "command": c.command} for c in checks],
             }
         )
-        results = await run_checks(setup.sandbox, checks, cancel=cancel)
+        results = [
+            compared_with(result, self._before.get(result.check))
+            for result in await run_checks(setup.sandbox, checks, cancel=cancel)
+        ]
         if cancel is not None and cancel.cancelled:
             await skipped("Stopped before the checks finished.")
             return None
         await self._send(
             {
-                "status": "passed" if all(r.ok for r in results) else "failed",
+                "status": (
+                    "passed"
+                    if all(r.ok for r in results)
+                    else "failed"
+                    if any(r.needs_fixing for r in results)
+                    else "already_failing"
+                ),
                 "round": attempt,
                 "checks": [result.wire() for result in results],
             }
@@ -163,6 +234,9 @@ class CodingRun:
         """The user's turn, then any automatic verification rounds after it."""
 
         self._files_changed = 0
+        self._changed_paths = []
+        self._before = {}
+        self._cancel = cancel
         healthy = True
 
         async def one(message: str | list[ContentPart]) -> AsyncIterator[AgentEvent]:
@@ -188,7 +262,7 @@ class CodingRun:
             self._files_changed = 0
             attempt += 1
             results = await self.verification(attempt, cancel)
-            if results is None or all(result.ok for result in results):
+            if results is None or not any(r.needs_fixing for r in results):
                 return
             if attempt > setup.rounds:
                 return

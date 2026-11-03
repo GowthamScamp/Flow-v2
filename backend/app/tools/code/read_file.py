@@ -16,14 +16,17 @@ from .gate import gate_secret_read
 
 _MAX_READABLE_BYTES = 16 * 1024 * 1024
 _MAX_LINES = 2_000
+#: What a read returns unless it asks for more: one large read used to fill a small
+#: model's whole window, and end the run.
+_DEFAULT_LINES = 400
 _MAX_OUTPUT_BYTES = 200 * 1024 - 128
 
 
 class ReadFileTool(Tool):
     name = "read_file"
     description = (
-        "Read a UTF-8 text file from the workspace. Returns line-numbered content. "
-        "Use offset/limit for large files instead of reading the whole thing."
+        "Read a UTF-8 text file from the workspace. Returns line-numbered content, "
+        f"{_DEFAULT_LINES} lines unless limit says otherwise; offset starts further in."
     )
     parameters: ClassVar[dict[str, object]] = {
         "type": "object",
@@ -77,7 +80,7 @@ class ReadFileTool(Tool):
         # Clamp: a model may pass 0, a negative, or a huge value; a naive slice
         # would then return the wrong lines or nothing.
         offset = max(1, _int(args.get("offset"), 1))
-        limit = max(0, min(_MAX_LINES, _int(args.get("limit"), _MAX_LINES)))
+        limit = max(0, min(_MAX_LINES, _int(args.get("limit"), _DEFAULT_LINES)))
         try:
             size = path.stat().st_size
             if size > _MAX_READABLE_BYTES:
@@ -90,7 +93,7 @@ class ReadFileTool(Tool):
                     f"{args['file_path']} is a binary file ({size:,} bytes); "
                     "read_file returns text only"
                 )
-            window, digest, truncated = await asyncio.to_thread(
+            window, digest, truncated, total = await asyncio.to_thread(
                 _read_window,
                 path,
                 offset,
@@ -104,6 +107,11 @@ class ReadFileTool(Tool):
         if truncated:
             numbered += (
                 "\n[output truncated at 200 KB; use offset/limit for another range]"
+            )
+        elif window and offset + len(window) <= total:
+            numbered += (
+                f"\n[lines {offset}-{offset + len(window) - 1} of {total}. For more, "
+                f"read with offset={offset + len(window)}.]"
             )
         body = numbered or "(empty file)"
         guidance = await asyncio.to_thread(
@@ -127,8 +135,11 @@ def is_binary_file(path: Path) -> bool:
         return b"\x00" in handle.read(8_192)
 
 
-def _read_window(path: Path, offset: int, limit: int) -> tuple[list[str], str, bool]:
+def _read_window(
+    path: Path, offset: int, limit: int
+) -> tuple[list[str], str, bool, int]:
     data = path.read_bytes()
+    total = data.count(b"\n") + (0 if data.endswith(b"\n") or not data else 1)
     try:
         # The hash edit_file and write_file check: of the text with LF line
         # endings (B-069). The raw bytes of a CRLF file hash differently, so a
@@ -159,7 +170,7 @@ def _read_window(path: Path, offset: int, limit: int) -> tuple[list[str], str, b
                     break
                 output.append(rendered)
                 output_bytes += len(encoded) + 1
-    return output, digest, truncated
+    return output, digest, truncated, total
 
 
 def _int(value: Any, fallback: int) -> int:

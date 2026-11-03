@@ -26,6 +26,7 @@ from .policy import (
     command_requests_network,
     evaluate_command,
     review_detail,
+    suggest_allow_prefix,
 )
 
 DEFAULT_TIMEOUT_S = 120
@@ -79,8 +80,11 @@ class RunCommandTool(Tool):
         if policy.verdict == Verdict.DENY:
             ctx.current_decision = "denied"
             return ToolResult.failure(f"command refused by policy — {policy.reason}.")
-        listed = bool(ctx.allowed_commands) and command_allowlisted(
-            command, ctx.allowed_commands, workspace=workspace
+        # A destructive command still asks, whatever prefix it happens to match.
+        listed = (
+            policy.verdict == Verdict.ALLOW
+            and bool(ctx.allowed_commands)
+            and command_allowlisted(command, ctx.allowed_commands, workspace=workspace)
         )
         if policy.always_ask:
             asked = await gate_unrecognized_command(
@@ -125,10 +129,15 @@ class RunCommandTool(Tool):
                 kind="destructive_command"
                 if policy.verdict == Verdict.NEEDS_APPROVAL
                 else "command",
+                allow_prefix=suggest_allow_prefix(command, workspace=workspace),
             )
             if gate is not None:
                 return gate
-            for capability in command_capabilities(command):
+            # "Always allow" just answered every question about this command.
+            allowed_now = bool(ctx.allowed_commands) and command_allowlisted(
+                command, ctx.allowed_commands, workspace=workspace
+            )
+            for capability in () if allowed_now else command_capabilities(command):
                 capability_gate = await gate_command(
                     ctx,
                     needs_approval=False,

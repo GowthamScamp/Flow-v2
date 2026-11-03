@@ -1,38 +1,52 @@
 import type { PermissionMode } from "../api/types";
 
 /**
- * The four ways a coding agent may act (5.6). Stored values keep their
- * original names (`strict`, `supervised`, `full`) so existing settings and
- * conversations stay valid; people see the names below.
+ * The ways a coding agent may act (5.6). Stored values keep their original names
+ * (`strict`, `supervised`, `auto_edit`) so existing settings and conversations stay
+ * valid; people see the names below.
  */
-export const PERMISSION_MODES: readonly {
+interface PermissionModeInfo {
   id: PermissionMode;
   label: string;
   description: string;
-}[] = [
+}
+
+/** What the picker offers. */
+export const PERMISSION_MODES: readonly PermissionModeInfo[] = [
+  {
+    id: "ask_only",
+    label: "Ask",
+    description: "The agent reads and answers. It changes nothing and runs nothing.",
+  },
   {
     id: "strict",
     label: "Plan",
-    description: "The agent reads and plans. Nothing in the workspace changes.",
+    description:
+      "The agent reads and writes a plan. You approve it, and it continues as Edit or Auto.",
   },
   {
     id: "supervised",
-    label: "Ask",
+    label: "Edit",
     description: "Edits and commands wait for your approval.",
   },
   {
     id: "auto_edit",
-    label: "Auto-edit",
-    description: "Edits apply as the agent makes them; commands and commits ask first.",
-  },
-  {
-    id: "full",
-    label: "Full auto",
+    label: "Auto",
     description:
-      "Everything runs except the built-in block list. A command allowlist can narrow it.",
+      "Edits apply and safe commands run: tests, formatters, linters, reads. Deletes, other commands and network access ask first.",
   },
 ];
 
+/** A workspace option in Settings, behind its own confirmation: not one click away. */
+export const FULL_AUTO: PermissionModeInfo = {
+  id: "full",
+  label: "Full auto",
+  description:
+    "Everything runs except the built-in block list. A command allowlist can narrow it. Secrets and network access still ask.",
+};
+
+export const ALL_PERMISSION_MODES: readonly PermissionModeInfo[] = [...PERMISSION_MODES, FULL_AUTO];
+
 export function permissionLabel(mode: string | null | undefined): string {
-  return PERMISSION_MODES.find((item) => item.id === mode)?.label ?? "Ask";
+  return ALL_PERMISSION_MODES.find((item) => item.id === mode)?.label ?? "Edit";
 }

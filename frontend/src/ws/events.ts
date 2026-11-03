@@ -196,6 +196,14 @@ export interface ApprovalRequestEvent {
   tool_name?: string | null;
   scope_description?: string | null;
   expires_at?: number;
+  /** The command prefix "Always allow" would add; null when it cannot be offered. */
+  allow_prefix?: string | null;
+}
+export interface RewoundEvent {
+  type: "rewound";
+  seq: number;
+  code: boolean;
+  conversation: boolean;
 }
 export interface ApprovalExpiredEvent {
   type: "approval_expired";
@@ -325,12 +333,13 @@ export interface VerificationCheck {
   timed_out?: boolean;
   /** Tail of the output, for failed checks only. */
   output?: string;
+  pre_existing?: boolean;
 }
 
 /** Automatic verification after a turn that edited files. */
 export interface VerificationEvent {
   type: "verification";
-  status: "running" | "passed" | "failed" | "skipped";
+  status: "running" | "passed" | "failed" | "already_failing" | "skipped";
   round: number;
   reason?: string;
   checks: VerificationCheck[];
@@ -397,6 +406,7 @@ export type ServerEvent =
   | TurnEndEvent
   | ApprovalRequestEvent
   | ApprovalExpiredEvent
+  | RewoundEvent
   | ArtifactUpsertedEvent
   | ResearchBasisEvent
   | RunSnapshotEvent
@@ -446,6 +456,7 @@ export type ClientMessage =
       run_id?: string;
     }
   | { type: "select_branch"; seq: number }
+  | { type: "rewind"; seq: number; restore_code: boolean; restore_conversation: boolean }
   // `edited_content` set => the "Edit" path: apply this instead of the proposal.
   | {
       type: "approval";
@@ -759,6 +770,7 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
             tool_name: z.string().nullable().optional(),
             scope_description: z.string().nullable().optional(),
             expires_at: z.number().optional(),
+            allow_prefix: z.string().nullable().optional(),
           })
           .loose(),
         rawPayload,
@@ -775,6 +787,7 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
         tool_name: payload.tool_name,
         scope_description: payload.scope_description,
         expires_at: payload.expires_at,
+        allow_prefix: payload.allow_prefix ?? null,
       };
     }
     case "approval_expired": {
@@ -1086,7 +1099,7 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
       const payload = decodePayload(
         z
           .object({
-            status: z.enum(["running", "passed", "failed", "skipped"]),
+            status: z.enum(["running", "passed", "failed", "already_failing", "skipped"]),
             round: z.number().int().nonnegative(),
             reason: z.string().optional(),
             checks: z.array(
@@ -1098,6 +1111,7 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
                   exit_code: z.number().int().nullable().optional(),
                   timed_out: z.boolean().optional(),
                   output: z.string().optional(),
+                  pre_existing: z.boolean().optional(),
                 })
                 .strict(),
             ),
@@ -1113,6 +1127,19 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
         rawPayload,
       );
       return payload ? { type: "history_replaced", history: payload.history } : null;
+    }
+    case "rewound": {
+      const payload = decodePayload(
+        z
+          .object({
+            seq: z.number().int().nonnegative(),
+            code: z.boolean(),
+            conversation: z.boolean(),
+          })
+          .strict(),
+        rawPayload,
+      );
+      return payload ? { type: "rewound", ...payload } : null;
     }
     case "session_title": {
       const payload = decodePayload(

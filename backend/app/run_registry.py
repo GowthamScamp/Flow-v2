@@ -13,13 +13,16 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+#: (id, approved, edited content, for this session, always allow, note to the agent)
+ApprovalAnswer = Callable[[str, bool, str | None, bool, bool, str | None], None]
+
 
 @dataclass
 class ActiveRun:
     task: asyncio.Task[None]
     workspace_key: str | None
     cancel: Callable[[], None] | None = None
-    approval: Callable[[str, bool, str | None, bool], None] | None = None
+    approval: ApprovalAnswer | None = None
     run_id: str | None = None
 
 
@@ -92,7 +95,7 @@ def register_session_run(
     *,
     workspace_root: str | os.PathLike[str] | None = None,
     cancel: Callable[[], None] | None = None,
-    approval: Callable[[str, bool, str | None, bool], None] | None = None,
+    approval: ApprovalAnswer | None = None,
     run_id: str | None = None,
 ) -> None:
     if session_run_active(session_id):
@@ -137,6 +140,8 @@ def resolve_session_approval(
     approved: bool,
     edited: str | None = None,
     remember_session: bool = False,
+    always_allow: bool = False,
+    note: str | None = None,
 ) -> bool:
     """Deliver an approval to the active run, including after renderer reconnect."""
 
@@ -145,7 +150,7 @@ def resolve_session_approval(
         if entry is not None and entry.task.done():
             _SESSION_RUNS.pop(session_id, None)
         return False
-    entry.approval(approval_id, approved, edited, remember_session)
+    entry.approval(approval_id, approved, edited, remember_session, always_allow, note)
     return True
 
 

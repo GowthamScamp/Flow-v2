@@ -43,6 +43,19 @@ _CODING_WORKFLOW = (
     "the topics you may discuss."
 )
 
+#: Said in the prompt as well as enforced, so a small model does not spend its steps
+#: on tools it cannot use.
+ASK_MODE = (
+    "You are in Ask mode: you can read and search this workspace, but not change it "
+    "or run anything. Answer from what you find."
+)
+PLAN_MODE = (
+    "You are in Plan mode: you can read and search this workspace, but not change it "
+    "or run anything. Work out how you would do the task, then write the plan: what "
+    "you will change, in which files, and how you will check it. Stop there. The user "
+    "approves the plan before anything changes, so do not ask whether to begin."
+)
+
 #: Instruction files written for agents. A README is for people; the agent
 #: reads it like any other file when it needs it, rather than every run
 #: carrying up to 128k characters of it in the system prompt.
@@ -221,7 +234,9 @@ def nested_guidance(root: Path, target: Path, delivered: set[str]) -> str:
 
 
 __all__ = [
+    "ASK_MODE",
     "GUIDANCE_NAMES",
+    "PLAN_MODE",
     "coding_system_prompt",
     "discover_workspace_guidance",
     "nested_guidance",

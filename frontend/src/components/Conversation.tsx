@@ -49,8 +49,11 @@ export function Conversation({
   workspaceId,
   modelChip,
   onOpenSettings,
+  aboveComposer,
 }: {
   workspaceId?: string;
+  /** Something for the person to decide, just above where they would reply. */
+  aboveComposer?: React.ReactNode;
   /** The model this conversation's messages go to, shown beside Send. */
   modelChip?: React.ReactNode;
   /** Opens Settings at a section ("research" for web search). */
@@ -345,6 +348,7 @@ export function Conversation({
         </div>
       )}
       {mode === "research" && <ResearchResume />}
+      {aboveComposer}
       <Composer workspaceId={workspaceId} modelChip={modelChip} />
     </div>
   );

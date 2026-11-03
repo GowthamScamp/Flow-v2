@@ -535,6 +535,12 @@ export const backend = {
         turns: { run_id: string | null; title: string; created_at: number; rolled_back: boolean }[];
       }>(`/sessions/${encodeURIComponent(sessionId)}/turns`)
     ).turns,
+  previewRewind: (sessionId: string, seq: number) =>
+    api<{
+      restore: string[];
+      remove: string[];
+      changed_since: string[];
+    }>(`/sessions/${encodeURIComponent(sessionId)}/rewind-preview?seq=${seq}`, undefined, 120_000),
   previewRollback: (sessionId: string, runId: string) =>
     api<{
       restore: string[];

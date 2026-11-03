@@ -110,6 +110,15 @@ class ToolRegistry:
                 raise ValueError(f"alias collides with a tool: {alias}")
             self._aliases[alias] = tool.name
 
+    def unregister(self, *names: str) -> None:
+        """Stop offering these tools, and refuse them as unknown if called anyway."""
+
+        for name in names:
+            tool = self._tools.pop(name, None)
+            if tool is not None:
+                for alias in tool.aliases:
+                    self._aliases.pop(alias, None)
+
     def resolve_name(self, name: str) -> str:
         """The registered name a (possibly former) tool name dispatches to."""
         return self._aliases.get(name, name)
@@ -159,8 +168,13 @@ class ToolRegistry:
     def set_file_change_callback(self, callback: FileChangeCallback | None) -> None:
         self._ctx.record_file_change = callback
 
+    def set_remember_command_callback(
+        self, callback: Callable[[str], Awaitable[None]] | None
+    ) -> None:
+        self._ctx.remember_command = callback
+
     def set_before_change_callback(
-        self, callback: Callable[[], Awaitable[None]] | None
+        self, callback: Callable[[str | None], Awaitable[None]] | None
     ) -> None:
         self._ctx.before_change = callback
 
@@ -198,8 +212,10 @@ class ToolRegistry:
             ctx.current_decision, ctx.current_decided_by = "policy_allow", "policy"
             limit = self._time_limit(name, raw_arguments, ctx)
             timeout = asyncio.timeout(limit)
+            refusal_note: str | None = None
 
             async def approve(request: ApprovalRequest) -> ApprovalDecision:
+                nonlocal refusal_note
                 # Exact JSON command arguments are the command pattern: changing
                 # cwd, timeout, flags or command invalidates the remembered grant.
                 command_scope = name in {"run_command", "run_tests"}
@@ -245,12 +261,20 @@ class ToolRegistry:
                     and ctx.session_id
                 ):
                     self._remembered.add(key)
+                if not answer.approved and answer.note:
+                    refusal_note = answer.note.strip() or None
+                prefix = request.allow_prefix
+                if answer.approved and answer.always_allow and prefix:
+                    if prefix not in ctx.allowed_commands:
+                        ctx.allowed_commands = (*ctx.allowed_commands, prefix)
+                    if ctx.remember_command is not None:
+                        await ctx.remember_command(prefix)
                 return answer
 
-            async def before_change() -> None:
+            async def before_change(path: str | None) -> None:
                 if original_before_change is not None:
                     async with _time_limit_paused(timeout, limit):
-                        await original_before_change()
+                        await original_before_change(path)
 
             ctx.approve = approve
             if original_before_change is not None:
@@ -272,6 +296,8 @@ class ToolRegistry:
                     previous_call_id,
                     previous_name,
                 )
+            if refusal_note and not result.ok:
+                result.error = f'{result.error} The user said: "{refusal_note}"'
             result.duration_ms = round((time.monotonic() - started) * 1000)
             result.decision, result.decided_by = (
                 ctx.current_decision,

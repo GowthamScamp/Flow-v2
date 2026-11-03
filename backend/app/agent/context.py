@@ -138,4 +138,31 @@ def compact_tool_outputs(
     return compacted, digest
 
 
-__all__ = ["compact_context", "compact_tool_outputs"]
+#: Roughly how many characters a token holds, on the cautious side.
+_CHARS_PER_TOKEN = 3
+#: One observation may take this share of the window. Without a limit, one large
+#: output could leave nothing for the rest of the run, on a small model above all.
+_OBSERVATION_SHARE = 0.25
+_MIN_OBSERVATION_CHARS = 4_000
+
+
+def fit_observation(text: str, max_tokens: int) -> str:
+    """A tool's output, cut from the middle if it would take too much of the window.
+
+    The start says what ran, and the end is where errors and summaries are.
+    """
+
+    limit = max(
+        _MIN_OBSERVATION_CHARS, int(max_tokens * _OBSERVATION_SHARE) * _CHARS_PER_TOKEN
+    )
+    if len(text) <= limit:
+        return text
+    head = limit // 3
+    tail = limit - head
+    return (
+        f"{text[:head]}\n[{len(text) - limit:,} characters left out here. Read a "
+        f"narrower range, or run a narrower command.]\n{text[-tail:]}"
+    )
+
+
+__all__ = ["compact_context", "compact_tool_outputs", "fit_observation"]

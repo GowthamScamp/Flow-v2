@@ -34,7 +34,7 @@ describe("ApprovalDialog", () => {
   it("can reject without applying a change", () => {
     render(<ApprovalDialog />);
     fireEvent.click(screen.getByRole("button", { name: "Reject" }));
-    expect(answerApproval).toHaveBeenCalledWith(false);
+    expect(answerApproval).toHaveBeenCalledWith(false, undefined, undefined, { message: "" });
   });
 });
 /**
@@ -74,6 +74,34 @@ describe("ApprovalDialog: approving the rest of a turn", () => {
       answerApproval,
       approveRemainingWrites,
       autoApproveWrites: false,
+    });
+  });
+
+  it("sends what the user typed along with a rejection", () => {
+    render(<ApprovalDialog />);
+
+    fireEvent.change(screen.getByLabelText(/If you reject, tell the agent/), {
+      target: { value: "use the helper" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+
+    expect(answerApproval).toHaveBeenCalledWith(false, undefined, undefined, {
+      message: "use the helper",
+    });
+  });
+
+  it("offers Always allow only when the server names a prefix", () => {
+    useSession.setState({ approval: commandRequest() });
+    const { unmount } = render(<ApprovalDialog />);
+    expect(screen.queryByRole("button", { name: /Always allow/ })).not.toBeInTheDocument();
+    unmount();
+
+    useSession.setState({ approval: { ...commandRequest(), allowPrefix: "npm run build" } });
+    render(<ApprovalDialog />);
+    fireEvent.click(screen.getByRole("button", { name: /Always allow npm run build/ }));
+
+    expect(answerApproval).toHaveBeenCalledWith(true, undefined, undefined, {
+      alwaysAllow: true,
     });
   });
 

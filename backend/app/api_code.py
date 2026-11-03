@@ -8,13 +8,15 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi import Path as ApiPath
 
 from . import config as config_module
 from .auth import require_http_auth
 from .checkpoints import CheckpointError, TurnCheckpoints
 from .memory.db import ArtifactRow, SessionStore
+from .memory.tree import BranchError
+from .rewind import checkpoint_to_restore
 from .run_registry import (
     begin_workspace_mutation,
     end_workspace_mutation,
@@ -124,6 +126,27 @@ async def preview_rollback(
         "remove": preview.remove,
         "changed_since": preview.changed_since,
     }
+
+
+@router.get("/sessions/{session_id}/rewind-preview")
+async def preview_rewind(
+    session_id: str = ApiPath(min_length=1, max_length=64),
+    seq: int = Query(ge=0),
+) -> dict[str, Any]:
+    """What going back to this prompt would change in the workspace, if anything."""
+
+    store = _store()
+    if await store.get_session(session_id) is None:
+        raise HTTPException(status_code=404, detail={"code": "session_not_found"})
+    try:
+        checkpoint = await checkpoint_to_restore(store, session_id, seq)
+    except BranchError as exc:
+        raise HTTPException(
+            status_code=404, detail={"code": "message_not_found", "message": str(exc)}
+        ) from exc
+    if checkpoint is None or checkpoint.run_id is None:
+        return {"restore": [], "remove": [], "changed_since": []}
+    return await preview_rollback(session_id, checkpoint.run_id)
 
 
 @router.post("/sessions/{session_id}/turns/{run_id}/rollback")

@@ -213,7 +213,7 @@ def test_checks_are_detected_from_what_the_project_declares(tmp_path: Path) -> N
         "npm run lint",
         "npm test",
         "python -m ruff check .",
-        "python -m pytest -q -x",
+        "python -m pytest -q",
     ]
 
 

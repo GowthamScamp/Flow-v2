@@ -83,7 +83,7 @@ class _Changes:
         self.calls = 0
         self.held: list[str | None] = []
 
-    async def __call__(self) -> None:
+    async def __call__(self, _path: str | None = None) -> None:
         self.calls += 1
         if self.target is not None:
             self.held.append(
@@ -199,7 +199,7 @@ def test_what_only_reads(tmp_path: Path, command: str, reads: bool) -> None:
 @pytest.mark.asyncio
 async def test_a_slow_snapshot_does_not_use_up_the_tools_time(tmp_path: Path) -> None:
     class Slow(_Changes):
-        async def __call__(self) -> None:
+        async def __call__(self, _path: str | None = None) -> None:
             await asyncio.sleep(0.3)
 
     ctx = _ctx(tmp_path, Slow())

@@ -1738,6 +1738,30 @@
 }
 
 /* --- Phase 5: verification, mention chips ---------------------------------- */
+.plan-approval {
+  display: grid;
+  gap: var(--flow-space-2);
+  margin: 0 var(--flow-space-3) var(--flow-space-2);
+  border: 1px solid var(--accent);
+  border-radius: var(--flow-radius-md);
+  padding: var(--flow-space-2) var(--flow-space-3);
+  background: var(--surface);
+  font-size: var(--text-sm);
+}
+
+.plan-approval header,
+.plan-approval-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--flow-space-2);
+}
+
+.plan-approval p {
+  margin: 0;
+  color: var(--text-soft);
+}
+
 .verification-card {
   border: 1px solid var(--line);
   border-radius: var(--flow-radius-md);

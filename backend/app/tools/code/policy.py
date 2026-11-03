@@ -523,6 +523,94 @@ def command_only_reads(command: str, *, workspace: Path | None = None) -> bool:
     )
 
 
+#: Running one of these is only as safe as what it runs, so allowing it names exactly
+#: that: ``python tools/gen.py``, never ``python``.
+_INTERPRETERS = frozenset(
+    {
+        "bash",
+        "bun",
+        "cmd",
+        "deno",
+        "node",
+        "perl",
+        "php",
+        "powershell",
+        "pwsh",
+        "python",
+        "python3",
+        "ruby",
+        "sh",
+        "zsh",
+    }
+)
+#: The program alone says nothing about what these do: ``npm`` could be ``npm test``
+#: or ``npm publish``. A prefix needs the subcommand.
+_NEEDS_SUBCOMMAND = frozenset(
+    {
+        "cargo",
+        "docker",
+        "dotnet",
+        "git",
+        "go",
+        "gradle",
+        "make",
+        "mvn",
+        "npm",
+        "npx",
+        "pip",
+        "pip3",
+        "pnpm",
+        "uv",
+        "yarn",
+    }
+)
+#: ``npm run`` is any script at all, so the script's name belongs to the prefix.
+_SCRIPT_RUNNERS = frozenset({"npm", "pnpm", "yarn", "bun"})
+_SUBCOMMAND = re.compile(r"^[a-z][a-z0-9:_-]*$")
+_MAX_PREFIX_WORDS = 3
+
+
+def suggest_allow_prefix(command: str, *, workspace: Path | None = None) -> str | None:
+    """The narrowest useful prefix to offer as "Always allow", or None to offer none.
+
+    Only a single, plain command qualifies. A chain would stand for what its first
+    part does, and anything destructive, protected or reaching the network is meant
+    to be asked about each time.
+    """
+
+    text = command.strip()
+    if evaluate_command(text, workspace=workspace).verdict is not Verdict.ALLOW:
+        return None
+    if command_requests_network(text):
+        return None
+    parsed = parse_command(text)
+    if parsed.opaque or len(parsed.commands) != 1:
+        return None
+    item = parsed.commands[0]
+    if item.expands or item.redirects:
+        return None
+    words = _program_words(item)
+    if words is None or "/" in words[0].replace("\\", "/"):
+        return None
+    program, rest = words[0], words[1:]
+    if program in _INTERPRETERS:
+        if rest[:1] == ["-m"] and len(rest) > 1 and _SUBCOMMAND.match(rest[1]):
+            return " ".join((program, "-m", rest[1]))
+        if rest and not rest[0].startswith("-") and not _escapes(rest[0]):
+            return " ".join((program, rest[0]))
+        return None
+    prefix = [program]
+    for word in rest:
+        if len(prefix) == _MAX_PREFIX_WORDS or not _SUBCOMMAND.match(word):
+            break
+        prefix.append(word)
+    if program in _NEEDS_SUBCOMMAND and len(prefix) < 2:
+        return None
+    if program in _SCRIPT_RUNNERS and prefix[1:] == ["run"]:
+        return None
+    return " ".join(prefix)
+
+
 def review_detail(result: PolicyResult) -> str:
     """What the approval dialog says about a command, in plain words.
 

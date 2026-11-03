@@ -60,7 +60,7 @@ from ..usage import (
 from .budget import Budget
 from .cancel import CancelToken
 from .content import ContentPart, TextPart, content_text
-from .context import compact_context, compact_tool_outputs
+from .context import compact_context, compact_tool_outputs, fit_observation
 from .events import (
     AgentEvent,
     ChatMessage,
@@ -80,6 +80,7 @@ from .events import (
 )
 from .flags import HarnessFlags
 from .plan import PlanStore
+from .stuck import REPLAN_NUDGE, StuckDetector
 from .tokens import TokenCounter
 
 #: Thinking kept beside an answer for the transcript; longer traces are cut.
@@ -213,6 +214,7 @@ class AgentLoop:
     ) -> None:
         self._llm = llm
         self._flags = flags or HarnessFlags()
+        tools.context.exact_edits_only = not self._flags.edit_matching
         # What this loop's own model calls are booked as in the usage ledger.
         self._call_purpose: CallPurpose = call_purpose
         self._tools = tools
@@ -362,8 +364,24 @@ class AgentLoop:
         """Install the durable checkpoint sink used by coding write tools."""
         self._tools.set_file_change_callback(callback)
 
+    def forget_tool_views(self) -> None:
+        """The conversation went back: what tools told the model is no longer in it."""
+        context = self._tools.context
+        context.file_reads.clear()
+        context.delivered_guidance.clear()
+
+    def remove_tools(self, *names: str) -> None:
+        """Stop offering these tools to the model."""
+        self._tools.unregister(*names)
+
+    def set_remember_command_callback(
+        self, callback: Callable[[str], Awaitable[None]] | None
+    ) -> None:
+        """Install what keeps a prefix the user chose to always allow."""
+        self._tools.set_remember_command_callback(callback)
+
     def set_before_change_callback(
-        self, callback: Callable[[], Awaitable[None]] | None
+        self, callback: Callable[[str | None], Awaitable[None]] | None
     ) -> None:
         """Run this just before a tool may change the workspace (coding only)."""
         self._tools.set_before_change_callback(callback)
@@ -969,6 +987,7 @@ class AgentLoop:
         nudge: str | None = None
         continuing: ChatMessage | None = None
         repeats: dict[str, int] = {}
+        stuck = StuckDetector()
         # The reply's time on the web is up (chat): from here on the model is
         # asked without tools, so it answers instead of searching again.
         answer_now = False
@@ -1280,6 +1299,14 @@ class AgentLoop:
                     # The workspace changed: the same read or test may now
                     # answer differently.
                     repeats.clear()
+                stuck.note_call(
+                    call.name,
+                    repeated=repeated,
+                    ok=tool_result.ok,
+                    ran=tool_result.ran,
+                    error=tool_result.error,
+                    changes_state=call.name in _STATE_CHANGING,
+                )
 
                 if tool_result.ok:
                     any_ok = True
@@ -1309,7 +1336,7 @@ class AgentLoop:
                 self._history.append(
                     ChatMessage(
                         role="tool",
-                        content=summary,
+                        content=fit_observation(summary, self._budget.max_tokens),
                         tool_call_id=call.id,
                         name=call.name,
                     )
@@ -1326,6 +1353,15 @@ class AgentLoop:
                 nudge = _ANSWER_NOW_NUDGE
                 # Refused web calls are not the model failing at tools.
                 any_ok = True
+
+            going_round = stuck.end_round() if self._flags.stuck_detection else None
+            if going_round is not None:
+                if stuck.told_once:
+                    async for e in self._stop_going_round(going_round):
+                        yield e
+                    return
+                stuck.told_once = True
+                nudge = nudge or REPLAN_NUDGE.format(problem=going_round)
 
             # Circuit breaker: bail if the model only produces failing calls.
             if any_ok:
@@ -1369,6 +1405,17 @@ class AgentLoop:
             self._history.append(ChatMessage(role="assistant", content=note))
         yield StateEvent(state="stopped")
         yield TurnEndEvent(stopped=True)
+
+    async def _stop_going_round(self, problem: str) -> AsyncIterator[AgentEvent]:
+        """End a run that was told it was stuck, and is still stuck."""
+        summary = (
+            f"I stopped because I was going round in circles: {problem}. What I "
+            "changed so far is still in place. Tell me how you would like to go on."
+        )
+        self._history.append(ChatMessage(role="assistant", content=summary))
+        yield TextDeltaEvent(delta=summary)
+        yield StateEvent(state="done")
+        yield TurnEndEvent()
 
     async def _graceful_stop(self, reason: str) -> AsyncIterator[AgentEvent]:
         summary = self._budget.graceful_summary(reason)

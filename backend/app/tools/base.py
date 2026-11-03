@@ -134,6 +134,9 @@ class ApprovalRequest:
     tool_name: str | None = None
     scope_description: str | None = None
     timeout_seconds: float = 600.0
+    # The command prefix "Always allow" would add, worked out by the policy from the
+    # command itself. None means this request cannot be allowed for good.
+    allow_prefix: str | None = None
 
 
 @dataclass
@@ -142,13 +145,18 @@ class ApprovalDecision:
 
     * ``approved=True``  — proceed. If ``edited_content`` is set (write/edit only),
       apply *that* instead of the tool's proposed content (the "Edit" path).
-    * ``approved=False`` — reject; the tool returns a not-approved observation.
+    * ``approved=False`` — reject; the tool returns a not-approved observation, with
+      ``note`` if the user said why.
     """
 
     approved: bool
     edited_content: str | None = None
     remember_session: bool = False
     timed_out: bool = False
+    #: Also allow the request's ``allow_prefix`` in this workspace from now on.
+    always_allow: bool = False
+    #: What the user told the agent when rejecting.
+    note: str | None = None
 
     @classmethod
     def approve(cls, edited_content: str | None = None) -> ApprovalDecision:
@@ -233,7 +241,13 @@ class ToolContext:
     record_file_change: FileChangeCallback | None = None
     # Called just before the first thing that may change the workspace, so a
     # checkpoint is only taken by a turn that needs one. Plain questions never do.
-    before_change: Callable[[], Awaitable[None]] | None = None
+    # It is told which file, or None for a command, whose effects nobody can name.
+    before_change: Callable[[str | None], Awaitable[None]] | None = None
+    # The bare-loop baseline: an edit's old_string must match exactly (HarnessFlags).
+    exact_edits_only: bool = False
+    # Keeps a command prefix the user chose to always allow in this workspace. Without
+    # it, nothing can be allowed for good and the dialog does not offer it.
+    remember_command: Callable[[str], Awaitable[None]] | None = None
     # Per-run research limits from persisted application settings.
     max_sources: int | None = None
     fetch_timeout_seconds: float | None = None

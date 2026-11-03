@@ -5,6 +5,7 @@ const HEADLINE: Record<VerificationItem["status"], string> = {
   running: "Running the project's checks…",
   passed: "The project's checks pass",
   failed: "Some checks failed; the agent is fixing them",
+  already_failing: "Nothing new failed; some checks were failing before this work",
   skipped: "The project's checks did not run",
 };
 
@@ -13,7 +14,7 @@ export function VerificationCard({ item }: { item: VerificationItem }) {
   const Icon =
     item.status === "running"
       ? LoaderCircle
-      : item.status === "passed"
+      : item.status === "passed" || item.status === "already_failing"
         ? CheckCircle2
         : item.status === "failed"
           ? XCircle
@@ -36,7 +37,13 @@ export function VerificationCard({ item }: { item: VerificationItem }) {
             <code>{check.command}</code>
             {check.ok === true && <span>passed</span>}
             {check.ok === false && (
-              <span>{check.timed_out ? "timed out" : `exit ${check.exit_code ?? "?"}`}</span>
+              <span>
+                {check.pre_existing
+                  ? "failing before this work"
+                  : check.timed_out
+                    ? "timed out"
+                    : `exit ${check.exit_code ?? "?"}`}
+              </span>
             )}
             {check.ok === false && check.output && (
               <details>
