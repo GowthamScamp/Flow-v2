@@ -24,8 +24,8 @@ CHECK_TIMEOUT_S = 300
 #: Output kept from a failing check, from its end (where errors usually are).
 _TAIL_CHARS = 6_000
 _MAX_CHECKS = 6
-#: Seconds a check gets before the agent's first change. It holds up that change, so
-#: past this the agent goes without knowing what was already failing.
+#: Seconds all checks get before the agent's first change to a project. It holds up
+#: that change, so past this the agent goes without knowing what was already failing.
 BASELINE_TIMEOUT_S = 60
 #: What marks a folder as a project with its own checks.
 _MANIFESTS = (

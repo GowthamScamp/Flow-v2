@@ -155,6 +155,11 @@ _DESTRUCTIVE_PATTERNS: list[tuple[re.Pattern[str], str]] = [
         "discards changes to files",
     ),
     (re.compile(r"\bdd\b", _I), "raw disk write"),
+    (
+        re.compile(r"\bfind\b[^\r\n]*\s-(?:delete|exec|execdir|ok|okdir)\b", _I),
+        "find can delete files or run anything",
+    ),
+    (re.compile(r"\b(?:shred|truncate)\b", _I), "destroys file contents"),
     (re.compile(r"\bmv\b", _I), "moves/overwrites files"),
     (re.compile(r"\b(npm|pnpm|yarn)\s+publish\b", _I), "publishes a package"),
     (
@@ -564,6 +569,31 @@ _NEEDS_SUBCOMMAND = frozenset(
         "yarn",
     }
 )
+#: These run whatever comes after them, so a prefix of them would allow anything.
+_RUNS_ANOTHER = frozenset(
+    {
+        "busybox",
+        "command",
+        "doas",
+        "env",
+        "eval",
+        "exec",
+        "invoke-expression",
+        "iex",
+        "nice",
+        "nohup",
+        "parallel",
+        "runas",
+        "source",
+        "start",
+        "start-process",
+        "sudo",
+        "time",
+        "timeout",
+        "watch",
+        "xargs",
+    }
+)
 #: ``npm run`` is any script at all, so the script's name belongs to the prefix.
 _SCRIPT_RUNNERS = frozenset({"npm", "pnpm", "yarn", "bun"})
 _SUBCOMMAND = re.compile(r"^[a-z][a-z0-9:_-]*$")
@@ -593,6 +623,8 @@ def suggest_allow_prefix(command: str, *, workspace: Path | None = None) -> str 
     if words is None or "/" in words[0].replace("\\", "/"):
         return None
     program, rest = words[0], words[1:]
+    if program in _RUNS_ANOTHER:
+        return None
     if program in _INTERPRETERS:
         if rest[:1] == ["-m"] and len(rest) > 1 and _SUBCOMMAND.match(rest[1]):
             return " ".join((program, "-m", rest[1]))

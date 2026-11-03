@@ -64,6 +64,16 @@ def test_a_plain_command_gets_the_narrowest_useful_prefix(
         "pip install requests",
         "npx something",
         "cat .env",
+        # They run whatever comes after them.
+        "xargs echo",
+        "env python x.py",
+        "nohup pytest",
+        "timeout 5 pytest",
+        "sudo ls",
+        # They can delete, or run anything.
+        "find . -delete",
+        "find . -exec rm {} ;",
+        "truncate -s 0 a.txt",
         # Someone's program at some path.
         "./deploy.sh",
         "tools/run.exe --now",
@@ -118,6 +128,17 @@ async def test_always_allow_stops_the_next_question_and_is_kept(tmp_path: Path) 
     # The same prefix with different arguments no longer asks.
     await registry.dispatch("run_command", '{"command": "echo one two"}')
     assert len(answers.requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_an_allowed_find_still_asks_before_it_deletes(tmp_path: Path) -> None:
+    answers = _Answers(ApprovalDecision(approved=False))
+    registry, _ = _registry(tmp_path, answers)
+    registry.context.allowed_commands = ("find",)
+
+    await registry.dispatch("run_command", '{"command": "find . -delete"}')
+
+    assert [request.kind for request in answers.requests] == ["destructive_command"]
 
 
 @pytest.mark.asyncio

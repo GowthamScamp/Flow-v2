@@ -1216,22 +1216,23 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
       return { timeline: tl };
     }
 
-    case "turn_report":
-      return {
-        timeline: [
-          ...s.timeline,
-          {
-            kind: "turn_report",
-            id: nextId(),
-            runId: ev.run_id,
-            files: ev.files,
-            fileCount: ev.file_count,
-            added: ev.added,
-            removed: ev.removed,
-            checks: ev.checks,
-          },
-        ],
-      };
+    case "turn_report": {
+      // Replayed after a reconnect, it replaces itself.
+      const tl = s.timeline.filter(
+        (item) => item.kind !== "turn_report" || item.runId !== ev.run_id,
+      );
+      tl.push({
+        kind: "turn_report",
+        id: nextId(),
+        runId: ev.run_id,
+        files: ev.files,
+        fileCount: ev.file_count,
+        added: ev.added,
+        removed: ev.removed,
+        checks: ev.checks,
+      });
+      return { timeline: tl };
+    }
 
     case "rewound":
       if (ev.code) window.dispatchEvent(new CustomEvent("flow:file-reverted"));

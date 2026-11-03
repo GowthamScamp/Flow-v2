@@ -134,27 +134,33 @@ class CodingRun:
         """
 
         setup = self._verify
-        if setup is None or not setup.sandbox.can_execute or setup.decision == "deny":
+        # A command names no file, and is usually the tests themselves: running them
+        # first as well would only do it twice.
+        if (
+            path is None
+            or setup is None
+            or not setup.sandbox.can_execute
+            or setup.decision == "deny"
+        ):
             return
         checks = await asyncio.to_thread(
-            detect_checks,
-            Path(setup.workspace),
-            setup.overrides,
-            (path,) if path else (),
+            detect_checks, Path(setup.workspace), setup.overrides, (path,)
         )
         pending = [check for check in checks if check not in self._before]
         if not pending:
             return
         if not self._may_run_unasked(setup, [check.command for check in pending]):
             return
-        results = await run_checks(
-            setup.sandbox,
-            pending,
-            cancel=self._cancel,
-            timeout_s=BASELINE_TIMEOUT_S,
-        )
-        for result in results:
-            self._before[result.check] = result
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + BASELINE_TIMEOUT_S
+        for check in pending:
+            left = int(deadline - loop.time())
+            if left < 1:
+                return
+            for result in await run_checks(
+                setup.sandbox, [check], cancel=self._cancel, timeout_s=left
+            ):
+                self._before[result.check] = result
 
     async def _send(self, payload: dict[str, Any]) -> None:
         status = payload.get("status")

@@ -1,0 +1,139 @@
+"""A message typed during a coding run, through the connection that carries it."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import cast
+
+import pytest
+
+from app.agent.events import ChatMessage, TurnEndEvent
+from app.agent.loop import AgentLoop
+from app.memory.db import SessionStore
+from app.ws import _Connection
+
+
+class _Socket:
+    def __init__(self) -> None:
+        self.events: list[dict] = []
+
+    async def send_json(self, value: dict) -> None:
+        self.events.append(value)
+
+
+class _HoldingLoop:
+    """A turn that stays open until released, reading what was typed as it ends."""
+
+    def __init__(self) -> None:
+        self.history: list[ChatMessage] = []
+        self.context_summary = None
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+        self.typed: list[str] = []
+        self.read_while_running = True
+
+    def set_recollections(self, _items) -> None:
+        pass
+
+    def steer(self, text: str) -> None:
+        self.typed.append(text)
+
+    def take_steering(self) -> list[str]:
+        taken, self.typed = self.typed, []
+        return taken
+
+    def background_commands(self) -> list[str]:
+        return []
+
+    async def stop_background_commands(self) -> None:
+        return None
+
+    async def run_turn(self, text, *, cancel=None):
+        self.history.append(ChatMessage(role="user", content=text))
+        self.started.set()
+        await self.release.wait()
+        yield TurnEndEvent(stopped=False)
+
+    def seal_failed_turn(self) -> None:
+        pass
+
+
+def _connection(store: SessionStore, session_id: str, loop: _HoldingLoop, mode: str):
+    socket = _Socket()
+    connection = _Connection(
+        socket,
+        cast(AgentLoop, loop),
+        store=store,
+        session_id=session_id,
+        retain_history=True,
+        audit_enabled=False,
+        mode=mode,
+    )
+    return connection, socket
+
+
+@pytest.mark.asyncio
+async def test_a_coding_run_takes_it_and_reads_it_before_ending(tmp_path: Path) -> None:
+    store = SessionStore(tmp_path / "s.db")
+    session_id = await store.create_session("coding")
+    loop = _HoldingLoop()
+    connection, _socket = _connection(store, session_id, loop, "coding")
+
+    task = asyncio.create_task(connection.run_prompt("start"))
+    await loop.started.wait()
+    assert connection.steer_agent("one more thing")
+
+    loop.started.clear()
+    loop.release.set()
+    await task
+
+    assert [str(m.content) for m in loop.history] == ["start", "one more thing"]
+    assert not connection.steer_agent("too late")
+
+
+@pytest.mark.asyncio
+async def test_nothing_is_taken_when_no_run_is_going(tmp_path: Path) -> None:
+    store = SessionStore(tmp_path / "s.db")
+    session_id = await store.create_session("coding")
+    connection, _socket = _connection(store, session_id, _HoldingLoop(), "coding")
+
+    assert not connection.steer_agent("anyone there")
+
+
+@pytest.mark.asyncio
+async def test_only_a_coding_run_takes_it(tmp_path: Path) -> None:
+    store = SessionStore(tmp_path / "s.db")
+    session_id = await store.create_session("chat")
+    loop = _HoldingLoop()
+    connection, _socket = _connection(store, session_id, loop, "chat")
+
+    task = asyncio.create_task(connection.run_prompt("start"))
+    await loop.started.wait()
+    try:
+        assert not connection.steer_agent("hold on")
+    finally:
+        loop.release.set()
+        await task
+
+
+@pytest.mark.asyncio
+async def test_a_stopped_run_says_what_it_never_read(tmp_path: Path) -> None:
+    store = SessionStore(tmp_path / "s.db")
+    session_id = await store.create_session("coding")
+    loop = _HoldingLoop()
+    connection, socket = _connection(store, session_id, loop, "coding")
+
+    task = asyncio.create_task(connection.run_prompt("start"))
+    await loop.started.wait()
+    assert connection.steer_agent("you will not read this")
+    connection.stop()
+    loop.release.set()
+    await task
+
+    said = [
+        event["payload"]
+        for event in socket.events
+        if event.get("type") == "notification"
+    ]
+    assert any("you will not read this" in item["message"] for item in said)

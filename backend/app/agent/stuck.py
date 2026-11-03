@@ -26,9 +26,12 @@ REPLAN_NUDGE = (
 class StuckDetector:
     """One turn's record of its calls. ``end_round`` says what looks wrong, if any."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, can_change: bool = True) -> None:
         #: The run has been told once; the next time it is stopped.
         self.told_once = False
+        #: Whether it has tools that change anything. Where it has none, as in chat,
+        #: research, Ask and Plan, reading is all there is to do, and no sign of a loop.
+        self._can_change = can_change
         self._failures: dict[tuple[str, str], int] = {}
         self._rounds_without_change = 0
         self._changed = False
@@ -66,7 +69,10 @@ class StuckDetector:
         )
         self._changed = False
         if self._problem is None:
-            if self._rounds_without_change < ROUNDS_WITHOUT_CHANGE_LIMIT:
+            if (
+                not self._can_change
+                or self._rounds_without_change < ROUNDS_WITHOUT_CHANGE_LIMIT
+            ):
                 return None
             self._problem = (
                 f"{self._rounds_without_change} steps have gone by with nothing changed"

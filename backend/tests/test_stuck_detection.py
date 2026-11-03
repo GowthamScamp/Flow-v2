@@ -98,6 +98,28 @@ def test_a_long_read_with_nothing_changing_is_noticed() -> None:
     assert "nothing changed" in (detector.end_round() or "")
 
 
+def test_reading_is_no_loop_where_nothing_can_change() -> None:
+    detector = StuckDetector(can_change=False)
+    for _ in range(ROUNDS_WITHOUT_CHANGE_LIMIT * 3):
+        detector.note_call(
+            "web_search",
+            repeated=False,
+            ok=True,
+            ran=False,
+            error=None,
+            changes_state=False,
+        )
+        assert detector.end_round() is None
+
+
+def test_a_repeat_is_still_a_loop_where_nothing_can_change() -> None:
+    detector = StuckDetector(can_change=False)
+    detector.note_call(
+        "web_search", repeated=True, ok=False, ran=False, error="x", changes_state=False
+    )
+    assert detector.end_round() is not None
+
+
 def test_saying_so_starts_the_counts_again() -> None:
     detector = StuckDetector()
     for _ in range(ROUNDS_WITHOUT_CHANGE_LIMIT):

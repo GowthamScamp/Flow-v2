@@ -219,6 +219,33 @@ async def test_what_passed_before_and_fails_now_needs_fixing(tmp_path: Path) -> 
 
 
 @pytest.mark.asyncio
+async def test_a_command_does_not_run_the_checks_first(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text("[tool.ruff]\n", encoding="utf-8")
+    sandbox = _Scripted(tmp_path, [])
+    run = _run(tmp_path, sandbox)
+
+    await run.before_change(None)
+
+    assert sandbox.commands == []
+
+
+@pytest.mark.asyncio
+async def test_the_time_limit_is_for_all_the_checks_together(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "pyproject.toml").write_text(
+        "[tool.ruff]\n[tool.mypy]\n", encoding="utf-8"
+    )
+    sandbox = _Scripted(tmp_path, [PASSED, PASSED])
+    monkeypatch.setattr("app.agent.coding_run.BASELINE_TIMEOUT_S", 0)
+    run = _run(tmp_path, sandbox)
+
+    await run.before_change("a.py")
+
+    assert sandbox.commands == []
+
+
+@pytest.mark.asyncio
 async def test_nothing_runs_first_where_it_would_have_to_ask(tmp_path: Path) -> None:
     _monorepo(tmp_path)
     sandbox = _Scripted(tmp_path, [])

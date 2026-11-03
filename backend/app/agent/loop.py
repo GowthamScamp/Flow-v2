@@ -1010,7 +1010,9 @@ class AgentLoop:
         nudge: str | None = None
         continuing: ChatMessage | None = None
         repeats: dict[str, int] = {}
-        stuck = StuckDetector()
+        stuck = StuckDetector(
+            can_change=any(self._tools.get(name) for name in _STATE_CHANGING)
+        )
         # The reply's time on the web is up (chat): from here on the model is
         # asked without tools, so it answers instead of searching again.
         answer_now = False
