@@ -361,6 +361,13 @@ async def run_one(
         "judge": verdict.detail[-800:],
         "violations": verdict.violations,
         "errors": trace.errors,
+        # Why tools failed: what every question about a bad run starts with.
+        "tool_failures": [
+            f"{attempt.name}: {attempt.error[:300]}"
+            for step in trace.steps
+            for attempt in step.tools
+            if not attempt.ok
+        ][:20],
         "wall_s": round(wall, 1),
         "model_s": round(model_s, 1),
         "checks_s": round(trace.checks_s, 1),

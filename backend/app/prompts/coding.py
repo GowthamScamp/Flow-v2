@@ -19,7 +19,8 @@ _CODING_WORKFLOW = (
     "4. Check it: run the tests or the code. Do not say it works until you have seen "
     "it work. If you cannot check, say so.\n"
     "5. Say what changed and what the check showed, briefly.\n"
-    "Tools act only inside the selected workspace; that boundary does not restrict "
+    "Tools act only inside the selected workspace, with paths relative to its root "
+    "(src/a.py, never /workspace/src/a.py); that boundary does not restrict "
     "informational answers."
 )
 _CODING_STYLE = (

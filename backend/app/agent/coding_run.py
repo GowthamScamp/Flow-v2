@@ -312,7 +312,7 @@ class CodingRun:
             self._files_changed = 0
             attempt += 1
             results = await self.verification(attempt, cancel)
-            if results is None or not any(r.needs_fixing for r in results):
+            if results is None or all(result.ok for result in results):
                 return
             if attempt > setup.rounds:
                 return

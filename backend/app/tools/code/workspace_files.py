@@ -13,6 +13,8 @@ import os
 import shutil
 import sys
 from collections.abc import Iterator
+from difflib import get_close_matches
+from itertools import islice
 from pathlib import Path
 
 import pathspec
@@ -37,6 +39,11 @@ SKIP_DIRS = frozenset(
     }
 )
 MAX_WALK_FILES = 50_000
+
+
+#: Looking further than this for a similar name costs more than the hint saves.
+_MAX_SUGGESTION_FILES = 5_000
+_MAX_SUGGESTIONS = 3
 
 
 def ripgrep_binary() -> str | None:
@@ -127,6 +134,45 @@ def iter_workspace_files(root: Path, workspace: Path) -> Iterator[Path]:
             count += 1
             if count >= MAX_WALK_FILES:
                 return
+
+
+def similar_paths(workspace: Path, requested: str) -> list[str]:
+    """Real files a wrong path may have meant: the same name, or close to it."""
+
+    wanted = Path(requested.replace("\\", "/")).name
+    if not wanted:
+        return []
+    by_name: dict[str, list[str]] = {}
+    for path in islice(
+        iter_workspace_files(workspace, workspace), _MAX_SUGGESTION_FILES
+    ):
+        by_name.setdefault(path.name, []).append(path.relative_to(workspace).as_posix())
+    if wanted in by_name:
+        return sorted(by_name[wanted])[:_MAX_SUGGESTIONS]
+    close = get_close_matches(wanted, by_name, n=_MAX_SUGGESTIONS, cutoff=0.6)
+    return [path for name in close for path in sorted(by_name[name])][:_MAX_SUGGESTIONS]
+
+
+def the_one_meant(workspace: str | Path, requested: str) -> str | None:
+    """The file a wrong folder must have meant: the only one with exactly that name.
+
+    Small models guess ``src/`` and keep guessing it after being told otherwise, in
+    the evals for run after run. With one candidate there is nothing to guess, and the
+    tool says which file it used. Anything less certain stays a question.
+    """
+
+    root = Path(workspace).resolve()
+    wanted = Path(requested.replace("\\", "/")).name
+    found = [p for p in similar_paths(root, requested) if Path(p).name == wanted]
+    return found[0] if len(found) == 1 else None
+
+
+def not_found_message(kind: str, requested: str, workspace: str | Path) -> str:
+    """Says a file is not there, and what is, saving a step of looking."""
+
+    similar = similar_paths(Path(workspace).resolve(), requested)
+    hint = f" Did you mean {', '.join(similar)}?" if similar else ""
+    return f"{kind} not found: {requested}.{hint}"
 
 
 def _is_link(path: Path) -> bool:

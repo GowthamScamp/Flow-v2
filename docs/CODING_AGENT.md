@@ -44,6 +44,8 @@ The permission mode is fixed for a connection: changing it updates the session a
   then closely similar text. Every step needs exactly one place. A miss returns the closest real text with line numbers,
   and a success returns the changed lines, so neither costs a step reading.
 - **`read_file`** returns 400 lines unless asked for more, and says how to go on.
+- **A wrong path** costs no step if it can be told what was meant: `/workspace/x` is `x`, and a wrong folder for a file that
+  exists exactly once finds it, saying which it used. Otherwise the error lists what is similar.
 - **`run_command`** runs in Git Bash on Windows where there is one, because models write POSIX. `background=true` returns at
   once, and `command_status` reads or stops it. Three at most, and they stop with the conversation.
 - **`run_tests`** finds the project's own test command when none is given.

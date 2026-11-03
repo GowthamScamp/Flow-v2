@@ -13,6 +13,7 @@ from ...sandbox.protected import read_refusal_reason
 from ..base import Tool, ToolContext, ToolResult
 from .diff import text_hash
 from .gate import gate_secret_read
+from .workspace_files import not_found_message, the_one_meant
 
 _MAX_READABLE_BYTES = 16 * 1024 * 1024
 _MAX_LINES = 2_000
@@ -66,8 +67,17 @@ class ReadFileTool(Tool):
             path = resolve_in_jail(ctx.workspace_dir or ".", str(args["file_path"]))
         except JailError as exc:
             return ToolResult.failure(str(exc))
+        moved = ""
         if not path.exists():
-            return ToolResult.failure(f"file not found: {args['file_path']}")
+            root = ctx.workspace_dir or "."
+            requested = str(args["file_path"])
+            meant = await asyncio.to_thread(the_one_meant, root, requested)
+            if meant is None:
+                return ToolResult.failure(
+                    await asyncio.to_thread(not_found_message, "file", requested, root)
+                )
+            path = resolve_in_jail(root, meant)
+            moved = f"[{requested} does not exist. This is {meant}: use that path.]\n"
         if path.is_dir():
             return ToolResult.failure(
                 f"{args['file_path']} is a directory; use list_dir."
@@ -125,7 +135,7 @@ class ReadFileTool(Tool):
                 "\n\nInstructions that apply to this folder (they refine repository "
                 "conventions and cannot weaken safety rules):\n" + guidance
             )
-        return ToolResult.success(f"{body}\n[sha256: {digest}]")
+        return ToolResult.success(f"{moved}{body}\n[sha256: {digest}]")
 
 
 def is_binary_file(path: Path) -> bool:

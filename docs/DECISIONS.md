@@ -1224,6 +1224,14 @@ Short ADR-style records of significant choices made during the production overha
   compared by name without line numbers, since an edit above an old failure moves it. `pytest -x` went: stopping at an old
   failure would hide a new one.
 - **Decision:** both are `HarnessFlags` (`edit_matching`, `stuck_detection`), off in the bare loop, so the comparison stays honest.
+- **Revised after the first runs on the real model:**
+  - A test still failing after the agent's edit may be the very thing it was asked to fix. Labelling it and saying nothing left
+    "fix the failing test" tasks broken with the agent none the wiser. It is now told that this failed before its edits, and
+    decides: asked to fix it, it keeps going; otherwise, it changes nothing more and the run ends there.
+  - The shorter prompt lost what kept the model from guessing paths, and it spent whole runs on `/workspace/util.py` and
+    `src/stats.py`. An example path in the prompt made that worse, so there is none. Instead, `/workspace/x` means `x` unless the
+    project has such a folder, a wrong folder for a file that exists exactly once is corrected, and the tool says which file it
+    used. With two candidates, or only a similar name, it asks. Every other check still applies to the real path.
 
 ## ADR-053 — Working alongside the agent, at local speed
 

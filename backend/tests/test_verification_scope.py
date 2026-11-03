@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 import pytest
 
 from app.agent.coding_run import CodingRun, VerifySetup
+from app.agent.events import ChatMessage
 from app.agent.flags import HarnessFlags
+from app.agent.loop import AgentLoop
 from app.agent.verify import (
     Check,
     CheckResult,
@@ -17,7 +20,8 @@ from app.agent.verify import (
     failure_names,
     feedback_message,
 )
-from app.llm.mock_client import MockLLMClient
+from app.llm.base import CompletionRequest
+from app.llm.mock_client import MockLLMClient, MockTurn
 from app.sandbox.base import ExecResult
 from app.sandbox.local_sandbox import LocalSandbox
 from app.tools.registry import ToolRegistry
@@ -147,9 +151,36 @@ def test_the_model_is_told_what_is_not_its_to_fix() -> None:
     message = feedback_message([new, old], 1, 2)
 
     assert "## pytest" in message
-    assert "## ruff" not in message
-    assert "not yours to fix unless asked: a.py::old" in message
-    assert "leave them unless asked: ruff" in message
+    assert "These were failing before your edits: a.py::old" in message
+    assert "failing the same way as before your edits" in message
+    assert "it is not done yet" in message
+    assert "leave it alone" in message
+
+
+def test_with_only_old_failures_it_says_nothing_new_failed() -> None:
+    old = CheckResult(Check("ruff", "ruff ."), False, 1, False, "x", pre_existing=True)
+    message = feedback_message([old], 1, 2)
+
+    assert "nothing new failed" in message
+    assert "some failed" not in message
+    assert "## ruff" in message
+
+
+class _Told(MockLLMClient):
+    """Keeps what each request said, and acts for the tools it does not call."""
+
+    def __init__(self, turns: list[MockTurn]) -> None:
+        super().__init__(turns)
+        self.requests: list[list[ChatMessage]] = []
+        self.on_reply: dict[int, Callable[[], Awaitable[None]]] = {}
+
+    async def stream(self, request: CompletionRequest):
+        self.requests.append(list(request.messages))
+        action = self.on_reply.get(len(self.requests))
+        if action is not None:
+            await action()
+        async for event in super().stream(request):
+            yield event
 
 
 class _Scripted(LocalSandbox):
@@ -166,8 +197,6 @@ class _Scripted(LocalSandbox):
 
 
 def _run(tmp_path: Path, sandbox: _Scripted, *, decision: str = "allow") -> CodingRun:
-    from app.agent.loop import AgentLoop
-
     run = CodingRun(
         AgentLoop(MockLLMClient(), ToolRegistry(), "", flags=HarnessFlags())
     )
@@ -216,6 +245,78 @@ async def test_what_passed_before_and_fails_now_needs_fixing(tmp_path: Path) -> 
 
     assert results is not None
     assert results[0].needs_fixing
+
+
+@pytest.mark.asyncio
+async def test_a_test_still_failing_is_told_since_it_may_be_the_task(
+    tmp_path: Path,
+) -> None:
+    """The failure was there first, and fixing it is what was asked for."""
+
+    (tmp_path / "pyproject.toml").write_text(
+        "[tool.pytest.ini_options]\n", encoding="utf-8"
+    )
+    sandbox = _Scripted(tmp_path, [FAILED, FAILED, PASSED])
+    llm = _Told(
+        [MockTurn(text="tried"), MockTurn(text="fixed now"), MockTurn(text="ok")]
+    )
+    run = CodingRun(AgentLoop(llm, ToolRegistry(), "", flags=HarnessFlags()))
+    run.configure_verification(
+        VerifySetup(
+            sandbox=sandbox,
+            workspace=str(tmp_path),
+            decision="allow",
+            rounds=2,
+            overrides=None,
+        )
+    )
+
+    async def edits() -> None:
+        await run.before_change("a.py")
+        run.note_file_change("a.py")
+
+    llm.on_reply = {1: edits, 2: edits}
+
+    async for _ in run.turns("fix the failing test"):
+        pass
+
+    told = str(llm.requests[1][-1].content)
+    assert "failing the same way as before your edits" in told
+    assert "it is not done yet" in told
+    assert len(llm.requests) == 2
+
+
+@pytest.mark.asyncio
+async def test_an_old_failure_ends_the_run_if_nothing_more_changes(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "pyproject.toml").write_text(
+        "[tool.pytest.ini_options]\n", encoding="utf-8"
+    )
+    sandbox = _Scripted(tmp_path, [FAILED, FAILED])
+    llm = _Told([MockTurn(text="added it"), MockTurn(text="leaving that alone")])
+    run = CodingRun(AgentLoop(llm, ToolRegistry(), "", flags=HarnessFlags()))
+    run.configure_verification(
+        VerifySetup(
+            sandbox=sandbox,
+            workspace=str(tmp_path),
+            decision="allow",
+            rounds=2,
+            overrides=None,
+        )
+    )
+
+    async def edits() -> None:
+        await run.before_change("a.py")
+        run.note_file_change("a.py")
+
+    llm.on_reply = {1: edits}
+
+    async for _ in run.turns("add a feature"):
+        pass
+
+    assert len(llm.requests) == 2
+    assert sandbox.commands.count("python -m pytest -q") == 2
 
 
 @pytest.mark.asyncio

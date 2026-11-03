@@ -18,6 +18,7 @@ from .diff import (
 )
 from .gate import gate_write
 from .match import Found, locate, region_after, several_places
+from .workspace_files import not_found_message, the_one_meant
 
 
 class EditFileTool(Tool):
@@ -64,6 +65,13 @@ class EditFileTool(Tool):
         replace_all = bool(args.get("replace_all", False))
         try:
             path = resolve_in_jail(ctx.workspace_dir or ".", rel)
+            if not path.exists():
+                meant = await asyncio.to_thread(
+                    the_one_meant, ctx.workspace_dir or ".", rel
+                )
+                if meant is not None:
+                    rel = meant
+                    path = resolve_in_jail(ctx.workspace_dir or ".", rel)
         except JailError as exc:
             return ToolResult.failure(str(exc))
         rule = write_rule(path, Path(ctx.workspace_dir or "."))
@@ -71,7 +79,14 @@ class EditFileTool(Tool):
             ctx.current_decision = "denied"
             return ToolResult.failure(f"editing {rel} refused: {rule.reason}.")
         if not path.exists() or path.is_dir():
-            return ToolResult.failure(f"file not found: {rel}")
+            return ToolResult.failure(
+                await asyncio.to_thread(
+                    not_found_message,
+                    "file",
+                    rel,
+                    ctx.workspace_dir or ".",
+                )
+            )
         try:
             snapshot = read_snapshot(path)
         except (OSError, UnicodeError) as exc:

@@ -65,6 +65,19 @@ def _check_components(requested: str, relative: str) -> None:
             )
 
 
+def _without_imagined_root(root: Path, path: str) -> str:
+    """``workspace/util.py`` as ``util.py``, unless the project has such a folder.
+
+    Small models assume a sandbox's root is /workspace, and then every call fails.
+    This only shortens a path, which the checks that follow still apply to.
+    """
+
+    first, _, rest = path.partition("/")
+    if first != "workspace" or (root / first).exists():
+        return path
+    return rest or "."
+
+
 def resolve_in_jail(workspace_root: str | os.PathLike[str], requested: str) -> Path:
     """Return the absolute, real path for ``requested`` inside the workspace,
     or raise ``JailError`` if it would escape.
@@ -92,7 +105,7 @@ def resolve_in_jail(workspace_root: str | os.PathLike[str], requested: str) -> P
         if _inside(absolute, resolved_root):
             return absolute
 
-    req = text.lstrip("/")
+    req = _without_imagined_root(root, text.lstrip("/"))
     _check_components(requested, req)
     candidate = root / req
 

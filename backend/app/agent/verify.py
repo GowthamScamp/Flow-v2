@@ -284,14 +284,25 @@ async def run_checks(
     return results
 
 
+#: A test still failing may be the very thing the agent was asked to fix.
+_IF_ASKED = (
+    "If fixing that is what you were asked to do, it is not done yet, so keep going. "
+    "If it has nothing to do with your task, leave it alone and finish."
+)
+
+
 def feedback_message(results: list[CheckResult], attempt: int, limit: int) -> str:
     """The follow-up the model receives when checks fail after its edits."""
 
     failed = [result for result in results if result.needs_fixing]
+    still = [result for result in results if result.pre_existing]
     lines = [
         f"[Automatic verification, round {attempt} of {limit}] The project's checks "
         "ran after your edits and some failed. Fix the causes (not the checks), "
-        "then stop; they will run again automatically.",
+        "then stop; they will run again automatically."
+        if failed
+        else f"[Automatic verification, round {attempt} of {limit}] The project's "
+        "checks ran after your edits, and nothing new failed.",
     ]
     for result in failed:
         reason = "timed out" if result.timed_out else f"exit code {result.exit_code}"
@@ -299,16 +310,19 @@ def feedback_message(results: list[CheckResult], attempt: int, limit: int) -> st
         lines.append("```\n" + (result.output.strip() or "(no output)") + "\n```")
         if result.old_failures:
             lines.append(
-                "These were already failing before your edits, so they are not yours "
-                "to fix unless asked: " + ", ".join(result.old_failures[:10])
+                "These were failing before your edits: "
+                + ", ".join(result.old_failures[:10])
+                + ". "
+                + _IF_ASKED
             )
+    for result in still:
+        reason = "timed out" if result.timed_out else f"exit code {result.exit_code}"
+        lines.append(
+            f"\n## {result.check.name} — `{result.check.command}` ({reason}), failing "
+            f"the same way as before your edits. {_IF_ASKED}"
+        )
+        lines.append("```\n" + (result.output.strip() or "(no output)") + "\n```")
     passed = [result.check.name for result in results if result.ok]
     if passed:
         lines.append("\nPassing: " + ", ".join(passed))
-    untouched = [result.check.name for result in results if result.pre_existing]
-    if untouched:
-        lines.append(
-            "\nAlready failing before your edits, so leave them unless asked: "
-            + ", ".join(untouched)
-        )
     return "\n".join(lines)
