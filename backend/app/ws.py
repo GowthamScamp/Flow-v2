@@ -137,6 +137,7 @@ from .research.presets import resolve as resolve_preset
 from .research.verify import citation_pairs
 from .rewind import checkpoint_to_restore, restore_checkpoint
 from .run_registry import (
+    SHORT_RESERVATION_WAIT_S,
     WorkspaceBusyError,
     active_session_run_id,
     active_session_task,
@@ -1969,6 +1970,7 @@ class _Connection:
                 self._session_id,
                 checkpoint,
                 config_module.config.data_dir,
+                wait_s=SHORT_RESERVATION_WAIT_S,
             )
             said.append(
                 f"{result.restored} file{'' if result.restored == 1 else 's'} restored"

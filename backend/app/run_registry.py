@@ -9,12 +9,16 @@ from __future__ import annotations
 
 import asyncio
 import os
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 #: (id, approved, edited content, for this session, always allow, note to the agent)
 ApprovalAnswer = Callable[[str, bool, str | None, bool, bool, str | None], None]
+
+#: How long something the user just asked for outlasts a short reservation.
+SHORT_RESERVATION_WAIT_S = 10.0
 
 
 @dataclass
@@ -187,6 +191,25 @@ def begin_workspace_mutation(root: str | os.PathLike[str]) -> str | None:
     return key
 
 
+async def reserve_workspace(
+    root: str | os.PathLike[str], *, wait_s: float = 0.0
+) -> str | None:
+    """Reserve a workspace, outlasting another short reservation for ``wait_s``.
+
+    Two previews at one moment, or a rewind right after one, are not "another run".
+    A run owning the workspace still refuses at once.
+    """
+
+    key = begin_workspace_mutation(root)
+    deadline = time.monotonic() + wait_s
+    while (
+        key is None and workspace_mutation_active(root) and time.monotonic() < deadline
+    ):
+        await asyncio.sleep(0.05)
+        key = begin_workspace_mutation(root)
+    return key
+
+
 def end_workspace_mutation(key: str) -> None:
     _MUTATING_WORKSPACES.discard(key)
 
@@ -200,6 +223,7 @@ __all__ = [
     "canonical_workspace_key",
     "end_workspace_mutation",
     "register_session_run",
+    "reserve_workspace",
     "resolve_session_approval",
     "session_run_active",
     "shutdown_session_runs",

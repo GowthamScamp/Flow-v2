@@ -12,7 +12,7 @@ from pathlib import Path
 from .checkpoints import CheckpointError, RollbackResult, TurnCheckpoints
 from .memory.db import ArtifactRow, SessionStore
 from .memory.tree import BranchError
-from .run_registry import begin_workspace_mutation, end_workspace_mutation
+from .run_registry import end_workspace_mutation, reserve_workspace
 
 
 async def checkpoint_to_restore(
@@ -47,7 +47,12 @@ async def checkpoint_to_restore(
 
 
 async def restore_checkpoint(
-    store: SessionStore, session_id: str, checkpoint: ArtifactRow, data_dir: Path
+    store: SessionStore,
+    session_id: str,
+    checkpoint: ArtifactRow,
+    data_dir: Path,
+    *,
+    wait_s: float = 0.0,
 ) -> RollbackResult:
     """Put the workspace back to ``checkpoint``, or raise why it cannot be."""
 
@@ -57,7 +62,7 @@ async def restore_checkpoint(
     current = (session.workspace_snapshot or {}).get("path") if session else None
     if not isinstance(commit, str) or not isinstance(root, str) or root != current:
         raise CheckpointError("This conversation now uses a different workspace.")
-    key = begin_workspace_mutation(root)
+    key = await reserve_workspace(root, wait_s=wait_s)
     if key is None:
         raise CheckpointError("Another run is changing this workspace.")
     try:

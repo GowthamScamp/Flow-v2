@@ -5,7 +5,6 @@ Mounted under ``/api/v1`` with the same bearer-token dependency as the rest.
 
 from __future__ import annotations
 
-import asyncio
 import time
 from typing import Any
 
@@ -19,16 +18,13 @@ from .memory.db import ArtifactRow, SessionStore
 from .memory.tree import BranchError
 from .rewind import checkpoint_to_restore
 from .run_registry import (
-    begin_workspace_mutation,
+    SHORT_RESERVATION_WAIT_S,
     end_workspace_mutation,
+    reserve_workspace,
     session_run_active,
-    workspace_mutation_active,
 )
 
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_http_auth)])
-
-#: How long a preview waits for a short operation on the workspace to end.
-PREVIEW_WAIT_S = 10.0
 
 
 def _store() -> SessionStore:
@@ -70,13 +66,7 @@ async def _reserve_turn(
             status_code=409,
             detail={"code": "session_busy", "message": "Stop the current run first."},
         )
-    key = begin_workspace_mutation(root)
-    deadline = time.monotonic() + wait_s
-    while (
-        key is None and workspace_mutation_active(root) and time.monotonic() < deadline
-    ):
-        await asyncio.sleep(0.05)
-        key = begin_workspace_mutation(root)
+    key = await reserve_workspace(root, wait_s=wait_s)
     if key is None:
         raise HTTPException(
             status_code=409,
@@ -125,7 +115,7 @@ async def preview_rollback(
 
     store = _store()
     checkpoint, commit, root, key = await _reserve_turn(
-        store, session_id, run_id, wait_s=PREVIEW_WAIT_S
+        store, session_id, run_id, wait_s=SHORT_RESERVATION_WAIT_S
     )
     after = checkpoint.metadata.get("after_commit")
     try:

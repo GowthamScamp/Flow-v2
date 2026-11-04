@@ -125,6 +125,20 @@ async def test_a_busy_workspace_refuses_and_changes_nothing(tmp_path: Path) -> N
 
 
 @pytest.mark.asyncio
+async def test_a_rewind_outlasts_a_preview_still_finishing(tmp_path: Path) -> None:
+    store, session, workspace, seqs, _ = await _conversation(tmp_path)
+    row = await checkpoint_to_restore(store, session, seqs["change it"])
+    assert row is not None
+    preview = begin_workspace_mutation(workspace)
+    assert preview is not None
+    asyncio.get_running_loop().call_later(0.1, end_workspace_mutation, preview)
+
+    await restore_checkpoint(store, session, row, tmp_path / "data", wait_s=5.0)
+
+    assert (workspace / "a.txt").read_text(encoding="utf-8") == "first\n"
+
+
+@pytest.mark.asyncio
 async def test_a_preview_waits_for_another_preview(tmp_path: Path) -> None:
     """Two at the same moment are not "another run": the second just comes second."""
 
