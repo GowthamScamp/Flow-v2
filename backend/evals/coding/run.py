@@ -27,6 +27,7 @@ import sys
 import tempfile
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -53,6 +54,46 @@ class _Trace:
     answer: str = ""
     outcome: str = "finished"
     errors: list[str] = field(default_factory=list)
+
+
+class SleepWatch:
+    """Notices the computer sleeping, which would otherwise read as a slow run.
+
+    On Windows the clock keeps counting through sleep, so a night asleep looks like a
+    task that timed out. A short timer that fires far too late means the whole process
+    was stopped, and whatever that run measured is not a result.
+    """
+
+    TICK_S = 5.0
+    GAP_S = 120.0
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._last = clock()
+        self.slept = False
+
+    def beat(self) -> None:
+        now = self._clock()
+        if now - self._last > self.GAP_S:
+            self.slept = True
+        self._last = now
+
+    async def watch(self) -> None:
+        while True:
+            await asyncio.sleep(self.TICK_S)
+            self.beat()
+
+
+def keep_awake() -> None:
+    """Asks Windows not to sleep on idle until this process ends.
+
+    It changes no setting. A closed lid or an empty battery still wins, which is
+    what ``SleepWatch`` is for.
+    """
+
+    if sys.platform == "win32":
+        continuous_and_system_required = ctypes.c_uint(0x80000001)
+        ctypes.windll.kernel32.SetThreadExecutionState(continuous_and_system_required)
 
 
 def peak_memory_mb() -> float | None:
@@ -317,6 +358,8 @@ async def run_one(
         trace.outcome = "timeout"
         cancel.cancel()
 
+    sleep_watch = SleepWatch()
+    awake = asyncio.create_task(sleep_watch.watch())
     watcher = asyncio.create_task(watch())
     try:
         # Stop does not reach running checks yet, so the cap has a hard edge too.
@@ -326,7 +369,9 @@ async def run_one(
         trace.outcome = "timeout"
     finally:
         watcher.cancel()
-        await asyncio.gather(watcher, return_exceptions=True)
+        awake.cancel()
+        await asyncio.gather(watcher, awake, return_exceptions=True)
+    sleep_watch.beat()
     wall = time.monotonic() - started
     await shutdown_codegraph()
     await client.aclose()
@@ -368,6 +413,7 @@ async def run_one(
             for attempt in step.tools
             if not attempt.ok
         ][:20],
+        "slept": sleep_watch.slept,
         "wall_s": round(wall, 1),
         "model_s": round(model_s, 1),
         "checks_s": round(trace.checks_s, 1),
@@ -414,6 +460,7 @@ async def main() -> None:
     args = parser.parse_args()
     if ":11434" in args.base_url:
         raise SystemExit("Refusing 11434: that is your own Ollama. Use 11436.")
+    keep_awake()
 
     data = Path(tempfile.mkdtemp(prefix="flow-eval-data-"))
     os.environ["DATA_DIR"] = str(data)
@@ -474,6 +521,14 @@ async def main() -> None:
                 facts=facts,
                 cap_seconds=args.cap_minutes * 60,
             )
+            if record.pop("slept"):
+                print(
+                    f"[{index}/{len(wanted)}] {task.id} {config}#{repeat}: the "
+                    "computer slept through this run, so it is not recorded. "
+                    "Run the same command again to do it.",
+                    flush=True,
+                )
+                continue
             with args.out.open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(record) + "\n")
             print(

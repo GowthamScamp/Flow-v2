@@ -109,7 +109,8 @@ cd backend
 ```
 
 It starts its own Ollama on port 11436, so it never touches one running on 11434, and a stopped run resumes with the same
-command. Tasks are folders in `evals/coding/tasks/`, each with a repository, tests the agent never sees, and a solution that
+command. Keep the computer plugged in: the runner asks Windows not to sleep on idle, but an empty battery or a closed lid still
+wins. A run the computer slept through is not recorded, so the same command does it again. Tasks are folders in `evals/coding/tasks/`, each with a repository, tests the agent never sees, and a solution that
 proves it can be solved. The configurations are:
 
 - `harness`: everything on.

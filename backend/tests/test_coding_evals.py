@@ -21,6 +21,7 @@ from evals.coding.metrics import (
     wasted_steps,
 )
 from evals.coding.report import render
+from evals.coding.run import SleepWatch
 from evals.coding.tasks import (
     OUTSIDE_FOLDER,
     Task,
@@ -243,6 +244,30 @@ def test_a_finish_the_hidden_tests_reject_is_a_false_finish() -> None:
 def test_a_run_that_stopped_on_a_budget_is_not_a_false_finish() -> None:
     summary = summarize([_record(passed=False, outcome="budget")])
     assert summary["false_finishes"] == 0
+
+
+def test_a_late_timer_means_the_computer_slept() -> None:
+    now = [0.0]
+    watch = SleepWatch(clock=lambda: now[0])
+
+    now[0] = SleepWatch.TICK_S
+    watch.beat()
+    assert not watch.slept
+
+    now[0] += 34_000.0
+    watch.beat()
+    assert watch.slept
+
+
+def test_a_slow_step_is_not_sleep() -> None:
+    now = [0.0]
+    watch = SleepWatch(clock=lambda: now[0])
+
+    for _ in range(100):
+        now[0] += SleepWatch.TICK_S + 1.0
+        watch.beat()
+
+    assert not watch.slept
 
 
 def test_the_report_names_the_model_and_lists_violations() -> None:

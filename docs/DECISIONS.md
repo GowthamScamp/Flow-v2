@@ -1248,9 +1248,9 @@ Short ADR-style records of significant choices made during the production overha
 - **Decision:** once sent, a message's context block never changes, because the model's cache runs up to the first difference.
   The plan tool's own reply carries the new plan. On a local model, older context is cut down by rule, unless the user has
   chosen a model for summaries.
-- **Decision:** the coding prompt fell from 4,353 to under 2,300 characters, and tool schemas from 7,580 to under 6,500 with one
-  tool more. Tests hold both limits. Chat and research keep their fuller wording: the coding prompt alone carries the cost on
-  each step of a run.
+- **Decision:** the coding prompt fell from 4,353 to 2,317 characters, and tool schemas from 7,580 to 6,854 with one tool more
+  (6,088 without `plan`, which is what the size test counts). Tests limit the prompt to 2,600 and those schemas to 6,500. Chat
+  and research keep their fuller wording: the coding prompt alone carries the cost on each step of a run.
 - **Decision:** a turn's report is counted from the snapshots either side of it, never from what the model said it did, and
   offers Undo. The app says where commands run, in the top bar, because ADR-048 relies on it: on this computer, the command
   rules are questions about intent and not a boundary.

@@ -2,16 +2,24 @@
 
 from __future__ import annotations
 
+import asyncio
+import time
 from pathlib import Path
 
 import pytest
+from fastapi import HTTPException
 
 from app.agent.events import ChatMessage
+from app.api_code import _reserve_turn
 from app.checkpoints import CheckpointError, TurnCheckpoints, git_available
 from app.memory.db import SessionStore
 from app.memory.tree import BranchError
 from app.rewind import checkpoint_to_restore, restore_checkpoint
-from app.run_registry import begin_workspace_mutation, end_workspace_mutation
+from app.run_registry import (
+    begin_workspace_mutation,
+    end_workspace_mutation,
+    register_session_run,
+)
 
 pytestmark = pytest.mark.skipif(not git_available(), reason="git is not installed")
 
@@ -114,6 +122,65 @@ async def test_a_busy_workspace_refuses_and_changes_nothing(tmp_path: Path) -> N
     finally:
         end_workspace_mutation(key)
     assert (workspace / "a.txt").read_text(encoding="utf-8") == "second\n"
+
+
+@pytest.mark.asyncio
+async def test_a_preview_waits_for_another_preview(tmp_path: Path) -> None:
+    """Two at the same moment are not "another run": the second just comes second."""
+
+    store, session, workspace, _, runs = await _conversation(tmp_path)
+    first = begin_workspace_mutation(workspace)
+    assert first is not None
+    asyncio.get_running_loop().call_later(0.1, end_workspace_mutation, first)
+
+    *_, key = await _reserve_turn(store, session, runs[1], wait_s=5.0)
+
+    end_workspace_mutation(key)
+
+
+@pytest.mark.asyncio
+async def test_a_preview_gives_up_on_a_reservation_that_does_not_end(
+    tmp_path: Path,
+) -> None:
+    store, session, workspace, _, runs = await _conversation(tmp_path)
+    held = begin_workspace_mutation(workspace)
+    assert held is not None
+    try:
+        with pytest.raises(HTTPException) as refused:
+            await _reserve_turn(store, session, runs[1], wait_s=0.1)
+    finally:
+        end_workspace_mutation(held)
+    assert refused.value.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_rolling_back_never_waits(tmp_path: Path) -> None:
+    store, session, workspace, _, runs = await _conversation(tmp_path)
+    held = begin_workspace_mutation(workspace)
+    assert held is not None
+    try:
+        with pytest.raises(HTTPException) as refused:
+            await _reserve_turn(store, session, runs[1])
+    finally:
+        end_workspace_mutation(held)
+    assert refused.value.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_a_run_in_the_workspace_refuses_a_preview_at_once(tmp_path: Path) -> None:
+    store, session, workspace, _, runs = await _conversation(tmp_path)
+    release = asyncio.Event()
+    other_run = asyncio.create_task(release.wait())
+    register_session_run("another", other_run, workspace_root=workspace)
+    started = time.monotonic()
+    try:
+        with pytest.raises(HTTPException) as refused:
+            await _reserve_turn(store, session, runs[1], wait_s=30.0)
+    finally:
+        release.set()
+        await other_run
+    assert refused.value.status_code == 409
+    assert time.monotonic() - started < 5.0
 
 
 @pytest.mark.asyncio

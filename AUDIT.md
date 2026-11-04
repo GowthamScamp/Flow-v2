@@ -21,10 +21,10 @@ UX · **P3** polish. Every issue has an ID; `Status` is updated as phases land.
   The largest missing pieces are the Anthropic provider, chat branching and attachments, the real terminal and
   per-hunk review, the WebGL code graph, and the orchestrated research pipeline.
 
-**Status (2026-11-03).** 172 defects are logged (B-001 – B-172). B-131 – B-136 were found while building the
+**Status (2026-11-04).** 174 defects are logged (B-001 – B-174). B-131 – B-136 were found while building the
 owner's review of 2026-10-30 (ADR-040 – ADR-042), and B-137 – B-144 in its live runs with the owner's Tavily key,
 on OpenRouter and on a local `qwen3.5:2b`. B-145 is a set of dependency advisories published since the last audit.
-B-146 – B-150 were found reviewing the code map on a real repository (ADR-044), and B-151 – B-172 in the first
+B-146 – B-150 were found reviewing the code map on a real repository (ADR-044), and B-151 – B-174 in the first
 evaluation of the coding agent and in its plan (ADR-045 – ADR-053). All are fixed except:
 
 - B-029, the LICENSE, which is the owner's decision.
@@ -482,6 +482,8 @@ by a test that failed before the fix, or, for B-089, in the production build.
 | B-170 | P1 | Coding agent | Each plan update rewrote the turn's user message, so the model re-read every tool output of that turn after it: the longest wait there is on a CPU. | Reading `agent/loop.py` against the design document | `test_prompt_cache.py` | Fixed: once sent, a message's context never changes, and the plan tool's reply carries the new plan. |
 | B-171 | P2 | Coding agent | Compaction used the same local model by default, and its summary replaced the conversation in Ollama's one prompt cache, up to three times a turn. | Reading `ws.py` against the design document | `test_prompt_cache.py` | Fixed: on a local model, older context is cut down by rule unless a summary model is chosen. |
 | B-172 | P2 | Coding agent | A guessed path such as `/workspace/util.py` or `src/stats.py` failed every call, and small models kept guessing it after being told otherwise. | First evaluation runs after shortening the prompt | `test_imagined_paths.py` | Fixed: an imagined root is dropped, and a file that exists exactly once is found, saying which it used. |
+| B-173 | P2 | Coding agent | Two previews of a rewind or rollback at the same moment made the second say "Another run is changing this workspace", with no other run there. React opens the dialog twice in a development build, and the answer shown is the second one. | `test:dev` | `test_rewind.py` | Fixed: a preview waits for a short reservation to end. A run owning the workspace still refuses at once, and a rollback never waits. |
+| B-174 | P2 | Evaluation | A run the computer slept through was recorded as a result: 9.5 hours asleep read as a task timing out, because the clock keeps counting through sleep on Windows. | First full evaluation, on battery | `test_coding_evals.py` | Fixed: such a run is not recorded and the same command does it again, and the runner asks Windows not to sleep on idle. |
 
 ## 6. Spec gaps
 

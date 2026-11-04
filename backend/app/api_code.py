@@ -5,6 +5,7 @@ Mounted under ``/api/v1`` with the same bearer-token dependency as the rest.
 
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import Any
 
@@ -21,9 +22,13 @@ from .run_registry import (
     begin_workspace_mutation,
     end_workspace_mutation,
     session_run_active,
+    workspace_mutation_active,
 )
 
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_http_auth)])
+
+#: How long a preview waits for a short operation on the workspace to end.
+PREVIEW_WAIT_S = 10.0
 
 
 def _store() -> SessionStore:
@@ -31,9 +36,13 @@ def _store() -> SessionStore:
 
 
 async def _reserve_turn(
-    store: SessionStore, session_id: str, run_id: str
+    store: SessionStore, session_id: str, run_id: str, *, wait_s: float = 0.0
 ) -> tuple[ArtifactRow, str, str, str]:
-    """A turn's checkpoint, with the workspace reserved until the caller ends it."""
+    """A turn's checkpoint, with the workspace reserved until the caller ends it.
+
+    A run owning the workspace always refuses. ``wait_s`` only outlasts another
+    short reservation, such as a preview that opened at the same moment.
+    """
 
     session = await store.get_session(session_id)
     if session is None:
@@ -62,6 +71,12 @@ async def _reserve_turn(
             detail={"code": "session_busy", "message": "Stop the current run first."},
         )
     key = begin_workspace_mutation(root)
+    deadline = time.monotonic() + wait_s
+    while (
+        key is None and workspace_mutation_active(root) and time.monotonic() < deadline
+    ):
+        await asyncio.sleep(0.05)
+        key = begin_workspace_mutation(root)
     if key is None:
         raise HTTPException(
             status_code=409,
@@ -109,7 +124,9 @@ async def preview_rollback(
     """What rolling this turn back would change, without changing it."""
 
     store = _store()
-    checkpoint, commit, root, key = await _reserve_turn(store, session_id, run_id)
+    checkpoint, commit, root, key = await _reserve_turn(
+        store, session_id, run_id, wait_s=PREVIEW_WAIT_S
+    )
     after = checkpoint.metadata.get("after_commit")
     try:
         preview = await TurnCheckpoints(config_module.config.data_dir).preview(
