@@ -1,0 +1,9 @@
+kind = "bug_fix"
+language = "python"
+difficulty = "medium"
+padding_modules = 200
+judge = ["python", "-m", "pytest", "-q", "-x", "--no-header", "-p", "no:cacheprovider", "_hidden"]
+prompt = """
+Orders of 100 units or more should get the bulk discount, but an order of exactly
+100 units is charged full price. Find the code and fix it.
+"""

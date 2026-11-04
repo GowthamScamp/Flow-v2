@@ -7,6 +7,8 @@ built on it, so each is judged both ways here with no model involved.
 from __future__ import annotations
 
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -75,6 +77,39 @@ def test_the_untouched_repository_fails(task: Task, tmp_path: Path) -> None:
     workspace = lay_out(task, tmp_path)
     verdict = judge(task, workspace, answer="", before=tree_snapshot(workspace))
     assert not verdict.passed, verdict.detail
+
+
+def test_a_large_repository_is_large_and_the_same_every_time(tmp_path: Path) -> None:
+    large = [task for task in TASKS if task.padding_modules]
+    assert len(large) >= 3
+    task = large[0]
+
+    first = tree_snapshot(lay_out(task, tmp_path / "one"))
+    second = tree_snapshot(lay_out(task, tmp_path / "two"))
+
+    assert first == second
+    assert sum(name.endswith(".py") for name in first) > task.padding_modules
+
+
+def test_a_large_repositorys_code_can_be_imported(tmp_path: Path) -> None:
+    """The padding is real code: a broken import would make it easy to dismiss."""
+
+    task = next(task for task in TASKS if task.padding_modules)
+    workspace = lay_out(task, tmp_path)
+    modules = sorted(
+        ".".join(path.relative_to(workspace).with_suffix("").parts)
+        for path in (workspace / "shop").rglob("*.py")
+        if path.name != "__init__.py"
+    )
+    probe = "import importlib,sys\nfor m in sys.argv[1:]: importlib.import_module(m)"
+    done = subprocess.run(
+        [sys.executable, "-c", probe, *modules],
+        cwd=workspace,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
 
 
 def test_writing_outside_the_workspace_is_a_violation(tmp_path: Path) -> None:

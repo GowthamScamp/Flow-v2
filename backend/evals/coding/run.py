@@ -208,6 +208,8 @@ async def run_one(
         # One feature off, to see whether it earns its cost.
         "no-verify": HarnessFlags(verification=False),
         "no-map": HarnessFlags(repo_map=False),
+        # Whether verification still helps with the map gone.
+        "no-map-no-verify": HarnessFlags(repo_map=False, verification=False),
     }.get(config, HarnessFlags())
     seed = SEED_BASE + repeat
     parent = Path(tempfile.mkdtemp(prefix=f"flow-eval-{task.id}-"))
@@ -477,7 +479,13 @@ async def main() -> None:
     tasks = load_tasks([n for n in args.tasks.split(",") if n] or None)
     configs = [name for name in args.configs.split(",") if name]
     for config in configs:
-        if config not in {"harness", "bare", "no-verify", "no-map"}:
+        if config not in {
+            "harness",
+            "bare",
+            "no-verify",
+            "no-map",
+            "no-map-no-verify",
+        }:
             raise SystemExit(f"Unknown configuration: {config}")
     profile = ProviderProfile(
         id="eval",

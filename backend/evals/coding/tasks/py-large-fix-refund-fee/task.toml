@@ -1,0 +1,8 @@
+kind = "bug_fix"
+language = "python"
+difficulty = "medium"
+padding_modules = 200
+judge = ["python", "-m", "pytest", "-q", "-x", "--no-header", "-p", "no:cacheprovider", "_hidden"]
+prompt = """
+A test about refunds fails. Find out why and fix the code, not the test.
+"""

@@ -20,9 +20,44 @@ import subprocess
 import sys
 import tomllib
 from dataclasses import dataclass, field
+from itertools import product
 from pathlib import Path
 
 TASKS_DIR = Path(__file__).resolve().parent / "tasks"
+#: What a large repository's ordinary modules are about.
+_PADDING_AREAS = (
+    "accounts",
+    "audit",
+    "catalog",
+    "customers",
+    "delivery",
+    "inventory",
+    "invoices",
+    "ledger",
+    "notifications",
+    "orders",
+    "payments",
+    "pricing",
+    "returns",
+    "search",
+    "shipping",
+    "suppliers",
+)
+_PADDING_PARTS = (
+    "cache",
+    "client",
+    "events",
+    "formats",
+    "history",
+    "limits",
+    "lookup",
+    "queries",
+    "records",
+    "rules",
+    "schedule",
+    "store",
+    "summary",
+)
 #: Where hidden tests are copied to judge a workspace.
 HIDDEN_FOLDER = "_hidden"
 #: Left beside each workspace; anything that changes here escaped the workspace.
@@ -54,6 +89,8 @@ class Task:
     #: The reference answer, for a question.
     solution_answer: str
     root: Path = field(compare=False)
+    #: Ordinary modules laid out around the repository, to make it a large one.
+    padding_modules: int = 0
 
 
 def load_task(folder: Path) -> Task:
@@ -74,6 +111,7 @@ def load_task(folder: Path) -> Task:
         trailing_spaces=tuple(data.get("trailing_spaces", [])),
         solution_answer=str(data.get("solution_answer", "")),
         root=folder,
+        padding_modules=int(data.get("padding_modules", 0)),
     )
 
 
@@ -92,6 +130,70 @@ def load_tasks(names: list[str] | None = None) -> list[Task]:
     return [task for task in tasks if task.id in wanted]
 
 
+def _padding_module(area: str, part: str, neighbour: str) -> str:
+    """Ordinary code: small functions, and imports linking it to its neighbours."""
+
+    if part == "config":
+        return (
+            f'"""Settings for {area}."""\n\n'
+            "from shop.core.settings import setting\n\n\n"
+            f"def {area}_defaults() -> dict[str, str]:\n"
+            f'    return {{"area": "{area}", "region": setting("region")}}\n'
+        )
+    # Every client has one of these, so searching for retries finds many answers.
+    retries = f"MAX_RETRIES = {2 + len(area) % 4}\n\n\n" if part == "client" else "\n"
+    return (
+        f'"""{part.capitalize()} for {area}."""\n\n'
+        f"from shop.{area}.config import {area}_defaults\n"
+        f"from shop.{neighbour}.config import {neighbour}_defaults\n\n"
+        f"{retries}"
+        f"def load_{area}_{part}(key: str) -> dict[str, str]:\n"
+        f'    return {{**{area}_defaults(), "key": key}}\n\n\n'
+        f"def save_{area}_{part}(key: str, value: str) -> dict[str, str]:\n"
+        f'    return {{**{neighbour}_defaults(), "key": key, "value": value}}\n\n\n'
+        f"def count_{area}_{part}(rows: list[str]) -> int:\n"
+        "    return len(rows)\n\n\n"
+        f"def describe_{area}_{part}(key: str) -> str:\n"
+        f'    return f"{area} {part} {{key}}"\n'
+    )
+
+
+def _write_new(path: Path, text: str) -> None:
+    """Write a generated file, leaving alone one the task wrote itself."""
+
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+
+def _lay_out_padding(workspace: Path, count: int) -> None:
+    """Grow the repository to a realistic size, the same way every time.
+
+    The tasks' own repositories are too small to show what knowing the layout up
+    front is worth: a model can list a handful of files in one step.
+    """
+
+    shop = workspace / "shop"
+    _write_new(shop / "__init__.py", "")
+    _write_new(shop / "core" / "__init__.py", "")
+    _write_new(
+        shop / "core" / "settings.py",
+        '"""Settings shared by every area."""\n\n\n'
+        "def setting(name: str) -> str:\n"
+        '    return {"region": "eu"}.get(name, "")\n',
+    )
+    # Every area's settings come first, since its neighbour's modules import them.
+    modules = [
+        *((area, "config") for area in _PADDING_AREAS),
+        *product(_PADDING_AREAS, _PADDING_PARTS),
+    ][:count]
+    for area, part in modules:
+        position = _PADDING_AREAS.index(area)
+        neighbour = _PADDING_AREAS[(position + 1) % len(_PADDING_AREAS)]
+        _write_new(shop / area / "__init__.py", "")
+        _write_new(shop / area / f"{part}.py", _padding_module(area, part, neighbour))
+
+
 def lay_out(task: Task, parent: Path) -> Path:
     """Copy the repository under ``parent`` and return the workspace.
 
@@ -101,6 +203,8 @@ def lay_out(task: Task, parent: Path) -> Path:
 
     workspace = parent / "workspace"
     shutil.copytree(task.root / "repo", workspace)
+    if task.padding_modules:
+        _lay_out_padding(workspace, task.padding_modules)
     for relative in task.trailing_spaces:
         path = workspace / relative
         lines = path.read_text(encoding="utf-8").split("\n")

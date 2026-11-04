@@ -1,0 +1,11 @@
+kind = "ask"
+language = "python"
+difficulty = "medium"
+mode = "question"
+padding_modules = 200
+answer_must_contain = ["card_gateway.py", "7"]
+solution_answer = "7 attempts, set by CARD_CHARGE_ATTEMPTS in shop/payments/card_gateway.py."
+prompt = """
+How many times do we try a declined card charge before giving up, and which file
+sets that? Do not change anything; just tell me.
+"""
