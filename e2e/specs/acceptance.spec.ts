@@ -362,6 +362,48 @@ test.describe("acceptance (scripted model)", () => {
     });
   });
 
+  test("code: a run keeps its folder from other code, and only from code", async ({
+    browser,
+    request,
+  }) => {
+    await withToolPermissions(request, { write_file: "ask" }, async () => {
+      const viewport = { width: 1280, height: 800 };
+      const first = await openApp(browser, viewport, "light");
+      await first.page.goto("/coding/new");
+      await sendPrompt(first.page, "Explore this project, then write a short note.");
+      const dialog = first.page.getByRole("dialog");
+      await dialog.waitFor({ timeout: 30_000 });
+
+      const second = await openApp(browser, viewport, "light");
+      const chat = await openApp(browser, viewport, "light");
+      try {
+        // A second agent in this folder is refused, and the composer comes back.
+        await second.page.goto("/coding/new");
+        await sendPrompt(second.page, "List the files.");
+        await expect(second.page.locator(".conversation-scroll")).toContainText(
+          "Another conversation is working in this folder",
+        );
+        await expect(second.page.locator(".composer-stop")).toHaveCount(0);
+        await expect(second.page.locator(".pending-reply")).toHaveCount(0);
+
+        // A chat touches no files, so it has nothing to wait for.
+        await chat.page.goto("/chat/new");
+        await sendPrompt(chat.page, "Say hello.");
+        await waitForRunToFinish(chat.page, 30_000);
+        await expect(chat.page.locator(".markdown-message").first()).toBeVisible();
+        await expect(chat.page.locator(".conversation-scroll")).not.toContainText(
+          "Another conversation",
+        );
+      } finally {
+        await chat.context.close();
+        await second.context.close();
+        await dialog.locator(".approval-reject").click();
+        await waitForRunToFinish(first.page);
+        await first.context.close();
+      }
+    });
+  });
+
   test("code: rewinding takes back the files and the conversation", async ({
     browser,
     request,

@@ -229,6 +229,14 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
 
 ### Fixed
 
+- **A closed lid no longer reads as a frozen app (B-176).** The stall watchdog reported sleep as "the event loop
+  was blocked", because on Windows the clock keeps counting through it. The long-open 44-minute freeze (B-059) was
+  the same thing: the computer was asleep, as the Windows power log shows.
+- A command that leaves a child running now releases its output pipes when it ends (B-177).
+- A plain chat or research run no longer waits for a coding run in the selected folder (B-178).
+- When a second coding conversation is refused because another is working in the folder, its composer comes back,
+  instead of staying on Stop and "Thinking…" (B-179).
+- The screen audit fails on a screen it could not reach, rather than recording it and passing (B-180).
 - Research, found in live runs (B-137 – B-144):
   - an answer the model did not write is the sources' own words, cited,
     instead of a false "No source could be read";

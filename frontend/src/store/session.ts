@@ -1524,8 +1524,10 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
     }
 
     case "error": {
+      // Refused for another conversation's run: this one never started, so nothing
+      // further will end the turn, whatever the person may try again later.
       const terminal =
-        ev.retryable === false
+        ev.retryable === false || ev.code === "workspace_busy"
           ? { busy: false, stopping: false, agentState: "idle" as AgentState }
           : {};
       // A duplicate only within this turn. Matching the whole conversation hid

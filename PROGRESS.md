@@ -36,8 +36,7 @@ with a paid model themselves.
 
 Open items need the owner: a LICENSE (B-029), the version bump, a code-signing certificate, a push for
 hosted CI, and the strong-model run on OpenRouter, which the owner is doing themselves (tasks 1.4 and 2.3
-live checks). B-059 stays
-open until it recurs under the stall watchdog.
+live checks). B-059 is closed: every freeze it recorded was the computer asleep.
 
 ## Execution ledger
 
@@ -302,8 +301,8 @@ and the top-bar meter removed.
     `styles/media-order.test.ts` now guards every stylesheet), B-057 (a stalled model call could
     hold a research run past its time budget), B-058 (Ollama reserved the model's maximum context
     on every call) and the rest of B-035 (top bar actions off-screen at 360px).
-  - B-059 is open. In live Ollama runs the backend's event loop froze for 44 minutes, and the freeze
-    did not reproduce offline. A stall watchdog (`app/stall_watchdog.py`) now records the cause.
+  - B-059 was open then. In live Ollama runs the backend seemed to freeze for 44 minutes, and it did not
+    reproduce offline. Closed on 2026-11-05: the computer was asleep (see AUDIT.md).
   - **9.4 Acceptance:**
     - scripted model: `e2e/specs/acceptance.spec.ts` covers branching, attachments, search,
       export/import, navigation and the code graph on a real codebase;

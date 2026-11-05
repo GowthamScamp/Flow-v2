@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import os
 from collections.abc import AsyncIterator
+from contextlib import aclosing
 from pathlib import Path
 
 from .base import DEFAULT_TIMEOUT_S, BoundedText, ExecResult, OutputChunk, Sandbox
@@ -93,10 +94,13 @@ class LocalSandbox(Sandbox):
         self._last_proc = proc
         job = contain(proc.pid)
         try:
-            async for chunk in stream_process(proc, timeout_s):
-                if chunk.stream == "_timeout":
-                    self._last_timed_out = True
-                yield chunk
+            # Closed before end_command, which reads the same pipes: if whoever is
+            # reading this stops early, its readers would otherwise still be running.
+            async with aclosing(stream_process(proc, timeout_s)) as chunks:
+                async for chunk in chunks:
+                    if chunk.stream == "_timeout":
+                        self._last_timed_out = True
+                    yield chunk
         finally:
             await end_command(proc, job)
             self._last_exit_code = proc.returncode

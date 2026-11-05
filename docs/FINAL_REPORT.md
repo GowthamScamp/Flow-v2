@@ -64,10 +64,10 @@ production hides.
 
 - **Defects:** every one is fixed, except two:
   - B-029, the LICENSE, is the owner's decision.
-  - B-059 is open (see 2.4).
+  - B-059 was open then, and was closed on 2026-11-05 (see 2.4).
 - **Final review finds:** B-060 to B-065, all fixed (section 2.7).
 - **Second review finds:** B-066 to B-082, all fixed (section 2.8).
-- **Phase 9 finds:** the run found B-053 to B-059 and fixed all but B-059:
+- **Phase 9 finds:** the run found B-053 to B-059 and fixed all but B-059, closed later as the computer asleep:
   - OpenRouter rejected models that take no `temperature`;
   - a spurious storage error on every launch;
   - the eval labelled every run "limited";
@@ -101,7 +101,7 @@ A 2B model shows that the flows work end to end, but it cannot show answer quali
 | Code: fix a bug and add tests in a scratch project | The turn completed without errors: 14 tool calls (`list_dir`, `read_file`, `edit_file`, `run_tests`). Both edits went through diff review with the original and proposed text. The denied `git` tool was never called. The model's own tests failed (it forgot an import). Rolling back the turn restored every project file exactly. |
 | Research, no search profile | Completed. Labelled "Limited sources" in the run and the report, marked "Model knowledge — not verified", and ended with "Limitations and confidence". |
 | Research, local SearXNG | Completed through route → plan → research → reflect → synthesize, using `web_search` and `fetch_page`. The model saved no evidence notes, so the report says so honestly instead of citing anything. |
-| Research resume | Stopping mid-research offered a resume, and resuming continued the pending sub-questions. Twice the resumed turn froze the backend's event loop for 44 minutes, right after a worker read a 1.1 MB page (B-059, open). The same sequence ran cleanly offline through the real server, so a stall watchdog now records the cause on the next occurrence. The owner is re-testing local runs. |
+| Research resume | Stopping mid-research offered a resume, and resuming continued the pending sub-questions. Twice the resumed turn seemed to freeze the backend for 44 minutes (B-059). It was later found that the computer was asleep both times, and the same sequence ran cleanly offline through the real server. |
 
 The research eval (pipeline against the old single loop) needs a live model and has not been run. See
 section 4.
@@ -195,8 +195,8 @@ test written to fail first:
 
 Re-checked and unchanged: the price table (Sonnet 5.5 cache reads are $0.10, 0.05× input, on the live
 pricing page), the SSRF guard, authentication, migration backups, import validation, attachments and the
-desktop IPC guards. B-059 stays open: the page from the frozen run extracts in 3.9 s on its own, which
-rules out the extractor and the other candidates; the watchdog's stack dump will name the cause.
+desktop IPC guards. B-059 stayed open then: the page from the frozen run extracts in 3.9 s on its own, which
+ruled out the extractor and the other candidates. It closed on 2026-11-05: the computer was asleep.
 
 `scripts/verify.py --browser` now also runs the development-build acceptance specs in CI, on Windows and
 Linux. The Windows runs pass here; Linux has not been run.
@@ -762,11 +762,9 @@ What was built, from the approved plan:
 
 **Known limitations**
 
-- **B-059:** in two live Ollama runs, a resumed research turn froze the backend's event loop for 44
-  minutes. It is open:
-  - The same page and the same stop-and-resume sequence run cleanly offline through the real server.
-  - Since this fix, any freeze of 30 s or more writes every thread's stack to `logs/stall-*.log`, so
-    the next occurrence will name its cause.
+- **B-059:** in two live Ollama runs, a resumed research turn seemed to freeze the backend for 44
+  minutes. Closed on 2026-11-05: the computer was asleep both times, on a flat battery and a closed lid,
+  as the Windows System log shows. The stall watchdog added to find the cause now tells the two apart.
 - **Research deadlines** (ADR-040): every stage has its own deadline and a result made by code if it
   runs out, so a slow model gives a thinner answer, never a late one. A provider that ignores a
   cancelled request may still bill for it.

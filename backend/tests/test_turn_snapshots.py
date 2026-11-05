@@ -29,6 +29,7 @@ from app.tools.code.read_file import ReadFileTool
 from app.tools.code.run_command import RunCommandTool
 from app.tools.code.write_file import WriteFileTool
 from app.tools.registry import ToolRegistry
+from app.ws import _folder_held_by_run
 
 needs_git = pytest.mark.skipif(not git_available(), reason="git is not installed")
 
@@ -58,6 +59,14 @@ async def test_a_second_run_in_the_same_folder_is_refused(tmp_path: Path) -> Non
         for task in (first, second, elsewhere, nowhere):
             task.cancel()
         await asyncio.gather(first, second, elsewhere, nowhere, return_exceptions=True)
+
+
+def test_only_a_coding_run_keeps_its_folder() -> None:
+    assert _folder_held_by_run("coding", "C:/work") == "C:/work"
+    assert _folder_held_by_run("coding", None) is None
+    # They have the selected workspace on record, and never touch it (B-178).
+    assert _folder_held_by_run("chat", "C:/work") is None
+    assert _folder_held_by_run("research", "C:/work") is None
 
 
 @pytest.mark.asyncio

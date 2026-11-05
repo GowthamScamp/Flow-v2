@@ -151,8 +151,11 @@ async def test_a_command_with_a_leftover_child_releases_its_pipes(
     await box.run("sleep 60 & echo started", timeout_s=45)
     process = box._last_proc
     assert process is not None
-    # wait() only returns once the pipes have closed: nothing is left to clean up.
-    await asyncio.wait_for(process.wait(), timeout=0.1)
+    # Not wait(): it returns at once for a process that has already exited, whatever
+    # its pipes are doing. Left open, they outlive the event loop in a test run.
+    assert process.stdout is not None and process.stderr is not None
+    assert process.stdout.at_eof()
+    assert process.stderr.at_eof()
 
 
 @pytest.mark.asyncio

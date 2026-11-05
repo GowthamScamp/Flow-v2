@@ -54,3 +54,38 @@ def test_a_responsive_loop_leaves_no_trace(
 
     assert not list(tmp_path.glob("stall-*.log"))
     assert not [r for r in caplog.records if r.name == "app.stall_watchdog"]
+
+
+def test_a_computer_that_slept_is_not_a_frozen_loop(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """On Windows the clock keeps counting through sleep (B-059, B-176)."""
+
+    asleep = [0.0]
+
+    def clock() -> float:
+        return time.monotonic() + asleep[0]
+
+    async def run() -> None:
+        watchdog = LoopWatchdog(
+            asyncio.get_running_loop(),
+            tmp_path,
+            threshold=0.3,
+            interval=0.05,
+            clock=clock,
+        )
+        watchdog.start()
+        try:
+            await asyncio.sleep(0.2)
+            asleep[0] += 1_052.0
+            await asyncio.sleep(0.4)
+        finally:
+            watchdog.stop()
+
+    with caplog.at_level(logging.INFO, logger="app.stall_watchdog"):
+        asyncio.run(run())
+
+    assert not list(tmp_path.glob("stall-*.log"))
+    records = [r for r in caplog.records if r.name == "app.stall_watchdog"]
+    assert [r.levelno for r in records] == [logging.INFO]
+    assert "1052 s" in records[0].getMessage()

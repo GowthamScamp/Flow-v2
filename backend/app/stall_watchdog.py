@@ -1,14 +1,17 @@
 """Event-loop stall watchdog.
 
 One synchronous call stuck on the event loop freezes every session at once: no
-model stream, timer, timeout or log line moves until it returns. A live run
-once froze that way for 44 minutes and left nothing to say why (B-059).
+model stream, timer, timeout or log line moves until it returns.
 
 A daemon thread pings the loop. When a ping goes unanswered for ``threshold``
 seconds it writes every thread's stack to ``logs/stall-<time>.log`` -- straight
 to the file, so a stall inside logging itself cannot block the dump. When the
 loop answers again it logs how long the stall lasted, with those stacks, so
 the cause also reaches ``backend.log`` and the diagnostics export.
+
+A computer asleep looks the same from inside, because on Windows the clock keeps
+counting through sleep. Every freeze this watchdog was built to explain turned out
+to be that (B-059), so a pause this thread shared is not reported as a stall.
 """
 
 from __future__ import annotations
@@ -19,6 +22,7 @@ import faulthandler
 import logging
 import threading
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -41,12 +45,14 @@ class LoopWatchdog:
         *,
         threshold: float = DEFAULT_THRESHOLD_S,
         interval: float = 1.0,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._loop = loop
         self._directory = directory
         self._threshold = threshold
         self._interval = interval
-        self._last = time.monotonic()
+        self._clock = clock
+        self._last = clock()
         self._stop = threading.Event()
         self._thread = threading.Thread(
             target=self._run, name="flow-loop-watchdog", daemon=True
@@ -61,18 +67,33 @@ class LoopWatchdog:
             self._thread.join(timeout=5)
 
     def _beat(self) -> None:
-        self._last = time.monotonic()
+        self._last = self._clock()
 
     def _run(self) -> None:
         stalled = False
         stalled_since = 0.0
         dump: Path | None = None
+        tick = self._clock()
         while not self._stop.wait(self._interval):
             try:
                 self._loop.call_soon_threadsafe(self._beat)
             except RuntimeError:
                 return  # the loop has closed
-            silent = time.monotonic() - self._last
+            now = self._clock()
+            paused = now - tick
+            tick = now
+            # This thread does not need the loop. If it went unheard too, the loop
+            # did not stall: nothing here was running, and its stacks would say
+            # nothing about why.
+            if paused >= self._threshold:
+                self._last = now
+                _log.info(
+                    "Nothing in this process ran for %.0f s: the computer slept, "
+                    "or something held the interpreter.",
+                    paused,
+                )
+                continue
+            silent = now - self._last
             if not stalled and silent >= self._threshold:
                 stalled, stalled_since = True, self._last
                 dump = self._dump(silent)

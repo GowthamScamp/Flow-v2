@@ -680,6 +680,16 @@ class _LocalModel:
     prepare: bool
 
 
+def _folder_held_by_run(mode: str, workspace: str | None) -> str | None:
+    """The folder a run keeps to itself: only a coding run changes files.
+
+    A chat or research conversation has the selected workspace on record but never
+    touches it, so it neither waits for a coding run there nor holds one up.
+    """
+
+    return workspace if mode == "coding" else None
+
+
 def _conversation_reasoning(
     conversation: ConversationSettings | None, profile: ProviderProfile | None
 ) -> ReasoningOptions | None:
@@ -4091,7 +4101,7 @@ async def chat_socket(ws: WebSocket) -> None:
                             register_session_run(
                                 session_id,
                                 task,
-                                workspace_root=workspace,
+                                workspace_root=_folder_held_by_run(mode, workspace),
                                 cancel=conn.stop,
                                 approval=conn.resolve_approval,
                                 run_id=run_id,
@@ -4150,7 +4160,7 @@ async def chat_socket(ws: WebSocket) -> None:
                                 register_session_run(
                                     session_id,
                                     task,
-                                    workspace_root=workspace,
+                                    workspace_root=_folder_held_by_run(mode, workspace),
                                     cancel=conn.stop,
                                     approval=conn.resolve_approval,
                                     run_id=run_id,

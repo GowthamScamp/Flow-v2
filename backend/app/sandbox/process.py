@@ -9,7 +9,7 @@ import re
 import signal
 import subprocess
 import sys
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from typing import TypedDict
 from urllib.parse import urlsplit
 
@@ -22,7 +22,8 @@ from .job import CommandJob
 _QUIET_AFTER_EXIT_S = 1.0
 _MOST_AFTER_EXIT_S = 10.0
 #: How often a command is checked for having exited while it prints nothing.
-#: ``proc.wait()`` cannot say: it only returns once the pipes have closed.
+#: A ``proc.wait()`` begun before it exits cannot say: it only returns once the
+#: pipes have closed.
 _EXIT_POLL_S = 0.1
 _PIPES_CLOSE_S = 2.0
 
@@ -174,16 +175,32 @@ async def end_command(proc: asyncio.subprocess.Process, job: CommandJob | None) 
     elif sys.platform != "win32":
         with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(proc.pid, signal.SIGKILL)
-    # With nothing left holding them the pipes close now. Waiting for that releases
-    # them here, rather than whenever the event loop next gets to it.
+    await _until_pipes_close(proc)
+
+
+async def _until_pipes_close(proc: asyncio.subprocess.Process) -> None:
+    """Release a finished command's pipes here, not whenever the loop next gets to it.
+
+    With nothing left holding them they close now, and reading to the end is what
+    shows it: ``proc.wait()`` returns at once for a process that has already exited,
+    whatever its pipes are doing. What is left to read has already been given up on.
+    """
+
+    async def read_to_end(reader: asyncio.StreamReader) -> None:
+        while await reader.read(8192):
+            pass
+
+    readers = [reader for reader in (proc.stdout, proc.stderr) if reader is not None]
     with contextlib.suppress(TimeoutError, ProcessLookupError):
-        await asyncio.wait_for(proc.wait(), timeout=_PIPES_CLOSE_S)
+        async with asyncio.timeout(_PIPES_CLOSE_S):
+            await asyncio.gather(*(read_to_end(reader) for reader in readers))
+            await proc.wait()
 
 
 async def stream_process(
     proc: asyncio.subprocess.Process,
     timeout_s: int | float,
-) -> AsyncIterator[OutputChunk]:
+) -> AsyncGenerator[OutputChunk, None]:
     """Interleave output using a true wall-clock deadline.
 
     The former implementation applied ``timeout_s`` to every individual read,

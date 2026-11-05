@@ -173,6 +173,14 @@ class Recorder {
     expect(overflowing).toEqual([]);
   }
 
+  /** Fail on a screen that was never reached: its picture shows something else. */
+  expectEveryScreenReached(): void {
+    const missed = this.records.flatMap((record) =>
+      record.error ? [`${record.screen}: ${record.error}`] : [],
+    );
+    expect(missed).toEqual([]);
+  }
+
   save(name = "report.json"): void {
     const dir = path.join(OUT, this.combo);
     mkdirSync(dir, { recursive: true });
@@ -210,6 +218,7 @@ test.describe("screenshot and console audit", () => {
         recorder.save("report-onboarding.json");
         await app.context.close();
         recorder.expectNoOverflow();
+        recorder.expectEveryScreenReached();
       });
     }
   }
@@ -320,11 +329,10 @@ test.describe("screenshot and console audit", () => {
             await sendPrompt(page, "Please write a short note.");
             await page.getByRole("dialog").waitFor({ timeout: 30_000 });
           });
-          await page
-            .getByRole("button", { name: "Reject", exact: true })
-            .click({ timeout: 5_000 })
-            .catch(() => undefined);
-          await waitForRunToFinish(page, 60_000).catch(() => undefined);
+          // Each diff section has a Reject of its own, so this names the dialog's.
+          // Left unanswered, the run keeps the folder for ten minutes (B-180).
+          await page.locator(".approval-reject").click({ timeout: 5_000 });
+          await waitForRunToFinish(page, 60_000);
 
           await shot("44-error", async () => {
             await settle(page, "/chat/new");
@@ -336,6 +344,7 @@ test.describe("screenshot and console audit", () => {
           await app.context.close();
         }
         recorder.expectNoOverflow();
+        recorder.expectEveryScreenReached();
       });
     }
   }

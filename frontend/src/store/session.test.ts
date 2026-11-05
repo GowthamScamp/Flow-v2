@@ -191,6 +191,22 @@ describe("errors", () => {
 
     expect(state.timeline.filter((item) => item.kind === "error")).toHaveLength(1);
   });
+
+  it("gives the composer back when another conversation holds the folder", () => {
+    // B-179. The server can retry nothing here: the run never started, so no later
+    // event would ever end the turn, and the composer stayed on Stop for good.
+    let state: State = { ...useSession.getState(), timeline: [], busy: true };
+    state = apply(state, { type: "prompt_started", text: "List the files" });
+    state = apply(state, {
+      type: "error",
+      code: "workspace_busy",
+      message: "Another conversation is working in this folder.",
+      retryable: true,
+    });
+
+    expect(state.busy).toBe(false);
+    expect(state.timeline.map((item) => item.kind)).toEqual(["user", "error"]);
+  });
 });
 
 describe("conversation mode", () => {
