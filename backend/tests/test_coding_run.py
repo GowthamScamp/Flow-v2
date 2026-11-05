@@ -211,8 +211,10 @@ async def test_the_bare_loop_does_not_ask_again_after_an_empty_reply(
 
 def test_every_safeguard_is_on_unless_something_turns_it_off() -> None:
     flags = HarnessFlags()
-    assert flags.repo_map and flags.verification and flags.repeat_guard
+    assert flags.verification and flags.repeat_guard
     assert flags.compaction and flags.recovery
+    # Not a safeguard any more: the map is off unless a setting asks for it.
+    assert not flags.repo_map
     assert not any(
         (
             BARE_LOOP.repo_map,

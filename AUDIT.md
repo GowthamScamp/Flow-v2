@@ -21,11 +21,11 @@ UX · **P3** polish. Every issue has an ID; `Status` is updated as phases land.
   The largest missing pieces are the Anthropic provider, chat branching and attachments, the real terminal and
   per-hunk review, the WebGL code graph, and the orchestrated research pipeline.
 
-**Status (2026-11-04).** 174 defects are logged (B-001 – B-174). B-131 – B-136 were found while building the
+**Status (2026-11-05).** 175 defects are logged (B-001 – B-175). B-131 – B-136 were found while building the
 owner's review of 2026-10-30 (ADR-040 – ADR-042), and B-137 – B-144 in its live runs with the owner's Tavily key,
 on OpenRouter and on a local `qwen3.5:2b`. B-145 is a set of dependency advisories published since the last audit.
-B-146 – B-150 were found reviewing the code map on a real repository (ADR-044), and B-151 – B-174 in the first
-evaluation of the coding agent and in its plan (ADR-045 – ADR-053). All are fixed except:
+B-146 – B-150 were found reviewing the code map on a real repository (ADR-044), and B-151 – B-175 in the first
+evaluation of the coding agent and in its plan (ADR-045 – ADR-054). All are fixed except:
 
 - B-029, the LICENSE, which is the owner's decision.
 - B-114 and B-145's Pillow, an accepted exception that no code path reaches, until fastembed allows Pillow 13.
@@ -484,6 +484,7 @@ by a test that failed before the fix, or, for B-089, in the production build.
 | B-172 | P2 | Coding agent | A guessed path such as `/workspace/util.py` or `src/stats.py` failed every call, and small models kept guessing it after being told otherwise. | First evaluation runs after shortening the prompt | `test_imagined_paths.py` | Fixed: an imagined root is dropped, and a file that exists exactly once is found, saying which it used. |
 | B-173 | P2 | Coding agent | Two previews of a rewind or rollback at the same moment, or a rewind arriving during one, said "Another run is changing this workspace" with no other run there. React opens the dialog twice in a development build, which is how it showed. | `test:dev` | `test_rewind.py` | Fixed: a preview and a rewind outlast a short reservation (`reserve_workspace`). A run owning the workspace still refuses at once, and the Undo rollback never waits. |
 | B-174 | P2 | Evaluation | A run the computer slept through was recorded as a result: 9.5 hours asleep read as a task timing out, because the clock keeps counting through sleep on Windows. | First full evaluation, on battery | `test_coding_evals.py` | Fixed: such a run is not recorded and the same command does it again, and the runner asks Windows not to sleep on idle. |
+| B-175 | P1 | Coding agent | The repository map, on by default, lists about 38 of 220 files and no tests, and it lost more tasks than it won. On a failing test, all three runs with the map made no edit in 14-20 steps, two of them trying a `shop/tests` folder that does not exist, while all three without it fixed the bug. | The evaluation's large repositories | `test_repo_map.py`, `acceptance.spec.ts` | Fixed: off by default, with existing installs moved once (ADR-054). The switch stays, and a map that says what it leaves out is a lead for later. |
 
 ## 6. Spec gaps
 

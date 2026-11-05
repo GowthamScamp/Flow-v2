@@ -2186,7 +2186,7 @@ export interface components {
             auto_update: boolean;
             /**
              * Repo Map
-             * @default true
+             * @default false
              */
             repo_map: boolean;
         };

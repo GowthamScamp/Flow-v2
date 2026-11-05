@@ -113,8 +113,12 @@ command. Keep the computer plugged in: the runner asks Windows not to sleep on i
 wins. A run the computer slept through is not recorded, so the same command does it again. Tasks are folders in `evals/coding/tasks/`, each with a repository, tests the agent never sees, and a solution that
 proves it can be solved. The configurations are:
 
-- `harness`: everything on.
+- `harness`: what the app ships.
 - `bare`: the same model and tools with no safeguards, which is what every claim is measured against.
-- `no-verify` and `no-map`: one feature off, to see whether it earns its cost.
+- `no-verify` and `with-map`: one thing changed from what ships, to see what it earns or costs.
+
+Three tasks (`py-large-*`) grow to about 220 Python files, because a repository of a dozen files cannot show what knowing the
+layout is worth. Compare setups run by run, on the same task and seed, and not only by their totals: the first totals here
+suggested the repository map cost tokens, and one long run was the whole of it.
 
 Keep a prompt or tool description change only if the evals hold. Every real failure should become a task.

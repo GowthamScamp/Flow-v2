@@ -696,7 +696,7 @@ Short ADR-style records of significant choices made during the production overha
 
 ## ADR-033 — A repository map in the coding agent's instructions
 
-- **Status:** Implemented (2026-10-17).
+- **Status:** Implemented (2026-10-17). Its default was reversed by ADR-054: the map is now off unless asked for.
 - **Context:** A coding agent spends its first tool calls finding its way around (listing folders,
   grepping for entry points). The code graph already knows the layout.
 - **Decision:** when the graph is ready at the first turn (waiting at most 2.5 s), the agent's system
@@ -1257,3 +1257,24 @@ Short ADR-style records of significant choices made during the production overha
 - **Decision:** a project's own commands come from `.codechat/commands` and `.claude/commands`. A built-in keeps its name, a
   link is not followed, and a command only reaches the model when the person chooses it. `CODE_CHAT.md` is read first among rules
   files, and `/init` writes it.
+
+## ADR-054 — The repository map is off by default; verification stays
+
+- **Status:** Implemented (2026-11-05). Reverses the default in ADR-033.
+- **Context:** the plan required each safeguard to show a benefit or be slimmed or removed, and the baseline left these two
+  under review. The first comparison could not judge the map, since every repository had 14 files or fewer. So three tasks of about
+  220 files were added, along with the setup it lacked: map and verification both off. See
+  [the report](evals/2026-11-05-coding-comparison.md): 168 runs on `qwen3.5:2b`.
+- **Decision:** the map is off by default. Run by run, map off alone passed 15 times and map on alone 5. It lists about 38 of 220
+  files and no tests. On a failing test, all three map-on runs edited nothing in 14-20 steps, two of them trying a folder that does not
+  exist, and all three map-off runs fixed it in 6-9. The likely cause, not proven, is that a small model takes the list for the whole
+  project. The map also doubles the time to the first answer on a large repository.
+- **Decision:** the switch stays in Settings > Code graph, because the map did find one answer faster in a large repository, and a
+  stronger model may use it better. Settings schema 15 moves existing installs to the new default once: the whole payload is
+  saved, so a stored `true` is almost always the old default written down and not a choice.
+- **Decision:** verification stays on. Passing 9 runs that its absence failed against 3 the other way is not conclusive. But it gains
+  both with and without the map, passes the task built for it, costs about 7 s of checks a run, and shows the person the
+  result instead of asking them to trust a sentence.
+- **Consequences:** `harness` in the evals now means what ships, and `with-map` replaces `no-map`. The bare loop still ties the shipped
+  agent on task success, so the remaining safeguards have not shown a gain in tasks passed. They stay until they are measured alone,
+  because some exist for long sessions these short tasks never reach. No cloud model was measured, and the default applies to them too.

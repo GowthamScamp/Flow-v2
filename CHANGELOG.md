@@ -30,6 +30,10 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
 
 ### Changed
 
+- **The repository map is off by default (ADR-054).** Measured over 168 runs on a small
+  local model, it lost more tasks than it won and doubled the first answer's wait on a large
+  repository ([the report](docs/evals/2026-11-05-coding-comparison.md)). Settings > Code graph
+  turns it on, and an existing install is moved to the new default once.
 - **Edits forgive what small models get wrong (ADR-052):** trailing spaces, indentation,
   and small differences when one place clearly fits. A miss shows the closest real text,
   and a success shows the changed lines, so neither costs a step reading.

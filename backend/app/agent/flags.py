@@ -1,6 +1,6 @@
 """Which of the harness's safeguards are on.
 
-Everything is on in the app. The coding evals switch them off to measure what
+The defaults are what the app ships. The coding evals change them to measure what
 each one earns (the design's "bare loop" baseline and its on/off comparisons):
 a safeguard that moves nothing is complexity to remove.
 """
@@ -12,8 +12,9 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class HarnessFlags:
-    #: The repository map in the instructions (ADR-033).
-    repo_map: bool = True
+    #: The repository map in the instructions (ADR-033). Off, as it is in the app's
+    #: settings: measured, it costs more than it gives (ADR-054).
+    repo_map: bool = False
     #: The project's checks after a turn that edited files, with failures sent
     #: back to the model.
     verification: bool = True

@@ -352,10 +352,10 @@ in Settings > Code graph, and the agent's own edits are applied either way. The
 agent gains a `graph_query` tool for structural questions — where something is
 defined, what calls it, what a file imports and who imports it, how two things
 connect, what breaks if it changes, where the churn is — and prefers it over
-repeated text searches. Once the graph is ready, each coding conversation also
-starts with a short **repository map** (the most-connected files and their main
-definitions, about 1,500 tokens), so the agent knows the layout before it reads
-anything; Settings > Code graph switches it off. The coding composer offers
+repeated text searches. Settings > Code graph can also start each coding conversation
+with a **repository map** (the most-connected files and their main definitions, about
+1,500 tokens). It is off by default, because on a small local model it lost more tasks
+than it won ([the measurements](docs/evals/2026-11-05-coding-comparison.md)). The coding composer offers
 `/fix`, `/review`, `/explain`, `/tour`, `/init` (writes `CODE_CHAT.md`, which every run
 then reads), `/compact` and `/clear`, and your own from `.codechat/commands/*.md` or
 `.claude/commands/*.md`. The Graph panel has two tabs, and

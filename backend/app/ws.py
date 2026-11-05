@@ -3633,7 +3633,8 @@ async def chat_socket(ws: WebSocket) -> None:
     if (
         graph_runtime is not None
         and workspace
-        and (app_settings is None or app_settings.code_graph.repo_map)
+        and app_settings is not None
+        and app_settings.code_graph.repo_map
     ):
         conn.set_before_first_turn(repository_map_hook(graph_runtime, workspace, loop))
     conversation_reasoning = _conversation_reasoning(conversation, selected_profile)

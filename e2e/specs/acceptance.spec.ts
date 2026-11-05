@@ -592,7 +592,10 @@ test.describe("acceptance (scripted model)", () => {
     await context.close();
   });
 
-  test("code: the agent starts with a map of the repository", async ({ browser, request }) => {
+  test("code: the agent has a map of the repository only when it is asked for", async ({
+    browser,
+    request,
+  }) => {
     await expect
       .poll(
         async () =>
@@ -603,20 +606,33 @@ test.describe("acceptance (scripted model)", () => {
     type Logged = { tools: string[]; text: string; repo_map: boolean };
     const modelLog = async () =>
       (await (await request.get(`${LLM_BASE_URL}/log`)).json()) as Logged[];
-    const before = (await modelLog()).length;
+    const requestsOfARun = async () => {
+      const before = (await modelLog()).length;
+      const { context, page } = await openApp(browser, { width: 1280, height: 800 }, "light");
+      await page.goto("/coding/new");
+      await sendPrompt(page, "List the files.");
+      await waitForRunToFinish(page);
+      await context.close();
+      const coding = (await modelLog())
+        .slice(before)
+        .filter((entry) => entry.tools.includes("graph_query"));
+      expect(coding.length).toBeGreaterThan(0);
+      return coding;
+    };
 
-    const { context, page } = await openApp(browser, { width: 1280, height: 800 }, "light");
-    await page.goto("/coding/new");
-    await sendPrompt(page, "List the files.");
-    await waitForRunToFinish(page);
+    expect((await requestsOfARun()).some((entry) => entry.repo_map)).toBe(false);
 
-    // Every model request of this coding run carried the repository map.
-    const coding = (await modelLog())
-      .slice(before)
-      .filter((entry) => entry.tools.includes("graph_query"));
-    expect(coding.length).toBeGreaterThan(0);
-    expect(coding.every((entry) => entry.repo_map)).toBe(true);
-    await context.close();
+    type GraphSettings = { code_graph: Record<string, unknown> };
+    const settings = await api<GraphSettings>(request, "GET", "/settings");
+    await api(request, "PUT", "/settings", {
+      ...settings,
+      code_graph: { ...settings.code_graph, repo_map: true },
+    });
+    try {
+      expect((await requestsOfARun()).every((entry) => entry.repo_map)).toBe(true);
+    } finally {
+      await api(request, "PUT", "/settings", settings);
+    }
   });
 
   test("research: an attached file is read, cited as the user's own, with a follow-up", async ({

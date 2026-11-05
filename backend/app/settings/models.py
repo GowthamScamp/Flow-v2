@@ -987,8 +987,9 @@ class CodeGraphSettings(StrictModel):
     auto_update: bool = True
     #: Give the coding agent a compact map of the repository (its most
     #: connected files and their main definitions) at the start of each
-    #: conversation; about 1,500 tokens per request.
-    repo_map: bool = True
+    #: conversation; about 1,500 tokens per request. Off by default: on a small
+    #: local model it cost more tasks than it won (ADR-054).
+    repo_map: bool = False
 
     @model_validator(mode="before")
     @classmethod

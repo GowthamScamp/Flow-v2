@@ -19,7 +19,7 @@ function settings(over: Partial<AppSettings> = {}): AppSettings {
     code_graph: {
       enabled: true,
       auto_update: true,
-      repo_map: true,
+      repo_map: false,
     },
     agent: {
       max_turns: 40,
@@ -45,7 +45,7 @@ describe("CodeGraphSection", () => {
     );
   });
 
-  it("lets the repository map be switched off, saying what it costs", () => {
+  it("lets the repository map be switched on, saying what it costs", () => {
     const setDraft = vi.fn();
     render(<CodeGraphSection draft={settings()} setDraft={setDraft} />);
 
@@ -54,7 +54,7 @@ describe("CodeGraphSection", () => {
 
     expect(setDraft).toHaveBeenCalledWith(
       expect.objectContaining({
-        code_graph: expect.objectContaining({ repo_map: false }),
+        code_graph: expect.objectContaining({ repo_map: true }),
       }),
     );
   });

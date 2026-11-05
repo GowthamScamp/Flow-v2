@@ -464,7 +464,7 @@ def test_retired_graphify_settings_still_load():
     assert loaded.model_dump() == {
         "enabled": False,
         "auto_update": True,
-        "repo_map": True,
+        "repo_map": False,
     }
 
 

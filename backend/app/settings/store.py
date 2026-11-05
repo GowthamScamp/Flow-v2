@@ -23,7 +23,7 @@ from .models import (
     utc_now,
 )
 
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 
 #: Columns added in v7 for the Perplexica model overrides. `optimization_mode`
 #: is non-nullable in the model, so existing rows need a value rather than NULL.
@@ -122,6 +122,32 @@ def _clear_retired_provider_choices(conn: sqlite3.Connection) -> None:
             values[key] = None
             changed = True
     if changed:
+        conn.execute(
+            "UPDATE app_settings SET payload_json = ? WHERE singleton_id = 1",
+            (json.dumps(payload),),
+        )
+
+
+def _switch_off_saved_repo_map(conn: sqlite3.Connection) -> None:
+    """Give an existing install the map's new default (ADR-054).
+
+    The whole settings payload is saved, so a ``True`` here is almost always the
+    old default written to disk and not a choice. It stays one click away in
+    Settings.
+    """
+
+    row = conn.execute(
+        "SELECT payload_json FROM app_settings WHERE singleton_id = 1"
+    ).fetchone()
+    if row is None:
+        return
+    try:
+        payload = json.loads(row["payload_json"])
+    except (TypeError, ValueError):
+        return
+    graph = payload.get("code_graph") if isinstance(payload, dict) else None
+    if isinstance(graph, dict) and graph.get("repo_map") is True:
+        graph["repo_map"] = False
         conn.execute(
             "UPDATE app_settings SET payload_json = ? WHERE singleton_id = 1",
             (json.dumps(payload),),
@@ -693,6 +719,14 @@ class SettingsStore:
                     (14, utc_now().isoformat()),
                 )
                 conn.execute("PRAGMA user_version = 14")
+                current = 14
+            if current < 15:
+                _switch_off_saved_repo_map(conn)
+                conn.execute(
+                    "INSERT OR REPLACE INTO settings_migrations VALUES (?, ?)",
+                    (15, utc_now().isoformat()),
+                )
+                conn.execute("PRAGMA user_version = 15")
 
     # -- global application settings -------------------------------------
 
