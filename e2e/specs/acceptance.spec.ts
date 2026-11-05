@@ -730,6 +730,51 @@ test.describe("acceptance (scripted model)", () => {
     await context.close();
   });
 
+  test("research: with no web search set up, a sourced answer is not called Web-verified", async ({
+    browser,
+    request,
+  }) => {
+    test.setTimeout(150_000);
+    const settings = await api<{ research: Record<string, unknown> } & Record<string, unknown>>(
+      request,
+      "GET",
+      "/settings",
+    );
+    await api(request, "PUT", "/settings", {
+      ...settings,
+      research: { ...settings.research, selected_search_profile_id: null, fallback_enabled: false },
+    });
+    const { context, page, problems } = await openApp(
+      browser,
+      { width: 1280, height: 800 },
+      "light",
+    );
+    try {
+      await page.goto("/research/new");
+      await page.locator("textarea.composer-input").waitFor();
+      await page.locator('input[type="file"][aria-label="Attach files"]').setInputFiles([
+        {
+          name: "pilot-notes.txt",
+          mimeType: "text/plain",
+          buffer: Buffer.from("The pilot cut ticket volume by 18 percent in the third quarter.\n"),
+        },
+      ]);
+      await expect(page.locator(".attachment-strip")).toContainText("pilot-notes.txt");
+      await sendPrompt(page, "What did the pilot change?");
+      await waitForRunToFinish(page, 120_000);
+
+      // B-183: the answer has a source and its citations check out, and still no web was searched.
+      const block = page.getByRole("region", { name: "Research run" });
+      await expect(block.locator(".research-basis-chip")).toHaveText("Limited sources");
+      await block.getByRole("button", { name: /Researched for/ }).click();
+      await expect(block).toContainText("No web search is set up");
+      expect(problems.filter((problem) => problem.kind !== "http")).toEqual([]);
+    } finally {
+      await api(request, "PUT", "/settings", settings);
+      await context.close();
+    }
+  });
+
   test("research: the Mode menu picks Deep, which writes a report within its time", async ({
     browser,
     request,

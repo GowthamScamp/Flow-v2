@@ -88,7 +88,9 @@ export function ResearchActivity() {
   const sendPrompt = useSession((state) => state.sendPrompt);
   const warning = useSession((state) => state.researchWarning);
   const basis = useSession((state) => state.researchBasis);
+  const limited = useSession((state) => state.researchLimited);
   const live = busy && !run.finished;
+  const note = warning ?? (limited ? NO_WEB_SEARCH : null);
   const current = run.stages[run.stages.length - 1];
   const writing = ["write", "verify", "deliver"].includes(current?.stage ?? "");
 
@@ -187,9 +189,14 @@ export function ResearchActivity() {
             <Square aria-hidden size={11} /> Stop
           </button>
         )}
-        {run.finished && (
-          <span className={`research-basis-chip ${basis}`}>{basisLabel(basis)}</span>
-        )}
+        {run.finished &&
+          (limited && (basis === "externally_verified" || basis === "mixed") ? (
+            <span className="research-basis-chip limited" title={note ?? undefined}>
+              Limited sources
+            </span>
+          ) : (
+            <span className={`research-basis-chip ${basis}`}>{basisLabel(basis)}</span>
+          ))}
       </div>
       {open && (
         <div className="research-activity-body" id={bodyId}>
@@ -264,7 +271,7 @@ export function ResearchActivity() {
                 : ""}
             </p>
           )}
-          {[...run.searchErrors, ...(warning ? [warning] : [])].map((text) => (
+          {[...run.searchErrors, ...(note ? [note] : [])].map((text) => (
             <p key={text} className="research-activity-line warning">
               <AlertTriangle aria-hidden size={12} />
               {text}
@@ -310,6 +317,14 @@ export function ResearchActivity() {
     </section>
   );
 }
+
+/**
+ * A limited run with no warning had no search profile and no fallback, so it read
+ * only key-free sources. "Web-verified" would be false there: the check compares a
+ * sentence with the source it cites, not whether that source is the right one (B-183).
+ */
+const NO_WEB_SEARCH =
+  "No web search is set up, so this run searched only key-free scholarly and reference sources. Check its sources yourself.";
 
 function basisLabel(basis: string): string {
   if (basis === "externally_verified") return "Web-verified";

@@ -21,10 +21,10 @@ UX · **P3** polish. Every issue has an ID; `Status` is updated as phases land.
   The largest missing pieces are the Anthropic provider, chat branching and attachments, the real terminal and
   per-hunk review, the WebGL code graph, and the orchestrated research pipeline.
 
-**Status (2026-11-05).** 182 defects are logged (B-001 – B-182). B-131 – B-136 were found while building the
+**Status (2026-11-05).** 183 defects are logged (B-001 – B-183). B-131 – B-136 were found while building the
 owner's review of 2026-10-30 (ADR-040 – ADR-042), and B-137 – B-144 in its live runs with the owner's Tavily key,
 on OpenRouter and on a local `qwen3.5:2b`. B-145 is a set of dependency advisories published since the last audit.
-B-146 – B-150 were found reviewing the code map on a real repository (ADR-044), and B-151 – B-182 in the first
+B-146 – B-150 were found reviewing the code map on a real repository (ADR-044), and B-151 – B-183 in the first
 evaluation of the coding agent and in its plan (ADR-045 – ADR-054). All are fixed except:
 
 - B-029, the LICENSE, which is the owner's decision.
@@ -490,6 +490,7 @@ by a test that failed before the fix, or, for B-089, in the production build.
 | B-180 | P2 | Tests | The screen audit hid what it could not reach. Its click on Reject matched two buttons once diff sections gained their own, a `.catch` swallowed the error, and the unanswered approval held the folder for ten minutes, so later screens, and then `console-clean` and `local-model`, failed behind it. The recorder kept each screen's error without failing, so the "35 screens clean" of the runs since one-run-per-folder (2026-11-01) overstated it: in the last run the approval and error screens were missed at most sizes. These three tests also failed in the run before. I put that down to the laptop sleeping and to knock-ons, and passing alone seemed to confirm it, which was wrong. | The final browser run | `audit-screens.spec.ts` | Fixed: the click names the dialog's button and may not fail, and a screen that was never reached now fails the test. |
 | B-181 | P3 | Tests | The screen audit's onboarding picture was the home page in every full run: earlier specs finish setup on the shared server first, the wait for the onboarding text timed out, and that was recorded without failing. So the onboarding screen was not audited at any size. | The stricter audit (B-180) | `audit-screens.spec.ts` | Fixed: the test asks for onboarding and restores the setting after, and the card has no overflow at any of the 8 sizes. |
 | B-182 | P3 | Runtime | A failed send marks the socket closed and is forgiven, because the run carries on without its client. The socket's loop then read from it, which raises a bare RuntimeError, logged as "Exception in ASGI application". Cleanup still ran, so nothing was lost, but each full browser run logged 2 to 4 of these while every test passed, and "no backend errors in its log" was only ever checked by hand. | Reading the backend log after a green run | `test_ws_client_gone.py`, `check-backend-log.ts` | Fixed: it is an ordinary disconnect, and a browser run now fails if the backend logs an error. |
+| B-183 | P2 | Research | A finished research run could say "Web-verified" with no web search set up. The chip read only the run's basis, which says its citations matched, and nothing on screen read the limited-sources flag, so the "Limited sources" label ADR-030 promises in the run was missing, and a chat-format answer has no report to carry it. The real-model run cited wrong papers under that chip: the check compares a sentence with the source it cites, not whether the source is the right one. | Stored events of the real-model run (`web_search_available: false`, `limited_sources: true`, `externally_verified`) | `ResearchActivity.test.tsx`, `acceptance.spec.ts` | Fixed: such a run says "Limited sources" and explains why. Model knowledge keeps its own, stronger label. |
 
 ## 6. Spec gaps
 

@@ -206,9 +206,11 @@ dependencies changed (e.g. after `git pull`).
   conversation's provider is missing or unhealthy. Pick a provider in
   Settings > Providers & models and press Test, or choose one in Conversation
   settings.
-- **A research report says "Limited sources"** — no web search profile is
-  selected, so only arXiv, OpenAlex, Semantic Scholar and Wikipedia were
-  searched. Add one in Settings > Search & research.
+- **A research run or report says "Limited sources"** — no web search profile
+  is selected, or the selected one failed. The run searched arXiv, OpenAlex,
+  Semantic Scholar and Wikipedia, plus the built-in DuckDuckGo fallback if it
+  is on, so check its sources yourself. Add a profile in Settings > Search &
+  research.
 - **Code search is slow when running from source** — the packaged app ships
   ripgrep; from source, install it (`winget install BurntSushi.ripgrep.MSVC`)
   or point `FLOW_RG` at an `rg.exe`. Without it a slower built-in

@@ -2153,6 +2153,7 @@
   color: var(--accent);
 }
 
+.research-basis-chip.limited,
 .research-basis-chip.model_knowledge,
 .research-basis-chip.verification_unavailable {
   background: color-mix(in srgb, var(--warning) 14%, var(--surface));

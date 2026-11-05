@@ -65,8 +65,61 @@ describe("the research block", () => {
         timeline: [QUESTION],
         researchWarning: null,
         researchBasis: "model_knowledge",
+        researchLimited: false,
       }),
     );
+  });
+
+  describe("a run that had limited sources (B-183)", () => {
+    function finishRun(session: Partial<ReturnType<typeof useSession.getState>>): void {
+      startStandard();
+      update("finished", { timings: [], credits: 0, sources: 2, report: false });
+      act(() => useSession.setState({ busy: false, ...session }));
+      render(<ResearchActivity />);
+      fireEvent.click(screen.getByRole("button", { name: /Researched/ }));
+    }
+
+    it("never says Web-verified when no web search was set up", () => {
+      finishRun({ researchBasis: "externally_verified", researchLimited: true });
+
+      expect(screen.queryByText("Web-verified")).not.toBeInTheDocument();
+      expect(screen.getByText("Limited sources")).toHaveClass("limited");
+      expect(screen.getByText(/No web search is set up/)).toBeInTheDocument();
+    });
+
+    it("does not call a partly checked answer Partly verified either", () => {
+      finishRun({ researchBasis: "mixed", researchLimited: true });
+
+      expect(screen.queryByText("Partly verified")).not.toBeInTheDocument();
+      expect(screen.getByText("Limited sources")).toBeInTheDocument();
+    });
+
+    it("keeps saying Model knowledge, which is the stronger warning", () => {
+      finishRun({ researchBasis: "model_knowledge", researchLimited: true });
+
+      expect(screen.getByText("Model knowledge")).toBeInTheDocument();
+      expect(screen.queryByText("Limited sources")).not.toBeInTheDocument();
+    });
+
+    it("gives the server's reason when a fallback search did run", () => {
+      const reason = "No search profile is selected; using the built-in DuckDuckGo fallback.";
+      finishRun({
+        researchBasis: "externally_verified",
+        researchLimited: true,
+        researchWarning: reason,
+      });
+
+      expect(screen.getByText("Limited sources")).toHaveAttribute("title", reason);
+      expect(screen.getByText(reason)).toBeInTheDocument();
+      expect(screen.queryByText(/No web search is set up/)).not.toBeInTheDocument();
+    });
+
+    it("still says Web-verified when a search profile was used", () => {
+      finishRun({ researchBasis: "externally_verified", researchLimited: false });
+
+      expect(screen.getByText("Web-verified")).toBeInTheDocument();
+      expect(screen.queryByText("Limited sources")).not.toBeInTheDocument();
+    });
   });
 
   it("shows the run live against its clock, with its stage and a Stop", () => {

@@ -240,6 +240,8 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
   real onboarding screen at every size, not the home page (B-181).
 - A client that disconnects at the wrong moment no longer logs a crash, and a browser run now fails if the backend
   logs an error (B-182).
+- A research run with no web search set up no longer says "Web-verified" when its citations match. It says
+  "Limited sources" and explains why, as the docs always said it did (B-183).
 - Research, found in live runs (B-137 – B-144):
   - an answer the model did not write is the sources' own words, cited,
     instead of a false "No source could be read";
