@@ -17,6 +17,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
+  api,
   openApp,
   seedConfiguration,
   sendPrompt,
@@ -204,21 +205,26 @@ async function openTab(page: Page, name: string): Promise<void> {
 test.describe("screenshot and console audit", () => {
   for (const size of SIZES) {
     for (const scheme of SCHEMES) {
-      test(`onboarding at ${size.width}px ${scheme}`, async ({ browser }) => {
+      test(`onboarding at ${size.width}px ${scheme}`, async ({ browser, request }) => {
         const combo = `${size.width}-${scheme}`;
-        const app = await openApp(browser, size, scheme);
-        const recorder = new Recorder(app, combo);
-        await recorder.shot("00-onboarding", async () => {
-          await settle(app.page, "/");
-          await app.page
-            .getByText(/Connect a model/i)
-            .first()
-            .waitFor();
-        });
-        recorder.save("report-onboarding.json");
-        await app.context.close();
-        recorder.expectNoOverflow();
-        recorder.expectEveryScreenReached();
+        // Earlier specs have finished setup by now on this shared server, and then
+        // this picture would be the home page, as it was until B-181.
+        const settings = await api<Record<string, unknown>>(request, "GET", "/settings");
+        await api(request, "PUT", "/settings", { ...settings, onboarding_completed: false });
+        try {
+          const app = await openApp(browser, size, scheme);
+          const recorder = new Recorder(app, combo);
+          await recorder.shot("00-onboarding", async () => {
+            await settle(app.page, "/");
+            await app.page.locator(".onboarding-card").waitFor();
+          });
+          recorder.save("report-onboarding.json");
+          await app.context.close();
+          recorder.expectNoOverflow();
+          recorder.expectEveryScreenReached();
+        } finally {
+          await api(request, "PUT", "/settings", settings);
+        }
       });
     }
   }

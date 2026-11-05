@@ -44,6 +44,7 @@ const runDir = process.env.E2E_RUN_DIR;
 export default defineConfig({
   testDir: "./specs",
   outputDir: "./test-results",
+  globalTeardown: "./support/check-backend-log.ts",
   timeout: 120_000,
   expect: { timeout: 15_000 },
   fullyParallel: false,

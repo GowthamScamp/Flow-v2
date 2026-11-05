@@ -55,6 +55,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import WebSocket, WebSocketDisconnect
+from fastapi.websockets import WebSocketState
 from pydantic import ValidationError
 
 from . import config as config_module
@@ -678,6 +679,19 @@ class _LocalModel:
     service: ProviderRuntimeService
     client: OllamaClient
     prepare: bool
+
+
+async def _next_frame(ws: WebSocket) -> Any:
+    """The client's next message, or a disconnect if it has already gone.
+
+    A send that finds the client gone marks the socket closed and is forgiven, since
+    the run carries on without it. Reading from that socket would raise a bare
+    RuntimeError, which reaches the server's log as a crash (B-182).
+    """
+
+    if ws.application_state != WebSocketState.CONNECTED:
+        raise WebSocketDisconnect(code=1006)
+    return await ws.receive_json()
 
 
 def _folder_held_by_run(mode: str, workspace: str | None) -> str | None:
@@ -3941,7 +3955,7 @@ async def chat_socket(ws: WebSocket) -> None:
             unsubscribe_graph = subscribe_graph()
         while True:
             try:
-                raw = await ws.receive_json()
+                raw = await _next_frame(ws)
             except (ValueError, KeyError, TypeError):
                 # A frame that is not JSON text (B-074): answered, not fatal.
                 await conn.send(

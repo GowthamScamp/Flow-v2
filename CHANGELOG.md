@@ -236,7 +236,10 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
 - A plain chat or research run no longer waits for a coding run in the selected folder (B-178).
 - When a second coding conversation is refused because another is working in the folder, its composer comes back,
   instead of staying on Stop and "Thinking…" (B-179).
-- The screen audit fails on a screen it could not reach, rather than recording it and passing (B-180).
+- The screen audit fails on a screen it could not reach, rather than recording it and passing (B-180), and audits the
+  real onboarding screen at every size, not the home page (B-181).
+- A client that disconnects at the wrong moment no longer logs a crash, and a browser run now fails if the backend
+  logs an error (B-182).
 - Research, found in live runs (B-137 – B-144):
   - an answer the model did not write is the sources' own words, cited,
     instead of a false "No source could be read";

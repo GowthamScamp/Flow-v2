@@ -348,6 +348,8 @@ class Live:
                     record["research"].append(
                         {"kind": event.get("kind"), "data": event.get("data")}
                     )
+                elif kind == "research_basis_changed":
+                    record["basis"] = dict(event)
                 elif kind == "error":
                     record["errors"].append(
                         {"code": event.get("code"), "message": event.get("message")}
@@ -644,8 +646,11 @@ def summarise(record: dict[str, Any]) -> dict[str, Any]:
         "errors": record["errors"],
         "stages": list(dict.fromkeys(s for s in stages if s)),
         "update_kinds": sorted(set(kinds)),
-        # Without web search the answer says so (ADR-040's labelled fallback).
-        "limited_sources": "no web search is set up" in text.lower(),
+        # What the app reports. Papers can still turn up with no web search set up,
+        # so the answer's wording alone cannot say this.
+        "limited_sources": bool(record.get("basis", {}).get("limited_sources")),
+        "says_no_web_search": "no web search is set up" in text.lower(),
+        "says_no_sentence_has_a_source": "could be tied to a source" in text.lower(),
         "finished": finished,
         "verification": verification,
         "report_chars": len(text),
