@@ -930,6 +930,8 @@ baseline in [docs/evals/](docs/evals/), and decided in ADR-045 to ADR-054.
 - [x] The on/off comparison of verification and the repository map, and
       [its report](docs/evals/2026-11-05-coding-comparison.md): the map is off by default, and
       verification stays (ADR-054).
+- [x] Release checks on the final code, `34b98c5`: every gate, both browser suites, the packages
+      and the real-model run (README, "Status of the last full run"). They found B-181 – B-183.
 
 Kept for later, on the owner's call: a notice on leaving the plan, the tool-call ladder, budget
 presets, model profiles and calibration, replay of past runs, JSONL export, a crash resume

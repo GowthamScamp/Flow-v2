@@ -662,45 +662,50 @@ See [UBUNTU.md](UBUNTU.md). Do not cross-compile the Python backend from Windows
 The native pipeline launches the unpacked app, AppImage, and installed Debian
 package and writes `SHA256SUMS-linux.txt`.
 
-### Status of the last full run (2026-10-31, Windows 11 x64, v2.1.3)
+### Status of the last full run (2026-11-05 – 06, Windows 11 x64, v2.1.3)
 
-Everything below ran on the final code: the app at commit `38b975e`, and the
-browser suites at `5e0b589`, which changes only the e2e scripted model.
+Everything below ran on the final code, commit `34b98c5`, unless the row names
+another commit or date. `34b98c5` changes only the frontend after `d9b823b`, so
+the rows run on `d9b823b` still cover the backend and the dependencies.
 
 | Gate | Result |
 | ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
 | Release toolchains | Node.js 24.18.1 and Python 3.14.6 (Windows); Python 3.12 (Linux) |
-| `scripts/verify.py` (the CI gate) | passed: Ruff and format (324 files), strict mypy (180 files), compileall, `pip check`, secret scan (680 files), LF, ESLint and Prettier, the desktop `node --test` suite (23), `tsc`, Vitest, the production build, bundle sizes, API freshness, backend pytest |
-| Backend `pytest -W error` (`.venv`) | 1457 passed, 4 platform-capability skips |
-| Backend `pytest -W error` (`.release-venv`, rebuilt clean from the locks) | 1457 passed, 4 platform-capability skips; `pip check` clean |
-| Frontend Vitest | 622 passed (84 files) |
-| Frontend `vite build` | 68.4 KiB entry; largest lazy chunk 622.6 KiB (budgets 500 / 700 KiB) |
-| Playwright e2e, production build (`npm --prefix e2e test`) | 51/51 (28.0 min); axe clean; the screen audit's 35 screens clean at 360, 768, 1280 and 1920 px in both themes; no backend errors in its log |
-| Playwright e2e, development build (`test:dev`) | 22/22 (3.0 min); no backend errors in its log |
-| `scripts/audit-node.mjs` (npm audit: frontend, desktop, e2e) | passed: no unreviewed advisory; the one reviewed, GHSA-g3hv-75wg-m249 (`minimatch`), is in development tooling only (B-145) |
-| `scripts/audit-python.py` (pip-audit, Windows lock) | no known vulnerabilities; 39 Pillow 12.3.0 advisories are a reviewed exception, listed by ID (B-114, B-145) |
+| `scripts/verify.py --release` (the CI gate, on the shipped dependencies) | passed: Ruff and format (366 files), strict mypy (192 files), compileall, `pip check`, secret scan (868 files), LF, ESLint and Prettier, the desktop `node --test` suite (23), `tsc`, Vitest, the production build, bundle sizes, API freshness, backend pytest |
+| Backend `pytest -W error` (`.release-venv`, rebuilt clean from the locks) | 2103 passed, 6 platform-capability skips; `pip check` clean |
+| Backend `pytest -W error` (`.venv`, at `d9b823b`) | 2103 passed, 6 platform-capability skips |
+| Frontend Vitest | 688 passed (89 files) |
+| Frontend `vite build` | 69.3 KiB entry; largest lazy chunk 622.6 KiB (budgets 500 / 700 KiB) |
+| Playwright e2e, production build (`npm --prefix e2e test`) | 57/57 (17.4 min); axe clean; the screen audit's 36 screens reached and clean at 360, 768, 1280 and 1920 px in both themes (288 pictures, no console or network problems); no backend errors in its log, now checked by the suite itself |
+| Playwright e2e, development build (`test:dev`) | 28/28 (3.5 min); no backend errors in its log |
+| `scripts/audit-node.mjs` (npm audit: frontend, desktop, e2e; at `d9b823b`) | passed: no unreviewed advisory; the one reviewed, GHSA-g3hv-75wg-m249 (`minimatch`), is in development tooling only (B-145) |
+| `scripts/audit-python.py` (pip-audit, Windows lock; at `d9b823b`) | no known vulnerabilities; 39 Pillow 12.3.0 advisories are a reviewed exception, listed by ID (B-114, B-145) |
 | `dist:win` (NSIS + portable) | built `Flow Setup 2.1.3.exe` and `Flow-2.1.3-portable.exe` (Electron 43.8.3); 7 production fuses verified; both artifacts and checksums verified; both report `NotSigned` |
 | `smoke:packaged` | PASS — frozen backend, authenticated transport, renderer |
 | `smoke:portable` | PASS — the same from the portable executable |
 | `flow-server.exe --self-check` | 6/6: page extraction and metadata, DOCX and PDF export, tokenizer, 9 code grammars |
 | `verify:release-version` | Flow 2.1.3; all metadata agrees |
-| `smoke:local-rag:packaged` (`CODECHAT_RUN_LIVE_FASTEMBED=1`) | PASS — model download, inference, embedded Qdrant indexing, authenticated retrieval, deletion |
-| Live research runs (`backend/live_tests/research_timeline.py`, the owner's Tavily key) | `qwen3.5:2b` on a CPU-only `ollama serve` on port 11436: 10 Standard answers in 26.4–44.0 s of 60 s, with the first token at 11.5–20.7 s; 4 Deep reports in 129.6–150.0 s of 180 s, with the first token at 6.0–25.8 s. Every citation resolves and no tag leaks. 221 Tavily credits used in all (FINAL_REPORT section 2.13) |
-| Live gates (`backend/live_tests`, `CODECHAT_RUN_LIVE_*`) | PASS: Ollama 0.40.6 on port 11436 (discovery and a streamed answer from `qwen3.5:2b`); Tavily search; FastEmbed with embedded Qdrant from a clean cache. OpenRouter is skipped (the owner is testing it) and so is remote Qdrant (none set up); 11436 was stopped afterwards and 11434 never touched |
+| Real model through the real server (`scripts/live-acceptance.py`, 2026-11-05, the app code of `d9b823b`) | `qwen3.5:2b` on port 11436, with every cloud key reference removed from a throwaway copy of the settings. Coding: completed, a `median` function added and its 8 tests passing, 4 edit reviews with diffs, a denied tool never called, and rollback restored the exact tree. Research with no web search: completed and reported limited sources, but cited off-topic papers under a "Web-verified" chip, which is B-183, fixed in `34b98c5`. No backend errors, and the backend log never mentions OpenRouter or Tavily |
+| `smoke:local-rag:packaged` (`CODECHAT_RUN_LIVE_FASTEMBED=1`, 2026-10-31) | PASS — model download, inference, embedded Qdrant indexing, authenticated retrieval, deletion. Not re-run, because it downloads an embedding model |
+| Live research runs (`backend/live_tests/research_timeline.py`, the owner's Tavily key, 2026-10-31) | `qwen3.5:2b` on a CPU-only `ollama serve` on port 11436: 10 Standard answers in 26.4–44.0 s of 60 s, with the first token at 11.5–20.7 s; 4 Deep reports in 129.6–150.0 s of 180 s, with the first token at 6.0–25.8 s. Every citation resolves and no tag leaks. 221 Tavily credits used in all (FINAL_REPORT section 2.13) |
+| Live gates (`backend/live_tests`, `CODECHAT_RUN_LIVE_*`, 2026-10-31) | PASS: Ollama 0.40.6 on port 11436 (discovery and a streamed answer from `qwen3.5:2b`); Tavily search; FastEmbed with embedded Qdrant from a clean cache. OpenRouter is skipped (the owner is testing it) and so is remote Qdrant (none set up); 11436 was stopped afterwards and 11434 never touched |
 | Local model through Flow's runtime (`scripts/bench-local-inference.py`, 2026-10-25; chat inference is unchanged since) | `qwen3.5:2b` fully on the Intel Arc (2.75 GB, 32k context); first chat reply 3.1 s; a new coding conversation's 3,061-token prefix 8.8 s cold, 1.9 s cached |
 
-The four backend skips are explicit Windows symlink-capability checks covering
-API, graph, workspace guidance, and workspace entry handling. Their fail-closed
-branches remain covered without relying on that host capability. Live
+The six backend skips need a symlink, which this Windows account cannot create
+without Developer Mode or elevation. They cover the API, checkpoint rollback,
+custom commands (two), workspace guidance, and workspace entry handling. Live
 integrations are not counted as backend skips because they live under
 `backend/live_tests`, outside the normal offline suite.
 
+How well the coding agent does on a local model is measured separately, in
+[docs/evals/2026-11-05-coding-comparison.md](docs/evals/2026-11-05-coding-comparison.md).
+
 Checksums for the current artifacts are in
 `desktop/release/SHA256SUMS-win32.txt`; treat that file as authoritative rather
-than any hash quoted in prose. For this exact 2026-10-31 build they are:
+than any hash quoted in prose. For this exact 2026-11-06 build they are:
 
-- installer: `71c00df73353b1b3533b6b11cd0289aaa8ec8d68bbd7f3ce77a0014315ce16a3`;
-- portable: `df6735c448bcc45caa1d216c489e0ff8a6a3c2b2779a54617b13a1a3bfa75cd3`.
+- installer: `664b4cfc9755b9e6b01e392d7aa88d94b58fa59c30687bf4fcc0692b7d923d22`;
+- portable: `a6ae08397dd4f06d7316fd25cba16f29e3581a0f2496baf3e559c1be6f0ae611`.
 
 Advisories are fixed by upgrading wherever a fixed release can be used. The
 2.1.3 locks retain the patched Browserslist release in the frontend toolchain
