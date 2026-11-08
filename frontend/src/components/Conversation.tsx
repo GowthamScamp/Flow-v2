@@ -16,6 +16,7 @@ import { Composer } from "./Composer";
 import { RESEARCH_ROW, ResearchActivity, ResearchResume } from "./research/ResearchActivity";
 import { useResearchRun } from "../store/researchRun";
 import { MarkdownMessage } from "./MarkdownMessage";
+import { useScrollGutter } from "../hooks/useScrollGutter";
 
 /** Within this of the end, the reader is "at the latest" and it follows again. */
 const RESUME_PX = 8;
@@ -83,6 +84,10 @@ export function Conversation({
   const usage = useSession((state) => state.usage);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const transcriptRef = useRef<HTMLDivElement>(null);
+  const shellRef = useRef<HTMLDivElement>(null);
+  // The chat box matches the transcript's scrollbar gutter, so the answer
+  // column and the box share both edges.
+  useScrollGutter(scrollerRef, shellRef);
   // Whether new output keeps the view pinned to the end. The ref is the truth:
   // the input handlers below change it synchronously, so a frame already
   // scheduled to follow the tail sees the reader's scroll before it runs. The
@@ -248,7 +253,7 @@ export function Conversation({
   }
 
   return (
-    <div className="conversation-shell">
+    <div className="conversation-shell" ref={shellRef}>
       {!connected && sessionId && transportEnabled && (
         <div className="connection-banner" role="status">
           <WifiOff aria-hidden size={15} />

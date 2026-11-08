@@ -1,0 +1,136 @@
+/**
+ * Alignment the owner asked for (2026-11-08): the sidebar reads as one column,
+ * and the answer column has exactly the chat box's edges.
+ *
+ * Headless Chromium hides scrollbars by default, which would hide the very
+ * shift this checks for, so this file runs with real scrollbars.
+ */
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import path from "node:path";
+import { api, ensureSeeded, openApp, sendPrompt, waitForRunToFinish } from "../support/app";
+
+test.use({ launchOptions: { ignoreDefaultArgs: ["--hide-scrollbars"] } });
+
+test.beforeEach(async ({ request }) => {
+  const runDir = process.env.E2E_RUN_DIR;
+  if (!runDir) throw new Error("Run through the Playwright configuration.");
+  await ensureSeeded(request, path.join(runDir, "workspace"));
+});
+
+async function box(locator: Locator) {
+  const found = await locator.boundingBox();
+  if (!found) throw new Error(`no box for ${locator.toString()}`);
+  return found;
+}
+
+/** Where an element's first letter is drawn, not where its padded box starts. */
+async function textStart(locator: Locator): Promise<number> {
+  return locator.evaluate((element) => {
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT, {
+      acceptNode: (node) =>
+        node.textContent?.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP,
+    });
+    const text = walker.nextNode();
+    if (!text) throw new Error("no text");
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    return range.getBoundingClientRect().x;
+  });
+}
+
+/** Send one prompt and wait until its answer is on screen. */
+async function answered(page: Page) {
+  await page.goto("/chat/new");
+  await sendPrompt(page, "Think about a short greeting.");
+  await expect(page.locator(".markdown-message").first()).toContainText("Summary", {
+    timeout: 60_000,
+  });
+  await waitForRunToFinish(page);
+}
+
+/** Make sure the sidebar has a project and a conversation to line up. */
+async function withRows(page: Page, request: Parameters<typeof api>[0]) {
+  const { projects } = await api<{ projects: { name: string }[] }>(request, "GET", "/projects");
+  if (!projects.some((item) => item.name === "Layout check")) {
+    await api(request, "POST", "/projects", { name: "Layout check", origin_mode: "chat" });
+  }
+  await answered(page);
+}
+
+test("the sidebar keeps one column: every row starts where New conversation's icon does", async ({
+  browser,
+  request,
+}) => {
+  for (const [width, scheme] of [
+    [1280, "dark"],
+    [1920, "light"],
+  ] as const) {
+    const app = await openApp(browser, { width, height: 900 }, scheme);
+    try {
+      await withRows(app.page, request);
+      const sidebar = app.page.locator(".app-sidebar");
+      await expect(sidebar.locator(".project-row").first()).toBeVisible();
+      await expect(sidebar.locator(".session-open").first()).toBeVisible();
+
+      const column = (await box(sidebar.locator(".sidebar-new svg"))).x;
+      const starts = {
+        search: (await box(sidebar.locator(".sidebar-search svg"))).x,
+        projectsHeading: await textStart(sidebar.locator("#sidebar-projects-heading")),
+        projectIcon: (await box(sidebar.locator(".project-row svg").first())).x,
+        recentsHeading: await textStart(sidebar.locator(".session-list-heading")),
+        dateHeading: await textStart(sidebar.locator(".session-groups section > header").first()),
+        conversationTitle: await textStart(sidebar.locator(".session-open strong").first()),
+      };
+      for (const [name, x] of Object.entries(starts)) {
+        expect(Math.abs(x - column), `${name} at ${width}px`).toBeLessThanOrEqual(1);
+      }
+
+      const right = (found: { x: number; width: number }) => found.x + found.width;
+      const edge = right(await box(sidebar.locator(".sidebar-new kbd")));
+      const ends = {
+        modeBadge: right(await box(sidebar.locator(".project-row .mode-badge").first())),
+        newProjectIcon: right(
+          await box(sidebar.getByRole("button", { name: "New project" }).locator("svg")),
+        ),
+      };
+      for (const [name, x] of Object.entries(ends)) {
+        expect(Math.abs(x - edge), `${name} at ${width}px`).toBeLessThanOrEqual(1);
+      }
+      expect(app.problems).toEqual([]);
+    } finally {
+      await app.context.close();
+    }
+  }
+});
+
+test("the answer column has the chat box's edges, with and without a scrollbar", async ({
+  browser,
+}) => {
+  const app = await openApp(browser, { width: 1280, height: 900 }, "dark");
+  try {
+    const { page } = app;
+    await answered(page);
+
+    const scroller = page.locator(".conversation-scroll");
+    const aligned = async (label: string) => {
+      const column = await box(page.locator(".transcript"));
+      const composer = await box(page.locator(".composer-row"));
+      expect(Math.abs(column.x - composer.x), `${label}: left edge`).toBeLessThanOrEqual(1);
+      expect(Math.abs(column.width - composer.width), `${label}: width`).toBeLessThanOrEqual(1);
+    };
+
+    for (const width of [900, 1100, 1280, 1920]) {
+      await page.setViewportSize({ width, height: 1400 });
+      await aligned(`${width}px, short conversation`);
+      // A short window makes the same conversation overflow.
+      await page.setViewportSize({ width, height: 420 });
+      await expect
+        .poll(() => scroller.evaluate((el) => el.scrollHeight > el.clientHeight))
+        .toBe(true);
+      await aligned(`${width}px, with a scrollbar`);
+    }
+    expect(app.problems).toEqual([]);
+  } finally {
+    await app.context.close();
+  }
+});

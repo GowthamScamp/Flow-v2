@@ -33,4 +33,12 @@ contextBridge.exposeInMainWorld("flowDesktop", {
    * the theme the user actually chose rather than a hardcoded dark.
    */
   reportGround: (color) => ipcRenderer.send("flow:ground", color),
+  /**
+   * The title strip's height when the app draws its own (Windows and Linux,
+   * ADR-056), or 0 where the system's own bar stays. Mirrors main.cjs.
+   */
+  titleBarHeight: process.platform === "win32" || process.platform === "linux" ? 36 : 0,
+  /** The strip's colours, for the system's minimise, maximise and close buttons. */
+  setTitleBarColors: (color, symbolColor) =>
+    ipcRenderer.send("flow:title-bar", { color, symbolColor }),
 });

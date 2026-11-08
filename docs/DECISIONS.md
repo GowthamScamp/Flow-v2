@@ -1299,3 +1299,25 @@ Short ADR-style records of significant choices made during the production overha
 - **Consequences:** a change to the agreement is a change to one file, and tests fail if any copy disagrees. The agreement
   contains the owner's contact email, so it ships in every installer and appears on the About page. The owner was asked
   to confirm that on 2026-11-08.
+
+## ADR-056 — The app draws its own title bar
+
+- **Status:** Implemented (2026-11-08). The owner asked for a professional title bar and chose a slim strip.
+- **Context:** the window used the system's title bar. Windows painted it in the account's accent colour, so it met the
+  app's own ground at a visible line, a second colour above everything else.
+- **Decision:** on Windows and Linux the shell hides the system bar (`titleBarStyle: "hidden"`) but keeps the system's
+  minimise, maximise and close buttons (`titleBarOverlay`), so snap layouts, resize edges and the familiar controls stay.
+  It is not a frameless window.
+  - `WindowFrame` draws a 36px strip in `--surface`, with Flow's mark and the open conversation's title, centred on the
+    window. It is the drag region, and double-clicking it maximises. It is hidden from assistive technology, because the
+    window's own title, now the conversation's, says the same.
+  - The strip reports its computed colours, and the shell applies them to the buttons and remembers them for the next
+    launch. The report follows any change of theme, family or accent.
+  - `--window-top` is the strip's height and is 0 in a browser. Every fixed surface starts below it: Settings, dialog
+    backdrops, the compact sidebar, the full-screen code map and toasts. The window can still be moved and closed with a
+    dialog open, and no close button sits under the system's. The strip has the top z-index, so nothing shows through.
+  - The startup screen gets the same drag strip, so the window can be moved while the backend starts.
+  - The sidebar's own logo is hidden in the desktop app, because the strip already says Flow just above it.
+- **Consequences:** macOS keeps its native bar, and Flow does not ship there. Fixed surfaces must start at
+  `--window-top`, and `electron-shell.spec.ts` checks the strip, its drag region, the buttons and the Settings drawer's
+  position in the real shell.

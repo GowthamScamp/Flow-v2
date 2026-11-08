@@ -107,6 +107,65 @@ test("the desktop shell boots, onboards, chats, reports diagnostics, and stops i
   await win.getByText("What would you like to work on?").waitFor();
   await shot("02-landing");
 
+  // The app draws its own title bar (ADR-056): a strip in its own colours that
+  // moves the window, with the system's buttons drawn over its right end.
+  const strip = win.locator(".title-bar");
+  await expect(strip).toBeVisible();
+  const stripBox = await strip.boundingBox();
+  // Display scaling can leave a fraction of a pixel.
+  expect([stripBox?.x, stripBox?.y, stripBox?.height].map((n) => Math.round(n ?? -1))).toEqual([
+    0, 0, 36,
+  ]);
+  const titleBar = await win.evaluate(() => {
+    const element = document.querySelector(".title-bar") as HTMLElement;
+    const style = getComputedStyle(element) as CSSStyleDeclaration & {
+      webkitAppRegion?: string;
+    };
+    const overlay = (navigator as Navigator & { windowControlsOverlay?: { visible: boolean } })
+      .windowControlsOverlay;
+    return {
+      region: style.webkitAppRegion ?? style.getPropertyValue("-webkit-app-region"),
+      overlay: overlay?.visible ?? null,
+      windowTop: getComputedStyle(document.documentElement).getPropertyValue("--window-top"),
+    };
+  });
+  expect(titleBar.region).toBe("drag");
+  expect(titleBar.overlay).toBe(true);
+  expect(titleBar.windowTop.trim()).toBe("36px");
+
+  // Settings -> About & license opens the legal files through the shell, and
+  // nothing else (ADR-055). openPath is replaced so no viewer opens.
+  await app.evaluate(({ shell }) => {
+    const opened: string[] = [];
+    (globalThis as unknown as { opened: string[] }).opened = opened;
+    shell.openPath = async (target: string) => {
+      opened.push(target);
+      return "";
+    };
+  });
+  await win.evaluate(() => {
+    window.history.pushState(null, "", "/?settings=about");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+  await expect(win.getByRole("region", { name: "License agreement" })).toContainText(
+    "END USER LICENSE AGREEMENT",
+  );
+  // The drawer starts below the strip, so its close button never sits under
+  // the window's own buttons.
+  expect(Math.round((await win.locator(".settings-drawer").boundingBox())?.y ?? -1)).toBe(36);
+  await shot("02b-about");
+  await win.getByRole("button", { name: "Open third-party notices" }).click();
+  await expect
+    .poll(() => app.evaluate(() => (globalThis as unknown as { opened: string[] }).opened))
+    .toEqual([expect.stringMatching(/THIRD_PARTY_NOTICES\.txt$/)]);
+  const refused = await win.evaluate(() =>
+    (
+      window as unknown as { flowDesktop: { openLegal: (which: string) => Promise<boolean> } }
+    ).flowDesktop.openLegal("../../secrets"),
+  );
+  expect(refused).toBe(false);
+  await win.keyboard.press("Escape");
+
   // A new provider must pass a connection test before it can run a turn.
   await win.evaluate(() => {
     window.history.pushState(null, "", "/?settings=providers");

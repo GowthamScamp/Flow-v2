@@ -17,6 +17,10 @@ interface FlowDesktopBridge {
   notify: (title: string, body: string) => Promise<boolean>;
   /** Report the resolved --ground so the shell can match it before first paint. */
   reportGround?: (color: string) => void;
+  /** The app-drawn title strip's height in px, or 0 where the system bar stays (ADR-056). */
+  titleBarHeight?: number;
+  /** Colours for the system's window buttons drawn over the strip, as #rrggbb. */
+  setTitleBarColors?: (color: string, symbolColor: string) => void;
 }
 
 interface FlowDesktopPreferences {

@@ -2867,7 +2867,7 @@
    so the panel-width rules below follow its own, much larger, width. */
 .graph-panel-expanded {
   position: fixed;
-  inset: 0;
+  inset: var(--window-top) 0 0;
   z-index: var(--z-dialog-backdrop);
   display: flex;
   flex-direction: column;

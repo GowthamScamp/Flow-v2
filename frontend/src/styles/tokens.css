@@ -75,6 +75,9 @@
 
   /* Layout constants shared between the shell CSS and the compact breakpoints. */
   --sidebar-width: 17rem;
+  /* The desktop title strip's height (ADR-056): fixed surfaces start below it.
+     WindowFrame sets it on <html>; a browser keeps 0. */
+  --window-top: 0px;
   --chat-measure: 51.25rem; /* 820px — comfortable reading measure */
 
   /* Stacking order, lowest to highest. Every `z-index` in the stylesheets reads
@@ -100,6 +103,9 @@
   --z-modal-backdrop: 90;
   --z-modal: 91;
   --z-toast: 100;
+  /* The desktop title strip (ADR-056): nothing drawn under it, a drawer's
+     shadow included, may show through. */
+  --z-title-bar: 110;
 
   /* Code blocks paint a fixed dark ground in both themes (light-theme token
      colours on it were unreadable), so their palette is fixed too. */

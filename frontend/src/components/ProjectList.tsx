@@ -90,9 +90,11 @@ export function ProjectList({
           aria-controls="sidebar-project-rows"
           onClick={toggle}
         >
-          {open ? <ChevronDown aria-hidden size={13} /> : <ChevronRight aria-hidden size={13} />}
+          {/* The label leads, as RECENTS does, so both start on the sidebar's
+              column; the chevron follows the count. */}
           <span id="sidebar-projects-heading">Projects</span>
           {projects !== null && projects.length > 0 && <small>{projects.length}</small>}
+          {open ? <ChevronDown aria-hidden size={13} /> : <ChevronRight aria-hidden size={13} />}
         </button>
         <Tip label="New project">
           <button

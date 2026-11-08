@@ -24,6 +24,10 @@
   overflow-x: hidden;
   padding: var(--flow-space-6) clamp(16px, 3vw, 32px);
   overscroll-behavior: contain;
+  /* A gutter on both sides, always: the centred column neither jumps when the
+     scrollbar appears nor sits half a scrollbar left of the chat box, which
+     adds the same gutter to its own padding (useScrollGutter). */
+  scrollbar-gutter: stable both-edges;
 }
 
 .transcript {
@@ -730,7 +734,8 @@
    a rule drawn across the window. */
 .composer {
   position: relative;
-  padding: var(--flow-space-2) clamp(16px, 3vw, 32px) var(--flow-space-4);
+  padding: var(--flow-space-2) calc(clamp(16px, 3vw, 32px) + var(--scroll-gutter, 0px))
+    var(--flow-space-4);
   background: var(--ground);
 }
 

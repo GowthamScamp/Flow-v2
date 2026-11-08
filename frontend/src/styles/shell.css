@@ -5,6 +5,72 @@
    panel on the right that opens on demand, instead of the separate surface-tab,
    inspector, and bottom-panel strips this replaced. */
 
+/* ---------- Title bar (desktop only, ADR-056) ----------
+
+   The shell hides the system's bar on Windows and Linux; this strip takes its
+   place in the app's own surface colour, so the window has no second colour
+   and no line along its top. The system draws its minimise, maximise and close
+   buttons over the strip's right end. --window-top is its height, set by
+   WindowFrame, and 0 in a browser. */
+.window-frame {
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+}
+
+.window-body {
+  position: relative;
+  min-height: 0;
+  flex: 1;
+}
+
+.title-bar {
+  /* What the system's buttons take; 140px where the browser cannot say. */
+  --title-bar-reserve: calc(100vw - env(titlebar-area-width, calc(100vw - 140px)));
+  position: relative;
+  z-index: var(--z-title-bar);
+  display: flex;
+  flex: 0 0 var(--window-top);
+  align-items: center;
+  /* The logo sits on the sidebar's column (--flow-space-2 + --sidebar-pad). */
+  padding: 0 var(--title-bar-reserve) 0 calc(var(--flow-space-2) + var(--flow-space-3));
+  background: var(--surface);
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+  user-select: none;
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+
+.title-bar-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.title-bar-brand .flow-logo {
+  color: var(--accent);
+}
+
+/* Centred on the window, not on what is left beside the buttons. */
+.title-bar-title {
+  position: absolute;
+  left: 50%;
+  max-width: calc(100% - 2 * var(--title-bar-reserve) - 2 * var(--flow-space-6));
+  overflow: hidden;
+  transform: translateX(-50%);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The strip already says "Flow"; the sidebar's own logo would repeat it just
+   below. Hidden, not removed, so the sidebar head keeps its layout. */
+.has-title-bar .sidebar-brand {
+  visibility: hidden;
+}
+
 .app-shell {
   display: flex;
   height: 100%;
@@ -34,6 +100,12 @@
   overflow: hidden;
   border-right: 1px solid var(--line);
   background: var(--surface);
+  /* One column for every row (the owner's review, 2026-11-08). Bordered
+     controls -- the mode switcher, New conversation, search -- span the column
+     --flow-space-2 in from the sidebar's edges, and every row's icon or first
+     letter starts --sidebar-pad inside that, where New conversation's icon
+     does. Counts, badges and shortcuts end the same distance from the right. */
+  --sidebar-pad: var(--flow-space-3);
 }
 
 .app-panels .app-sidebar {
@@ -47,7 +119,7 @@
   gap: var(--flow-space-2);
   height: var(--row-lg);
   flex: 0 0 var(--row-lg);
-  padding: 0 var(--flow-space-2) 0 var(--flow-space-3);
+  padding: 0 var(--flow-space-2) 0 calc(var(--flow-space-2) + var(--sidebar-pad));
 }
 
 .sidebar-brand {
@@ -75,7 +147,8 @@
   margin: 0 var(--flow-space-2) var(--flow-space-2);
   border: 1px solid var(--line);
   border-radius: var(--flow-radius-sm);
-  padding: 0 var(--flow-space-3);
+  /* Less the border, so the icon sits on the column. */
+  padding: 0 calc(var(--sidebar-pad) - 1px);
   background: var(--surface-raised);
   color: var(--text);
   font-size: var(--text-base);
@@ -103,9 +176,12 @@
   padding: 0 var(--flow-space-2) var(--flow-space-2);
 }
 
-/* One search over projects and conversations, under New conversation. */
-.sidebar-search {
+/* One search over projects and conversations, under New conversation, and
+   the same shape as it. Two classes, to win over .session-search further down. */
+.session-search.sidebar-search {
   margin: 0 var(--flow-space-2) var(--flow-space-2);
+  border-radius: var(--flow-radius-sm);
+  padding: 0 calc(var(--sidebar-pad) - 1px);
 }
 
 /* Projects (the owner's review, 2026-10-30): the same list in every mode,
@@ -127,8 +203,8 @@
   align-items: center;
   gap: 4px;
   border: 0;
-  border-radius: var(--flow-radius-xs);
-  padding: 5px var(--flow-space-2) 5px 4px;
+  border-radius: var(--flow-radius-sm);
+  padding: 5px var(--flow-space-2) 5px var(--sidebar-pad);
   background: transparent;
   color: var(--text-faint);
   font-size: var(--text-xs);
@@ -147,9 +223,11 @@
   letter-spacing: 0;
 }
 
+/* The + glyph (14px in a 24px button) ends where New conversation's shortcut does. */
 .sidebar-section-head .icon-button {
-  width: 24px;
-  height: 24px;
+  width: var(--row-2xs);
+  height: var(--row-2xs);
+  margin-right: calc(var(--sidebar-pad) - (var(--row-2xs) - 14px) / 2);
 }
 
 .sidebar-project-body {
@@ -201,9 +279,10 @@
   display: flex;
   align-items: center;
   gap: var(--flow-space-2);
+  min-height: var(--row-sm);
   border: 0;
-  border-radius: var(--flow-radius-xs);
-  padding: 6px var(--flow-space-2);
+  border-radius: var(--flow-radius-sm);
+  padding: 4px var(--sidebar-pad);
   background: transparent;
   color: var(--text-soft);
   font-size: var(--text-sm);
@@ -249,14 +328,14 @@
 
 .sidebar-empty-line {
   margin: 0;
-  padding: 4px var(--flow-space-2) 6px;
+  padding: 4px var(--sidebar-pad) 6px;
   color: var(--text-faint);
   font-size: var(--text-sm);
 }
 
 .session-list-heading {
   margin: var(--flow-space-1) 0 0;
-  padding: 5px var(--flow-space-2) 0 4px;
+  padding: 5px var(--sidebar-pad) 0;
   color: var(--text-faint);
   font-size: var(--text-xs);
   font-weight: 700;
@@ -653,13 +732,13 @@
   gap: var(--flow-space-2);
 }
 
+/* A date under RECENTS reads as a quieter level, not a second heading in
+   capitals stacked under the first. */
 .session-groups section > header {
-  padding: 5px var(--flow-space-2);
+  padding: 5px var(--sidebar-pad);
   color: var(--text-faint);
   font-size: var(--text-xs);
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-weight: 600;
 }
 
 .session-row {
@@ -667,14 +746,10 @@
   display: flex;
   align-items: center;
   gap: 2px;
-  border-radius: var(--flow-radius-xs);
+  border-radius: var(--flow-radius-sm);
   /* The row is a wrapper, not a control, so the shared rule in globals.css does
      not reach it — but it is the thing the pointer actually hovers. */
   transition: background-color var(--motion-fast) var(--ease-standard);
-}
-
-.session-row.running .session-open {
-  padding-left: var(--flow-space-4);
 }
 
 .session-row:hover {
@@ -690,7 +765,8 @@
   content: "";
   position: absolute;
   top: 13px;
-  left: 5px;
+  /* In the row's padding, so a running row's title stays on the column. */
+  left: calc(var(--sidebar-pad) / 2 - 3px);
   width: 6px;
   height: 6px;
   border-radius: 50%;
@@ -702,7 +778,7 @@
   min-width: 0;
   flex: 1;
   border: 0;
-  padding: var(--flow-space-2);
+  padding: var(--flow-space-2) var(--flow-space-1) var(--flow-space-2) var(--sidebar-pad);
   background: transparent;
   text-align: left;
 }
@@ -1522,7 +1598,7 @@
 
 .approval-backdrop {
   position: fixed;
-  inset: 0;
+  inset: var(--window-top) 0 0;
   z-index: var(--z-modal-backdrop);
   display: grid;
   place-items: center;
@@ -2255,7 +2331,7 @@
 
 .palette-backdrop {
   position: fixed;
-  inset: 0;
+  inset: var(--window-top) 0 0;
   z-index: var(--z-palette-backdrop);
   background: rgb(0 0 0 / 38%);
   backdrop-filter: blur(4px);
@@ -2365,7 +2441,7 @@
 .sidebar-backdrop {
   position: fixed;
   z-index: var(--z-drawer-backdrop);
-  inset: 0;
+  inset: var(--window-top) 0 0;
 }
 
 .artifact-backdrop {
@@ -2391,7 +2467,7 @@
 @media (max-width: 1100px) {
   .app-sidebar {
     position: fixed;
-    inset: 0 auto 0 0;
+    inset: var(--window-top) auto 0 0;
     z-index: var(--z-drawer);
     box-shadow: var(--shadow-drawer-left);
   }
@@ -2462,7 +2538,7 @@
 }
 
 .mode-switcher-sidebar {
-  margin: 0 var(--flow-space-3) var(--flow-space-2);
+  margin: 0 var(--flow-space-2) var(--flow-space-2);
 }
 
 .mode-switcher-bar {
@@ -2832,7 +2908,7 @@
      composer's Send/Stop button sits, and an error toast never auto-expires,
      so a toast there hid the one control needed to continue the conversation.
      This also keeps clear of .task-center-trigger at the bottom corner. */
-  top: calc(var(--flow-space-4) + 2.75rem);
+  top: calc(var(--window-top) + var(--flow-space-4) + 2.75rem);
   z-index: var(--z-popover);
   display: grid;
   gap: var(--flow-space-2);
@@ -3003,7 +3079,7 @@
 .session-scope {
   display: flex;
   gap: var(--flow-space-1);
-  padding: 0 var(--flow-space-2) var(--flow-space-2);
+  padding: 0 0 var(--flow-space-2);
 }
 
 .session-scope button {

@@ -164,6 +164,43 @@ function nativeLogSecrets() {
 /** The default dark ground from styles.css. Shared by the window and the splash. */
 const DEFAULT_GROUND = "#111214";
 
+/**
+ * The title bar (ADR-056). On Windows and Linux the system bar is hidden: the
+ * app draws a strip in its own colours (TitleBar.tsx) and the system draws only
+ * its minimise, maximise and close buttons over it, in the colours the renderer
+ * reports. macOS keeps its own bar; Flow does not ship there.
+ */
+const CUSTOM_TITLE_BAR = process.platform === "win32" || process.platform === "linux";
+const TITLE_BAR_HEIGHT = 36;
+/** The default dark theme's --surface and --text-soft, until the renderer reports. */
+const DEFAULT_TITLE_BAR = { color: "#17181b", symbolColor: "#b0b2b8" };
+const HEX_COLOUR = /^#[0-9a-f]{6}$/i;
+
+function validTitleBar(value) {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    HEX_COLOUR.test(String(value.color)) &&
+    HEX_COLOUR.test(String(value.symbolColor))
+  );
+}
+
+function rememberedTitleBar() {
+  const saved = readWindowState().titleBar;
+  return validTitleBar(saved)
+    ? { color: saved.color, symbolColor: saved.symbolColor }
+    : DEFAULT_TITLE_BAR;
+}
+
+/** Light text on a dark ground and dark text on a light one, for the splash. */
+function readableOn(ground) {
+  const value = Number.parseInt(ground.slice(1), 16);
+  const [r, g, b] = [(value >> 16) & 255, (value >> 8) & 255, value & 255];
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 140
+    ? { text: "#202124", track: "#d8d8d3" }
+    : { text: "#e8e8ea", track: "#2d3036" };
+}
+
 function readWindowState() {
   try {
     const value = JSON.parse(fs.readFileSync(windowStateFile, "utf8"));
@@ -260,13 +297,21 @@ function loadingPage(message = "Starting the secure local agent…") {
   // `default-src 'none'`, which blocks every resource load, but markup in the
   // document is not a load.
   const ground = rememberedGround();
+  // The splash was light text on any ground, so a light theme's splash was
+  // near-white on near-white (B-185).
+  const { text, track } = readableOn(ground);
   const mark =
     '<svg width="34" height="34" viewBox="0 0 32 32" fill="none" aria-hidden="true">' +
     '<path d="M18.8 6.5H10.6A4.1 4.1 0 0 0 6.5 10.6v10.8a4.1 4.1 0 0 0 4.1 4.1h10.8a4.1 4.1 0 0 0 4.1-4.1v-9.1" stroke="#7c83ff" stroke-width="1.7" stroke-linecap="round"/>' +
-    '<path d="M12.9 21.6V12.3h6" stroke="#e8e8ea" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>' +
-    '<path d="M12.9 16.7h4.2" stroke="#e8e8ea" stroke-width="2.3" stroke-linecap="round"/>' +
+    `<path d="M12.9 21.6V12.3h6" stroke="${text}" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>` +
+    `<path d="M12.9 16.7h4.2" stroke="${text}" stroke-width="2.3" stroke-linecap="round"/>` +
     '<circle cx="25.1" cy="7.6" r="2.4" fill="#7c83ff"/></svg>';
-  const html = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>Flow</title><style>body{margin:0;background:${ground};color:#e8e8ea;font:14px system-ui;display:grid;place-items:center;height:100vh}.wrap{text-align:center;display:grid;gap:16px;justify-items:center}.bar{width:132px;height:2px;border-radius:2px;background:#2d3036;overflow:hidden}.bar i{display:block;width:40%;height:100%;border-radius:inherit;background:#7c83ff;animation:s 1.4s cubic-bezier(.2,0,0,1) infinite}@keyframes s{0%{transform:translateX(-100%)}100%{transform:translateX(250%)}}@media(prefers-reduced-motion:reduce){.bar i{animation:none}}</style><div class="wrap">${mark}<div class="bar"><i></i></div><div>${escaped}</div></div>`;
+  // With the system title bar hidden, this strip is what moves the window
+  // while the app loads; the system's buttons are drawn over its right end.
+  const drag = CUSTOM_TITLE_BAR
+    ? `.drag{position:fixed;top:0;left:0;right:0;height:${TITLE_BAR_HEIGHT}px;-webkit-app-region:drag}`
+    : ".drag{display:none}";
+  const html = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>Flow</title><style>body{margin:0;background:${ground};color:${text};font:14px system-ui;display:grid;place-items:center;height:100vh}${drag}.wrap{text-align:center;display:grid;gap:16px;justify-items:center}.bar{width:132px;height:2px;border-radius:2px;background:${track};overflow:hidden}.bar i{display:block;width:40%;height:100%;border-radius:inherit;background:#7c83ff;animation:s 1.4s cubic-bezier(.2,0,0,1) infinite}@keyframes s{0%{transform:translateX(-100%)}100%{transform:translateX(250%)}}@media(prefers-reduced-motion:reduce){.bar i{animation:none}}</style><div class="drag"></div><div class="wrap">${mark}<div class="bar"><i></i></div><div>${escaped}</div></div>`;
   return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
 }
 
@@ -700,6 +745,12 @@ function createWindow(origin = "") {
     // therefore got a dark flash instead of a white one. The renderer reports
     // its resolved ground on every appearance change; see rememberGround().
     backgroundColor: rememberedGround(),
+    ...(CUSTOM_TITLE_BAR
+      ? {
+          titleBarStyle: "hidden",
+          titleBarOverlay: { ...rememberedTitleBar(), height: TITLE_BAR_HEIGHT },
+        }
+      : {}),
     show: false,
     icon: path.join(__dirname, "..", "build", "icon.png"),
     title: "Flow",
@@ -834,6 +885,27 @@ ipcMain.on("flow:ground", (event, color) => {
     } catch {
       /* older Electron on some platforms; the persisted value still applies */
     }
+  }
+});
+
+/**
+ * The colours of the title strip the renderer draws, so the system's buttons
+ * sit on the same colour as the strip in every theme (ADR-056). Remembered, so
+ * the next launch opens in them.
+ */
+ipcMain.on("flow:title-bar", (event, value) => {
+  if (!trustedRenderer(event) || !CUSTOM_TITLE_BAR || !validTitleBar(value)) return;
+  const colours = { color: value.color, symbolColor: value.symbolColor };
+  if (win && !win.isDestroyed()) {
+    win.setTitleBarOverlay({ ...colours, height: TITLE_BAR_HEIGHT });
+  }
+  const state = { ...readWindowState(), titleBar: colours };
+  const temp = `${windowStateFile}.tmp`;
+  try {
+    fs.writeFileSync(temp, JSON.stringify(state), { encoding: "utf8", mode: 0o600 });
+    fs.renameSync(temp, windowStateFile);
+  } catch (err) {
+    log("could not save title bar colours:", err.message);
   }
 });
 

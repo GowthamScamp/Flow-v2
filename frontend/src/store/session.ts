@@ -344,6 +344,8 @@ export interface SessionState {
   ensureSession: () => Promise<string | null>;
   /** Bumped when the backend renames the conversation; lists refresh on it. */
   titleRevision: number;
+  /** The open conversation's title, shown in the window's title strip (ADR-056). */
+  sessionTitle: string | null;
   /** Approve (optionally with hand-edited content) or reject the pending review. */
   answerApproval: (
     approved: boolean,
@@ -669,6 +671,7 @@ export const useSession = create<SessionState>((set, get) => {
         const rows = await backend.sessions();
         if (generation !== connectionGeneration) return false;
         const row = rows.find((item) => item.id === resolvedSession && !item.requires_rebind);
+        if (row) set({ sessionTitle: row.title });
         if (!row) {
           resolvedSession = null;
         } else if (isMode(row.mode) && row.mode !== mode) {
@@ -978,6 +981,7 @@ export const useSession = create<SessionState>((set, get) => {
 
     editing: null,
     titleRevision: 0,
+    sessionTitle: null,
 
     startEdit: (seq) => {
       if (get().busy) return;
@@ -1155,6 +1159,7 @@ const FRESH = {
   notifications: [] as NotificationEvent[],
   liveSources: [] as LiveSource[],
   liveDocuments: [] as DocumentCitation[],
+  sessionTitle: null as string | null,
 };
 
 /** The Think choice made before the conversation existed now belongs to it. */
@@ -1243,7 +1248,7 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
       };
 
     case "session_title":
-      return { titleRevision: s.titleRevision + 1 };
+      return { titleRevision: s.titleRevision + 1, sessionTitle: ev.title };
 
     case "turn_persisted": {
       const tl = [...s.timeline];

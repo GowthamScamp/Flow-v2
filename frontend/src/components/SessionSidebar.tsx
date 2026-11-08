@@ -87,7 +87,8 @@ export function SessionSidebar({
         <input
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="Search projects and conversations"
+          // Short enough to fit the column; the label says what it searches.
+          placeholder="Search"
           aria-label="Search projects and conversations"
         />
       </label>

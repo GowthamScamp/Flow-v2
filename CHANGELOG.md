@@ -9,6 +9,10 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
 
 ### Added
 
+- **A title bar in the app's own colours (ADR-056).** On Windows and Linux the system bar is
+  gone, and with it the line along the top of the window. A slim strip shows Flow and the
+  open conversation's title, moves the window, and keeps the system's own minimise, maximise
+  and close buttons, which follow the theme. Dialogs and drawers open below it.
 - **License (ADR-055).** Flow's End User License Agreement is `LICENSE.txt`. Setup shows it
   and installs only once it is accepted. It ships beside the app, Settings → About & license
   shows it with the version and opens the third-party notices, and first-run setup links it.
@@ -232,6 +236,10 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
 
 ### Fixed
 
+- The sidebar reads as one column: every row starts where New conversation's icon does, and
+  counts, badges and shortcuts end on one edge (B-186).
+- The answer column has exactly the chat box's edges, with or without a scrollbar (B-187).
+- The startup screen is readable in a light theme (B-185).
 - **A closed lid no longer reads as a frozen app (B-176).** The stall watchdog reported sleep as "the event loop
   was blocked", because on Windows the clock keeps counting through it. The long-open 44-minute freeze (B-059) was
   the same thing: the computer was asleep, as the Windows power log shows.
