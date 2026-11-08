@@ -4,6 +4,7 @@ import { backend } from "../api/client";
 import type { Bootstrap, PermissionMode, ProviderKind } from "../api/types";
 import { providerNeedsApiKey, providerPresets, providerTemplates } from "../providers";
 import { FlowLogo } from "./brand/FlowLogo";
+import { LicenseText } from "./LicenseText";
 
 interface Props {
   bootstrap: Bootstrap;
@@ -391,6 +392,13 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
                 {working ? "Opening…" : "Open workbench"}
               </button>
             </div>
+            <details className="onboarding-legal">
+              <summary>
+                By opening Flow you accept its End User License Agreement. Read it here, or later in
+                Settings → About &amp; license.
+              </summary>
+              <LicenseText />
+            </details>
           </div>
         )}
       </section>

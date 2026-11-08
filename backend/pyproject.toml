@@ -2,6 +2,8 @@
 name = "flow-backend"
 version = "2.1.3"
 description = "Flow local-first AI coding and research workspace backend."
+# Proprietary freeware: the End User License Agreement in ../LICENSE.txt (ADR-055).
+license = "LicenseRef-Flow-EULA"
 requires-python = ">=3.11"
 
 # Loose lower bounds keep source development usable on newer Python releases
@@ -74,7 +76,8 @@ keyring = [
 ]
 
 [build-system]
-requires = ["setuptools>=68"]
+# 77 is the first setuptools that reads an SPDX `license` string (PEP 639).
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]

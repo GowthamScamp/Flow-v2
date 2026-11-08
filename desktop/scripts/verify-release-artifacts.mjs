@@ -128,4 +128,19 @@ if ([...entries.keys()].some((artifact, index) => artifact !== artifacts[index])
   throw new Error(`${manifestName} entries are not in deterministic artifact order`);
 }
 
+// The agreement ships beside the app, word for word (ADR-055). Line endings
+// may differ: Git checks the file out with LF, Windows tools may write CRLF.
+const unpacked = path.join(releaseDir, target === "win32" ? "win-unpacked" : "linux-unpacked");
+if (existsSync(unpacked)) {
+  const normalise = (text) => text.replace(/\r\n/g, "\n");
+  const shipped = path.join(unpacked, "resources", "LICENSE.txt");
+  if (!existsSync(shipped)) {
+    throw new Error("the packaged app is missing resources/LICENSE.txt");
+  }
+  const source = readFileSync(path.join(desktopDir, "..", "LICENSE.txt"), "utf8");
+  if (normalise(readFileSync(shipped, "utf8")) !== normalise(source)) {
+    throw new Error("resources/LICENSE.txt differs from the repository's LICENSE.txt");
+  }
+}
+
 console.log(`[release-artifacts] verified ${artifacts.length} ${target} artifacts and checksums`);

@@ -19,6 +19,7 @@ export type Section =
   | "desktop"
   | "diagnostics"
   | "audit"
+  | "about"
   | "limits";
 
 export const SETTINGS_SECTIONS: readonly {
@@ -57,6 +58,11 @@ export const SETTINGS_SECTIONS: readonly {
   { id: "desktop", label: "Desktop", description: "Startup and window behavior" },
   { id: "diagnostics", label: "Diagnostics", description: "Backend health, version, and logs" },
   { id: "audit", label: "Audit log", description: "Durable record of approvals and tools" },
+  {
+    id: "about",
+    label: "About & license",
+    description: "Version, license agreement and third-party notices",
+  },
 ];
 
 /** Every section a URL may name, including the Agent panel's `limits` alias. */

@@ -5,6 +5,7 @@ import { useApp } from "../store/app";
 import { useTheme } from "../store/theme";
 import { shortcutError } from "../lib/shortcuts";
 import { ProviderSettingsPanel } from "./ProviderSettings";
+import { AboutSection } from "./settings/AboutSection";
 import { AppearanceSection } from "./settings/AppearanceSection";
 import { AuditSection } from "./settings/AuditSection";
 import { ChatSection } from "./settings/ChatSection";
@@ -142,7 +143,14 @@ export function SettingsView({
    * Sections that own their own save affordance, or have nothing to save, so
    * the footer stays hidden.
    */
-  const selfSaving: Section[] = ["providers", "workspaces", "permissions", "audit", "diagnostics"];
+  const selfSaving: Section[] = [
+    "providers",
+    "workspaces",
+    "permissions",
+    "audit",
+    "diagnostics",
+    "about",
+  ];
 
   return (
     <div className="settings-layout">
@@ -256,6 +264,7 @@ export function SettingsView({
           <DesktopSection bootstrap={bootstrap} draft={draft} setDraft={setDraft} view={section} />
         )}
         {section === "audit" && <AuditSection />}
+        {section === "about" && <AboutSection />}
 
         {!selfSaving.includes(section) && (
           <div className={`settings-footer settings-autosave ${saveState}`}>

@@ -1278,3 +1278,24 @@ Short ADR-style records of significant choices made during the production overha
 - **Consequences:** `harness` in the evals now means what ships, and `with-map` replaces `no-map`. The bare loop still ties the shipped
   agent on task success, so the remaining safeguards have not shown a gain in tasks passed. They stay until they are measured alone,
   because some exist for long sessions these short tasks never reach. No cloud model was measured, and the default applies to them too.
+
+## ADR-055 — Flow's own license, shown wherever it applies
+
+- **Status:** Implemented (2026-11-08). Closes B-029.
+- **Context:** the owner chose a proprietary freeware End User License Agreement, `LICENSE.txt`, and asked for it in the app
+  too. The agreement binds whoever installs, copies or uses Flow, so it has to be visible before installing and afterwards.
+- **Decision:** the one `LICENSE.txt` at the repository root is the source for every copy, and its text is never edited here.
+  - Setup (NSIS) shows it and installs only once it is accepted.
+  - It ships in `resources/` beside `THIRD_PARTY_NOTICES.txt`, and `verify-release-artifacts.mjs` fails a build whose copy
+    differs.
+  - Settings → About & license shows the version, the copyright and the agreement in full, and opens either file through a
+    desktop call that can open only those two.
+  - First-run setup says that opening Flow accepts it, with the text one click away; the portable build has no installer, so
+    this is where its users see it.
+  - `package.json` reads `SEE LICENSE IN LICENSE.txt`, and `pyproject.toml` has the SPDX reference `LicenseRef-Flow-EULA`.
+- **Decision:** the frontend reads the file through a small Vite plugin (`frontend/licensePlugin.ts`), not
+  `server.fs.allow`. Allowing the repository root would let the development server serve every file in it, including local key
+  files.
+- **Consequences:** a change to the agreement is a change to one file, and tests fail if any copy disagrees. The agreement
+  contains the owner's contact email, so it ships in every installer and appears on the About page. The owner was asked
+  to confirm that on 2026-11-08.

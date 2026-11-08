@@ -558,6 +558,8 @@ executable into `desktop/release/`. Along the way it:
   the build instead of a user's first research run;
 - downloads ripgrep 15.2.0, accepts it only if its SHA-256 matches the pinned
   value, and places it beside the backend (`desktop/scripts/bundle-ripgrep.mjs`);
+- shows the End User License Agreement (`LICENSE.txt`) in setup, which installs only once it
+  is accepted, and ships it beside the app with `THIRD_PARTY_NOTICES.txt`;
 - ships `THIRD_PARTY_NOTICES.txt`, the licences of every bundled package.
   Regenerate it after dependency changes with
   `backend\.release-venv\Scripts\python.exe scripts\generate-notices.py`;
@@ -790,3 +792,13 @@ Provider and Qdrant secret values remain in the OS credential store.
 - atomic, hash-checked workspace writes;
 - SSRF-safe research fetching;
 - `ollama serve` started with an argument list, never a shell.
+
+## License
+
+Flow is free to use, for personal, educational and commercial work, under its End User
+License Agreement in [LICENSE.txt](LICENSE.txt). It is proprietary software: copying it to
+others, changing it or reverse engineering it is not allowed, as the agreement says. Setup
+shows the agreement before installing, and the app shows it in Settings → About & license.
+
+Flow includes open-source components under their own licences, listed in
+[THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) and installed beside the app.

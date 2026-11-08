@@ -1,6 +1,7 @@
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { flowLicense } from "./licensePlugin";
 
 const ELK_STUB = "\0flow-mermaid-elk-stub";
 
@@ -33,7 +34,7 @@ function dropMermaidElk(): Plugin {
 // client at ws://localhost:8000 via VITE_WS_URL (see .env.example); we also proxy
 // /api and /health so a same-origin default works without any env at all.
 export default defineConfig({
-  plugins: [dropMermaidElk(), react(), tailwindcss()],
+  plugins: [dropMermaidElk(), flowLicense(), react(), tailwindcss()],
   build: {
     manifest: true,
     // Large features are lazy. The post-build gate keeps the entry chunk below

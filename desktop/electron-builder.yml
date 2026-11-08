@@ -1,6 +1,6 @@
 appId: com.gowtham.flow
 productName: Flow
-copyright: Copyright © 2026
+copyright: Copyright © 2026 Gowtham S
 
 directories:
   output: release
@@ -29,6 +29,10 @@ extraResources:
   # Licences of everything above (scripts/generate-notices.py).
   - from: ../THIRD_PARTY_NOTICES.txt
     to: THIRD_PARTY_NOTICES.txt
+  # Flow's own End User License Agreement (ADR-055). Settings -> About opens it
+  # from here, and the installer shows the same file before installing.
+  - from: ../LICENSE.txt
+    to: LICENSE.txt
 
 win:
   icon: icon.ico
@@ -49,6 +53,8 @@ nsis:
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: Flow
+  # Setup shows the agreement and installs only once it is accepted.
+  license: ../LICENSE.txt
 
 portable:
   artifactName: ${productName}-${version}-portable.${ext}

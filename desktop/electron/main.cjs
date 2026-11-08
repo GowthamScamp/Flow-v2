@@ -868,6 +868,19 @@ ipcMain.handle("flow:open-logs", async (event) => {
   return true;
 });
 
+/** The legal texts the About page can open, by name; nothing else is reachable. */
+const LEGAL_FILES = { license: "LICENSE.txt", notices: "THIRD_PARTY_NOTICES.txt" };
+
+ipcMain.handle("flow:open-legal", async (event, which) => {
+  if (!trustedRenderer(event)) throw new Error("untrusted renderer");
+  if (!Object.prototype.hasOwnProperty.call(LEGAL_FILES, which)) return false;
+  // Packaged, both files sit in resources/ (electron-builder.yml); in
+  // development they are at the repository root.
+  const folder = isPackaged ? process.resourcesPath : path.join(__dirname, "..", "..");
+  const failure = await shell.openPath(path.join(folder, LEGAL_FILES[which]));
+  return failure === "";
+});
+
 ipcMain.handle("flow:diagnostics", (event) => {
   if (!trustedRenderer(event)) throw new Error("untrusted renderer");
   return {

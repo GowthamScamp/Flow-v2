@@ -9,6 +9,8 @@ interface FlowDesktopBridge {
   selectWorkspace: () => Promise<string | null>;
   restartBackend: () => Promise<{ ok: boolean; origin: string }>;
   openLogs: () => Promise<boolean>;
+  /** Opens the license or the third-party notices in the system's text viewer. */
+  openLegal?: (which: "license" | "notices") => Promise<boolean>;
   getDiagnostics: () => Promise<FlowDesktopDiagnostics>;
   exportDiagnostics: () => Promise<{ saved: boolean }>;
   applyDesktopSettings: (value: FlowDesktopPreferences) => Promise<FlowDesktopPreferences>;
@@ -43,4 +45,10 @@ interface ImportMetaEnv {
 }
 interface ImportMeta {
   readonly env: ImportMetaEnv;
+}
+
+/** The repository's LICENSE.txt as text (licensePlugin.ts, ADR-055). */
+declare module "virtual:flow-license" {
+  const text: string;
+  export default text;
 }

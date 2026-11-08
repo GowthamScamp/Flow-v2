@@ -9,6 +9,9 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
 
 ### Added
 
+- **License (ADR-055).** Flow's End User License Agreement is `LICENSE.txt`. Setup shows it
+  and installs only once it is accepted. It ships beside the app, Settings → About & license
+  shows it with the version and opens the third-party notices, and first-run setup links it.
 - **Modes as they should read (ADR-051):** Ask only reads, Plan reads and proposes then
   waits for a card to continue as Edit or Auto, Edit asks before writes and commands, and
   Auto runs what is safe. Full auto moves to a workspace option in Settings.

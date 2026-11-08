@@ -254,3 +254,30 @@
     padding: 22px 18px;
   }
 }
+
+/* The license line under "Open workbench" (ADR-055): quiet until opened. */
+.onboarding-legal {
+  margin-top: var(--flow-space-4);
+  color: var(--text-faint);
+  font-size: var(--text-sm);
+  line-height: var(--leading-snug);
+}
+
+.onboarding-legal summary {
+  cursor: pointer;
+  border-radius: var(--flow-radius-xs);
+}
+
+.onboarding-legal summary:hover {
+  color: var(--text-soft);
+}
+
+.onboarding-legal summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.onboarding-legal .legal-text {
+  max-height: min(18rem, 40vh);
+  margin-top: var(--flow-space-2);
+}

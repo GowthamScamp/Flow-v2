@@ -19,6 +19,8 @@ contextBridge.exposeInMainWorld("flowDesktop", {
   selectWorkspace: () => ipcRenderer.invoke("flow:select-workspace"),
   restartBackend: () => ipcRenderer.invoke("flow:restart-backend"),
   openLogs: () => ipcRenderer.invoke("flow:open-logs"),
+  /** Open the license ("license") or third-party notices ("notices") file. */
+  openLegal: (which) => ipcRenderer.invoke("flow:open-legal", which),
   getDiagnostics: () => ipcRenderer.invoke("flow:diagnostics"),
   exportDiagnostics: () => ipcRenderer.invoke("flow:export-diagnostics"),
   applyDesktopSettings: (value) => ipcRenderer.invoke("flow:apply-desktop-settings", value),

@@ -196,6 +196,18 @@ describe("Onboarding", () => {
     expect(onComplete).toHaveBeenCalledOnce();
   });
 
+  it("says that opening Flow accepts its license, and shows the agreement on request (ADR-055)", async () => {
+    render(<Onboarding bootstrap={bootstrap} onComplete={vi.fn()} />);
+    await reachSafetyStep();
+
+    const summary = screen.getByText(/By opening Flow you accept its End User License Agreement/);
+    expect(screen.queryByRole("region", { name: "License agreement" })).not.toBeVisible();
+    fireEvent.click(summary);
+    expect(screen.getByRole("region", { name: "License agreement" })).toHaveTextContent(
+      "LIMITATION OF LIABILITY",
+    );
+  });
+
   it("completes setup without requiring a provider health check", async () => {
     const onComplete = vi.fn().mockResolvedValue(undefined);
     render(<Onboarding bootstrap={bootstrap} onComplete={onComplete} />);
