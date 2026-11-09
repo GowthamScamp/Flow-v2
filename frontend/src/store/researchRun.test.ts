@@ -95,11 +95,11 @@ describe("the research run store", () => {
     const store = useResearchRun.getState();
     store.setMode("deep");
     expect(useResearchRun.getState().options()).toEqual({ preset: "deep", style: "detailed" });
-    store.setFormat("comparison");
     store.setMode("standard");
+    store.setFormat("detailed");
     expect(useResearchRun.getState().options()).toEqual({
       preset: "standard",
-      style: "comparison",
+      style: "detailed",
     });
     // Picking the mode's own format again follows the mode from then on.
     store.setFormat("chat");

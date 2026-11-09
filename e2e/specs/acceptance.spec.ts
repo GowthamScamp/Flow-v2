@@ -879,8 +879,14 @@ test.describe("acceptance (scripted model)", () => {
     expect(calls.length).toBeGreaterThan(0);
     const answer = page.locator(".assistant-message .markdown-message").last();
     await expect(answer.getByRole("heading", { name: "Summary" })).toBeVisible();
-    await expect(answer).toContainText("The full report is in the Report panel");
     await expect(answer).toContainText("Example Domain");
+    // A link to the report under the answer: Open shows it in the Report panel.
+    const card = page.getByRole("region", { name: "Research report" });
+    await expect(card).toContainText(/Research report · \d+ sources? · /);
+    await expect(card.getByRole("button", { name: "Download PDF" })).toBeVisible();
+    await card.getByRole("button", { name: "Open" }).click();
+    await expect(page.getByRole("tab", { name: /Report/, selected: true })).toBeVisible();
+    await expect(page.locator(".assistant-message")).not.toContainText(/minute|seconds/);
     expect(problems.filter((problem) => problem.kind !== "http")).toEqual([]);
     await context.close();
   });

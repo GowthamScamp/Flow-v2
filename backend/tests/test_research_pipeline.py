@@ -81,7 +81,7 @@ def _build(
         notes=notes,
         worker_tools=worker_registry,
         config=PipelineConfig(
-            preset=preset or _scaled(PRESETS["standard"], 0.05),
+            preset=preset or _scaled(PRESETS["standard"], 0.0125),
             limited_sources=False,
             web_search_available=True,
             style=style,
@@ -116,7 +116,7 @@ async def test_every_model_call_is_booked_under_its_role():
     pipeline, _ = _build(
         RoleModel(),
         FakeSearch(),
-        preset=_scaled(PRESETS["deep"], 0.05),
+        preset=_scaled(PRESETS["deep"], 0.015),
         record_call=record,
         style="detailed",
     )
@@ -132,7 +132,7 @@ async def test_no_research_request_carries_tools():
 
     model = RecordingModel()
     pipeline, _ = _build(
-        model, FakeSearch(), preset=_scaled(PRESETS["deep"], 0.05), style="detailed"
+        model, FakeSearch(), preset=_scaled(PRESETS["deep"], 0.015), style="detailed"
     )
     events = await _run(pipeline, QUESTION)
 

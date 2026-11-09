@@ -46,6 +46,7 @@ function startStandard(): void {
 
 describe("the research block", () => {
   const stop = vi.fn();
+  const writeNow = vi.fn(() => true);
   const sendPrompt = vi.fn(async () => true);
 
   beforeEach(() => {
@@ -57,6 +58,7 @@ describe("the research block", () => {
       useSession.setState({
         busy: true,
         stop,
+        writeNowResearch: writeNow,
         sendPrompt,
         sessionId: "s1",
         mode: "research",
@@ -139,6 +141,17 @@ describe("the research block", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     expect(stop).toHaveBeenCalledOnce();
+  });
+
+  it("offers Write now while it searches, once, and not while it writes", () => {
+    startStandard();
+    render(<ResearchActivity />);
+    fireEvent.click(screen.getByRole("button", { name: "Write now" }));
+    expect(writeNow).toHaveBeenCalledOnce();
+    expect(screen.getByRole("button", { name: "Writing…" })).toBeDisabled();
+    update("stage", { stage: "write", label: "Writing the answer", elapsed_s: 20 });
+    expect(screen.queryByRole("button", { name: /Write now|Writing…/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Stop" })).toBeVisible();
   });
 
   it("closes when the answer starts, and Mod+Shift+E's toggle opens it again", () => {

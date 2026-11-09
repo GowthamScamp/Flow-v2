@@ -2528,3 +2528,85 @@
 .web-search-menu.auto .menu-button-trigger > svg:first-child {
   color: var(--accent);
 }
+
+/* The link to a finished research report, under its answer (ADR-058). */
+.report-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--flow-space-2) var(--flow-space-3);
+  margin-top: var(--flow-space-3);
+  padding: var(--flow-space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--flow-radius-md);
+  background: var(--surface);
+  transition: border-color var(--motion-fast) var(--ease-standard);
+}
+
+.report-card:hover {
+  border-color: var(--line-strong);
+}
+
+.report-card-icon {
+  color: var(--accent);
+}
+
+.report-card-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.report-card-title {
+  overflow: hidden;
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.report-card-meta {
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+}
+
+.report-card-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--flow-space-2);
+}
+
+.report-card-open {
+  font-weight: 550;
+}
+
+.report-card-downloads {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.report-card-downloads button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.report-card-status {
+  grid-column: 2 / -1;
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+}
+
+.report-card-status:empty {
+  display: none;
+}
+
+@media (max-width: 820px) {
+  .report-card {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .report-card-actions {
+    grid-column: 1 / -1;
+  }
+}

@@ -1163,6 +1163,12 @@ class _Connection:
         self._research_pipeline.steer(text)
         return True
 
+    def write_now_research(self) -> bool:
+        if not self.research_running:
+            return False
+        assert self._research_pipeline is not None
+        return self._research_pipeline.write_now()
+
     def confirm_research_plan(
         self,
         brief: str | None,
@@ -4151,6 +4157,19 @@ async def chat_socket(ws: WebSocket) -> None:
                                     "code": "research_not_running",
                                     "message": (
                                         "No research run is in progress to steer."
+                                    ),
+                                    "fatal": False,
+                                },
+                            )
+                    elif message.action == "write_now":
+                        if not conn.write_now_research():
+                            await conn.send(
+                                "error",
+                                {
+                                    "code": "research_not_running",
+                                    "message": (
+                                        "The research is already writing, or no "
+                                        "run is in progress."
                                     ),
                                     "fatal": False,
                                 },

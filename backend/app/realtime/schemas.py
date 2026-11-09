@@ -82,7 +82,7 @@ class ResearchControlMessage(ClientMessageBase):
     """Steer a running research run, approve its plan, or resume one."""
 
     type: Literal["research_control"]
-    action: Literal["confirm_plan", "steer", "resume"]
+    action: Literal["confirm_plan", "steer", "resume", "write_now"]
     brief: str | None = Field(default=None, max_length=3_000)
     sub_questions: list[Annotated[str, Field(min_length=1, max_length=500)]] | None = (
         Field(default=None, max_length=12)

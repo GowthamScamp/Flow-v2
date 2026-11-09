@@ -95,6 +95,29 @@ OUTLINE_SYSTEM = (
 )
 
 
+_FACT_CHECK = re.compile(
+    r"\b(is it true|true that|is that true|fact[- ]?check|debunk|hoax|myth|"
+    r"really (true|work|happen)|claim that|did .+ really)\b",
+    re.IGNORECASE,
+)
+
+
+def report_shape(output: str, question: str, intent: str) -> str:
+    """A report takes the shape its question asks for (the owner's review,
+    2026-11-08: two formats in the menu, not five). "chat" stays "chat"; an
+    older client's explicit shape is kept."""
+
+    if output != "detailed":
+        return output
+    if intent == "comparison":
+        return "comparison"
+    if _FACT_CHECK.search(question):
+        return "fact_check"
+    if intent == "scholarly":
+        return "literature"
+    return "detailed"
+
+
 def shape(output: str, words: int) -> str:
     return _SHAPE.get(output, _SHAPE["chat"]).replace("{words}", str(words))
 

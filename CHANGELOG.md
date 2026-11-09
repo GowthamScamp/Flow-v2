@@ -9,6 +9,16 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
 
 ### Added
 
+- **Research goes as deep as its mode says, not as far as a clock allows (ADR-058).** Standard
+  reads its best four pages in full before answering; Deep has the model plan the question,
+  reads twelve pages in full and searches again for up to three rounds until no gap is left,
+  then writes an outlined report. A run ends when its work is done, within about four minutes
+  for Standard and ten for Deep on a slow local model, and the chat never shows a time.
+- **A link to the report under the answer.** A card with the report's title, its sources and
+  how well they back it, Open (the Report panel, on that report) and MD, DOCX or PDF
+  downloads. It is rebuilt from the stored report when the conversation reopens.
+- **Write now.** While a run is still searching, Write now stops the search and writes the
+  answer from what has been found, rather than Stop's nothing.
 - **Web search: Off, Ask or Auto, in every mode (ADR-057).** A globe in the chat box sets it
   for Chat, Research and Code, and so does Settings → Search & research. Ask asks before each
   search, and in Research before each round of searches, listing them; Off hides the web tools

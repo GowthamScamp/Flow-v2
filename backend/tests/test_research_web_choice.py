@@ -46,7 +46,7 @@ def _with(pipeline, web_search: str, approver: _Approver | None = None):
 async def test_off_searches_nothing_and_says_the_sources_were_limited():
     search = FakeSearch()
     pipeline, _loop, _notes = _pipeline(
-        RoleModel(), search, _scaled(PRESETS["standard"], 0.05)
+        RoleModel(), search, _scaled(PRESETS["standard"], 0.0125)
     )
     approver = _Approver()
     events = await _run(_with(pipeline, "off", approver))
@@ -61,7 +61,7 @@ async def test_off_searches_nothing_and_says_the_sources_were_limited():
 async def test_ask_shows_standards_one_round_with_its_queries_before_searching():
     search = FakeSearch()
     pipeline, _loop, _notes = _pipeline(
-        RoleModel(), search, _scaled(PRESETS["standard"], 0.05)
+        RoleModel(), search, _scaled(PRESETS["standard"], 0.0125)
     )
     approver = _Approver(True)
     events = await _run(_with(pipeline, "ask", approver))
@@ -79,7 +79,7 @@ async def test_ask_shows_standards_one_round_with_its_queries_before_searching()
 async def test_a_declined_round_reads_nothing_from_the_web_and_is_labelled():
     search = FakeSearch()
     pipeline, _loop, _notes = _pipeline(
-        RoleModel(), search, _scaled(PRESETS["standard"], 0.05)
+        RoleModel(), search, _scaled(PRESETS["standard"], 0.0125)
     )
     approver = _Approver(False)
     events = await _run(_with(pipeline, "ask", approver))
@@ -94,7 +94,7 @@ async def test_a_declined_round_reads_nothing_from_the_web_and_is_labelled():
 async def test_deep_asks_once_per_round_not_once_per_query():
     search = FakeSearch()
     pipeline, _loop, _notes = _pipeline(
-        RoleModel(), search, _scaled(PRESETS["deep"], 0.05), style="detailed"
+        RoleModel(), search, _scaled(PRESETS["deep"], 0.015), style="detailed"
     )
     approver = _Approver(True, True, True)
     await _run(_with(pipeline, "ask", approver))
@@ -107,7 +107,7 @@ async def test_deep_asks_once_per_round_not_once_per_query():
 async def test_auto_never_asks():
     search = FakeSearch()
     pipeline, _loop, _notes = _pipeline(
-        RoleModel(), search, _scaled(PRESETS["standard"], 0.05)
+        RoleModel(), search, _scaled(PRESETS["standard"], 0.0125)
     )
     approver = _Approver()
     await _run(_with(pipeline, "auto", approver))

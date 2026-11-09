@@ -461,7 +461,7 @@ export type ClientMessage =
     }
   | {
       type: "research_control";
-      action: "steer" | "resume";
+      action: "steer" | "resume" | "write_now";
       text?: string;
       run_id?: string;
     }

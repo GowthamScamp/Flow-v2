@@ -1350,3 +1350,38 @@ Short ADR-style records of significant choices made during the production overha
 - **Consequences:** e2e seeds `auto` so existing flows run unattended. `acceptance.spec.ts` checks Ask in Research and
   Off. A chat now sees the web tools whenever the fallback is on, which adds their schemas to its prompt; Off removes
   them.
+
+## ADR-058 — Research depth is set by the work; the clock is only a ceiling
+
+- **Status:** Implemented (2026-11-09). Replaces the stage timings of ADR-040 (2026-10-30). The owner's review
+  (2026-11-08): Standard should do moderate research and Deep proper deep research, as claude.ai and ChatGPT do;
+  Standard takes at most 3–4 minutes and Deep 9–10; no time is mentioned in the chat; the report gets a link in the
+  chat; the five formats become the important ones.
+- **Context:** Standard had 60 seconds and Deep 180, with every stage on the clock. To fit, a local model skipped the
+  router, the plan and the triage, and the writer often ran out of time ("The model did not write an answer in
+  time"). The chat quoted minutes in hints, notes and the progress clock. The report was stored, but the chat only
+  said it was in the Report panel.
+- **Decision:**
+  - **Depth is set by the work.** `Preset` gains `read_full` (pages read in full) and `gap_rounds`.
+    - Standard: up to 3 searches, 10 ranked sources, the best 4 pages read in full, one cited answer.
+    - Deep: the model writes the plan on local models too; a search for each sub-question, 25 ranked sources,
+      12 pages read in full, and up to 3 rounds of finding gaps and searching again, each round ending the loop
+      when it finds nothing new; then an outlined report with a summary.
+    - Tavily credits per run: Standard 6, Deep 40.
+  - **The clock is a ceiling, not a schedule.** A stage ends when its work is done. Standard's stages end by 215 s at
+    the latest (hard stop 228 s, budget 240 s); Deep's by 575 s (hard stop 588 s, budget 600 s). A fast model
+    finishes far sooner; the ceilings matter on a slow local model.
+  - **No time in the chat.** Mode hints describe the work. Progress shows stages and sources found, never a clock.
+    The engine's notes say "cut short" and "stopped early", never a number of seconds or minutes, and the report's
+    Methodology no longer lists stage times. The run record in Settings → Usage still keeps them.
+  - **A report card under the answer** (`ResearchReportCard`): the report's title, "Research report · N sources ·
+    basis", Open (the Report panel, on that report) and MD / DOCX / PDF downloads. It is found from the stored
+    artifact by run, so it is there after a reload. The pointer sentence is gone.
+  - **Two formats:** Answer (in the chat) and Report. A report's shape follows from the question
+    (`writer.report_shape`): a comparison for a "vs" question, a fact-check for "is it true…", a literature review for
+    a scholarly one, else the detailed report. Saved settings with a retired format load as Report; older clients
+    may still send a shape, and it is kept.
+  - **B-184:** the fallback quotes list a sentence once, compared case- and punctuation-blind.
+- **Consequences:** Research on a 2B local model takes longer than before, in exchange for real depth; on an API model
+  it is about as fast as before. Test timelines are scaled to the same absolute seconds as before, so the suite's
+  duration is unchanged.

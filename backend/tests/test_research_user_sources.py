@@ -136,7 +136,7 @@ def _build(
         config=PipelineConfig(
             # Room for a page read's address check (a DNS lookup) inside the
             # timeline; stages still end as soon as their work is done.
-            preset=_scaled(PRESETS["standard"], 0.25),
+            preset=_scaled(PRESETS["standard"], 0.0625),
             limited_sources=search is None,
             web_search_available=search is not None,
         ),

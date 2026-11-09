@@ -309,7 +309,7 @@ def _updates(events: list[Any], kind: str) -> list[dict[str, Any]]:
 async def test_standard_answers_with_numbered_citations_and_sources():
     search = FakeSearch()
     pipeline, loop, notes = _pipeline(
-        RoleModel(), search, _scaled(PRESETS["standard"], 0.05)
+        RoleModel(), search, _scaled(PRESETS["standard"], 0.0125)
     )
 
     events = await _run(pipeline)
@@ -342,7 +342,9 @@ async def test_the_question_is_searched_while_the_router_decides():
     # Time to first token: the first results are in when the route is, and the
     # run still makes three searches in all (within Standard's four credits).
     search = FakeSearch()
-    pipeline, _, _ = _pipeline(RoleModel(), search, _scaled(PRESETS["standard"], 0.05))
+    pipeline, _, _ = _pipeline(
+        RoleModel(), search, _scaled(PRESETS["standard"], 0.0125)
+    )
 
     events = await _run(pipeline)
 
@@ -355,7 +357,7 @@ async def test_the_question_is_searched_while_the_router_decides():
 async def test_a_greeting_spends_no_search_on_the_early_look():
     search = FakeSearch()
     pipeline, _, _ = _pipeline(
-        RoleModel(route="chat"), search, _scaled(PRESETS["standard"], 0.05)
+        RoleModel(route="chat"), search, _scaled(PRESETS["standard"], 0.0125)
     )
 
     events = [event async for event in pipeline.run_turn("thanks!")]
@@ -365,7 +367,7 @@ async def test_a_greeting_spends_no_search_on_the_early_look():
 
 
 async def test_standard_keeps_its_deadlines_when_the_writer_stalls():
-    preset = _scaled(PRESETS["standard"], 0.02)  # the whole run in about 1.2 s
+    preset = _scaled(PRESETS["standard"], 0.005)  # the whole run in about 1.2 s
     pipeline, _, _ = _pipeline(RoleModel(stall_writer=True), FakeSearch(), preset)
 
     started = time.monotonic()
@@ -376,9 +378,10 @@ async def test_standard_keeps_its_deadlines_when_the_writer_stalls():
     text = _text(events)
     # What was written before the deadline is the answer, marked as cut short.
     assert "found in 1963 [1]" in text
-    assert "Cut short at the one-minute limit" in text
+    assert "This answer was cut short" in text
+    assert "minute" not in text
     assert pipeline.last_report is not None
-    assert pipeline.last_report.stopped_by_budget == "time limit"
+    assert pipeline.last_report.stopped_by_budget == "cut short"
 
 
 class SilentWriter(RoleModel):
@@ -401,7 +404,7 @@ class SilentWriter(RoleModel):
 
 async def test_evidence_with_no_written_answer_is_given_in_the_sources_words():
     pipeline, _, _ = _pipeline(
-        SilentWriter(), FakeSearch(), _scaled(PRESETS["standard"], 0.05)
+        SilentWriter(), FakeSearch(), _scaled(PRESETS["standard"], 0.0125)
     )
 
     text = _text(await _run(pipeline))
@@ -415,7 +418,7 @@ async def test_evidence_with_no_written_answer_is_given_in_the_sources_words():
 
 async def test_a_deep_report_with_no_written_summary_has_one_summary_heading():
     pipeline, _, _ = _pipeline(
-        SilentWriter(), FakeSearch(), _scaled(PRESETS["deep"], 0.05), style="detailed"
+        SilentWriter(), FakeSearch(), _scaled(PRESETS["deep"], 0.015), style="detailed"
     )
 
     chat = _text(await _run(pipeline))
@@ -465,7 +468,7 @@ def test_a_quote_is_a_sentence_not_the_pages_title_or_menu():
 
 
 async def test_slow_searches_are_cut_off_and_the_run_still_answers():
-    preset = _scaled(PRESETS["standard"], 0.02)
+    preset = _scaled(PRESETS["standard"], 0.005)
     pipeline, _, _ = _pipeline(RoleModel(), FakeSearch(delay=5), preset)
 
     started = time.monotonic()
@@ -477,7 +480,7 @@ async def test_slow_searches_are_cut_off_and_the_run_still_answers():
 
 
 async def test_without_web_search_the_answer_is_labelled_model_knowledge():
-    pipeline, _, _ = _pipeline(RoleModel(), None, _scaled(PRESETS["standard"], 0.05))
+    pipeline, _, _ = _pipeline(RoleModel(), None, _scaled(PRESETS["standard"], 0.0125))
 
     text = _text(await _run(pipeline))
 
@@ -488,7 +491,7 @@ async def test_without_web_search_the_answer_is_labelled_model_knowledge():
 async def test_a_greeting_is_answered_without_research():
     search = FakeSearch()
     pipeline, _, _ = _pipeline(
-        RoleModel(route="chat"), search, _scaled(PRESETS["standard"], 0.05)
+        RoleModel(route="chat"), search, _scaled(PRESETS["standard"], 0.0125)
     )
 
     text = _text(await _run(pipeline))
@@ -524,7 +527,7 @@ async def test_stop_ends_a_run_at_once():
 async def test_deep_writes_a_report_with_a_summary_and_methodology():
     search = FakeSearch()
     pipeline, _, _ = _pipeline(
-        RoleModel(), search, _scaled(PRESETS["deep"], 0.05), style="detailed"
+        RoleModel(), search, _scaled(PRESETS["deep"], 0.015), style="detailed"
     )
 
     events = await _run(pipeline)
@@ -534,7 +537,8 @@ async def test_deep_writes_a_report_with_a_summary_and_methodology():
     assert report is not None
     assert "## Methodology" in report.markdown and "## Sources" in report.markdown
     assert "## Discovery" in report.markdown and "[E" not in report.markdown
-    assert "## Summary" in chat and "Report panel" in chat
+    # The report card under the answer links the report (ADR-058).
+    assert "## Summary" in chat and "Report panel" not in chat
     assert _updates(events, "plan")[0]["sub_questions"]
     assert _updates(events, "brief")[0]["markdown"].startswith("## Interim brief")
     # Advanced depth for the hard sub-question only.
@@ -548,7 +552,7 @@ async def test_deep_on_a_local_model_writes_in_one_pass():
     pipeline, _, _ = _pipeline(
         RoleModel(),
         FakeSearch(),
-        _scaled(PRESETS["deep"], 0.05),
+        _scaled(PRESETS["deep"], 0.015),
         style="detailed",
         slots=1,
     )
@@ -733,8 +737,9 @@ def test_modes_and_formats():
     assert set(PRESETS) == {"standard", "deep"}
     assert resolve("quick").name == "standard"
     assert resolve("deep", max_cost_usd=0.1).max_cost_usd == 0.1
-    assert PRESETS["standard"].hard_stop_s == 57 and STANDARD_ENDS["write"] == 44
-    assert PRESETS["deep"].hard_stop_s == 172 and DEEP_ENDS["wave2"] == 110
+    # Ceilings, not a schedule (ADR-058): about 4 and 10 minutes at most.
+    assert PRESETS["standard"].hard_stop_s == 228 and STANDARD_ENDS["write"] == 195
+    assert PRESETS["deep"].hard_stop_s == 588 and DEEP_ENDS["wave2"] == 390
     assert output_format("brief") == "chat" and output_format("bogus") == "chat"
 
 
@@ -742,7 +747,9 @@ async def test_a_scholarly_question_also_searches_papers_without_any_key(
     _no_paper_network: list[str],
 ):
     pipeline, _, _ = _pipeline(
-        RoleModel(intent="scholarly"), FakeSearch(), _scaled(PRESETS["standard"], 0.05)
+        RoleModel(intent="scholarly"),
+        FakeSearch(),
+        _scaled(PRESETS["standard"], 0.0125),
     )
 
     text = _text(await _run(pipeline))

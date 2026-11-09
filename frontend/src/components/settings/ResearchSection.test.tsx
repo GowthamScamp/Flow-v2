@@ -145,7 +145,7 @@ describe("ResearchSection research runs", () => {
     return { setDraft };
   }
 
-  it("offers the two timed modes and a spend cap, and no plan review", () => {
+  it("offers the two modes, described by their work, and a spend cap, and no plan review", () => {
     const { setDraft } = showRuns();
 
     const mode = screen.getByLabelText("Default mode");
@@ -153,7 +153,7 @@ describe("ResearchSection research runs", () => {
       within(mode)
         .getAllByRole("option")
         .map((option) => option.textContent),
-    ).toEqual(["Standard · about a minute", "Deep · about 3 minutes"]);
+    ).toEqual(["Standard · moderate research", "Deep · in-depth report"]);
     fireEvent.change(mode, { target: { value: "deep" } });
     expect(setDraft).toHaveBeenLastCalledWith(
       expect.objectContaining({ research: expect.objectContaining({ default_preset: "deep" }) }),

@@ -596,7 +596,7 @@ def test_scorer_counts_facts_with_alternative_spellings():
     assert json.dumps(questions)
 
 
-def test_the_eval_runs_the_two_timed_modes():
+def test_the_eval_runs_the_two_modes():
     # The staged engine (ADR-040) dropped plan review and clarifying, and the
     # eval still passed them, so every question failed before it ran.
     from evals.research.score import parser, pipeline_config
@@ -607,6 +607,6 @@ def test_the_eval_runs_the_two_timed_modes():
         parser().parse_args(["--profile", "p", "--preset", "quick"])
 
     config = pipeline_config("deep", search_available=True)
-    assert config.preset.name == "deep" and config.preset.budget_s == 180
+    assert config.preset.name == "deep" and config.preset.budget_s == 600
     assert config.style == "detailed" and config.web_search_available
     assert pipeline_config("standard", search_available=False).limited_sources

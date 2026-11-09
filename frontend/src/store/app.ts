@@ -51,6 +51,9 @@ interface AppState {
   /** The canvas shown in the Canvas tab; null shows the newest. */
   canvasId: string | null;
   setCanvasId: (id: string | null) => void;
+  /** A report asked for from the chat (its card's Open); the Report tab shows it. */
+  reportId: string | null;
+  openReport: (id: string | null) => void;
 }
 
 const uiKey = "flow:workbench-ui";
@@ -175,4 +178,13 @@ export const useApp = create<AppState>((set, get) => ({
   setShortcutsOpen: (shortcutsOpen) => set({ shortcutsOpen }),
   canvasId: null,
   setCanvasId: (canvasId) => set({ canvasId }),
+  reportId: null,
+  openReport: (reportId) => {
+    if (reportId === null) {
+      set({ reportId });
+      return;
+    }
+    set({ reportId, artifactTab: "report", artifactOpen: true });
+    remember(get());
+  },
 }));

@@ -365,6 +365,8 @@ export interface SessionState {
   /** Research: start the workers on the (possibly edited) plan. */
   /** Research: direction for the run in progress ("focus more on X"). */
   steerResearch: (text: string) => boolean;
+  /** Stop searching and write the answer from what the run has found (ADR-058). */
+  writeNowResearch: () => boolean;
   /** Coding: hand the running agent something to read at its next step. */
   steerAgent: (text: string) => boolean;
   /** Research: continue an interrupted run. */
@@ -1103,6 +1105,9 @@ export const useSession = create<SessionState>((set, get) => {
       if (!trimmed) return false;
       return Boolean(socket?.send({ type: "research_control", action: "steer", text: trimmed }));
     },
+
+    writeNowResearch: () =>
+      Boolean(socket?.send({ type: "research_control", action: "write_now" })),
 
     steerAgent: (text) => {
       const trimmed = text.trim();

@@ -307,7 +307,7 @@ export function ResearchSection({
         label="Default mode"
         value={research.default_preset}
         options={["standard", "deep"]}
-        labels={{ standard: "Standard · about a minute", deep: "Deep · about 3 minutes" }}
+        labels={{ standard: "Standard · moderate research", deep: "Deep · in-depth report" }}
         onChange={(value) => {
           patch({ default_preset: value as DraftProps["draft"]["research"]["default_preset"] });
           // The composer's Mode menu shows the new default from now on.
@@ -315,9 +315,9 @@ export function ResearchSection({
         }}
       />
       <p className="settings-hint">
-        Standard answers in the conversation within a minute; Deep writes a cited report within
-        three. Runs start at once and stop on time, writing up what they found. Pick the mode and
-        format for one question from the menus in the composer.
+        Standard searches, reads the best sources in full and answers with citations. Deep plans the
+        question, searches in rounds until the gaps are filled and writes a cited report. Pick the
+        mode and format for one question from the menus in the composer.
       </p>
       <NumberRow
         label="Spend cap per run (US$, API models)"

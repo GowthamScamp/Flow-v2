@@ -271,6 +271,8 @@ class ResearchPipeline:
         self._reranker = reranker
         self._queue: asyncio.Queue[AgentEvent | None] = asyncio.Queue()
         self._cancel = CancelToken()
+        #: The run in progress, for Write now.
+        self._active_engine: Engine | None = None
         self._cost = 0.0
         self._state = RunState()
         self._user_sources: list[dict[str, Any]] = []
@@ -311,6 +313,15 @@ class ResearchPipeline:
     ) -> bool:
         del brief, sub_questions, source_urls
         return False
+
+    def write_now(self) -> bool:
+        """The user chose Write now: the run writes from what it has found."""
+
+        engine = self._active_engine
+        if engine is None or not engine.write_now():
+            return False
+        self._emit(ResearchEvent("write_now", {}))
+        return True
 
     def steer(self, text: str) -> None:
         """Mid-run direction ("focus more on X"), used by the stages after it."""
@@ -632,6 +643,7 @@ class ResearchPipeline:
             )
         )
         engine = self._engine(question, clock)
+        self._active_engine = engine
         route = await engine.route()
         supplied = bool(files or self._state.user_urls)
         if route.mode == "chat" and not supplied and resumed is None:
@@ -873,7 +885,7 @@ class ResearchPipeline:
                 if grounded
                 else "model_knowledge"
             ),
-            stopped_by_budget="time limit" if result.stopped_at_limit else None,
+            stopped_by_budget="cut short" if result.stopped_at_limit else None,
             follow_ups=follow_ups,
             style=style,
         )

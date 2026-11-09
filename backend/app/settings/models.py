@@ -934,12 +934,11 @@ class ResearchSettings(StrictModel):
     # selected profile is down or nothing is configured yet.
     fallback_enabled: bool = True
     fallback_cooldown_seconds: float = Field(default=120.0, ge=10.0, le=3_600.0)
-    #: Standard answers within a minute, Deep within three (ADR-040).
+    #: Standard does moderate research, Deep goes deep (ADR-058).
     default_preset: Literal["standard", "deep"] = "standard"
-    #: Chat answer, or a report: detailed, comparison, literature, fact-check.
-    default_format: Literal[
-        "chat", "detailed", "comparison", "literature", "fact_check"
-    ] = "chat"
+    #: An answer in the chat, or a report whose shape (comparison, review,
+    #: fact-check) follows from the question (ADR-058).
+    default_format: Literal["chat", "detailed"] = "chat"
     #: US$ one research run may spend on an API model.
     max_cost_usd: float = Field(default=0.50, ge=0.0, le=50.0)
     #: Retired with plan review and clarifying questions (ADR-040): runs no
@@ -958,6 +957,15 @@ class ResearchSettings(StrictModel):
     def retire_quick(cls, value: Any) -> Any:
         # Quick became Standard when research moved to two timed modes.
         return "standard" if value == "quick" else value
+
+    @field_validator("default_format", mode="before")
+    @classmethod
+    def retire_report_shapes(cls, value: Any) -> Any:
+        # The three report shapes became one Report (ADR-058); the question
+        # now picks the shape. "brief" was the chat answer.
+        if value in {"comparison", "literature", "fact_check"}:
+            return "detailed"
+        return "chat" if value == "brief" else value
 
     @field_validator("search_backend", mode="before")
     @classmethod

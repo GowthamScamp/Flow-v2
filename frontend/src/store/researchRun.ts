@@ -53,6 +53,7 @@ export const DEFAULT_FORMAT: Record<ResearchMode, ResearchFormat> = {
 
 const MODE_VALUES = MODES.map((item) => item.value);
 const FORMAT_VALUES = FORMATS.map((item) => item.value);
+const RETIRED_FORMATS = new Set(["comparison", "literature", "fact_check"]);
 
 export function isMode(value: unknown): value is ResearchMode {
   return MODE_VALUES.includes(value as ResearchMode);
@@ -160,13 +161,15 @@ interface StoredChoice {
 }
 
 /** The menus' last choice. Older builds stored `preset` and `style`, with a
- * Quick depth and a Brief style that are now Standard and Chat answer. */
+ * Quick depth and a Brief style that are now Standard and Answer; the report
+ * shapes (comparison, literature review, fact-check) are now Report. */
 function loadChoice(): StoredChoice {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
     const mode = parsed.mode ?? (parsed.preset === "quick" ? "standard" : parsed.preset);
-    const format = parsed.format ?? (parsed.style === "brief" ? "chat" : parsed.style);
+    const stored = parsed.format ?? (parsed.style === "brief" ? "chat" : parsed.style);
+    const format = RETIRED_FORMATS.has(String(stored)) ? "detailed" : stored;
     return { mode: isMode(mode) ? mode : null, format: isFormat(format) ? format : null };
   } catch {
     // Storage can be unavailable (private window, blocked site data).

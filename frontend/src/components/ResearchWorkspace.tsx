@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { backend } from "../api/client";
 import type { ReportCitation, ResearchDocument, ResearchNote, ResearchSource } from "../api/types";
+import { useApp } from "../store/app";
 import { useSession } from "../store/session";
 import { ANALYST_OUTLINE, isBlankReport } from "./analystOutline";
 import { useConfirm } from "./ConfirmDialog";
@@ -180,6 +181,16 @@ function ReportEditor({
     };
   }, [currentId, evidenceKey, ephemeral, sessionId]);
 
+  // A report card in the chat asked for this report: show it, once.
+  const requested = useApp((state) => state.reportId);
+  const chooseRef = useRef<((id: string) => Promise<boolean>) | null>(null);
+  const requestedReady = requested !== null && artifacts.some((item) => item.id === requested);
+  useEffect(() => {
+    const choose = chooseRef.current;
+    if (!requested || !requestedReady || !choose) return;
+    void choose(requested).finally(() => useApp.getState().openReport(null));
+  }, [requested, requestedReady]);
+
   if (!sessionId || !current) {
     return (
       <EmptyResearch
@@ -228,6 +239,8 @@ function ReportEditor({
     setStatus(cached !== undefined ? "Restored the unsaved draft for this report." : "");
     return true;
   }
+
+  chooseRef.current = chooseArtifact;
 
   async function openCitation(number: number) {
     if (ephemeral) {

@@ -3067,7 +3067,7 @@ export interface components {
              * @default chat
              * @enum {string}
              */
-            default_format: "chat" | "detailed" | "comparison" | "literature" | "fact_check";
+            default_format: "chat" | "detailed";
             /**
              * Max Cost Usd
              * @default 0.5

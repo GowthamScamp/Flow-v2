@@ -1,20 +1,23 @@
-"""The staged research engine: Standard within 60 seconds, Deep within 180.
+"""The staged research engine: Standard does moderate research, Deep goes deep.
 
 The owner's architecture (2026-10-30), stage for stage:
 
     Standard  S0 route+plan ∥ library · S1 search x3 (+papers) · S2 gate+rank
               · S3 evidence (∥ extract when thin) · S4 write, streamed
-              · S5 verify · S6 deliver · hard stop at 57 s
+              · S5 verify · S6 deliver
     Deep      D0 route ∥ library · D1 plan · D2 search wave 1 (+papers)
               · D3 gate, rank, triage · D4 extract, primary-source chase,
               chunk+index · D5 read per sub-question (interim brief by code)
-              · D6 reflect · D7 targeted wave 2 · D8 outline, sections, summary
+              · D6 reflect · D7 targeted wave 2 (D6-D7 up to three rounds)
+              · D8 outline, sections, summary
               · D9 verify (+entailment on risky claims, one repair)
-              · D10 deliver · hard stop at 172 s
+              · D10 deliver
 
-Every stage ends by its second on the clock; a stage cut off or gone wrong
-uses its fallback, so the run always delivers. No model call has tools, and
-no paper source needs a key (OpenAlex and arXiv).
+Depth is set by the work (presets.py, ADR-058): a stage ends when its work is
+done, and by its second on the clock at the latest -- Standard's ceiling is
+about four minutes, Deep's about ten, and no time is shown to the user. A
+stage cut off or gone wrong uses its fallback, so the run always delivers.
+No model call has tools, and no paper source needs a key (OpenAlex and arXiv).
 """
 
 from __future__ import annotations
@@ -77,6 +80,7 @@ from .writer import (
     check_note,
     cite,
     ledger_text,
+    report_shape,
     shape,
     source_numbers,
 )
@@ -226,6 +230,12 @@ class Engine:
     @property
     def credits(self) -> int:
         return self._credits
+
+    def write_now(self) -> bool:
+        """Stop gathering and write from what has been found (ADR-058)."""
+
+        before = "wave2" if "wave2" in self._preset.ends else "evidence"
+        return self._clock.hurry(self._ends(before))
 
     def _ends(self, stage: str) -> float:
         return self._preset.ends[stage]
@@ -693,6 +703,7 @@ class Engine:
                 )
             )
         route = await self._route(self._ends("route"))
+        self._output = report_shape(self._output, self._question, route.intent)
         self._hooks.update(
             "route",
             {
@@ -775,7 +786,7 @@ class Engine:
         ][: 2 if early else 3]
         searches = [
             self._one_search(
-                query, filters=filters, max_results=6, timeout_s=min(5.0, search_window)
+                query, filters=filters, max_results=6, timeout_s=min(8.0, search_window)
             )
             for query in (queries if allowed else [])
         ]
@@ -812,20 +823,23 @@ class Engine:
         sources = ranked.kept
         self._announce_sources(sources, ranked.ranking)
 
-        self._stage("evidence", "Reading the evidence")
-        snippets_thin = (
-            sum(len(item.text) for item in sources) < 2_400 or len(sources) < 3
-        )
+        self._stage("evidence", "Reading the best sources")
+        # Moderate depth (ADR-058): the best few pages are read in full, not
+        # only their snippets, before the evidence is taken from them.
+        to_read = [item for item in sources if item.origin == "web"][
+            : self._preset.read_full
+        ]
         extract_task = (
             asyncio.ensure_future(
-                self._extract(sources[:3], question, chunks=3, timeout_s=6.0)
+                self._extract(to_read, question, chunks=3, timeout_s=12.0)
             )
-            if snippets_thin
+            if to_read and self._read_web
             else None
         )
         if extract_task is not None:
             await bounded(
-                extract_task, min(6.5, self._clock.until(self._ends("evidence")))
+                extract_task,
+                min(13.0, self._clock.until(self._between("gate", "evidence", 0.5))),
             )
         ledger = await self._evidence(question, sources, self._ends("evidence"))
         if thin(ledger) and extract_task is None and sources:
@@ -892,7 +906,7 @@ class Engine:
         await self._keep(ledger, sources)
         tail = "\n\n"
         if cut:
-            tail += "*Cut short at the one-minute limit.*\n\n"
+            tail += "*This answer was cut short; the sources below are complete.*\n\n"
         tail += check_note(found) + " " + self._confidence(ledger, sources)
         tail += self._unread_note() + "\n\n"
         tail += self._sources_section(ledger, order, sources)
@@ -980,34 +994,46 @@ class Engine:
             )
 
         reflection: dict[str, Any] = {}
-        if not self._over_spend():
-            self._stage("reflect", "Looking for gaps")
-            reflection = await self._reflect(plan, ledger)
+        rounds = max(1, self._preset.gap_rounds)
+        start, span = self._ends("read"), self._span("read", "wave2")
+        for round_ in range(rounds):
+            # Up to three rounds of finding gaps and searching again (ADR-058),
+            # each in its share of the window; a round with nothing new ends it.
+            if self._over_spend() or self._clock.past_hard_stop:
+                break
+            round_ends = start + span * (round_ + 1) / rounds
+            self._stage(
+                "reflect",
+                "Looking for gaps" if round_ == 0 else "Looking for gaps again",
+            )
+            reflection = await self._reflect(
+                plan, ledger, start + span * (round_ + 0.3) / rounds
+            )
             gaps = [
                 item for item in reflection.get("gaps", []) if isinstance(item, dict)
             ]
-            if gaps and await self._may_search(
+            if not gaps or not await self._may_search(
                 "Search again to fill the gaps found",
                 [str(gap.get("query") or gap.get("q") or "") for gap in gaps[:4]],
             ):
-                self._stage("wave2", "Filling the gaps")
-                more = await self._wave_two(route, gaps, sources)
-                if more:
-                    extra = await self._evidence(
-                        question, more, self._ends("wave2"), per_source=2
-                    )
-                    sources = [*sources, *more]
-                    ledger = _renumber([*ledger, *extra])
+                break
+            self._stage("wave2", "Filling the gaps")
+            more = await self._wave_two(
+                route, gaps, sources, start + span * (round_ + 0.7) / rounds, round_ends
+            )
+            if not more:
+                break
+            extra = await self._evidence(question, more, round_ends, per_source=2)
+            sources = [*sources, *more]
+            ledger = _renumber([*ledger, *extra])
         return await self._finish_deep(
             route, plan, sources, ledger, reflection, summary
         )
 
     async def _plan(self, route: Route) -> list[SubPlan]:
         fallback = heuristic_plan(self._question, route)
-        if self._local:
-            # The reasoner's plan ran to its 12 s deadline on every live local
-            # run and the heuristic plan was used; take it at once.
-            return fallback
+        # The model plans on a local model too (ADR-058): its sub-questions
+        # are what makes Deep deep. The heuristic plan is the fallback only.
 
         async def ask() -> list[SubPlan]:
             reply = await self._ask(
@@ -1050,7 +1076,8 @@ class Engine:
     async def _triage(self, sources: list[Candidate]) -> list[Candidate]:
         """Which pages need reading in full; the rest stay snippet-level."""
 
-        fallback = [item for item in sources if item.origin == "web"][:8]
+        most = self._preset.read_full
+        fallback = [item for item in sources if item.origin == "web"][:most]
         if self._over_spend() or self._local:
             # A local model took 17 s of the 10 s stage (live); the gate's
             # ranking chooses the pages instead.
@@ -1064,7 +1091,7 @@ class Engine:
             reply = await self._ask(
                 "For each numbered source, decide whether answering the question "
                 "needs its full text. Reply with ONE JSON object only: "
-                '{"read":[1,4,5]} listing at most 8 numbers.',
+                f'{{"read":[1,4,5]}} listing at most {most} numbers.',
                 f"Question: {self._question}\n\nSources:\n{listing}",
                 max_tokens=60,
             )
@@ -1074,7 +1101,7 @@ class Engine:
                 for n in dict.fromkeys(numbers)
                 if 1 <= int(n) <= len(sources) and sources[int(n) - 1].origin == "web"
             ]
-            return chosen[:8] or fallback
+            return chosen[:most] or fallback
 
         return await run_stage(
             self._clock,
@@ -1093,7 +1120,7 @@ class Engine:
         by Tavily's extract, or locally by fetch_page's isolated PDF reader."""
 
         ends = self._ends("lanes")
-        batches = [to_extract[:5], to_extract[5:10]]
+        batches = [to_extract[at : at + 5] for at in range(0, len(to_extract), 5)]
 
         async def extract_all() -> None:
             await asyncio.gather(
@@ -1171,7 +1198,7 @@ class Engine:
                     score=chunk.candidate.score,
                 )
         readable = sorted(picked.values(), key=lambda item: item.score, reverse=True)[
-            :12
+            :16
         ]
         return await self._evidence(self._question, readable, self._ends("read"))
 
@@ -1181,18 +1208,29 @@ class Engine:
         like a written draft. Built by code, so it claims no more than they say."""
 
         return (
-            "*The model did not write an answer in time, so here is what the "
+            "*The model did not write an answer, so here is what the "
             "sources say, in their own words.*\n\n" + self._quotes(ledger)
         )
 
     def _quotes(self, ledger: list[Evidence]) -> str:
-        """The six entries that best fit the question, quoted and tagged."""
+        """The six entries that best fit the question, quoted and tagged; a
+        sentence two sources share (or one page gave twice) is listed once
+        (B-184)."""
 
-        best = sorted(
+        best: list[Evidence] = []
+        seen: set[str] = set()
+        for item in sorted(
             ledger,
             key=lambda item: relevance_score(self._question, item.quote),
             reverse=True,
-        )[:6]
+        ):
+            key = re.sub(r"[^\w]+", " ", item.quote.casefold()).strip()[:300]
+            if key in seen:
+                continue
+            seen.add(key)
+            best.append(item)
+            if len(best) == 6:
+                break
         return "\n".join(f"- “{item.quote[:400]}” [{item.tag}]" for item in best)
 
     def _interim_brief(self, plan: list[SubPlan], ledger: list[Evidence]) -> str:
@@ -1215,7 +1253,7 @@ class Engine:
         return "\n".join(lines).rstrip()
 
     async def _reflect(
-        self, plan: list[SubPlan], ledger: list[Evidence]
+        self, plan: list[SubPlan], ledger: list[Evidence], ends_at: float
     ) -> dict[str, Any]:
         coverage = "\n".join(
             f"- {sub.question}: {_covering(sub.question, ledger)} evidence items"
@@ -1239,7 +1277,7 @@ class Engine:
         result = await run_stage(
             self._clock,
             "reflect",
-            self._ends("reflect"),
+            ends_at,
             ask,
             lambda: dict[str, Any](),
             self._cancel,
@@ -1258,7 +1296,12 @@ class Engine:
         return result
 
     async def _wave_two(
-        self, route: Route, gaps: list[dict[str, Any]], known: list[Candidate]
+        self,
+        route: Route,
+        gaps: list[dict[str, Any]],
+        known: list[Candidate],
+        searched_by: float,
+        ends_at: float,
     ) -> list[Candidate]:
         trusted = sorted({item.host for item in known if item.tier in {"T1", "T2"}})
         filters = SearchFilters(
@@ -1268,7 +1311,7 @@ class Engine:
             recency=route.time_range,
             only_domains=tuple(trusted[:20]) if len(trusted) >= 2 else (),
         )
-        window = self._clock.until(self._ends("wave2"))
+        window = self._clock.until(ends_at)
         calls = [
             self._one_search(
                 str(gap.get("query") or gap.get("q") or ""),
@@ -1279,9 +1322,7 @@ class Engine:
             for gap in gaps[:4]
             if str(gap.get("query") or gap.get("q") or "").strip()
         ]
-        found = await _gather_until(
-            self._clock, self._between("reflect", "wave2", 0.7), calls
-        )
+        found = await _gather_until(self._clock, searched_by, calls)
         seen = {item.url for item in known}
         fresh = [item for batch in found for item in batch if item.url not in seen]
         result = await gate(
@@ -1295,7 +1336,7 @@ class Engine:
             result.kept[:5],
             self._question,
             chunks=5,
-            timeout_s=min(6.0, self._clock.until(self._ends("wave2"))),
+            timeout_s=min(10.0, self._clock.until(ends_at)),
         )
         return result.kept
 
@@ -1348,7 +1389,7 @@ class Engine:
         )
         report = (
             f"{report_body.strip()}\n\n## Limitations and confidence\n\n{note}"
-            + (" The research stopped at its time limit." if cut else "")
+            + (" Some sections were cut short." if cut else "")
             + f"\n\n{sources_md}\n{self._methodology()}"
         )
 
@@ -1358,10 +1399,8 @@ class Engine:
             if not summary.strip():
                 # "## Summary" is on screen already; the evidence fills it.
                 self._say(cite(self._from_sources(ledger), numbers))
-            self._say(
-                "\n\n*The full report is in the Report panel, with DOCX and PDF "
-                "export.*\n\n" + note + "\n\n" + sources_md
-            )
+            # The report card under the answer opens and downloads it.
+            self._say("\n\n" + note + "\n\n" + sources_md)
         else:
             self._say(report)
         chat = "".join(self._written)
@@ -1545,13 +1584,9 @@ class Engine:
             "\n".join(f"- {item.url} — {item.reason}" for item in self._rejected[:15])
             or "- (none)"
         )
-        timings = ", ".join(
-            f"{item['stage']} {item['end_s']}s" for item in self._clock.timings()
-        )
         return (
             "## Methodology\n\n"
-            f"Searches run:\n{queries}\n\nSources set aside:\n{rejected}\n\n"
-            f"Stages (seconds from the question): {timings}.\n"
+            f"Searches run:\n{queries}\n\nSources set aside:\n{rejected}\n"
         )
 
     async def _no_evidence(
@@ -1573,7 +1608,7 @@ class Engine:
         elif self._search is None:
             reason = "No web search is set up, so no source could be read."
         else:
-            reason = "No source could be read and quoted in time for this question."
+            reason = "No source could be read and quoted for this question."
         self._say(
             f"> **Model knowledge — not verified.** {reason}{self._unread_note()}\n\n"
         )
@@ -1673,7 +1708,20 @@ async def _gather_until(
     tasks = [asyncio.ensure_future(call) for call in calls]
     if not tasks:
         return []
-    done, pending = await asyncio.wait(tasks, timeout=clock.until(ends_at))
+    pending: set[asyncio.Future[list[Candidate]]] = set(tasks)
+    while pending and clock.until(ends_at) > 0:
+        # Woken early when Write now moves the clock past ``ends_at``.
+        waker = asyncio.ensure_future(clock.woken().wait())
+        watched: set[asyncio.Future[Any]] = {*pending, waker}
+        _, still = await asyncio.wait(
+            watched,
+            timeout=clock.until(ends_at),
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        waker.cancel()
+        await asyncio.gather(waker, return_exceptions=True)
+        pending = {task for task in still if task is not waker}
+    done = [task for task in tasks if task.done()]
     for task in pending:
         task.cancel()
     await asyncio.gather(*pending, return_exceptions=True)

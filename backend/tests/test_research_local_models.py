@@ -155,7 +155,7 @@ def _local_deep(model: _OverlapModel) -> tuple[ResearchPipeline, str]:
         notes=notes,
         worker_tools=worker_registry,
         config=PipelineConfig(
-            preset=_scaled(PRESETS["deep"], 0.05),
+            preset=_scaled(PRESETS["deep"], 0.015),
             limited_sources=False,
             web_search_available=True,
             style="detailed",
@@ -177,25 +177,30 @@ def _local_deep(model: _OverlapModel) -> tuple[ResearchPipeline, str]:
 def test_deep_on_a_local_model_streams_its_summary_before_the_report(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    # Live on qwen3.5:2b (2026-10-31): the plan, triage and evidence calls each
-    # ran to their deadlines, so writing began at 110 s and the summary, last,
-    # at 130-140 s. Now those come from code and the summary is written first.
+    # Live on qwen3.5:2b (2026-10-31): the triage and evidence calls each ran
+    # to their deadlines, so they come from code and the summary is written
+    # first. The plan is the model's again (ADR-058): it is what makes Deep
+    # deep, and the ten-minute ceiling leaves it room.
     monkeypatch.setattr("app.research.pipeline.OllamaClient", _OverlapModel)
     model = _OverlapModel()
 
     pipeline, chat = _local_deep(model)
 
     assert model.most == 1
-    for role in ("plan deep research", "needs its full text", "extract evidence"):
+    for role in ("needs its full text", "extract evidence"):
         assert not [s for s in model.systems if role in s]
+    assert [s for s in model.systems if "plan deep research" in s]
     summary = next(i for i, s in enumerate(model.systems) if "chat summary" in s)
     report = next(i for i, s in enumerate(model.systems) if "research answer" in s)
     assert summary < report
     assert model.prefilled == [SUMMARY_SYSTEM]
     assert chat.count("## Summary") == 1
+    # The summary comes before the check note and the sources; the report
+    # card under the answer links the report (ADR-058).
     assert chat.index("Roy Kerr found the metric in 1963 [1]") < chat.index(
-        "full report is in the Report panel"
+        "## Sources"
     )
+    assert "Report panel" not in chat
     assert pipeline.last_report is not None
     assert "Roy Kerr in 1963 [1]" in pipeline.last_report.markdown
     # The report's prompt ends with the tagging rule, for a small model.

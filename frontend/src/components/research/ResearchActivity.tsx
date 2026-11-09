@@ -9,6 +9,7 @@ import {
   Globe,
   Link2,
   Loader2,
+  PenLine,
   RotateCcw,
   Search,
   ShieldCheck,
@@ -76,11 +77,17 @@ export function ResearchActivity() {
   const run = useResearchRun((state) => state.run);
   const busy = useSession((state) => state.busy);
   const stop = useSession((state) => state.stop);
+  const writeNow = useSession((state) => state.writeNowResearch);
+  const [hurried, setHurried] = useState(false);
   const sendPrompt = useSession((state) => state.sendPrompt);
   const warning = useSession((state) => state.researchWarning);
   const basis = useSession((state) => state.researchBasis);
   const limited = useSession((state) => state.researchLimited);
   const live = busy && !run.finished;
+  // "Write now" is for this run only; the next one starts with it offered again.
+  useEffect(() => {
+    if (!live) setHurried(false);
+  }, [live]);
   const note = warning ?? (limited ? NO_WEB_SEARCH : null);
   const current = run.stages[run.stages.length - 1];
   const writing = ["write", "verify", "deliver"].includes(current?.stage ?? "");
@@ -166,6 +173,17 @@ export function ResearchActivity() {
             <ChevronRight aria-hidden size={14} className="activity-chevron" />
           )}
         </button>
+        {live && !writing && (
+          <button
+            type="button"
+            className="research-activity-stop"
+            disabled={hurried}
+            title="Stop searching and write the answer from what has been found"
+            onClick={() => setHurried(writeNow())}
+          >
+            <PenLine aria-hidden size={11} /> {hurried ? "Writing…" : "Write now"}
+          </button>
+        )}
         {live && (
           <button type="button" className="research-activity-stop" onClick={stop}>
             <Square aria-hidden size={11} /> Stop
@@ -308,7 +326,7 @@ export function ResearchActivity() {
 const NO_WEB_SEARCH =
   "No web search is set up, so this run searched only key-free scholarly and reference sources. Check its sources yourself.";
 
-function basisLabel(basis: string): string {
+export function basisLabel(basis: string): string {
   if (basis === "externally_verified") return "Web-verified";
   if (basis === "mixed") return "Partly verified";
   if (basis === "verification_unavailable") return "Not verified";

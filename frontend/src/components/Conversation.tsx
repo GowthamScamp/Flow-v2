@@ -14,6 +14,7 @@ import { TurnReportCard } from "./TurnReportCard";
 import { VerificationCard } from "./VerificationCard";
 import { Composer } from "./Composer";
 import { RESEARCH_ROW, ResearchActivity, ResearchResume } from "./research/ResearchActivity";
+import { ResearchReportCard } from "./research/ResearchReportCard";
 import { useResearchRun } from "../store/researchRun";
 import { MarkdownMessage } from "./MarkdownMessage";
 import { useScrollGutter } from "../hooks/useScrollGutter";
@@ -575,7 +576,10 @@ const ConversationItem = memo(function ConversationItem({ item }: { item: Timeli
             ▯
           </span>
         ) : (
-          <AnswerControls item={item} />
+          <>
+            <ResearchReportCard answerId={item.id} />
+            <AnswerControls item={item} />
+          </>
         )}
       </div>
     );

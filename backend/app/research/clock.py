@@ -15,7 +15,7 @@ import logging
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import TypeVar
+from typing import Literal, TypeVar
 
 from ..agent.cancel import CancelToken
 
@@ -47,13 +47,38 @@ class RunClock:
     clock: Callable[[], float] = time.monotonic
     started: float = field(default=0.0)
     stages: list[StageRecord] = field(default_factory=list)
+    #: Seconds the run jumped ahead when the user chose Write now.
+    skew: float = 0.0
+    _wake: asyncio.Event | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if not self.started:
             self.started = self.clock()
 
     def elapsed(self) -> float:
-        return self.clock() - self.started
+        return self.clock() - self.started + self.skew
+
+    def woken(self) -> asyncio.Event:
+        """Set when the clock jumps ahead; a stage waiting on it re-checks
+        its deadline."""
+
+        if self._wake is None:
+            self._wake = asyncio.Event()
+        return self._wake
+
+    def hurry(self, to_s: float) -> bool:
+        """Write now (ADR-058): jump the clock to ``to_s``, the moment the
+        writing starts, so every stage before it ends with what it has and
+        the writer keeps its full share. False when that moment has passed."""
+
+        ahead = to_s - self.elapsed()
+        if ahead <= 0:
+            return False
+        self.skew += ahead
+        if self._wake is not None:
+            self._wake.set()
+            self._wake = None
+        return True
 
     def until(self, at_s: float) -> float:
         """Seconds left before ``at_s`` on this run's clock (never past the
@@ -105,17 +130,33 @@ async def run_stage(
         return fallback()
     task: asyncio.Task[_T] = asyncio.ensure_future(work())
     stopper = asyncio.ensure_future(cancel.wait())
+    waker: asyncio.Task[Literal[True]] | None = None
     try:
-        done, _ = await asyncio.wait(
-            {task, stopper}, timeout=budget, return_when=asyncio.FIRST_COMPLETED
-        )
+        while True:
+            waker = asyncio.ensure_future(clock.woken().wait())
+            done, _ = await asyncio.wait(
+                {task, stopper, waker},
+                timeout=budget,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            waker.cancel()
+            if task in done or stopper in done or waker not in done:
+                break
+            # Write now moved the clock: past this stage's end, it ends.
+            budget = clock.until(ends_at_s)
+            if budget <= 0.0:
+                break
     except BaseException:
         task.cancel()
         stopper.cancel()
-        await asyncio.gather(task, stopper, return_exceptions=True)
+        if waker is not None:
+            waker.cancel()
+        await asyncio.gather(
+            task, stopper, *([waker] if waker else []), return_exceptions=True
+        )
         raise
     stopper.cancel()
-    await asyncio.gather(stopper, return_exceptions=True)
+    await asyncio.gather(stopper, *([waker] if waker else []), return_exceptions=True)
     record.ended_s = clock.elapsed()
     if task not in done:
         task.cancel()
