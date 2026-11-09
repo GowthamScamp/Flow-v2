@@ -603,6 +603,24 @@ describe("the code map", () => {
         secondName,
       ),
     );
+
+    // The same from the keyboard: Alt+Left and Alt+Right, as in a browser.
+    const map = document.querySelector<HTMLElement>(".cg-map");
+    expect(map).not.toBeNull();
+    fireEvent.keyDown(map as HTMLElement, { key: "ArrowLeft", altKey: true });
+    await waitFor(() =>
+      expect(screen.getByRole("region", { name: /^Details for file:/ })).toHaveAttribute(
+        "aria-label",
+        firstName,
+      ),
+    );
+    fireEvent.keyDown(map as HTMLElement, { key: "ArrowRight", altKey: true });
+    await waitFor(() =>
+      expect(screen.getByRole("region", { name: /^Details for file:/ })).toHaveAttribute(
+        "aria-label",
+        secondName,
+      ),
+    );
   });
 
   it("offers a question about an area, and a copy of a path", async () => {

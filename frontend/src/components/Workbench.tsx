@@ -335,7 +335,15 @@ export function Workbench({
         toggleSidebarForLayout();
       } else if (matchesShortcut(event, shortcuts, "toggle_bottom")) {
         event.preventDefault();
-        toggleRuntime();
+        if (requestedMode === "chat") {
+          // Chat has no runtime panel: its tool output is the artifact
+          // panel's Output tab, so the key opens the panel there, or closes it.
+          const app = useApp.getState();
+          if (app.artifactOpen) app.setArtifactOpen(false);
+          else app.setArtifactTab("output");
+        } else {
+          toggleRuntime();
+        }
       } else if (matchesShortcut(event, shortcuts, "toggle_inspector")) {
         event.preventDefault();
         toggleArtifact();

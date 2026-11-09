@@ -75,10 +75,27 @@ interface ActivityToggleState {
   toggleAll: () => void;
 }
 
-/** One switch (Mod+Shift+E) for every activity block in the conversation. The
- * first press collapses them all: that is what a crowded reply needs. */
+/** Whether any activity block on screen is open, or null when there is none. */
+function anyBlockOpen(): boolean | null {
+  if (typeof document === "undefined") return null;
+  const heads = document.querySelectorAll(".activity-head[aria-expanded]");
+  if (heads.length === 0) return null;
+  return Array.from(heads).some((head) => head.getAttribute("aria-expanded") === "true");
+}
+
+/** One switch (Mod+Shift+E) for every activity block in the conversation: it
+ * collapses them all when any is open, and opens them all when none is. It
+ * used to alternate from "open", so with every block already folded -- as
+ * they are once a reply is written -- the first press did nothing (B-189). */
 export const useActivityToggle = create<ActivityToggleState>((set) => ({
   generation: 0,
   open: true,
-  toggleAll: () => set((state) => ({ generation: state.generation + 1, open: !state.open })),
+  toggleAll: () =>
+    set((state) => {
+      const anyOpen = anyBlockOpen();
+      return {
+        generation: state.generation + 1,
+        open: anyOpen === null ? !state.open : !anyOpen,
+      };
+    }),
 }));

@@ -100,4 +100,20 @@ describe("activity rows", () => {
     useActivityToggle.getState().toggleAll();
     expect(useActivityToggle.getState()).toMatchObject({ generation: 2, open: true });
   });
+
+  it("opens every block when all are folded, as they are after a reply (B-189)", () => {
+    useActivityToggle.setState({ generation: 0, open: true });
+    document.body.innerHTML =
+      '<button class="activity-head" aria-expanded="false"></button>' +
+      '<button class="activity-head" aria-expanded="false"></button>';
+    useActivityToggle.getState().toggleAll();
+    expect(useActivityToggle.getState().open).toBe(true);
+
+    document.body.innerHTML =
+      '<button class="activity-head" aria-expanded="true"></button>' +
+      '<button class="activity-head" aria-expanded="false"></button>';
+    useActivityToggle.getState().toggleAll();
+    expect(useActivityToggle.getState().open).toBe(false);
+    document.body.innerHTML = "";
+  });
 });
