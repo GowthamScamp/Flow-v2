@@ -42,6 +42,11 @@ REPO_MAP_WAIT_S = 2.5
 VerificationReport = Callable[[dict[str, Any]], Awaitable[None]]
 
 
+#: A verification round with fewer model steps left than this is not started:
+#: it could read the failure but not fix it.
+_MIN_ROUND_STEPS = 3
+
+
 @dataclass(frozen=True)
 class VerifySetup:
     """What automatic verification needs for one coding conversation."""
@@ -288,15 +293,21 @@ class CodingRun:
 
         self._files_changed = 0
         healthy = True
+        # One budget of model steps for the turn and its verification rounds.
+        total = self._loop.max_turns
+        used = 0
 
         async def one(message: str | list[ContentPart]) -> AsyncIterator[AgentEvent]:
-            nonlocal healthy
-            async for event in self._loop.run_turn(message, cancel=cancel):
+            nonlocal healthy, used
+            async for event in self._loop.run_turn(
+                message, cancel=cancel, max_turns=total - used
+            ):
                 if event.type == "error" or (
                     event.type == "turn_end" and event.stopped
                 ):
                     healthy = False
                 yield event
+            used += self._loop.steps_taken
 
         async for event in one(prompt):
             yield event
@@ -314,7 +325,7 @@ class CodingRun:
             results = await self.verification(attempt, cancel)
             if results is None or all(result.ok for result in results):
                 return
-            if attempt > setup.rounds:
+            if attempt > setup.rounds or total - used < _MIN_ROUND_STEPS:
                 return
             async for event in one(feedback_message(results, attempt, setup.rounds)):
                 yield event

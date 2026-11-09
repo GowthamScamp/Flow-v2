@@ -170,3 +170,36 @@ def test_a_dotted_folder_keeps_its_dot(tmp_path: Path, monkeypatch):
     result = asyncio.run(go())
     assert result.ok, result.error
     assert '"path": ".github/check.py"' in result.output
+
+
+def test_explain_answers_the_usual_questions_in_one_call(answers):
+    """graphify's ``explain``: definition, signature, callers, callees, tests
+    and reach, so the model need not ask four times (batch 6)."""
+
+    result = answers(action="explain", name="helper")
+    assert result.ok
+    text = result.output
+    assert "pkg/core.py:11" in text
+    assert "signature: def helper(" in text
+    assert "called by" in text and "App.start" in text and "Base.run" in text
+    assert "tests that touch it: " in text and "tests/test_core.py" in text
+    assert "a change here reaches" in text
+
+
+def test_explain_of_a_name_not_in_the_graph_says_so(answers):
+    result = answers(action="explain", name="zzzzqqq")
+    assert "Nothing in the graph" in result.output
+
+
+def test_the_repository_map_says_what_it_leaves_out(tmp_path: Path):
+    from app.codegraph import services
+    from app.codegraph.index import WorkspaceIndex
+
+    workspace = _workspace(tmp_path / "ws")
+    built = WorkspaceIndex(workspace, tmp_path / "data")
+    built.build()
+    full = services.repo_map(built.graph)
+    assert full.splitlines()[-1].startswith("Shown: all ")
+    small = services.repo_map(built.graph, budget=360)
+    assert len(small) <= 360
+    assert "more via graph_query or glob" in small.splitlines()[-1]

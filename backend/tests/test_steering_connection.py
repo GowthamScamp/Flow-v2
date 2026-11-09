@@ -49,7 +49,11 @@ class _HoldingLoop:
     async def stop_background_commands(self) -> None:
         return None
 
-    async def run_turn(self, text, *, cancel=None):
+    #: The coding run shares one step budget (batch 6).
+    max_turns = 25
+    steps_taken = 1
+
+    async def run_turn(self, text, *, cancel=None, max_turns=None):
         self.history.append(ChatMessage(role="user", content=text))
         self.started.set()
         await self.release.wait()

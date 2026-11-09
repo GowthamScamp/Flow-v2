@@ -42,7 +42,11 @@ class _CompletingLoop:
     def set_recollections(self, _items) -> None:
         pass
 
-    async def run_turn(self, _text: str, *, cancel=None):
+    #: The coding run shares one step budget (batch 6).
+    max_turns = 25
+    steps_taken = 1
+
+    async def run_turn(self, _text: str, *, cancel=None, max_turns=None):
         self.run_calls += 1
         yield TurnEndEvent(stopped=False)
 
@@ -69,7 +73,11 @@ class _BlockingHistoryLoop(_CompletingLoop):
         self.started = asyncio.Event()
         self.release = asyncio.Event()
 
-    async def run_turn(self, text: str, *, cancel=None):
+    #: The coding run shares one step budget (batch 6).
+    max_turns = 25
+    steps_taken = 1
+
+    async def run_turn(self, text: str, *, cancel=None, max_turns=None):
         self.run_calls += 1
         self.history.append(ChatMessage(role="user", content=text))
         self.started.set()

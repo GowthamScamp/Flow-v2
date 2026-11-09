@@ -247,12 +247,15 @@ class _Socket:
 class _SummarizingLoop:
     history: ClassVar[list[ChatMessage]] = []
     context_summary = "Earlier: the user set up the project."
+    #: The coding run shares one step budget (batch 6).
+    max_turns = 25
+    steps_taken = 1
 
     def set_recollections(self, _items: list[str]) -> None:
         return None
 
     async def run_turn(
-        self, _text: str, *, cancel: object = None
+        self, _text: str, *, cancel: object = None, max_turns: int | None = None
     ) -> AsyncIterator[AgentEvent]:
         yield ContextSummaryEvent(summary=self.context_summary, source="model")
         yield TurnEndEvent(stopped=False)

@@ -221,6 +221,7 @@ class AgentLoop:
         self._call_purpose: CallPurpose = call_purpose
         self._tools = tools
         self._budget = budget or Budget()
+        self._steps_taken = 0
         self._max_consecutive_tool_errors = max_consecutive_tool_errors
         self._temperature = temperature
         self._max_tokens = max_tokens
@@ -778,11 +779,24 @@ class AgentLoop:
         title = title.strip(" \"'`*#.").strip()
         return title[:80] or None
 
+    @property
+    def max_turns(self) -> int:
+        """Model round trips one turn may take."""
+
+        return self._budget.max_turns
+
+    @property
+    def steps_taken(self) -> int:
+        """Model round trips the last turn took."""
+
+        return self._steps_taken
+
     async def run_turn(
         self,
         user_message: str | list[ContentPart],
         *,
         cancel: CancelToken | None = None,
+        max_turns: int | None = None,
     ) -> AsyncIterator[AgentEvent]:
         """Run one user turn and discard provider-private continuation data.
 
@@ -794,7 +808,9 @@ class AgentLoop:
 
         self._pending_text.clear()
         try:
-            async with aclosing(self._run_turn(user_message, cancel=cancel)) as turn:
+            async with aclosing(
+                self._run_turn(user_message, cancel=cancel, max_turns=max_turns)
+            ) as turn:
                 async for event in turn:
                     yield event
         except asyncio.CancelledError:
@@ -1000,7 +1016,16 @@ class AgentLoop:
         user_message: str | list[ContentPart],
         *,
         cancel: CancelToken | None = None,
+        max_turns: int | None = None,
     ) -> AsyncGenerator[AgentEvent, None]:
+        # A verification round gets what its turn left of the budget, not a
+        # fresh one (batch 6: one run reached 40 steps and 455k tokens).
+        limit = (
+            self._budget.max_turns
+            if max_turns is None
+            else max(1, min(max_turns, self._budget.max_turns))
+        )
+        self._steps_taken = 0
         self._history.append(ChatMessage(role="user", content=user_message))
         self._compactions_this_turn = 0
         self._tools.start_turn()
@@ -1021,7 +1046,7 @@ class AgentLoop:
         # asked without tools, so it answers instead of searching again.
         answer_now = False
 
-        for turn_index in range(self._budget.max_turns + 1):
+        for turn_index in range(limit + 1):
             # Cooperative Stop: checked before each model call — a safe point where
             # history is complete and wire-valid (no dangling tool pairing).
             if cancel is not None and cancel.cancelled:
@@ -1036,12 +1061,11 @@ class AgentLoop:
 
             # Budget backstop, checked before each model call. Hitting either
             # ceiling ends the turn with a graceful summary, not a hard stop.
-            if self._budget.turns_exhausted(turn_index):
-                async for e in self._graceful_stop(
-                    f"max turns = {self._budget.max_turns}"
-                ):
+            if turn_index >= limit:
+                async for e in self._graceful_stop(f"max turns = {limit}"):
                     yield e
                 return
+            self._steps_taken = turn_index + 1
             outgoing = self._request_history(compact=False)
             if nudge is not None:
                 # Sent with this request only: history keeps what was said.
@@ -1421,7 +1445,7 @@ class AgentLoop:
         # Reaching here means the for-range exhausted without an explicit return;
         # the turn-budget check at the top handles the graceful stop, so this is
         # just a final safety net.
-        async for e in self._graceful_stop(f"max turns = {self._budget.max_turns}"):
+        async for e in self._graceful_stop(f"max turns = {limit}"):
             yield e
 
     def _plan_events_if_changed(self) -> list[AgentEvent]:

@@ -1036,6 +1036,15 @@ def _short_signature(data: dict[str, Any]) -> str:
     return signature if len(signature) <= 100 else signature[:99] + "…"
 
 
+def _map_footer(shown: int, total: int) -> str:
+    """The repository map's last line: what it leaves out, and where to look."""
+
+    if shown >= total:
+        return f"Shown: all {total} files."
+    more = total - shown
+    return f"Shown: {shown} of {total} files; {more} more via graph_query or glob."
+
+
 def repo_map(graph: CodeGraph, *, budget: int = REPO_MAP_CHARS) -> str:
     """A compact map of the repository for the agent's context, in the style of
     Aider's repo map: the most-connected files first, each with its main
@@ -1058,6 +1067,7 @@ def repo_map(graph: CodeGraph, *, budget: int = REPO_MAP_CHARS) -> str:
     )
     blocks: list[str] = []
     used = len(header)
+    footer_room = len(_map_footer(len(files) - 1, len(files))) + 1
     for node in files:
         data = graph.nodes[node]
         symbols = [
@@ -1078,7 +1088,8 @@ def repo_map(graph: CodeGraph, *, budget: int = REPO_MAP_CHARS) -> str:
             f"  {_short_signature(graph.nodes[child])}" for child in symbols[:6]
         )
         block = "\n".join(lines)
-        if used + len(block) + 1 > budget:
+        # Room is kept for the closing line saying what was left out.
+        if used + len(block) + 1 + footer_room > budget:
             if blocks:
                 break
             continue
@@ -1086,7 +1097,7 @@ def repo_map(graph: CodeGraph, *, budget: int = REPO_MAP_CHARS) -> str:
         used += len(block) + 1
     if not blocks:
         return ""
-    return "\n".join([header, *blocks])
+    return "\n".join([header, *blocks, _map_footer(len(blocks), len(files))])
 
 
 # -- projections for the UI --------------------------------------------------

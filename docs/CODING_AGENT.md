@@ -49,6 +49,10 @@ The permission mode is fixed for a connection: changing it updates the session a
 - **`run_command`** runs in Git Bash on Windows where there is one, because models write POSIX. `background=true` returns at
   once, and `command_status` reads or stops it. Three at most, and they stop with the conversation.
 - **`run_tests`** finds the project's own test command when none is given.
+- **`graph_query`** answers from the code map, which builds itself when a coding conversation opens and follows edits.
+  `explain` gives a symbol's definition, signature, callers, callees, tests and reach in one call.
+- **One step budget per request:** verification rounds share what the request left (`agent/coding_run.py`), and a
+  round with fewer than three steps left is not started.
 
 The newest observation may take a quarter of the window, cut from the middle (`agent/context.py`).
 
@@ -57,7 +61,10 @@ The newest observation may take a quarter of the window, cut from the middle (`a
 Checked in this order (`tools/code/run_command.py`, `tools/code/policy.py`, `tools/code/shell_parse.py`):
 
 1. **Denied outright:** a catastrophic pattern, or a redirect out of the workspace or into version control's files.
-2. **Asked in every mode:** what cannot be read to the end, what touches secrets, what writes to a path a variable decides.
+2. **Asked in every mode, Full auto included:** what cannot be read to the end, what touches secrets, what writes to a path a
+   variable decides, and **what names a path outside the workspace** in its arguments, `--flag=value` values or redirects,
+   with `cd` followed (`cd .. && type x` counts). `~`, `$HOME`, `%USERPROFILE%`, `$env:APPDATA` and the like are outside;
+   `dir /s` and other Windows slash switches are not paths. Ask and Plan refuse commands altogether.
 3. **Destructive:** asks, even if its prefix is listed.
 4. **Listed:** every part of the command is on the workspace's list and stays inside it, so it runs unasked. Auto starts from
    `DEFAULT_SAFE_COMMANDS`, and "Always allow" adds to it. The server works the prefix out from the command.
@@ -68,6 +75,21 @@ which is why the top bar always says where commands run. Only Docker enforces it
 
 Files are protected separately (`sandbox/protected.py`): `.git` and the app's data folder are refused, while `.env`, keys and
 credentials ask before they are read, searched or written.
+
+### What is enforced, and what is not
+
+Checked on real Windows paths (`test_workspace_safety_matrix.py`, `test_command_outside_paths.py`,
+`test_code_tools_phase5.py`):
+
+- **Enforced for the file tools** (`read_file`, `write_file`, `edit_file`, `list_dir`, `glob`, `grep`, `graph_query`):
+  `..`, other drives, junctions and symlinks out, `\?\` and UNC paths, device names (`CON`, `NUL`), alternate data
+  streams, trailing dots and spaces, 8.3 short names, letter case, and a link swapped in during an edit. An edit through a
+  **hard link** replaces the name inside the workspace and never changes the file outside.
+- **Enforced for commands:** a command that names an outside path asks first in every mode; the child environment carries
+  no keys or tokens (`sandbox/process.py`).
+- **Not enforced:** a program the agent runs has your own rights. A script or test can open any file you can, whatever its
+  command line says. Auto and Full auto run such programs; Docker (Settings → Workspaces → execution profile) is the
+  isolated option.
 
 ## Getting unstuck
 

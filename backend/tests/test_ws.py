@@ -176,7 +176,11 @@ async def test_reasoning_deltas_are_batched_ordered_and_replayable(
         def __init__(self):
             self.history = [ChatMessage(role="system", content="system")]
 
-        async def run_turn(self, _text, *, cancel=None):
+        #: The coding run shares one step budget (batch 6).
+        max_turns = 25
+        steps_taken = 1
+
+        async def run_turn(self, _text, *, cancel=None, max_turns=None):
             yield ReasoningDeltaEvent(delta="first ")
             yield ReasoningDeltaEvent(delta="second")
             yield TextDeltaEvent(delta="answer")

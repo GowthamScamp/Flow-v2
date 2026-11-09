@@ -43,14 +43,66 @@ def _brief(items: list[dict[str, Any]], limit: int = 25) -> list[str]:
     return lines
 
 
+def _explain(graph: Any, node: str) -> str:
+    """Everything the agent usually asks for about one symbol, in one answer:
+    where it is, its signature, who calls it, what it calls, what it is
+    tested by and how far a change to it reaches (graphify's ``explain``)."""
+
+    detail = services.details(graph, node)
+    attributes = detail.get("attributes") or {}
+    where = (
+        f"{detail.get('path')}:{detail.get('line')}"
+        if detail.get("line")
+        else (detail.get("path") or node)
+    )
+    name = detail.get("qualname") or detail.get("label")
+    lines = [f"{detail.get('kind')} {name} — {where}"]
+    signature = attributes.get("signature")
+    if signature:
+        lines.append(f"signature: {signature}")
+    doc = str(attributes.get("doc") or attributes.get("docstring") or "").strip()
+    if doc:
+        lines.append(f"doc: {doc.splitlines()[0][:200]}")
+    for title, key, limit in (
+        ("called by", "callers", 12),
+        ("calls", "callees", 12),
+        ("extends", "extends", 6),
+        ("subclassed by", "subclasses", 6),
+        ("imported by", "imported_by", 10),
+        ("contains", "contains", 15),
+    ):
+        items = detail.get(key) or []
+        if items:
+            lines.append(f"{title} ({len(items)}):")
+            lines.extend(f"  {line}" for line in _brief(items, limit))
+    tests = [item.get("path") for item in detail.get("tested_by") or []]
+    try:
+        reach = services.impact(graph, node, limit=200)
+    except KeyError:
+        reach = None
+    if reach is not None:
+        tests = list(dict.fromkeys([*tests, *reach["tests"]]))
+        lines.append(
+            f"a change here reaches {reach['count']} dependents in "
+            f"{reach['file_count']} files"
+        )
+    lines.append(
+        "tests that touch it: "
+        + (", ".join(str(t) for t in tests[:15]) or "none found")
+    )
+    return "\n".join(lines)[:_MAX_OUTPUT_CHARS]
+
+
 class GraphQueryTool(Tool):
     name = "graph_query"
     aliases = ("code_graph",)
     description = (
-        "Answer structural questions from the code graph. Actions: find_symbol, "
-        "callers, callees, path (A to B), impact (what depends on X, including tests), "
-        "module_summary, imports, importers, hotspots, overview. Prefer it to repeated "
-        "grep; use grep for exact text."
+        "Answer structural questions from the code graph. Actions: explain (a "
+        "symbol's definition, signature, callers, callees and the tests that touch "
+        "it, in one call -- start here), find_symbol, callers, callees, path (A to "
+        "B), impact (what depends on X, including tests), module_summary, imports, "
+        "importers, hotspots, overview. Prefer it to repeated grep; use grep for "
+        "exact text."
     )
     parameters: ClassVar[dict[str, object]] = {
         "type": "object",
@@ -58,6 +110,7 @@ class GraphQueryTool(Tool):
             "action": {
                 "type": "string",
                 "enum": [
+                    "explain",
                     "find_symbol",
                     "callers",
                     "callees",
@@ -173,6 +226,8 @@ class GraphQueryTool(Tool):
                         ),
                     ]
                 )
+            if action == "explain":
+                return _explain(graph, node)
             if action in {"callers", "callees"}:
                 detail = services.details(graph, node)
                 items = detail["callers" if action == "callers" else "callees"]

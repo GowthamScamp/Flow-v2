@@ -383,6 +383,89 @@ def _refused_redirect(parsed: ParsedCommand, workspace: Path | None) -> str | No
     return None
 
 
+#: The user's home and the system's folders, named through a variable.
+_HOME_VARIABLES = re.compile(
+    r"(\$home\b|\$\{home\}|\$env:(userprofile|home|homepath|appdata|localappdata"
+    r"|programdata|systemroot|windir|temp|tmp)\b|%(userprofile|homepath|homedrive"
+    r"|appdata|localappdata|programdata|systemroot|windir|temp|tmp)%)",
+    re.IGNORECASE,
+)
+_CHANGES_FOLDER = frozenset({"cd", "chdir", "pushd", "set-location", "sl"})
+#: Windows programs whose switches start with a slash: ``dir /s`` names no path.
+_SLASH_SWITCHES = frozenset(
+    {
+        "attrib",
+        "choice",
+        "cmd",
+        "comp",
+        "copy",
+        "del",
+        "dir",
+        "erase",
+        "fc",
+        "find",
+        "findstr",
+        "icacls",
+        "ipconfig",
+        "md",
+        "mkdir",
+        "more",
+        "move",
+        "netstat",
+        "ping",
+        "rd",
+        "reg",
+        "ren",
+        "rename",
+        "rmdir",
+        "robocopy",
+        "sc",
+        "schtasks",
+        "shutdown",
+        "sort",
+        "takeown",
+        "taskkill",
+        "tasklist",
+        "timeout",
+        "tree",
+        "type",
+        "where",
+        "xcopy",
+    }
+)
+_SWITCH = re.compile(r"^/[a-z?][a-z0-9?:+-]*$", re.IGNORECASE)
+
+
+def _names_outside(parsed: ParsedCommand, workspace: Path | None) -> str | None:
+    """The first path a command names outside the workspace, or None.
+
+    Arguments, ``--flag=value`` values and redirects count, in every command of
+    a pipeline or list, with ``cd`` followed: ``cd .. && type x`` reads a file
+    one folder up. ``~``, ``$HOME``, ``%USERPROFILE%`` and the like are outside.
+    A program run here still has the user's own rights; this is what keeps the
+    agent's commands from reaching beyond the folder without the user's say.
+    """
+
+    depth = 0
+    for item in parsed.commands:
+        if not item.words:
+            continue
+        arguments = item.words[1:]
+        targets = [target for _, target in item.redirects]
+        program = item.words[0].lower().removesuffix(".exe")
+        switches = program in _SLASH_SWITCHES
+        for word in (*_paths_in(arguments), *targets):
+            if switches and _SWITCH.match(word):
+                continue
+            if _HOME_VARIABLES.search(word) or _escapes(
+                word, depth=depth, workspace=workspace
+            ):
+                return word
+        if item.words[0].lower() in _CHANGES_FOLDER and len(arguments) == 1:
+            depth = _depth_after(arguments[0], depth)
+    return None
+
+
 def _touches_protected(parsed: ParsedCommand) -> str | None:
     """What a command does that is asked about in every mode, or None."""
 
@@ -431,6 +514,16 @@ def evaluate_command(
     protected = _touches_protected(parsed)
     if protected:
         return PolicyResult(Verdict.NEEDS_APPROVAL, protected, always_ask=True)
+    outside = _names_outside(parsed, workspace)
+    if outside:
+        # Asked about in every mode, Full auto too (the owner's review,
+        # 2026-11-08): the agent works in this folder, and anything beyond it
+        # is the user's to allow.
+        return PolicyResult(
+            Verdict.NEEDS_APPROVAL,
+            f"names {outside[:120]}, outside the workspace",
+            always_ask=True,
+        )
     for pattern, why in _DESTRUCTIVE_PATTERNS:
         if pattern.search(text):
             return PolicyResult(Verdict.NEEDS_APPROVAL, f"destructive: {why}")
