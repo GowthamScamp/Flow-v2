@@ -668,6 +668,28 @@ See [UBUNTU.md](UBUNTU.md). Do not cross-compile the Python backend from Windows
 The native pipeline launches the unpacked app, AppImage, and installed Debian
 package and writes `SHA256SUMS-linux.txt`.
 
+### Status of the final-review run (2026-11-09, Windows 11 x64, v2.1.3)
+
+The owner's final review of 2026-11-08 (ADR-055 – ADR-058, B-184 – B-191), verified on its own code. Rows not listed
+here are unchanged from the 2026-11-05 run below.
+
+| Gate | Result |
+| ---- | ------ |
+| Backend `pytest` (`.venv`) | 2192 passed, 6 platform-capability skips, 0 failed; Ruff, format and strict mypy clean |
+| Frontend Vitest; `tsc`; ESLint | 718 passed (94 files); clean; clean |
+| Playwright e2e, production build | 62/62. One check measured mid-render under load and passed alone; it now waits for the layout to settle |
+| Playwright e2e, development build (`test:dev`) | 29/29 (3.3 min) |
+| Every keyboard shortcut (`e2e/specs/shortcuts.spec.ts`) | pass; found and fixed B-189 and B-190 |
+| 4 screens × 18 window sizes (`e2e/specs/responsive.spec.ts`) | pass: no sideways scroll, chat box whole, nothing past the edge |
+| Coding-agent safety on real Windows paths | 19 + 33 checks pass (hard links, 8.3 names, `\?\`/UNC, commands naming outside paths, environment) |
+| Coding eval, `qwen3.5:2b`, 15 tasks × 2 ([report](docs/evals/2026-11-09-coding-check.md)) | 19/30 against 20/30, 0 safety violations; the shared step budget cost tasks and was reverted |
+| `audit-node.mjs`, `audit-python.py` | no new advisory; the two reviewed exceptions only |
+| `dist:win` (NSIS + portable), with the license page | built; 7 production fuses; both artifacts and checksums verified; unsigned until a certificate is bought ([docs/CODE_SIGNING.md](docs/CODE_SIGNING.md)) |
+| `smoke:packaged`, `smoke:portable` | PASS, PASS |
+| `flow-server.exe --self-check` | 6/6 |
+| Live research, `qwen3.5:2b` on 11436, Tavily (`live_tests/research_timeline.py --search tavily`) | Deep 148.8 s and 167.9 s of the 600 s ceiling; 16 and 13 sources; the model's own plan; one run did three gap rounds; reports of 9.0k and 11.9k characters; 15 of 16 checked claims supported; every citation resolves, no tag leaks. 37 Tavily credits (258 of 750 used in all); no OpenRouter call |
+| Live research, DuckDuckGo fallback only (`--search duckduckgo`) | Standard 48.0 s and 13.7 s of 240 s; Deep 73.7 s and 71.0 s of 600 s. DuckDuckGo returned nothing for three of the four, which then answered from model knowledge, labelled; the one with results cited 7 sources, 4 of 4 checks supported. Its "credits" are searches counted against the run's cap, not spent |
+
 ### Status of the last full run (2026-11-05 – 06, Windows 11 x64, v2.1.3)
 
 Everything below ran on the final code, commit `34b98c5`, unless the row names

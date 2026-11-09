@@ -259,6 +259,8 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
 
 ### Fixed
 
+- **Deep research on a local model plans with the model, as intended (B-191).** The plan's output
+  allowance cut a 4–6 sub-question plan short, so the built-in plan stood in every time.
 - **Every keyboard shortcut works, and a test presses them all (B-189, B-190).** Ctrl+Shift+E
   now opens the activity blocks when all are folded, as they are after a reply, and Ctrl+J
   shows tool output in Chat too, on the artifact panel's Output tab.

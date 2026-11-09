@@ -21,7 +21,7 @@ UX · **P3** polish. Every issue has an ID; `Status` is updated as phases land.
   The largest missing pieces are the Anthropic provider, chat branching and attachments, the real terminal and
   per-hunk review, the WebGL code graph, and the orchestrated research pipeline.
 
-**Status (2026-11-09).** 190 defects are logged (B-001 – B-190); B-184 – B-190 came from the owner's final review of 2026-11-08 (ADR-055 – ADR-058). B-131 – B-136 were found while building the
+**Status (2026-11-09).** 191 defects are logged (B-001 – B-191); B-184 – B-191 came from the owner's final review of 2026-11-08 (ADR-055 – ADR-058). B-131 – B-136 were found while building the
 owner's review of 2026-10-30 (ADR-040 – ADR-042), and B-137 – B-144 in its live runs with the owner's Tavily key,
 on OpenRouter and on a local `qwen3.5:2b`. B-145 is a set of dependency advisories published since the last audit.
 B-146 – B-150 were found reviewing the code map on a real repository (ADR-044), and B-151 – B-183 in the first
@@ -497,6 +497,7 @@ by a test that failed before the fix, or, for B-089, in the production build.
 | B-188 | P2 | Coding agent | A command naming a path outside the workspace was not asked about in Full auto, and an always-allowed prefix covered it: `type ..\secret.txt` or `cat ~/notes.txt` ran unattended. File tools were jailed; commands only refused writes out. | `tools/code/policy.py` `evaluate_command` | `test_command_outside_paths.py` | Fixed: arguments, `--flag=value` values and redirects naming an outside path, with `cd` followed and home variables counted, ask in every mode. Programs still run with the user's rights; Docker isolates them. |
 | B-189 | P3 | UI | Ctrl+Shift+E seemed to do nothing after a reply. It alternated from "open", so its first press collapsed every activity block, and once a reply is written they are all collapsed already. | `store/activity.ts` | `activity.test.ts`, `e2e/specs/shortcuts.spec.ts` | Fixed: it opens them all when none is open, and collapses them all when any is. |
 | B-190 | P3 | UI | Ctrl+J ("Show tool output") did nothing in Chat, which has no runtime panel. | `components/Workbench.tsx` | `e2e/specs/shortcuts.spec.ts` | Fixed: in Chat it opens the artifact panel on its Output tab, or closes it. |
+| B-191 | P2 | Research | On a local model Deep always fell back to the built-in plan. ADR-058 has the model write the plan there too, but the call allowed 380 output tokens, a 4–6 sub-question plan from qwen3.5:2b ran past them, and after one continuation the call gave up ("max turns = 2"). The gap review's 200 tokens risked the same, which would silently skip the gap rounds. | `research/engine.py` `_plan`, `_reflect` | live run, 2026-11-09 (`live_tests/research_timeline.py`) | Fixed: the plan may use 900 tokens and the gap review 500; both still stop as soon as the model is done. |
 
 ## 6. Spec gaps
 

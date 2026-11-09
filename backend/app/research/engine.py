@@ -1041,7 +1041,10 @@ class Engine:
                 f"Question: {self._question}{self._guidance}\n"
                 f"Intent: {route.intent}; freshness: {route.freshness}",
                 role="reasoner",
-                max_tokens=380,
+                # Four to six sub-questions with their searches: 380 tokens cut
+                # the plan short on qwen3.5:2b (live, 2026-11-09), so the call
+                # failed and the heuristic plan stood in every time.
+                max_tokens=900,
             )
             return parse_plan(reply, self._question) or fallback
 
@@ -1270,7 +1273,9 @@ class Engine:
                 f"Question: {self._question}\nCoverage:\n{coverage}\n"
                 f"Domains: {dict(domains.most_common(8))}",
                 role="reasoner",
-                max_tokens=200,
+                # Room for four gaps and their searches; a cut reply fails the
+                # stage, and the gap rounds would silently never run.
+                max_tokens=500,
             )
             return prompts.parse_json_object(reply)
 
