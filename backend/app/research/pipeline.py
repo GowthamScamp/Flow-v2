@@ -23,7 +23,7 @@ import logging
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from dataclasses import asdict, dataclass, field, replace
-from typing import Any
+from typing import Any, Literal
 
 from ..agent.budget import Budget
 from ..agent.cancel import CancelToken
@@ -42,7 +42,7 @@ from ..attachments import REFERENCE_PREFIX, display_text, references_in
 from ..llm.base import CompletionRequest, LLMClient
 from ..llm.errors import ProviderError
 from ..llm.ollama_client import OllamaClient
-from ..tools.base import ToolContext
+from ..tools.base import ApprovalRequest, ToolContext
 from ..tools.registry import ToolRegistry
 from ..tools.research.notes import Note, NotesStore, Source, SourceMeta
 from ..usage import CallModel, CallPurpose, ModelCallRecord
@@ -169,6 +169,9 @@ class PipelineConfig:
     instructions: str = ""
     #: The worker runs on a local model (timing defaults, batching).
     local_model: bool = False
+    #: The chat box's web search choice (ADR-057): off reads no web at all,
+    #: ask shows each round of searches first, auto runs them.
+    web_search: Literal["off", "ask", "auto"] = "auto"
 
 
 def output_format(value: str | None) -> OutputFormat:
@@ -575,14 +578,39 @@ class ResearchPipeline:
             guidance=self._guidance,
             clock=clock,
             network=self._network_allowed(),
+            web_off=self._config.web_search == "off",
+            approve_round=(
+                self._approve_round if self._config.web_search == "ask" else None
+            ),
         )
 
     def _network_allowed(self) -> bool:
         """The engine searches without tools, so a "deny" for network tools
-        in the user's permissions has to hold here as well."""
+        in the user's permissions has to hold here as well, and so does web
+        search set to Off in the chat box."""
 
+        if self._config.web_search == "off":
+            return False
         policy = self._conversation.tool_context.permission_policy or {}
         return policy.get("external_apis") != "deny"
+
+    async def _approve_round(self, label: str, queries: list[str]) -> bool:
+        """Web search set to Ask (ADR-057): one question per round of searches,
+        listing them, rather than one per query -- a Deep run makes dozens."""
+
+        listing = "\n".join(f"- {query}" for query in queries)
+        decision = await self._conversation.tool_context.approve(
+            ApprovalRequest(
+                kind="external_apis",
+                summary=f"{label} ({len(queries) or 1} searches)",
+                detail=(
+                    f"{listing or '- the question itself'}\n\n"
+                    "The pages these searches find may be read too. Decline to "
+                    "answer from your files and what is already known."
+                ),
+            )
+        )
+        return decision.approved
 
     async def _run(
         self, text: str, files: list[str], *, resumed: RunState | None = None
@@ -834,7 +862,10 @@ class ResearchPipeline:
             sources=report_sources,
             verification=verified,
             grounded=grounded,
-            limited_sources=self._config.limited_sources,
+            # Web search off, or a round declined, is a run with limited sources.
+            limited_sources=self._config.limited_sources
+            or self._config.web_search == "off"
+            or result.declined,
             basis=(
                 "externally_verified"
                 if grounded and not int(verified.get("unsupported") or 0)

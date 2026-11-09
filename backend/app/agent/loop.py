@@ -31,7 +31,7 @@ import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from contextlib import aclosing
 from dataclasses import replace
-from typing import Any
+from typing import Any, Literal
 
 from ..llm.base import (
     CompletionRequest,
@@ -270,6 +270,10 @@ class AgentLoop:
     @property
     def reasoning(self) -> ReasoningOptions | None:
         return self._reasoning
+
+    def set_web_search(self, choice: Literal["off", "ask", "auto"] | None) -> None:
+        """The chat box's web search choice for the next turns (ADR-057)."""
+        self._tools.set_web_search(choice)
 
     def restore_history(self, messages: list[ChatMessage]) -> None:
         """Replace durable conversation history while the loop is idle.

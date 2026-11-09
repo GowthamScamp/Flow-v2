@@ -3085,6 +3085,12 @@ export interface components {
             clarify: boolean;
             /** Worker Provider Id */
             worker_provider_id?: string | null;
+            /**
+             * Web Search
+             * @default ask
+             * @enum {string}
+             */
+            web_search: "off" | "ask" | "auto";
         };
         /**
          * ResearchUsage

@@ -2112,10 +2112,11 @@
   font-weight: 450;
 }
 
-.research-activity-clock {
+.research-activity-found {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  font-variant-numeric: tabular-nums;
 }
 
 .research-activity-stop {
@@ -2215,12 +2216,6 @@
 .research-stages small {
   color: var(--text-faint);
   font-size: var(--text-xs);
-}
-
-.research-stage-at {
-  margin-left: auto;
-  font-family: var(--flow-font-code);
-  font-variant-numeric: tabular-nums;
 }
 
 .research-activity-queries {
@@ -2518,4 +2513,18 @@
 .research-empty-setup button:hover {
   border-color: var(--accent);
   background: var(--accent-soft);
+}
+
+/* The composer's web search choice (ADR-057): the icon says the state at a
+   glance -- faint when off, a lock while it asks, the accent when automatic. */
+.web-search-menu.off .menu-button-trigger {
+  color: var(--text-faint);
+}
+
+.web-search-menu.off .menu-button-trigger > svg:first-child {
+  opacity: 0.6;
+}
+
+.web-search-menu.auto .menu-button-trigger > svg:first-child {
+  color: var(--accent);
 }

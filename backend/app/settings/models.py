@@ -949,6 +949,9 @@ class ResearchSettings(StrictModel):
     #: A cheaper provider profile for the parallel workers; None uses the
     #: conversation's model.
     worker_provider_id: str | None = Field(default=None, max_length=64)
+    #: Web search in every mode (ADR-057): off, ask before each search (each
+    #: round of searches in Research), or auto. Chosen in the chat box.
+    web_search: Literal["off", "ask", "auto"] = "ask"
 
     @field_validator("default_preset", mode="before")
     @classmethod

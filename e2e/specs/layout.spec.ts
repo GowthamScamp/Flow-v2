@@ -72,30 +72,42 @@ test("the sidebar keeps one column: every row starts where New conversation's ic
       await expect(sidebar.locator(".project-row").first()).toBeVisible();
       await expect(sidebar.locator(".session-open").first()).toBeVisible();
 
-      const column = (await box(sidebar.locator(".sidebar-new svg"))).x;
-      const starts = {
-        search: (await box(sidebar.locator(".sidebar-search svg"))).x,
-        projectsHeading: await textStart(sidebar.locator("#sidebar-projects-heading")),
-        projectIcon: (await box(sidebar.locator(".project-row svg").first())).x,
-        recentsHeading: await textStart(sidebar.locator(".session-list-heading")),
-        dateHeading: await textStart(sidebar.locator(".session-groups section > header").first()),
-        conversationTitle: await textStart(sidebar.locator(".session-open strong").first()),
-      };
-      for (const [name, x] of Object.entries(starts)) {
-        expect(Math.abs(x - column), `${name} at ${width}px`).toBeLessThanOrEqual(1);
-      }
+      const check = async (label: string) => {
+        const column = (await box(sidebar.locator(".sidebar-new svg"))).x;
+        const starts = {
+          search: (await box(sidebar.locator(".sidebar-search svg"))).x,
+          projectsHeading: await textStart(sidebar.locator("#sidebar-projects-heading")),
+          projectIcon: (await box(sidebar.locator(".project-row svg").first())).x,
+          recentsHeading: await textStart(sidebar.locator(".session-list-heading")),
+          dateHeading: await textStart(sidebar.locator(".session-groups section > header").first()),
+          conversationTitle: await textStart(sidebar.locator(".session-open strong").first()),
+        };
+        for (const [name, x] of Object.entries(starts)) {
+          expect(Math.abs(x - column), `${name} at ${label}`).toBeLessThanOrEqual(1);
+        }
 
-      const right = (found: { x: number; width: number }) => found.x + found.width;
-      const edge = right(await box(sidebar.locator(".sidebar-new kbd")));
-      const ends = {
-        modeBadge: right(await box(sidebar.locator(".project-row .mode-badge").first())),
-        newProjectIcon: right(
-          await box(sidebar.getByRole("button", { name: "New project" }).locator("svg")),
-        ),
+        const right = (found: { x: number; width: number }) => found.x + found.width;
+        const edge = right(await box(sidebar.locator(".sidebar-new kbd")));
+        const ends = {
+          modeBadge: right(await box(sidebar.locator(".project-row .mode-badge").first())),
+          newProjectIcon: right(
+            await box(sidebar.getByRole("button", { name: "New project" }).locator("svg")),
+          ),
+        };
+        for (const [name, x] of Object.entries(ends)) {
+          expect(Math.abs(x - edge), `${name} at ${label}`).toBeLessThanOrEqual(1);
+        }
       };
-      for (const [name, x] of Object.entries(ends)) {
-        expect(Math.abs(x - edge), `${name} at ${width}px`).toBeLessThanOrEqual(1);
-      }
+      await check(`${width}px`);
+      // A short window makes the list scroll: its scrollbar must not move the
+      // right edge (the full suite, with many conversations, caught that).
+      await app.page.setViewportSize({ width, height: 360 });
+      await expect
+        .poll(() =>
+          sidebar.locator(".sidebar-scroll").evaluate((el) => el.scrollHeight > el.clientHeight),
+        )
+        .toBe(true);
+      await check(`${width}px, scrolling`);
       expect(app.problems).toEqual([]);
     } finally {
       await app.context.close();

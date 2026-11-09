@@ -226,7 +226,7 @@ describe("session transport coordination", () => {
 
     await expect(submitted).resolves.toBe(true);
     expect(first.sent.map((value) => JSON.parse(value))).toEqual([
-      { type: "prompt", text: "Run this once" },
+      { type: "prompt", text: "Run this once", web_search: "ask" },
     ]);
 
     first.close();
@@ -286,7 +286,7 @@ describe("session transport coordination", () => {
     await expect(firstSubmission).resolves.toBe(true);
     expect(useSession.getState().submitting).toBe(false);
     expect(ws.sent.map((value) => JSON.parse(value))).toEqual([
-      { type: "prompt", text: "First prompt" },
+      { type: "prompt", text: "First prompt", web_search: "ask" },
     ]);
   });
 
@@ -326,9 +326,9 @@ describe("session transport coordination", () => {
 
     expect(FakeWebSocket.instances).toHaveLength(1);
     expect(ws.sent.map((value) => JSON.parse(value))).toEqual([
-      { type: "prompt", text: "Think about it", thinking: true },
-      { type: "prompt", text: "Quick one", thinking: false },
-      { type: "prompt", text: "A cloud model" },
+      { type: "prompt", text: "Think about it", web_search: "ask", thinking: true },
+      { type: "prompt", text: "Quick one", web_search: "ask", thinking: false },
+      { type: "prompt", text: "A cloud model", web_search: "ask" },
     ]);
   });
 });

@@ -52,7 +52,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import WebSocket, WebSocketDisconnect
 from fastapi.websockets import WebSocketState
@@ -489,6 +489,7 @@ def _build_for_mode(
             temperature=temperature,
             max_tokens=max_tokens,
             graph_available=graph_available,
+            search_provider=search_provider,
         )
     if mode == "chat":
         # First-class general conversation: no workspace, no research tools --
@@ -1172,8 +1173,14 @@ class _Connection:
             return False
         return self._research_pipeline.confirm_plan(brief, sub_questions, source_urls)
 
-    def configure_research_run(self, options: ResearchOptions | None) -> None:
-        """Apply the user's preset and budgets to the next research run."""
+    def configure_research_run(
+        self,
+        options: ResearchOptions | None,
+        *,
+        web_search: Literal["off", "ask", "auto"] | None = None,
+    ) -> None:
+        """Apply the user's preset, budgets and web search choice to the next
+        research run."""
 
         pipeline = self._research_pipeline
         if pipeline is None:
@@ -1201,6 +1208,8 @@ class _Connection:
                     or (defaults.default_format if defaults else None)
                 ),
                 source_urls=tuple(options.source_urls) if options else (),
+                web_search=web_search
+                or (defaults.web_search if defaults else pipeline.config.web_search),
             )
         )
 
@@ -3344,12 +3353,9 @@ async def chat_socket(ws: WebSocket) -> None:
                     if selected_search_provider is not None
                     else "model-knowledge"
                 )
-            if (
-                mode == "chat"
-                and not demo
-                and app_settings is not None
-                and app_settings.research.selected_search_profile_id
-            ):
+            if mode in {"chat", "coding"} and not demo and app_settings is not None:
+                # Chat and Code search under the chat box's choice (ADR-057), with
+                # the selected profile or the built-in fallback, as Research does.
                 settings_service = settings_service or get_settings_service()
                 (
                     selected_search_provider,
@@ -3456,6 +3462,9 @@ async def chat_socket(ws: WebSocket) -> None:
             memory=vectors if mode == "chat" else None,
             session_id=session_id,
         )
+        # The chat box's web search choice, until a prompt brings another (ADR-057).
+        if app_settings is not None and not demo:
+            loop.set_web_search(app_settings.research.web_search)
         permissions = app_settings.permissions if app_settings else None
         compaction_client = _summarizer_for(provider_client, demo=demo)
         compaction_profile = selected_profile
@@ -4107,7 +4116,11 @@ async def chat_socket(ws: WebSocket) -> None:
                         loop.set_reasoning(
                             _conversation_reasoning(conversation, selected_profile)
                         )
-                    conn.configure_research_run(message.research)
+                    if message.web_search is not None and not demo:
+                        loop.set_web_search(message.web_search)
+                    conn.configure_research_run(
+                        message.research, web_search=message.web_search
+                    )
                     run_id = conn.reserve_run_identity()
                     task = asyncio.create_task(_guarded_run(conn, text, prompt_content))
                     if session_id:

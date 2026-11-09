@@ -19,27 +19,29 @@ export interface Choice<T extends string> {
 }
 
 export const MODES: readonly Choice<ResearchMode>[] = [
-  { value: "standard", label: "Standard", hint: "Answers in about a minute" },
-  { value: "deep", label: "Deep", hint: "A cited report in about 3 minutes" },
+  {
+    value: "standard",
+    label: "Standard",
+    hint: "Searches, reads the best sources and answers with citations",
+  },
+  {
+    value: "deep",
+    label: "Deep",
+    hint: "Plans the question, searches in rounds and writes a cited report",
+  },
 ];
 
+/**
+ * Two formats (the owner's review, 2026-11-08): an answer in the conversation,
+ * or a report. A report takes the shape its question asks for -- a comparison,
+ * a review of the research, a fact-check -- without a menu choice for each.
+ */
 export const FORMATS: readonly Choice<ResearchFormat>[] = [
-  { value: "chat", label: "Chat answer", hint: "A cited answer in the conversation" },
+  { value: "chat", label: "Answer", hint: "A cited answer in the conversation" },
   {
     value: "detailed",
-    label: "Detailed report",
-    hint: "Findings, evidence and limits, in the report panel",
-  },
-  { value: "comparison", label: "Comparison", hint: "The options side by side, per criterion" },
-  {
-    value: "literature",
-    label: "Literature review",
-    hint: "Lines of research and what they found",
-  },
-  {
-    value: "fact_check",
-    label: "Fact-check",
-    hint: "A verdict, with the evidence for and against",
+    label: "Report",
+    hint: "A cited report to open and download; comparisons and fact-checks take their own shape",
   },
 ];
 

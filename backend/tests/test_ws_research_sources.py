@@ -147,9 +147,16 @@ def _drive(ws_module, monkeypatch, provider, session_id, prompt, worker_steps):
         ) as socket,
     ):
         collected.append(socket.receive_json())
-        # Quick: no clarifying questions and no plan to approve.
+        # Quick: no clarifying questions and no plan to approve. Web search on
+        # Auto, as the chat box sends it: Ask (the default) would wait for an
+        # approval of the search round (ADR-057).
         socket.send_json(
-            {"type": "prompt", "text": prompt, "research": {"preset": "quick"}}
+            {
+                "type": "prompt",
+                "text": prompt,
+                "research": {"preset": "quick"},
+                "web_search": "auto",
+            }
         )
         while True:
             event = socket.receive_json()

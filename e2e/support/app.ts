@@ -154,6 +154,8 @@ export async function seedConfiguration(
       ...settings.research,
       selected_search_profile_id: "local-searxng",
       fallback_enabled: false,
+      // Runs go unattended; the web search choice is tested on its own (ADR-057).
+      web_search: "auto",
     },
   });
 }

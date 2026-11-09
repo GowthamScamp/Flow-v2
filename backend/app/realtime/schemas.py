@@ -72,6 +72,10 @@ class PromptMessage(ClientMessageBase):
     #: can switch its thinking (ADR-036). It travels with the prompt so that
     #: changing it never reconnects the conversation (B-121).
     thinking: bool | None = None
+    #: Web search for this turn, as chosen in the chat box (ADR-057): off,
+    #: ask before each search (each round in Research), or auto. None keeps
+    #: what the conversation started with.
+    web_search: Literal["off", "ask", "auto"] | None = None
 
 
 class ResearchControlMessage(ClientMessageBase):

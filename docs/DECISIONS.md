@@ -1321,3 +1321,32 @@ Short ADR-style records of significant choices made during the production overha
 - **Consequences:** macOS keeps its native bar, and Flow does not ship there. Fixed surfaces must start at
   `--window-top`, and `electron-shell.spec.ts` checks the strip, its drag region, the buttons and the Settings drawer's
   position in the real shell.
+
+## ADR-057 — Web search: one choice for every mode
+
+- **Status:** Implemented (2026-11-08). The owner asked for an icon to turn web search on and off, where manual asks
+  before every web search and auto never asks, as claude.ai does, the same for Chat, Research and Code.
+- **Context:** Chat offered the web only with a configured search profile, asking each time. Research treated asking a
+  question as consent. Code had no web tools. Nothing on screen said which applied.
+- **Decision:** one setting, `research.web_search`, with the values `off`, `ask` and `auto`. New installs get `ask`. It
+  is set from a globe menu in the chat box and from Settings, and every prompt carries it, as the Think toggle's does
+  (B-121), so a change applies to the next message without reconnecting.
+  - **Chat and Code:**
+    - Both use the selected search profile or the built-in fallback, as Research does.
+    - `off` takes the web tools out of the schemas the model sees, and refuses a call made anyway with a reason it
+      can pass on.
+    - `ask` asks before every call, even where the capability policy would allow it.
+    - `auto` never asks, even where the policy would.
+    - A Deny set in Settings, for the tool or for network tools, still refuses.
+  - **Code:** the coding agent gets `web_search` and `fetch_page` only when a search service exists. Its prompt then
+    gains one paragraph limiting them to what the workspace cannot answer. Without a search service the tools and
+    prompt are unchanged, and so are the evals.
+  - **Research:**
+    - `off` reads nothing from the network, papers and page reads included, and the run is labelled Limited sources.
+    - `ask` asks once per round of searches with the round's queries, not once per query: Standard has one round,
+      and Deep has its sub-question round and its gap round. A declined round reads nothing from the web, the run
+      answers from the user's files, and the report is labelled Limited sources.
+    - The early search during routing is skipped under `ask`, so nothing leaves the machine before the user agrees.
+- **Consequences:** e2e seeds `auto` so existing flows run unattended. `acceptance.spec.ts` checks Ask in Research and
+  Off. A chat now sees the web tools whenever the fallback is on, which adds their schemas to its prompt; Off removes
+  them.

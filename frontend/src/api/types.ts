@@ -342,6 +342,8 @@ export interface AppSettings {
     review_plan: boolean;
     clarify: boolean;
     worker_provider_id: string | null;
+    /** Web search in every mode, chosen in the chat box (ADR-057). */
+    web_search: "off" | "ask" | "auto";
   };
   /** How Flow runs a model on this computer with Ollama (ADR-036). */
   local_models: LocalModelSettings;

@@ -286,6 +286,22 @@ export function ResearchSection({
         </button>
       )}
 
+      <h4 className="settings-subhead">Web search</h4>
+      <SelectRow
+        label="Web search"
+        value={research.web_search}
+        options={["off", "ask", "auto"]}
+        labels={{ off: "Off", ask: "Ask before each search", auto: "Automatic" }}
+        onChange={(value) =>
+          patch({ web_search: value as DraftProps["draft"]["research"]["web_search"] })
+        }
+      />
+      <p className="settings-hint">
+        The same choice as the globe in the chat box, for Chat, Research and Code. Ask shows each
+        search before it runs, and in Research each round of searches. Off answers from the model
+        and your own files.
+      </p>
+
       <h4 className="settings-subhead">Research runs</h4>
       <SelectRow
         label="Default mode"

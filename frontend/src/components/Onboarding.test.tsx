@@ -83,6 +83,7 @@ const bootstrap: Bootstrap = {
       review_plan: true,
       clarify: true,
       worker_provider_id: null,
+      web_search: "ask",
     },
     local_models: {
       start_ollama: true,

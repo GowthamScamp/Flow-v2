@@ -145,6 +145,8 @@ def test_v1_research_ready_and_run_snapshot_use_selected_profile(v1_runtime):
                 "type": "prompt",
                 "text": "Investigate the evidence.",
                 "research": {"preset": "quick"},
+                # Auto, so the run does not wait on Ask's approval (ADR-057).
+                "web_search": "auto",
             }
         )
         while True:

@@ -173,7 +173,33 @@
      `visible`, so one over-wide row gives the list a horizontal scrollbar that
      scrolls conversation titles out of view. Row labels already ellipsize. */
   overflow-x: hidden;
-  padding: 0 var(--flow-space-2) var(--flow-space-2);
+  /* The right margin is the scrollbar's gutter, always kept, so rows end on
+     the same edge as New conversation whether or not the list scrolls (B-186). */
+  padding: 0 0 var(--flow-space-2) var(--flow-space-2);
+  scrollbar-gutter: stable;
+  /* Out of the global thin scrollbar: Chromium sizes a scrollbar from the
+     ::-webkit-scrollbar rules below only while both of these are auto, and
+     the gutter must be exactly the margin it replaces. */
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+}
+
+.sidebar-scroll::-webkit-scrollbar {
+  width: var(--flow-space-2);
+}
+
+.sidebar-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sidebar-scroll::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: var(--flow-radius-xs);
+  background: var(--line-strong) padding-box;
+}
+
+.sidebar-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: var(--text-faint);
 }
 
 /* One search over projects and conversations, under New conversation, and

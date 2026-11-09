@@ -13,7 +13,6 @@ import {
   Search,
   ShieldCheck,
   Square,
-  Timer,
 } from "lucide-react";
 import { useActivityToggle } from "../../store/activity";
 import {
@@ -44,12 +43,6 @@ const SOURCE_STATUS: Record<UserSourceView["status"], string> = {
   failed: "could not be read",
 };
 
-/** "0:23" */
-export function clock(seconds: number): string {
-  const whole = Math.max(0, Math.round(seconds));
-  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
-}
-
 function plural(count: number, word: string): string {
   return `${count} ${word}${count === 1 ? "" : "s"}`;
 }
@@ -58,17 +51,15 @@ function isUserFile(url: string): boolean {
   return url.startsWith("attachment:");
 }
 
-/** Seconds the run took, from the stage timings the engine reported. */
-function tookSeconds(run: ResearchRunView): number {
-  const ends = run.finished?.timings.map((item) => item.endS) ?? [];
-  return ends.length ? Math.max(...ends) : 0;
-}
-
-/** The finished run in one line: "Researched for 48 s · 8 sources · 6 sites". */
+/**
+ * The finished run in one line: "Research complete · 8 sources · 6 sites".
+ * No clock anywhere on the run (the owner's review, 2026-11-08): what it read
+ * says more than how long it took.
+ */
 export function researchSummary(run: ResearchRunView): string {
   const sources = run.finished?.sources ?? 0;
   const sites = new Set(run.sources.map((item) => item.host).filter(Boolean)).size;
-  const parts = [`Researched for ${Math.max(1, Math.round(tookSeconds(run)))} s`];
+  const parts = ["Research complete"];
   if (sources) parts.push(plural(sources, "source"));
   if (sources && sites) parts.push(plural(sites, "site"));
   if (!sources) parts.push("no sources");
@@ -77,8 +68,8 @@ export function researchSummary(run: ResearchRunView): string {
 
 /**
  * A research run as one block under its question (ADR-040): live, the stage
- * it is in against its clock ("0:23 of 1:00"); done, what it read and checked
- * in one line. Like a reply's activity block it opens while it works, closes
+ * it is in and what it has found so far; done, what it read and checked in
+ * one line. Like a reply's activity block it opens while it works, closes
  * when the answer starts, and the header or Mod+Shift+E toggles it.
  */
 export function ResearchActivity() {
@@ -116,17 +107,9 @@ export function ResearchActivity() {
     }
   }, [generation, openAll]);
 
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!live) return undefined;
-    const tick = window.setInterval(() => setNow(Date.now()), 500);
-    return () => window.clearInterval(tick);
-  }, [live]);
-
   if (!run.mode && !run.stages.length) return null;
   const modeLabel = MODES.find((item) => item.value === run.mode)?.label ?? "Research";
   const formatLabel = FORMATS.find((item) => item.value === run.format)?.label;
-  const elapsed = run.startedAt ? (now - run.startedAt) / 1000 : 0;
   const hosts = [...new Set(run.sources.map((item) => item.host).filter(Boolean))].slice(0, 5);
   const bodyId = "research-activity-body";
 
@@ -172,10 +155,9 @@ export function ResearchActivity() {
               ))}
             </span>
           )}
-          {live && run.budgetS > 0 && (
-            <span className="activity-elapsed research-activity-clock">
-              <Timer aria-hidden size={12} />
-              {clock(elapsed)} of {clock(run.budgetS)}
+          {live && run.sources.length > 0 && (
+            <span className="activity-elapsed research-activity-found">
+              {plural(run.sources.length, "source")}
             </span>
           )}
           {open ? (
@@ -347,15 +329,14 @@ function Stages({ run, live }: { run: ResearchRunView; live: boolean }) {
             {active ? (
               <Loader2 className="spin" aria-hidden size={12} />
             ) : cut ? (
-              <Timer aria-hidden size={12} />
+              <Square aria-hidden size={11} />
             ) : live || run.finished ? (
               <CheckCircle2 aria-hidden size={12} />
             ) : (
               <Circle aria-hidden size={12} />
             )}
             <span>{stage.label}</span>
-            {cut && <small>time ran out</small>}
-            <small className="research-stage-at">{clock(stage.startedS)}</small>
+            {cut && <small>stopped early</small>}
           </li>
         );
       })}

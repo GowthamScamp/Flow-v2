@@ -8,6 +8,7 @@ import { FOCUS_COMPOSER_EVENT, useComposer } from "../store/composer";
 import type { AttachmentInfo } from "../ws/events";
 import { AttachmentChip } from "./MessageControls";
 import { ThinkToggle } from "./ThinkToggle";
+import { WebSearchMenu } from "./WebSearchMenu";
 import {
   applyMention,
   completedMentions,
@@ -750,6 +751,7 @@ export function Composer({
               <Plus aria-hidden size={17} />
             </button>
             <ThinkToggle />
+            <WebSearchMenu />
             {mode === "research" && !busy && <ResearchOptions />}
           </div>
           <div className="composer-submit">

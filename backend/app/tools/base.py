@@ -262,6 +262,10 @@ class ToolContext:
     search_hints: SearchFilters | None = None
     #: Chat only: the time and pages one reply may spend on the web.
     web_budget: WebBudget | None = None
+    #: The chat box's web search choice for this turn (ADR-057): "off" hides
+    #: and refuses the web tools, "ask" asks before each call, "auto" never
+    #: asks. None leaves the capability policy to decide, as before.
+    web_search: Literal["off", "ask", "auto"] | None = None
     #: Pages the user asked for by URL: their choice, not held to the rules.
     user_source_urls: frozenset[str] = field(default_factory=frozenset)
     # Research workers: the sub-question this context's notes answer.

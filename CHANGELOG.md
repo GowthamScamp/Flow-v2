@@ -9,6 +9,12 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
 
 ### Added
 
+- **Web search: Off, Ask or Auto, in every mode (ADR-057).** A globe in the chat box sets it
+  for Chat, Research and Code, and so does Settings → Search & research. Ask asks before each
+  search, and in Research before each round of searches, listing them; Off hides the web tools
+  and Research reads only your files; Auto never asks. The coding agent can now look up
+  documentation and errors on the web. The choice travels with each message, so changing it
+  never reopens the conversation.
 - **A title bar in the app's own colours (ADR-056).** On Windows and Linux the system bar is
   gone, and with it the line along the top of the window. A slim strip shows Flow and the
   open conversation's title, moves the window, and keeps the system's own minimise, maximise

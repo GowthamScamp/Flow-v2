@@ -11,6 +11,8 @@ import { useCodeGraphLive } from "./codeGraphLive";
 import { settingsForNewConversation, thinkingOn, useConversationModel } from "./conversationModel";
 import { useProjects } from "./projects";
 import { useResearchRun } from "./researchRun";
+import { useApp } from "./app";
+import { webSearchMode } from "../lib/webSearch";
 import type {
   AgentState,
   AttachmentInfo,
@@ -506,6 +508,8 @@ function promptMessage(
     ...(mode === "research" ? { research: useResearchRun.getState().options() } : {}),
     ...(branchFrom !== undefined ? { branch_from: branchFrom } : {}),
     ...(attachments.length ? { attachments: attachments.map((item) => item.id) } : {}),
+    // Web search, like Think, applies to this turn and never reconnects (ADR-057).
+    web_search: webSearchMode(useApp.getState().bootstrap?.settings.research.web_search),
     // The Think toggle applies to this turn; changing it never reconnects.
     ...(useConversationModel.getState().canThink
       ? { thinking: thinkingOn(useConversationModel.getState(), true) }

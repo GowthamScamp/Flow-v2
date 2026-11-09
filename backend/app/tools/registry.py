@@ -21,7 +21,7 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextvars import ContextVar
 from dataclasses import replace
-from typing import Any
+from typing import Any, Literal
 
 from .base import (
     ApprovalDecision,
@@ -142,8 +142,21 @@ class ToolRegistry:
         return max(ctx.tool_timeout_seconds, own + STOP_MARGIN_S)
 
     def schemas(self) -> list[dict[str, Any]]:
-        """Advertised signatures for every registered tool, for the model."""
-        return [t.schema() for t in self._tools.values()]
+        """Advertised signatures for every registered tool, for the model.
+
+        With web search off for the turn (ADR-057) the web tools are not
+        offered at all: no schema in the prompt, no turn spent finding out.
+        """
+        off = self._ctx.web_search == "off"
+        return [
+            t.schema()
+            for name, t in self._tools.items()
+            if not (off and _TOOL_CAPABILITIES.get(name) == _WEB)
+        ]
+
+    def set_web_search(self, choice: Literal["off", "ask", "auto"] | None) -> None:
+        """The chat box's web search choice, for the turns from now on."""
+        self._ctx.web_search = choice
 
     def start_turn(self) -> None:
         """Tell the tools that keep per-turn state that a new turn has begun."""
@@ -336,6 +349,9 @@ class ToolRegistry:
                 ),
                 None,
             )
+        choice = _web_choice(capability, self._ctx, override or decision)
+        if choice is not None:
+            return choice == "allow"
         return (override or decision) != "ask"
 
     async def dispatch_alongside(
@@ -434,10 +450,18 @@ class ToolRegistry:
                 else f"{name} refused: this tool is set to Deny in Settings → "
                 "Permissions & sandbox."
             )
+        choice = _web_choice(capability, ctx, override or decision)
+        if choice == "off":
+            ctx.current_decision = "denied"
+            return ToolResult.failure(
+                f"{name} refused: Web search is off for this conversation. Answer "
+                "without the web, and say the user can turn web search on with "
+                "the globe in the chat box."
+            )
         # Mutating/executing tools perform their contextual approval in the
         # shared gates, where diffs and command details are available. Reads and
         # integrations without a later gate are confirmed here.
-        decision = override or decision
+        decision = choice or override or decision
         if decision == "ask" and name not in _GATED_TOOLS:
             summary, detail = _approval_text(name, capability, parsed.value)
             approval = await ctx.approve(
@@ -595,6 +619,26 @@ _TOOL_CAPABILITIES = {
 }
 
 _GATED_TOOLS = {"write_file", "edit_file", "run_command", "run_tests"}
+_WEB = "external_apis"
+
+
+def _web_choice(
+    capability: str | None, ctx: ToolContext, decided: str | None
+) -> Literal["off", "ask", "allow"] | None:
+    """What the chat box's web search choice makes of a web tool call (ADR-057).
+
+    None for anything that is not a web call, or when no choice was made. Off
+    refuses, Ask asks before every call and Auto never asks; a Deny the user
+    set in Settings, for the tool or for network tools, still refuses.
+    """
+
+    if capability != _WEB or ctx.web_search is None or decided == "deny":
+        return None
+    if ctx.web_search == "off":
+        return "off"
+    return "ask" if ctx.web_search == "ask" else "allow"
+
+
 #: Approvals remembered for one exact call, not for the tool, and how they read.
 _ASKED_EVERY_TIME = {
     "secret_read": "This file",

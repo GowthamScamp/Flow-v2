@@ -141,6 +141,12 @@ class EngineResult:
     extracts: int = 0
     stopped_at_limit: bool = False
     route: Route | None = None
+    #: The user declined a round of searches (web search set to Ask, ADR-057).
+    declined: bool = False
+
+
+#: Ask mode (ADR-057): shown a round's label and queries, the user says yes or no.
+ApproveRound = Callable[[str, list[str]], Awaitable[bool]]
 
 
 @dataclass
@@ -169,6 +175,8 @@ class Engine:
         guidance: Callable[[], str] | None = None,
         clock: RunClock | None = None,
         network: bool = True,
+        web_off: bool = False,
+        approve_round: ApproveRound | None = None,
     ) -> None:
         self._hooks = hooks
         self._preset = preset
@@ -178,7 +186,13 @@ class Engine:
         #: False when the user's permissions deny public network tools: no
         #: search, extract or paper call then, as for the tools themselves.
         self._network = network
+        self._web_off = web_off
         self._search = search if network else None
+        #: Ask mode: each round of searches waits for the user (ADR-057).
+        self._approve_round = approve_round
+        #: Pages may be read from the web; False after a declined round.
+        self._read_web = network
+        self._declined = False
         self._reranker = reranker
         self._slots = max(1, slots)
         self._local = local_model
@@ -274,6 +288,22 @@ class Engine:
     def _over_spend(self) -> bool:
         return self._hooks.spent_usd() >= self._preset.max_cost_usd
 
+    async def _may_search(self, label: str, queries: list[str]) -> bool:
+        """Whether this round of searches may run: always, unless web search is
+        set to Ask, when the user sees the round's queries first (ADR-057). A
+        declined round reads nothing from the web either."""
+
+        if self._search is None and not self._network:
+            return False
+        if self._approve_round is None:
+            return True
+        shown = list(dict.fromkeys(query.strip() for query in queries if query.strip()))
+        allowed = await self._approve_round(label, shown[:12])
+        self._read_web = allowed
+        if not allowed:
+            self._declined = True
+        return allowed
+
     # -- shared stages ----------------------------------------------------------
 
     async def _route(self, ends_at: float) -> Route:
@@ -355,7 +385,7 @@ class Engine:
     async def _papers(self, query: str, timeout_s: float) -> list[Candidate]:
         """Key-free scholarly search: OpenAlex, then arXiv if OpenAlex is empty."""
 
-        if not self._network:
+        if not self._network or not self._read_web:
             return []
         for source in ("openalex", "arxiv"):
             try:
@@ -387,7 +417,7 @@ class Engine:
         """Fill ``extracted`` for these pages: Tavily extract when the search
         provider has it, else read them here. Returns how many were read."""
 
-        if not targets or timeout_s <= 0.5:
+        if not targets or timeout_s <= 0.5 or not self._read_web:
             return 0
         extractor = extractor_of(self._search)
         read = 0
@@ -648,6 +678,7 @@ class Engine:
         if (
             heuristic.mode == "research"
             and self._search is not None
+            and self._approve_round is None
             and not self._local
             and not earlier
         ):
@@ -725,6 +756,9 @@ class Engine:
             # The local model is idle while the web is searched: it reads the
             # writer's instructions now, and the answer starts from its cache.
             self._hooks.warm(WRITE_SYSTEM, "worker")
+        allowed = await self._may_search(
+            "Search the web for this question", [question, *route.queries]
+        )
         filters = SearchFilters(
             depth="fast",
             chunks_per_source=3,
@@ -743,11 +777,11 @@ class Engine:
             self._one_search(
                 query, filters=filters, max_results=6, timeout_s=min(5.0, search_window)
             )
-            for query in queries
+            for query in (queries if allowed else [])
         ]
         if early:
             searches.append(self._early_results())
-        if route.scholarly:
+        if route.scholarly and allowed:
             searches.append(self._papers(question, min(5.0, search_window)))
         found = await _gather_until(self._clock, self._ends("search"), searches)
         library = await self._library_results()
@@ -891,7 +925,14 @@ class Engine:
                 self._hooks.warm(SUMMARY_SYSTEM, "reasoner")
             else:
                 self._hooks.warm(WRITE_SYSTEM, "worker")
-        wave = await self._wave_one(route, plan)
+        wave = (
+            await self._wave_one(route, plan)
+            if await self._may_search(
+                "Search the web for each part of the question",
+                [query for sub in plan for query in sub.queries[:2]],
+            )
+            else []
+        )
         library = await self._library_results()
         early = await self._early_results()
         candidates = [*self._user, *wave, *early, *library]
@@ -945,7 +986,10 @@ class Engine:
             gaps = [
                 item for item in reflection.get("gaps", []) if isinstance(item, dict)
             ]
-            if gaps:
+            if gaps and await self._may_search(
+                "Search again to fill the gaps found",
+                [str(gap.get("query") or gap.get("q") or "") for gap in gaps[:4]],
+            ):
                 self._stage("wave2", "Filling the gaps")
                 more = await self._wave_two(route, gaps, sources)
                 if more:
@@ -1520,7 +1564,11 @@ class Engine:
         """Nothing citeable came back: say so and answer from model knowledge,
         labelled, with no citations."""
 
-        if not self._network:
+        if self._declined:
+            reason = "You chose not to search the web for this run."
+        elif self._web_off:
+            reason = "Web search is off in the chat box, so no source was read."
+        elif not self._network:
             reason = "Your permissions deny network tools, so no source was read."
         elif self._search is None:
             reason = "No web search is set up, so no source could be read."
@@ -1552,6 +1600,7 @@ class Engine:
             searches=self._searches,
             extracts=self._extracts,
             route=route,
+            declined=self._declined,
         )
 
     def _announce_sources(self, sources: list[Candidate], ranking: str) -> None:
@@ -1603,6 +1652,7 @@ class Engine:
                 "unsupported": found.cited - found.matched,
             },
             grounded=found.matched > 0,
+            declined=self._declined,
             timings=self._clock.timings(),
             credits=self._credits,
             searches=self._searches,

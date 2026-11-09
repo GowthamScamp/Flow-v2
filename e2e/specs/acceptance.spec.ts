@@ -708,7 +708,7 @@ test.describe("acceptance (scripted model)", () => {
     // Listed as the user's own file, with no address to open.
     await expect(report).toContainText("pilot-notes.txt — your file.");
     await expect(report.locator('a[href^="attachment:"]')).toHaveCount(0);
-    await block.getByRole("button", { name: /Researched for/ }).click();
+    await block.getByRole("button", { name: /Research complete/ }).click();
     await expect(block.getByRole("list", { name: "Your sources" })).toContainText("read");
 
     const followUp = block.getByRole("button", {
@@ -766,7 +766,7 @@ test.describe("acceptance (scripted model)", () => {
       // B-183: the answer has a source and its citations check out, and still no web was searched.
       const block = page.getByRole("region", { name: "Research run" });
       await expect(block.locator(".research-basis-chip")).toHaveText("Limited sources");
-      await block.getByRole("button", { name: /Researched for/ }).click();
+      await block.getByRole("button", { name: /Research complete/ }).click();
       await expect(block).toContainText("No web search is set up");
       expect(problems.filter((problem) => problem.kind !== "http")).toEqual([]);
     } finally {
@@ -775,7 +775,71 @@ test.describe("acceptance (scripted model)", () => {
     }
   });
 
-  test("research: the Mode menu picks Deep, which writes a report within its time", async ({
+  test("web search: Ask shows a research round before it runs, and Off reads no web", async ({
+    browser,
+    request,
+  }) => {
+    test.setTimeout(180_000);
+    const settings = await api<{ research: Record<string, unknown> } & Record<string, unknown>>(
+      request,
+      "GET",
+      "/settings",
+    );
+    await api(request, "PUT", "/settings", {
+      ...settings,
+      research: { ...settings.research, web_search: "ask" },
+    });
+    const { context, page, problems } = await openApp(
+      browser,
+      { width: 1280, height: 800 },
+      "light",
+    );
+    try {
+      await page.goto("/research/new");
+      await page.locator("textarea.composer-input").waitFor();
+      const before = (await (await request.get(`${SEARCH_BASE_URL}/calls`)).json()) as unknown[];
+      await sendPrompt(page, "What is example.com used for?");
+
+      // One question for the round, listing its searches; nothing searched yet.
+      const dialog = page.getByRole("dialog", { name: "Review the agent's proposed change" });
+      await expect(dialog).toContainText("Search the web for this question");
+      await expect(dialog).toContainText("example.com");
+      const during = (await (await request.get(`${SEARCH_BASE_URL}/calls`)).json()) as unknown[];
+      expect(during.length).toBe(before.length);
+      await dialog.getByRole("button", { name: "Approve", exact: true }).click();
+      await waitForRunToFinish(page, 120_000);
+      const after = (await (await request.get(`${SEARCH_BASE_URL}/calls`)).json()) as unknown[];
+      expect(after.length).toBeGreaterThan(before.length);
+
+      // Off, from the globe in the chat box: the next run reads no web at all.
+      await page.getByRole("button", { name: "Web search: Ask" }).click();
+      await page.getByRole("menuitemradio", { name: /^Off/ }).click();
+      await expect(page.getByRole("button", { name: "Web search: Off" })).toBeVisible();
+      await page.goto("/research/new");
+      await page.locator("textarea.composer-input").waitFor();
+      await page.locator('input[type="file"][aria-label="Attach files"]').setInputFiles([
+        {
+          name: "pilot-notes.txt",
+          mimeType: "text/plain",
+          buffer: Buffer.from("The pilot cut ticket volume by 18 percent in the third quarter.\n"),
+        },
+      ]);
+      await expect(page.locator(".attachment-strip")).toContainText("pilot-notes.txt");
+      await sendPrompt(page, "What did the pilot change?");
+      await waitForRunToFinish(page, 120_000);
+      await expect(dialog).toHaveCount(0);
+      const offCalls = (await (await request.get(`${SEARCH_BASE_URL}/calls`)).json()) as unknown[];
+      expect(offCalls.length).toBe(after.length);
+      const block = page.getByRole("region", { name: "Research run" });
+      await expect(block.locator(".research-basis-chip")).toHaveText("Limited sources");
+      expect(problems.filter((problem) => problem.kind !== "http")).toEqual([]);
+    } finally {
+      await api(request, "PUT", "/settings", settings);
+      await context.close();
+    }
+  });
+
+  test("research: the Mode menu picks Deep, which writes a report", async ({
     browser,
     request,
   }) => {
@@ -792,19 +856,20 @@ test.describe("acceptance (scripted model)", () => {
     await mode.click();
     const menu = page.getByRole("menu", { name: "Mode" });
     await expect(menu.getByRole("menuitemradio", { name: /Deep/ })).toContainText(
-      "A cited report in about 3 minutes",
+      "Plans the question, searches in rounds and writes a cited report",
     );
     await menu.getByRole("menuitemradio", { name: /Deep/ }).click();
     await expect(page.getByRole("button", { name: "Mode: Deep" })).toBeFocused();
     // The format follows the mode: Deep writes a report.
-    await expect(page.getByRole("button", { name: "Format: Detailed report" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Format: Report" })).toBeVisible();
 
     const before = (await (await request.get(`${SEARCH_BASE_URL}/calls`)).json()) as unknown[];
     const started = Date.now();
     await sendPrompt(page, "What is example.com used for?");
     const block = page.getByRole("region", { name: "Research run" });
     await expect(block.getByRole("button", { name: /Researching · Deep/ })).toBeVisible();
-    await expect(block).toContainText("of 3:00");
+    // Progress is the work done, never a clock (the owner's review, 2026-11-08).
+    await expect(block).not.toContainText(/\d:\d\d/);
     await waitForRunToFinish(page, 200_000);
     expect(Date.now() - started).toBeLessThan(190_000);
 

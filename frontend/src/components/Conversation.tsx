@@ -480,8 +480,9 @@ function EmptyState({
       {kind === "research" ? (
         <div className="research-empty">
           <p>
-            <strong>Standard</strong> answers in about a minute; <strong>Deep</strong> writes a
-            cited report in about three. Choose a chat answer or a report under Format.
+            <strong>Standard</strong> searches the web and answers with citations;{" "}
+            <strong>Deep</strong> plans the question, reads sources in full and writes a cited
+            report. Choose an answer or a report under Format.
           </p>
           {!researchWebAvailable && (
             <p className="research-empty-setup">

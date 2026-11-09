@@ -22,7 +22,7 @@ vi.mock("@tanstack/react-virtual", () => ({
 }));
 
 import { Conversation } from "../Conversation";
-import { clock, ResearchActivity, ResearchResume, researchSummary } from "./ResearchActivity";
+import { ResearchActivity, ResearchResume, researchSummary } from "./ResearchActivity";
 
 const QUESTION: TimelineItem = { kind: "user", id: "u1", text: "When was the Kerr metric found?" };
 const ANSWER: TimelineItem = {
@@ -76,7 +76,7 @@ describe("the research block", () => {
       update("finished", { timings: [], credits: 0, sources: 2, report: false });
       act(() => useSession.setState({ busy: false, ...session }));
       render(<ResearchActivity />);
-      fireEvent.click(screen.getByRole("button", { name: /Researched/ }));
+      fireEvent.click(screen.getByRole("button", { name: /Research complete/ }));
     }
 
     it("never says Web-verified when no web search was set up", () => {
@@ -122,19 +122,19 @@ describe("the research block", () => {
     });
   });
 
-  it("shows the run live against its clock, with its stage and a Stop", () => {
+  it("shows the run live with its stage and a Stop, and no clock", () => {
     startStandard();
     render(<ResearchActivity />);
 
     const head = screen.getByRole("button", { name: /Researching · Standard/ });
     expect(head).toHaveAttribute("aria-expanded", "true");
     expect(head).toHaveTextContent("Searching the web");
-    expect(head).toHaveTextContent("of 1:00");
+    expect(head).not.toHaveTextContent(/\d:\d\d/);
     expect(screen.getByText("kerr metric discovery")).toBeInTheDocument();
     const stages = within(screen.getByRole("list", { name: "Stages" })).getAllByRole("listitem");
     expect(stages.map((item) => item.textContent)).toEqual([
-      "Reading the question0:00",
-      "Searching the web0:03",
+      "Reading the question",
+      "Searching the web",
     ]);
 
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
@@ -181,7 +181,7 @@ describe("the research block", () => {
     act(() => useSession.setState({ busy: false, researchBasis: "externally_verified" }));
     render(<ResearchActivity />);
 
-    const head = screen.getByRole("button", { name: /Researched for 48 s · 3 sources · 2 sites/ });
+    const head = screen.getByRole("button", { name: /Research complete · 3 sources · 2 sites/ });
     fireEvent.click(head);
     expect(screen.getByText("Web-verified")).toBeInTheDocument();
     const kept = within(screen.getByRole("list", { name: "Sources kept" }));
@@ -190,7 +190,7 @@ describe("the research block", () => {
       "https://nasa.gov/k",
     );
     expect(kept.getByText("your file")).toBeInTheDocument();
-    expect(screen.getByText("time ran out")).toBeInTheDocument();
+    expect(screen.getByText("stopped early")).toBeInTheDocument();
     expect(screen.getByText(/2 of 2 cited statements match their evidence/)).toBeInTheDocument();
     expect(screen.getByText("3 search credits used")).toBeInTheDocument();
 
@@ -259,15 +259,13 @@ describe("the research block", () => {
     expect(useSession.getState().resumeResearch).toHaveBeenCalledWith("r1");
   });
 
-  it("formats time on its clock", () => {
-    expect(clock(0)).toBe("0:00");
-    expect(clock(83.4)).toBe("1:23");
+  it("sums up a finished run by what it read, never by its clock", () => {
     expect(
       researchSummary({
         ...useResearchRun.getState().run,
         finished: { timings: [], credits: 0, sources: 0, report: false },
       }),
-    ).toBe("Researched for 1 s · no sources");
+    ).toBe("Research complete · no sources");
   });
 });
 
@@ -286,7 +284,7 @@ describe("the research empty state", () => {
     });
     render(<Conversation onOpenSettings={onOpenSettings} />);
 
-    expect(screen.getByText(/answers in about a minute/)).toBeInTheDocument();
+    expect(screen.getByText(/searches the web and answers with citations/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Set up web search" }));
     expect(onOpenSettings).toHaveBeenCalledWith("research");
   });
