@@ -29,6 +29,7 @@
     "clean:release": "node scripts/clean-release.mjs",
     "dist": "npm run verify:release-version && npm run build && npm run clean:release && electron-builder --projectDir . --config electron-builder.yml",
     "dist:win": "node scripts/require-platform.mjs win32 && npm run verify:release-version && npm run build && npm run clean:release && electron-builder --win --x64 --projectDir . --config electron-builder.yml && npm run verify:fuses:win && npm run checksums:win",
+    "dist:win:signed": "node scripts/require-platform.mjs win32 && npm run verify:release-version && npm run build && npm run clean:release && node scripts/signing.mjs && npm run verify:fuses:win && npm run checksums:win",
     "dist:linux": "node scripts/require-platform.mjs linux && npm run verify:release-version && npm run build && npm run clean:release && node scripts/package-linux.mjs && npm run verify:fuses:linux && npm run checksums:linux",
     "checksums:win": "node scripts/write-checksums.mjs win32 && node scripts/verify-release-artifacts.mjs win32",
     "checksums:linux": "node scripts/write-checksums.mjs linux && node scripts/verify-release-artifacts.mjs linux",

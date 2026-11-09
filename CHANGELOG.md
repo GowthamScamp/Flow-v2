@@ -9,6 +9,16 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
 
 ### Added
 
+- **Signed Windows releases, ready for a certificate** ([docs/CODE_SIGNING.md](docs/CODE_SIGNING.md)).
+  `npm --prefix desktop run dist:win:signed` signs with a certificate on a token or cloud HSM,
+  found by its thumbprint, and fails unless every executable's signature validates.
+- **The coding agent understands code in one call.** `graph_query` gains `explain`: a symbol's
+  definition, signature, callers, callees, the tests that touch it and how far a change
+  reaches. The repository map now ends by saying how many files it left out and where to find
+  them.
+- **One step budget per coding request.** Verification rounds now share what the request left
+  instead of each starting afresh, and a round with too few steps left to fix anything is not
+  started.
 - **Research goes as deep as its mode says, not as far as a clock allows (ADR-058).** Standard
   reads its best four pages in full before answering; Deep has the model plan the question,
   reads twelve pages in full and searches again for up to three rounds until no gap is left,
@@ -252,6 +262,12 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
 
 ### Fixed
 
+- **Every keyboard shortcut works, and a test presses them all (B-189, B-190).** Ctrl+Shift+E
+  now opens the activity blocks when all are folded, as they are after a reply, and Ctrl+J
+  shows tool output in Chat too, on the artifact panel's Output tab.
+- **A command that named a path outside the workspace ran unasked in Full auto (B-188).** It now
+  asks in every mode: `type ..\secret.txt`, `cat ~/x`, `type %USERPROFILE%\x`, `git -C ../other`
+  and the like, with `cd` followed.
 - The sidebar reads as one column: every row starts where New conversation's icon does, and
   counts, badges and shortcuts end on one edge (B-186).
 - The answer column has exactly the chat box's edges, with or without a scrollbar (B-187).
