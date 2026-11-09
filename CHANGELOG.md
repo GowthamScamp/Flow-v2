@@ -16,9 +16,6 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
   definition, signature, callers, callees, the tests that touch it and how far a change
   reaches. The repository map now ends by saying how many files it left out and where to find
   them.
-- **One step budget per coding request.** Verification rounds now share what the request left
-  instead of each starting afresh, and a round with too few steps left to fix anything is not
-  started.
 - **Research goes as deep as its mode says, not as far as a clock allows (ADR-058).** Standard
   reads its best four pages in full before answering; Deep has the model plan the question,
   reads twelve pages in full and searches again for up to three rounds until no gap is left,

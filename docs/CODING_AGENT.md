@@ -51,8 +51,10 @@ The permission mode is fixed for a connection: changing it updates the session a
 - **`run_tests`** finds the project's own test command when none is given.
 - **`graph_query`** answers from the code map, which builds itself when a coding conversation opens and follows edits.
   `explain` gives a symbol's definition, signature, callers, callees, tests and reach in one call.
-- **One step budget per request:** verification rounds share what the request left (`agent/coding_run.py`), and a
-  round with fewer than three steps left is not started.
+- **Steps:** each turn, and each verification round after it, gets the full step budget. A single budget shared across
+  them was measured and cost a task (5 → 9 of 30 runs ending on the budget), so it was not kept
+  ([docs/evals/2026-11-09-coding-check.md](evals/2026-11-09-coding-check.md)). `run_turn(max_turns=)` remains for a caller
+  that wants a smaller cap.
 
 The newest observation may take a quarter of the window, cut from the middle (`agent/context.py`).
 

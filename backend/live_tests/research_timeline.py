@@ -78,8 +78,9 @@ DEEP_QUESTIONS = [
 MAX_CREDITS = 750
 MAX_REQUESTS = 750
 MAX_SPEND_USD = 2.0
-#: The most one question can use: Deep's credit cap, and its model calls.
-WORST_CASE = {"standard": (4, 12), "deep": (25, 40)}
+#: The most one question can use: its mode's credit cap (ADR-058), and its
+#: model calls.
+WORST_CASE = {"standard": (6, 16), "deep": (40, 60)}
 
 
 class Ledger:
@@ -154,7 +155,11 @@ def load_env_file(path: Path) -> list[str]:
     return names
 
 
-def _search() -> SearchProvider:
+def _search(kind: str = "tavily") -> SearchProvider:
+    if kind == "duckduckgo":
+        # The built-in key-free fallback alone: what a user without a search
+        # key gets. No credits are spent.
+        return DuckDuckGoSearchProvider()
     key = os.environ.get("TAVILY_API_KEY", "")
     if not key:
         raise SystemExit("TAVILY_API_KEY is not set (environment or --env-file).")
@@ -287,6 +292,18 @@ async def main() -> None:
     parser.add_argument("--deep", type=int, default=4)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--ledger", type=Path, required=True)
+    parser.add_argument(
+        "--search",
+        choices=["tavily", "duckduckgo"],
+        default="tavily",
+        help="duckduckgo: the key-free fallback alone, spending no credits",
+    )
+    parser.add_argument(
+        "--start-ollama",
+        action="store_true",
+        help="start ollama serve on --ollama-url through Flow's runtime, with a "
+        "temporary data folder, and stop it at the end (never 11434)",
+    )
     args = parser.parse_args()
     if args.env_file:
         print("Loaded from the env file:", ", ".join(load_env_file(args.env_file)))
@@ -297,9 +314,47 @@ async def main() -> None:
         f"US${ledger.spend:.2f}/{MAX_SPEND_USD:.2f}",
         flush=True,
     )
+    runtime = None
+    if args.start_ollama:
+        runtime = await _start_ollama(args)
+    try:
+        await _drive(args, ledger)
+    finally:
+        if runtime is not None:
+            await runtime.shutdown(unload=True)
+
+
+async def _start_ollama(args: argparse.Namespace) -> Any:
+    """Ollama on --ollama-url through Flow's runtime, as the coding eval does."""
+
+    if ":11434" in args.ollama_url:
+        raise SystemExit("Refusing 11434: that is your own Ollama. Use 11436.")
+    import tempfile
+
+    from app.llm.ollama_runtime import LocalOptions, OllamaRuntime
+    from app.settings import ProviderProfile
+
+    data = Path(tempfile.mkdtemp(prefix="flow-live-data-"))
+    os.environ["DATA_DIR"] = str(data)
+    os.environ["FLOW_MANAGE_LOCAL_MODELS"] = "0"
+    runtime = OllamaRuntime(data)
+    profile = ProviderProfile(
+        id="live",
+        name="Ollama",
+        kind="ollama",
+        base_url=args.ollama_url,
+        model=args.model or "qwen3.5:2b",
+    )
+    options = LocalOptions(num_ctx=8_192, keep_alive=-1, start_server=True)
+    await runtime.ensure_loaded(profile, options, reason="user")
+    return runtime
+
+
+async def _drive(args: argparse.Namespace, ledger: Ledger) -> None:
     client, call_model, local = await _client(args)
     print(f"Model: {call_model.model} ({'local' if local else 'API'})", flush=True)
-    search = _search()
+    print(f"Search: {args.search}", flush=True)
+    search = _search(args.search)
     plan = [("standard", q) for q in STANDARD_QUESTIONS[: args.standard]] + [
         ("deep", q) for q in DEEP_QUESTIONS[: args.deep]
     ]

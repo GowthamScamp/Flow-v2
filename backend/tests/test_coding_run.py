@@ -244,61 +244,7 @@ def test_ollamas_durations_are_nanoseconds() -> None:
     assert _seconds(-1) is None
 
 
-async def test_the_turn_and_its_verification_rounds_share_one_step_budget(
-    tmp_path: Path,
-) -> None:
-    """Each verification round used to get a fresh budget, so a run could take
-    twice its steps (40 for 20, live). Now a round gets what is left (batch 6)."""
-
-    from app.agent.budget import Budget
-
-    (tmp_path / "check.py").write_text("import sys\nsys.exit(1)\n", encoding="utf-8")
-    sandbox = LocalSandbox(tmp_path)
-    # The user's turn takes 4 of 6 steps; the round then gets 2, below the
-    # minimum a round needs to read and fix a failure, so none starts.
-    turns = [
-        _call("1", "write_file", file_path="a.txt", content="a\n"),
-        _call("2", "read_file", file_path="a.txt"),
-        _call("3", "read_file", file_path="check.py"),
-        MockTurn(text="Done."),
-        *(_call(str(n), "read_file", file_path="a.txt") for n in range(10, 30)),
-    ]
-    loop = build_coding_loop(
-        workspace_dir=tmp_path,
-        llm=MockLLMClient(turns),
-        sandbox=sandbox,
-        approval_mode=ApprovalMode.FULL,
-        approve=_yes,
-        budget=Budget(max_turns=6),
-    )
-    run = CodingRun(loop)
-    reports: list[dict[str, Any]] = []
-
-    async def report(payload: dict[str, Any]) -> None:
-        reports.append(payload)
-
-    async def changed(_change: dict[str, Any]) -> None:
-        run.note_file_change()
-
-    loop.set_file_change_callback(changed)
-    run.configure_verification(
-        VerifySetup(
-            sandbox=sandbox,
-            workspace=str(tmp_path),
-            decision="allow",
-            rounds=3,
-            overrides=["python check.py"],
-        ),
-        approve=_yes,
-        report=report,
-    )
-    events = await _events(run, "Do the work.")
-    assert loop.steps_taken == 4
-    assert [item["status"] for item in reports] == ["running", "failed"]
-    assert sum(event.type == "turn_end" for event in events) == 1
-
-
-async def test_a_round_gets_only_what_the_turn_left(tmp_path: Path) -> None:
+async def test_a_turn_can_be_given_fewer_steps_than_the_budget(tmp_path: Path) -> None:
     from app.agent.budget import Budget
 
     loop = build_coding_loop(
