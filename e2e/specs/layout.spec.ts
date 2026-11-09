@@ -124,11 +124,24 @@ test("the answer column has the chat box's edges, with and without a scrollbar",
     await answered(page);
 
     const scroller = page.locator(".conversation-scroll");
+    // Measured until the layout has settled after a resize (under load the
+    // transcript can be mid-render); a real misalignment still fails.
     const aligned = async (label: string) => {
-      const column = await box(page.locator(".transcript"));
-      const composer = await box(page.locator(".composer-row"));
-      expect(Math.abs(column.x - composer.x), `${label}: left edge`).toBeLessThanOrEqual(1);
-      expect(Math.abs(column.width - composer.width), `${label}: width`).toBeLessThanOrEqual(1);
+      await expect
+        .poll(
+          async () => {
+            const column = await page.locator(".transcript").boundingBox();
+            const composer = await page.locator(".composer-row").boundingBox();
+            if (!column || !composer) return "not laid out yet";
+            const left = Math.abs(column.x - composer.x);
+            const width = Math.abs(column.width - composer.width);
+            return left <= 1 && width <= 1
+              ? "aligned"
+              : `left edge off by ${left.toFixed(2)}, width by ${width.toFixed(2)}`;
+          },
+          { message: label, timeout: 10_000 },
+        )
+        .toBe("aligned");
     };
 
     for (const width of [900, 1100, 1280, 1920]) {

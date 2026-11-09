@@ -25,6 +25,8 @@ brought one Claude-style composer for every mode, Settings → Usage, a code map
 code, the harness guards of ADR-039 and a faster first local reply, with B-119 – B-130 fixed
 (FINAL_REPORT section 2.12).
 
+On 2026-11-08 the owner's final review ("Final Draft check") brought Flow's license into the installer and the app (ADR-055), a title bar in the app's colours (ADR-056), one sidebar and chat column, web search Off / Ask / Auto in every mode (ADR-057), research whose depth is set by the work within 4 and 10 minutes with a report card in the chat and two formats (ADR-058), a coding agent that asks before any command reaches outside its folder, every shortcut tested, a UI checked at 18 window sizes, and a guide to signing releases (docs/CODE_SIGNING.md), with B-184 – B-190 fixed.
+
 On 2026-10-30 the owner's review "Changes in the flow application" brought one activity block per reply
 with a 45-second chat web budget (ADR-042), projects in every mode (ADR-041) and research as a staged
 engine with two timed modes, Standard ≤ 60 s and Deep ≤ 180 s (ADR-040), with B-131 – B-136 fixed on the

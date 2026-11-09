@@ -21,7 +21,7 @@ UX · **P3** polish. Every issue has an ID; `Status` is updated as phases land.
   The largest missing pieces are the Anthropic provider, chat branching and attachments, the real terminal and
   per-hunk review, the WebGL code graph, and the orchestrated research pipeline.
 
-**Status (2026-11-05).** 183 defects are logged (B-001 – B-183). B-131 – B-136 were found while building the
+**Status (2026-11-09).** 190 defects are logged (B-001 – B-190); B-184 – B-190 came from the owner's final review of 2026-11-08 (ADR-055 – ADR-058). B-131 – B-136 were found while building the
 owner's review of 2026-10-30 (ADR-040 – ADR-042), and B-137 – B-144 in its live runs with the owner's Tavily key,
 on OpenRouter and on a local `qwen3.5:2b`. B-145 is a set of dependency advisories published since the last audit.
 B-146 – B-150 were found reviewing the code map on a real repository (ADR-044), and B-151 – B-183 in the first

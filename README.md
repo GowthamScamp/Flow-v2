@@ -565,10 +565,14 @@ executable into `desktop/release/`. Along the way it:
   `backend\.release-venv\Scripts\python.exe scripts\generate-notices.py`;
 - verifies the Electron fuses and writes checksums.
 
-**Signing.** Set `CSC_LINK` (path or base64 of a `.pfx`) and
-`CSC_KEY_PASSWORD` before `dist:win` and electron-builder signs the
-installer, the portable executable and the app. Without them the build is
-unsigned, and Windows SmartScreen will warn on first run.
+**Signing** ([docs/CODE_SIGNING.md](docs/CODE_SIGNING.md)). Certificates
+issued since June 2023 keep their key on a token or cloud HSM. With one
+installed (Certum SimplySign, for example), set `FLOW_SIGN_CERT_SHA1` to its
+thumbprint and run `npm --prefix desktop run dist:win:signed`: it signs the
+installer, the portable executable and the app, timestamps them, and fails
+unless every signature validates. An older `.pfx` still works through
+`CSC_LINK` and `CSC_KEY_PASSWORD`. Unsigned builds make Windows SmartScreen
+warn on first run.
 
 **Updates** are off by default: a default build never contacts an update
 server. To turn them on, either add a `publish` provider to the release's
