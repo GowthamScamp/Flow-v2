@@ -26,6 +26,7 @@ import { useNarrowerThan } from "../hooks/useNarrowerThan";
 import { useCodeGraphLive } from "../store/codeGraphLive";
 import { useConfirm } from "./ConfirmDialog";
 import { handleTabKeyDown } from "./tabKeyboard";
+import { Skeleton } from "./ui/StateViews";
 
 const CodeEditor = lazy(async () => {
   const module = await import("./CodeEditor");
@@ -667,7 +668,7 @@ export function CodeWorkspace({ workspace }: { workspace?: WorkspaceProfile }) {
                     <Save aria-hidden size={11} /> Save
                   </button>
                 </div>
-                <Suspense fallback={<div className="editor-loading">Loading syntax editor…</div>}>
+                <Suspense fallback={<Skeleton rows={6} label="Loading the editor" />}>
                   <CodeEditor
                     path={current.path}
                     value={current.content}

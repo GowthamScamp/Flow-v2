@@ -13,6 +13,7 @@ import { useSession } from "../store/session";
 import { toast } from "../store/toasts";
 import { EFFORT_OPTIONS } from "./settings/ChatSection";
 import { useReturnFocus } from "../lib/returnFocus";
+import { Skeleton } from "./ui/StateViews";
 
 function download(name: string, content: string, type: string) {
   const url = URL.createObjectURL(new Blob([content], { type }));
@@ -157,7 +158,7 @@ export function ConversationSettingsDialog({
               <X aria-hidden size={15} />
             </Dialog.Close>
           </header>
-          {!session && !error && <p role="status">Loading…</p>}
+          {!session && !error && <Skeleton rows={3} label="Loading the conversation's settings" />}
           {session && (
             <div className="settings-stack">
               {presets.length > 0 && (

@@ -2,6 +2,7 @@ import { CircleX, LoaderCircle, SquareTerminal, TerminalSquare, X } from "lucide
 import { lazy, Suspense, useMemo, useState } from "react";
 import { isProblem, useSession, type ToolCard } from "../store/session";
 import { handleTabKeyDown } from "./tabKeyboard";
+import { Skeleton } from "./ui/StateViews";
 
 // xterm.js loads with the first shell, not with the panel.
 const TerminalView = lazy(() => import("./TerminalView"));
@@ -108,7 +109,7 @@ export function RuntimePanel({
         {tab === "shell" &&
           workspaceId &&
           (shellOpen ? (
-            <Suspense fallback={<p role="status">Loading the terminal…</p>}>
+            <Suspense fallback={<Skeleton rows={4} label="Loading the terminal" />}>
               <TerminalView workspaceId={workspaceId} />
             </Suspense>
           ) : (

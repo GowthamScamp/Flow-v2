@@ -3230,3 +3230,30 @@
   font-family: var(--flow-font-code);
   font-size: var(--text-code);
 }
+
+/* Surfaces that appear -- menus, the palette, dialogs and their backdrops --
+   fade in rather than snap (the owner's review, 2026-11-08: a UI that feels
+   alive). Opacity only, from the motion tokens; reduced motion turns every
+   animation off (styles.css). */
+@keyframes surface-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+.menu-list,
+.command-palette,
+.shortcut-help,
+.approval-dialog,
+.confirm-dialog,
+.palette-backdrop,
+.approval-backdrop,
+.workspace-menu,
+.move-project-menu,
+.report-card {
+  animation: surface-in var(--motion-base) var(--ease-standard);
+}

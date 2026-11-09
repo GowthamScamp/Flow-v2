@@ -21,6 +21,7 @@ import type {
   GraphNodeRef,
 } from "../../api/types";
 import { CallHierarchy } from "./CallHierarchy";
+import { Skeleton } from "../ui/StateViews";
 
 // The highlighter comes with the first code preview, not with the map.
 const CodePreview = lazy(() =>
@@ -312,7 +313,7 @@ export function NodeDetails({
       {error && <p className="graph-panel-error">{error}</p>}
       {details && path && isCode && (
         <Section key={`code:${id}`} title="Code" defaultOpen={kind !== "file"}>
-          <Suspense fallback={<p className="cg-note">Loading the code…</p>}>
+          <Suspense fallback={<Skeleton rows={5} label="Loading the code" />}>
             <CodePreview
               workspaceId={workspaceId}
               path={path}

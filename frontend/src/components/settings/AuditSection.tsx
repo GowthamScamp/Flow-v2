@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Search } from "lucide-react";
 import { backend } from "../../api/client";
 import { useApp } from "../../store/app";
+import { Skeleton } from "../ui/StateViews";
 
 type AuditEntry = Record<string, unknown>;
 
@@ -50,7 +51,7 @@ export function AuditSection() {
       </label>
       {error && <p className="inline-status error">{error}</p>}
       {entries === null ? (
-        <p className="empty-sidebar">Loading audit…</p>
+        <Skeleton rows={4} label="Loading the audit log" />
       ) : filtered.length ? (
         <div>
           {filtered.map((item, index) => {
