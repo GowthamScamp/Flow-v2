@@ -251,8 +251,9 @@ The composer preserves a draft per session/draft task, supports multiline and
 IME input, file references, attachments, slash commands, and Stop during a run.
 For a local model that can think, a Think toggle turns thinking on for the
 conversation; it is off by default, because on a CPU the thinking is most of
-the wait. In research, the depth, report style, source rules and budgets sit
-on one row under the box. Failed sends leave the text intact.
+the wait. The globe menu sets web search to Off, Ask or Auto in every mode. In
+research, the mode (Standard or Deep), the format (Answer or Report), source
+rules and budgets sit on one row under the box. Failed sends leave the text intact.
 
 ### 6.3 Settings drawer
 
@@ -423,16 +424,33 @@ Research is always enterable.
 
 ### 10.1 The pipeline
 
-A research question runs through `research/pipeline.py` (ADR-030): route
-(greetings and follow-ups that earlier evidence covers are answered directly),
-clarify (at most three questions), an editable plan, one read-only worker per
-sub-question, reflection for gaps, writing from the evidence notes only, and a
-check of every cited claim against its excerpts. On a local model the workers
-take turns, because Ollama keeps one prompt cache (ADR-036).
+A research question runs through `research/pipeline.py`, which routes it
+(greetings and follow-ups that earlier evidence covers are answered directly)
+and hands the rest to the stage engine in `research/engine.py` (ADR-040). Depth
+is set by the work each mode does (ADR-058):
+
+- **Standard**: up to three searches, up to 10 sources ranked, the best four
+  pages read in full, evidence picked sentence by sentence, a cited answer
+  written and checked.
+- **Deep**: a model-written plan of four to six sub-questions, a search for
+  each, up to 25 sources kept and 12 pages read in full, up to three rounds of
+  finding gaps and searching again, then an outlined report written section by
+  section, checked, and closed with its methodology.
+
+Each stage ends as soon as its work is done. The clock is only a ceiling for a
+slow local model (Standard 240 s, Deep 600 s, `research/presets.py`), and no
+time is shown to the user. **Write now** moves the run straight to writing
+from what it has found. The answer ends with a report card linking the report
+and its downloads. On a local model, model calls take turns, because Ollama
+keeps one prompt cache (ADR-036).
 
 ### 10.2 Where the evidence comes from
 
-- With a search profile (Tavily, Exa, Brave or SearXNG), workers search it, and
+The web search setting (ADR-057) decides first: **Off** reads only the user's
+files and library, labelled **Limited sources**; **Ask** shows each round of
+searches and asks before it runs; **Auto** searches without asking.
+
+- With a search profile (Tavily, Exa, Brave or SearXNG), the engine searches it, and
   the built-in DuckDuckGo adapter stands behind it as a fallback unless that is
   switched off.
 - With no profile, the built-in DuckDuckGo adapter and the key-free scholarly
@@ -452,12 +470,14 @@ For every page read:
    while streaming;
 5. extract HTML, PDF, or text (main content only) and compute a content hash;
 6. persist Source and Document records;
-7. create Notes that quote a fetched source verbatim; a worker that read pages
-   but quoted none keeps their best passages (ADR-038);
+7. split the text into numbered sentences, so every quote is the source's own
+   words, and pick the evidence for each claim;
 8. identify gaps and contradictions;
-9. write the report in the chosen style from the notes only, ending with
+9. write the answer or report from the evidence only, ending with
    "Limitations and confidence" and the source list;
-10. check every cited claim against its excerpts, marking unsupported ones;
+10. check that each cited sentence's numbers and dates appear in its evidence;
+    in Deep, the model judges the riskiest claims, and any it cannot confirm
+    are marked *(unverified)*;
 11. export Markdown, HTML, PDF or DOCX, and the sources as BibTeX or RIS.
 
 External text is labelled untrusted evidence and is kept separate from agent

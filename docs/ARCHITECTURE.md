@@ -191,20 +191,29 @@ map with Sigma (WebGL) and graphology in a lazy chunk; layouts run in a worker.
 ### Research
 
 `backend/app/research/`, `backend/app/search/`, `backend/app/tools/research/`
-(ADR-040, which replaced ADR-030's worker loops)
+(ADR-040, which replaced ADR-030's worker loops; depth by work, ADR-058)
 
 ```text
-Standard (≤60 s)  route ∥ library ─▶ search ×3 (+papers) ─▶ gate+rerank
-                  ─▶ evidence (∥ extract when thin) ─▶ write ─▶ check ─▶ deliver
-Deep (≤180 s)     route ∥ library ─▶ plan ─▶ wave 1 (+papers) ─▶ gate, triage
-                  ─▶ extract lanes, primary-source chase ─▶ read per sub-question
-                  ─▶ interim brief ─▶ reflect ─▶ wave 2 (gaps) ─▶ outline, sections,
-                  summary ─▶ check (+entailment) ─▶ deliver + methodology
+Standard (ceiling 240 s)  route ∥ library ─▶ search ×≤3 (+papers) ─▶ gate+rerank
+                          (keep 10) ─▶ read the best 4 in full ─▶ evidence ─▶ write
+                          ─▶ check ─▶ deliver
+Deep (ceiling 600 s)      route ∥ library ─▶ model plan (4–6 sub-questions)
+                          ─▶ wave 1 (+papers) ─▶ gate (keep 25), triage ─▶ extract
+                          lanes (≤12 in full), primary-source chase ─▶ read per
+                          sub-question ─▶ interim brief ─▶ up to 3 rounds of
+                          reflect ─▶ search the gaps ─▶ outline, sections, summary
+                          ─▶ check (+entailment) ─▶ deliver + methodology
 ```
 
+- `presets.py`: what each mode does (sources kept, pages read in full, gap
+  rounds, Tavily credits) and the second each stage must end by. The clock is
+  a ceiling for a slow local model, not a schedule, and no time is shown to
+  the user.
 - `clock.py`: the run clock; every stage runs in `run_stage` with its end
   second and a deterministic fallback, so a late or failed stage thins the
-  answer instead of ending the run. Stop cancels every lane.
+  answer instead of ending the run, and a stage ends as soon as its work is
+  done. Stop cancels every lane; Write now (`hurry`) moves the clock to the
+  writing stage.
 - `router.py` (route and Deep's plan, each with a heuristic fallback),
   `gate.py` (dedupe, tiers, freshness, two per domain, cross-encoder rerank),
   `evidence.py` (numbered sentences, so quotes are verbatim; a deterministic
@@ -225,10 +234,12 @@ Deep (≤180 s)     route ∥ library ─▶ plan ─▶ wave 1 (+papers) ─▶
   recency. Evidence notes carry claim, verbatim excerpt, URL, publisher,
   author, date and locator. Sources are deduplicated by normalised URL and by
   content hash.
-- `verify.py` splits the report into cited claims and checks each one against
-  its excerpts, lexically and then with a judge model. Unsupported claims are
-  marked `(unverified)`. The pipeline appends "Limitations and confidence" and
-  the source list itself.
+- Checking claims: `writer.check` confirms that each cited sentence's tags,
+  numbers and dates appear in its evidence. In Deep, `engine._entail` has the
+  model judge the riskiest sentences against their evidence, and those it cannot
+  confirm are marked *(unverified)*. The engine appends "Limitations and
+  confidence", the source list and the methodology. `verify.py` splits a report
+  into cited claims for the citation index and the research eval.
 - `reports.py` parses Markdown once and renders HTML, PDF and DOCX, so tables
   survive every format.
 

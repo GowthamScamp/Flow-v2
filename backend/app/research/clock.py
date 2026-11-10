@@ -40,7 +40,7 @@ class StageRecord:
 
 @dataclass
 class RunClock:
-    #: The answer is due by then (60 or 180 s).
+    #: The ceiling the answer is due by (Standard 240 s, Deep 600 s).
     budget_s: float
     #: Past this, nothing new starts and the best answer so far is delivered.
     hard_stop_s: float

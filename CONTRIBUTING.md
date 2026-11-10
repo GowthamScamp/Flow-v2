@@ -37,9 +37,9 @@ to apply formatting. Keep mechanical formatting separate from behavior changes.
 ## Behavioral verification
 
 Add a failing regression for each behavior change, then implement and verify it.
-Run the repository gate documented in [remaining_work.md](remaining_work.md),
-including backend and frontend tests, type checks, production build, generated
-API freshness and the secret scan. End-to-end tests run with
+Run the repository gate, `scripts/verify.py` (below): backend and frontend
+tests, type checks, the production build, generated API freshness and the
+secret scan. End-to-end tests run with
 `npm --prefix e2e test`; Electron coverage requires Windows.
 
 The sequential CI gate also runs locally:
@@ -102,8 +102,9 @@ Concurrent rebuilding can create inconsistent asset snapshots.
 Never commit credentials, generated test data or the untracked `PROMPT.md`.
 Enter provider credentials through Settings and the operating system credential
 store. Preserve existing user data, schema identities and storage locations.
-Update [PROGRESS.md](PROGRESS.md), [AUDIT.md](AUDIT.md) and
-[remaining_work.md](remaining_work.md) after each completed overhaul task.
+Record a defect and its fix in [AUDIT.md](AUDIT.md), a decision in
+[docs/DECISIONS.md](docs/DECISIONS.md), and a release's changes in
+[CHANGELOG.md](CHANGELOG.md).
 
 ## Hardening suites
 

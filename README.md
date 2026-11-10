@@ -291,28 +291,35 @@ key-free scholarly and reference sources — arXiv, OpenAlex, Semantic Scholar
 and Wikipedia — so a run with no search profile still finds evidence; it is
 labelled **Limited sources** in the run and in the report.
 
-**How a research run works (ADR-040).** Pick a mode and a format from the two
-menus beside the message box, then ask. The run starts at once and keeps to a
-fixed timeline:
+**How a research run works (ADR-040, ADR-058).** Pick a mode and a format from
+the two menus beside the message box, then ask. Depth is set by the work each
+mode does, and a stage ends as soon as its work is done:
 
-- **Standard**: an answer in about a minute (at most 60 s). Three searches
-  with passages, the sources ranked, evidence picked sentence by sentence, the
-  answer written and checked.
-- **Deep**: a cited report in about three minutes (at most 180 s). A plan of
-  three to five sub-questions, a wider search (with papers from OpenAlex and
-  arXiv, no key needed), the most useful pages read in full, a review for
-  gaps and a second search for them, then a report written section by section.
+- **Standard** (moderate research): up to three searches with passages (and
+  papers when the question is scholarly), up to 10 sources ranked, the best four
+  pages read in full, evidence picked sentence by sentence, and a cited answer
+  written and checked.
+- **Deep** (in-depth research): the model plans four to six sub-questions and
+  searches for each (with papers from OpenAlex and arXiv, no key needed), keeps
+  up to 25 sources, reads up to 12 pages in full, then runs up to three rounds of
+  finding gaps and searching again before writing a report section by section.
 
-Every stage has its own deadline and a fallback, so a slow model or search
-makes the answer thinner, never missing. Greetings and rewording are answered
-directly, and a follow-up that earlier evidence covers is answered from it. A
-permission set to *deny* for network tools still wins.
+The clock is only a ceiling for a slow local model: about four minutes for
+Standard and ten for Deep (the owner, 2026-11-08). No time is shown in the
+conversation. Every stage has a fallback, so a slow model or search makes the
+answer thinner, never missing. Greetings and rewording are answered directly,
+and a follow-up that earlier evidence covers is answered from it. A permission
+set to *deny* for network tools still wins, and so does web search set to Off
+(the run then uses your files and library only, labelled **Limited sources**).
 
-- **Format:** a chat answer, or a report: detailed, a comparison (options
-  against criteria), a literature review, or a fact-check (a verdict with the
-  evidence for and against). The format follows the mode (a chat answer for
-  Standard, a detailed report for Deep) until you pick another. A report opens
-  in the Report panel, and the conversation gets its summary.
+- **Format:** **Answer**, a cited answer in the conversation, or **Report**, a
+  cited report to open and download. A report takes the shape its question asks
+  for (a comparison of options against criteria, a review of the research, or a
+  fact-check with a verdict) without a separate menu choice. The format follows
+  the mode (Answer for Standard, Report for Deep) until you pick another. A
+  report opens in the Report panel, and the answer in the conversation ends with
+  a report card: its title, the number of sources, **Open**, and downloads as
+  Markdown, DOCX or PDF.
 - **Evidence:** each source's text is split into numbered sentences and the
   model only says which sentences support which claim, so every quote is the
   source's own words. Citations `[n]` appear as the answer streams. A check
@@ -324,13 +331,14 @@ permission set to *deny* for network tools still wins.
 - **Your own sources:** attach text or PDF files to the question, or paste
   links in it, and the run reads them first. They are cited like any source
   (a file as "your file"); any that cannot be read are named in the answer.
-- **Limits:** a Standard run spends at most 4 Tavily credits and a Deep run at
-  most 25. Settings › Research sets a spend cap per run for API models
+- **Limits:** a Standard run spends at most 6 Tavily credits and a Deep run at
+  most 40. Settings › Research sets a spend cap per run for API models
   (default US$0.50). Settings › Usage › Research runs lists each run's time,
   the stages whose time ran out, and the credits it spent.
 
-While the run works, a block under your question shows the stage against the
-clock ("0:23 of 1:00"), the searches, the sources kept and Stop. It closes when
+While the run works, a block under your question shows the stage, the
+searches, the sources found, **Write now** (write the answer from what has been
+found so far) and **Stop**. It closes when
 the answer starts; Mod+Shift+E opens or closes every such block. A message sent
 while a run is going steers it ("prefer official sources") instead of starting
 another. An interrupted run is offered for **Resume** when you reopen the
@@ -339,11 +347,15 @@ export as Markdown, HTML, PDF or DOCX, tables included, and their sources as
 BibTeX or RIS. When the answer is in, the block suggests up to three questions
 to research next; one click starts that run.
 
-**Web access outside research.** In coding and chat, every permission preset
-asks before external network access. The review dialog names the query or URL,
-and "Allow web access this turn" covers the rest of the turn's searches and
-reads in one decision; like the write grant, it ends with the turn and never
-covers a command or a file write.
+**Web search: Off, Ask or Auto (ADR-057).** One globe menu beside the message
+box, the same in Chat, Research and Code, and also in Settings. **Off** gives
+the model no web tools (Research then uses only your files and documents).
+**Ask**, the default, asks before each search or page read in Chat and Code,
+and once per round of searches in Research, showing that round's queries.
+**Auto** searches when it helps, without asking. In Ask, the review dialog names
+the query or URL, and "Allow web access this turn" covers the rest of the
+turn's searches and reads in one decision; like the write grant, it ends with
+the turn and never covers a command or a file write.
 
 **Code graph.** When a coding workspace is attached, Flow parses it with
 tree-sitter (Python, JavaScript, TypeScript, Rust, Go, Java, C and C++) into a
