@@ -65,10 +65,6 @@ def _indent(line: str) -> str:
     return line[: len(line) - len(line.lstrip())]
 
 
-def _trimmed(text: str) -> str:
-    return "\n".join(line.rstrip() for line in text.split("\n"))
-
-
 def _windows(lines: list[str], size: int) -> Iterator[int]:
     return iter(range(len(lines) - size + 1))
 

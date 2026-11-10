@@ -12,7 +12,6 @@ from app import config as config_module
 from app import services
 from app.llm.mock_client import MockLLMClient, MockTurn
 from app.memory.db import SessionStore
-from app.search.base import SearchError
 from app.settings import (
     MemorySecretStore,
     ProviderProfileCreate,
@@ -71,42 +70,6 @@ def _create_research_session(service, cfg) -> str:
             permission_snapshot={"mode": "supervised"},
         )
     )
-
-
-def test_selected_search_runtime_reports_missing_disabled_and_missing_credentials(
-    v1_runtime,
-):
-    ws_module, service, _ = v1_runtime
-
-    with pytest.raises(SearchError, match="No search profile is selected"):
-        ws_module._selected_search_runtime(service)
-
-    _select_search(
-        service,
-        SearchProfileCreate(
-            id="disabled-search",
-            name="Disabled search",
-            kind="searxng",
-            base_url="http://127.0.0.1:8888",
-            enabled=False,
-        ),
-    )
-    with pytest.raises(SearchError, match="Enable it or choose another profile"):
-        ws_module._selected_search_runtime(service)
-
-    service.delete_search_profile("disabled-search")
-    _select_search(
-        service,
-        SearchProfileCreate(
-            id="tavily-no-key",
-            name="Tavily without key",
-            kind="tavily",
-        ),
-    )
-    with pytest.raises(
-        SearchError, match="API key is not configured or is unavailable"
-    ):
-        ws_module._selected_search_runtime(service)
 
 
 def test_v1_research_ready_and_run_snapshot_use_selected_profile(v1_runtime):

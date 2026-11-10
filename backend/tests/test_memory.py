@@ -878,9 +878,9 @@ def test_restored_wire_carries_tool_call_ids_and_args():
     a bare `read_file()`, so the mistake is invisible. Both fields are load-bearing
     for transcript correctness, not cosmetics.
     """
-    from app.ws import _message_to_wire
+    from app.transcript_wire import message_wire
 
-    assistant = _message_to_wire(
+    assistant = message_wire(
         ChatMessage(
             role="assistant",
             tool_calls=[
@@ -892,7 +892,7 @@ def test_restored_wire_carries_tool_call_ids_and_args():
     assert [tc["id"] for tc in assistant["tool_calls"]] == ["c1", "c2"]
     assert assistant["tool_calls"][1]["arguments"] == '{"file_path":"b.py"}'
 
-    result = _message_to_wire(
+    result = message_wire(
         ChatMessage(
             role="tool", content="b contents", tool_call_id="c2", name="read_file"
         )

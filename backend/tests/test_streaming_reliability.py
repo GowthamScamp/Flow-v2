@@ -22,7 +22,8 @@ from app.llm.base import (
 from app.llm.errors import ProviderError
 from app.llm.retry import RetryPolicy, stream_with_retry
 from app.memory.db import SessionStore
-from app.ws import _Connection, _message_to_wire
+from app.transcript_wire import message_wire
+from app.ws import _Connection
 
 
 class InterruptedClient:
@@ -217,7 +218,7 @@ async def test_provider_failure_is_failed_in_database_and_terminal_event(tmp_pat
     restored = await SessionStore(tmp_path / "failure.db").messages(session)
     assert restored[-1].content == "Retain this partial answer."
     assert restored[-1].incomplete is True
-    assert _message_to_wire(restored[-1])["incomplete"] is True
+    assert message_wire(restored[-1])["incomplete"] is True
 
 
 @pytest.mark.asyncio

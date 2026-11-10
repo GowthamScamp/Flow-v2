@@ -259,57 +259,6 @@ def _spawn_background(
     return task
 
 
-def _selected_search_runtime(
-    settings_service: SettingsService,
-) -> tuple[SearchProvider, str, dict[str, Any]]:
-    """Resolve the explicitly selected real search adapter for a workbench run.
-
-    This intentionally does not call the environment-variable selector, which
-    exists only for headless development. An authenticated workbench run must be
-    reproducible from persisted settings and must stop with an actionable error
-    when that configuration is incomplete.
-    """
-
-    try:
-        profile = settings_service.get_selected_search_profile(require_enabled=True)
-    except SettingsValidationError as exc:
-        raise SearchError(
-            f"{exc}. Enable it or choose another "
-            f"profile in Settings > Search "
-            f"& research."
-        ) from exc
-    except SettingsNotFoundError as exc:
-        raise SearchError(
-            "The selected search profile no longer exists. Choose another profile "
-            "in Settings > Search & research."
-        ) from exc
-    if profile is None:
-        raise SearchError(
-            "No search profile is selected. Configure Tavily, Exa, Brave or "
-            "SearXNG in Settings > Search & research before starting a research run."
-        )
-
-    try:
-        api_key = settings_service.resolve_search_secret(profile)
-    except (SecretStoreError, OSError) as exc:
-        raise SearchError(
-            f"Could not read the credential for search profile '{profile.name}'. "
-            "Re-enter its API key in Settings > Search & research."
-        ) from exc
-    try:
-        provider = build_profile_search_provider(profile, api_key=api_key)
-    except SearchError as exc:
-        raise SearchError(
-            f"Search profile '{profile.name}' is not ready: {exc}. "
-            "Update it in Settings > Search & research."
-        ) from exc
-
-    # Opaque credential references are intentionally excluded alongside the
-    # plaintext credential. This snapshot may be persisted in runs and exported.
-    snapshot = profile.model_dump(mode="json", exclude={"secret_ref"})
-    return provider, profile.id, snapshot
-
-
 def _search_health_observer(
     settings_service: SettingsService, profile: SearchProfile
 ) -> HealthObserver:
@@ -628,32 +577,6 @@ def _call_model(
         prices=prices,
         price_source=source,
     )
-
-
-def _message_to_wire(m: ChatMessage) -> dict[str, Any]:
-    """A restored message in the shape the UI rebuilds its timeline from.
-
-    Deliberately not the full ``ChatMessage``: the browser only needs enough to
-    redraw the conversation (who said what, which tools ran, and with what).
-
-    ``tool_call_id`` and the call ``arguments`` are both load-bearing. Without the
-    id the UI can only pair a result to its call by *tool name*, which silently
-    mis-attributes results whenever the same tool is called more than once — the
-    normal case for a coding agent. Without the arguments a restored card renders
-    as a bare ``read_file()``, so the user cannot even see the mistake.
-    """
-    return {
-        "role": m.role,
-        "content": content_text(m.content) if m.content is not None else None,
-        "name": m.name,
-        "incomplete": m.incomplete,
-        "error_code": m.error_code,
-        "tool_call_id": m.tool_call_id,
-        "tool_calls": [
-            {"id": tc.id, "name": tc.name, "arguments": tc.arguments}
-            for tc in m.tool_calls
-        ],
-    }
 
 
 def _search_unavailable(event: ToolResultEvent) -> bool:

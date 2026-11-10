@@ -123,11 +123,6 @@ def redact_sensitive(
     return value
 
 
-# Backward-compatible private name used by older imports/tests.
-def _redact(value: Any, *, limit: int = 2000) -> Any:
-    return redact_sensitive(value, limit=limit)
-
-
 class AuditLog:
     def __init__(
         self, path: str | Path, *, max_bytes: int = 20 * 1024 * 1024, backups: int = 5

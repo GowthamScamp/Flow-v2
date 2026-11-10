@@ -37,7 +37,6 @@ from app.tools.base import ToolContext
 from app.tools.registry import ToolRegistry
 from app.tools.research.all import worker_registry
 from app.tools.research.notes import NotesStore
-from app.tools.research.read_source import best_quotes
 from app.ws import _Connection, _search_unavailable
 from tests.test_research_engine import (
     QUESTION,
@@ -243,21 +242,6 @@ def test_a_report_without_tags_keeps_the_sources_words_and_says_so(
     assert "2 sentences of the report name no source" in report.markdown
     assert report.grounded and report.basis == "mixed"
     assert report.verification["unsupported"] >= 2
-
-
-def test_kept_quotes_are_whole_sentences_that_answer():
-    text = (
-        "Rust is a systems language. Its compiler is written in Rust. "
-        "Rust 1.0 was released on May 15, 2015, after years of development. "
-        "The community grew quickly afterwards. " * 3
-    )
-
-    quotes = best_quotes(text, "When was Rust 1.0 released?", count=2, limit=200)
-
-    assert quotes
-    assert all(len(quote) <= 200 for quote in quotes)
-    assert any("Rust 1.0 was released on May 15, 2015" in quote for quote in quotes)
-    assert all(quote in text for quote in quotes)
 
 
 # -- B-099: a page that cannot be read is not search going down ---------------

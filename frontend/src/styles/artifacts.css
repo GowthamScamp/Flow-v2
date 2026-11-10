@@ -1563,46 +1563,6 @@
   color: var(--success);
 }
 
-.compact-source-list {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.compact-source-list button {
-  width: 100%;
-  display: grid;
-  grid-template-columns: 26px minmax(0, 1fr);
-  gap: 5px;
-  border: 0;
-  border-radius: 5px;
-  padding: var(--flow-space-2);
-  background: transparent;
-  text-align: left;
-}
-
-.compact-source-list button:hover {
-  background: var(--surface-subtle);
-}
-
-.compact-source-list strong,
-.compact-source-list small {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.compact-source-list strong {
-  font-size: var(--text-sm);
-}
-
-.compact-source-list small {
-  margin-top: 2px;
-  color: var(--text-faint);
-  font-size: var(--text-xs);
-}
-
 .open-library {
   width: 100%;
   margin-top: var(--flow-space-2);

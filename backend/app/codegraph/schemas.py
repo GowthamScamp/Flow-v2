@@ -34,15 +34,6 @@ class GraphNodeRef(BaseModel):
     rank: float | None = None
 
 
-class GraphHopVia(BaseModel):
-    kind: str | None = None
-    direction: Literal["forward", "backward"]
-
-
-class GraphHop(GraphNodeRef):
-    via: GraphHopVia | None = None
-
-
 class CodeGraphProgress(BaseModel):
     phase: str | None = None
     done: int = 0

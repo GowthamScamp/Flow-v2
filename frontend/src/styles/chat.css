@@ -632,22 +632,6 @@
   color: var(--text-soft);
 }
 
-.md-space {
-  height: 5px;
-}
-
-.md-list {
-  display: grid;
-  grid-template-columns: 22px 1fr;
-  gap: 3px;
-}
-
-.md-list > span {
-  color: var(--text-faint);
-  font-family: var(--flow-font-code);
-  font-size: var(--text-base);
-}
-
 /* A link in model output whose scheme was refused (javascript:, file:, data:,
    relative). It renders as a plain span, so without this it is indistinguishable
    from body text and the reader never learns something was suppressed. */

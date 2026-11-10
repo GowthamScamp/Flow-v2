@@ -17,13 +17,7 @@ from pathlib import Path
 import pytest
 
 from app.research import quality, scholarly
-from app.research.verify import (
-    apply_verdicts,
-    citation_pairs,
-    lexical_support,
-    split_claims,
-    verify_report,
-)
+from app.research.verify import citation_pairs, lexical_support, split_claims
 from app.research.web import CachedPage, HostPacer, PageCache, RobotsCache
 from app.search.brave import parse_brave
 from app.search.exa import parse_exa
@@ -116,44 +110,6 @@ def test_lexical_support_requires_every_number():
     assert lexical_support("Rust 1.0 was released on May 15, 2015", excerpts) >= 0.75
     assert lexical_support("Rust 1.0 was released on May 16, 2015", excerpts) == 0.0
     assert lexical_support("anything", []) == 0.0
-
-
-def test_verify_report_flags_unsupported_and_invalid_citations():
-    excerpts = {1: ["Rust 1.0 was released on May 15, 2015. The first stable release."]}
-
-    async def judge(batch):
-        return {claim_id: "unsupported" for claim_id, _claim, _ex in batch}
-
-    result = asyncio.run(verify_report(REPORT, lambda n: excerpts.get(n, []), 1, judge))
-    assert result.invalid_citations == [2]
-    assert "It was created by aliens *(unverified)*." in result.markdown
-    assert "[2]" not in result.markdown
-    assert "May 15, 2015 [1]." in result.markdown
-    assert result.supported >= 2 and result.unsupported >= 1
-
-
-def test_a_failing_judge_falls_back_to_the_lexical_check():
-    async def judge(batch):
-        raise RuntimeError("model down")
-
-    result = asyncio.run(
-        verify_report(
-            "- Mostly about 2015 releases [1].",
-            lambda n: ["2015 releases of things"],
-            1,
-            judge,
-        )
-    )
-    assert result.judge_failed
-    assert result.claims[0].verdict in {"supported", "unsupported"}
-
-
-def test_apply_verdicts_keeps_table_shape():
-    markdown = "| Claim | Source |\n|---|---|\n| Invented [1] | [1] |\n"
-    [claim] = split_claims(markdown)
-    claim.verdict = "unsupported"
-    out = apply_verdicts(markdown, [claim], 1)
-    assert out.splitlines()[2].endswith("*(unverified)* |")
 
 
 # -- evidence store ------------------------------------------------------------

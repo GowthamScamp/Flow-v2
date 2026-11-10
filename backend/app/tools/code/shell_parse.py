@@ -17,8 +17,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 _MAX_DEPTH = 8
-#: Unquoted, these end a word.
-_ENDS_WORD = frozenset(" \t\r\n;&|<>()'\"`$#")
 #: A backslash before one of these keeps it from meaning anything. Anywhere else it
 #: stays, so a Windows path like ``..\\x`` reads as what it names.
 _ESCAPABLE = frozenset(" \t;&|<>()'\"`$#\\")

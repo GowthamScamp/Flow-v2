@@ -2005,44 +2005,7 @@
   background: var(--danger);
 }
 
-/* Tool trace rows and output lists. */
-.trace-row {
-  display: grid;
-  grid-template-columns: 8px 1fr auto;
-  align-items: center;
-  gap: var(--flow-space-2);
-  border-bottom: 1px solid var(--line);
-  padding: var(--flow-space-2) 0;
-}
-
-.trace-row code {
-  overflow: hidden;
-  font-size: var(--text-base);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.trace-row small {
-  color: var(--text-faint);
-  font-size: var(--text-xs);
-  text-transform: uppercase;
-}
-
-.trace-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--warning);
-}
-
-.trace-dot.ok {
-  background: var(--success);
-}
-
-.trace-dot.error {
-  background: var(--danger);
-}
-
+/* Output lists. */
 .terminal-streams,
 .panel-output-list {
   display: grid;

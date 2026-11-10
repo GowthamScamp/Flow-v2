@@ -42,16 +42,3 @@ def worker_registry(ctx: ToolContext) -> ToolRegistry:
     ):
         registry.register(tool)
     return registry
-
-
-#: The only tools a research worker may ever hold.
-WORKER_TOOL_NAMES = frozenset(
-    {
-        "web_search",
-        "search_papers",
-        "search_wikipedia",
-        "fetch_page",
-        "read_source",
-        "save_note",
-    }
-)

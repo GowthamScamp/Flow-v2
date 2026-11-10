@@ -52,11 +52,6 @@ def docker_available() -> bool:
     return result
 
 
-def reset_docker_probe_cache() -> None:
-    global _probe_cache
-    _probe_cache = None
-
-
 def project_runtime_image(workspace_dir: str | os.PathLike[str]) -> str:
     workspace = Path(workspace_dir)
     if (workspace / "package.json").is_file():

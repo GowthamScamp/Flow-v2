@@ -25,8 +25,6 @@ from .memory.db import SessionRow
 from .memory.tree import PathEntry, TreeEntry
 
 FORMAT = "flow/1"
-#: Exports written before the product was renamed; the same format.
-LEGACY_FORMATS = ("open-friday/1",)
 MAX_IMPORT_MESSAGES = 20_000
 
 
@@ -73,6 +71,8 @@ class ExportedSession(_Strict):
 
 
 class ExportedConversation(_Strict):
+    #: open-friday/1: exports written before the product was renamed; the
+    #: same format.
     format: Literal["flow/1", "open-friday/1"]
     exported_at: float
     session: ExportedSession
