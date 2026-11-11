@@ -140,6 +140,13 @@ a = Analysis(
         "pytest",
         "_pytest",
         "PyInstaller",
+        # Pydantic's mypy plugin would otherwise freeze the type checker from
+        # the build environment into the app (B-193).
+        "pydantic.mypy",
+        "mypy",
+        "mypy_extensions",
+        "librt",
+        "ast_serialize",
         # Never used; PyInstaller otherwise drags in all of Tk.
         "tkinter",
         "matplotlib",

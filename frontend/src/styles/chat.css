@@ -2566,7 +2566,7 @@
 
 .report-card-downloads {
   display: inline-flex;
-  gap: 2px;
+  gap: var(--flow-space-3);
 }
 
 .report-card-downloads button {

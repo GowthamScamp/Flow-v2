@@ -572,9 +572,11 @@ executable into `desktop/release/`. Along the way it:
   value, and places it beside the backend (`desktop/scripts/bundle-ripgrep.mjs`);
 - shows the End User License Agreement (`LICENSE.txt`) in setup, which installs only once it
   is accepted, and ships it beside the app with `THIRD_PARTY_NOTICES.txt`;
-- ships `THIRD_PARTY_NOTICES.txt`, the licences of every bundled package.
-  Regenerate it after dependency changes with
-  `backend\.release-venv\Scripts\python.exe scripts\generate-notices.py`;
+- ships `THIRD_PARTY_NOTICES.txt`: the licences of every bundled package and of the
+  runtime around them (Python, OpenSSL and the rest). After a dependency changes, rebuild
+  the backend and run
+  `backend\.release-venv\Scripts\python.exe scripts\generate-notices.py`. The Windows
+  build fails if the file does not match what ships;
 - verifies the Electron fuses and writes checksums.
 
 **Signing** ([docs/CODE_SIGNING.md](docs/CODE_SIGNING.md)). Certificates

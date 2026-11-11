@@ -174,11 +174,15 @@ keep research workers on read-only tools, and fetch only through the SSRF guard.
 
 Pin every dependency exactly and record why in the lock or the decision log
 ([docs/DECISIONS.md](docs/DECISIONS.md)). After changing dependencies, run the
-audits above and regenerate the notices:
+audits above, rebuild the backend (`npm --prefix desktop run build:backend`), and
+regenerate the notices, which read what the built backend really contains:
 
 ```powershell
 backend/.release-venv/Scripts/python.exe scripts/generate-notices.py
 ```
+
+A Windows release fails if they are out of date. A package that publishes no licence
+file gets its project's text in `scripts/notices/`, listed in the script's `FROM_UPSTREAM`.
 
 `npm --prefix desktop run dist:win` builds the installer. It runs the frozen
 backend's `--self-check`, bundles a checksum-verified ripgrep and verifies the

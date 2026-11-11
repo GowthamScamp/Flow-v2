@@ -7,6 +7,22 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
 
 ## [Unreleased]
 
+### Fixed (last verification, 2026-11-11)
+
+- `THIRD_PARTY_NOTICES.txt` now matches what ships (B-193): `uvicorn` and two other packages
+  added, nested packages show their own licence, every entry carries its licence text, MPL
+  packages say where their source is, and a new section covers Python, OpenSSL, zlib-ng, SQLite,
+  the PyInstaller bootloader, Microsoft's C runtime and `elevate.exe`. A Windows release fails if
+  the file is out of date.
+- The type checker (mypy) is no longer frozen into the backend (B-193).
+- The report card's download links no longer run together (B-194).
+- Two tests no longer depend on a fixed date inside a recency window (B-192).
+
+### Removed (last verification, 2026-11-11)
+
+- Dead code: an older claim verifier, unused helpers, prompt sections and constants, and CSS for
+  classes nothing renders. Behaviour is unchanged.
+
 ### Added
 
 - **Signed Windows releases, ready for a certificate** ([docs/CODE_SIGNING.md](docs/CODE_SIGNING.md)).

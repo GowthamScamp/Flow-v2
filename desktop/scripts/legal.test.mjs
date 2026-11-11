@@ -44,3 +44,9 @@ test("the About page can open only the two legal files", () => {
   );
   assert.match(preload, /openLegal: \(which\) => ipcRenderer\.invoke\("flow:open-legal", which\)/);
 });
+
+test("a Windows release fails if the third-party notices are out of date", () => {
+  for (const script of ["dist:win", "dist:win:signed"]) {
+    assert.match(pkg.scripts[script], /npm run build && npm run verify:notices/, script);
+  }
+});
