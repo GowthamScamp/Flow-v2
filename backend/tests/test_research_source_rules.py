@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs
 
 import httpx
@@ -251,13 +251,15 @@ class _Engine:
 
 
 def test_web_search_filters_what_the_engine_ignored_and_says_so():
+    # Relative to today: a fixed date falls out of "month" as time passes (B-192).
+    recent = (datetime.now(UTC) - timedelta(days=3)).date().isoformat()
     engine = _Engine(
         [
             SearchResult(
                 "Old", "https://news.example/old", "o", published="2020-01-01"
             ),
             SearchResult("Banned", "https://x.com/post", "b"),
-            SearchResult("Docs", "https://who.int/flu", "d", published="2026-10-10"),
+            SearchResult("Docs", "https://who.int/flu", "d", published=recent),
             SearchResult("Blog", "https://blog.example/flu", "g"),
         ]
     )
@@ -388,13 +390,15 @@ def _paper(url: str, published: str) -> scholarly.Paper:
 
 def test_search_papers_passes_the_window_and_holds_papers_to_the_rules(monkeypatch):
     calls: list[datetime | None] = []
+    # Relative to today, as a fixed date would leave "year" in time (B-192).
+    recent = (datetime.now(UTC) - timedelta(days=30)).date().isoformat()
 
     async def fake(query: str, limit: int, since: datetime | None = None):
         calls.append(since)
         return [
-            _paper("https://doi.org/10.1/new", "2026-09-01"),
+            _paper("https://doi.org/10.1/new", recent),
             _paper("https://doi.org/10.1/old", "2001-01-01"),
-            _paper("https://predatory.example/p", "2026-09-02"),
+            _paper("https://predatory.example/p", recent),
         ]
 
     monkeypatch.setitem(scholarly.PAPER_SOURCES, "openalex", fake)
