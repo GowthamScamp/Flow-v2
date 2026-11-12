@@ -5,5 +5,4 @@ __pycache__/
 *.pyc
 # uv's download/build cache, created when the release environment is prepared.
 .uv-cache/
-../.env
-../workspace/
+# .env and the sandbox's workspace/ are ignored by the repository's root .gitignore.

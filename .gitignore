@@ -1,7 +1,18 @@
 # Secrets — never commit a real .env (.env.example is the committed template).
 .env
+.env.*
+!.env.example
 # The owner's keys for live tests; read only by the live-test runner.
-/credits.env
+credits.env
+# Code-signing certificates and private keys (docs/CODE_SIGNING.md): a signed
+# build reads them from the certificate store or CI secrets, never the tree.
+*.pfx
+*.p12
+*.pem
+*.key
+
+# The owner's local working notes; never part of the repository.
+/PROMPT.md
 
 # Persistent runtime state: the session DB, the vector index, and the audit log.
 # The audit log records real commands run against a real machine — local forensic
@@ -20,8 +31,12 @@ backend/.uv-cache/
 __pycache__/
 *.pyc
 *.egg-info/
+venv/
 .pytest_cache/
 .mypy_cache/
+.ruff_cache/
+htmlcov/
+coverage/
 .coverage
 .coverage.*
 .pytest-*/
@@ -50,11 +65,21 @@ desktop/.cache/
 e2e/.runs/
 e2e/test-results/
 e2e/playwright-report/
+e2e/blob-report/
 qa-artifacts/
+
+# Editors and operating systems
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
 
 # Misc
 *.log
-.DS_Store
+*.tmp
 
 # Left by graphify, which earlier versions used for the code graph (the graph
 # now lives in app data, ADR-029). Cache, not source.

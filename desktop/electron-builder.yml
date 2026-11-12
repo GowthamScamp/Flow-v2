@@ -16,6 +16,8 @@ npmRebuild: false
 
 files:
   - electron/**/*
+  # Documentation for the repository, not the app.
+  - "!electron/**/*.md"
   - package.json
 
 # The two halves of the app, copied in beside the Electron runtime:

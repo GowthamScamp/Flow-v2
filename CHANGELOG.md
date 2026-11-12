@@ -18,6 +18,13 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
 - The report card's download links no longer run together (B-194).
 - Two tests no longer depend on a fixed date inside a recency window (B-192).
 
+### Added (last verification, 2026-11-12)
+
+- A `README.md` in every folder, saying what it holds and how to work on it, and a repository layout in
+  the main README. Eval task contents and `frontend/public/` have none, as a file there would change a
+  task or ship in the app.
+- Ignore rules for `.env.*`, certificates and private keys, `PROMPT.md`, and editor and OS files.
+
 ### Removed (last verification, 2026-11-11)
 
 - Dead code: an older claim verifier, unused helpers, prompt sections and constants, and CSS for

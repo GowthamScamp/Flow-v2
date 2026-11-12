@@ -1,0 +1,19 @@
+# frontend/src/styles
+
+The stylesheets. Colours, spacing, type, motion and breakpoints come from design tokens, and the
+tests here keep every stylesheet to them.
+
+| File             | What it styles                                                      |
+| ---------------- | ------------------------------------------------------------------- |
+| `tokens.css`     | The design tokens and the two breakpoints (820 px and 1100 px)      |
+| `themes.css`     | Maps tokens to the light and dark themes and their accents          |
+| `globals.css`    | Primitives shared by more than one surface                          |
+| `shell.css`      | The shell: sidebar, top bar, title bar and the artifact panel       |
+| `chat.css`       | The conversation: transcript, Markdown, tool cards and the composer |
+| `artifacts.css`  | Panels: the code workspace, diffs, research reports and sources     |
+| `hub.css`        | Mode homes, the workflow chooser and the task center                |
+| `settings.css`   | Settings                                                            |
+| `onboarding.css` | First run and the status screens before the workbench               |
+
+The tests check that every class a component uses has a rule, that tokens exist, that media
+queries come last, that motion is reduced when the user asks, and the type scale.

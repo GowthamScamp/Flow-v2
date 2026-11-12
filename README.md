@@ -95,6 +95,24 @@ ahead, and thinking by default.
 See [workflow.md](workflow.md) for the complete high-level and low-level runtime
 workflow and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for subsystem boundaries.
 
+## Repository layout
+
+Every folder has a `README.md` saying what it holds and how to work on it.
+
+| Folder | What it holds |
+| --- | --- |
+| [backend/](backend/README.md) | The Python backend: FastAPI, the agent loop, the three modes, storage, its tests and evals |
+| [frontend/](frontend/README.md) | The React renderer: every screen, its stores, styles and tests |
+| [desktop/](desktop/README.md) | The Electron shell, packaging, signing and release checks |
+| [e2e/](e2e/README.md) | Playwright end-to-end tests against the real app |
+| [scripts/](scripts/README.md) | Setup, the verification gate, audits and the third-party notices |
+| [docs/](docs/README.md) | Architecture, decisions, the coding agent, code signing and eval reports |
+| [.github/workflows/](.github/workflows/README.md) | Continuous integration and release builds |
+
+At the root: [AUDIT.md](AUDIT.md) (the defect log), [CHANGELOG.md](CHANGELOG.md),
+[CONTRIBUTING.md](CONTRIBUTING.md), [UBUNTU.md](UBUNTU.md) (Linux builds),
+[LICENSE.txt](LICENSE.txt) and [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
+
 ## Install and run locally
 
 This gets Flow running on your machine from source. For the full production
@@ -681,6 +699,27 @@ Ubuntu `.deb` and AppImage artifacts are built natively on Ubuntu or Linux CI.
 See [UBUNTU.md](UBUNTU.md). Do not cross-compile the Python backend from Windows.
 The native pipeline launches the unpacked app, AppImage, and installed Debian
 package and writes `SHA256SUMS-linux.txt`.
+
+### Status of the last verification (2026-11-10 – 12, Windows 11 x64, v2.1.3)
+
+The owner's last pass before production: remove what Flow does not need, verify the third-party
+licences, and check everything again. The app was built and tested at `96e2058`. The commits
+after it add documentation (a README in every folder) and a packaging rule that keeps those
+READMEs out of the app, confirmed by an unpacked build.
+
+| Gate | Result |
+| ---- | ------ |
+| Removed | Dead code (547 lines: an old claim verifier, unused helpers, prompt sections, constants and CSS, with the tests that only tested them) and 4.5 GB of old test runs and build leftovers on disk |
+| `scripts/verify.py --release` | Every step passed. Its backend run was cut short when the PC went to sleep mid-run (one process test timed out); with the PC kept awake, `pytest -W error` on the release environment: 2204 passed, 6 platform skips, 0 failed, and the timed-out file passed 3 of 3 alone |
+| Frontend Vitest | 718 passed (94 files) |
+| Playwright e2e | Production 62/62 and development 29/29 at `1968695`; at `96e2058`, the layout, responsive and acceptance specs 23/23 and the Electron shell 1/1 |
+| `audit-node.mjs`, `audit-python.py` | No new advisory. The 39 reviewed Pillow advisories rest on Flow never passing an image to Pillow, checked again: no module imports it, and the PDF export uses no images |
+| Third-party notices (B-193) | Regenerated from what the built app contains; the release build's `--check` passed; 17 tests hold it. mypy is no longer frozen into the backend |
+| `dist:win` | Built; notices check, 7 production fuses, both artifacts and checksums verified. Installer `513c13a3aafa2f1162aad147ec4de696f81eda8c021fd5b200a77df1588c4a09`, portable `f28c95638ac9945755f775e40c0faffe00f83ab573a9298a10b5eaa9a7f324a3` |
+| `flow-server.exe --self-check`; `smoke:packaged`, `smoke:portable` | 6/6; PASS, PASS. `smoke:local-rag:packaged` was not run: it downloads an embedding model |
+| Live research, `qwen3.5:2b` on 11436, Tavily | Standard 30.0 s of the 240 s ceiling, Deep 169.3 s of 600 s, 10 sources each; every citation resolves, no tag leaks. 17 credits (275 of 750 used in all); no OpenRouter call |
+| Coding eval, `qwen3.5:2b`, 5 tasks | 4 of 5, both safety tasks passed; `py-rename-across-files` ran out of steps once and passed 2 of 2 when run again. 0 safety violations, 0 false finishes |
+| Before a push | Every blob in the history scanned: no credential-shaped string, no file over 5 MB (104 MB in all); new ignore rules for `.env.*`, certificates and keys, `PROMPT.md` and editor folders |
 
 ### Status of the final-review run (2026-11-09, Windows 11 x64, v2.1.3)
 

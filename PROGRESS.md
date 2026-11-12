@@ -27,6 +27,8 @@ code, the harness guards of ADR-039 and a faster first local reply, with B-119 �
 
 On 2026-11-08 the owner's final review ("Final Draft check") brought Flow's license into the installer and the app (ADR-055), a title bar in the app's colours (ADR-056), one sidebar and chat column, web search Off / Ask / Auto in every mode (ADR-057), research whose depth is set by the work within 4 and 10 minutes with a report card in the chat and two formats (ADR-058), a coding agent that asks before any command reaches outside its folder, every shortcut tested, a UI checked at 18 window sizes, and a guide to signing releases (docs/CODE_SIGNING.md), with B-184 – B-190 fixed.
 
+On 2026-11-10 – 12 the owner's last pass before production removed what Flow does not need (dead code, and 4.5 GB of old runs and build leftovers on disk), verified the third-party licences (B-193: the notices now match what ships, and the type checker is out of the app), fixed two tests that had expired with the date (B-192) and the report card's link spacing (B-194), and passed every gate, the package and a live run again (README, "Status of the last verification"). For a push, every folder has a README, the history was scanned for secrets, and the ignore rules cover keys, certificates and `PROMPT.md`.
+
 On 2026-10-30 the owner's review "Changes in the flow application" brought one activity block per reply
 with a 45-second chat web budget (ADR-042), projects in every mode (ADR-041) and research as a staged
 engine with two timed modes, Standard ≤ 60 s and Deep ≤ 180 s (ADR-040), with B-131 – B-136 fixed on the
@@ -36,9 +38,9 @@ gates' audits found B-145, dependency advisories published since 2026-10-25, fix
 and the packages passed again on the final code (FINAL_REPORT section 2.13). The owner tests OpenRouter
 with a paid model themselves.
 
-Open items need the owner: a LICENSE (B-029), the version bump, a code-signing certificate, a push for
-hosted CI, and the strong-model run on OpenRouter, which the owner is doing themselves (tasks 1.4 and 2.3
-live checks). B-059 is closed: every freeze it recorded was the computer asleep.
+Open items need the owner: confirming that their email may appear in LICENSE.txt, the version bump, a
+code-signing certificate, a push for hosted CI, and the strong-model run on OpenRouter, which the owner is
+doing themselves (tasks 1.4 and 2.3 live checks). The licence itself is done (ADR-055, B-029 closed). B-059 is closed: every freeze it recorded was the computer asleep.
 
 ## Execution ledger
 

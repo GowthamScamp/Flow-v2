@@ -1,0 +1,10 @@
+# frontend/src/hooks
+
+| Hook                     | What it does                                                                         |
+| ------------------------ | ------------------------------------------------------------------------------------ |
+| `useFocusOnMount.ts`     | Focuses a control that the user just opened                                          |
+| `useFocusTrap.ts`        | Keeps keyboard focus inside a dialog or panel; Escape closes it                      |
+| `useMediaQuery.ts`       | Whether a media query matches                                                        |
+| `useNarrowerThan.ts`     | Whether an element is narrower than a width                                          |
+| `useScrollGutter.ts`     | Publishes a scroller's gutter width, so the answer column lines up with the chat box |
+| `useRunNotifications.ts` | A system notification when a long run ends while Flow is in the background           |

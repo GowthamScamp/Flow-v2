@@ -1,0 +1,33 @@
+# backend/tests
+
+The backend's pytest suite, about 2,200 tests. It runs offline: models are scripted
+(`ollama_fakes.py`, `research_fakes.py`, recordings in `fixtures/llm/`), search is mocked, and
+`test_data_isolation.py` makes sure no test can touch real user data.
+
+```powershell
+backend/.venv/Scripts/python.exe -m pytest backend/tests -q -W error
+backend/.venv/Scripts/python.exe -m pytest backend/tests/test_research_engine.py -q   # one file
+```
+
+Tests marked `live` contact real services and only run when enabled; they live in
+[`../live_tests/`](../live_tests/README.md). A few tests are Windows-only (Job Objects, ConPTY)
+and skip elsewhere.
+
+## Where to look
+
+| Area                             | Files                                                                                                                                                                                                                                                                                                              |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Agent loop and harness           | `test_loop.py`, `test_agent_loop_calls.py`, `test_coding_run.py`, `test_context_compaction.py`, `test_stuck_detection.py`, `test_steering*.py`, `test_harness_recovery.py`, `test_verification_scope.py`                                                                                                           |
+| Coding tools and safety          | `test_fs_tools.py`, `test_exec_tools.py`, `test_edit_matching.py`, `test_jail_and_policy.py`, `test_command_*.py`, `test_workspace_safety_matrix.py`, `test_protected_paths.py`, `test_permission_modes.py`, `test_tool_permissions.py`, `test_background_commands.py`, `test_rewind.py`, `test_turn_snapshots.py` |
+| Code graph                       | `test_codegraph*.py`, `test_code_graph_tool.py`, `test_repo_map.py`                                                                                                                                                                                                                                                |
+| Research                         | `test_research_*.py`, `test_web_search_*.py`, `test_search_*.py`, `test_report_citations.py`                                                                                                                                                                                                                       |
+| Chat, library and memory         | `test_chat_*.py`, `test_library_*.py`, `test_rag_*.py`, `test_memory*.py`, `test_qdrant_vector.py`, `test_vector_local_backend.py`                                                                                                                                                                                 |
+| Providers and models             | `test_ollama_*.py`, `test_openrouter_client.py`, `test_openai_compatible_client.py`, `test_provider_*.py`, `test_llm_*.py`, `test_reasoning_*.py`, `test_model_capabilities.py`, `test_local_inference.py`                                                                                                         |
+| API and transport                | `test_api_v1.py`, `test_ws*.py`, `test_server.py`, `test_static_frontend.py`, `test_auth_fail_closed.py`                                                                                                                                                                                                           |
+| Settings, storage and migrations | `test_settings_store.py`, `test_*migration*.py`, `test_typed_config.py`, `test_retention_regressions.py`                                                                                                                                                                                                           |
+| Security, logging and errors     | `test_security_gate.py`, `test_logging_redaction.py`, `test_diagnostics_logging.py`, `test_error_boundaries.py`, `test_safety_hardening.py`                                                                                                                                                                        |
+| Usage                            | `test_usage_ledger.py`, `test_usage_summary.py`                                                                                                                                                                                                                                                                    |
+| Packaging and licences           | `test_selfcheck.py`, `test_third_party_notices.py`, `test_import_boundaries.py`                                                                                                                                                                                                                                    |
+
+Helpers: `conftest.py` (import path), `links.py` (directory links without elevation),
+`ollama_fakes.py` and `research_fakes.py` (scripted models).
