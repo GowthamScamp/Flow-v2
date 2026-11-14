@@ -16,8 +16,8 @@ settings and the provider profile -- keys stay in the credential store):
     python -m evals.research.score --profile <provider-profile-id> \\
         [--preset standard|deep] [--limit 5] [--legacy] [--out results.json]
 
-``--preset`` is one of the two timed modes (ADR-040): Standard answers in the
-chat within 60 s, Deep writes a detailed report within 180 s. ``--legacy``
+``--preset`` is one of the two modes (ADR-058): Standard does moderate
+research within a 240 s ceiling, Deep researches in depth within 600 s. ``--legacy``
 runs the single research loop that preceded the staged engine, for the
 before/after comparison. Spend is bounded by the mode's cost cap per
 question; keep runs small.

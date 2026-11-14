@@ -1679,6 +1679,10 @@ function projectForNewConversation(): { project_id?: string } {
   const id = projects.draftProjectId;
   if (!id) return {};
   projects.setDraftProject(null);
+  // A project deleted since this screen opened (Back to its `?in=` link):
+  // the screen already shows no project, so the conversation starts outside
+  // one instead of its first message failing with "project not found".
+  if (projects.projects && !projects.projects.some((project) => project.id === id)) return {};
   return { project_id: id };
 }
 

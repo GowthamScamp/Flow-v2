@@ -14,7 +14,7 @@ Scenarios:
   called. Rolling the turn back restores every file byte for byte.
 * research-limited: no search provider and no fallback; a run completes and
   is labelled limited sources.
-* research-deep: Deep mode with web search, within its 180 s; the
+* research-deep: Deep mode with web search, within its 600 s ceiling; the
   verification summary and stage timings are recorded.
 * research-resume: a run stopped while it searches resumes and delivers.
 

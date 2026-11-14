@@ -984,6 +984,8 @@ Short ADR-style records of significant choices made during the production overha
 - **Consequences:** answers are bounded in time and cost and always cited or labelled as model
   knowledge. Research can no longer pause for a plan, and site rules are no longer offered per run
   (the tools' source policy remains for chat and coding).
+- **Superseded in part by ADR-058 (2026-11-09):** the stage timings. Depth is set by the work, and
+  each stage ends when its work is done; 240 s (Standard) and 600 s (Deep) are ceilings, not targets.
 
 ## ADR-041 — Projects belong to every mode
 

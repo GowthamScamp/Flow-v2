@@ -1018,8 +1018,9 @@ class AgentLoop:
         cancel: CancelToken | None = None,
         max_turns: int | None = None,
     ) -> AsyncGenerator[AgentEvent, None]:
-        # A verification round gets what its turn left of the budget, not a
-        # fresh one (batch 6: one run reached 40 steps and 455k tokens).
+        # ``max_turns`` caps this turn below the budget, for a caller that
+        # wants it. The app's verification rounds each get the full budget: a
+        # shared one was measured and cost a task (docs/evals/2026-11-09).
         limit = (
             self._budget.max_turns
             if max_turns is None

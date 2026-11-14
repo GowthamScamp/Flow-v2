@@ -217,8 +217,16 @@ test.describe("accessibility", () => {
           .waitFor({ timeout: 30_000 });
       });
       // The scripted run may already have finished: research no longer waits.
+      // It can also finish between the look and the click, taking the button
+      // with it (B-203), so a missed click fails only if the button is still there.
       const stop = page.locator(".composer-stop");
-      if (await stop.isVisible()) await stop.click();
+      if (await stop.isVisible()) {
+        try {
+          await stop.click({ timeout: 5_000 });
+        } catch (error) {
+          if (await stop.isVisible()) throw error;
+        }
+      }
       await waitForRunToFinish(page, 60_000);
 
       await check("approval-dialog", async () => {

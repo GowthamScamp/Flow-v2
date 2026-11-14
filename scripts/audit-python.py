@@ -16,8 +16,12 @@ AUDIT = ROOT / ".test-runtime" / "security-audit"
 #: no Flow module imports it, fastembed's image models are unused, and the PDF
 #: export escapes all text, so no `<img>` reaches reportlab. The two added on
 #: 2026-10-31 (PYSEC-2026-4327, raw P;2L/P;4L decoding; PYSEC-2026-4332, JPEG
-#: draft scaling) are image decoders too (B-145). Drop these when fastembed
-#: allows Pillow 13.
+#: draft scaling) are image decoders too (B-145). The three added on 2026-11-14
+#: (PYSEC-2026-4363 and CVE-2026-128067, the libtiff TIFF encoder;
+#: CVE-2026-128066, TIFF and EXIF directory parsing) need Pillow to save or open
+#: a TIFF: attachments accept only PNG, JPEG, GIF and WebP by signature and send
+#: them to the model undecoded, and PDFs are read for their text alone. Drop
+#: these when fastembed allows Pillow 13.
 ACCEPTED = [
     "CVE-2026-112390",
     "CVE-2026-112391",
@@ -58,6 +62,9 @@ ACCEPTED = [
     "GHSA-78g4-xqwv-q3g8",
     "PYSEC-2026-4327",
     "PYSEC-2026-4332",
+    "PYSEC-2026-4363",
+    "CVE-2026-128066",
+    "CVE-2026-128067",
 ]
 
 if __name__ == "__main__":

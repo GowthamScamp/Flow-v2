@@ -1,4 +1,4 @@
-"""The staged research engine (ADR-040): Standard within 60 s, Deep within 180.
+"""The staged research engine (ADR-040, ADR-058): each stage within its ceiling.
 
 A scripted model answers by role (router, planner, evidence, writer...), a
 fake search engine returns pages with passages, and a scaled-down preset runs

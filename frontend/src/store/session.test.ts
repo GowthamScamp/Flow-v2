@@ -1,5 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { backend } from "../api/client";
+import type { ProjectSummary } from "../api/types";
+import { useProjects } from "./projects";
 import { reduce, useSession } from "./session";
 
 vi.mock("../api/client", () => ({
@@ -430,3 +432,59 @@ describe("the open conversation's project (B-198)", () => {
     expect(useSession.getState().projectId).toBeNull();
   });
 });
+
+describe("the project a new conversation joins (B-202)", () => {
+  const createSession = vi.mocked(backend.createSession);
+
+  beforeEach(() => {
+    createSession.mockClear();
+    useSession.getState().startConversation("chat");
+    useSession.getState().setTransportEnabled(true);
+  });
+
+  afterEach(() => {
+    useSession.getState().setTransportEnabled(false);
+    useProjects.setState({ projects: null, draftProjectId: null });
+  });
+
+  it("is the project its screen was opened in", async () => {
+    useProjects.setState({ projects: [project("p1")], draftProjectId: "p1" });
+
+    await useSession.getState().ensureSession();
+
+    expect(createSession).toHaveBeenCalledWith(expect.objectContaining({ project_id: "p1" }));
+    expect(useProjects.getState().draftProjectId).toBeNull();
+  });
+
+  it("is none when that project was deleted since, instead of the first message failing", async () => {
+    useProjects.setState({ projects: [project("p1")], draftProjectId: "gone" });
+
+    await useSession.getState().ensureSession();
+
+    expect(createSession).toHaveBeenCalledTimes(1);
+    expect(createSession).not.toHaveBeenCalledWith(
+      expect.objectContaining({ project_id: expect.anything() }),
+    );
+    expect(useSession.getState().sessionId).toBe("new-session");
+  });
+
+  it("is still sent while the project list has not loaded, for the server to check", async () => {
+    useProjects.setState({ projects: null, draftProjectId: "p1" });
+
+    await useSession.getState().ensureSession();
+
+    expect(createSession).toHaveBeenCalledWith(expect.objectContaining({ project_id: "p1" }));
+  });
+});
+
+function project(id: string): ProjectSummary {
+  return {
+    id,
+    name: `Project ${id}`,
+    instructions: "",
+    created_at: 0,
+    updated_at: 0,
+    session_count: 0,
+    origin_mode: "chat",
+  };
+}

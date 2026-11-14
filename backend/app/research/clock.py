@@ -1,11 +1,11 @@
 """The research run's clock: stage deadlines measured from the user's message.
 
-Standard answers within 60 seconds and Deep within 180 (the owner's
-architecture, 2026-10-30). Each stage has a point on the clock by which it
-ends; work still running then is cancelled and the stage's fallback -- a
-result computed without the model, or with what already came back -- stands
-in. A timeout makes a result thinner; it never fails the run. Stop cancels the
-stage at once.
+The clock is a ceiling, not a schedule (ADR-058): a stage ends as soon as its
+work is done, and at the latest by its point on the clock -- Standard's last
+stage by 215 s of a 240 s budget, Deep's by 575 s of 600 (presets.py). Work
+still running then is cancelled and the stage's fallback -- a result computed
+without the model, or with what already came back -- stands in. A timeout
+makes a result thinner; it never fails the run. Stop cancels the stage at once.
 """
 
 from __future__ import annotations

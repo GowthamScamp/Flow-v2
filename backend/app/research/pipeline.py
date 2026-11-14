@@ -3,8 +3,9 @@
     question
       -> S0/D0 route (one small model call): chat, a follow-up the evidence
          already collected answers, or research
-      -> research: the staged engine (research/engine.py), Standard within
-         60 seconds or Deep within 180 (the owner's architecture, 2026-10-30)
+      -> research: the staged engine (research/engine.py). Standard does
+         moderate research and Deep goes deep; each stage ends when its work
+         is done, within a ceiling of 240 or 600 seconds (ADR-058)
       -> the answer in the chat, or a report in the report panel with a
          summary in the chat, by the output format the user chose
 

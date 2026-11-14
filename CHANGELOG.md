@@ -7,6 +7,14 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
 
 ## [Unreleased]
 
+### Fixed (final verification, 2026-11-14)
+
+- A new conversation opened for a project that was deleted afterwards (Back to its link) starts
+  outside any project, as its screen shows, instead of its first message failing with "project not
+  found" (B-202).
+- Code comments, the research eval's notes and the live-acceptance script no longer quote the old
+  60 s / 180 s research limits; ADR-040 now points to ADR-058, which replaced its timings.
+
 ### Fixed (owner's use of the installed app, 2026-11-14)
 
 - The model's ready dot, the web search chip, the "healthy" labels in Settings and the connected
