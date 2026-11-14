@@ -98,6 +98,7 @@ class ErrorCode(StrEnum):
     RUN_TOOLS_FAILED = "run_tools_failed"
     RUN_FINALIZATION_FAILED = "run_finalization_failed"
     RUN_NOT_FOUND = "run_not_found"
+    RUN_STUCK = "run_stuck"
     TOOL_OUTPUT_NOT_FOUND = "tool_output_not_found"
     RUN_PERSISTENCE_UNAVAILABLE = "run_persistence_unavailable"
     SEARCH_DEGRADED = "search_degraded"
@@ -170,6 +171,11 @@ _MESSAGES: dict[ErrorCode, tuple[str, str]] = {
         "The run stopped at its step or context limit.",
         "Send another message to continue, narrow the task, or raise Maximum agent "
         "turns or Context window in Settings → Agent.",
+    ),
+    ErrorCode.RUN_STUCK: (
+        "The run stopped because it was going round in circles.",
+        "Tell it what it keeps missing or how to go on, or narrow the task. What it "
+        "changed is still in place, and Undo restores the files.",
     ),
     ErrorCode.RUN_TOOLS_FAILED: (
         "The run stopped because every tool call failed for several rounds.",

@@ -38,6 +38,18 @@ ToolDecision = Literal[
 ]
 
 
+@dataclass(frozen=True)
+class FileWritten:
+    """A file a call left changed, and what it now holds (B-207)."""
+
+    #: The resolved path, case-folded where the file system ignores case: the same
+    #: file has one key however the model wrote its path.
+    key: str
+    #: The path as the call named it, for messages.
+    path: str
+    sha256: str
+
+
 @dataclass
 class ToolResult:
     ok: bool
@@ -51,6 +63,9 @@ class ToolResult:
     # Not ok, but the tool did its job: what it ran reported a failure, like a test
     # run with failing tests. That is news for the model, not a call to correct.
     ran: bool = False
+    # The files the call wrote: how the loop tells a file put back exactly as it
+    # was (agent/stuck.py).
+    wrote: tuple[FileWritten, ...] = ()
 
     @classmethod
     def success(cls, output: str) -> ToolResult:

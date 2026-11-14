@@ -64,6 +64,17 @@ describe("how a run's end is named (B-206)", () => {
     expect(screen.queryByText(/model provider returned an error/i)).toBeNull();
   });
 
+  it("says a run stopped going round in circles (B-208)", () => {
+    showError({
+      code: "run_stuck",
+      message:
+        "Stopped going round in circles: changing value.txt back to what it held when run_tests last failed, and seeing it fail the same way again.",
+    });
+
+    expect(screen.getByText("The run stopped going round in circles")).toBeInTheDocument();
+    expect(screen.queryByText(/model provider returned an error/i)).toBeNull();
+  });
+
   it("still names a provider failure as one", () => {
     showError({ code: "provider_server_error", message: "HTTP 500" });
 

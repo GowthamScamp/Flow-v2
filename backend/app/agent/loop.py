@@ -49,6 +49,7 @@ from ..tools.base import (
     ToolOutputCallback,
     ToolResult,
 )
+from ..tools.code.run_tests import looks_like_test_command
 from ..tools.registry import ToolRegistry
 from ..usage import (
     CallModel,
@@ -80,7 +81,7 @@ from .events import (
 )
 from .flags import HarnessFlags
 from .plan import PlanStore
-from .stuck import REPLAN_NUDGE, StuckDetector
+from .stuck import REPLAN_NUDGE, STOPPED_GOING_ROUND, StuckDetector
 from .tokens import TokenCounter
 
 #: Thinking kept beside an answer for the transcript; longer traces are cut.
@@ -127,6 +128,32 @@ _ANSWER_NOW_NUDGE = (
 _STATE_CHANGING = frozenset(
     {"write_file", "edit_file", "run_command", "run_tests", "git"}
 )
+#: Tools that may change files without saying which: what they ran could write
+#: anything (B-207).
+_OPAQUE = frozenset({"run_command", "git", "command_status"})
+
+
+def _as_check(name: str, arguments: str | None) -> tuple[str | None, bool]:
+    """How a call bears on telling files put back as they were (B-207): the check
+    it runs, if it runs one, and whether it may have changed files unseen.
+
+    ``run_tests`` is a check. So is ``run_command`` running a test runner and
+    nothing else, as small models often do; any other command may have written
+    anything.
+    """
+
+    if name == "run_tests":
+        return _call_key(name, arguments), False
+    if name == "run_command":
+        args = _display_args(arguments)
+        command = args.get("command")
+        if (
+            isinstance(command, str)
+            and not args.get("background")
+            and looks_like_test_command(command.strip())
+        ):
+            return _call_key(name, arguments), False
+    return None, name in _OPAQUE
 
 
 def _as_plain_text(messages: list[ChatMessage]) -> list[ChatMessage]:
@@ -1041,7 +1068,8 @@ class AgentLoop:
         continuing: ChatMessage | None = None
         repeats: dict[str, int] = {}
         stuck = StuckDetector(
-            can_change=any(self._tools.get(name) for name in _STATE_CHANGING)
+            can_change=any(self._tools.get(name) for name in _STATE_CHANGING),
+            revisits=self._flags.revisits,
         )
         # The reply's time on the web is up (chat): from here on the model is
         # asked without tools, so it answers instead of searching again.
@@ -1358,6 +1386,9 @@ class AgentLoop:
                     # The workspace changed: the same read or test may now
                     # answer differently.
                     repeats.clear()
+                check, opaque = _as_check(
+                    self._tools.resolve_name(call.name), call.arguments
+                )
                 stuck.note_call(
                     call.name,
                     repeated=repeated,
@@ -1365,6 +1396,11 @@ class AgentLoop:
                     ran=tool_result.ran,
                     error=tool_result.error,
                     changes_state=call.name in _STATE_CHANGING,
+                    check=check,
+                    wrote=tool_result.wrote,
+                    # A command still running in the background may be writing
+                    # files as this goes on.
+                    opaque=opaque or bool(self._tools.context.background.running()),
                 )
 
                 if tool_result.ok:
@@ -1469,11 +1505,16 @@ class AgentLoop:
     async def _stop_going_round(self, problem: str) -> AsyncIterator[AgentEvent]:
         """End a run that was told it was stuck, and is still stuck."""
         summary = (
-            f"I stopped because I was going round in circles: {problem}. What I "
-            "changed so far is still in place. Tell me how you would like to go on."
+            f"{STOPPED_GOING_ROUND}: {problem}. What I changed so far is still in "
+            "place. Tell me how you would like to go on."
         )
         self._history.append(ChatMessage(role="assistant", content=summary))
         yield TextDeltaEvent(delta=summary)
+        # As the budget's stop does (B-208): the turn ends here. Without it the
+        # automatic checks ran next and sent the run straight back to work.
+        yield ErrorEvent(
+            message=f"Stopped going round in circles: {problem}.", code="run_stuck"
+        )
         yield StateEvent(state="done")
         yield TurnEndEvent()
 

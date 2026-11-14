@@ -11,6 +11,7 @@ from ..base import Tool, ToolContext, ToolResult
 from .diff import (
     WriteConflictError,
     atomic_write_text,
+    file_written,
     read_snapshot,
     record_file_checkpoint,
     unified_diff,
@@ -119,6 +120,8 @@ class WriteFileTool(Tool):
             after_sha256=new_hash,
         )
         suffix = f" Warning: {checkpoint_error}." if checkpoint_error else ""
-        return ToolResult.success(
-            f"{verb} {rel} ({lines} lines, sha256 {new_hash}).{suffix}"
+        return ToolResult(
+            ok=True,
+            output=f"{verb} {rel} ({lines} lines, sha256 {new_hash}).{suffix}",
+            wrote=(file_written(path, rel, new_hash),),
         )

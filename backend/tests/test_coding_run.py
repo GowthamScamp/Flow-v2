@@ -244,6 +244,65 @@ def test_ollamas_durations_are_nanoseconds() -> None:
     assert _seconds(-1) is None
 
 
+#: Fails whatever value.txt holds, and says so the same way each time for each value.
+_ALWAYS_FAILS = (
+    "import pathlib, sys\n"
+    "value = pathlib.Path('value.txt').read_text().strip()\n"
+    "print(f'FAILED test_value - expected the median, got {value}')\n"
+    "sys.exit(1)\n"
+)
+
+
+def _back_and_forth() -> list[MockTurn]:
+    """The final verification's real-server run, in miniature (B-207): the same
+    file rewritten between two versions, the tests run after each."""
+
+    turns: list[MockTurn] = []
+    for n, value in enumerate(["A", "B", "A", "B"]):
+        turns.append(_call(f"w{n}", "write_file", file_path="value.txt", content=value))
+        turns.append(_call(f"t{n}", "run_tests", command="python check.py"))
+    return [*turns, MockTurn(text="Done.")]
+
+
+async def test_files_put_back_and_failing_again_end_the_turn_and_its_checks(
+    tmp_path: Path,
+) -> None:
+    from app.agent.stuck import STOPPED_GOING_ROUND
+
+    (tmp_path / "check.py").write_text(_ALWAYS_FAILS, encoding="utf-8")
+    run, reports = _setup(tmp_path, _back_and_forth())
+
+    events = await _events(run, "Make the check pass.")
+
+    errors = [event for event in events if event.type == "error"]
+    assert [error.code for error in errors] == ["run_stuck"]
+    assert "value.txt" in errors[0].message
+    text = "".join(event.delta for event in events if event.type == "text_delta")
+    assert STOPPED_GOING_ROUND in text
+    # Told after the first return to A, stopped after the second to B: all four
+    # writes and runs happened, and the "Done." turn never did.
+    assert sum(event.type == "tool_result" for event in events) == 8
+    assert "Done." not in text
+    # B-208: a stopped run is not sent straight back to work by its checks.
+    assert reports == []
+    assert sum(event.type == "turn_end" for event in events) == 1
+
+
+async def test_without_the_revisit_check_the_same_run_goes_on(tmp_path: Path) -> None:
+    (tmp_path / "check.py").write_text(_ALWAYS_FAILS, encoding="utf-8")
+    run, reports = _setup(
+        tmp_path, _back_and_forth(), flags=HarnessFlags(revisits=False)
+    )
+
+    events = await _events(run, "Make the check pass.")
+
+    assert not any(event.type == "error" for event in events)
+    assert "Done." in "".join(
+        event.delta for event in events if event.type == "text_delta"
+    )
+    assert reports, "the checks ran after the turn, as they do"
+
+
 async def test_a_turn_can_be_given_fewer_steps_than_the_budget(tmp_path: Path) -> None:
     from app.agent.budget import Budget
 

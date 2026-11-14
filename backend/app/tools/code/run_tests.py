@@ -140,7 +140,7 @@ class RunTestsTool(Tool):
             and bool(ctx.allowed_commands)
             and command_allowlisted(command, ctx.allowed_commands, workspace=workspace)
         )
-        is_known = raw in _KNOWN or _looks_like_known_test_command(command)
+        is_known = raw in _KNOWN or looks_like_test_command(command)
         if policy.always_ask:
             gate = await gate_unrecognized_command(
                 ctx,
@@ -253,7 +253,10 @@ _TEST_COMMANDS = (
 )
 
 
-def _looks_like_known_test_command(command: str) -> bool:
+def looks_like_test_command(command: str) -> bool:
+    """A known test runner and nothing else: no shell operator chains another
+    command onto it. The loop also reads such a run_command as a check (B-207)."""
+
     if re.search(r"(?:&&|\|\||[;&|<>`]|\$\(|\r|\n)", command):
         return False
     return any(re.search(pattern, command, re.IGNORECASE) for pattern in _TEST_COMMANDS)

@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 from ...sandbox.jail import ensure_still_in_jail
 
 if TYPE_CHECKING:
-    from ..base import ToolContext
+    from ..base import FileWritten, ToolContext
 
 _MAX_DIFF_LINES = 400
 
@@ -38,6 +38,15 @@ class FileSnapshot:
 
 def content_hash(content: str) -> str:
     return hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
+def file_written(path: Path, rel: str, sha256: str) -> FileWritten:
+    """What a write tool reports it left in ``path`` (B-207): one key per file,
+    however its path was spelled."""
+
+    from ..base import FileWritten
+
+    return FileWritten(key=os.path.normcase(str(path)), path=rel, sha256=sha256)
 
 
 def normalized_newlines(text: str) -> str:

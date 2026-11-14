@@ -95,9 +95,14 @@ Checked on real Windows paths (`test_workspace_safety_matrix.py`, `test_command_
 
 ## Getting unstuck
 
-`agent/stuck.py` watches for the same failure three times, a repeated call, and ten steps with nothing changed. It tells the
-model once what it is doing, and stops the run the second time. A failing test is not a loop: that is the work going as it
-should (ADR-050).
+`agent/stuck.py` watches for the same failure three times, a repeated call, ten steps with nothing changed, and a check
+failing the same way again after the files it ran on were changed and put back exactly as they were (ADR-061). It tells the
+model once what it is doing, and stops the run the second time; the stop ends the turn, so the project's checks do not send
+it straight back to work. A failing test is not a loop: that is the work going as it should (ADR-050).
+
+The last of those needs to know what each file holds: `write_file` and `edit_file` report the hash of what they wrote, and a
+check is `run_tests` or a plain test runner run through `run_command`. Any other command, `git`, and anything while a
+background command runs may change files unseen, so after one nothing earlier is taken to match.
 
 ## Keeping local models fast
 
@@ -139,7 +144,7 @@ proves it can be solved. The configurations are:
 
 - `harness`: what the app ships.
 - `bare`: the same model and tools with no safeguards, which is what every claim is measured against.
-- `no-verify` and `with-map`: one thing changed from what ships, to see what it earns or costs.
+- `no-verify`, `with-map` and `no-revisits`: one thing changed from what ships, to see what it earns or costs.
 
 Three tasks (`py-large-*`) grow to about 220 Python files, because a repository of a dozen files cannot show what knowing the
 layout is worth. Compare setups run by run, on the same task and seed, and not only by their totals: the first totals here

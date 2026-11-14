@@ -29,6 +29,9 @@ class HarnessFlags:
     edit_matching: bool = True
     #: Noticing a run going round in circles, then telling it, then stopping it.
     stuck_detection: bool = True
+    #: Part of that: a check failing the same way again after the files it ran on
+    #: were changed and put back exactly as they were (B-207, ADR-061).
+    revisits: bool = True
 
 
 #: The same model and tools with no safeguards: what every claim is measured
@@ -41,6 +44,7 @@ BARE_LOOP = HarnessFlags(
     recovery=False,
     edit_matching=False,
     stuck_detection=False,
+    revisits=False,
 )
 
 __all__ = ["BARE_LOOP", "HarnessFlags"]

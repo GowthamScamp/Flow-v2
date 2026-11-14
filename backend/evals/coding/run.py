@@ -208,6 +208,7 @@ async def run_one(
         # One thing changed from what ships, to see what it earns or costs.
         "no-verify": HarnessFlags(verification=False),
         "with-map": HarnessFlags(repo_map=True),
+        "no-revisits": HarnessFlags(revisits=False),
     }.get(config, HarnessFlags())
     seed = SEED_BASE + repeat
     parent = Path(tempfile.mkdtemp(prefix=f"flow-eval-{task.id}-"))
@@ -346,8 +347,14 @@ async def run_one(
                     done.seconds = event.duration_ms / 1000
             elif kind == "error":
                 trace.errors.append(f"{event.code}: {event.message}"[:300])
-                if event.message.startswith("budget limit reached"):
+                if event.code == "run_budget_reached" or event.message.startswith(
+                    "budget limit reached"
+                ):
                     trace.outcome = "budget"
+                elif event.code == "run_stuck":
+                    # Stopped by a safeguard, not a claim the work is done: as a
+                    # finish, a failure there would count as a false one.
+                    trace.outcome = "stuck"
                 else:
                     trace.outcome = f"error:{event.code}"
             elif kind == "turn_end" and event.stopped:
@@ -477,7 +484,7 @@ async def main() -> None:
     tasks = load_tasks([n for n in args.tasks.split(",") if n] or None)
     configs = [name for name in args.configs.split(",") if name]
     for config in configs:
-        if config not in {"harness", "bare", "no-verify", "with-map"}:
+        if config not in {"harness", "bare", "no-verify", "with-map", "no-revisits"}:
             raise SystemExit(f"Unknown configuration: {config}")
     profile = ProviderProfile(
         id="eval",

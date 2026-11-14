@@ -12,6 +12,7 @@ from ..base import Tool, ToolContext, ToolResult
 from .diff import (
     WriteConflictError,
     atomic_write_text,
+    file_written,
     read_snapshot,
     record_file_checkpoint,
     unified_diff,
@@ -217,6 +218,9 @@ class EditFileTool(Tool):
             if changed is not None
             else ""
         )
-        return ToolResult.success(
-            f"Edited {rel} ({where} replaced, sha256 {new_hash}).{suffix}{region}"
+        summary = f"Edited {rel} ({where} replaced, sha256 {new_hash})."
+        return ToolResult(
+            ok=True,
+            output=f"{summary}{suffix}{region}",
+            wrote=(file_written(path, rel, new_hash),),
         )

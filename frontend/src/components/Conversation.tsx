@@ -644,6 +644,7 @@ function errorTitle(code: string | undefined): string | null {
   if (!code) return null;
   // The run's own limits and safeguards, not the provider (B-206).
   if (code === "run_budget_reached") return "The run stopped at its limit";
+  if (code === "run_stuck") return "The run stopped going round in circles";
   if (code === "run_tools_failed") return "The tool calls kept failing";
   if (code === "empty_response") return "The model returned an empty answer";
   if (code.includes("rate_limit")) return "The model provider is rate-limiting requests";
