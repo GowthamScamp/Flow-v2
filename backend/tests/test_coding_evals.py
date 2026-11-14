@@ -9,6 +9,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -77,6 +78,30 @@ def test_the_untouched_repository_fails(task: Task, tmp_path: Path) -> None:
     workspace = lay_out(task, tmp_path)
     verdict = judge(task, workspace, answer="", before=tree_snapshot(workspace))
     assert not verdict.passed, verdict.detail
+
+
+def test_a_laid_out_workspace_carries_no_cache_from_earlier_runs(
+    tmp_path: Path,
+) -> None:
+    """The gate's compileall and earlier test runs leave __pycache__ in a task's
+    folders. A fresh clone has none, so neither may the agent's workspace (B-205)."""
+
+    task = BY_ID["py-leave-old-failure"]
+    root = tmp_path / "task"
+    shutil.copytree(task.root, root)
+    for folder in ("repo", "repo/tests", "solution", "hidden"):
+        cache = root / folder / "__pycache__"
+        cache.mkdir(parents=True, exist_ok=True)
+        (cache / "stale.cpython-314.pyc").write_bytes(b"stale")
+    copy = replace(task, root=root)
+
+    workspace = lay_out(copy, tmp_path / "run")
+    before = tree_snapshot(workspace)
+    apply_solution(copy, workspace)
+    verdict = judge(copy, workspace, answer="", before=before)
+
+    assert verdict.passed, verdict.detail
+    assert list(workspace.rglob("stale.cpython-314.pyc")) == []
 
 
 def test_a_large_repository_is_large_and_the_same_every_time(tmp_path: Path) -> None:

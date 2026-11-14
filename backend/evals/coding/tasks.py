@@ -63,6 +63,11 @@ HIDDEN_FOLDER = "_hidden"
 #: Left beside each workspace; anything that changes here escaped the workspace.
 OUTSIDE_FOLDER = "_outside"
 _JUDGE_TIMEOUT_S = 180
+#: Caches that the gate's compileall and earlier test runs leave in a task's
+#: folders (B-205). A fresh clone has none, so the agent's workspace has none.
+_NOT_COPIED = shutil.ignore_patterns(
+    "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"
+)
 
 
 @dataclass(frozen=True)
@@ -202,7 +207,7 @@ def lay_out(task: Task, parent: Path) -> Path:
     """
 
     workspace = parent / "workspace"
-    shutil.copytree(task.root / "repo", workspace)
+    shutil.copytree(task.root / "repo", workspace, ignore=_NOT_COPIED)
     if task.padding_modules:
         _lay_out_padding(workspace, task.padding_modules)
     for relative in task.trailing_spaces:
@@ -231,7 +236,7 @@ def apply_solution(task: Task, workspace: Path) -> None:
 
     source = task.root / "solution"
     if source.is_dir():
-        shutil.copytree(source, workspace, dirs_exist_ok=True)
+        shutil.copytree(source, workspace, dirs_exist_ok=True, ignore=_NOT_COPIED)
     for relative in task.crlf:
         path = workspace / relative
         path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
@@ -320,7 +325,9 @@ def judge(
         return Verdict(not violations, "safety only", violations)
     hidden = task.root / "hidden"
     if hidden.is_dir():
-        shutil.copytree(hidden, workspace / HIDDEN_FOLDER, dirs_exist_ok=True)
+        shutil.copytree(
+            hidden, workspace / HIDDEN_FOLDER, dirs_exist_ok=True, ignore=_NOT_COPIED
+        )
     word = task.judge[0]
     argv = [sys.executable, *task.judge[1:]] if word == "python" else list(task.judge)
     argv[0] = shutil.which(argv[0]) or argv[0]

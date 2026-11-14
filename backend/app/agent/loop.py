@@ -1436,7 +1436,8 @@ class AgentLoop:
                         message=(
                             f"Stopped after {rounds} round{'s' if rounds != 1 else ''} "
                             "in which every tool call failed."
-                        )
+                        ),
+                        code="run_tools_failed",
                     )
                     yield StateEvent(state="done")
                     yield TurnEndEvent()
@@ -1480,7 +1481,11 @@ class AgentLoop:
         summary = self._budget.graceful_summary(reason)
         self._history.append(ChatMessage(role="assistant", content=summary))
         yield TextDeltaEvent(delta=summary)
-        yield ErrorEvent(message=f"budget limit reached: {reason}")
+        # Its own code (B-206): as run_error it read "The model provider returned
+        # an error", after the summary had said the run stopped at its limit.
+        yield ErrorEvent(
+            message=f"budget limit reached: {reason}", code="run_budget_reached"
+        )
         yield StateEvent(state="done")
         yield TurnEndEvent()
 

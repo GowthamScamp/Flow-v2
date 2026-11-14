@@ -81,6 +81,8 @@ async def test_max_turns_stops_gracefully():
     assert any(
         e.type == "error" and "budget limit reached" in e.message for e in events
     )
+    # Its own code (B-206): as run_error it was shown as a provider failure.
+    assert [e.code for e in events if e.type == "error"] == ["run_budget_reached"]
     # Graceful: the user still gets a human summary, not just an error code.
     text = "".join(e.delta for e in events if e.type == "text_delta")
     assert "safety limit" in text

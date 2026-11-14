@@ -196,10 +196,15 @@ async def test_the_breaker_does_not_blame_the_model_for_refused_calls() -> None:
     )
 
     errors = [
-        event.message async for event in loop.run_turn("Go.") if event.type == "error"
+        (event.message, event.code)
+        async for event in loop.run_turn("Go.")
+        if event.type == "error"
     ]
 
-    assert errors == ["Stopped after 1 round in which every tool call failed."]
+    # Its own code (B-206): as run_error it was shown as a provider failure.
+    assert errors == [
+        ("Stopped after 1 round in which every tool call failed.", "run_tools_failed")
+    ]
 
 
 # -- what each model call is booked as (B-078) ---------------------------------

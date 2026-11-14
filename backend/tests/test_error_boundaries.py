@@ -61,6 +61,27 @@ def test_wire_errors_preserve_the_provider_failure_code():
     assert events[0][1]["hint"]
 
 
+@pytest.mark.parametrize(
+    ("code", "advice"),
+    [
+        ("run_budget_reached", "Maximum agent turns"),
+        ("run_tools_failed", "Permissions & sandbox"),
+        ("empty_response", "Maximum output tokens"),
+    ],
+)
+def test_the_runs_own_stops_keep_their_codes_on_the_wire(code, advice):
+    """B-206: the step budget and the failing-tools breaker reached the app as
+    run_error, shown as "The model provider returned an error", and an empty
+    answer as internal_error, with a hint to collect diagnostics."""
+
+    from app.agent.events import ErrorEvent
+    from app.protocol import canonical_event_payloads
+
+    payload = canonical_event_payloads(ErrorEvent(message="stopped", code=code))[0][1]
+    assert payload["code"] == code
+    assert advice in payload["hint"]
+
+
 def test_no_backend_exception_is_silently_discarded():
     failures = []
     for path in (Path(__file__).parents[1] / "app").rglob("*.py"):

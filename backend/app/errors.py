@@ -29,6 +29,7 @@ class ErrorCode(StrEnum):
     DOCUMENT_NOT_FOUND = "document_not_found"
     DOCUMENT_UNREADABLE = "document_unreadable"
     EMPTY_PROMPT = "empty_prompt"
+    EMPTY_RESPONSE = "empty_response"
     ENTRY_EXISTS = "entry_exists"
     ENTRY_NOT_FOUND = "entry_not_found"
     ENTRY_UNAVAILABLE = "entry_unavailable"
@@ -91,8 +92,10 @@ class ErrorCode(StrEnum):
     RESEARCH_PLAN_NOT_PENDING = "research_plan_not_pending"
     RESEARCH_RESUME_FAILED = "research_resume_failed"
     RUN_ERROR = "run_error"
+    RUN_BUDGET_REACHED = "run_budget_reached"
     RUN_CANCELLED = "run_cancelled"
     RUN_FAILED = "run_failed"
+    RUN_TOOLS_FAILED = "run_tools_failed"
     RUN_FINALIZATION_FAILED = "run_finalization_failed"
     RUN_NOT_FOUND = "run_not_found"
     TOOL_OUTPUT_NOT_FOUND = "tool_output_not_found"
@@ -160,6 +163,23 @@ _MESSAGES: dict[ErrorCode, tuple[str, str]] = {
     ErrorCode.PATH_OUTSIDE_WORKSPACE: (
         "The requested path is outside the workspace.",
         "Select a path inside the configured workspace.",
+    ),
+    # The run's own limits and safeguards, not the provider (B-206): they used
+    # to arrive as run_error, which reads as a provider failure.
+    ErrorCode.RUN_BUDGET_REACHED: (
+        "The run stopped at its step or context limit.",
+        "Send another message to continue, narrow the task, or raise Maximum agent "
+        "turns or Context window in Settings → Agent.",
+    ),
+    ErrorCode.RUN_TOOLS_FAILED: (
+        "The run stopped because every tool call failed for several rounds.",
+        "Check the tool results above. A refused tool needs its permission in "
+        "Settings → Permissions & sandbox; otherwise rephrase the request.",
+    ),
+    ErrorCode.EMPTY_RESPONSE: (
+        "The model returned an empty answer.",
+        "Try again, or turn Think off or raise Maximum output tokens in "
+        "Settings → Agent.",
     ),
 }
 

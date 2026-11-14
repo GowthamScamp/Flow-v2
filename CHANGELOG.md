@@ -9,11 +9,16 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
 
 ### Fixed (final verification, 2026-11-14)
 
+- A coding run that reaches its step or context limit says so ("The run stopped at its limit", with
+  how to continue or raise the limit) instead of "The model provider returned an error". The same
+  for a run stopped because every tool call kept failing, and for an empty answer (B-206).
 - A new conversation opened for a project that was deleted afterwards (Back to its link) starts
   outside any project, as its screen shows, instead of its first message failing with "project not
   found" (B-202).
 - Code comments, the research eval's notes and the live-acceptance script no longer quote the old
   60 s / 180 s research limits; ADR-040 now points to ADR-058, which replaced its timings.
+- The coding eval lays out each task without the `__pycache__` folders earlier runs leave in it, so
+  the agent's workspace matches a fresh clone (B-205).
 
 ### Fixed (owner's use of the installed app, 2026-11-14)
 
