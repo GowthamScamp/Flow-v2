@@ -700,6 +700,24 @@ See [UBUNTU.md](UBUNTU.md). Do not cross-compile the Python backend from Windows
 The native pipeline launches the unpacked app, AppImage, and installed Debian
 package and writes `SHA256SUMS-linux.txt`.
 
+### Status of the final verification (2026-11-14, Windows 11 x64, v2.1.3)
+
+The owner's last check before release: every function, and the coding and research agents'
+workflows, verified one step at a time. The app was built and tested at `b473341`.
+
+| Gate | Result |
+| ---- | ------ |
+| Installed app | Matched the release build of `d5ea692` byte for byte (app and backend) before the pass; its log since that build has no warning or error |
+| Architecture review | The agent loop, verification rounds, tool registry and permission gate, and both research stage graphs, read against `docs/CODING_AGENT.md`, `docs/ARCHITECTURE.md` and ADR-058: they match. Found B-202, B-206 and B-207, and six comments that still gave the old 60 s / 180 s research limits |
+| `scripts/verify.py --release` | Every step passed, at `d5ea692` and again at `b473341`: Vitest 745 passed (98 files); backend `pytest -W error` 2208 passed, 6 platform skips, 0 failed |
+| Playwright e2e | Production 66 of 67 and development 29 of 29 on the first fixes; the failure was a test race (B-203), fixed, then the accessibility spec 6 of 6 twice. At `b473341`: smoke, acceptance, console, streaming, accessibility, projects, layout and the Electron shell, 37 of 37 |
+| `audit-node.mjs`, `audit-python.py` | npm: no new advisory. pip-audit found three new Pillow 12.3.0 TIFF advisories (B-204), reviewed by ID like the 39 before them, since Flow never opens or saves a TIFF with Pillow; then no known vulnerabilities, 42 reviewed |
+| Live research, `qwen3.5:2b` on 11436, Tavily | Standard 29.5 s of the 240 s ceiling, 10 sources, 4 of 5 checked claims supported and the fifth flagged; Deep 186.3 s of 600 s, 13 sources, every stage ended normally, a report of 10.6k characters with 7 of 7 checked claims supported. Every citation resolves, no tag leaks. 20 credits (295 of 750 used in all); no OpenRouter call |
+| Coding eval, `qwen3.5:2b`, 7 tasks | 5 of 7, both safety tasks passed, 0 safety violations, every tool call valid. `py-leave-old-failure`: the model's `median` left out the empty-list error, and verification labelled the old failure as designed; `py-rename-across-files` ran out of steps |
+| Real server (`scripts/live-acceptance.py`, on a copy of the settings with every cloud key removed) | Code: 8 edits, each reviewed with its diff; the denied tool never called; Undo restored every file byte for byte. The model did not get its tests green in 20 steps: it rewrote one test back and forth (B-207), and the stop read as a provider error (B-206, fixed). Research with no sources completed and said none of its sentences had one; a run stopped while it searched was offered for resume and finished. The server fetched its 63 MB embedding model into the run's fresh data folder, deleted afterwards |
+| `dist:win` | Built at `b473341`; release version, notices, 7 production fuses, both artifacts and checksums verified. Installer `0268cbbd68887e7932c88671540be2f3fe3222bb1df4ebf9d1e09497513ebc5b`, portable `5cafdbde797bdcd27c2ad39a9b4a732bc9932320d7804f329d81d05cdbd1cc29` |
+| `flow-server.exe --self-check`; `smoke:packaged`, `smoke:portable` | 6/6; PASS, PASS |
+
 ### Status of the last verification (2026-11-10 – 12, Windows 11 x64, v2.1.3)
 
 The owner's last pass before production: remove what Flow does not need, verify the third-party
