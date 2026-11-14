@@ -437,11 +437,8 @@
   color: var(--warning);
 }
 
-.recent-mode.chat,
-.mode-hero-icon.chat {
-  background: color-mix(in srgb, var(--success) 13%, transparent);
-  color: var(--success);
-}
+/* Chat has no rule of its own: like Code it takes the accent from the base
+   rules above, so it follows the Appearance colour (2026-11-14). */
 
 .runtime-summary {
   padding: var(--flow-space-4);

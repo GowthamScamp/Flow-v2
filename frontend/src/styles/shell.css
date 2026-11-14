@@ -937,25 +937,23 @@
   text-transform: uppercase;
 }
 
-/* Same three-mode palette as the hub icons in hub.css: the topbar badge used
-   to paint research with the accent while the hub painted it with the warning
-   hue, so the two disagreed about what "research" looks like. */
-.mode-badge.code {
+/* Same palette as the hub icons in hub.css: the topbar badge used to paint
+   research with the accent while the hub painted it with the warning hue, so
+   the two disagreed about what "research" looks like. Code and Chat take the
+   accent, so they follow the Appearance colour (the owner's review,
+   2026-11-14); the label says which is which. The text mixes in the text
+   colour, as the Think pill does, so teal and amber clear 4.5:1 too. */
+.mode-badge.code,
+.mode-badge.chat {
   border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
   background: var(--accent-soft);
-  color: var(--accent);
+  color: color-mix(in srgb, var(--accent) 70%, var(--text));
 }
 
 .mode-badge.research {
   border-color: color-mix(in srgb, var(--warning) 38%, var(--line));
   background: color-mix(in srgb, var(--warning) 12%, transparent);
   color: var(--warning);
-}
-
-.mode-badge.chat {
-  border-color: color-mix(in srgb, var(--success) 38%, var(--line));
-  background: color-mix(in srgb, var(--success) 13%, transparent);
-  color: var(--success);
 }
 
 /* ---------- Main column ---------- */

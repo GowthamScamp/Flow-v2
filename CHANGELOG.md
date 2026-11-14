@@ -11,6 +11,7 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
 
 - The model's ready dot, the web search chip, the "healthy" labels in Settings and the connected
   dot on the mode pages follow the accent colour, as Think and web search already did (B-195).
+- Chat's label and icons take the accent too, as Code's do; Research keeps its amber.
 - A code block's Wrap, Canvas and Copy buttons sit together on the right of its bar (B-196).
 - The answer column was checked centred in the desktop window at every size, with the sidebar open
   or closed and with or without a scrollbar; `e2e/specs/layout.spec.ts` now holds it there.
