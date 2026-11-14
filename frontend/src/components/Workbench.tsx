@@ -92,6 +92,31 @@ export function Workbench({
   useEffect(() => {
     setDraftProject(draftInProject);
   }, [draftInProject, setDraftProject]);
+  // The project this screen works in: the one on screen, the one a new
+  // conversation is about to join, or the open conversation's. The top bar
+  // names it, and a new conversation started from here joins it (B-198).
+  const openConversationProjectId = useSession((state) => state.projectId);
+  const conversationTitle = useSession((state) => state.sessionTitle);
+  const projects = useProjects((state) => state.projects);
+  const loadProjects = useProjects((state) => state.load);
+  const contextProjectId = projectViewId ?? draftInProject ?? openConversationProjectId;
+  const contextProject = contextProjectId
+    ? projects?.find((item) => item.id === contextProjectId)
+    : undefined;
+  useEffect(() => {
+    if (contextProjectId && projects === null) void loadProjects();
+  }, [contextProjectId, projects, loadProjects]);
+  // Read by handlers registered once (the keyboard, /clear). Until the list
+  // has loaded the id is taken on trust; once it has, a deleted project is
+  // simply not joined.
+  const newConversationProjectRef = useRef<string | null>(null);
+  newConversationProjectRef.current =
+    contextProject?.id ?? (projects === null ? contextProjectId : null);
+  /** A new conversation's route: inside the project this screen works in. */
+  const newConversationRoute = useCallback((next: string): string => {
+    const project = newConversationProjectRef.current;
+    return project ? `/${next}/new?in=${encodeURIComponent(project)}` : `/${next}/new`;
+  }, []);
   const confirm = useConfirm();
   const connect = useSession((state) => state.connect);
   const setTransportEnabled = useSession((state) => state.setTransportEnabled);
@@ -235,6 +260,13 @@ export function Workbench({
 
   useEffect(() => {
     if (!draft || !sessionId) return;
+    // Only a conversation this draft created, which the store still holds.
+    // Arriving at `/mode/new` from an open conversation, this render still
+    // sees that conversation's id: `connect` above has just cleared it, but
+    // after the render. Adopting it sent the route back to the old
+    // conversation and dropped `?in=<project>`, so the next message started a
+    // conversation outside the project (B-197).
+    if (useSession.getState().sessionId !== sessionId) return;
     adoptedSessionRef.current = sessionId;
     navigate(`/${requestedMode}/${sessionId}`, { replace: true });
   }, [draft, navigate, requestedMode, sessionId]);
@@ -304,8 +336,9 @@ export function Workbench({
       // time, and a "new conversation" key that ignores it does nothing (B-012).
       if (matchesShortcut(event, shortcuts, "new_session")) {
         event.preventDefault();
+        const route = newConversationRoute(requestedMode);
         startConversation(requestedMode);
-        navigate(`/${requestedMode}/new`);
+        navigate(route);
         return;
       }
       if (event.key === "Escape" && useSession.getState().busy) {
@@ -353,6 +386,7 @@ export function Workbench({
     return () => window.removeEventListener("keydown", onKey);
   }, [
     navigate,
+    newConversationRoute,
     requestedMode,
     shortcuts,
     startConversation,
@@ -491,9 +525,12 @@ export function Workbench({
     if (compact) setDrawerOpen(false);
   }
 
+  /** New conversation, /clear and the shortcut: inside this screen's project, if any. */
   function newConversation(): void {
+    // The route first: starting the conversation clears the open one's project.
+    const route = newConversationRoute(requestedMode);
     startConversation(requestedMode);
-    goto(`/${requestedMode}/new`);
+    goto(route);
   }
 
   // /clear in the composer.
@@ -647,6 +684,10 @@ export function Workbench({
         onSelectWorkspace={(id) => void selectWorkspace(id)}
         onManageWorkspaces={() => onOpenSettings("workspaces")}
         mode={mode}
+        project={contextProject ? { id: contextProject.id, name: contextProject.name } : undefined}
+        conversationTitle={sessionId ? conversationTitle : null}
+        projectPageOpen={Boolean(projectViewId)}
+        onOpenProject={(id) => goto(`${location.pathname}?project=${encodeURIComponent(id)}`)}
         permission={
           binding?.permission?.mode ??
           workspace?.permission_mode ??
@@ -790,8 +831,9 @@ export function Workbench({
         currentMode={requestedMode}
         onShowShortcuts={() => setShortcutsOpen(true)}
         onStartConversation={(next) => {
+          const route = newConversationRoute(next);
           startConversation(next);
-          goto(`/${next}/new`);
+          goto(route);
         }}
         onToggleSidebar={toggleSidebarForLayout}
         onToggleArtifact={toggleArtifact}

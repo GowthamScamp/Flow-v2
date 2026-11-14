@@ -111,6 +111,7 @@ export function ConversationSettingsDialog({
         preset_id: settings.preset_id ?? null,
       };
       await backend.updateSession(sessionId, { settings: cleaned, project_id: project });
+      useSession.getState().noteProjectOf(sessionId, project);
       onOpenChange(false);
       // Model and instructions are fixed when the conversation connects.
       if (!busy) resume(sessionId);

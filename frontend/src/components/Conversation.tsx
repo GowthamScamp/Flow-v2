@@ -7,6 +7,7 @@ import { useSession, type TimelineItem } from "../store/session";
 import { useComposer } from "../store/composer";
 import { ACTIVITY_PREFIX, transcriptRowKeys } from "../store/activity";
 import { useProjects } from "../store/projects";
+import { useNavigate } from "../app/navigation";
 import { AnswerControls, AttachmentList, PromptControls } from "./MessageControls";
 import { ActivityBlock } from "./ActivityBlock";
 import { ToolCallCard } from "./ToolCallCard";
@@ -448,6 +449,26 @@ function RestoringTranscript() {
   );
 }
 
+/**
+ * A new conversation started inside a project joins it (B-198); this is the
+ * way to one that does not, in the same mode.
+ */
+function StartOutsideProject({ mode }: { mode: "coding" | "research" | "chat" }) {
+  const navigate = useNavigate();
+  return (
+    <button
+      type="button"
+      className="empty-in-project-leave"
+      onClick={() => {
+        useSession.getState().startConversation(mode);
+        navigate(`/${mode}/new`);
+      }}
+    >
+      Start outside the project
+    </button>
+  );
+}
+
 function EmptyState({
   ready,
   onOpenSettings,
@@ -476,6 +497,7 @@ function EmptyState({
         <p className="empty-in-project">
           <FolderClosed aria-hidden size={13} />
           In the project {inProject.name}
+          <StartOutsideProject mode={kind} />
         </p>
       )}
       {kind === "research" ? (

@@ -23,9 +23,13 @@ function writeCollapsed(value: boolean): void {
   }
 }
 
-/** The badge class SessionList uses for each mode (Code is the default). */
-export function modeBadgeClass(mode: string): string {
-  return mode === "research" ? "research" : mode === "chat" ? "chat" : "";
+/**
+ * The class that gives a mode its own colour, wherever it is drawn. Code had
+ * none, so its badge in the sidebar was plain grey while the top bar's was
+ * coloured (the owner's review, 2026-11-14).
+ */
+export function modeBadgeClass(mode: string): "chat" | "research" | "code" {
+  return mode === "research" ? "research" : mode === "chat" ? "chat" : "code";
 }
 
 /**

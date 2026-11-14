@@ -411,3 +411,22 @@ describe("cited library documents", () => {
     expect(next.liveSources).toBeUndefined();
   });
 });
+
+describe("the open conversation's project (B-198)", () => {
+  it("follows the open conversation when it is moved, and clears for a new one", () => {
+    useSession.setState({ sessionId: "s1", projectId: null });
+
+    useSession.getState().noteProjectOf("another", "p2");
+    expect(useSession.getState().projectId).toBeNull();
+
+    useSession.getState().noteProjectOf("s1", "p1");
+    expect(useSession.getState().projectId).toBe("p1");
+
+    useSession.getState().noteProjectOf("s1", null);
+    expect(useSession.getState().projectId).toBeNull();
+
+    useSession.setState({ projectId: "p1" });
+    useSession.getState().startConversation("chat");
+    expect(useSession.getState().projectId).toBeNull();
+  });
+});

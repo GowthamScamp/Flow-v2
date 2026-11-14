@@ -6,6 +6,7 @@ import { backend } from "../api/client";
 import type { ProjectMode, SessionSummary } from "../api/types";
 import { formatRelative, plural } from "../lib/time";
 import { PROJECT_MODE_LABEL, useProjects } from "../store/projects";
+import { useSession } from "../store/session";
 import { toast } from "../store/toasts";
 import type { AttachmentInfo } from "../ws/events";
 import { useConfirm } from "./ConfirmDialog";
@@ -161,6 +162,7 @@ export function ProjectView({
   async function removeFromProject(session: SessionSummary) {
     try {
       await backend.updateSession(session.id, { project_id: null });
+      useSession.getState().noteProjectOf(session.id, null);
       await changed();
       toast({ level: "info", title: `Moved “${session.title}” out of the project` });
     } catch (cause) {
@@ -267,7 +269,12 @@ export function ProjectView({
       <button
         type="button"
         className="primary-action project-view-new"
-        onClick={() => navigate(`/${mode}/new?in=${encodeURIComponent(project.id)}`)}
+        onClick={() => {
+          // Leave the conversation open behind the project first, as every
+          // other "new conversation" control does (B-197).
+          useSession.getState().startConversation(mode);
+          navigate(`/${mode}/new?in=${encodeURIComponent(project.id)}`);
+        }}
       >
         <Plus aria-hidden size={14} />
         New {PROJECT_MODE_LABEL[mode].toLowerCase()} conversation in this project

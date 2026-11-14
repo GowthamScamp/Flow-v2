@@ -81,8 +81,24 @@ async function openTab(page: Page, name: string): Promise<void> {
 }
 
 async function scan(page: Page, scheme: Scheme, screen: string): Promise<Finding[]> {
-  // Let entrance transitions finish so contrast is measured on final colours.
+  // Contrast is measured on final colours. A fixed pause was not enough: the
+  // research report card fades in once the run has ended, and a scan taken
+  // mid-fade read its grey meta line at 65% opacity, 2.83:1, though the
+  // colour itself clears 4.5:1. So wait until no finite animation is still
+  // running (spinners and pulses repeat forever and are left alone).
   await page.waitForTimeout(400);
+  await page.waitForFunction(
+    () =>
+      document
+        .getAnimations()
+        .every(
+          (animation) =>
+            animation.playState !== "running" ||
+            animation.effect?.getComputedTiming().iterations === Infinity,
+        ),
+    null,
+    { timeout: 10_000 },
+  );
   const results = await new AxeBuilder({ page }).withTags(TAGS).analyze();
   return results.violations.map((violation) => ({
     scheme,

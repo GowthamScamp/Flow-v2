@@ -348,6 +348,13 @@ export interface SessionState {
   titleRevision: number;
   /** The open conversation's title, shown in the window's title strip (ADR-056). */
   sessionTitle: string | null;
+  /**
+   * The project the open conversation belongs to, or null. The top bar names
+   * it, and a new conversation started from here joins it (B-198).
+   */
+  projectId: string | null;
+  /** A conversation moved into or out of a project; keeps `projectId` in step. */
+  noteProjectOf: (sessionId: string, projectId: string | null) => void;
   /** Approve (optionally with hand-edited content) or reject the pending review. */
   answerApproval: (
     approved: boolean,
@@ -677,7 +684,7 @@ export const useSession = create<SessionState>((set, get) => {
         const rows = await backend.sessions();
         if (generation !== connectionGeneration) return false;
         const row = rows.find((item) => item.id === resolvedSession && !item.requires_rebind);
-        if (row) set({ sessionTitle: row.title });
+        if (row) set({ sessionTitle: row.title, projectId: row.project_id ?? null });
         if (!row) {
           resolvedSession = null;
         } else if (isMode(row.mode) && row.mode !== mode) {
@@ -703,6 +710,7 @@ export const useSession = create<SessionState>((set, get) => {
         if (generation !== connectionGeneration) return false;
         resolvedSession = created.id;
         createdNow = true;
+        set({ projectId: created.project_id ?? null });
       }
       rememberSession(resolvedSession);
       // A conversation created a moment ago has no artifacts: asking would be
@@ -988,6 +996,11 @@ export const useSession = create<SessionState>((set, get) => {
     editing: null,
     titleRevision: 0,
     sessionTitle: null,
+    projectId: null,
+
+    noteProjectOf: (sessionId, projectId) => {
+      if (get().sessionId === sessionId) set({ projectId });
+    },
 
     startEdit: (seq) => {
       if (get().busy) return;
@@ -1056,7 +1069,7 @@ export const useSession = create<SessionState>((set, get) => {
         noteProjectConversation(created);
         adoptPendingThinking();
         rememberSession(created.id);
-        set({ sessionId: created.id });
+        set({ sessionId: created.id, projectId: created.project_id ?? null });
         return created.id;
       } catch {
         return null;
@@ -1169,6 +1182,7 @@ const FRESH = {
   liveSources: [] as LiveSource[],
   liveDocuments: [] as DocumentCitation[],
   sessionTitle: null as string | null,
+  projectId: null as string | null,
 };
 
 /** The Think choice made before the conversation existed now belongs to it. */

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { backend } from "../api/client";
 import type { ProjectSummary, SessionSummary } from "../api/types";
 import { useProjects } from "../store/projects";
+import { useSession } from "../store/session";
 import { ProjectView } from "./ProjectView";
 
 const navigate = vi.fn();
@@ -69,11 +70,18 @@ describe("ProjectView", () => {
   });
 
   it("starts a new conversation in this project, in the mode on screen", async () => {
+    // A conversation is open behind the project, as when it is opened from
+    // the sidebar while reading one (B-197).
+    useSession.setState({ sessionId: "open-before", mode: "chat" });
     render(<ProjectView projectId="p1" mode="coding" onClose={vi.fn()} />);
 
     fireEvent.click(screen.getByRole("button", { name: /new code conversation in this project/i }));
 
     expect(navigate).toHaveBeenCalledWith("/coding/new?in=p1");
+    // It leaves that conversation first, so the new route is not mistaken
+    // for the conversation it had open.
+    expect(useSession.getState().sessionId).toBeNull();
+    expect(useSession.getState().mode).toBe("coding");
   });
 
   it("moves a conversation out of the project", async () => {

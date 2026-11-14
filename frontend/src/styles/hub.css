@@ -431,14 +431,33 @@
   color: var(--accent);
 }
 
-.recent-mode.research,
-.mode-hero-icon.research {
-  background: color-mix(in srgb, var(--warning) 12%, transparent);
-  color: var(--warning);
+/* Each mode's own colour, as on its badge (shell.css): the landing's mode
+   cards, a mode's home and the recent conversations. Fixed, so the accent
+   never changes which mode is which (2026-11-14). */
+.workflow-icon.chat,
+.mode-hero-icon.chat,
+.recent-mode.chat {
+  --mode: var(--mode-chat);
 }
 
-/* Chat has no rule of its own: like Code it takes the accent from the base
-   rules above, so it follows the Appearance colour (2026-11-14). */
+.workflow-icon.research,
+.mode-hero-icon.research,
+.recent-mode.research {
+  --mode: var(--mode-research);
+}
+
+.workflow-icon.code,
+.mode-hero-icon.code,
+.recent-mode.code {
+  --mode: var(--mode-code);
+}
+
+.workflow-icon:is(.chat, .research, .code),
+.mode-hero-icon:is(.chat, .research, .code),
+.recent-mode:is(.chat, .research, .code) {
+  background: color-mix(in srgb, var(--mode) 13%, transparent);
+  color: var(--mode);
+}
 
 .runtime-summary {
   padding: var(--flow-space-4);

@@ -1385,3 +1385,39 @@ Short ADR-style records of significant choices made during the production overha
 - **Consequences:** Research on a 2B local model takes longer than before, in exchange for real depth; on an API model
   it is about as fast as before. Test timelines are scaled to the same absolute seconds as before, so the suite's
   duration is unchanged.
+
+## ADR-059 — Working inside a project
+
+- **Status:** Implemented (2026-11-14), from the owner's use of the installed app.
+- **Context:** a conversation started inside a project landed in Recents instead (B-197), and New conversation
+  from a project's conversation always started outside it, so work on one project kept leaving it. Nothing on
+  screen said which project, if any, a conversation belonged to.
+- **Decision:**
+  - **The screen's project.** A screen is inside a project when the project's page is open, when the new
+    conversation on it will join one (`/mode/new?in=<id>`), or when the open conversation belongs to one. The
+    session store keeps the open conversation's `projectId`, set when it is created or opened and when it is
+    moved in or out.
+  - **New conversations stay in it.** New conversation in the sidebar, Ctrl+N, `/clear` and the command
+    palette's New … conversation all start the next conversation in the screen's project. "Start outside the
+    project", on the new conversation's empty screen, is the way to one that is not.
+  - **Where you are.** The top bar reads "project / conversation" (a new one is "New conversation"); the
+    project's name opens its page, where it is the last crumb. The desktop window's title strip and the
+    taskbar read the same.
+  - **A new-conversation route never falls back.** The workbench adopts only a conversation the store still
+    holds, so arriving at `/mode/new` from an open conversation can no longer send the route back to it.
+- **Consequences:** starting a conversation outside a project from inside one takes one more click (Start
+  outside the project), or the mode's home. Leaving a project's page with Close keeps the conversation behind it.
+
+## ADR-060 — Each mode has its own colour
+
+- **Status:** Implemented (2026-11-14), from the owner's review. Replaces the mode colours of the badge comment
+  in `shell.css` (research in the warning amber, code and chat in the accent).
+- **Context:** Chat and Code both took the accent, so they looked alike and changed with the Appearance colour;
+  Code's badge had no colour class outside the top bar and was grey; Research borrowed the warning token.
+- **Decision:** three fixed tokens, mild and warm, far enough apart in hue to tell at a glance: `--mode-chat`
+  coral (`#963a30` light, `#f2a08f` dark), `--mode-research` honey (`#7a520e`, `#e8b860`), `--mode-code` plum
+  (`#82417a`, `#d9a0cd`). Every mode badge and mode icon (sidebar, project rows and page, top bar, the landing's
+  cards, a mode's home, recent conversations) reads them, on a 13% tint of the same colour. Neither the accent
+  nor a theme family sets them. Text clears 4.7:1 light and 5.4:1 dark on every family's surfaces.
+- **Consequences:** the accent colours controls and status; the mode colours say which mode is which. A fourth
+  mode would need a fourth token chosen against these three.

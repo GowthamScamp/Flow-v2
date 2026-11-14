@@ -18,6 +18,7 @@ import { useProjects } from "../store/projects";
 import { ACTIVE_RUN_STATUSES, useRunPolling, useRuns } from "../store/runs";
 import { useSession } from "../store/session";
 import { toast } from "../store/toasts";
+import { modeBadgeClass } from "./ProjectList";
 import { useSessionActions } from "./useSessionActions";
 import { useFocusOnMount } from "../hooks/useFocusOnMount";
 import { EmptyState, ErrorState, Skeleton } from "./ui/StateViews";
@@ -325,20 +326,8 @@ export function SessionList({
                         <small>
                           {/* The mode a conversation was created in, shown as a
                             badge because it can never be changed in place. */}
-                          <span
-                            className={`mode-badge ${
-                              row.mode === "research"
-                                ? "research"
-                                : row.mode === "chat"
-                                  ? "chat"
-                                  : ""
-                            }`}
-                          >
-                            {row.mode === "research"
-                              ? "research"
-                              : row.mode === "chat"
-                                ? "chat"
-                                : "code"}
+                          <span className={`mode-badge ${modeBadgeClass(row.mode)}`}>
+                            {modeBadgeClass(row.mode)}
                           </span>
                           {plural(row.message_count, "message")}
                           {activeSessionIds.has(row.id) ? " · running" : ""}
@@ -431,6 +420,7 @@ function MoveToProject({ row }: { row: SessionSummary }) {
     setOpen(false);
     try {
       await backend.updateSession(row.id, { project_id: projectId });
+      useSession.getState().noteProjectOf(row.id, projectId);
       await changed();
       toast({ level: "info", title: `Moved “${row.title}” to ${name}` });
     } catch (cause) {

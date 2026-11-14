@@ -242,7 +242,7 @@ export function ModeHome({
       </header>
 
       <section className="mode-hero">
-        <span className={`mode-hero-icon ${research ? "research" : chat ? "chat" : ""}`}>
+        <span className={`mode-hero-icon ${research ? "research" : chat ? "chat" : "code"}`}>
           {research ? (
             <FlaskConical aria-hidden size={24} />
           ) : chat ? (

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useProjects } from "../store/projects";
 import { useSession } from "../store/session";
 import { FlowLogo } from "./brand/FlowLogo";
 
@@ -60,7 +61,16 @@ export function WindowFrame({ children }: { children: ReactNode }) {
 function TitleBar() {
   const sessionId = useSession((state) => state.sessionId);
   const sessionTitle = useSession((state) => state.sessionTitle);
-  const title = sessionId && sessionTitle ? sessionTitle : null;
+  // Inside a project the strip reads "kaggle / Explain black holes" (B-198).
+  const projectId = useSession((state) => state.projectId);
+  const projects = useProjects((state) => state.projects);
+  const projectName = projectId ? projects?.find((item) => item.id === projectId)?.name : undefined;
+  const title =
+    sessionId && sessionTitle
+      ? projectName
+        ? `${projectName} / ${sessionTitle}`
+        : sessionTitle
+      : null;
   const strip = useRef<HTMLDivElement>(null);
 
   // The taskbar and Alt+Tab show the window's title too.

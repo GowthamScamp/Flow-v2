@@ -146,6 +146,7 @@ export function WorkflowLanding({
 
       <section className="workflow-grid" aria-label="Modes">
         <WorkflowCard
+          mode="chat"
           icon={<MessageCircle aria-hidden size={22} />}
           title="Chat"
           description="Think out loud, draft, and explore ideas."
@@ -153,6 +154,7 @@ export function WorkflowLanding({
           onOpen={() => navigate("/chat")}
         />
         <WorkflowCard
+          mode="code"
           icon={<Braces aria-hidden size={22} />}
           title="Coding Assistant"
           description="Explore, edit, run, and verify projects."
@@ -160,6 +162,7 @@ export function WorkflowLanding({
           onOpen={() => navigate("/coding")}
         />
         <WorkflowCard
+          mode="research"
           icon={<FlaskConical aria-hidden size={22} />}
           title="Research Assistant"
           description="Investigate questions, evaluate sources, and create reports."
@@ -226,12 +229,15 @@ export function WorkflowLanding({
 }
 
 function WorkflowCard({
+  mode,
   icon,
   title,
   description,
   detail,
   onOpen,
 }: {
+  /** The mode's own colour on its icon, as on its badges. */
+  mode: "chat" | "research" | "code";
   icon: React.ReactNode;
   title: string;
   description: string;
@@ -240,7 +246,7 @@ function WorkflowCard({
 }) {
   return (
     <button className="workflow-card" onClick={onOpen}>
-      <span className="workflow-icon">{icon}</span>
+      <span className={`workflow-icon ${mode}`}>{icon}</span>
       <span>
         <strong>{title}</strong>
         <small>{description}</small>
@@ -271,7 +277,7 @@ function RecentSession({
     <SessionEntry
       session={session}
       leading={
-        <span className={`recent-mode ${mode}`}>
+        <span className={`recent-mode ${mode === "coding" ? "code" : mode}`}>
           {mode === "research" ? (
             <FlaskConical aria-hidden size={13} />
           ) : mode === "chat" ? (

@@ -11,8 +11,16 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
 
 - The model's ready dot, the web search chip, the "healthy" labels in Settings and the connected
   dot on the mode pages follow the accent colour, as Think and web search already did (B-195).
-- Chat's label and icons take the accent too, as Code's do; Research keeps its amber.
+- Each mode has its own fixed colour wherever it is drawn: coral Chat, honey Research, plum Code.
+  Changing the accent no longer changes them, and Code's badge in the sidebar is no longer grey (B-200).
 - A code block's Wrap, Canvas and Copy buttons sit together on the right of its bar (B-196).
+- A conversation started from a project's page stays in that project, also when another
+  conversation was open when the project was opened; it no longer lands in Recents (B-197).
+- Inside a project, New conversation (sidebar, Ctrl+N, `/clear`, palette) starts the next one in the
+  same project; "Start outside the project" on the new conversation leaves it (B-198, ADR-059).
+- The top bar reads "project / conversation" inside a project, and the project's name opens it; the
+  desktop title strip reads the same (B-198).
+- A long project name no longer pushes the sidebar's project rows past their column (B-199).
 - The answer column was checked centred in the desktop window at every size, with the sidebar open
   or closed and with or without a scrollbar; `e2e/specs/layout.spec.ts` now holds it there.
 

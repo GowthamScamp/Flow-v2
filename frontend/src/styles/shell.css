@@ -293,6 +293,10 @@
 
 .project-rows {
   display: grid;
+  /* As for the conversation list: an implicit `auto` column grows to its
+     longest unwrapped name, so one long project name widened every row past
+     the sidebar's column and pushed each mode badge into the gutter (B-199). */
+  grid-template-columns: minmax(0, 1fr);
   gap: 1px;
   margin: 0;
   padding: 0;
@@ -605,6 +609,23 @@
   background: var(--accent-soft);
   color: var(--text-soft);
   font-size: var(--text-sm);
+}
+
+/* A link-weight action inside the pill: the project is the point of the
+   pill, leaving it is the aside. */
+.empty-in-project-leave {
+  margin-left: var(--flow-space-1);
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: color-mix(in srgb, var(--accent) 70%, var(--text));
+  font-size: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.empty-in-project-leave:hover {
+  color: var(--text);
 }
 
 .sidebar-foot {
@@ -937,23 +958,26 @@
   text-transform: uppercase;
 }
 
-/* Same palette as the hub icons in hub.css: the topbar badge used to paint
-   research with the accent while the hub painted it with the warning hue, so
-   the two disagreed about what "research" looks like. Code and Chat take the
-   accent, so they follow the Appearance colour (the owner's review,
-   2026-11-14); the label says which is which. The text mixes in the text
-   colour, as the Think pill does, so teal and amber clear 4.5:1 too. */
-.mode-badge.code,
+/* Each mode in its own colour, the same wherever it is drawn (the hub's icons
+   in hub.css read the same tokens): coral Chat, honey Research, plum Code.
+   They are fixed, so changing the accent recolours the controls and never
+   which mode is which (the owner's review, 2026-11-14). */
 .mode-badge.chat {
-  border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
-  background: var(--accent-soft);
-  color: color-mix(in srgb, var(--accent) 70%, var(--text));
+  --mode: var(--mode-chat);
 }
 
 .mode-badge.research {
-  border-color: color-mix(in srgb, var(--warning) 38%, var(--line));
-  background: color-mix(in srgb, var(--warning) 12%, transparent);
-  color: var(--warning);
+  --mode: var(--mode-research);
+}
+
+.mode-badge.code {
+  --mode: var(--mode-code);
+}
+
+.mode-badge:is(.chat, .research, .code) {
+  border-color: color-mix(in srgb, var(--mode) 35%, var(--line));
+  background: color-mix(in srgb, var(--mode) 13%, transparent);
+  color: var(--mode);
 }
 
 /* ---------- Main column ---------- */
@@ -1010,6 +1034,63 @@
   color: var(--text-faint);
   font-family: var(--flow-font-code);
   font-size: var(--text-xs);
+}
+
+/* "kaggle / Explain black holes" when the screen is inside a project (B-198).
+   Both names shorten with an ellipsis before anything else in the bar moves,
+   and the project opens its page. */
+.topbar-crumbs {
+  display: flex;
+  min-width: 0;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--flow-space-1);
+  font-size: var(--text-base);
+}
+
+.topbar-crumb-project {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 14rem;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--flow-space-1);
+  border: 1px solid transparent;
+  border-radius: var(--flow-radius-xs);
+  padding: var(--flow-space-1) var(--flow-space-2);
+  background: transparent;
+  color: var(--text-soft);
+  font-weight: 500;
+}
+
+.topbar-crumb-project > svg {
+  flex: 0 0 auto;
+}
+
+button.topbar-crumb-project:hover {
+  border-color: var(--line);
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+
+.topbar-crumb-project > span,
+.topbar-crumb-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar-crumb-separator {
+  flex: 0 0 auto;
+  color: var(--text-faint);
+}
+
+.topbar-crumb-title {
+  min-width: 0;
+  max-width: 24rem;
+  flex: 0 1 auto;
+  color: var(--text);
+  font-weight: 600;
 }
 
 .topbar-meta {
@@ -2757,7 +2838,9 @@
   .mode-switcher,
   .mode-badge,
   .topbar-workspace > span,
-  .palette-hint kbd {
+  .palette-hint kbd,
+  .topbar-crumb-separator,
+  .topbar-crumb-title {
     display: none;
   }
 }

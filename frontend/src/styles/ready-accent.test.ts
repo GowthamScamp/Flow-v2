@@ -59,16 +59,6 @@ describe("ready and connected states", () => {
     }
   });
 
-  it("give Chat the accent wherever its mode is drawn, as Code has", () => {
-    const badge = rule("shell.css", ".mode-badge.chat");
-    expect(badge).toBe(rule("shell.css", ".mode-badge.code"));
-    expect(badge).toMatch(/color:\s*color-mix\(in srgb, var\(--accent\) 70%, var\(--text\)\)/);
-    for (const file of ["shell.css", "hub.css"]) {
-      const chat = rules(file).filter((item) => /\.chat\b/.test(item.selector));
-      for (const item of chat) expect(`${item.selector}: ${item.body}`).not.toMatch(/--success/);
-    }
-  });
-
   it("leave outcomes green", () => {
     expect(rule("chat.css", ".tool-card-dot.ok")).toMatch(/var\(--success\)/);
     expect(rule("artifacts.css", ".diff-added")).toMatch(/var\(--success\)/);

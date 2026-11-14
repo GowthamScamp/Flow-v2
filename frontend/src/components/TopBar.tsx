@@ -6,6 +6,7 @@ import {
   ArrowLeft,
   Check,
   ChevronDown,
+  FolderClosed,
   FolderKanban,
   GitBranch,
   Network,
@@ -50,6 +51,62 @@ interface Props {
   onPermissionChange?: (mode: PermissionMode) => void;
   /** Open the code map over the whole window (coding with a workspace). */
   onOpenCodeMap?: () => void;
+  /** The project this screen works in, named before the conversation (B-198). */
+  project?: { id: string; name: string };
+  /** The open conversation's title; a new one is "New conversation". */
+  conversationTitle?: string | null;
+  /** The project's own page is on screen, so it is the last crumb. */
+  projectPageOpen?: boolean;
+  onOpenProject?: (id: string) => void;
+}
+
+/**
+ * Where you are, when it is inside a project: "kaggle / Explain black holes".
+ * The project opens its page; the conversation is the current page.
+ */
+function ProjectCrumbs({
+  project,
+  conversationTitle,
+  projectPageOpen,
+  onOpenProject,
+}: {
+  project: { id: string; name: string };
+  conversationTitle?: string | null;
+  projectPageOpen?: boolean;
+  onOpenProject?: (id: string) => void;
+}) {
+  const title = conversationTitle?.trim() || "New conversation";
+  return (
+    <nav className="topbar-crumbs" aria-label="Breadcrumb">
+      {projectPageOpen || !onOpenProject ? (
+        <span className="topbar-crumb-project" aria-current={projectPageOpen ? "page" : undefined}>
+          <FolderClosed aria-hidden size={13} />
+          <span>{project.name}</span>
+        </span>
+      ) : (
+        <Tip label="Open this project">
+          <button
+            type="button"
+            className="topbar-crumb-project"
+            onClick={() => onOpenProject(project.id)}
+          >
+            <FolderClosed aria-hidden size={13} />
+            <span>{project.name}</span>
+          </button>
+        </Tip>
+      )}
+      {!projectPageOpen && (
+        <>
+          <span className="topbar-crumb-separator" aria-hidden>
+            /
+          </span>
+          <span className="topbar-crumb-title" aria-current="page" title={title}>
+            {title}
+          </span>
+        </>
+      )}
+    </nav>
+  );
 }
 
 /**
@@ -158,6 +215,15 @@ export function TopBar(props: Props) {
             </Popover.Content>
           </Popover.Portal>
         </Popover.Root>
+      )}
+
+      {props.project && (
+        <ProjectCrumbs
+          project={props.project}
+          conversationTitle={props.conversationTitle}
+          projectPageOpen={props.projectPageOpen}
+          onOpenProject={props.onOpenProject}
+        />
       )}
 
       {/* Read-only: mode is fixed when the conversation is created. */}

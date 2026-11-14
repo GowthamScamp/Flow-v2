@@ -1,10 +1,11 @@
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { useProjects } from "../store/projects";
 import { useSession } from "../store/session";
 import { titleBarHeight, toHex, WindowFrame } from "./TitleBar";
 
 beforeEach(() => {
-  useSession.setState({ sessionId: null, sessionTitle: null });
+  useSession.setState({ sessionId: null, sessionTitle: null, projectId: null });
 });
 
 afterEach(() => {
@@ -65,6 +66,37 @@ test("the strip and the window show the open conversation's title, live", () => 
   act(() => useSession.setState({ sessionId: null }));
   expect(container.querySelector(".title-bar-title")).toBeNull();
   expect(document.title).toBe("Flow");
+});
+
+test("inside a project the strip and the window read project / conversation (B-198)", () => {
+  desktop();
+  useProjects.setState({
+    projects: [
+      {
+        id: "p1",
+        name: "kaggle",
+        instructions: "",
+        created_at: 1,
+        updated_at: 2,
+        session_count: 1,
+        origin_mode: "chat",
+      },
+    ],
+  });
+  const { container } = render(
+    <WindowFrame>
+      <p>app</p>
+    </WindowFrame>,
+  );
+
+  act(() => useSession.setState({ sessionId: "s1", sessionTitle: "hi", projectId: "p1" }));
+  expect(container.querySelector(".title-bar-title")).toHaveTextContent("kaggle / hi");
+  expect(document.title).toBe("kaggle / hi – Flow");
+
+  // Moved out of the project: the title alone again.
+  act(() => useSession.setState({ projectId: null }));
+  expect(document.title).toBe("hi – Flow");
+  useProjects.setState({ projects: null });
 });
 
 test("the window buttons take the strip's colours, and follow a theme change", async () => {

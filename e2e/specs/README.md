@@ -11,7 +11,8 @@ them in Chromium; the `electron` project runs `electron-shell.spec.ts` in the de
 | `accessibility.spec.ts`         | Automated accessibility checks (axe)                                               |
 | `console-clean.spec.ts`         | No console errors or warnings on the main flows                                    |
 | `streaming-reliability.spec.ts` | Streaming regressions: stopped and interrupted answers                             |
-| `layout.spec.ts`                | The sidebar reads as one column; the answer column has the chat box's edges        |
+| `layout.spec.ts`                | The sidebar reads as one column; the answer column is centred with the chat box    |
+| `projects.spec.ts`              | Conversations started in a project stay in it; the top bar names the project       |
 | `responsive.spec.ts`            | Every main screen at six widths and three heights, with nothing clipped            |
 | `shortcuts.spec.ts`             | Every keyboard shortcut, pressed for real                                          |
 | `local-model.spec.ts`           | The local model's loading, Load and Unload, and waiting states                     |
