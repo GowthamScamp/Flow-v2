@@ -338,9 +338,11 @@
   text-transform: uppercase;
 }
 
+/* A model or search service that answered its test: the accent, as on the
+   model chip and the web search chip, so it follows the Appearance colour. */
 .health-pill.healthy {
-  background: color-mix(in srgb, var(--success) 13%, transparent);
-  color: var(--success);
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  color: color-mix(in srgb, var(--accent) 70%, var(--text));
 }
 
 .health-pill.unhealthy {

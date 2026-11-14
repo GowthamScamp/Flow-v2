@@ -1022,19 +1022,6 @@
   gap: var(--flow-space-2);
 }
 
-.health-dot {
-  width: 7px;
-  height: 7px;
-  flex: 0 0 auto;
-  border-radius: 50%;
-  background: var(--text-faint);
-}
-
-.health-dot.ok {
-  background: var(--success);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 15%, transparent);
-}
-
 .provider-label {
   max-width: 16rem;
   overflow: hidden;
@@ -1076,10 +1063,13 @@
   background: transparent;
 }
 
+/* Ready takes the accent, like Think and web search beside it, so it follows
+   the Appearance colour. Status that says something is connected or ready is
+   the accent everywhere; red, amber and a hollow ring keep their own meaning. */
 .model-status.ok .model-status-dot {
-  border-color: var(--success);
-  background: var(--success);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 15%, transparent);
+  border-color: var(--accent);
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
 }
 
 .model-status.bad .model-status-dot {
@@ -2861,9 +2851,12 @@
   color: var(--text);
 }
 
+/* Available (web search, workspace): the accent, as on the model chip. The
+   text takes a share of the text colour, as the Think pill does, so it clears
+   4.5:1 with every accent, teal and amber included. */
 .capability-chip.capability-ok {
-  border-color: color-mix(in srgb, var(--success) 40%, var(--line));
-  color: var(--success);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
+  color: color-mix(in srgb, var(--accent) 70%, var(--text));
 }
 
 .capability-chip.capability-warn {

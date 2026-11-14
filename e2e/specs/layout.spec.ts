@@ -115,7 +115,7 @@ test("the sidebar keeps one column: every row starts where New conversation's ic
   }
 });
 
-test("the answer column has the chat box's edges, with and without a scrollbar", async ({
+test("the answer column has the chat box's edges and sits centred, at every window size", async ({
   browser,
 }) => {
   const app = await openApp(browser, { width: 1280, height: 900 }, "dark");
@@ -126,34 +126,49 @@ test("the answer column has the chat box's edges, with and without a scrollbar",
     const scroller = page.locator(".conversation-scroll");
     // Measured until the layout has settled after a resize (under load the
     // transcript can be mid-render); a real misalignment still fails.
+    // Centred means centred in the conversation's own pane, which is the
+    // window once the sidebar is closed (the owner's review, 2026-11-14).
     const aligned = async (label: string) => {
       await expect
         .poll(
           async () => {
             const column = await page.locator(".transcript").boundingBox();
             const composer = await page.locator(".composer-row").boundingBox();
-            if (!column || !composer) return "not laid out yet";
+            const pane = await page.locator(".app-main").boundingBox();
+            if (!column || !composer || !pane) return "not laid out yet";
             const left = Math.abs(column.x - composer.x);
             const width = Math.abs(column.width - composer.width);
-            return left <= 1 && width <= 1
+            const gapLeft = column.x - pane.x;
+            const gapRight = pane.x + pane.width - (column.x + column.width);
+            if (left > 1 || width > 1)
+              return `left edge off by ${left.toFixed(2)}, width by ${width.toFixed(2)}`;
+            return Math.abs(gapLeft - gapRight) <= 1
               ? "aligned"
-              : `left edge off by ${left.toFixed(2)}, width by ${width.toFixed(2)}`;
+              : `off centre: ${gapLeft.toFixed(1)}px left, ${gapRight.toFixed(1)}px right`;
           },
           { message: label, timeout: 10_000 },
         )
         .toBe("aligned");
     };
 
-    for (const width of [900, 1100, 1280, 1920]) {
-      await page.setViewportSize({ width, height: 1400 });
-      await aligned(`${width}px, short conversation`);
-      // A short window makes the same conversation overflow.
-      await page.setViewportSize({ width, height: 420 });
-      await expect
-        .poll(() => scroller.evaluate((el) => el.scrollHeight > el.clientHeight))
-        .toBe(true);
-      await aligned(`${width}px, with a scrollbar`);
-    }
+    const everySize = async (sidebar: string) => {
+      for (const width of [900, 1100, 1280, 1920, 2560]) {
+        await page.setViewportSize({ width, height: 1400 });
+        await aligned(`${width}px, ${sidebar}, short conversation`);
+        // A short window makes the same conversation overflow.
+        await page.setViewportSize({ width, height: 420 });
+        await expect
+          .poll(() => scroller.evaluate((el) => el.scrollHeight > el.clientHeight))
+          .toBe(true);
+        await aligned(`${width}px, ${sidebar}, with a scrollbar`);
+      }
+    };
+
+    await everySize("sidebar open");
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.getByRole("button", { name: "Close sidebar" }).first().click();
+    await expect(page.locator(".app-sidebar")).toHaveCount(0);
+    await everySize("sidebar closed");
     expect(app.problems).toEqual([]);
   } finally {
     await app.context.close();

@@ -669,16 +669,27 @@
   color: var(--code-ink);
 }
 
+/* The language on the left, the buttons together on the right. This was
+   `space-between`, which spread Wrap and Canvas across the bar as soon as a
+   block had more than one button. */
 .code-block header {
   height: var(--row-sm);
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: var(--flow-space-1);
   padding: 0 var(--flow-space-2) 0 var(--flow-space-3);
   border-bottom: 1px solid var(--code-rule);
   color: var(--code-label);
   font-family: var(--flow-font-code);
   font-size: var(--text-xs);
+}
+
+.code-block header > span {
+  min-width: 0;
+  margin-right: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .code-block button {
