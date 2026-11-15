@@ -8,7 +8,6 @@ import binascii
 import logging
 import os
 import re
-import shutil
 import sqlite3
 import subprocess
 import threading
@@ -44,6 +43,7 @@ from .audit import get_audit_log, redact_sensitive
 from .auth import auth_required, require_http_auth
 from .custom_commands import discover_commands
 from .diagnostics import export_diagnostics
+from .file_security import remove_tree
 from .llm.errors import ProviderError
 from .llm.ollama_runtime import ModelRuntimeStatus, RuntimeLogTail
 from .llm.registry import provider_catalog
@@ -1138,7 +1138,8 @@ async def delete_workspace_entry(
             raise FileNotFoundError(target)
         if target.is_dir():
             removed = sum(1 for _ in target.rglob("*")) + 1
-            shutil.rmtree(target)
+            # Read-only entries too, as git's objects are (B-209).
+            remove_tree(target)
             return "directory", removed
         target.unlink()
         return "file", 1

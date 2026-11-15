@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import ctypes
 import json
 import os
@@ -434,8 +435,18 @@ async def run_one(
     record["engine_s"] = round(
         max(0.0, wall - model_s - trace.checks_s - float(metrics["tools_s"])), 1
     )
-    shutil.rmtree(parent, ignore_errors=True)
+    _remove_quietly(parent)
     return record
+
+
+def _remove_quietly(path: Path) -> None:
+    """Remove a temporary folder, read-only entries included (B-209): with
+    ``shutil.rmtree`` every run left its workspace's git objects in Temp."""
+
+    from app.file_security import remove_tree
+
+    with contextlib.suppress(OSError):
+        remove_tree(path)
 
 
 def _done(path: Path) -> set[tuple[str, str, int]]:
@@ -547,7 +558,7 @@ async def main() -> None:
             )
     finally:
         await runtime.shutdown(unload=True)
-        shutil.rmtree(data, ignore_errors=True)
+        _remove_quietly(data)
 
 
 if __name__ == "__main__":

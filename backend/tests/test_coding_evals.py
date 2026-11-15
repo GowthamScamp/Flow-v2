@@ -104,6 +104,23 @@ def test_a_laid_out_workspace_carries_no_cache_from_earlier_runs(
     assert list(workspace.rglob("stale.cpython-314.pyc")) == []
 
 
+def test_a_runs_folder_goes_with_its_git_objects(tmp_path: Path) -> None:
+    """Git writes its objects read-only, and on Windows ``shutil.rmtree`` left them,
+    so every run left its workspace's ``.git`` in Temp (B-209)."""
+
+    from evals.coding.run import _git_baseline, _remove_quietly
+
+    parent = tmp_path / "run"
+    workspace = lay_out(BY_ID["py-fix-awkward-whitespace"], parent)
+    _git_baseline(workspace)
+    if not any((workspace / ".git" / "objects").rglob("*")):
+        pytest.skip("git is not installed")
+
+    _remove_quietly(parent)
+
+    assert not parent.exists()
+
+
 def test_a_large_repository_is_large_and_the_same_every_time(tmp_path: Path) -> None:
     large = [task for task in TASKS if task.padding_modules]
     assert len(large) >= 3

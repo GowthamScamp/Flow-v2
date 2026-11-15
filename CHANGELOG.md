@@ -20,6 +20,9 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
   (B-207, ADR-061).
 - A run stopped for going round in circles ends there, named as such in the chat, instead of being sent
   straight back to work by the project's automatic checks (B-208).
+- Deleting a folder in the file explorer on Windows removes it whole even when it holds read-only files,
+  as every git clone does, instead of stopping partway with "The entry could not be deleted". The coding
+  eval no longer leaves each run's git objects in Temp (B-209).
 - A coding run that reaches its step or context limit says so ("The run stopped at its limit", with
   how to continue or raise the limit) instead of "The model provider returned an error". The same
   for a run stopped because every tool call kept failing, and for an empty answer (B-206).

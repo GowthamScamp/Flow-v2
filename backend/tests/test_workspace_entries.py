@@ -15,6 +15,7 @@ refusals below are the point of this file, not an afterthought:
 from __future__ import annotations
 
 import os
+import stat
 
 import pytest
 from fastapi.testclient import TestClient
@@ -161,6 +162,55 @@ def test_deletes_a_directory_and_counts_what_went(api_client, workspace):
     # src/ itself, main.py, nested/, nested/a.txt
     assert body["removed"] == 4
     assert not (workspace / "src").exists()
+
+
+def test_deletes_a_directory_holding_read_only_entries(api_client, workspace):
+    # B-209. Git writes its objects read-only, and Windows will not remove a
+    # read-only file or folder, so deleting a folder that held a clone stopped
+    # partway and answered that it could not be deleted.
+    clone = workspace / "src" / "vendor"
+    blob = clone / ".git" / "objects" / "ab" / "cdef01"
+    blob.parent.mkdir(parents=True)
+    blob.write_text("object", encoding="utf-8")
+    (clone / "lib.py").write_text("x = 1\n", encoding="utf-8")
+    blob.chmod(stat.S_IREAD)
+    if os.name == "nt":
+        # A folder can carry the read-only attribute too. (On POSIX the same mode
+        # would make the folder unwritable, which is a real refusal.)
+        blob.parent.chmod(stat.S_IREAD)
+
+    response = _delete(api_client, "src")
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["kind"] == "directory"
+    # src/, main.py, vendor/, lib.py, .git/, objects/, ab/, cdef01
+    assert body["removed"] == 8
+    assert not (workspace / "src").exists()
+
+
+def test_removing_a_tree_never_acts_through_a_link(tmp_path):
+    # B-209's fix clears a read-only flag before removing an entry. A link in the
+    # tree is removed as a link, and what it points at keeps its flag and content.
+    from app.file_security import remove_tree
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    kept = outside / "kept.txt"
+    kept.write_text("precious", encoding="utf-8")
+    kept.chmod(stat.S_IREAD)
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    (tree / "own.txt").write_text("mine", encoding="utf-8")
+    (tree / "own.txt").chmod(stat.S_IREAD)
+    directory_link(outside, tree / "alias")
+
+    remove_tree(tree)
+
+    assert not tree.exists()
+    assert kept.read_text(encoding="utf-8") == "precious"
+    assert not os.access(kept, os.W_OK)
+    kept.chmod(stat.S_IWRITE | stat.S_IREAD)
 
 
 def test_delete_reports_a_missing_entry(api_client, workspace):
