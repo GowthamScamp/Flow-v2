@@ -14,7 +14,7 @@ colorama==0.4.6
 courlan==1.4.0
 dateparser==1.4.3
 fastapi==0.139.2
-fastembed==0.8.0
+fastembed==0.9.1
 filelock==4.2.4
 flatbuffers==25.12.19
 fsspec==2026.6.0
@@ -40,7 +40,7 @@ numpy==2.5.1
 onnxruntime==1.27.0
 packaging==26.3
 pathspec==1.1.1
-pillow==12.3.0
+pillow==13.0.0
 portalocker==3.2.0
 protobuf==7.35.1
 py_rust_stemmers==0.1.8

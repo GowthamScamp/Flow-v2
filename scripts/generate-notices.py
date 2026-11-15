@@ -57,7 +57,8 @@ FROM_UPSTREAM = {
     "tokenizers": "tokenizers.txt",
 }
 #: A classifier that contradicts the licence file beside it. Re-check on upgrade.
-CORRECTED = {"fastembed": "Apache-2.0"}
+#: None at present: FastEmbed 0.9.1 declares Apache-2.0 itself, which 0.8 did not.
+CORRECTED: dict[str, str] = {}
 #: In the dependency tree, never in the app: vite.config.ts stubs mermaid's ELK.
 NOT_SHIPPED = {"elkjs"}
 _REQUIREMENT = re.compile(r"^\s*([A-Za-z0-9._-]+)(?:\[[^\]]*\])?\s*==")

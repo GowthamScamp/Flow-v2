@@ -1,6 +1,6 @@
 """Semantic memory must work with nothing else installed.
 
-`qdrant-client[fastembed]` is already a hard dependency and FastEmbed runs its
+`qdrant-client` and FastEmbed are already hard dependencies and FastEmbed runs its
 ONNX model locally, so the only thing standing between this app and working
 semantic memory was that the store could *only* be built against a Qdrant
 server URL. A local-first app cannot require a user to install and run a

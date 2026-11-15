@@ -24,7 +24,16 @@ dependencies = [
     "pypdf>=6.21.4",
     # Model-download HTTP dependencies must not resolve an older vulnerable build.
     "urllib3>=2.8.0",
-    "qdrant-client[fastembed]>=1.12",
+    # The vector store alone: Flow calls FastEmbed itself (memory/vector.py,
+    # research/gate.py), and qdrant-client 1.18's [fastembed] extra holds FastEmbed
+    # below 0.9, which in turn holds Pillow below 13.
+    "qdrant-client>=1.12",
+    # Security floor (AUDIT B-204): FastEmbed 0.9.1 is the first to allow Pillow
+    # 13, which fixes every Pillow 12 image-codec advisory reviewed in B-114, B-145
+    # and B-204. FastEmbed imports Pillow on load, so it ships, though Flow never
+    # hands it an image.
+    "fastembed>=0.9.1",
+    "pillow>=13.0.0",
     # .gitignore semantics for search and glob when ripgrep is not available.
     "pathspec==1.1.1",
     # Real pseudo-terminals for commands and the terminal panel: ConPTY on

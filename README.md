@@ -809,12 +809,10 @@ than any hash quoted in prose. For this exact 2026-11-06 build they are:
 Advisories are fixed by upgrading wherever a fixed release can be used. The
 2.1.3 locks retain the patched Browserslist release in the frontend toolchain
 and `@xmldom/xmldom` in the desktop build tree. The Python lock uses `pypdf`
-6.21.4, also its security floor (B-145). Two exceptions are reviewed, each by
-ID, so a new advisory still fails its audit:
+6.21.4, also its security floor (B-145), and Pillow 13.0.0 with FastEmbed 0.9.1,
+the first FastEmbed to allow it (B-204): the Python audit has no exception left.
+One exception is reviewed, by ID, so a new advisory still fails its audit:
 
-- **Pillow** (`scripts/audit-python.py`): every advisory is fixed only in 13.0,
-  which fastembed does not allow yet, and no user's image reaches Pillow
-  (B-114, B-145). Remove its IDs when fastembed allows Pillow 13.
 - **minimatch below 11.0.1** (`scripts/audit-node.mjs`, GHSA-g3hv-75wg-m249):
   in the lint, API-type and desktop build tooling only, never shipped. Its glob
   patterns are this repository's own configuration, and no tool raises the

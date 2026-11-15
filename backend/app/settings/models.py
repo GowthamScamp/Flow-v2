@@ -1025,7 +1025,7 @@ class VectorMemorySettings(StrictModel):
     #:
     #: "local" embeds Qdrant in this process against a directory under the app's
     #: own data folder, which is the only option that honours "local-first":
-    #: `qdrant-client[fastembed]` already ships and FastEmbed runs its model on
+    #: `qdrant-client` and FastEmbed already ship and FastEmbed runs its model on
     #: the CPU here, so semantic memory needs nothing installed and no port open.
     #: "server" is the original behaviour and remains available for anyone who
     #: already runs Qdrant. New installs default to local; existing enabled
