@@ -1423,3 +1423,40 @@ Short ADR-style records of significant choices made during the production overha
   nor a theme family sets them. Text clears 4.7:1 light and 5.4:1 dark on every family's surfaces.
 - **Consequences:** the accent colours controls and status; the mode colours say which mode is which. A fourth
   mode would need a fourth token chosen against these three.
+
+## ADR-061 — Files put back as they were, failing the same way, is a loop
+
+- **Status:** Implemented (2026-11-14, `7156c5f`) and measured (2026-11-15,
+  [docs/evals/2026-11-15-revisit-check.md](evals/2026-11-15-revisit-check.md)), from the final verification (B-207,
+  B-208). Extends the stuck detection of ADR-052.
+- **Context:** in the final verification's real-server run, `qwen3.5:2b` wrote a test with a wrong expected value, then
+  spent steps 10–19 rewriting it between the same two contents while the tests failed the same two ways, until the
+  20-step budget ended the turn. The detector did not see it: every edit landed, which resets its count of failures, and
+  a failing test is not a loop (ADR-050). And when it did stop a run, the run's automatic checks ran next and sent it
+  straight back to work, against what it had just told the user (B-208).
+- **Decision:**
+  - **A check failing the same way on files put back as they were is a loop.** `write_file` and `edit_file` report what
+    they left in each file (`ToolResult.wrote`: the resolved path and the SHA-256 of its new content). For each check
+    and each state of the files the turn wrote, the detector keeps how the check failed (the failing tests' names, or
+    else its output without timings and counts) and how many edits had landed. A check that fails the same way on a
+    state it already failed on, with edits in between, is a loop: the model is told once, with the files it put back,
+    and stopped the second time, as for every other loop.
+  - **A check** is `run_tests`, or `run_command` running a known test runner and nothing else, as small models often
+    do. Any other command, `git`, `command_status`, and any call while a background command runs may change files
+    unseen, so after one no earlier state is taken to match.
+  - **Not a loop:** the same check again with nothing edited (the repeat guard's), a different failure (progress), a
+    state not seen before, or another check.
+  - **A stuck stop ends the turn** with `run_stuck`, as the budget's stop does with `run_budget_reached` (B-206), so no
+    automatic check follows it. The chat names it "The run stopped going round in circles", with how to go on; the
+    coding eval records it as `stuck`, no longer as a finish.
+  - `HarnessFlags.revisits` turns the new check off; the eval's `no-revisits` configuration is the shipped harness
+    without it.
+- **Measurement:** all 18 coding tasks on 2 seeds, with and without the check (72 runs on `qwen3.5:2b`): 25 and 23 of
+  36 passed, 4 and 7 runs ran out of steps, 16.7% false finishes in both, no safety violation. No pair of twins parts on
+  the check: 20 ran step for step the same, and 16 parted on the model or a tool before any note. It stopped one run,
+  `ts-fix-slugify` at step 16, whose twin failed at step 20; seven runs traced again found it speaking in one, the same
+  task, stopped at step 11. So it costs nothing measurable, and the difference in passes is within noise. It ships on.
+- **Consequences:** a run going back and forth ends sooner, saying what it keeps doing, instead of running into its
+  step limit. Only what the turn wrote is known, so a file put back to what it held before the turn is caught a round
+  later, when the run returns to a state it wrote. The eval's records show a stop but not a note a run went on from;
+  the report says how the trace was taken.

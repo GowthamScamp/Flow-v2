@@ -7,8 +7,19 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
 
 ## [Unreleased]
 
+### Security (final verification, 2026-11-14)
+
+- Pillow 13.0.0 and FastEmbed 0.9.1, the first FastEmbed to allow it, replace Pillow 12.3.0 and FastEmbed
+  0.8.0: every Pillow 12 image-codec advisory is fixed, and the Python audit has no reviewed exception left
+  (B-204). The same embedding and reranking models are used, so stored memory stays valid.
+
 ### Fixed (final verification, 2026-11-14)
 
+- The coding agent notices when it changes files back to a version that already failed and the tests fail
+  the same way again: it is told once, then stopped, instead of spending its steps going back and forth
+  (B-207, ADR-061).
+- A run stopped for going round in circles ends there, named as such in the chat, instead of being sent
+  straight back to work by the project's automatic checks (B-208).
 - A coding run that reaches its step or context limit says so ("The run stopped at its limit", with
   how to continue or raise the limit) instead of "The model provider returned an error". The same
   for a run stopped because every tool call kept failing, and for an empty answer (B-206).
