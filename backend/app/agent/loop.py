@@ -1,15 +1,14 @@
 """
-THE agent loop — the one piece both modes share. It's a ReAct-style loop:
+The conversation's agent: what both modes share.
 
-    build context -> call the model -> stream tokens
-        -> if the model asked for tools: run them, feed observations back, repeat
-        -> else: emit the final answer and end the turn
+``AgentLoop`` keeps a conversation's durable history, its tools, its context
+and its accounting, and runs each user turn on the harness core
+(``app/harness``): rounds of a model call and the tools it asks for, with
+Flow's safeguards as extensions on the core's hook points (docs/v3/PLAN.md,
+D1). The only thing that makes it a *coding* agent vs. a *research* agent is
+the system prompt it's constructed with and the tools in its registry.
 
-The only thing that makes it a *coding* agent vs. a *research* agent is the
-system prompt it's constructed with and the tools in its registry. Nothing in
-here knows about files, the web, or any specific tool.
-
-Design points carried over from the reference implementation:
+Invariants it keeps:
 
 * **Round-trip ceiling + token budget** guarantee termination and bounded
   context, and end the turn with a *graceful summary* rather than an abrupt cut.
@@ -24,15 +23,16 @@ Design points carried over from the reference implementation:
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import time
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from contextlib import aclosing
 from dataclasses import replace
-from typing import Any, Literal
+from typing import Literal
 
+from ..harness.core import Fitted, TurnIO, ended, failure_code, run_turn
+from ..harness.extensions import standard
 from ..llm.base import (
     CompletionRequest,
     CompletionResult,
@@ -47,9 +47,7 @@ from ..tools.base import (
     PersistSourceCallback,
     ToolContext,
     ToolOutputCallback,
-    ToolResult,
 )
-from ..tools.code.run_tests import looks_like_test_command
 from ..tools.registry import ToolRegistry
 from ..usage import (
     CallModel,
@@ -61,7 +59,7 @@ from ..usage import (
 from .budget import Budget
 from .cancel import CancelToken
 from .content import ContentPart, TextPart, content_text
-from .context import compact_context, compact_tool_outputs, fit_observation
+from .context import compact_context, compact_tool_outputs
 from .events import (
     AgentEvent,
     ChatMessage,
@@ -69,155 +67,16 @@ from .events import (
     ContextSummaryEvent,
     ErrorEvent,
     PlanEvent,
-    ReasoningDeltaEvent,
-    RetryEvent,
     StateEvent,
     TextDeltaEvent,
-    ToolCallEvent,
-    ToolResultEvent,
     TurnEndEvent,
     Usage,
     UsageEvent,
 )
 from .flags import HarnessFlags
 from .plan import PlanStore
-from .stuck import REPLAN_NUDGE, STOPPED_GOING_ROUND, StuckDetector
+from .stuck import STOPPED_GOING_ROUND
 from .tokens import TokenCounter
-
-#: Thinking kept beside an answer for the transcript; longer traces are cut.
-_MAX_DISPLAY_REASONING = 200_000
-
-#: What the model is told after a failed call, by how the call was decided
-#: (B-076). Every failure used to say "fix the arguments to match the tool's
-#: schema and call it again" -- including a call the user's settings refused,
-#: which only invited the model to try the refused tool again.
-_FAILURE_HINTS: dict[str, str] = {
-    "denied": (
-        "This tool is not permitted here. Do not call it again for this; carry on "
-        "without it, or tell the user what it would need."
-    ),
-    "rejected": (
-        "The user declined this action. Do not repeat it unchanged; adjust the "
-        "approach or ask the user."
-    ),
-    "timed_out": "It did not finish in time. Do not repeat it unchanged.",
-}
-_RETRY_HINT = "Correct the call and try again, or choose a different tool."
-_RAN_HINT = (
-    "That is what it reported, so running it again unchanged will report the same. "
-    "Read the output, then change the code or the command."
-)
-
-#: How many times an answer cut off by the output limit is continued.
-_MAX_CONTINUATIONS = 2
-_CONTINUE_NUDGE = (
-    "Your answer was cut off by the output limit. Continue exactly where it "
-    "stopped, without repeating anything already written."
-)
-_EMPTY_NUDGE = (
-    "Your last reply was empty. Answer the user's last message now, in plain "
-    "text, or call a tool if you need one."
-)
-_ANSWER_NOW_NUDGE = (
-    "The time for searching the web in this reply is up. Answer the user's "
-    "question now from the results above, citing the pages you used, and say "
-    "briefly what you could not check."
-)
-#: Tools whose success changes the workspace, so a repeated read or test may
-#: now answer differently.
-_STATE_CHANGING = frozenset(
-    {"write_file", "edit_file", "run_command", "run_tests", "git"}
-)
-#: Tools that may change files without saying which: what they ran could write
-#: anything (B-207).
-_OPAQUE = frozenset({"run_command", "git", "command_status"})
-
-
-def _as_check(name: str, arguments: str | None) -> tuple[str | None, bool]:
-    """How a call bears on telling files put back as they were (B-207): the check
-    it runs, if it runs one, and whether it may have changed files unseen.
-
-    ``run_tests`` is a check. So is ``run_command`` running a test runner and
-    nothing else, as small models often do; any other command may have written
-    anything.
-    """
-
-    if name == "run_tests":
-        return _call_key(name, arguments), False
-    if name == "run_command":
-        args = _display_args(arguments)
-        command = args.get("command")
-        if (
-            isinstance(command, str)
-            and not args.get("background")
-            and looks_like_test_command(command.strip())
-        ):
-            return _call_key(name, arguments), False
-    return None, name in _OPAQUE
-
-
-def _as_plain_text(messages: list[ChatMessage]) -> list[ChatMessage]:
-    """The conversation with its tool calls and results written out as text.
-
-    For the one request sent with no tools (the reply's web time is up): a
-    provider rejects tool calls in a request that declares no tools, and the
-    results must still be in front of the model it asks to answer from them.
-    """
-
-    plain: list[ChatMessage] = []
-    for message in messages:
-        if message.role == "assistant" and message.tool_calls:
-            calls = "; ".join(
-                f"{call.name}({call.arguments or ''})" for call in message.tool_calls
-            )
-            text = content_text(message.content).strip()
-            plain.append(
-                ChatMessage(
-                    role="assistant",
-                    content=f"{text}\n(Called {calls})".strip(),
-                )
-            )
-        elif message.role == "tool":
-            plain.append(
-                ChatMessage(
-                    role="user",
-                    content=f"Result of {message.name or 'a tool'}:\n"
-                    + content_text(message.content),
-                )
-            )
-        else:
-            plain.append(message)
-    return plain
-
-
-def _display_args(arguments: str | None) -> dict[str, Any]:
-    """A call's arguments for the transcript; {} when they are not JSON."""
-
-    try:
-        value = json.loads(arguments) if arguments else {}
-    except json.JSONDecodeError:
-        return {}
-    return value if isinstance(value, dict) else {}
-
-
-def _call_key(name: str, arguments: str | None) -> str:
-    """A tool call as the repeat guard compares it: name and arguments, with
-    the arguments' key order and spacing ignored."""
-
-    try:
-        normalized = json.dumps(json.loads(arguments or "{}"), sort_keys=True)
-    except (json.JSONDecodeError, RecursionError):
-        normalized = (arguments or "").strip()
-    return f"{name}\u0000{normalized}"
-
-
-async def _refuse_repeat(name: str) -> ToolResult:
-    return ToolResult.failure(
-        f"{name} was already called twice this turn with these exact arguments, "
-        "and nothing has changed since: its result is above. Use it, try "
-        "something different, or answer."
-    )
-
 
 #: Resolves attachment references in a request's messages to inline bytes.
 ContentResolver = Callable[[list[ChatMessage]], Awaitable[list[ChatMessage]]]
@@ -870,30 +729,7 @@ class AgentLoop:
 
     @staticmethod
     def _failure_code(result: CompletionResult) -> str:
-        # Preserve actionable status/configuration codes; refine broad transport
-        # codes using the adapter's typed category rather than matching prose.
-        if result.error_code and result.error_code not in {
-            "provider_error",
-            "provider_http_error",
-            "provider_connection_error",
-            # Ollama's own "it answered with an error status", as broad as
-            # provider_http_error: a 500 is still a server error.
-            "ollama_error",
-            "run_error",
-        }:
-            return result.error_code
-        codes = {
-            "auth": "provider_authentication_failed",
-            "rate_limited": "provider_rate_limited",
-            "overloaded": "provider_overloaded",
-            "context_length": "provider_context_length",
-            "timeout": "provider_timeout",
-            "network": "provider_connection_error",
-            "server": "provider_server_error",
-            "invalid_request": "provider_configuration_error",
-            "cancelled": "provider_cancelled",
-        }
-        return codes.get(result.error_kind or "", result.error_code or "provider_error")
+        return failure_code(result)
 
     async def _provider_events(
         self,
@@ -1054,437 +890,99 @@ class AgentLoop:
             else max(1, min(max_turns, self._budget.max_turns))
         )
         self._steps_taken = 0
-        self._history.append(ChatMessage(role="user", content=user_message))
         self._compactions_this_turn = 0
         self._tools.start_turn()
-
-        consecutive_tool_errors = 0
-        # Recovery for what small models do: an answer cut off by the output
-        # limit is continued, an empty reply is asked for once more, and a call
-        # repeated unchanged is not run a third time (B-123 - B-125).
-        continuations = 0
-        empty_retries = 0
-        nudge: str | None = None
-        continuing: ChatMessage | None = None
-        repeats: dict[str, int] = {}
-        stuck = StuckDetector(
-            can_change=any(self._tools.get(name) for name in _STATE_CHANGING),
-            revisits=self._flags.revisits,
+        extensions = standard(
+            tools=self._tools,
+            budget=self._budget,
+            flags=self._flags,
+            max_failing_rounds=self._max_consecutive_tool_errors,
+            graceful_stop=self._graceful_stop,
+            stop_going_round=self._stop_going_round,
+            plan_events=self._plan_events_if_changed,
         )
-        # The reply's time on the web is up (chat): from here on the model is
-        # asked without tools, so it answers instead of searching again.
-        answer_now = False
-
-        for turn_index in range(limit + 1):
-            # Cooperative Stop: checked before each model call — a safe point where
-            # history is complete and wire-valid (no dangling tool pairing).
-            if cancel is not None and cancel.cancelled:
-                async for e in self._stopped_by_user():
-                    yield e
-                return
-
-            # What the user typed while the last step ran. It follows the tool
-            # results, so every call in history is still answered.
-            for typed in self.take_steering():
-                self._history.append(ChatMessage(role="user", content=typed))
-
-            # Budget backstop, checked before each model call. Hitting either
-            # ceiling ends the turn with a graceful summary, not a hard stop.
-            if turn_index >= limit:
-                async for e in self._graceful_stop(f"max turns = {limit}"):
-                    yield e
-                return
-            self._steps_taken = turn_index + 1
-            outgoing = self._request_history(compact=False)
-            if nudge is not None:
-                # Sent with this request only: history keeps what was said.
-                outgoing = [*outgoing, ChatMessage(role="user", content=nudge)]
-                nudge = None
-            if self._content_resolver is not None:
-                # Attachments are stored by reference; their bytes are read only
-                # for the request that needs them (and its token count), never
-                # kept in history.
-                outgoing = await self._content_resolver(outgoing)
-            (
-                request_history,
-                input_tokens,
-                reserve,
-                _estimated,
-                context_events,
-            ) = await self._prepare_context(outgoing, cancel)
-            for context_event in context_events:
-                yield context_event
-            if cancel is not None and cancel.cancelled:
-                async for stopped_event in self._stopped_by_user():
-                    yield stopped_event
-                return
-            if input_tokens + reserve > self._budget.max_tokens:
-                async for e in self._graceful_stop(
-                    f"max context tokens = {self._budget.max_tokens}"
-                ):
-                    yield e
-                return
-
-            yield StateEvent(state="calling_model")
-
-            request = CompletionRequest(
-                messages=(
-                    _as_plain_text(request_history) if answer_now else request_history
-                ),
-                tools=[] if answer_now else self._tools.schemas(),
-                temperature=self._temperature,
-                max_tokens=self._max_tokens,
-                reasoning=self._reasoning,
+        async with aclosing(
+            run_turn(
+                self._turn_io(), extensions, user_message, limit=limit, cancel=cancel
             )
+        ) as turn:
+            async for event in turn:
+                yield event
 
-            self._pending_text.clear()
-            reasoning: list[str] = []
-            result = None
-            async with aclosing(self._provider_events(request, cancel)) as stream:
-                async for event in stream:
-                    if event.type == "text_delta":
-                        self._pending_text.append(event.delta)
-                        yield TextDeltaEvent(delta=event.delta)
-                    elif event.type == "reasoning_delta":
-                        if continuing is not None:
-                            # Finishing a cut-off answer: thinking shown here
-                            # would split on screen the one message it becomes.
-                            continue
-                        # Forwarded to the UI but deliberately kept out of
-                        # text_buffer: that buffer becomes the assistant message and
-                        # is replayed to the model next turn. Reasoning belongs to
-                        # the turn that produced it, not to the conversation; it is
-                        # kept beside the answer for the reader only (B-041).
-                        reasoning.append(event.delta)
-                        yield ReasoningDeltaEvent(delta=event.delta)
-                    elif event.type == "retry":
-                        # Pass the provider's backoff straight through to the UI.
-                        yield RetryEvent(
-                            attempt=event.attempt,
-                            max_attempts=event.max_attempts,
-                            delay_s=event.delay_s,
-                            reason=event.reason,
-                        )
-                    elif event.type == "done":
-                        result = event.result
+    def _turn_io(self) -> TurnIO:
+        """What the harness core reaches of this conversation for one turn."""
 
-            if cancel is not None and cancel.cancelled:
-                async for stopped_event in self._stopped_by_user():
-                    yield stopped_event
-                return
+        return TurnIO(
+            history=self._history,
+            tools=self._tools,
+            pending_text=self._pending_text,
+            take_steering=self.take_steering,
+            request_history=lambda: self._request_history(compact=False),
+            resolve=self._content_resolver,
+            fit_context=self._fit_context,
+            build_request=self._build_request,
+            stream=self._provider_events,
+            usage_event=self._usage_event,
+            record_partial=self._record_partial,
+            stopped=self._stopped_by_user,
+            graceful_stop=self._graceful_stop,
+            on_round=self._on_round,
+            observation_limit=self._budget.max_tokens,
+        )
 
-            if result is None:
-                self._record_partial("provider_stream_incomplete")
-                yield ErrorEvent(
-                    message="The provider stream ended without a final response.",
-                    code="provider_stream_incomplete",
-                )
-                yield StateEvent(state="done")
-                yield TurnEndEvent()
-                return
+    def _on_round(self, steps: int) -> None:
+        self._steps_taken = steps
 
-            if result.stop_reason == "error":
-                code = self._failure_code(result)
-                self._record_partial(code)
-                yield ErrorEvent(
-                    message=result.error or "model request failed",
-                    code=code,
-                )
-                yield StateEvent(state="done")
-                yield TurnEndEvent()
-                return
+    async def _fit_context(
+        self, messages: list[ChatMessage], cancel: CancelToken | None
+    ) -> Fitted:
+        fitted, input_tokens, reserve, _estimated, events = await self._prepare_context(
+            messages, cancel
+        )
+        return Fitted(fitted, input_tokens, reserve, events)
 
-            # Prefer the provider's real usage; else estimate what we *sent*.
-            reported = result.usage
-            if (
-                reported is not None
-                and reported.total_tokens <= 0
-                and reported.prompt_tokens <= 0
-                and reported.completion_tokens <= 0
-            ):
-                reported = None
-            completion_estimate = self._token_counter.text(
-                content_text(result.message.content) or "".join(self._pending_text)
-            )
-            context_tokens = (
-                (reported.prompt_tokens + reported.completion_tokens)
-                if reported
-                else input_tokens + completion_estimate
-            )
-            if reported:
-                self._token_counter.calibrate(input_tokens, reported.prompt_tokens)
-            yield UsageEvent(
-                usage=reported
-                or Usage(
-                    prompt_tokens=input_tokens,
-                    completion_tokens=completion_estimate,
-                    total_tokens=input_tokens + completion_estimate,
-                    estimated=True,
-                ),
-                context_tokens=context_tokens,
-                context_budget=self._budget.max_tokens,
-            )
+    def _build_request(self, messages: list[ChatMessage]) -> CompletionRequest:
+        return CompletionRequest(
+            messages=messages,
+            tools=self._tools.schemas(),
+            temperature=self._temperature,
+            max_tokens=self._max_tokens,
+            reasoning=self._reasoning,
+        )
 
-            assistant = result.message
-            text_buffer = "".join(self._pending_text)
-            self._pending_text.clear()
-            # Fall back to the streamed text if the client didn't set content.
-            if assistant.content is None and text_buffer:
-                assistant.content = text_buffer
-            if reasoning:
-                assistant.display_reasoning = "".join(reasoning)[
-                    :_MAX_DISPLAY_REASONING
-                ]
-            wrote = bool(content_text(assistant.content).strip())
-            if continuing is not None and not assistant.tool_calls:
-                # The rest of an answer the output limit cut off: it stays one
-                # message, in history as on screen.
-                continuing.content = content_text(continuing.content) + content_text(
-                    assistant.content
-                )
-                assistant = continuing
-            else:
-                self._history.append(assistant)
-            continuing = None
+    def _usage_event(self, result: CompletionResult, input_tokens: int) -> UsageEvent:
+        """The round's usage: the provider's when it reports it, else what was
+        sent, estimated."""
 
-            if result.stop_reason != "tool_calls" or not assistant.tool_calls:
-                if (
-                    self._flags.recovery
-                    and result.stop_reason == "max_tokens"
-                    and wrote
-                    and continuations < _MAX_CONTINUATIONS
-                ):
-                    # Cut off mid-answer (B-124): ask for the rest rather than
-                    # ending the turn mid-sentence.
-                    continuations += 1
-                    continuing = assistant
-                    nudge = _CONTINUE_NUDGE
-                    continue
-                if not content_text(assistant.content).strip():
-                    # Nothing to show (B-125): small models sometimes spend the
-                    # whole reply thinking, or answer with whitespace.
-                    self._history.remove(assistant)
-                    if self._flags.recovery and empty_retries < 1:
-                        empty_retries += 1
-                        nudge = _EMPTY_NUDGE
-                        continue
-                    yield ErrorEvent(
-                        message=(
-                            "The model returned an empty answer twice. Try again, "
-                            "or turn Think off or raise the output limit in "
-                            "Settings → Agent."
-                        ),
-                        code="empty_response",
-                    )
-                yield StateEvent(state="done")
-                yield TurnEndEvent()
-                return
-
-            any_ok = False
-            calls = assistant.tool_calls
-            # Reads that need no approval start together: three pages fetched
-            # at once take as long as the slowest, not as long as all three.
-            # Their results are still handed back in the order they were asked.
-            early: dict[str, asyncio.Task[ToolResult]] = {}
-            if len(calls) > 1 and all(
-                self._tools.runs_alongside(call.name, call.arguments) for call in calls
-            ):
-                for call in calls:
-                    yield ToolCallEvent(
-                        name=call.name,
-                        args=_display_args(call.arguments),
-                        tool_call_id=call.id,
-                    )
-                    early[call.id] = asyncio.create_task(
-                        self._tools.dispatch_alongside(
-                            call.name, call.arguments, tool_call_id=call.id
-                        )
-                    )
-            for call_index, call in enumerate(calls):
-                yield StateEvent(state="running_tool")
-
-                started_early = early.pop(call.id, None)
-                if started_early is None:
-                    yield ToolCallEvent(
-                        name=call.name,
-                        args=_display_args(call.arguments),
-                        tool_call_id=call.id,
-                    )
-
-                # The same call, unchanged, a third time with nothing changed in
-                # between is not run (B-123): small models loop on it, and the
-                # result is already above.
-                repeat_key = _call_key(call.name, call.arguments)
-                repeated = self._flags.repeat_guard and repeats.get(repeat_key, 0) >= 2
-                repeats[repeat_key] = repeats.get(repeat_key, 0) + 1
-                if repeated and started_early is not None:
-                    started_early.cancel()
-                    await asyncio.gather(started_early, return_exceptions=True)
-                    started_early = None
-                dispatch = (
-                    started_early
-                    if started_early is not None
-                    else asyncio.create_task(
-                        _refuse_repeat(call.name)
-                        if repeated
-                        else self._tools.dispatch(
-                            call.name, call.arguments, tool_call_id=call.id
-                        )
-                    )
-                )
-                cancel_wait = (
-                    asyncio.create_task(cancel.wait()) if cancel is not None else None
-                )
-                waiters: set[asyncio.Task[ToolResult] | asyncio.Task[None]] = {dispatch}
-                if cancel_wait is not None:
-                    waiters.add(cancel_wait)
-                try:
-                    done, _ = await asyncio.wait(
-                        waiters, return_when=asyncio.FIRST_COMPLETED
-                    )
-                except BaseException:
-                    for waiter in (*waiters, *early.values()):
-                        waiter.cancel()
-                    await asyncio.gather(
-                        *waiters, *early.values(), return_exceptions=True
-                    )
-                    raise
-                if cancel_wait is not None and cancel_wait in done:
-                    for task in (dispatch, *early.values()):
-                        task.cancel()
-                    await asyncio.gather(
-                        dispatch, *early.values(), return_exceptions=True
-                    )
-                    # Complete every requested call with a cancellation observation
-                    # so provider history remains valid on the next prompt.
-                    for pending_call in calls[call_index:]:
-                        summary = "ERROR: cancelled by user before the tool completed"
-                        yield ToolResultEvent(
-                            name=pending_call.name,
-                            ok=False,
-                            summary=summary,
-                            tool_call_id=pending_call.id,
-                            decision="rejected",
-                            decided_by="user",
-                        )
-                        self._history.append(
-                            ChatMessage(
-                                role="tool",
-                                content=summary,
-                                tool_call_id=pending_call.id,
-                                name=pending_call.name,
-                            )
-                        )
-                    async for stopped_event in self._stopped_by_user():
-                        yield stopped_event
-                    return
-                if cancel_wait is not None:
-                    cancel_wait.cancel()
-                    await asyncio.gather(cancel_wait, return_exceptions=True)
-                tool_result = dispatch.result()
-                if tool_result.ok and call.name in _STATE_CHANGING:
-                    # The workspace changed: the same read or test may now
-                    # answer differently.
-                    repeats.clear()
-                check, opaque = _as_check(
-                    self._tools.resolve_name(call.name), call.arguments
-                )
-                stuck.note_call(
-                    call.name,
-                    repeated=repeated,
-                    ok=tool_result.ok,
-                    ran=tool_result.ran,
-                    error=tool_result.error,
-                    changes_state=call.name in _STATE_CHANGING,
-                    check=check,
-                    wrote=tool_result.wrote,
-                    # A command still running in the background may be writing
-                    # files as this goes on.
-                    opaque=opaque or bool(self._tools.context.background.running()),
-                )
-
-                if tool_result.ok:
-                    any_ok = True
-                    summary = tool_result.output or "(no output)"
-                elif tool_result.ran:
-                    # Failing tests while fixing them are the work going as it
-                    # should. Counting these as failed calls stopped one run in six
-                    # in the first evaluation, just when it had what it needed.
-                    any_ok = True
-                    summary = f"{tool_result.error}\n{_RAN_HINT}"
-                else:
-                    # Hand the model a hint fitting how the call failed.
-                    hint = _FAILURE_HINTS.get(tool_result.decision, _RETRY_HINT)
-                    summary = f"ERROR: {tool_result.error}\n{hint}"
-                yield ToolResultEvent(
-                    name=call.name,
-                    ok=tool_result.ok,
-                    summary=summary,
-                    tool_call_id=call.id,
-                    duration_ms=tool_result.duration_ms,
-                    decision=tool_result.decision,
-                    decided_by=tool_result.decided_by,
-                )
-
-                # Pairing invariant: this tool message immediately follows the
-                # assistant message that requested it.
-                self._history.append(
-                    ChatMessage(
-                        role="tool",
-                        content=fit_observation(summary, self._budget.max_tokens),
-                        tool_call_id=call.id,
-                        name=call.name,
-                    )
-                )
-
-            # If the `plan` tool (or any tool) updated the shared plan this round,
-            # republish it. Done here — after the whole tool batch, with pairing
-            # already intact — so the checklist ticks as the agent progresses.
-            for e in self._plan_events_if_changed():
-                yield e
-
-            if not answer_now and self._tools.web_budget_spent:
-                answer_now = True
-                nudge = _ANSWER_NOW_NUDGE
-                # Refused web calls are not the model failing at tools.
-                any_ok = True
-
-            going_round = stuck.end_round() if self._flags.stuck_detection else None
-            if going_round is not None:
-                if stuck.told_once:
-                    async for e in self._stop_going_round(going_round):
-                        yield e
-                    return
-                stuck.told_once = True
-                nudge = nudge or REPLAN_NUDGE.format(problem=going_round)
-
-            # Circuit breaker: bail if the model only produces failing calls.
-            if any_ok:
-                consecutive_tool_errors = 0
-            else:
-                consecutive_tool_errors += 1
-                if consecutive_tool_errors >= self._max_consecutive_tool_errors:
-                    rounds = consecutive_tool_errors
-                    # Neutral on purpose: the calls may have failed because the
-                    # user or the settings refused them, not because the model
-                    # could not write one.
-                    yield ErrorEvent(
-                        message=(
-                            f"Stopped after {rounds} round{'s' if rounds != 1 else ''} "
-                            "in which every tool call failed."
-                        ),
-                        code="run_tools_failed",
-                    )
-                    yield StateEvent(state="done")
-                    yield TurnEndEvent()
-                    return
-            # loop continues: the model sees the tool observations next round
-
-        # Reaching here means the for-range exhausted without an explicit return;
-        # the turn-budget check at the top handles the graceful stop, so this is
-        # just a final safety net.
-        async for e in self._graceful_stop(f"max turns = {limit}"):
-            yield e
+        reported = result.usage
+        if (
+            reported is not None
+            and reported.total_tokens <= 0
+            and reported.prompt_tokens <= 0
+            and reported.completion_tokens <= 0
+        ):
+            reported = None
+        completion_estimate = self._token_counter.text(
+            content_text(result.message.content) or "".join(self._pending_text)
+        )
+        context_tokens = (
+            (reported.prompt_tokens + reported.completion_tokens)
+            if reported
+            else input_tokens + completion_estimate
+        )
+        if reported:
+            self._token_counter.calibrate(input_tokens, reported.prompt_tokens)
+        return UsageEvent(
+            usage=reported
+            or Usage(
+                prompt_tokens=input_tokens,
+                completion_tokens=completion_estimate,
+                total_tokens=input_tokens + completion_estimate,
+                estimated=True,
+            ),
+            context_tokens=context_tokens,
+            context_budget=self._budget.max_tokens,
+        )
 
     def _plan_events_if_changed(self) -> list[AgentEvent]:
         """One PlanEvent if the shared plan changed since we last emitted it."""
@@ -1493,42 +991,47 @@ class AgentLoop:
         self._plan_version_seen = self._plan.version
         return [PlanEvent(steps=self._plan.steps)]
 
-    async def _stopped_by_user(self) -> AsyncIterator[AgentEvent]:
+    def _stopped_by_user(self) -> list[AgentEvent]:
         """End the turn because the user hit Stop. History is left wire-valid, so
         the conversation can continue with the next prompt."""
         note = "Turn stopped by the user."
         if not self._record_partial("run_cancelled"):
             self._history.append(ChatMessage(role="assistant", content=note))
-        yield StateEvent(state="stopped")
-        yield TurnEndEvent(stopped=True)
+        return [StateEvent(state="stopped"), TurnEndEvent(stopped=True)]
 
-    async def _stop_going_round(self, problem: str) -> AsyncIterator[AgentEvent]:
+    def _stop_going_round(self, problem: str) -> list[AgentEvent]:
         """End a run that was told it was stuck, and is still stuck."""
         summary = (
             f"{STOPPED_GOING_ROUND}: {problem}. What I changed so far is still in "
             "place. Tell me how you would like to go on."
         )
         self._history.append(ChatMessage(role="assistant", content=summary))
-        yield TextDeltaEvent(delta=summary)
         # As the budget's stop does (B-208): the turn ends here. Without it the
         # automatic checks ran next and sent the run straight back to work.
-        yield ErrorEvent(
-            message=f"Stopped going round in circles: {problem}.", code="run_stuck"
-        )
-        yield StateEvent(state="done")
-        yield TurnEndEvent()
+        return [
+            TextDeltaEvent(delta=summary),
+            *ended(
+                ErrorEvent(
+                    message=f"Stopped going round in circles: {problem}.",
+                    code="run_stuck",
+                )
+            ),
+        ]
 
-    async def _graceful_stop(self, reason: str) -> AsyncIterator[AgentEvent]:
+    def _graceful_stop(self, reason: str) -> list[AgentEvent]:
         summary = self._budget.graceful_summary(reason)
         self._history.append(ChatMessage(role="assistant", content=summary))
-        yield TextDeltaEvent(delta=summary)
         # Its own code (B-206): as run_error it read "The model provider returned
         # an error", after the summary had said the run stopped at its limit.
-        yield ErrorEvent(
-            message=f"budget limit reached: {reason}", code="run_budget_reached"
-        )
-        yield StateEvent(state="done")
-        yield TurnEndEvent()
+        return [
+            TextDeltaEvent(delta=summary),
+            *ended(
+                ErrorEvent(
+                    message=f"budget limit reached: {reason}",
+                    code="run_budget_reached",
+                )
+            ),
+        ]
 
 
 def _with_context(message: ChatMessage, block: str) -> ChatMessage:
