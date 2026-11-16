@@ -375,10 +375,11 @@ Every phase ends with every gate green (section 5), local commits, its ADR(s), a
 - [x] Research by five agents ([RESEARCH.md](RESEARCH.md)).
 - [x] This plan, two independent reviews, the owner's decisions.
 - [x] Baseline gate: backend 2223 / 6 skipped, Vitest 746.
-- [ ] **[UX.md](UX.md):** screens, components, states (section D6), shortcuts, accessibility, the trade dress rule.
-- [ ] **Coding eval baseline:** ADR-061's measured numbers, 25/36 and 23/36 passes on `qwen3.5:2b` with 18 tasks × 2 seeds, stand as the bar.
-- [ ] **Research eval baseline:** 5 of the 15 questions on Standard, through the current Research mode. Local model on port 11436; about 30 Tavily credits.
-- [ ] **Performance baseline:** cold start, input latency while streaming, idle backend memory.
+- [x] **[UX.md](UX.md):** screens, components, states (section D6), shortcuts, accessibility, the trade dress rule.
+- [x] **Coding eval baseline:** ADR-061's measured numbers, 25/36 and 23/36 passes on `qwen3.5:2b` with 18 tasks × 2 seeds, stand as the bar.
+- [x] **Research eval baseline:** 5 Standard questions through the current Research mode, all within the ceiling, citations resolving; 20 credits (ledger 315 of 750). See [the baseline report](../evals/2026-11-16-3.0-baseline.md).
+- [x] **Performance baseline:** the e2e performance suite (startup, first token, a long conversation, scrolling, heap, the code map). See the same report.
+- [x] **Golden traces of the agent loop** (Phase 1, step 1): 21 paths in `backend/tests/golden/loop/`.
 - [ ] **The owner starts the long-lead items now** (section 8).
 
 ### Phase 1 — The engine (L)
@@ -641,7 +642,7 @@ Other users of `AgentLoop` checked at step 3:
 - **Code rules:** no `any`, `@ts-ignore` or `# type: ignore`; LF line endings; a test first for every defect.
 - **Defects** go in AUDIT.md from **B-210**.
 - **Real models** run only on a separate Ollama on port **11436** with temporary data. **The owner's Ollama on 11434 is never touched.**
-- **Tavily:** 295 of the 750-credit testing limit is used. The plan spends about 30 credits in Phase 0, 30 in Phase 2 and at most 70 in Phase 6, ending near 425.
+- **Tavily:** 315 of the 750-credit testing limit is used (Phase 0 spent 20). The plan spends about 30 more in Phase 2 and at most 70 in Phase 6, ending near 415.
 - **No OpenRouter calls:** that test is the owner's.
 - **Keys** are never printed, logged, committed or stored by tests. `credits.env` is never opened.
 - **New dependencies** are asked for first: `openpyxl` and `python-pptx` in Phase 3; `msal` (with PyJWT and cryptography) in Phase 5.

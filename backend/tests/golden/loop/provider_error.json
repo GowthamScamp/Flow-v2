@@ -1,0 +1,81 @@
+{
+ "events": [
+  {
+   "context_budget": 48000,
+   "estimated": true,
+   "input_tokens": 71,
+   "output_reserve": 4096,
+   "type": "context"
+  },
+  {
+   "state": "calling_model",
+   "type": "state"
+  },
+  {
+   "code": "provider_server_error",
+   "message": "upstream exploded",
+   "type": "error"
+  },
+  {
+   "state": "done",
+   "type": "state"
+  },
+  {
+   "stopped": false,
+   "type": "turn_end"
+  }
+ ],
+ "history": [
+  {
+   "content": "You are a test agent.",
+   "display_reasoning": null,
+   "error_code": null,
+   "incomplete": false,
+   "name": null,
+   "role": "system",
+   "tool_call_id": null,
+   "tool_calls": []
+  },
+  {
+   "content": "go",
+   "display_reasoning": null,
+   "error_code": null,
+   "incomplete": false,
+   "name": null,
+   "role": "user",
+   "tool_call_id": null,
+   "tool_calls": []
+  }
+ ],
+ "left_unsent": 0,
+ "requests": [
+  {
+   "max_tokens": null,
+   "messages": [
+    {
+     "content": "You are a test agent.",
+     "display_reasoning": null,
+     "error_code": null,
+     "incomplete": false,
+     "name": null,
+     "role": "system",
+     "tool_call_id": null,
+     "tool_calls": []
+    },
+    {
+     "content": "go",
+     "display_reasoning": null,
+     "error_code": null,
+     "incomplete": false,
+     "name": null,
+     "role": "user",
+     "tool_call_id": null,
+     "tool_calls": []
+    }
+   ],
+   "tools": [
+    "lookup"
+   ]
+  }
+ ]
+}

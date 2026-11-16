@@ -1,0 +1,174 @@
+{
+ "events": [
+  {
+   "context_budget": 48000,
+   "estimated": true,
+   "input_tokens": 71,
+   "output_reserve": 4096,
+   "type": "context"
+  },
+  {
+   "state": "calling_model",
+   "type": "state"
+  },
+  {
+   "context_budget": 48000,
+   "context_tokens": 71,
+   "type": "usage",
+   "usage": {
+    "cache_read_tokens": null,
+    "cache_write_tokens": null,
+    "completion_tokens": 0,
+    "estimated": true,
+    "output_seconds": null,
+    "prompt_seconds": null,
+    "prompt_tokens": 71,
+    "reasoning_tokens": null,
+    "total_tokens": 71
+   }
+  },
+  {
+   "context_budget": 48000,
+   "estimated": true,
+   "input_tokens": 109,
+   "output_reserve": 4096,
+   "type": "context"
+  },
+  {
+   "state": "calling_model",
+   "type": "state"
+  },
+  {
+   "delta": " ",
+   "type": "text_delta"
+  },
+  {
+   "delta": " ",
+   "type": "text_delta"
+  },
+  {
+   "delta": "",
+   "type": "text_delta"
+  },
+  {
+   "context_budget": 48000,
+   "context_tokens": 110,
+   "type": "usage",
+   "usage": {
+    "cache_read_tokens": null,
+    "cache_write_tokens": null,
+    "completion_tokens": 1,
+    "estimated": true,
+    "output_seconds": null,
+    "prompt_seconds": null,
+    "prompt_tokens": 109,
+    "reasoning_tokens": null,
+    "total_tokens": 110
+   }
+  },
+  {
+   "code": "empty_response",
+   "message": "The model returned an empty answer twice. Try again, or turn Think off or raise the output limit in Settings → Agent.",
+   "type": "error"
+  },
+  {
+   "state": "done",
+   "type": "state"
+  },
+  {
+   "stopped": false,
+   "type": "turn_end"
+  }
+ ],
+ "history": [
+  {
+   "content": "You are a test agent.",
+   "display_reasoning": null,
+   "error_code": null,
+   "incomplete": false,
+   "name": null,
+   "role": "system",
+   "tool_call_id": null,
+   "tool_calls": []
+  },
+  {
+   "content": "go",
+   "display_reasoning": null,
+   "error_code": null,
+   "incomplete": false,
+   "name": null,
+   "role": "user",
+   "tool_call_id": null,
+   "tool_calls": []
+  }
+ ],
+ "left_unsent": 0,
+ "requests": [
+  {
+   "max_tokens": null,
+   "messages": [
+    {
+     "content": "You are a test agent.",
+     "display_reasoning": null,
+     "error_code": null,
+     "incomplete": false,
+     "name": null,
+     "role": "system",
+     "tool_call_id": null,
+     "tool_calls": []
+    },
+    {
+     "content": "go",
+     "display_reasoning": null,
+     "error_code": null,
+     "incomplete": false,
+     "name": null,
+     "role": "user",
+     "tool_call_id": null,
+     "tool_calls": []
+    }
+   ],
+   "tools": [
+    "lookup"
+   ]
+  },
+  {
+   "max_tokens": null,
+   "messages": [
+    {
+     "content": "You are a test agent.",
+     "display_reasoning": null,
+     "error_code": null,
+     "incomplete": false,
+     "name": null,
+     "role": "system",
+     "tool_call_id": null,
+     "tool_calls": []
+    },
+    {
+     "content": "go",
+     "display_reasoning": null,
+     "error_code": null,
+     "incomplete": false,
+     "name": null,
+     "role": "user",
+     "tool_call_id": null,
+     "tool_calls": []
+    },
+    {
+     "content": "Your last reply was empty. Answer the user's last message now, in plain text, or call a tool if you need one.",
+     "display_reasoning": null,
+     "error_code": null,
+     "incomplete": false,
+     "name": null,
+     "role": "user",
+     "tool_call_id": null,
+     "tool_calls": []
+    }
+   ],
+   "tools": [
+    "lookup"
+   ]
+  }
+ ]
+}

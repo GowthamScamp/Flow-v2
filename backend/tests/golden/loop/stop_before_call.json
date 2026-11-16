@@ -1,0 +1,46 @@
+{
+ "events": [
+  {
+   "state": "stopped",
+   "type": "state"
+  },
+  {
+   "stopped": true,
+   "type": "turn_end"
+  }
+ ],
+ "history": [
+  {
+   "content": "You are a test agent.",
+   "display_reasoning": null,
+   "error_code": null,
+   "incomplete": false,
+   "name": null,
+   "role": "system",
+   "tool_call_id": null,
+   "tool_calls": []
+  },
+  {
+   "content": "go",
+   "display_reasoning": null,
+   "error_code": null,
+   "incomplete": false,
+   "name": null,
+   "role": "user",
+   "tool_call_id": null,
+   "tool_calls": []
+  },
+  {
+   "content": "Turn stopped by the user.",
+   "display_reasoning": null,
+   "error_code": null,
+   "incomplete": false,
+   "name": null,
+   "role": "assistant",
+   "tool_call_id": null,
+   "tool_calls": []
+  }
+ ],
+ "left_unsent": 1,
+ "requests": []
+}

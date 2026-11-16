@@ -1,0 +1,286 @@
+{
+ "events": [
+  {
+   "context_budget": 48000,
+   "estimated": true,
+   "input_tokens": 71,
+   "output_reserve": 4096,
+   "type": "context"
+  },
+  {
+   "state": "calling_model",
+   "type": "state"
+  },
+  {
+   "context_budget": 48000,
+   "context_tokens": 71,
+   "type": "usage",
+   "usage": {
+    "cache_read_tokens": null,
+    "cache_write_tokens": null,
+    "completion_tokens": 0,
+    "estimated": true,
+    "output_seconds": null,
+    "prompt_seconds": null,
+    "prompt_tokens": 71,
+    "reasoning_tokens": null,
+    "total_tokens": 71
+   }
+  },
+  {
+   "state": "running_tool",
+   "type": "state"
+  },
+  {
+   "args": {
+    "word": "w1"
+   },
+   "name": "lookup",
+   "tool_call_id": "1",
+   "type": "tool_call"
+  },
+  {
+   "decided_by": "policy",
+   "decision": "policy_allow",
+   "name": "lookup",
+   "ok": true,
+   "summary": "w1: a word",
+   "tool_call_id": "1",
+   "type": "tool_result"
+  },
+  {
+   "context_budget": 48000,
+   "estimated": true,
+   "input_tokens": 105,
+   "output_reserve": 4096,
+   "type": "context"
+  },
+  {
+   "state": "calling_model",
+   "type": "state"
+  },
+  {
+   "context_budget": 48000,
+   "context_tokens": 105,
+   "type": "usage",
+   "usage": {
+    "cache_read_tokens": null,
+    "cache_write_tokens": null,
+    "completion_tokens": 0,
+    "estimated": true,
+    "output_seconds": null,
+    "prompt_seconds": null,
+    "prompt_tokens": 105,
+    "reasoning_tokens": null,
+    "total_tokens": 105
+   }
+  },
+  {
+   "state": "running_tool",
+   "type": "state"
+  },
+  {
+   "args": {
+    "word": "w2"
+   },
+   "name": "lookup",
+   "tool_call_id": "2",
+   "type": "tool_call"
+  },
+  {
+   "decided_by": "policy",
+   "decision": "policy_allow",
+   "name": "lookup",
+   "ok": true,
+   "summary": "w2: a word",
+   "tool_call_id": "2",
+   "type": "tool_result"
+  },
+  {
+   "delta": "I stopped because I hit a safety limit (max turns = 2). Here is where things stand — you can continue by sending another message, narrowing the task, or raising the limit.",
+   "type": "text_delta"
+  },
+  {
+   "code": "run_budget_reached",
+   "message": "budget limit reached: max turns = 2",
+   "type": "error"
+  },
+  {
+   "state": "done",
+   "type": "state"
+  },
+  {
+   "stopped": false,
+   "type": "turn_end"
+  }
+ ],
+ "history": [
+  {
+   "content": "You are a test agent.",
+   "display_reasoning": null,
+   "error_code": null,
+   "incomplete": false,
+   "name": null,
+   "role": "system",
+   "tool_call_id": null,
+   "tool_calls": []
+  },
+  {
+   "content": "go",
+   "display_reasoning": null,
+   "error_code": null,
+   "incomplete": false,
+   "name": null,
+   "role": "user",
+   "tool_call_id": null,
+   "tool_calls": []
+  },
+  {
+   "content": "",
+   "display_reasoning": null,
+   "error_code": null,
+   "incomplete": false,
+   "name": null,
+   "role": "assistant",
+   "tool_call_id": null,
+   "tool_calls": [
+    [
+     "1",
+     "lookup",
+     "{\"word\": \"w1\"}"
+    ]
+   ]
+  },
+  {
+   "content": "w1: a word",
+   "display_reasoning": null,
+   "error_code": null,
+   "incomplete": false,
+   "name": "lookup",
+   "role": "tool",
+   "tool_call_id": "1",
+   "tool_calls": []
+  },
+  {
+   "content": "",
+   "display_reasoning": null,
+   "error_code": null,
+   "incomplete": false,
+   "name": null,
+   "role": "assistant",
+   "tool_call_id": null,
+   "tool_calls": [
+    [
+     "2",
+     "lookup",
+     "{\"word\": \"w2\"}"
+    ]
+   ]
+  },
+  {
+   "content": "w2: a word",
+   "display_reasoning": null,
+   "error_code": null,
+   "incomplete": false,
+   "name": "lookup",
+   "role": "tool",
+   "tool_call_id": "2",
+   "tool_calls": []
+  },
+  {
+   "content": "I stopped because I hit a safety limit (max turns = 2). Here is where things stand — you can continue by sending another message, narrowing the task, or raising the limit.",
+   "display_reasoning": null,
+   "error_code": null,
+   "incomplete": false,
+   "name": null,
+   "role": "assistant",
+   "tool_call_id": null,
+   "tool_calls": []
+  }
+ ],
+ "left_unsent": 3,
+ "requests": [
+  {
+   "max_tokens": null,
+   "messages": [
+    {
+     "content": "You are a test agent.",
+     "display_reasoning": null,
+     "error_code": null,
+     "incomplete": false,
+     "name": null,
+     "role": "system",
+     "tool_call_id": null,
+     "tool_calls": []
+    },
+    {
+     "content": "go",
+     "display_reasoning": null,
+     "error_code": null,
+     "incomplete": false,
+     "name": null,
+     "role": "user",
+     "tool_call_id": null,
+     "tool_calls": []
+    }
+   ],
+   "tools": [
+    "lookup"
+   ]
+  },
+  {
+   "max_tokens": null,
+   "messages": [
+    {
+     "content": "You are a test agent.",
+     "display_reasoning": null,
+     "error_code": null,
+     "incomplete": false,
+     "name": null,
+     "role": "system",
+     "tool_call_id": null,
+     "tool_calls": []
+    },
+    {
+     "content": "go",
+     "display_reasoning": null,
+     "error_code": null,
+     "incomplete": false,
+     "name": null,
+     "role": "user",
+     "tool_call_id": null,
+     "tool_calls": []
+    },
+    {
+     "content": "",
+     "display_reasoning": null,
+     "error_code": null,
+     "incomplete": false,
+     "name": null,
+     "role": "assistant",
+     "tool_call_id": null,
+     "tool_calls": [
+      [
+       "1",
+       "lookup",
+       "{\"word\": \"w1\"}"
+      ]
+     ]
+    },
+    {
+     "content": "w1: a word",
+     "display_reasoning": null,
+     "error_code": null,
+     "incomplete": false,
+     "name": "lookup",
+     "role": "tool",
+     "tool_call_id": "1",
+     "tool_calls": []
+    }
+   ],
+   "tools": [
+    "lookup"
+   ]
+  }
+ ]
+}
