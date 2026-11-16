@@ -897,5 +897,9 @@ License Agreement in [LICENSE.txt](LICENSE.txt). It is proprietary software: cop
 others, changing it or reverse engineering it is not allowed, as the agreement says. Setup
 shows the agreement before installing, and the app shows it in Settings → About & license.
 
+Everything that comes from using Flow, good or bad, is the user's own: the author claims no
+credit for it and takes no responsibility for it, and users agree not to bring claims against
+the author over it, as far as the law allows (sections 8 – 10 and 13.4 of the agreement).
+
 Flow includes open-source components under their own licences, listed in
 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) and installed beside the app.

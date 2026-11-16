@@ -7,6 +7,16 @@ production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
 
 ## [Unreleased]
 
+### Changed (license, 2026-11-15)
+
+- The End User License Agreement (effective November 15, 2026) adds section 10, "Outcomes of use:
+  yours alone": every result of using Flow, good or bad, belongs to the user; the author claims no
+  credit and takes no responsibility for it; AI output and third-party services are the user's to
+  check; and users release the author and agree not to bring claims. It also disclaims any warranty
+  on output (8.3), covers direct damages (9.1), extends the indemnity to output (11.2) and limits
+  disputes to individual claims (13.4). Later sections are renumbered 11 – 15. Setup, the files
+  installed beside the app and Settings → About & license all show the new text.
+
 ### Security (final verification, 2026-11-14)
 
 - Pillow 13.0.0 and FastEmbed 0.9.1, the first FastEmbed to allow it, replace Pillow 12.3.0 and FastEmbed
