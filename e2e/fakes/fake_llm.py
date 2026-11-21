@@ -9,6 +9,10 @@ is visible; it stays loaded until a keep_alive of 0 unloads it.
 Keywords in the latest user message steer it:
 
   slow   stream a long answer slowly (for Stop and streaming screenshots)
+  pause  stream a short answer over about three seconds, to type into while
+         the agent works (steering and the follow-up queue)
+  echo   at the start: answer "Heard: <the message>", so a test can see which
+         message reached the model
   think  emit thinking before the answer, when the request asks for thinking
   edit   in coding mode, finish with an edit_file call on hello.py (needs approval)
   note   in coding mode, finish by writing a new note file (always needs approval)
@@ -438,6 +442,14 @@ async def chat(request: Request):  # noqa: ANN201 - returns either response type
                 yield part
             return
 
+        if lower.startswith("echo"):
+            # A steered message is read as the next pass's prompt, and a queued
+            # one is sent as its own: either way it is the latest user message.
+            heard = f"Heard: {text}"
+            yield _line({"content": heard})
+            yield _done(prompt_tokens, len(heard) // 4)
+            return
+
         if "think" in lower and payload.get("think"):
             for piece in ["Considering the question. ", "Weighing two options. ", "Settling on an answer."]:
                 yield _line({"thinking": piece})
@@ -457,6 +469,9 @@ async def chat(request: Request):  # noqa: ANN201 - returns either response type
         if "slow" in lower:
             body = " ".join(f"word{i}" for i in range(600))
             delay = 0.05
+        elif "pause" in lower:
+            body = " ".join(f"beat{i}" for i in range(30))
+            delay = 0.1
         words = body.split(" ")
         for i, word in enumerate(words):
             yield _line({"content": word if i == len(words) - 1 else word + " "})

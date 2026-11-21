@@ -453,6 +453,14 @@ Steps, keeping every existing test green at each one:
    - the duck-typed loop fakes updated (`_HoldingLoop`, `_CompletingLoop`, the compaction test's fake);
    - `fake_llm.py` gets steer and follow-up scripts.
    - `test_ws`, `test_ws_run_durability`, `test_streaming_reliability`, `test_steering_connection` and `test_review_and_control` stay green.
+
+   **As built (2026-11-21):**
+
+   - The fake model has two new keywords: `pause`, a short answer of about 3 s to type into, and `echo`, which answers "Heard: <message>".
+   - A new e2e spec, `e2e/specs/steering.spec.ts`, checks both behaviours against the real app:
+     - a steered message is read in the same run and shows once, before and after a reload;
+     - an Alt+Enter follow-up runs as its own second run.
+   - The production e2e bar is now 64.
 7. **Tools:**
 
    - `ToolResult.details` and `terminate`, with `details` added to the `tool_completed` payload;
