@@ -150,6 +150,32 @@ async def test_the_window_is_told_when_its_message_was_taken(tmp_path: Path) -> 
 
 
 @pytest.mark.asyncio
+async def test_a_window_that_reconnects_mid_run_still_sees_it(tmp_path: Path) -> None:
+    # History is saved when the turn ends, so until then the run's replay log
+    # is the only place a steered message is kept (PLAN.md D1).
+    store = SessionStore(tmp_path / "s.db")
+    session_id = await store.create_session("chat")
+    loop = _HoldingLoop()
+    connection, _socket = _connection(store, session_id, loop, "chat")
+
+    task = asyncio.create_task(connection.run_prompt("start"))
+    await loop.started.wait()
+    assert await connection.accept_steering("and in French")
+    run_id = connection._identity.run_id
+    assert run_id is not None
+    replayed = [
+        event.payload["payload"]["text"]
+        for event in await store.run_events(run_id)
+        if event.event_type == "steer_accepted"
+    ]
+    loop.started.clear()
+    loop.release.set()
+    await task
+
+    assert replayed == ["and in French"]
+
+
+@pytest.mark.asyncio
 async def test_a_stopped_run_says_what_it_never_read(tmp_path: Path) -> None:
     store = SessionStore(tmp_path / "s.db")
     session_id = await store.create_session("coding")

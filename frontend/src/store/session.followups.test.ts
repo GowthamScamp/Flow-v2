@@ -30,6 +30,20 @@ describe("steering and follow-ups (3.0, ADR-062)", () => {
     expect(next.timeline?.at(-1)).toMatchObject({ kind: "user", text: "use metric units" });
   });
 
+  it("shows a steered message replayed after a reconnect, with nothing pending", () => {
+    const state = {
+      ...useSession.getState(),
+      busy: true,
+      pendingSteers: [],
+      timeline: [{ kind: "user" as const, id: "u1", text: "convert this" }],
+    };
+
+    const next = reduce(state, { type: "steer_accepted", text: "use metric units" });
+
+    const said = next.timeline?.flatMap((item) => (item.kind === "user" ? [item.text] : []));
+    expect(said).toEqual(["convert this", "use metric units"]);
+  });
+
   it("treats a steer that started its own run as that run's prompt", () => {
     const state = {
       ...useSession.getState(),
