@@ -17,9 +17,32 @@ from .diff import (
     record_file_checkpoint,
     unified_diff,
 )
+from .edits import apply_edits
 from .gate import gate_write
 from .match import Found, locate, region_after, several_places
 from .workspace_files import not_found_message, the_one_meant
+
+_PROPERTIES: dict[str, object] = {
+    "file_path": {"type": "string", "description": "Workspace-relative path."},
+    "old_string": {"type": "string", "description": "Text to replace."},
+    "new_string": {"type": "string", "description": "Replacement text."},
+    "replace_all": {
+        "type": "boolean",
+        "description": "Replace all exact matches.",
+    },
+    "start_line": {
+        "type": "integer",
+        "description": "First 1-based hunk line.",
+    },
+    "end_line": {
+        "type": "integer",
+        "description": "Last 1-based hunk line, inclusive.",
+    },
+    "expected_sha256": {
+        "type": "string",
+        "description": "Refuse if the file's SHA-256 differs.",
+    },
+}
 
 
 class EditFileTool(Tool):
@@ -32,27 +55,7 @@ class EditFileTool(Tool):
     requires_approval = True
     parameters: ClassVar[dict[str, object]] = {
         "type": "object",
-        "properties": {
-            "file_path": {"type": "string", "description": "Workspace-relative path."},
-            "old_string": {"type": "string", "description": "Text to replace."},
-            "new_string": {"type": "string", "description": "Replacement text."},
-            "replace_all": {
-                "type": "boolean",
-                "description": "Replace all exact matches.",
-            },
-            "start_line": {
-                "type": "integer",
-                "description": "First 1-based hunk line.",
-            },
-            "end_line": {
-                "type": "integer",
-                "description": "Last 1-based hunk line, inclusive.",
-            },
-            "expected_sha256": {
-                "type": "string",
-                "description": "Refuse if the file's SHA-256 differs.",
-            },
-        },
+        "properties": _PROPERTIES,
         "required": ["file_path", "new_string"],
         "anyOf": [
             {"required": ["old_string"]},
@@ -62,7 +65,7 @@ class EditFileTool(Tool):
 
     async def execute(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         rel = str(args["file_path"])
-        new = str(args["new_string"])
+        new = str(args.get("new_string", ""))
         replace_all = bool(args.get("replace_all", False))
         try:
             path = resolve_in_jail(ctx.workspace_dir or ".", rel)
@@ -107,9 +110,30 @@ class EditFileTool(Tool):
                 return ToolResult.failure(stale)
 
         content = snapshot.content
-        #: Where the new text went, to show it: (start, length). Not for replace_all.
-        changed: tuple[int, int] | None
-        if "old_string" in args:
+        #: Where the new text went, to show it: (start, length) for each change.
+        #: None for replace_all.
+        changed: list[tuple[int, int]] | None
+        if "edits" in args:
+            if "old_string" in args or "start_line" in args:
+                return ToolResult.failure(
+                    "use either edits or old_string, not both (nor a line hunk)."
+                )
+            edits = args["edits"]
+            applied = await asyncio.to_thread(
+                apply_edits,
+                content,
+                edits if isinstance(edits, list) else [],
+                exact=ctx.exact_edits_only,
+            )
+            if isinstance(applied, str):
+                return ToolResult.failure(f"{applied} {rel} was not changed.")
+            updated = applied.content
+            count = len(applied.regions)
+            where = f"{count} edit{'' if count == 1 else 's'}"
+            if applied.fuzzy:
+                where += f", {applied.fuzzy} matched inexactly,"
+            changed = applied.regions
+        elif "old_string" in args:
             old = str(args["old_string"])
             if old == new:
                 return ToolResult.failure(
@@ -135,7 +159,7 @@ class EditFileTool(Tool):
                     + content[outcome.end :]
                 )
                 where = f"1 occurrence, matched {outcome.how},"
-                changed = (outcome.start, len(outcome.replacement))
+                changed = [(outcome.start, len(outcome.replacement))]
             else:
                 if count > 1 and not replace_all:
                     return ToolResult.failure(
@@ -149,7 +173,7 @@ class EditFileTool(Tool):
                     else content.replace(old, new, 1)
                 )
                 where = f"{count} occurrences" if replace_all else "1 occurrence"
-                changed = None if replace_all else (content.index(old), len(new))
+                changed = None if replace_all else [(content.index(old), len(new))]
         else:
             try:
                 start = int(args["start_line"])
@@ -167,7 +191,7 @@ class EditFileTool(Tool):
             before = "".join(lines[: start - 1])
             updated = before + new + "".join(lines[end:])
             where = f"lines {start}-{end}"
-            changed = (len(before), len(new))
+            changed = [(len(before), len(new))]
 
         diff = unified_diff(rel, content, updated)
         gate = await gate_write(
@@ -214,8 +238,11 @@ class EditFileTool(Tool):
         )
         suffix = f" Warning: {checkpoint_error}." if checkpoint_error else ""
         region = (
-            f"\nThose lines now read:\n{region_after(updated, changed[0], changed[1])}"
-            if changed is not None
+            "\nThose lines now read:\n"
+            + "\n\n".join(
+                region_after(updated, start, length) for start, length in changed
+            )
+            if changed
             else ""
         )
         summary = f"Edited {rel} ({where} replaced, sha256 {new_hash})."
@@ -224,3 +251,32 @@ class EditFileTool(Tool):
             output=f"{summary}{suffix}{region}",
             wrote=(file_written(path, rel, new_hash),),
         )
+
+
+class MultiEditFileTool(EditFileTool):
+    """edit_file that also takes edits[] (HarnessFlags.multi_edit, after Pi)."""
+
+    parameters: ClassVar[dict[str, object]] = {
+        "type": "object",
+        "properties": {
+            **_PROPERTIES,
+            "edits": {
+                "type": "array",
+                "description": "Each matched in the original file.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "old_string": {"type": "string"},
+                        "new_string": {"type": "string"},
+                    },
+                    "required": ["old_string", "new_string"],
+                },
+            },
+        },
+        "required": ["file_path"],
+        "anyOf": [
+            {"required": ["old_string", "new_string"]},
+            {"required": ["start_line", "end_line", "new_string"]},
+            {"required": ["edits"]},
+        ],
+    }

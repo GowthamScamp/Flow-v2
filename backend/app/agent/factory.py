@@ -254,7 +254,10 @@ def build_coding_loop(
         ),
     )
     registry = ToolRegistry(ctx)
-    for tool in coding_tools(include_graph=graph_available):
+    for tool in coding_tools(
+        include_graph=graph_available,
+        multi_edit=flags is not None and flags.multi_edit,
+    ):
         registry.register(tool)
     registry.register(PlanTool())
     if search_provider is not None:

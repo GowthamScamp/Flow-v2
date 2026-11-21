@@ -466,7 +466,17 @@ Steps, keeping every existing test green at each one:
    - `ToolResult.details` and `terminate`, with `details` added to the `tool_completed` payload. **As built (2026-11-21), after Pi's `agent-loop.ts`:**
      - `details` goes to the window only. It is on the event and on `tool_completed` when a tool gives some, and never in the history or the request.
      - `terminate` ends the turn without another model call only when **every** call in the round sets it. Steering typed before then is still read. Follow-ups (the checks, late steering) still run.
-   - `edit_file` also accepting `edits[]`, with Pi's edit test cases ported;
+   - `edit_file` also accepting `edits[]`, with Pi's edit test cases ported. **As built (2026-11-21):**
+     - **Behind a flag.** `HarnessFlags.multi_edit` is off by default. With it on, `MultiEditFileTool` replaces `EditFileTool`, and the eval configuration is `--configs edits`.
+     - **Rules,** as in Pi:
+       - every edit is matched against the file as it was;
+       - each must be found once;
+       - no two may overlap;
+       - all of them land in one write, or none does.
+     - **Matching.** Flow's inexact matching still applies unless `exact_edits_only` is set.
+     - **Line endings.** CRLF and a BOM are kept by the existing write path.
+     - **Size.** The tool descriptions are 6,491 characters with the flag on and 6,216 by default, under the 6,500 pin. A test holds both.
+     - **Tests.** 12, in `tests/test_edit_file_edits.py`.
    - PowerShell UTF-8;
    - read and output limits scaled to the context window.
 8. **Prompt:** the cloud-only structured compaction summary; the system prompt measured against the size pins.

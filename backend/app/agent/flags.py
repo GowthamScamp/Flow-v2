@@ -32,6 +32,10 @@ class HarnessFlags:
     #: Part of that: a check failing the same way again after the files it ran on
     #: were changed and put back exactly as they were (B-207, ADR-061).
     revisits: bool = True
+    #: edit_file also takes edits[], several replacements each matched against
+    #: the file as it was (3.0, after Pi's edit tool). Off until the coding eval
+    #: has measured it against the single edit (docs/v3/PLAN.md, D1).
+    multi_edit: bool = False
 
 
 #: The same model and tools with no safeguards: what every claim is measured
@@ -45,6 +49,7 @@ BARE_LOOP = HarnessFlags(
     edit_matching=False,
     stuck_detection=False,
     revisits=False,
+    multi_edit=False,
 )
 
 __all__ = ["BARE_LOOP", "HarnessFlags"]

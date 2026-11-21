@@ -210,6 +210,8 @@ async def run_one(
         "no-verify": HarnessFlags(verification=False),
         "with-map": HarnessFlags(repo_map=True),
         "no-revisits": HarnessFlags(revisits=False),
+        # edit_file's edits[] (3.0, Pi's edit tool), before it becomes the default.
+        "edits": HarnessFlags(multi_edit=True),
     }.get(config, HarnessFlags())
     seed = SEED_BASE + repeat
     parent = Path(tempfile.mkdtemp(prefix=f"flow-eval-{task.id}-"))
@@ -495,7 +497,14 @@ async def main() -> None:
     tasks = load_tasks([n for n in args.tasks.split(",") if n] or None)
     configs = [name for name in args.configs.split(",") if name]
     for config in configs:
-        if config not in {"harness", "bare", "no-verify", "with-map", "no-revisits"}:
+        if config not in {
+            "harness",
+            "bare",
+            "no-verify",
+            "with-map",
+            "no-revisits",
+            "edits",
+        }:
             raise SystemExit(f"Unknown configuration: {config}")
     profile = ProviderProfile(
         id="eval",
