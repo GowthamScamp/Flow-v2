@@ -271,6 +271,10 @@ class ToolContext:
     background: BackgroundCommands = field(default_factory=BackgroundCommands)
     # The bare-loop baseline: an edit's old_string must match exactly (HarnessFlags).
     exact_edits_only: bool = False
+    # How much of one tool's output the model is shown, in characters, for its
+    # context window (agent.context.observation_chars). A read pages to fit it
+    # instead of being cut in the middle. None: no window is known.
+    observation_chars: int | None = None
     # Keeps a command prefix the user chose to always allow in this workspace. Without
     # it, nothing can be allowed for good and the dialog does not offer it.
     remember_command: Callable[[str], Awaitable[None]] | None = None

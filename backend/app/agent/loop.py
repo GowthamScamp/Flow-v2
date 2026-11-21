@@ -59,7 +59,7 @@ from ..usage import (
 from .budget import Budget
 from .cancel import CancelToken
 from .content import ContentPart, TextPart, content_text
-from .context import compact_context, compact_tool_outputs
+from .context import compact_context, compact_tool_outputs, observation_chars
 from .events import (
     AgentEvent,
     ChatMessage,
@@ -107,6 +107,8 @@ class AgentLoop:
         self._call_purpose: CallPurpose = call_purpose
         self._tools = tools
         self._budget = budget or Budget()
+        # A read pages to what this window shows of one output (3.0, PLAN step 7).
+        tools.context.observation_chars = observation_chars(self._budget.max_tokens)
         self._steps_taken = 0
         self._max_consecutive_tool_errors = max_consecutive_tool_errors
         self._temperature = temperature

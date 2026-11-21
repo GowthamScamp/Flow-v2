@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Literal
 
 from ...prompts.coding import nested_guidance
 from ...sandbox.jail import JailError, resolve_in_jail
@@ -21,6 +21,11 @@ _MAX_LINES = 2_000
 #: model's whole window, and end the run.
 _DEFAULT_LINES = 400
 _MAX_OUTPUT_BYTES = 200 * 1024 - 128
+#: Room kept beside the lines, within the model's share of its window, for what
+#: the read says after them (where to go on, the file's hash).
+_FOOTER_ROOM = 512
+#: However small the window, a read shows at least this much.
+_MIN_PAGE_BYTES = 1_000
 
 
 class ReadFileTool(Tool):
@@ -91,6 +96,14 @@ class ReadFileTool(Tool):
         # would then return the wrong lines or nothing.
         offset = max(1, _int(args.get("offset"), 1))
         limit = max(0, min(_MAX_LINES, _int(args.get("limit"), _DEFAULT_LINES)))
+        # A page the model's window can take whole (3.0): past it, the loop
+        # would cut the read from the middle and leave a hole in the file.
+        room = _MAX_OUTPUT_BYTES
+        if ctx.observation_chars is not None:
+            room = max(
+                _MIN_PAGE_BYTES,
+                min(room, ctx.observation_chars - _FOOTER_ROOM - len(moved)),
+            )
         try:
             size = path.stat().st_size
             if size > _MAX_READABLE_BYTES:
@@ -103,20 +116,27 @@ class ReadFileTool(Tool):
                     f"{args['file_path']} is a binary file ({size:,} bytes); "
                     "read_file returns text only"
                 )
-            window, digest, truncated, total = await asyncio.to_thread(
+            window, digest, stopped, total = await asyncio.to_thread(
                 _read_window,
                 path,
                 offset,
                 limit,
+                room,
             )
         except OSError as exc:
             return ToolResult.failure(f"could not read file: {exc}")
         ctx.saw(path, digest)
 
         numbered = "\n".join(window)
-        if truncated:
+        last = offset + len(window) - 1
+        more = f" For more, read with offset={last + 1}." if last < total else ""
+        if stopped == "cut":
             numbered += (
-                "\n[output truncated at 200 KB; use offset/limit for another range]"
+                f"\n[line {last} is cut: it is longer than one read can show.{more}]"
+            )
+        elif stopped == "page":
+            numbered += (
+                f"\n[lines {offset}-{last} of {total}: no more fit at once.{more}]"
             )
         elif window and offset + len(window) <= total:
             numbered += (
@@ -146,8 +166,14 @@ def is_binary_file(path: Path) -> bool:
 
 
 def _read_window(
-    path: Path, offset: int, limit: int
-) -> tuple[list[str], str, bool, int]:
+    path: Path, offset: int, limit: int, room: int
+) -> tuple[list[str], str, Literal["page", "cut"] | None, int]:
+    """The lines asked for, within ``room`` bytes; why it stopped short, if it did.
+
+    "page": the next whole line did not fit, so it starts the next read. "cut":
+    the first line alone is longer than ``room``, so that one is cut.
+    """
+
     data = path.read_bytes()
     total = data.count(b"\n") + (0 if data.endswith(b"\n") or not data else 1)
     try:
@@ -160,7 +186,7 @@ def _read_window(
 
     output: list[str] = []
     output_bytes = 0
-    truncated = False
+    stopped: Literal["page", "cut"] | None = None
     if limit:
         with path.open("r", encoding="utf-8", errors="replace") as handle:
             for number, line in enumerate(handle, start=1):
@@ -169,18 +195,17 @@ def _read_window(
                 if number >= offset + limit:
                     break
                 rendered = f"{number}\t{line.rstrip(chr(10)).rstrip(chr(13))}"
-                remaining = _MAX_OUTPUT_BYTES - output_bytes
                 encoded = rendered.encode("utf-8")
-                if len(encoded) > remaining:
-                    if remaining > 0:
-                        output.append(
-                            encoded[:remaining].decode("utf-8", errors="ignore")
-                        )
-                    truncated = True
+                if len(encoded) > room - output_bytes:
+                    if output:
+                        stopped = "page"
+                    else:
+                        output.append(encoded[:room].decode("utf-8", errors="ignore"))
+                        stopped = "cut"
                     break
                 output.append(rendered)
                 output_bytes += len(encoded) + 1
-    return output, digest, truncated, total
+    return output, digest, stopped, total
 
 
 def _int(value: Any, fallback: int) -> int:

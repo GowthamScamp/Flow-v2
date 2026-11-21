@@ -477,8 +477,13 @@ Steps, keeping every existing test green at each one:
      - **Line endings.** CRLF and a BOM are kept by the existing write path.
      - **Size.** The tool descriptions are 6,491 characters with the flag on and 6,216 by default, under the 6,500 pin. A test holds both.
      - **Tests.** 12, in `tests/test_edit_file_edits.py`.
-   - PowerShell UTF-8;
-   - read and output limits scaled to the context window.
+   - PowerShell UTF-8 (done, `114898e`);
+   - read and output limits scaled to the context window. **As built (2026-11-21):**
+     - **What was already scaled.** A tool's output was already shown within 25% of the real window (`fit_observation`, using the session's effective context), cut from the middle. That keeps a command's head and tail, which is right for commands.
+     - **What changed for reads.** For a file, that cut left a hole in what was read. Now `AgentLoop` puts the same share on `ToolContext.observation_chars` (`context.observation_chars`, the single source), and `read_file` stops at a whole line within it and says which `offset` to read next, as Pi's read tool does.
+     - **A line too long for one read** is cut, and the read says so.
+     - **With room,** a read is exactly as before.
+     - **Tests.** 6, in `tests/test_read_fits_the_window.py`.
 8. **Prompt:** the cloud-only structured compaction summary; the system prompt measured against the size pins.
 9. **Measure.** The full coding eval (18 tasks × 2 seeds, `qwen3.5:2b`, port 11436), plus the `edits[]` configuration.
 

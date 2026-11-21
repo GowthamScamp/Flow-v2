@@ -146,15 +146,25 @@ _OBSERVATION_SHARE = 0.25
 _MIN_OBSERVATION_CHARS = 4_000
 
 
+def observation_chars(max_tokens: int) -> int:
+    """How much of one tool's output the model is shown, for a window this size.
+
+    The tools read it too (ToolContext.observation_chars): a read pages to fit
+    it rather than being cut in the middle here.
+    """
+
+    return max(
+        _MIN_OBSERVATION_CHARS, int(max_tokens * _OBSERVATION_SHARE) * _CHARS_PER_TOKEN
+    )
+
+
 def fit_observation(text: str, max_tokens: int) -> str:
     """A tool's output, cut from the middle if it would take too much of the window.
 
     The start says what ran, and the end is where errors and summaries are.
     """
 
-    limit = max(
-        _MIN_OBSERVATION_CHARS, int(max_tokens * _OBSERVATION_SHARE) * _CHARS_PER_TOKEN
-    )
+    limit = observation_chars(max_tokens)
     if len(text) <= limit:
         return text
     head = limit // 3
@@ -165,4 +175,9 @@ def fit_observation(text: str, max_tokens: int) -> str:
     )
 
 
-__all__ = ["compact_context", "compact_tool_outputs", "fit_observation"]
+__all__ = [
+    "compact_context",
+    "compact_tool_outputs",
+    "fit_observation",
+    "observation_chars",
+]
