@@ -26,7 +26,7 @@ import asyncio
 import logging
 import time
 import uuid
-from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import aclosing
 from dataclasses import replace
 from typing import Literal
@@ -683,7 +683,7 @@ class AgentLoop:
         *,
         cancel: CancelToken | None = None,
         max_turns: int | None = None,
-    ) -> AsyncIterator[AgentEvent]:
+    ) -> AsyncGenerator[AgentEvent, None]:
         """Run one user turn and discard provider-private continuation data.
 
         Reasoning metadata must survive model/tool/model round trips inside a

@@ -9,11 +9,13 @@ through ``approve``.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import aclosing
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ..harness.core import run_with_follow_ups
 from ..sandbox.base import Sandbox
 from ..tools.base import ApprovalCallback, ApprovalRequest
 from ..tools.code.policy import command_allowlisted
@@ -76,6 +78,8 @@ class CodingRun:
         #: Whether a message typed now would still be read.
         self._listening = False
         self._unread: list[str] = []
+        #: The round of checks this request is on, from 1.
+        self._attempt = 0
 
     def steer(self, text: str) -> bool:
         """Hand the agent something typed while it works. False once it is too late."""
@@ -256,72 +260,86 @@ class CodingRun:
         prompt: str | list[ContentPart],
         *,
         cancel: CancelToken | None = None,
-    ) -> AsyncIterator[AgentEvent]:
-        """The user's turn, its checks, and anything typed before they finished."""
+    ) -> AsyncGenerator[AgentEvent, None]:
+        """The user's turn, its checks, and anything typed before they finished.
+
+        Pi's outer loop (harness/core.py): each is a pass of its own, and the
+        run ends with one ``TurnEndEvent`` (3.0, ADR-062).
+        """
 
         self._changed_paths = []
         self._before = {}
         self._cancel = cancel
         self._listening = True
         self.last_checks = None
-        message = prompt
+        self._files_changed = 0
+        self._attempt = 0
         try:
-            while True:
-                async for event in self._turn_and_checks(message, cancel):
+            async with aclosing(
+                run_with_follow_ups(
+                    lambda message: self._loop.run_turn(message, cancel=cancel),
+                    (self._checks, self._late_steering),
+                    prompt,
+                    cancel=cancel,
+                )
+            ) as events:
+                async for event in events:
                     yield event
-                typed = self._loop.take_steering()
-                if not typed or (cancel is not None and cancel.cancelled):
-                    self._unread.extend(typed)
-                    return
-                message = "\n\n".join(typed)
         finally:
-            # With nothing awaited since the last look, nothing can slip in between.
             self._listening = False
             self._unread.extend(self._loop.take_steering())
 
-    async def _turn_and_checks(
-        self,
-        prompt: str | list[ContentPart],
-        cancel: CancelToken | None,
-    ) -> AsyncIterator[AgentEvent]:
-        """The user's turn, then any automatic verification rounds after it."""
+    async def _checks(
+        self, healthy: bool, cancel: CancelToken | None
+    ) -> str | list[ContentPart] | None:
+        """After a pass that changed files, the project's checks; failing, go back.
 
-        self._files_changed = 0
-        healthy = True
-        # Each verification round gets the full step budget. Sharing one budget
-        # across the request and its rounds was measured (2026-11-09, 15 tasks
-        # x 2 on qwen3.5:2b) and cost a task: runs ending on the budget went
-        # from 5 to 9 of 30, so it was not kept (docs/evals/2026-11-09).
+        Each round of checks sends the agent back with the full step budget.
+        Sharing one budget across the request and its rounds was measured
+        (2026-11-09, 15 tasks x 2 on qwen3.5:2b) and cost a task: runs ending on
+        the budget went from 5 to 9 of 30, so it was not kept.
+        """
 
-        async def one(message: str | list[ContentPart]) -> AsyncIterator[AgentEvent]:
-            nonlocal healthy
-            async for event in self._loop.run_turn(message, cancel=cancel):
-                if event.type == "error" or (
-                    event.type == "turn_end" and event.stopped
-                ):
-                    healthy = False
-                yield event
-
-        async for event in one(prompt):
-            yield event
         setup = self._verify
-        if setup is None:
-            return
-        attempt = 0
-        while (
-            healthy
-            and self._files_changed
-            and not (cancel is not None and cancel.cancelled)
+        if (
+            setup is None
+            or not healthy
+            or not self._files_changed
+            or (cancel is not None and cancel.cancelled)
         ):
-            self._files_changed = 0
-            attempt += 1
-            results = await self.verification(attempt, cancel)
-            if results is None or all(result.ok for result in results):
-                return
-            if attempt > setup.rounds:
-                return
-            async for event in one(feedback_message(results, attempt, setup.rounds)):
-                yield event
+            self._attempt = 0
+            return None
+        self._files_changed = 0
+        self._attempt += 1
+        results = await self.verification(self._attempt, cancel)
+        if (
+            results is None
+            or all(result.ok for result in results)
+            or self._attempt > setup.rounds
+        ):
+            self._attempt = 0
+            return None
+        return feedback_message(results, self._attempt, setup.rounds)
+
+    async def _late_steering(
+        self, healthy: bool, cancel: CancelToken | None
+    ) -> str | list[ContentPart] | None:
+        """What was typed too late for the last round starts the next pass.
+
+        Asked last, so None ends the run: listening stops here, before anything
+        else is awaited, or a message typed while the run's end is being sent
+        would be taken and never read.
+        """
+
+        typed = self._loop.take_steering()
+        if not typed or (cancel is not None and cancel.cancelled):
+            self._listening = False
+            self._unread.extend(typed)
+            return None
+        # A new request from the user: its checks count from the first again.
+        self._files_changed = 0
+        self._attempt = 0
+        return "\n\n".join(typed)
 
 
 def repository_map_hook(

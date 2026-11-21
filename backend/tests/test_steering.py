@@ -129,6 +129,26 @@ async def test_typed_during_the_final_answer_it_still_gets_read(tmp_path: Path) 
 
 
 @pytest.mark.asyncio
+async def test_typed_as_the_run_ends_it_is_refused_not_taken_unread(
+    tmp_path: Path,
+) -> None:
+    # The run's one end comes after its last look for late steering (3.0,
+    # ADR-062). Typed while that end is handled, a message must be refused, so
+    # the window queues it, instead of being taken and never read.
+    llm = _Scripted([MockTurn(text="done")])
+    run = CodingRun(_loop(llm, tmp_path))
+
+    taken = [
+        run.steer("one more thing")
+        async for event in run.turns("start")
+        if event.type == "turn_end"
+    ]
+
+    assert taken == [False]
+    assert run.unread() == []
+
+
+@pytest.mark.asyncio
 async def test_once_the_run_is_over_it_is_refused_not_lost(tmp_path: Path) -> None:
     llm = _Scripted([MockTurn(text="done")])
     run = CodingRun(_loop(llm, tmp_path))

@@ -30,6 +30,12 @@ Hook points, in the order a round meets them:
 ``after_tool_call``  sees each call's result
 ``after_round``      after the round's tools; may add events or end the turn
 
+Around the turn, :func:`run_with_follow_ups` is Pi's outer loop. When a pass
+(one ``run_turn``) ends, each :data:`FollowUp` is asked in order for more work:
+the project's checks first, then what the user typed too late for the last
+round. The first message given starts another pass, and the run sends one
+``TurnEndEvent`` however many passes it took.
+
 After Pi's agent loop (earendil-works/pi v1.5.2, packages/agent): the shape
 and the hook points are its; the code and the policies are Flow's.
 """
@@ -278,6 +284,17 @@ def ended(*events: AgentEvent) -> list[AgentEvent]:
     return [*events, StateEvent(state="done"), TurnEndEvent()]
 
 
+#: Asked once a pass ends, for more work: Pi's follow-up messages. It gets
+#: whether the pass ended on an answer (no error, not stopped) and the run's
+#: Stop, and returns the next pass's message, or None to let the next one say.
+FollowUp = Callable[
+    [bool, CancelToken | None], Awaitable[str | list[ContentPart] | None]
+]
+
+#: One pass: a whole ``run_turn`` for this message, ending in a TurnEndEvent.
+Pass = Callable[[str | list[ContentPart]], AsyncGenerator[AgentEvent, None]]
+
+
 # ---- the turn ----------------------------------------------------------------
 
 
@@ -476,6 +493,45 @@ async def run_turn(
     # The before_round budget check ends the turn first; this is a safety net.
     for event in io.graceful_stop(f"max turns = {limit}"):
         yield event
+
+
+async def run_with_follow_ups(
+    one_pass: Pass,
+    follow_ups: Sequence[FollowUp],
+    message: str | list[ContentPart],
+    *,
+    cancel: CancelToken | None = None,
+) -> AsyncGenerator[AgentEvent, None]:
+    """Run passes until no follow-up has more work; one ``TurnEndEvent`` in all.
+
+    Each pass is a turn of its own underneath: a fresh step budget and fresh
+    safeguards, as each round of the project's checks had when it was sent as
+    a turn (sharing one budget was measured and cost a task, docs/evals/
+    2026-11-09). Only the last pass's ``TurnEndEvent`` is sent, after every
+    follow-up has been asked, so the audit and the evals see one end per run.
+    """
+
+    while True:
+        healthy = True
+        end = TurnEndEvent()
+        async with aclosing(one_pass(message)) as events:
+            async for event in events:
+                if event.type == "turn_end":
+                    healthy = healthy and not event.stopped
+                    end = event
+                    continue
+                if event.type == "error":
+                    healthy = False
+                yield event
+        following: str | list[ContentPart] | None = None
+        for follow_up in follow_ups:
+            following = await follow_up(healthy, cancel)
+            if following is not None:
+                break
+        if following is None:
+            yield end
+            return
+        message = following
 
 
 def _first_stop(outcomes: Iterable[Stop | None]) -> Stop | None:

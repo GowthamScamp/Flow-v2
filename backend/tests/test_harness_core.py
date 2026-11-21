@@ -21,6 +21,7 @@ from app.agent.content import content_text
 from app.agent.events import (
     AgentEvent,
     ChatMessage,
+    ErrorEvent,
     StateEvent,
     TextDeltaEvent,
     ToolCall,
@@ -39,6 +40,7 @@ from app.harness.core import (
     TurnState,
     ended,
     run_turn,
+    run_with_follow_ups,
 )
 from app.llm.base import (
     CompletionRequest,
@@ -455,3 +457,78 @@ async def test_the_round_limit_is_a_safety_net_without_extensions() -> None:
     assert len(conversation.requests) == 3
     assert isinstance(events[-1], TurnEndEvent)
     assert any(isinstance(e, TextDeltaEvent) and "max turns" in e.delta for e in events)
+
+
+# ---- the outer loop: follow-ups (Pi's getFollowUpMessages) -------------------
+
+
+def _passes(
+    said: list[str], *, failing: tuple[str, ...] = (), stopped: tuple[str, ...] = ()
+) -> Callable[[str | list[Any]], AsyncGenerator[AgentEvent, None]]:
+    """Each pass records its message and ends as told."""
+
+    async def one_pass(message: str | list[Any]) -> AsyncGenerator[AgentEvent, None]:
+        text = str(message)
+        said.append(text)
+        if text in failing:
+            yield ErrorEvent(message="no", code="provider_error")
+        yield StateEvent(state="done")
+        yield TurnEndEvent(stopped=text in stopped)
+
+    return one_pass
+
+
+def _asks(
+    replies: list[str | None], seen: list[bool]
+) -> Callable[[bool, CancelToken | None], Awaitable[str | list[Any] | None]]:
+    async def follow_up(healthy: bool, cancel: CancelToken | None) -> str | None:
+        seen.append(healthy)
+        return replies.pop(0) if replies else None
+
+    return follow_up
+
+
+@pytest.mark.asyncio
+async def test_a_follow_up_starts_another_pass_and_the_run_ends_once() -> None:
+    said: list[str] = []
+    checks: list[bool] = []
+    steering: list[bool] = []
+
+    events = [
+        event
+        async for event in run_with_follow_ups(
+            _passes(said),
+            (_asks(["fix the test"], checks), _asks(["and the docs"], steering)),
+            "do it",
+        )
+    ]
+
+    # The first follow-up with more work wins; the later ones are asked only
+    # once the earlier ones have none.
+    assert said == ["do it", "fix the test", "and the docs"]
+    assert checks == [True, True, True]
+    assert steering == [True, True]
+    assert [e.type for e in events].count("turn_end") == 1
+    assert events[-1].type == "turn_end"
+    assert [e.type for e in events].count("state") == 3
+
+
+@pytest.mark.asyncio
+async def test_a_pass_that_failed_or_was_stopped_is_not_healthy() -> None:
+    said: list[str] = []
+    seen: list[bool] = []
+
+    events = [
+        event
+        async for event in run_with_follow_ups(
+            _passes(said, failing=("one",), stopped=("two",)),
+            (_asks(["two", None], seen),),
+            "one",
+        )
+    ]
+
+    assert said == ["one", "two"]
+    assert seen == [False, False]
+    # The run's one end is the last pass's: stopped.
+    [end] = [e for e in events if isinstance(e, TurnEndEvent)]
+    assert end.stopped

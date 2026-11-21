@@ -84,10 +84,6 @@
    "type": "state"
   },
   {
-   "stopped": false,
-   "type": "turn_end"
-  },
-  {
    "context_budget": 48000,
    "estimated": true,
    "input_tokens": 126,

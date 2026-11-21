@@ -106,8 +106,11 @@ async def test_failing_checks_go_back_to_the_model_and_passing_ones_end_the_run(
         "passed",
     ]
     assert [item["round"] for item in reports] == [1, 1, 2, 2]
-    # Two turns: the user's, and the one the failed checks caused.
-    assert sum(event.type == "turn_end" for event in events) == 2
+    # Two passes, the user's and the one the failed checks caused, and one end
+    # for the run (3.0, ADR-062).
+    assert sum(event.type == "state" and event.state == "done" for event in events) == 2
+    assert sum(event.type == "turn_end" for event in events) == 1
+    assert events[-1].type == "turn_end"
     assert (tmp_path / "value.txt").read_text(encoding="utf-8") == "good\n"
 
 

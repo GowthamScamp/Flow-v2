@@ -430,6 +430,21 @@ Steps, keeping every existing test green at each one:
    | Compaction and the context block      | `test_context_compaction`, `test_prompt_cache`   |
    | Budget stop, plus the new money limit | `test_loop`                                        |
 5. **CodingRun's verification becomes a `finish_turn` extension** that runs before late steering. `test_steering`, `test_coding_run` and `test_verification_scope` stay green.
+
+   **As built (2026-11-21):** the checks are a *follow-up* on Pi's outer loop (`core.run_with_follow_ups`, after Pi's `getFollowUpMessages`), not a `finish_turn` hook, for three reasons:
+
+   - they run commands and ask for approval, and `finish_turn` is synchronous;
+   - their feedback stays in the history as the user's;
+   - each round of checks keeps the full step budget and fresh safeguards, as measured in docs/evals/2026-11-09.
+
+   How the outer loop works:
+
+   - Each pass is still one `AgentLoop.run_turn`.
+   - When a pass ends, the follow-ups are asked in order: the project's checks, then late steering.
+   - The run sends **one** `TurnEndEvent`, after the last follow-up. Before this, it sent one per pass, and the audit logged one "end" per pass.
+   - Late steering stops listening as soon as it finds nothing, so a message typed while the run's end is sent is refused and queued in the window, not taken and never read.
+
+   The one golden trace through `CodingRun` (`steering_overflow`) changed only by losing the `turn_end` between its two passes.
 6. **ws and frontend:**
 
    - the follow-up queue as new runs (D1);
