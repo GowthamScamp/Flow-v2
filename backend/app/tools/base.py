@@ -66,6 +66,13 @@ class ToolResult:
     # The files the call wrote: how the loop tells a file put back exactly as it
     # was (agent/stuck.py).
     wrote: tuple[FileWritten, ...] = ()
+    # For the window only (a diff, a table, a log): never sent to the model, which
+    # reads `output` or `error` (3.0, after Pi's tool results).
+    details: dict[str, Any] | None = None
+    # End the turn after this round without asking the model again. Only when
+    # every call in the round says so, and not while the user has typed something
+    # for the model to read (Pi's `terminate`).
+    terminate: bool = False
 
     @classmethod
     def success(cls, output: str) -> ToolResult:

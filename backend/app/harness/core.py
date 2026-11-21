@@ -165,6 +165,8 @@ class TurnState:
     continuing: ChatMessage | None = None
     #: A call in this round worked (or ran and reported, as failing tests do).
     any_ok: bool = False
+    #: Every call in this round asked to end the turn (Pi's ``terminate``).
+    terminate: bool = False
 
 
 @dataclass
@@ -490,6 +492,17 @@ async def run_turn(
             for event in outcome:
                 yield event
 
+        if state.terminate:
+            # Every call asked to end the turn: no further model call, unless
+            # the user typed something for the model to read (as in Pi).
+            waiting = io.take_steering()
+            if not waiting:
+                for event in ended():
+                    yield event
+                return
+            for text in waiting:
+                io.history.append(ChatMessage(role="user", content=text))
+
     # The before_round budget check ends the turn first; this is a safety net.
     for event in io.graceful_stop(f"max turns = {limit}"):
         yield event
@@ -557,6 +570,7 @@ async def _run_calls(
     """Run one round's calls; every call gets an answer in the history."""
 
     tools = io.tools
+    state.terminate = bool(calls)
     # Reads that need no approval start together: three pages fetched at once
     # take as long as the slowest. Their results are still handed back in the
     # order they were asked.
@@ -645,6 +659,7 @@ async def _run_calls(
         current.result = result
         for extension in extensions:
             extension.after_tool_call(state, current)
+        state.terminate = state.terminate and result.terminate
 
         if result.ok:
             state.any_ok = True
@@ -665,6 +680,7 @@ async def _run_calls(
             duration_ms=result.duration_ms,
             decision=result.decision,
             decided_by=result.decided_by,
+            details=result.details,
         )
         # Pairing invariant: this tool message immediately follows the
         # assistant message that requested it.

@@ -532,3 +532,91 @@ async def test_a_pass_that_failed_or_was_stopped_is_not_healthy() -> None:
     # The run's one end is the last pass's: stopped.
     [end] = [e for e in events if isinstance(e, TurnEndEvent)]
     assert end.stopped
+
+
+# ---- a tool's details and terminate (Pi's tool results) ----------------------
+
+
+class Finish(Tool):
+    """Answers, ends the turn, and leaves the window something to show."""
+
+    name = "finish"
+    description = "Finish."
+    parameters: ClassVar[dict[str, object]] = {"type": "object", "properties": {}}
+
+    async def execute(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+        return ToolResult(
+            ok=True, output="finished", details={"rows": 3}, terminate=True
+        )
+
+
+@pytest.mark.asyncio
+async def test_when_every_call_ends_the_turn_the_model_is_not_asked_again() -> None:
+    conversation = Conversation(
+        [_calls(("1", "finish", {})), _answer("never")], _registry(Finish())
+    )
+
+    events = await _run(conversation)
+
+    assert len(conversation.requests) == 1
+    assert _types(events)[-2:] == ["state:done", "turn_end"]
+    assert [m.role for m in conversation.history] == ["user", "assistant", "tool"]
+    # The details reach the window, and never the model.
+    [result] = [e for e in events if e.type == "tool_result"]
+    assert result.details == {"rows": 3}
+    assert "rows" not in str(conversation.history[-1].content)
+
+
+@pytest.mark.asyncio
+async def test_one_call_of_two_ending_the_turn_is_not_enough() -> None:
+    conversation = Conversation(
+        [
+            _calls(("1", "finish", {}), ("2", "read_file", {"file_path": "a"})),
+            _answer("done"),
+        ],
+        _registry(Finish(), Note([])),
+    )
+
+    await _run(conversation)
+
+    assert len(conversation.requests) == 2
+
+
+@pytest.mark.asyncio
+async def test_what_the_user_typed_is_still_read_before_the_turn_ends() -> None:
+    conversation = Conversation(
+        [_calls(("1", "finish", {})), _answer("ok")], _registry(Finish())
+    )
+
+    def type_it(call: int) -> None:
+        if call == 1:
+            conversation.steering.append("one more thing")
+
+    conversation.on_call = type_it
+
+    await _run(conversation)
+
+    assert len(conversation.requests) == 2
+    said = [
+        str(m.content) for m in conversation.requests[1].messages if m.role == "user"
+    ]
+    assert said[-1] == "one more thing"
+
+
+def test_details_go_on_the_wire_only_when_a_tool_gave_some() -> None:
+    from app.agent.events import ToolResultEvent
+    from app.protocol import canonical_event_payloads
+
+    def completed(event: ToolResultEvent) -> dict[str, Any]:
+        [payload] = [
+            p for kind, p in canonical_event_payloads(event) if kind == "tool_completed"
+        ]
+        return payload
+
+    plain = ToolResultEvent(name="read_file", ok=True, summary="text", tool_call_id="1")
+    rich = ToolResultEvent(
+        name="finish", ok=True, summary="done", tool_call_id="2", details={"rows": 3}
+    )
+
+    assert "details" not in completed(plain)
+    assert completed(rich)["details"] == {"rows": 3}

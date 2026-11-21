@@ -463,7 +463,9 @@ Steps, keeping every existing test green at each one:
    - The production e2e bar is now 64.
 7. **Tools:**
 
-   - `ToolResult.details` and `terminate`, with `details` added to the `tool_completed` payload;
+   - `ToolResult.details` and `terminate`, with `details` added to the `tool_completed` payload. **As built (2026-11-21), after Pi's `agent-loop.ts`:**
+     - `details` goes to the window only. It is on the event and on `tool_completed` when a tool gives some, and never in the history or the request.
+     - `terminate` ends the turn without another model call only when **every** call in the round sets it. Steering typed before then is still read. Follow-ups (the checks, late steering) still run.
    - `edit_file` also accepting `edits[]`, with Pi's edit test cases ported;
    - PowerShell UTF-8;
    - read and output limits scaled to the context window.

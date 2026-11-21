@@ -142,6 +142,8 @@ class ToolResultEvent:
     duration_ms: int = 0
     decision: str = "policy_allow"
     decided_by: str = "policy"
+    #: The tool's structured details, for the window only (ToolResult.details).
+    details: dict[str, Any] | None = None
     type: Literal["tool_result"] = "tool_result"
 
 

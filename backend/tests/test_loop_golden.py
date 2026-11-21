@@ -286,6 +286,9 @@ def _request(request: CompletionRequest) -> dict[str, Any]:
 def _event(event: AgentEvent) -> dict[str, Any]:
     data = dataclasses.asdict(event)
     data.pop("duration_ms", None)
+    # A tool's UI details (3.0) are in none of these traces.
+    if data.get("details", "") is None:
+        data.pop("details")
     return data
 
 

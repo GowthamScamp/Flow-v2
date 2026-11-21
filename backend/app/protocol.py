@@ -117,6 +117,8 @@ def canonical_event_payloads(event: AgentEvent) -> list[tuple[str, dict[str, Any
                     "duration_ms": event.duration_ms,
                     "decision": event.decision,
                     "decided_by": event.decided_by,
+                    # For the window only: the model never sees it (3.0).
+                    **({} if event.details is None else {"details": event.details}),
                 },
             ),
         ]
