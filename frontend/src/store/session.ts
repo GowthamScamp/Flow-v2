@@ -9,6 +9,7 @@ import type { ResearchBasis } from "../api/types";
 import { ChatSocket, type Mode } from "../ws/client";
 import { useCodeGraphLive } from "./codeGraphLive";
 import { settingsForNewConversation, thinkingOn, useConversationModel } from "./conversationModel";
+import { useFollowups } from "./followups";
 import { useProjects } from "./projects";
 import { useResearchRun } from "./researchRun";
 import { useApp } from "./app";
@@ -242,6 +243,9 @@ export interface TaskProgress {
 // Exported because `reduce` is: a public function whose parameter type callers
 // cannot name is awkward to test against, and the reducer tests are the reason
 // it can be tested without a socket at all.
+/** How a run ended: a queued follow-up goes next only after "completed". */
+export type TurnOutcome = "completed" | "stopped" | "failed";
+
 export interface SessionState {
   mode: Mode;
   /** Whether a valid provider selection allows a backend session/socket. */
@@ -374,10 +378,18 @@ export interface SessionState {
   steerResearch: (text: string) => boolean;
   /** Stop searching and write the answer from what the run has found (ADR-058). */
   writeNowResearch: () => boolean;
-  /** Coding: hand the running agent something to read at its next step. */
+  /** Chat and Code: hand the running agent something to read at its next
+   * step. Shown once the server confirms it (`steer_accepted`); refused as too
+   * late, it joins the follow-up queue instead. */
   steerAgent: (text: string) => boolean;
+  /** Messages sent to steer the run that the server has not yet confirmed. */
+  pendingSteers: string[];
+  /** How the last run ended, which decides whether queued messages go next. */
+  lastTurnOutcome: TurnOutcome | null;
   /** Research: continue an interrupted run. */
   resumeResearch: (runId: string) => boolean;
+  /** Send the first queued follow-up now (also un-pauses the queue). */
+  sendNextQueued: () => Promise<boolean>;
   /** Research: no configured web search provider (key-free sources only). */
   researchLimited: boolean;
 }
@@ -657,7 +669,37 @@ export const useSession = create<SessionState>((set, get) => {
     if (ev.type === "ready" && ev.research) {
       useResearchRun.getState().setResumable(ev.research.resumable ?? null);
     }
+    if (ev.type === "error" && ev.code === "session_busy" && get().pendingSteers.length) {
+      // A message sent to steer the run reached it too late to be read: it
+      // runs next, as its own prompt, instead of being lost to an error.
+      const [text, ...rest] = get().pendingSteers;
+      const sessionId = get().sessionId;
+      set({ pendingSteers: rest });
+      if (sessionId && useFollowups.getState().enqueue(sessionId, text)) return;
+    }
     set((s) => reduce(s, ev));
+    if (ev.type === "turn_end") runQueuedFollowUp();
+  }
+
+  /** After a run ends: the next queued message goes, unless the run was
+   * stopped or failed, which pauses the queue for the user to decide. */
+  function runQueuedFollowUp(): void {
+    const state = get();
+    const sessionId = state.sessionId;
+    if (!sessionId || state.busy) return;
+    const followups = useFollowups.getState();
+    if (!followups.hydrate(sessionId).length) return;
+    if (state.lastTurnOutcome !== "completed") {
+      followups.setPaused(sessionId, true);
+      return;
+    }
+    if (followups.paused[sessionId]) return;
+    // After this event is handled, so the server has released the run.
+    window.setTimeout(() => {
+      const now = get();
+      if (now.busy || now.submitting || now.sessionId !== sessionId) return;
+      void now.sendNextQueued();
+    }, 0);
   }
 
   async function openSocket(
@@ -997,6 +1039,8 @@ export const useSession = create<SessionState>((set, get) => {
     titleRevision: 0,
     sessionTitle: null,
     projectId: null,
+    pendingSteers: [],
+    lastTurnOutcome: null,
 
     noteProjectOf: (sessionId, projectId) => {
       if (get().sessionId === sessionId) set({ projectId });
@@ -1126,10 +1170,25 @@ export const useSession = create<SessionState>((set, get) => {
       const trimmed = text.trim();
       if (!trimmed || !get().busy) return false;
       if (!socket?.send({ type: "prompt", text: trimmed })) return false;
-      set((state) => ({
-        timeline: [...state.timeline, { kind: "user", id: nextId(), text: trimmed }],
-      }));
+      // Shown when the server says the agent took it (steer_accepted).
+      set((state) => ({ pendingSteers: [...state.pendingSteers, trimmed] }));
       return true;
+    },
+
+    sendNextQueued: async () => {
+      const sessionId = get().sessionId;
+      if (!sessionId || get().busy || get().submitting) return false;
+      const followups = useFollowups.getState();
+      followups.setPaused(sessionId, false);
+      const next = followups.takeNext(sessionId);
+      if (!next) return false;
+      const sent = await get().sendPrompt(next.text);
+      if (!sent) {
+        // Kept, in its place, for the user to send when they are ready.
+        followups.putBack(sessionId, next);
+        followups.setPaused(sessionId, true);
+      }
+      return sent;
     },
 
     resumeResearch: (runId) => {
@@ -1183,6 +1242,8 @@ const FRESH = {
   liveDocuments: [] as DocumentCitation[],
   sessionTitle: null as string | null,
   projectId: null as string | null,
+  pendingSteers: [] as string[],
+  lastTurnOutcome: null as TurnOutcome | null,
 };
 
 /** The Think choice made before the conversation existed now belongs to it. */
@@ -1289,10 +1350,23 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
       return { timeline: tl };
     }
 
+    case "steer_accepted": {
+      // The agent took a message typed while it worked: it shows now, where
+      // the agent reads it.
+      const index = s.pendingSteers.indexOf(ev.text);
+      return {
+        pendingSteers: index < 0 ? s.pendingSteers : s.pendingSteers.filter((_, i) => i !== index),
+        timeline: [...s.timeline, { kind: "user", id: nextId(), text: ev.text }],
+      };
+    }
+
     case "prompt_started": {
       const last = s.timeline[s.timeline.length - 1];
       const alreadyVisible = last?.kind === "user" && last.text === ev.text;
+      // A message sent to steer a run that had just ended starts its own.
+      const steered = s.pendingSteers.indexOf(ev.text);
       return {
+        ...(steered < 0 ? {} : { pendingSteers: s.pendingSteers.filter((_, i) => i !== steered) }),
         busy: true,
         stopping: false,
         modelStatus: null,
@@ -1614,6 +1688,7 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
         busy: false,
         stopping: false,
         modelStatus: null,
+        lastTurnOutcome: ev.stopped ? "stopped" : ev.status === "failed" ? "failed" : "completed",
         // A cancelled turn stays visibly distinct from a completed one.
         agentState: ev.stopped ? "stopped" : "idle",
         // A stop can land while a review is open; clear it so nothing dangles.

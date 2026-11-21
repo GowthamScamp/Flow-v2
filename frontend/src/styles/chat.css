@@ -1701,6 +1701,76 @@
   font-weight: 600;
 }
 
+/* Messages queued to run after the current task (3.0, docs/v3/UX.md §4.2). */
+.followup-queue {
+  width: min(var(--chat-measure), 100%);
+  margin: 0 auto var(--flow-space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--flow-radius-sm);
+  padding: var(--flow-space-1) var(--flow-space-2);
+  background: var(--surface-subtle);
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+}
+
+.followup-queue-head {
+  display: flex;
+  align-items: center;
+  gap: var(--flow-space-2);
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+}
+
+.followup-queue-head span {
+  flex: 1;
+  min-width: 0;
+}
+
+.followup-queue-head button {
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.followup-queue ol {
+  margin: var(--flow-space-1) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.followup-queue li {
+  display: flex;
+  align-items: center;
+  gap: var(--flow-space-1);
+  min-height: var(--row-sm);
+}
+
+.followup-queue-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.followup-queue li button {
+  display: inline-grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--flow-radius-xs);
+  padding: 2px;
+  background: transparent;
+  color: var(--text-faint);
+}
+
+.followup-queue li button:hover,
+.followup-queue li button:focus-visible {
+  background: var(--surface);
+  color: var(--text);
+}
+
 /* Files dragged over the composer. */
 .composer-dragging .composer-row {
   outline: 2px dashed var(--accent);

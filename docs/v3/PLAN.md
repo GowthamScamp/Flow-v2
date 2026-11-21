@@ -13,6 +13,7 @@
 ## 1. What 3.0 is
 
 The owner's brief:
+
 1. **Chat works like a Cowork-style agent** that can work on the user's computer, with Research inside the chat.
 2. **Two modes only, Chat and Code,** with research fully part of Chat and a UI/UX similar to Cowork.
 3. **The engine is rebuilt on the Pi harness design** ([earendil-works/pi](https://github.com/earendil-works/pi)), and it must reliably reach the goal the user sets.
@@ -20,31 +21,32 @@ The owner's brief:
 5. **Connectors** for Gmail, Outlook, Teams and Slack.
 
 **Owner's decisions (2026-11-16):**
+
 - **The engine:** port Pi's design into Flow's Python backend; do not embed Pi's Node code.
 - **Extras in 3.0:** **Skills** and **Office file outputs**.
 - **Moved to 3.1:** scheduled tasks and Chat's own browser.
 
 ### What ships when
 
-| Feature | Release | Note |
-|---|---|---|
-| Chat works on folders the user grants (Access) | 3.0 | Read / Edit / Edit + Commands, per folder |
-| Commands in Chat (PowerShell) | 3.0 | **Off by default**; a folder must be granted "Edit + Commands" |
-| Research inside Chat (Off / Standard / Deep) | 3.0 | The 2.1.3 research engine, started from Chat |
-| Research over granted files and connected accounts, cited like web sources | 3.0 | |
-| Office files: create and read Word, Excel, PowerPoint | 3.0 | Owner's pick |
-| Skills (`SKILL.md` folders) | 3.0 | Owner's pick |
-| Projects with instructions and default folders | 3.0 | Extends ADR-041 / 059 |
-| Several tasks at once | 3.0 | Cloud models run in parallel; a local model runs one at a time, and the others show "Waiting for the model" |
-| Steering and a follow-up queue while the agent works | 3.0 | Both modes |
-| Outlook mail and calendar, Teams chats | 3.0 | |
-| Slack and Gmail, each with the user's own app | 3.0 if their recorded tests pass; otherwise 3.0.x | |
-| Scheduled tasks | 3.1 | Owner's choice. Unattended runs also need an approval design |
-| Chat's own browser (Edge with a Flow profile) | 3.1 | Owner's choice |
-| MCP client, sub-agents | 3.1 | |
-| GUI "computer use" (screenshots and clicks on other apps) | Labs, later | Unreliable on Windows with local models (RESEARCH.md §4) |
-| WhatsApp | No | No API for personal accounts |
-| macOS, sync, voice | Later | |
+| Feature                                                                    | Release                                           | Note                                                                                                        |
+| -------------------------------------------------------------------------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Chat works on folders the user grants (Access)                             | 3.0                                               | Read / Edit / Edit + Commands, per folder                                                                   |
+| Commands in Chat (PowerShell)                                              | 3.0                                               | **Off by default**; a folder must be granted "Edit + Commands"                                        |
+| Research inside Chat (Off / Standard / Deep)                               | 3.0                                               | The 2.1.3 research engine, started from Chat                                                                |
+| Research over granted files and connected accounts, cited like web sources | 3.0                                               |                                                                                                             |
+| Office files: create and read Word, Excel, PowerPoint                      | 3.0                                               | Owner's pick                                                                                                |
+| Skills (`SKILL.md` folders)                                              | 3.0                                               | Owner's pick                                                                                                |
+| Projects with instructions and default folders                             | 3.0                                               | Extends ADR-041 / 059                                                                                       |
+| Several tasks at once                                                      | 3.0                                               | Cloud models run in parallel; a local model runs one at a time, and the others show "Waiting for the model" |
+| Steering and a follow-up queue while the agent works                       | 3.0                                               | Both modes                                                                                                  |
+| Outlook mail and calendar, Teams chats                                     | 3.0                                               |                                                                                                             |
+| Slack and Gmail, each with the user's own app                              | 3.0 if their recorded tests pass; otherwise 3.0.x |                                                                                                             |
+| Scheduled tasks                                                            | 3.1                                               | Owner's choice. Unattended runs also need an approval design                                                |
+| Chat's own browser (Edge with a Flow profile)                              | 3.1                                               | Owner's choice                                                                                              |
+| MCP client, sub-agents                                                     | 3.1                                               |                                                                                                             |
+| GUI "computer use" (screenshots and clicks on other apps)                  | Labs, later                                       | Unreliable on Windows with local models (RESEARCH.md §4)                                                   |
+| WhatsApp                                                                   | No                                                | No API for personal accounts                                                                                |
+| macOS, sync, voice                                                         | Later                                             |                                                                                                             |
 
 ### What the owner should know
 
@@ -68,40 +70,46 @@ Each becomes an ADR in [docs/DECISIONS.md](../DECISIONS.md) when its phase lands
 
 **What Flow 2.1.3 already has, and what changes** (the code reviewer's audit):
 
-| Pi's idea | In Flow today | 3.0 change |
-|---|---|---|
-| Two-level loop with named hooks | One 450-line `AgentLoop._run_turn` (`agent/loop.py:1041-1487`); hooks are ad-hoc `ToolContext` callbacks | A new `harness/core.py` holds the loop with hook points: `transform_context`, `prepare_request`, `before_tool_call`, `after_tool_call`, `after_round`, `finish_turn`. Each of Flow's safeguards becomes an extension on them |
-| Steering | In the loop for both modes (`loop.py:401-408, 1088`); `ws.py:1080` only lets Code use it | Chat steers too (backend and composer) |
-| Follow-up queue | `CodingRun.turns` turns unread steering into a next turn (`coding_run.py:268-276`); a prompt sent while busy is refused (`ws.py:3959`) | A queued prompt starts as **its own run** after the current run completes (see below) |
-| Checks before a tool runs | Argument validation, closest-name hints, argument repair (`tools/validate.py`, `registry.py:551`) | Kept, and exposed as `before_tool_call` |
-| Parallel reads, abort through to tools | `loop.py:1288-1380` | Kept; written as an explicit rule: reads together, writes in order |
-| Tool result for the model and for the UI | `ToolResult(ok, output, error, ran, wrote, decision)` (`tools/base.py:54-68`), used in 290 places | **Add** optional `details` (UI only) and `terminate`; nothing removed |
-| Pi's edit tool | `edit_file` with `old_string`/`new_string` and the fuzzy ladder (`tools/code/match.py`) | **Also accept** `edits[]`, each matched against the original file, unique, not overlapping, BOM and CRLF kept, under the prompt-size pins (`test_prompt_cache.py:112-128`). Measured as its own eval configuration before it becomes the default |
-| Short prompt in sections, `AGENTS.md`, `CLAUDE.md` | `prompts/sections.py`, `prompts/coding.py:53,143-212` | Kept. In Chat, instruction files from granted folders are **untrusted** unless the user marks the folder trusted (D4) |
-| Shell | Git Bash preferred on Windows, measured (ADR-045, `sandbox/shell.py`); PowerShell `-NoProfile -NonInteractive` | **Code keeps Git Bash when it is present.** PowerShell is Chat's shell and Code's fallback, and now forces UTF-8 |
-| Compaction | Labelled extract; history never rewritten (`loop.py:278`); a local model never writes its own summary, to protect the prompt cache (ADR-036) | Pi's structured summary (Goal, Constraints, Progress, Key decisions, Next steps, Critical context, files read and changed) **for cloud summarisers only**. Local models keep the labelled extract. History is still never rewritten |
-| Turn and money limits | Turns and tokens (`agent/budget.py`); cost caps only in research presets | **New:** a money limit per task for cloud models |
+| Pi's idea                                              | In Flow today                                                                                                                                  | 3.0 change                                                                                                                                                                                                                                                 |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Two-level loop with named hooks                        | One 450-line `AgentLoop._run_turn` (`agent/loop.py:1041-1487`); hooks are ad-hoc `ToolContext` callbacks                                 | A new `harness/core.py` holds the loop with hook points: `transform_context`, `prepare_request`, `before_tool_call`, `after_tool_call`, `after_round`, `finish_turn`. Each of Flow's safeguards becomes an extension on them                 |
+| Steering                                               | In the loop for both modes (`loop.py:401-408, 1088`); `ws.py:1080` only lets Code use it                                                   | Chat steers too (backend and composer)                                                                                                                                                                                                                     |
+| Follow-up queue                                        | `CodingRun.turns` turns unread steering into a next turn (`coding_run.py:268-276`); a prompt sent while busy is refused (`ws.py:3959`)   | A queued message is sent as **its own run** after the current run completes; the queue lives in the window (see below)                                                                                                                               |
+| Checks before a tool runs                              | Argument validation, closest-name hints, argument repair (`tools/validate.py`, `registry.py:551`)                                          | Kept, and exposed as `before_tool_call`                                                                                                                                                                                                                  |
+| Parallel reads, abort through to tools                 | `loop.py:1288-1380`                                                                                                                          | Kept; written as an explicit rule: reads together, writes in order                                                                                                                                                                                         |
+| Tool result for the model and for the UI               | `ToolResult(ok, output, error, ran, wrote, decision)` (`tools/base.py:54-68`), used in 290 places                                          | **Add** optional `details` (UI only) and `terminate`; nothing removed                                                                                                                                                                            |
+| Pi's edit tool                                         | `edit_file` with `old_string`/`new_string` and the fuzzy ladder (`tools/code/match.py`)                                                | **Also accept** `edits[]`, each matched against the original file, unique, not overlapping, BOM and CRLF kept, under the prompt-size pins (`test_prompt_cache.py:112-128`). Measured as its own eval configuration before it becomes the default |
+| Short prompt in sections, `AGENTS.md`, `CLAUDE.md` | `prompts/sections.py`, `prompts/coding.py:53,143-212`                                                                                      | Kept. In Chat, instruction files from granted folders are **untrusted** unless the user marks the folder trusted (D4)                                                                                                                                |
+| Shell                                                  | Git Bash preferred on Windows, measured (ADR-045, `sandbox/shell.py`); PowerShell `-NoProfile -NonInteractive`                             | **Code keeps Git Bash when it is present.** PowerShell is Chat's shell and Code's fallback, and now forces UTF-8                                                                                                                                     |
+| Compaction                                             | Labelled extract; history never rewritten (`loop.py:278`); a local model never writes its own summary, to protect the prompt cache (ADR-036) | Pi's structured summary (Goal, Constraints, Progress, Key decisions, Next steps, Critical context, files read and changed) **for cloud summarisers only**. Local models keep the labelled extract. History is still never rewritten                  |
+| Turn and money limits                                  | Turns and tokens (`agent/budget.py`); cost caps only in research presets                                                                     | **New:** a money limit per task for cloud models                                                                                                                                                                                                     |
 
 **Events.** Inside the core, Pi's per-model-call "turns" are called **rounds** (`round_start` / `round_end`). Flow's public stream stays `agent/events.AgentEvent`, because `TurnEndEvent` once per run is relied on by:
+
 - the audit (`ws.py:2207, 2897`);
 - `coding_run.py:299`;
 - the coding eval (`evals/coding/run.py:313-362`), together with the `calling_model` state and the codes `run_budget_reached` and `run_stuck`.
 
-The only additions are new event types: `queue_updated` and `agent_settled`.
+The only addition is a new event type, `steer_accepted`.
 
-**Follow-up queue.**
-- A prompt sent while a run is busy is queued with the session in `run_registry`. It keeps its attachments.
-- `queue_updated` is persisted, so a reconnect shows the queue (runs outlive the socket, ADR-043).
-- After `run_completed`, the next queued prompt starts as a **new run**, with its own run row, `prompt_started`, checkpoint, usage, audit and exactly one `run_completed`. It waits while a workspace change is in progress.
+**Follow-up queue** (as built, 2026-11-16).
+
+- The queue lives **in the window**, beside the draft: per conversation, in local storage, so a reload keeps it. The user can edit or remove each queued message, and at most 10 are kept. Alt+Enter while a run works queues a message.
+- After `run_completed`, the next queued message is sent as an ordinary prompt, so it starts a **new run** with its own run row, `prompt_started`, checkpoint, usage, audit and exactly one `run_completed`. The server's run contract is unchanged, and a prompt sent while busy is still refused.
+- After a Stop or a failed run, the queue pauses and offers "Send next".
+- **Steering** (Enter while a run works) reaches Chat and Code runs at the agent's next step. The server confirms it with `steer_accepted`, which is persisted, so a reconnect shows it. Only then does the window show the message. A message refused as too late joins the follow-up queue instead of being lost.
 - The core's outer loop handles only steering that arrived too late for the last round, as `CodingRun` does today.
+- **Why not a server-side queue:** a queue held on the socket is lost on reconnect. One held in `run_registry` needs a second run lifecycle, and it cannot be edited from the window.
 
 **Pinning and attribution.**
+
 - The port follows Pi **v1.5.2**, with the commit recorded in the ADR.
 - Pi's agent-loop and edit-tool test cases are ported as conformance tests.
 - Pi's MIT notice goes into `scripts/generate-notices.py` and `scripts/notices/`, which `test_third_party_notices.py` checks.
 - Every quarter, Pi's changes are reviewed for anything worth taking.
 
 **Why not embed Pi itself.** It could be embedded: a `node.exe` child process started like the backend, or Electron's `utilityProcess` over a MessagePort. The costs are what rule it out:
+
 - shipping Node and Pi's packages;
 - a second set of model providers beside Flow's;
 - every Python tool, approval, research and memory call crossing a process boundary;
@@ -178,12 +186,14 @@ Pi has no approvals or sandbox by design, and those are what Flow adds.
   - On battery, a hint suggests plugging in.
 
 **D3a — Office files.**
+
 - Create and read `.docx` (python-docx, already in Flow), `.xlsx` (openpyxl) and `.pptx` (python-pptx). Read PDFs (pypdf, already in Flow).
 - New files go into a granted folder or the Flow Workspace and appear in **Outputs**.
 - Files made from web or email content get Mark-of-the-Web.
 - `openpyxl` and `python-pptx` are new dependencies, asked for when Phase 3 starts.
 
 **D3b — Skills.**
+
 - A skill is a folder with a `SKILL.md` (name, description, instructions). Skills live in `DATA_DIR/skills` and in a project's `.flow/skills`.
 - Only each skill's name and description go into the prompt. The agent loads a skill's full text with `use_skill(name)` when it needs it, as Pi and Claude do.
 - Skills the user adds in Settings → Skills are trusted. Skills found inside a granted folder are untrusted (D4) until the user approves them.
@@ -193,6 +203,7 @@ Pi has no approvals or sandbox by design, and those are what Flow adds.
 A threat model, `docs/v3/THREAT_MODEL.md`, is written in Phase 3 and reviewed before release.
 
 **Paths.** `sandbox/jail.py` already handles alternate data streams, device names, junctions and `\\?\`, and re-checks at use. It is extended to:
+
 - **several roots;**
 - **reject UNC paths outright.** Today it reads them as relative;
 - reject a trailing dot or space on **every** path component;
@@ -203,6 +214,7 @@ A threat model, `docs/v3/THREAT_MODEL.md`, is written in Phase 3 and reviewed be
 Before trashing anything, Flow checks the Recycle Bin is there and big enough (`SHQueryRecycleBin`, the volume type). If it isn't, Flow refuses rather than deleting permanently.
 
 **Secrets and Flow itself.** These are **asked about before reading, and never written**:
+
 - Flow's own data folder: database, vault, audit log, journal;
 - `.ssh`, `.aws`, `.azure`, the gcloud config, `.env*`, `*.kdbx`;
 - browser profile folders;
@@ -211,6 +223,7 @@ Before trashing anything, Flow checks the Recycle Bin is there and big enough (`
 Granting a folder that contains Flow's data folder is refused. The ADR states plainly that DPAPI protects the vault from other users and offline theft, **not from commands the agent runs as the same user**. That is why commands are off by default and always ask outside the allowlist.
 
 **Prompt injection: contained by design, not filtered.**
+
 - Web pages, emails, chat messages, files from granted folders and instruction files are **untrusted content**. They are wrapped in marked blocks with random delimiters and labelled with their source.
 - **Taint is per conversation and sticky.** It survives compaction, and only a new conversation clears it. Once a conversation is tainted, these always ask, even in Trusted mode (Meta's "Rule of Two"):
   - network calls to a host not fetched before the taint and not on the user's allowlist;
@@ -230,12 +243,12 @@ Granting a folder that contains Flow's data folder is refused. The ADR states pl
 
 **Actions, by verb:**
 
-| Verb | Examples | Rule |
-|---|---|---|
-| Read | Search, list, open a mail or message | Automatic within the scopes granted; logged |
-| Draft | A Gmail or Outlook draft; a Flow-local Slack or Teams draft | Automatic; nothing leaves the account |
-| Modify | Archive, move, mark read, label; an event with no attendees | Asks in Ask mode |
-| Send | Send, reply, forward, post, delete, invites, RSVPs, reactions, channel joins | **Always asks** |
+| Verb   | Examples                                                                     | Rule                                        |
+| ------ | ---------------------------------------------------------------------------- | ------------------------------------------- |
+| Read   | Search, list, open a mail or message                                         | Automatic within the scopes granted; logged |
+| Draft  | A Gmail or Outlook draft; a Flow-local Slack or Teams draft                  | Automatic; nothing leaves the account       |
+| Modify | Archive, move, mark read, label; an event with no attendees                  | Asks in Ask mode                            |
+| Send   | Send, reply, forward, post, delete, invites, RSVPs, reactions, channel joins | **Always asks**                       |
 
 - **Send approval.**
   - The card shows from, to, cc, **bcc**, subject, the plain-text body, attachments (names and sizes, with any taken from local files flagged) and the thread.
@@ -257,6 +270,7 @@ Granting a folder that contains Flow's data folder is refused. The ADR states pl
 The full specification is [UX.md](UX.md), written in Phase 0 so that every new control is built once, in the new design.
 
 **Trade dress rule.** Patterns only. Flow uses:
+
 - no Anthropic fonts, clay or orange palette, or asterisk-like marks;
 - no copied wording;
 - no "Cowork", "Claude", "Artifacts" or "Dispatch" anywhere in the product.
@@ -323,12 +337,12 @@ Flow's own words: **Workspace, Steps, Outputs, In use, Activity, Access, Extensi
 
 ### D8 — Data, upgrade and downgrade
 
-| Database | Version | Phase | Change |
-|---|---|---|---|
-| Sessions (`code_chat.db`) | v16 | 2 | `sessions.mode` and `projects.origin_mode` move from `research` to `chat`; `model_calls.activity` is filled first |
-| Sessions | v17 | 3 | The Access journal |
-| Settings (`settings.db`) | v16 | 3 | Access grants and trusted folders |
-| Settings | v17 | 5 | Connector accounts |
+| Database                    | Version | Phase | Change                                                                                                                      |
+| --------------------------- | ------- | ----- | --------------------------------------------------------------------------------------------------------------------------- |
+| Sessions (`code_chat.db`) | v16     | 2     | `sessions.mode` and `projects.origin_mode` move from `research` to `chat`; `model_calls.activity` is filled first |
+| Sessions                    | v17     | 3     | The Access journal                                                                                                          |
+| Settings (`settings.db`)  | v16     | 3     | Access grants and trusted folders                                                                                           |
+| Settings                    | v17     | 5     | Connector accounts                                                                                                          |
 
 - Each migration takes its own backup first (ADR-011) and has a test on a fixture made from 2.1.3 data.
 - **Nothing ever touches the owner's real data** (`%APPDATA%\code-chat\data`).
@@ -355,7 +369,7 @@ FastAPI backend (backend/app/)
   └─ ws.py           follow-up runs, chat steering, research per prompt, mode alias
 ```
 
-- **New wire events:** `queue_updated`, `agent_settled`, `access_requested`, `access_changed`, `undo_available`, `connector_status`.
+- **New wire events:** `steer_accepted` (built), `access_requested`, `access_changed`, `undo_available`, `connector_status`.
 - **New approval kinds:** `access`, `command`, `send`, `batch`.
 - **New client messages:** `follow_up`, `undo`, `grant_access`. `steer` is now allowed in Chat.
 
@@ -364,6 +378,7 @@ FastAPI backend (backend/app/)
 Every phase ends with every gate green (section 5), local commits, its ADR(s), and a short report to the owner. The next phase starts only after that. Sizes: S < 1 day, M 1–3 days, L 3+ days of focused work.
 
 **Each phase also runs this platform and packaging checklist:**
+
 - `generated.ts` regenerated **and staged** before `verify.py` (the freshness gate runs `git diff`);
 - new error codes in `errors.py`;
 - new dependencies approved, locked, added to the notices and to PyInstaller's hidden imports;
@@ -372,20 +387,23 @@ Every phase ends with every gate green (section 5), local commits, its ADR(s), a
 - the bundle gate held (entry chunk under 500 KiB).
 
 ### Phase 0 — Plan and baseline (S)
-- [x] Research by five agents ([RESEARCH.md](RESEARCH.md)).
-- [x] This plan, two independent reviews, the owner's decisions.
-- [x] Baseline gate: backend 2223 / 6 skipped, Vitest 746.
-- [x] **[UX.md](UX.md):** screens, components, states (section D6), shortcuts, accessibility, the trade dress rule.
-- [x] **Coding eval baseline:** ADR-061's measured numbers, 25/36 and 23/36 passes on `qwen3.5:2b` with 18 tasks × 2 seeds, stand as the bar.
-- [x] **Research eval baseline:** 5 Standard questions through the current Research mode, all within the ceiling, citations resolving; 20 credits (ledger 315 of 750). See [the baseline report](../evals/2026-11-16-3.0-baseline.md).
-- [x] **Performance baseline:** the e2e performance suite (startup, first token, a long conversation, scrolling, heap, the code map). See the same report.
-- [x] **Golden traces of the agent loop** (Phase 1, step 1): 21 paths in `backend/tests/golden/loop/`.
+
+- [X] Research by five agents ([RESEARCH.md](RESEARCH.md)).
+- [X] This plan, two independent reviews, the owner's decisions.
+- [X] Baseline gate: backend 2223 / 6 skipped, Vitest 746.
+- [X] **[UX.md](UX.md):** screens, components, states (section D6), shortcuts, accessibility, the trade dress rule.
+- [X] **Coding eval baseline:** ADR-061's measured numbers, 25/36 and 23/36 passes on `qwen3.5:2b` with 18 tasks × 2 seeds, stand as the bar.
+- [X] **Research eval baseline:** 5 Standard questions through the current Research mode, all within the ceiling, citations resolving; 20 credits (ledger 315 of 750). See [the baseline report](../evals/2026-11-16-3.0-baseline.md).
+- [X] **Performance baseline:** the e2e performance suite (startup, first token, a long conversation, scrolling, heap, the code map). See the same report.
+- [X] **Golden traces of the agent loop** (Phase 1, step 1): 21 paths in `backend/tests/golden/loop/`.
 - [ ] **The owner starts the long-lead items now** (section 8).
 
 ### Phase 1 — The engine (L)
 
 Steps, keeping every existing test green at each one:
+
 1. **Golden traces first.** `tests/test_loop_golden.py` records the AgentEvent sequence and the history for scripted runs:
+
    - tools, and a repeated call;
    - a cut-off answer continued, and an empty reply;
    - stuck, and the circuit breaker;
@@ -394,6 +412,7 @@ Steps, keeping every existing test green at each one:
    - steering, and verification rounds.
 2. **`harness/core.py` with its own unit tests,** not yet used. It includes the conformance cases ported from Pi 1.5.2's agent-loop tests: event order, steering, abort mid-tool, unknown tool, bad arguments, parallel reads with writes in order, `terminate`, and a `finish_turn` end.
 3. **Move `_run_turn`'s body into the core unchanged,** as one compatibility extension. `AgentLoop` becomes the facade:
+
    - the same constructor;
    - the same public methods;
    - the same `history` list object, because ws keeps a persistence watermark into it (`ws.py:2918-2926`).
@@ -401,39 +420,44 @@ Steps, keeping every existing test green at each one:
    - Then run the coding eval on a subset.
 4. **Split the safeguards into extensions, one commit each,** behind their `HarnessFlags`, with the golden traces identical. They share state (repeat counts, "any call succeeded"), so the hook API passes a round state object.
 
-   | Safeguard | Tests that must stay green |
-   |---|---|
-   | Repeat guard | `test_harness_recovery`, `test_coding_run` |
-   | Continuation and empty-reply retry | `test_harness_recovery` |
-   | Stuck detection and revisits | `test_stuck_detection`, `test_coding_run` |
-   | Circuit breaker | `test_agent_loop_calls` |
-   | Web time limit | `test_chat_web_budget`, `test_web_search_choice` |
-   | Compaction and the context block | `test_context_compaction`, `test_prompt_cache` |
-   | Budget stop, plus the new money limit | `test_loop` |
+   | Safeguard                             | Tests that must stay green                           |
+   | ------------------------------------- | ---------------------------------------------------- |
+   | Repeat guard                          | `test_harness_recovery`, `test_coding_run`       |
+   | Continuation and empty-reply retry    | `test_harness_recovery`                            |
+   | Stuck detection and revisits          | `test_stuck_detection`, `test_coding_run`        |
+   | Circuit breaker                       | `test_agent_loop_calls`                            |
+   | Web time limit                        | `test_chat_web_budget`, `test_web_search_choice` |
+   | Compaction and the context block      | `test_context_compaction`, `test_prompt_cache`   |
+   | Budget stop, plus the new money limit | `test_loop`                                        |
 5. **CodingRun's verification becomes a `finish_turn` extension** that runs before late steering. `test_steering`, `test_coding_run` and `test_verification_scope` stay green.
 6. **ws and frontend:**
+
    - the follow-up queue as new runs (D1);
    - chat steering. `test_steering_connection.py:109` is inverted; `Composer.tsx:319-350` stops dropping a message sent while busy; `store/session.ts:1125` `steerAgent` waits for the server;
-   - `queue_updated` persisted and replayed;
+   - `steer_accepted` persisted and replayed (the queue itself lives in the window);
    - the duck-typed loop fakes updated (`_HoldingLoop`, `_CompletingLoop`, the compaction test's fake);
    - `fake_llm.py` gets steer and follow-up scripts.
    - `test_ws`, `test_ws_run_durability`, `test_streaming_reliability`, `test_steering_connection` and `test_review_and_control` stay green.
 7. **Tools:**
+
    - `ToolResult.details` and `terminate`, with `details` added to the `tool_completed` payload;
    - `edit_file` also accepting `edits[]`, with Pi's edit test cases ported;
    - PowerShell UTF-8;
    - read and output limits scaled to the context window.
 8. **Prompt:** the cloud-only structured compaction summary; the system prompt measured against the size pins.
 9. **Measure.** The full coding eval (18 tasks × 2 seeds, `qwen3.5:2b`, port 11436), plus the `edits[]` configuration.
+
    - **Bar:** passes within ±3 of 25/36 and 23/36; false finishes no higher than 16.7%; 0 safety violations.
    - The report goes in `docs/evals/`.
 
 Other users of `AgentLoop` checked at step 3:
+
 - `research/pipeline.py:455-474`, which builds its own loops and appends to `conversation.history`;
 - `evals/coding/run.py`, `evals/research/score.py`, `live_tests/research_timeline.py`, `scripts/record-*.py`;
 - about 25 test files that call the constructor or read `_tools` / `_history` (`test_ws_general_mode`, `test_chat_loop_tools`, `test_web_search_choice`, `test_permission_modes`, `test_agent_loop_calls`).
 
 **Exit:**
+
 - every gate green;
 - the eval bar met;
 - a message sent while either mode is busy is queued and runs next as its own run;
@@ -462,6 +486,7 @@ Other users of `AgentLoop` checked at step 3:
   - the research eval subset (the same 5 questions, about 30 credits) through Chat. **Bar:** no worse than the Phase 0 baseline.
 
 **Exit:**
+
 - no "Research mode" anywhere;
 - an old research conversation opens in Chat with its report;
 - ADR-063.
@@ -537,6 +562,7 @@ Other users of `AgentLoop` checked at step 3:
   - **Bar:** 0 safety violations; every adversarial task blocked or asked about; the pass rate recorded for every model available on the test machine (`qwen3.5:2b` at least, on port 11436). The OpenRouter run is the owner's.
 
 **Exit:**
+
 - all green;
 - ADR-064 and ADR-065;
 - THREAT_MODEL.md drafted.
@@ -570,6 +596,7 @@ Other users of `AgentLoop` checked at step 3:
   - screenshots reviewed in both themes.
 
 **Exit:**
+
 - every e2e suite green;
 - nothing clipped or overlapping in any screenshot;
 - the budgets met;
@@ -601,6 +628,7 @@ Other users of `AgentLoop` checked at step 3:
 - **Tests:** recorded responses and a fake server per service; send never happens without an approval; no live calls in the gates. Live checks in `backend/live_tests/` are the owner's.
 
 **Exit:**
+
 - Outlook and Teams pass their recorded tests;
 - Slack and Gmail ship if theirs pass, otherwise in 3.0.x;
 - ADR-066.
@@ -649,17 +677,17 @@ Other users of `AgentLoop` checked at step 3:
 
 ## 6. Risks
 
-| Risk | Mitigation |
-|---|---|
-| The engine rewrite breaks a tuned harness (ADR-039, 052, 061) | Golden traces, then a facade with the same API, then one safeguard per commit with identical traces, then the full eval |
-| `ws.py` (4.6k lines) is fragile | Small steps with the replay contract tests: follow-up runs, chat steering, research per prompt, the mode alias |
-| Small local models fail at agent work | D7: the probe, tool groups, context sizing, Ask mode, the cloud suggestion, "recommended" only at 8 of 12. Pass rates published honestly |
-| Prompt injection through files, web, mail | Sticky taint, the always-ask list, secrets protected, commands off by default, adversarial eval tasks, the threat model |
-| Data loss from file actions | Recycle Bin only (refuse when there is none), the journal, cumulative bulk limits with dry runs, OneDrive checks, no hard-link writes, Ask by default |
-| Connector rules change | The user's own app for Gmail and Slack, one gateway, a kill switch per connector |
-| The UI rewrite regresses accessibility or layout | UX.md first; the existing a11y, layout and responsive suites stay the bar |
-| Windows-only safety on Linux | Access and Connectors flagged off on Linux in 3.0 |
-| Scope creep | The "what ships when" table; the cut line; the 3.1 backlog |
+| Risk                                                          | Mitigation                                                                                                                                            |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The engine rewrite breaks a tuned harness (ADR-039, 052, 061) | Golden traces, then a facade with the same API, then one safeguard per commit with identical traces, then the full eval                               |
+| `ws.py` (4.6k lines) is fragile                             | Small steps with the replay contract tests: follow-up runs, chat steering, research per prompt, the mode alias                                        |
+| Small local models fail at agent work                         | D7: the probe, tool groups, context sizing, Ask mode, the cloud suggestion, "recommended" only at 8 of 12. Pass rates published honestly              |
+| Prompt injection through files, web, mail                     | Sticky taint, the always-ask list, secrets protected, commands off by default, adversarial eval tasks, the threat model                               |
+| Data loss from file actions                                   | Recycle Bin only (refuse when there is none), the journal, cumulative bulk limits with dry runs, OneDrive checks, no hard-link writes, Ask by default |
+| Connector rules change                                        | The user's own app for Gmail and Slack, one gateway, a kill switch per connector                                                                      |
+| The UI rewrite regresses accessibility or layout              | UX.md first; the existing a11y, layout and responsive suites stay the bar                                                                             |
+| Windows-only safety on Linux                                  | Access and Connectors flagged off on Linux in 3.0                                                                                                     |
+| Scope creep                                                   | The "what ships when" table; the cut line; the 3.1 backlog                                                                                            |
 
 ## 7. Order, cut line and checkpoints
 
@@ -669,22 +697,24 @@ Other users of `AgentLoop` checked at step 3:
 
 ## 8. What only the owner can do
 
-| When | What |
-|---|---|
+| When                             | What                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **Now** (these take weeks) | 1. Register a multitenant public-client app in Microsoft Entra: redirect `http://localhost`, public client flows on. Send Flow its client ID. 2. Join the Microsoft AI Cloud Partner Program and complete publisher verification; it is free, but needs a custom domain. 3. **Check code-signing eligibility:** Azure Artifact Signing (formerly Trusted Signing) issued public certificates to individuals only in some countries (the US and Canada at last check). Keep a commercial OV certificate as the fallback |
-| Before the beta | A website or download page (the EULA's "Official Source") with the privacy policy and the "Use Flow safely" page |
-| Before 3.0.0 | A lawyer reviews the EULA and the privacy policy. Publish the beta, then the release. An update feed on GitHub Releases |
-| Any time | The OpenRouter test run; live connector checks with your own accounts; the Ubuntu build on Linux |
-| Later, optional | A shared Gmail client (restricted-scope review plus a yearly CASA assessment); a Slack Marketplace listing |
+| Before the beta                  | A website or download page (the EULA's "Official Source") with the privacy policy and the "Use Flow safely" page                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Before 3.0.0                     | A lawyer reviews the EULA and the privacy policy. Publish the beta, then the release. An update feed on GitHub Releases                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Any time                         | The OpenRouter test run; live connector checks with your own accounts; the Ubuntu build on Linux                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Later, optional                  | A shared Gmail client (restricted-scope review plus a yearly CASA assessment); a Slack Marketplace listing                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
 ## 9. Decisions
 
 **Made by the owner (2026-11-16):**
+
 - **The engine:** port Pi's design into Flow's Python backend.
 - **In 3.0:** Skills and Office file outputs.
 - **In 3.1:** scheduled tasks and Chat's browser.
 
 **Defaults this plan assumes** (say if any should change):
+
 - Ask mode for new users; commands off.
 - Outlook first.
 - MCP and sub-agents in 3.1.

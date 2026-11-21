@@ -24,6 +24,14 @@ from pathlib import Path
 #: attached for line-by-line output, so closing it at the process is not enough.
 _NO_INPUT = "exec </dev/null\n"
 
+#: Windows PowerShell 5.1 writes in the console's OEM code page, so a name with
+#: an accent, or any non-Latin text, came back garbled (3.0, after Pi's
+#: PowerShell tool). Only the process sees this: the policy reads the command.
+_UTF8 = (
+    "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
+    "$OutputEncoding = [System.Text.Encoding]::UTF8; "
+)
+
 
 @dataclass(frozen=True)
 class Shell:
@@ -33,7 +41,13 @@ class Shell:
 
     def argv(self, command: str) -> list[str]:
         if self.kind == "powershell":
-            return [self.program, "-NoProfile", "-NonInteractive", "-Command", command]
+            return [
+                self.program,
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                _UTF8 + command,
+            ]
         return [self.program, "-c", _NO_INPUT + command]
 
 

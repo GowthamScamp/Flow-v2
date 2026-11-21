@@ -1076,8 +1076,22 @@ class _Connection:
         self._loop.compact_next()
 
     def steer_agent(self, text: str) -> bool:
-        """Hand a coding run something typed while it works. False if it is too late."""
-        return self._mode == "coding" and self._run.steer(text)
+        """Hand a run something typed while it works. False if it is too late.
+
+        Chat and Code both take it at the agent's next step (3.0, ADR-062).
+        """
+        return self._mode in {"coding", "chat"} and self._run.steer(text)
+
+    async def accept_steering(self, text: str) -> bool:
+        """Steer the run, and tell the window it was taken.
+
+        The window shows the message only once this confirms it: a message
+        that arrives too late is queued there as a follow-up instead.
+        """
+        if not self.steer_agent(text):
+            return False
+        await self.send("steer_accepted", {"text": text})
+        return True
 
     def steer_research(self, text: str) -> bool:
         if not self.research_running:
@@ -3953,8 +3967,8 @@ async def chat_socket(ws: WebSocket) -> None:
                         # Research keeps the composer open: a message during a run
                         # steers it ("focus more on X") instead of being refused.
                         continue
-                    if conn.busy and conn.steer_agent(text):
-                        # So does a coding run, at its next step.
+                    if conn.busy and await conn.accept_steering(text):
+                        # So does a chat or coding run, at its next step.
                         continue
                     if (
                         conn.busy

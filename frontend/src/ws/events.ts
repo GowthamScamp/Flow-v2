@@ -366,6 +366,13 @@ export interface SessionTitleEvent {
   title: string;
 }
 
+/** A message typed while the agent worked was taken: it reads it at its next
+ * step (3.0, ADR-062). Only now does the transcript show it. */
+export interface SteerAcceptedEvent {
+  type: "steer_accepted";
+  text: string;
+}
+
 /** The newest prompt was stored: its seq, and its branch when it has siblings. */
 export interface TurnPersistedEvent {
   type: "turn_persisted";
@@ -428,6 +435,7 @@ export type ServerEvent =
   | NotificationEvent
   | HistoryReplacedEvent
   | SessionTitleEvent
+  | SteerAcceptedEvent
   | TurnPersistedEvent
   | VerificationEvent
   | GraphProgressEvent
@@ -1175,6 +1183,20 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
         rawPayload,
       );
       return payload ? { type: "rewound", ...payload } : null;
+    }
+    case "steer_accepted": {
+      const payload = decodePayload(
+        z
+          .object({
+            text: z
+              .string()
+              .min(1)
+              .max(64 * 1024),
+          })
+          .strict(),
+        rawPayload,
+      );
+      return payload ? { type: "steer_accepted", text: payload.text } : null;
     }
     case "session_title": {
       const payload = decodePayload(

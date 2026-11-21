@@ -17,6 +17,7 @@ import pytest
 from app.agent.factory import build_coding_loop
 from app.llm.mock_client import MockLLMClient
 from app.prompts.coding import coding_system_prompt
+from app.sandbox import local_sandbox as local_sandbox_module
 from app.sandbox import shell as shell_module
 from app.sandbox.base import BoundedText
 from app.sandbox.local_sandbox import LocalSandbox
@@ -78,6 +79,27 @@ def test_bash_closes_input_for_the_whole_command() -> None:
     assert argv[:2] == ["bash", "-c"]
     assert argv[2].startswith("exec </dev/null\n")
     assert argv[2].endswith("cat")
+
+
+def test_powershell_writes_utf8_without_changing_the_command() -> None:
+    argv = POWERSHELL.argv("Get-ChildItem")
+    assert argv[:4] == ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command"]
+    assert "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8" in argv[4]
+    assert argv[4].endswith("Get-ChildItem")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell")
+@pytest.mark.asyncio
+async def test_powershell_output_keeps_non_latin_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 3.0 (after Pi's PowerShell tool): PowerShell 5.1 wrote in the console's
+    # code page, and a file named café came back as caf?.
+    monkeypatch.setattr(local_sandbox_module, "host_shell", lambda: POWERSHELL)
+    box = LocalSandbox(tmp_path)
+    result = await box.run("Write-Output 'café ünïcode 日本'", timeout_s=60)
+    assert result.exit_code == 0, result.stderr
+    assert "café ünïcode 日本" in result.stdout
 
 
 needs_bash = pytest.mark.skipif(

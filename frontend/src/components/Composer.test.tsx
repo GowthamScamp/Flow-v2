@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { backend } from "../api/client";
 import { composeDraft, useComposer } from "../store/composer";
+import { useFollowups } from "../store/followups";
 import { useSession } from "../store/session";
 import { Composer } from "./Composer";
 
@@ -59,6 +60,75 @@ describe("Composer", () => {
       fireEvent.click(screen.getByRole("button", { name: "Send to the agent" }));
 
       expect(screen.getByRole("textbox")).toHaveValue("hold on");
+    });
+  });
+
+  describe("while a chat run works (3.0)", () => {
+    const steerAgent = vi.fn();
+
+    beforeEach(() => {
+      localStorage.clear();
+      useFollowups.setState({ queues: {}, paused: {} });
+      steerAgent.mockReset().mockReturnValue(true);
+      useSession.setState({ busy: true, mode: "chat", sessionId: "chat-1", steerAgent });
+    });
+
+    it("sends Enter to the agent at its next step", () => {
+      render(<Composer />);
+      const input = screen.getByRole("textbox", { name: "Message" });
+      fireEvent.change(input, { target: { value: "use metric units" } });
+
+      fireEvent.keyDown(input, { key: "Enter" });
+
+      expect(steerAgent).toHaveBeenCalledWith("use metric units");
+      expect(sendPrompt).not.toHaveBeenCalled();
+      expect(input).toHaveValue("");
+    });
+
+    it("queues Alt+Enter to run next, and shows the queue", () => {
+      render(<Composer />);
+      const input = screen.getByRole("textbox", { name: "Message" });
+      fireEvent.change(input, { target: { value: "then email it to Sam" } });
+
+      fireEvent.keyDown(input, { key: "Enter", altKey: true });
+
+      expect(steerAgent).not.toHaveBeenCalled();
+      expect(input).toHaveValue("");
+      const queue = screen.getByRole("region", { name: "Queued messages" });
+      expect(queue).toHaveTextContent("then email it to Sam");
+      expect(queue).toHaveTextContent(/runs after this task/);
+    });
+
+    it("moves a queued message back into the box to edit it", () => {
+      useFollowups.getState().enqueue("chat-1", "then email it");
+      render(<Composer />);
+
+      fireEvent.click(screen.getByRole("button", { name: "Edit queued message: then email it" }));
+
+      expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("then email it");
+      expect(screen.queryByRole("region", { name: "Queued messages" })).not.toBeInTheDocument();
+    });
+
+    it("offers Send next once a stopped run paused the queue", () => {
+      const sendNextQueued = vi.fn(async () => true);
+      useSession.setState({ busy: false, sendNextQueued });
+      useFollowups.getState().enqueue("chat-1", "then email it");
+      useFollowups.getState().setPaused("chat-1", true);
+      render(<Composer />);
+
+      expect(screen.getByRole("region", { name: "Queued messages" })).toHaveTextContent(
+        /waiting for you/,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Send next" }));
+
+      expect(sendNextQueued).toHaveBeenCalled();
+    });
+
+    it("says what Alt+Enter does while the agent works", () => {
+      render(<Composer />);
+      expect(screen.getByRole("textbox", { name: "Message" })).toHaveAccessibleDescription(
+        /Alt\+Enter queues it to run next/,
+      );
     });
   });
 

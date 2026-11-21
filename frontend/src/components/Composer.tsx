@@ -7,6 +7,8 @@ import { ResearchOptions } from "./research/ResearchOptions";
 import { FOCUS_COMPOSER_EVENT, useComposer } from "../store/composer";
 import type { AttachmentInfo } from "../ws/events";
 import { AttachmentChip } from "./MessageControls";
+import { FollowupQueue } from "./FollowupQueue";
+import { useFollowups } from "../store/followups";
 import { ThinkToggle } from "./ThinkToggle";
 import { WebSearchMenu } from "./WebSearchMenu";
 import {
@@ -125,6 +127,7 @@ export function Composer({
   const mode = useSession((s) => s.mode);
   const steerResearch = useSession((s) => s.steerResearch);
   const steerAgent = useSession((s) => s.steerAgent);
+  const enqueueFollowUp = useFollowups((s) => s.enqueue);
   const compactNext = useSession((s) => s.compactNext);
   const sendPrompt = useSession((s) => s.sendPrompt);
   const stop = useSession((s) => s.stop);
@@ -315,7 +318,17 @@ export function Composer({
     setAttachments([]);
   }
 
-  async function submit() {
+  async function submit(asFollowUp = false) {
+    if (busy && asFollowUp && sessionId && text.trim()) {
+      // Alt+Enter while the agent works: run this next, as its own prompt.
+      if (enqueueFollowUp(sessionId, text)) {
+        clearDraft(useComposer.getState().context);
+        setText("");
+      } else {
+        setAttachmentStatus("The queue is full. Send or remove a queued message first.");
+      }
+      return;
+    }
     if (busy && mode === "research" && text.trim()) {
       // A research run keeps the composer open: what is typed steers it.
       if (steerResearch(text)) {
@@ -324,8 +337,8 @@ export function Composer({
       }
       return;
     }
-    if (busy && mode === "coding" && text.trim()) {
-      // So does a coding run: the agent reads it at its next step.
+    if (busy && (mode === "coding" || mode === "chat") && text.trim()) {
+      // So do chat and coding runs: the agent reads it at its next step.
       if (steerAgent(text)) {
         clearDraft(useComposer.getState().context);
         setText("");
@@ -561,6 +574,12 @@ export function Composer({
         </div>
       )}
 
+      <FollowupQueue
+        onEdit={(queued) => {
+          setText(text.trim() ? `${text}\n\n${queued}` : queued);
+          requestAnimationFrame(() => inputRef.current?.focus());
+        }}
+      />
       <div className="composer-row">
         {editing && (
           <div className="composer-editing" role="status">
@@ -697,7 +716,7 @@ export function Composer({
             }
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
-              void submit();
+              void submit(e.altKey);
               return;
             }
             // Up in an empty composer brings back your last message to edit,
@@ -758,7 +777,7 @@ export function Composer({
             {modelChip && <div className="composer-model">{modelChip}</div>}
             {/* While a turn runs, Send becomes Stop: always reachable, never
                 behind a menu, so a runaway loop is one click from halting. */}
-            {busy && (mode === "research" || mode === "coding") && (
+            {busy && (
               <button
                 type="button"
                 className="composer-send"
@@ -768,7 +787,7 @@ export function Composer({
                 title={
                   mode === "research"
                     ? "Send this as direction for the research run"
-                    : "Send now. The agent reads it at its next step."
+                    : "Send now: the agent reads it at its next step (Enter). Alt+Enter queues it to run next."
                 }
               >
                 <ArrowUp aria-hidden size={17} />
@@ -815,7 +834,8 @@ export function Composer({
           written prompt on screen: the box says so to assistive technology,
           and the send button's tooltip says so to everyone. */}
       <p id={keysId} className="sr-only">
-        Enter sends the message. Shift+Enter starts a new line.
+        Enter sends the message. While the agent works, Enter sends it to the agent at its next step
+        and Alt+Enter queues it to run next. Shift+Enter starts a new line.
       </p>
     </div>
   );

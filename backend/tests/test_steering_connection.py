@@ -106,7 +106,8 @@ async def test_nothing_is_taken_when_no_run_is_going(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_only_a_coding_run_takes_it(tmp_path: Path) -> None:
+async def test_a_chat_run_takes_it_too(tmp_path: Path) -> None:
+    # 3.0 (ADR-062): Chat is steered at its next step, as Code is.
     store = SessionStore(tmp_path / "s.db")
     session_id = await store.create_session("chat")
     loop = _HoldingLoop()
@@ -114,11 +115,38 @@ async def test_only_a_coding_run_takes_it(tmp_path: Path) -> None:
 
     task = asyncio.create_task(connection.run_prompt("start"))
     await loop.started.wait()
-    try:
-        assert not connection.steer_agent("hold on")
-    finally:
-        loop.release.set()
-        await task
+    assert connection.steer_agent("hold on, use metric units")
+    loop.started.clear()
+    loop.release.set()
+    await task
+
+    assert [str(m.content) for m in loop.history] == [
+        "start",
+        "hold on, use metric units",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_the_window_is_told_when_its_message_was_taken(tmp_path: Path) -> None:
+    store = SessionStore(tmp_path / "s.db")
+    session_id = await store.create_session("chat")
+    loop = _HoldingLoop()
+    connection, socket = _connection(store, session_id, loop, "chat")
+
+    task = asyncio.create_task(connection.run_prompt("start"))
+    await loop.started.wait()
+    assert await connection.accept_steering("and in French")
+    loop.started.clear()
+    loop.release.set()
+    await task
+    assert not await connection.accept_steering("too late")
+
+    taken = [
+        event["payload"]["text"]
+        for event in socket.events
+        if event.get("type") == "steer_accepted"
+    ]
+    assert taken == ["and in French"]
 
 
 @pytest.mark.asyncio
