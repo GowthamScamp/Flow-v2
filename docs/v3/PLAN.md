@@ -511,6 +511,19 @@ Other users of `AgentLoop` checked at step 3:
 
 ### Phase 2 — Two modes (M)
 
+- **P2.0 Agent profiles.** Work and Code become two profiles on the one loop, building exactly what the factories built. **As built (2026-11-29):**
+  - **`backend/app/agent/profiles/`.** An `AgentProfile` holds the base prompt, its `ToolGroup`s in offer order, its own extensions and `max_tools`. A group holds its tools, `applies`, a prompt section and a `priority`.
+  - **`build_profile_loop(profile, env, llm=)`:**
+    - offers the groups that apply;
+    - over the limit (20 tools, or 12 for a small model), leaves out the least important groups whole, so a section never names a missing tool. The most important group always stays.
+  - **The profiles.**
+    - Code: files, plan, then web (ADR-057).
+    - Work: retrieval (documents and memory), then web.
+    - Research keeps its own loop until it runs inside Work.
+  - **`AgentLoop(extensions=)`.** A profile's own safeguards run after the standard ones, made afresh each turn.
+  - **The factories** `build_coding_loop` and `build_general_loop` are thin wrappers with the same arguments. They still choose the model client.
+  - **Parity.** `tests/test_profiles_parity.py` records 81 builds (71 Code, 10 Work): prompt, schemas in request order, tool classes, context and loop settings. The fixtures were recorded before the move, and are identical after it.
+  - **Tests.** 7, in `tests/test_agent_profiles.py`.
 - **P2.1 + P2.3 in one commit,** because `contract.assertions.ts` and the API freshness gate tie them together.
   - **Backend:**
     - the mode whitelist `chat | coding` with the `research` alias (`ws.py:3077`, `api/schemas.py:39,65`, `api_v1.py:1610,1644,1836`, `api_chat.py:83`, `memory/catalog.py:187`, `conversation_io.py:68-88`);

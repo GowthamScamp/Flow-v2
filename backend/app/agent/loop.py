@@ -31,7 +31,7 @@ from contextlib import aclosing
 from dataclasses import replace
 from typing import Literal
 
-from ..harness.core import Fitted, TurnIO, ended, failure_code, run_turn
+from ..harness.core import Extension, Fitted, TurnIO, ended, failure_code, run_turn
 from ..harness.extensions import standard
 from ..llm.base import (
     CompletionRequest,
@@ -103,9 +103,13 @@ class AgentLoop:
         plan: PlanStore | None = None,
         call_purpose: CallPurpose = "conversation",
         flags: HarnessFlags | None = None,
+        extensions: Sequence[Callable[[], Extension]] = (),
     ) -> None:
         self._llm = llm
         self._flags = flags or HarnessFlags()
+        # A mode's own safeguards (agent/profiles), after the standard ones.
+        # Each is made afresh for every turn, as they are.
+        self._extra_extensions = tuple(extensions)
         self._steering: list[str] = []
         self._compact_next = False
         tools.context.exact_edits_only = not self._flags.edit_matching
@@ -928,6 +932,7 @@ class AgentLoop:
             stop_going_round=self._stop_going_round,
             plan_events=self._plan_events_if_changed,
         )
+        extensions.extend(make() for make in self._extra_extensions)
         async with aclosing(
             run_turn(
                 self._turn_io(), extensions, user_message, limit=limit, cancel=cancel
