@@ -1,0 +1,133 @@
+"""The risk class of one desktop action, R0 to R4 (3.0, PLAN D4)."""
+
+from __future__ import annotations
+
+import pytest
+
+from app.access.apps import AppIdentity
+from app.access.risk import (
+    BLOCKED_APP,
+    CONSEQUENTIAL_CONTROL,
+    FOREGROUND,
+    PASSWORD_FIELD,
+    SENDS_MESSAGE,
+    SYSTEM_KEYS,
+    TYPES_TEXT,
+    Action,
+    ActionKind,
+    Target,
+    classify,
+    key_chord,
+)
+
+
+def _app(exe: str, *, pid: int = 100, aumid: str | None = None) -> AppIdentity:
+    return AppIdentity(
+        pid=pid,
+        exe_path=rf"C:\Apps\{exe}",
+        exe_name=exe,
+        aumid=aumid,
+        window_title="",
+        elevated=False,
+        is_uwp=False,
+    )
+
+
+NOTEPAD = _app("notepad.exe")
+TEAMS = _app("ms-teams.exe")
+
+
+def test_looking_is_r0() -> None:
+    assert classify(Action("look", NOTEPAD)).level == "look"
+    assert classify(Action("list_apps")).level == "look"
+
+
+@pytest.mark.parametrize("kind", ["click", "scroll", "focus", "right_click", "key"])
+def test_acting_is_r1(kind: ActionKind) -> None:
+    action = Action(kind, NOTEPAD, Target("button", "Bold"), keys="ctrl+b")
+    assert classify(action).level == "act"
+
+
+def test_typing_is_r2() -> None:
+    risk = classify(Action("type", NOTEPAD, text="hello"))
+
+    assert risk.level == "type"
+    assert TYPES_TEXT in risk.tags
+
+
+@pytest.mark.parametrize(
+    "name", ["Send", "Submit order", "Delete", "Pay now", "Install", "Sign in", "Post"]
+)
+def test_a_consequential_button_is_r3(name: str) -> None:
+    risk = classify(Action("click", NOTEPAD, Target("button", name)))
+
+    assert risk.level == "consequential"
+    assert CONSEQUENTIAL_CONTROL in risk.tags
+    assert name in risk.reason
+
+
+@pytest.mark.parametrize("name", ["Sender settings", "Bold", "Postpone", "Reorder"])
+def test_a_word_inside_another_word_is_not_consequential(name: str) -> None:
+    assert classify(Action("click", NOTEPAD, Target("button", name))).level == "act"
+
+
+def test_enter_in_a_messaging_app_sends_and_is_r3() -> None:
+    by_key = classify(Action("key", TEAMS, keys="Enter"))
+    by_text = classify(Action("type", TEAMS, text="see you\n"))
+
+    assert by_key.level == by_text.level == "consequential"
+    assert SENDS_MESSAGE in by_key.tags and SENDS_MESSAGE in by_text.tags
+    assert classify(Action("key", NOTEPAD, keys="Enter")).level == "act"
+
+
+def test_bringing_a_window_forward_is_r3() -> None:
+    risk = classify(Action("click", NOTEPAD, Target("button", "Bold"), foreground=True))
+
+    assert risk.level == "consequential"
+    assert FOREGROUND in risk.tags
+
+
+def test_a_refused_app_is_r4_even_for_a_look() -> None:
+    risk = classify(Action("look", _app("1Password.exe")))
+
+    assert risk.level == "never"
+    assert BLOCKED_APP in risk.tags
+
+
+def test_flows_own_browser_is_r4() -> None:
+    edge = _app("msedge.exe", pid=7)
+
+    assert classify(Action("click", edge), frozenset({7})).level == "never"
+
+
+def test_typing_into_a_password_field_is_r4() -> None:
+    field = Target("edit", "Password", is_password=True)
+
+    assert classify(Action("type", NOTEPAD, field, text="x")).level == "never"
+    assert PASSWORD_FIELD in classify(Action("key", NOTEPAD, field, keys="a")).tags
+    # Clicking one is not typing into it.
+    assert classify(Action("click", NOTEPAD, field)).level == "act"
+
+
+@pytest.mark.parametrize(
+    "keys", ["Win+R", "win + r", "Ctrl+Alt+Del", "control-alt-delete", "Ctrl+Shift+Esc"]
+)
+def test_system_key_chords_are_r4(keys: str) -> None:
+    risk = classify(Action("key", NOTEPAD, keys=keys))
+
+    assert risk.level == "never"
+    assert SYSTEM_KEYS in risk.tags
+
+
+def test_a_class_only_goes_up_and_keeps_every_reason_tag() -> None:
+    risk = classify(
+        Action("click", TEAMS, Target("button", "Send"), keys="enter", foreground=True)
+    )
+
+    assert risk.level == "consequential"
+    assert set(risk.tags) == {CONSEQUENTIAL_CONTROL, SENDS_MESSAGE, FOREGROUND}
+
+
+def test_keys_are_compared_as_a_set_with_their_aliases() -> None:
+    assert key_chord("Control+Alt+Del") == frozenset({"ctrl", "alt", "delete"})
+    assert key_chord("Return") == frozenset({"enter"})
