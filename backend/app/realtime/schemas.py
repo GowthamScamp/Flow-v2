@@ -125,6 +125,13 @@ class ApprovalMessage(ClientMessageBase):
     always_allow: bool = False
     #: Rejecting: what the agent should do instead.
     message: str | None = Field(default=None, max_length=2_000)
+    #: Which of the request's offers the user chose (3.0): "look_task",
+    #: "look_always", "act_task", "act_always".
+    grant: str | None = Field(
+        default=None, max_length=32, pattern=r"^(look|act)_(task|always)$"
+    )
+    #: The user does this step themselves ("Take over").
+    take_over: bool = False
 
 
 class ArtifactUpdateMessage(ClientMessageBase):

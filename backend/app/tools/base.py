@@ -316,6 +316,9 @@ class ToolContext:
     # One task's runaway limits on the desktop and in the browser
     # (access/limits.py); made with the task's first action.
     action_budget: ActionBudget | None = None
+    # The user's own words in this turn, so typing them is known to be the
+    # user's (R2 in access/risk.py). Set by the loop at the start of each turn.
+    user_text: str = ""
     # Per-run research limits from persisted application settings.
     max_sources: int | None = None
     fetch_timeout_seconds: float | None = None

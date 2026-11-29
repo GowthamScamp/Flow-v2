@@ -20,6 +20,7 @@ import base64
 import contextlib
 import hashlib
 import re
+import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -101,6 +102,11 @@ async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
             # Reap process-owned work before closing its diagnostic handlers.
             install_policy(None)
             await shutdown_session_runs()
+            # MCP servers run only once used; stop them if any were (3.0).
+            if "app.mcp.runtime" in sys.modules:
+                from .mcp.runtime import shutdown_mcp
+
+                await shutdown_mcp()
             await shutdown_services()
             await shutdown_codegraph()
     finally:
