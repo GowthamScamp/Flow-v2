@@ -930,6 +930,12 @@ class AgentLoop:
         self._steps_taken = 0
         self._compactions_this_turn = 0
         self._tools.start_turn()
+        # What the user wrote this turn: typing it is the user's own text.
+        self._tools.context.user_text = (
+            user_message
+            if isinstance(user_message, str)
+            else content_text(user_message)
+        )[:20_000]
         extensions = standard(
             tools=self._tools,
             budget=self._budget,
