@@ -32,6 +32,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import config as config_module
+from .api_apps import router as api_apps_router
 from .api_chat import CANVAS_BODY_LIMIT, IMPORT_BODY_LIMIT, attachment_service
 from .api_chat import router as api_chat_router
 from .api_code import router as api_code_router
@@ -160,6 +161,7 @@ app.include_router(api_chat_router)
 app.include_router(api_code_router)
 app.include_router(api_graph_router)
 app.include_router(desktop_control_router)
+app.include_router(api_apps_router)
 
 
 @app.get("/health")
