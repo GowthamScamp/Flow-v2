@@ -7,7 +7,13 @@ import type { Bootstrap, PermissionMode, SessionSummary } from "../api/types";
 import { backend } from "../api/client";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useRunNotifications } from "../hooks/useRunNotifications";
-import { forgetSession, rememberModeSession } from "../lib/modeMemory";
+import {
+  draftRoute,
+  forgetSession,
+  rememberModeSession,
+  type AppMode,
+  type StartKind,
+} from "../lib/modeMemory";
 import { rememberWorkspace } from "../lib/recentWorkspaces";
 import { formatShortcut, matchesShortcut, modalIsOpen } from "../lib/shortcuts";
 import { useApp } from "../store/app";
@@ -31,8 +37,6 @@ import { TopBar } from "./TopBar";
 import { canSwitchThinking, useConversationModel } from "../store/conversationModel";
 import { useActivityToggle } from "../store/activity";
 import { useProjects } from "../store/projects";
-
-type WorkbenchMode = "coding" | "research" | "chat";
 
 /**
  * The application shell.
@@ -73,7 +77,7 @@ export function Workbench({
   onBack,
 }: {
   bootstrap: Bootstrap;
-  mode: WorkbenchMode;
+  mode: AppMode;
   requestedSessionId: string | null;
   draft: boolean;
   onOpenSettings: (section?: string) => void;
@@ -88,6 +92,9 @@ export function Workbench({
   const routeParams = new URLSearchParams(location.search);
   const projectViewId = routeParams.get("project");
   const draftInProject = draft ? routeParams.get("in") : null;
+  // `/work/new?research=1`: a new Work task that researches. The server picks
+  // the research pipeline when the session is created, so it is asked for here.
+  const draftResearch = draft && requestedMode === "work" && routeParams.get("research") === "1";
   const setDraftProject = useProjects((state) => state.setDraftProject);
   useEffect(() => {
     setDraftProject(draftInProject);
@@ -112,11 +119,11 @@ export function Workbench({
   const newConversationProjectRef = useRef<string | null>(null);
   newConversationProjectRef.current =
     contextProject?.id ?? (projects === null ? contextProjectId : null);
-  /** A new conversation's route: inside the project this screen works in. */
-  const newConversationRoute = useCallback((next: string): string => {
-    const project = newConversationProjectRef.current;
-    return project ? `/${next}/new?in=${encodeURIComponent(project)}` : `/${next}/new`;
-  }, []);
+  /** A new item's route: inside the project this screen works in. */
+  const newConversationRoute = useCallback(
+    (next: StartKind): string => draftRoute(next, newConversationProjectRef.current),
+    [],
+  );
   const confirm = useConfirm();
   const connect = useSession((state) => state.connect);
   const setTransportEnabled = useSession((state) => state.setTransportEnabled);
@@ -255,8 +262,9 @@ export function Workbench({
     // The route is only catching up with the conversation this workbench is
     // already attached to; the store's connection is the right one.
     if (requestedSessionId !== null && requestedSessionId === adopted) return;
-    connect(requestedMode, requestedSessionId);
-  }, [connect, requestedMode, requestedSessionId]);
+    // A stored task's own mode (chat, research) is adopted once its row loads.
+    connect(draftResearch ? "research" : requestedMode, requestedSessionId);
+  }, [connect, draftResearch, requestedMode, requestedSessionId]);
 
   useEffect(() => {
     if (!draft || !sessionId) return;
@@ -315,9 +323,9 @@ export function Workbench({
   }, [workspace]);
 
   useEffect(() => {
-    // Chat has no runtime panel; opening it there would only leave it open,
+    // Work has no runtime panel; opening it there would only leave it open,
     // unasked for, in the next coding conversation.
-    if (requestedMode !== "chat" && runtimeSignal > previousRuntimeSignal.current) {
+    if (requestedMode !== "work" && runtimeSignal > previousRuntimeSignal.current) {
       setRuntimeOpen(true);
     }
     previousRuntimeSignal.current = runtimeSignal;
@@ -368,8 +376,8 @@ export function Workbench({
         toggleSidebarForLayout();
       } else if (matchesShortcut(event, shortcuts, "toggle_bottom")) {
         event.preventDefault();
-        if (requestedMode === "chat") {
-          // Chat has no runtime panel: its tool output is the artifact
+        if (requestedMode === "work") {
+          // Work has no runtime panel: its tool output is the artifact
           // panel's Output tab, so the key opens the panel there, or closes it.
           const app = useApp.getState();
           if (app.artifactOpen) app.setArtifactOpen(false);
@@ -573,11 +581,11 @@ export function Workbench({
     </ErrorBoundary>
   );
 
-  // Chat has no workspace and runs no commands, so it gets no runtime panel. It
+  // Work has no workspace and runs no commands, so it gets no runtime panel. It
   // does keep the artifact panel: that is where its document library lives,
   // and hiding the panel left the library unreachable. Only coding reads the
   // workspace, so only coding offers @file mentions of it.
-  const chatOnly = requestedMode === "chat";
+  const chatOnly = requestedMode === "work";
   // The model a message goes to sits beside Send, as in Claude's composer.
   const modelChip = (
     <ModelStatus

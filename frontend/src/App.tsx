@@ -9,7 +9,15 @@ import { TaskCenter } from "./components/TaskCenter";
 import { Toasts } from "./components/Toasts";
 import { SETTINGS_SECTION_IDS, type Section } from "./components/settingsSections";
 import { FlowLogo } from "./components/brand/FlowLogo";
-import { modeFromPath } from "./lib/modeMemory";
+import { modeShortcutTarget } from "./components/ModeSwitcher";
+import {
+  draftRoute,
+  flushScroll,
+  legacyModeRedirect,
+  modeFromPath,
+  modeRoute,
+  type AppMode,
+} from "./lib/modeMemory";
 import { matchesShortcut, modalIsOpen } from "./lib/shortcuts";
 import { useApp } from "./store/app";
 import { useSession } from "./store/session";
@@ -62,11 +70,18 @@ export default function App() {
   const setShortcutsOpen = useApp((state) => state.setShortcutsOpen);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const routeMode = modeFromPath(location.pathname);
-  const workbenchRoute = /^\/(coding|research|chat)\/[^/]+$/.test(location.pathname);
+  const workbenchRoute = /^\/(coding|work)\/[^/]+$/.test(location.pathname);
+  // A 2.x route (`/chat/…`, `/research/…`): where it lives now.
+  const legacyTarget = legacyModeRedirect(location.pathname, location.search);
+
+  useEffect(() => {
+    if (legacyTarget) navigate(legacyTarget, { replace: true });
+  }, [legacyTarget, navigate]);
 
   // App-wide keys. Inside a conversation the workbench owns Ctrl+K and Ctrl+N
   // (it knows the conversation); everywhere else they are handled here, so the
-  // palette and "new conversation" work on the landing and mode homes too.
+  // palette and "new task" work on the landing and mode homes too. Ctrl+1 and
+  // Ctrl+2 switch mode on every screen, so they live here and nowhere else.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing) return;
@@ -77,6 +92,13 @@ export default function App() {
         setShortcutsOpen(!useApp.getState().shortcutsOpen);
         return;
       }
+      const target = modeShortcutTarget(event);
+      if (target && !modalIsOpen()) {
+        event.preventDefault();
+        flushScroll();
+        navigate(modeRoute(target));
+        return;
+      }
       if (workbenchRoute || modalIsOpen()) return;
       const shortcuts = snapshot.settings.keyboard_shortcuts;
       if (matchesShortcut(event, shortcuts, "command_palette")) {
@@ -84,9 +106,9 @@ export default function App() {
         setPaletteOpen(true);
       } else if (matchesShortcut(event, shortcuts, "new_session")) {
         event.preventDefault();
-        const mode = routeMode ?? "chat";
+        const mode = routeMode ?? "work";
         useSession.getState().startConversation(mode);
-        navigate(`/${mode}/new`);
+        navigate(draftRoute(mode));
       }
     };
     window.addEventListener("keydown", onKey);
@@ -200,52 +222,29 @@ export default function App() {
     navigate(`${location.pathname}${suffix ? `?${suffix}` : ""}`, { replace: true });
   }
 
-  const codingMatch = /^\/coding\/([^/]+)$/.exec(location.pathname);
-  const researchMatch = /^\/research\/([^/]+)$/.exec(location.pathname);
-  const chatMatch = /^\/chat\/([^/]+)$/.exec(location.pathname);
+  const conversationMatch = /^\/(coding|work)\/([^/]+)$/.exec(location.pathname);
   let screen: React.ReactNode;
-  if (codingMatch) {
+  if (legacyTarget) {
+    // The redirect above runs after this render; drawing the landing for one
+    // frame first would flash the wrong screen.
+    screen = null;
+  } else if (conversationMatch) {
+    const mode = conversationMatch[1] as AppMode;
+    const id = conversationMatch[2];
     screen = (
       <Workbench
         bootstrap={bootstrap}
-        mode="coding"
-        requestedSessionId={codingMatch[1] === "new" ? null : codingMatch[1]}
-        draft={codingMatch[1] === "new"}
+        mode={mode}
+        requestedSessionId={id === "new" ? null : id}
+        draft={id === "new"}
         onOpenSettings={openSettings}
         settingsSection={settingsOpen ? section : null}
-        onBack={() => navigate("/coding")}
+        onBack={() => navigate(`/${mode}`)}
       />
     );
-  } else if (researchMatch) {
-    screen = (
-      <Workbench
-        bootstrap={bootstrap}
-        mode="research"
-        requestedSessionId={researchMatch[1] === "new" ? null : researchMatch[1]}
-        draft={researchMatch[1] === "new"}
-        onOpenSettings={openSettings}
-        settingsSection={settingsOpen ? section : null}
-        onBack={() => navigate("/research")}
-      />
-    );
-  } else if (chatMatch) {
-    screen = (
-      <Workbench
-        bootstrap={bootstrap}
-        mode="chat"
-        requestedSessionId={chatMatch[1] === "new" ? null : chatMatch[1]}
-        draft={chatMatch[1] === "new"}
-        onOpenSettings={openSettings}
-        settingsSection={settingsOpen ? section : null}
-        onBack={() => navigate("/chat")}
-      />
-    );
-  } else if (location.pathname === "/coding") {
-    screen = <ModeHome bootstrap={bootstrap} mode="coding" onOpenSettings={openSettings} />;
-  } else if (location.pathname === "/research") {
-    screen = <ModeHome bootstrap={bootstrap} mode="research" onOpenSettings={openSettings} />;
-  } else if (location.pathname === "/chat") {
-    screen = <ModeHome bootstrap={bootstrap} mode="chat" onOpenSettings={openSettings} />;
+  } else if (location.pathname === "/coding" || location.pathname === "/work") {
+    const mode: AppMode = location.pathname === "/coding" ? "coding" : "work";
+    screen = <ModeHome bootstrap={bootstrap} mode={mode} onOpenSettings={openSettings} />;
   } else {
     screen = <WorkflowLanding bootstrap={bootstrap} onOpenSettings={openSettings} />;
   }
@@ -270,7 +269,7 @@ export default function App() {
       )}
       {/* A conversation mounts its own, in its top bar: this corner is where
           the composer's Send button sits. */}
-      {!(codingMatch || researchMatch || chatMatch) && <TaskCenter sessions={bootstrap.sessions} />}
+      {!conversationMatch && <TaskCenter sessions={bootstrap.sessions} />}
       {!workbenchRoute && paletteOpen && (
         <Suspense fallback={null}>
           <CommandPalette
@@ -289,11 +288,11 @@ export default function App() {
               if (route.startsWith("/settings")) openSettings(route.split("/")[2] || "providers");
               else navigate(route);
             }}
-            onStartConversation={(mode) => {
-              useSession.getState().startConversation(mode);
-              navigate(`/${mode}/new`);
+            onStartConversation={(kind) => {
+              useSession.getState().startConversation(kind);
+              navigate(draftRoute(kind));
             }}
-            currentMode={routeMode ?? "chat"}
+            currentMode={routeMode ?? "work"}
             onShowShortcuts={() => setShortcutsOpen(true)}
           />
         </Suspense>

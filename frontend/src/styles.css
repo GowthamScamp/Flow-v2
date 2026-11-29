@@ -49,11 +49,13 @@
   --danger: #943d44;
   --warning: #7e5118;
 
-  /* Each mode's own colour: coral Chat, honey Research, plum Code (the owner's
-     review, 2026-11-14). Mild and warm, far enough apart in hue to tell at a
-     glance, and fixed: neither the accent nor the theme family changes them.
-     Text on their 13% tint clears 4.7:1 on every family's surfaces. */
-  --mode-chat: #963a30;
+  /* Each mode's own colour: coral Work, plum Code, and honey for research,
+     which Work does (the owner's review, 2026-11-14; renamed from Chat in
+     3.0, and no theme read the old --mode-chat). Mild and warm, far enough
+     apart in hue to tell at a glance, and fixed: neither the accent nor the
+     theme family changes them. Text on their 13% tint clears 4.7:1 on every
+     family's surfaces. */
+  --mode-work: #963a30;
   --mode-research: #7a520e;
   --mode-code: #82417a;
 
@@ -105,7 +107,7 @@
   --warning: #e2a14d;
 
   /* The same three, lifted for dark grounds (5.4:1 or better). */
-  --mode-chat: #f2a08f;
+  --mode-work: #f2a08f;
   --mode-research: #e8b860;
   --mode-code: #d9a0cd;
 

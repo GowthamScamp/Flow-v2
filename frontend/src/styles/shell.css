@@ -959,11 +959,12 @@
 }
 
 /* Each mode in its own colour, the same wherever it is drawn (the hub's icons
-   in hub.css read the same tokens): coral Chat, honey Research, plum Code.
-   They are fixed, so changing the accent recolours the controls and never
-   which mode is which (the owner's review, 2026-11-14). */
-.mode-badge.chat {
-  --mode: var(--mode-chat);
+   in hub.css read the same tokens): coral Work, plum Code. Honey marks
+   research, which Work does, not a mode. They are fixed, so changing the
+   accent recolours the controls and never which mode is which (the owner's
+   review, 2026-11-14). */
+.mode-badge.work {
+  --mode: var(--mode-work);
 }
 
 .mode-badge.research {
@@ -974,7 +975,7 @@
   --mode: var(--mode-code);
 }
 
-.mode-badge:is(.chat, .research, .code) {
+.mode-badge:is(.work, .research, .code) {
   border-color: color-mix(in srgb, var(--mode) 35%, var(--line));
   background: color-mix(in srgb, var(--mode) 13%, transparent);
   color: var(--mode);
@@ -2635,11 +2636,6 @@ button.topbar-crumb-project:hover {
   color: var(--text);
   font-weight: 600;
   box-shadow: var(--shadow-1);
-}
-
-/* The sidebar is narrow: Home is an icon there; the modes keep their names. */
-.mode-switcher-sidebar button:first-child .mode-switcher-label {
-  display: none;
 }
 
 /* --- Compact artifact sheet (below 1100px) ------------------------------- */

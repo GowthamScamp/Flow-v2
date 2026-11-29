@@ -16,7 +16,7 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import type { Bootstrap, PermissionMode } from "../api/types";
-import { isAppMode } from "../lib/modeMemory";
+import { appModeOf } from "../lib/modeMemory";
 import {
   ALL_PERMISSION_MODES,
   FULL_AUTO,
@@ -134,23 +134,23 @@ function SandboxBadge({ onManage }: { onManage: () => void }) {
 }
 
 export function TopBar(props: Props) {
-  // Three modes, not two. Collapsing "not research" to code badged every chat
-  // conversation "code" and described it as exploring and editing a repository.
+  // Three kinds, not two. Collapsing "not research" to code badged every Work
+  // task "code" and described it as exploring and editing a repository.
   const badge =
     props.mode === "research"
-      ? { label: "research", hint: "This conversation searches, reads, and cites sources." }
-      : props.mode === "chat"
+      ? { label: "research", hint: "This task searches, reads, and cites sources." }
+      : props.mode === "work"
         ? {
-            label: "chat",
-            hint: "A conversation: no workspace, commands, or file edits. It can search your document library.",
+            label: "work",
+            hint: "A task: no workspace, commands, or file edits. It can search your document library.",
           }
-        : { label: "code", hint: "This conversation explores, edits, runs, and verifies code." };
+        : { label: "code", hint: "This session explores, edits, runs, and verifies code." };
   // Only a coding conversation uses the workspace, so only it gets the folder
-  // picker. A chat also has no side-effecting tools, so its approval posture
-  // described a setting that did nothing; research keeps it, since it governs
-  // research's web access.
-  const chat = props.mode === "chat";
-  const usesWorkspace = props.mode !== "chat" && props.mode !== "research";
+  // picker. A plain Work task also has no side-effecting tools, so its approval
+  // posture described a setting that did nothing; research keeps it, since it
+  // governs research's web access.
+  const chat = props.mode === "work";
+  const usesWorkspace = props.mode !== "work" && props.mode !== "research";
 
   return (
     <header className={usesWorkspace ? "topbar topbar-with-workspace" : "topbar"}>
@@ -160,7 +160,9 @@ export function TopBar(props: Props) {
         </button>
       </Tip>
       {/* Always reachable, also when the sidebar (and its switcher) is hidden. */}
-      {props.showSidebarToggle && isAppMode(props.mode) && <ModeSwitcher current={props.mode} />}
+      {props.showSidebarToggle && props.mode !== "skeleton" && (
+        <ModeSwitcher current={appModeOf(props.mode)} />
+      )}
       {props.showSidebarToggle && (
         <Tip label="Open sidebar">
           <button

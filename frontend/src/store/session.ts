@@ -6,7 +6,7 @@ import { create } from "zustand";
 import { backend } from "../api/client";
 import type { ArtifactRecord, SessionSummary, UsageTotals } from "../api/types";
 import type { ResearchBasis } from "../api/types";
-import { ChatSocket, type Mode } from "../ws/client";
+import { ChatSocket, sessionMode, type Mode } from "../ws/client";
 import { useCodeGraphLive } from "./codeGraphLive";
 import { settingsForNewConversation, thinkingOn, useConversationModel } from "./conversationModel";
 import { useFollowups } from "./followups";
@@ -28,17 +28,6 @@ import type {
   VerificationCheck,
   VerificationEvent,
 } from "../ws/events";
-
-// Every value the `Mode` union admits. Omitting "chat" made isMode("chat") false, which
-// silently disabled the mode-adoption guard below: a chat conversation opened
-// on a /coding route could not correct itself and ran with the coding prompt
-// and tool registry against a transcript that had neither.
-const MODES: readonly Mode[] = ["coding", "research", "chat", "skeleton"];
-
-/** Guards the free-form `mode` string a stored session summary carries. */
-function isMode(value: unknown): value is Mode {
-  return typeof value === "string" && (MODES as readonly string[]).includes(value);
-}
 
 export interface UserMessage {
   kind: "user";
@@ -727,13 +716,20 @@ export const useSession = create<SessionState>((set, get) => {
         if (generation !== connectionGeneration) return false;
         const row = rows.find((item) => item.id === resolvedSession && !item.requires_rebind);
         if (row) set({ sessionTitle: row.title, projectId: row.project_id ?? null });
+        // Read under its 3.0 name: a 2.x chat is a Work task. Every stored
+        // mode must be recognised here, or the adoption guard below silently
+        // stops working: a Work task opened on a /coding route could not
+        // correct itself and ran with the coding prompt and tool registry
+        // against a transcript that had neither.
+        const stored = row ? sessionMode(row.mode) : null;
         if (!row) {
           resolvedSession = null;
-        } else if (isMode(row.mode) && row.mode !== mode) {
+        } else if (stored && stored !== mode) {
           // A conversation carries the mode it was created in. Adopting it on
           // resume keeps the badge, the prompt composition, and the tool
-          // registry in agreement with the transcript being reopened.
-          mode = row.mode;
+          // registry in agreement with the transcript being reopened; a
+          // research task opened at /work/<id> runs the research pipeline.
+          mode = stored;
           set({ mode });
         }
       }
@@ -1271,7 +1267,7 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
       return {
         adapters: ev.adapters,
         usageTotals: ev.usage_totals ?? null,
-        mode: ev.mode as Mode,
+        mode: sessionMode(ev.mode) ?? s.mode,
         sessionId: ev.session_id,
         // A resumed session arrives with its history; redraw it as a timeline.
         timeline: ev.history?.length ? rebuildTimeline(ev.history) : s.timeline,

@@ -3,7 +3,8 @@ import { Check, FolderClosed, FolderMinus, Pencil, Plus, Trash2, Upload, X } fro
 import { useNavigate } from "../app/navigation";
 import { toBase64 } from "../api/base64";
 import { backend } from "../api/client";
-import type { ProjectMode, SessionSummary } from "../api/types";
+import type { SessionSummary } from "../api/types";
+import { appModeOf, draftRoute, sessionRoute, type AppMode } from "../lib/modeMemory";
 import { formatRelative, plural } from "../lib/time";
 import { PROJECT_MODE_LABEL, useProjects } from "../store/projects";
 import { useSession } from "../store/session";
@@ -11,7 +12,7 @@ import { toast } from "../store/toasts";
 import type { AttachmentInfo } from "../ws/events";
 import { useConfirm } from "./ConfirmDialog";
 import { AttachmentChip } from "./MessageControls";
-import { modeBadgeClass } from "./ProjectList";
+import { modeBadgeClass, projectBadgeClass } from "./ProjectList";
 import { Tip } from "./Tip";
 import { EmptyState, Skeleton } from "./ui/StateViews";
 
@@ -19,16 +20,10 @@ function errorText(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
 }
 
-/** The route a conversation opens on: the mode it was created in. */
-function sessionRoute(session: SessionSummary): string {
-  const mode = session.mode === "skeleton" ? "coding" : session.mode;
-  return `/${mode}/${session.id}`;
-}
-
 /**
  * One project, in the main area (the owner's review, 2026-10-30): its
  * conversations of every mode, the instructions and files every one of them
- * starts with, and a new conversation in the mode on screen.
+ * starts with, and a new task or session in the mode on screen.
  */
 export function ProjectView({
   projectId,
@@ -36,7 +31,7 @@ export function ProjectView({
   onClose,
 }: {
   projectId: string;
-  mode: ProjectMode;
+  mode: AppMode;
   onClose: () => void;
 }) {
   const navigate = useNavigate();
@@ -233,8 +228,8 @@ export function ProjectView({
           )}
           <p>
             Made in{" "}
-            <span className={`mode-badge ${modeBadgeClass(project.origin_mode)}`}>
-              {PROJECT_MODE_LABEL[project.origin_mode].toLowerCase()}
+            <span className={`mode-badge ${projectBadgeClass(project.origin_mode)}`}>
+              {PROJECT_MODE_LABEL[appModeOf(project.origin_mode)].toLowerCase()}
             </span>{" "}
             · {plural(project.session_count, "conversation")} · updated{" "}
             {formatRelative(project.updated_at)}
@@ -273,11 +268,11 @@ export function ProjectView({
           // Leave the conversation open behind the project first, as every
           // other "new conversation" control does (B-197).
           useSession.getState().startConversation(mode);
-          navigate(`/${mode}/new?in=${encodeURIComponent(project.id)}`);
+          navigate(draftRoute(mode, project.id));
         }}
       >
         <Plus aria-hidden size={14} />
-        New {PROJECT_MODE_LABEL[mode].toLowerCase()} conversation in this project
+        {mode === "work" ? "New task in this project" : "New session in this project"}
       </button>
 
       <section className="project-view-section" aria-labelledby="project-conversations">
@@ -296,13 +291,11 @@ export function ProjectView({
                 <button
                   type="button"
                   className="project-view-session"
-                  onClick={() => navigate(sessionRoute(session))}
+                  onClick={() => navigate(sessionRoute(session.mode, session.id))}
                 >
                   <span className="project-view-session-title">{session.title}</span>
                   <span className={`mode-badge ${modeBadgeClass(session.mode)}`}>
-                    {session.mode === "coding" || session.mode === "skeleton"
-                      ? "code"
-                      : session.mode}
+                    {modeBadgeClass(session.mode)}
                   </span>
                   <small>{formatRelative(session.updated_at)}</small>
                 </button>

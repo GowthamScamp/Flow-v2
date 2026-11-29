@@ -6,7 +6,7 @@ const api = vi.hoisted(() => ({
 
 vi.mock("../api/client", () => ({ authToken: api.authToken }));
 
-import { ChatSocket } from "./client";
+import { ChatSocket, sessionMode } from "./client";
 import type { ServerEvent } from "./events";
 
 class FakeWebSocket {
@@ -180,7 +180,7 @@ describe("ChatSocket", () => {
     // B-080. The catch meant for non-JSON frames also wrapped the handler, so
     // an exception applying an event made the event vanish without a trace.
     const client = new ChatSocket(
-      "chat",
+      "work",
       {
         onEvent: () => {
           throw new Error("store failed");
@@ -226,5 +226,31 @@ describe("ChatSocket", () => {
     expect(reconnectUrl.searchParams.get("after_run_id")).toBe("run-7");
     expect(reconnectUrl.searchParams.get("after_sequence")).toBe("23");
     client.close();
+  });
+
+  it("asks for a Work task as mode=work", async () => {
+    const client = new ChatSocket(
+      "work",
+      { onEvent: () => undefined, onOpen: () => undefined, onClose: () => undefined },
+      false,
+      "session-1",
+    );
+
+    client.connect();
+    await waitForSockets(1);
+    expect(new URL(FakeWebSocket.instances[0].url).searchParams.get("mode")).toBe("work");
+    client.close();
+  });
+});
+
+describe("sessionMode", () => {
+  it("reads a 2.x chat conversation as Work and keeps the rest", () => {
+    expect(sessionMode("chat")).toBe("work");
+    expect(sessionMode("work")).toBe("work");
+    expect(sessionMode("research")).toBe("research");
+    expect(sessionMode("coding")).toBe("coding");
+    expect(sessionMode("skeleton")).toBe("skeleton");
+    expect(sessionMode("nonsense")).toBeNull();
+    expect(sessionMode(undefined)).toBeNull();
   });
 });

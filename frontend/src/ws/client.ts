@@ -8,7 +8,25 @@
 import { authToken } from "../api/client";
 import { normalizeServerEvent, type ClientMessage, type ServerEvent } from "./events";
 
-export type Mode = "skeleton" | "coding" | "research" | "chat";
+/**
+ * The mode a conversation runs in, as the server names it.
+ *
+ * `work` is Work's general agent; `research` is a Work task that runs the
+ * research pipeline (the server picks the loop when the session is created, so
+ * a research task needs a session of its own). `coding` is Code. 2.x stored
+ * Work's conversations as `chat`, which `sessionMode` reads as `work`.
+ */
+export type Mode = "skeleton" | "coding" | "work" | "research";
+
+const MODES: readonly Mode[] = ["skeleton", "coding", "work", "research"];
+
+/** A mode the server sent or stored, under its 3.0 name; null when unknown. */
+export function sessionMode(value: unknown): Mode | null {
+  if (value === "chat") return "work";
+  return typeof value === "string" && (MODES as readonly string[]).includes(value)
+    ? (value as Mode)
+    : null;
+}
 
 export interface WsHandlers {
   onEvent: (event: ServerEvent) => void;
