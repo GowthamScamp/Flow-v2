@@ -162,6 +162,13 @@ class AgentLoop:
         """Turn attachment references into the bytes a request carries."""
         self._content_resolver = resolver
 
+    def set_image_store(
+        self, store: Callable[[bytes, str], Awaitable[str]] | None
+    ) -> None:
+        """Where a tool's images (screenshots) are kept: the conversation's
+        attachments. Without one, a tool answers in text alone."""
+        self._tools.context.store_image = store
+
     def set_reasoning(self, reasoning: ReasoningOptions | None) -> None:
         """A conversation's own effort setting; None follows the profile default."""
         self._reasoning = reasoning

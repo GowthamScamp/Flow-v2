@@ -3,10 +3,16 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
-from ..agent.content import DocumentPart, ImagePart, TextPart, content_text
+from ..agent.content import (
+    ContentPart,
+    DocumentPart,
+    ImagePart,
+    TextPart,
+    content_text,
+)
 from ..agent.events import ChatMessage, ToolCall
 from .errors import ProviderError
 
@@ -41,88 +47,127 @@ def json_object(value: str) -> dict[str, Any]:
 
 
 def to_openai_messages(
-    messages: list[ChatMessage], *, ollama: bool = False
+    messages: list[ChatMessage],
+    *,
+    ollama: bool = False,
+    tool_images_inline: bool = False,
 ) -> list[dict[str, Any]]:
+    """Messages in the Chat Completions shape, or Ollama's when ``ollama``.
+
+    A tool's images (screenshots) do not stay in its ``tool`` message:
+    OpenAI-compatible APIs reject images there, and Ollama may ignore them.
+    The tool message keeps only its text, and right after the last tool
+    message of the round one user message carries the images, each group
+    labelled "Screenshot from <tool>:". ``tool_images_inline`` keeps them in
+    the tool message instead, for a provider known to accept them there.
+
+    A request without images in a tool message is serialised exactly as it
+    was before tools could return images.
+    """
+
     out: list[dict[str, Any]] = []
+    # The images taken out of the current run of tool messages, with labels,
+    # waiting for the run to end.
+    moved: list[ContentPart] = []
     for message in messages:
-        item: dict[str, Any] = {"role": message.role, "content": message.content or ""}
-        if isinstance(message.content, list):
-            parts: list[dict[str, Any]] = []
-            images: list[str] = []
-            for part in message.content:
-                if isinstance(part, TextPart):
-                    parts.append({"type": "text", "text": part.text})
-                    continue
-                if part.data is None:
+        if moved and message.role != "tool":
+            out.append(_wire_message(ChatMessage(role="user", content=moved), ollama))
+            moved = []
+        if (
+            message.role == "tool"
+            and isinstance(message.content, list)
+            and not tool_images_inline
+        ):
+            # Only text stays: what a provider accepts in a tool message.
+            media = [part for part in message.content if not isinstance(part, TextPart)]
+            if media:
+                moved.append(
+                    TextPart(text=f"Screenshot from {message.name or 'a tool'}:")
+                )
+                moved.extend(media)
+            message = replace(message, content=content_text(message.content))
+        out.append(_wire_message(message, ollama))
+    if moved:
+        out.append(_wire_message(ChatMessage(role="user", content=moved), ollama))
+    return out
+
+
+def _wire_message(message: ChatMessage, ollama: bool) -> dict[str, Any]:
+    """One message on the wire, as it is written whatever comes around it."""
+
+    item: dict[str, Any] = {"role": message.role, "content": message.content or ""}
+    if isinstance(message.content, list):
+        parts: list[dict[str, Any]] = []
+        images: list[str] = []
+        for part in message.content:
+            if isinstance(part, TextPart):
+                parts.append({"type": "text", "text": part.text})
+                continue
+            if part.data is None:
+                raise ProviderError(
+                    "Attachment sources must be resolved before inference.",
+                    kind="invalid_request",
+                )
+            if isinstance(part, ImagePart):
+                images.append(part.data)
+                parts.append(
+                    {
+                        "type": "image_url",
+                        "image_url": {
+                            "url": f"data:{part.media_type};base64,{part.data}",
+                            "detail": part.detail,
+                        },
+                    }
+                )
+            elif isinstance(part, DocumentPart):
+                if ollama:
                     raise ProviderError(
-                        "Attachment sources must be resolved before inference.",
+                        "Ollama does not accept PDF inputs; "
+                        "extract document text first.",
                         kind="invalid_request",
                     )
-                if isinstance(part, ImagePart):
-                    images.append(part.data)
-                    parts.append(
-                        {
-                            "type": "image_url",
-                            "image_url": {
-                                "url": f"data:{part.media_type};base64,{part.data}",
-                                "detail": part.detail,
-                            },
-                        }
-                    )
-                elif isinstance(part, DocumentPart):
-                    if ollama:
-                        raise ProviderError(
-                            "Ollama does not accept PDF inputs; "
-                            "extract document text first.",
-                            kind="invalid_request",
-                        )
-                    parts.append(
-                        {
-                            "type": "file",
-                            "file": {
-                                "filename": part.filename,
-                                "file_data": (
-                                    f"data:{part.media_type};base64,{part.data}"
-                                ),
-                            },
-                        }
-                    )
-            item["content"] = content_text(message.content) if ollama else parts
-            if ollama and images:
-                item["images"] = images
-        if message.role == "assistant" and message.tool_calls:
-            calls: list[dict[str, Any]] = []
-            for index, call in enumerate(message.tool_calls):
-                function: dict[str, Any] = {
-                    "name": call.name,
-                    "arguments": json_object(call.arguments)
-                    if ollama
-                    else call.arguments,
-                }
-                if ollama:
-                    function["index"] = index
-                wire_call: dict[str, Any] = {"type": "function", "function": function}
-                if call.id and not ollama:
-                    wire_call["id"] = call.id
-                calls.append(wire_call)
-            item["tool_calls"] = calls
-            if ollama and message.provider_reasoning:
-                item["thinking"] = message.provider_reasoning
-            elif not ollama and message.provider_reasoning_details:
-                # OpenRouter requires the structured details to be returned
-                # unchanged for tool-call continuation, including signatures.
-                item["reasoning_details"] = message.provider_reasoning_details
-            elif not ollama and message.provider_reasoning:
-                # OpenRouter accepts the normalized `reasoning` spelling on
-                # assistant messages.
-                item["reasoning"] = message.provider_reasoning
-        elif message.role == "tool":
-            if message.tool_call_id and not ollama:
-                item["tool_call_id"] = message.tool_call_id
-            if ollama and message.name:
-                item["tool_name"] = message.name
-        out.append(item)
-    return out
+                parts.append(
+                    {
+                        "type": "file",
+                        "file": {
+                            "filename": part.filename,
+                            "file_data": (f"data:{part.media_type};base64,{part.data}"),
+                        },
+                    }
+                )
+        item["content"] = content_text(message.content) if ollama else parts
+        if ollama and images:
+            item["images"] = images
+    if message.role == "assistant" and message.tool_calls:
+        calls: list[dict[str, Any]] = []
+        for index, call in enumerate(message.tool_calls):
+            function: dict[str, Any] = {
+                "name": call.name,
+                "arguments": json_object(call.arguments) if ollama else call.arguments,
+            }
+            if ollama:
+                function["index"] = index
+            wire_call: dict[str, Any] = {"type": "function", "function": function}
+            if call.id and not ollama:
+                wire_call["id"] = call.id
+            calls.append(wire_call)
+        item["tool_calls"] = calls
+        if ollama and message.provider_reasoning:
+            item["thinking"] = message.provider_reasoning
+        elif not ollama and message.provider_reasoning_details:
+            # OpenRouter requires the structured details to be returned
+            # unchanged for tool-call continuation, including signatures.
+            item["reasoning_details"] = message.provider_reasoning_details
+        elif not ollama and message.provider_reasoning:
+            # OpenRouter accepts the normalized `reasoning` spelling on
+            # assistant messages.
+            item["reasoning"] = message.provider_reasoning
+    elif message.role == "tool":
+        if message.tool_call_id and not ollama:
+            item["tool_call_id"] = message.tool_call_id
+        if ollama and message.name:
+            item["tool_name"] = message.name
+    return item
 
 
 def to_openai_tools(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:

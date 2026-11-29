@@ -27,7 +27,13 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Literal
 
-from .agent.content import ContentPart, DocumentPart, ImagePart, TextPart
+from .agent.content import (
+    TOOL_IMAGE_NOTE,
+    ContentPart,
+    DocumentPart,
+    ImagePart,
+    TextPart,
+)
 from .agent.events import ChatMessage
 from .file_security import ensure_private_directory, ensure_private_file
 from .memory.catalog import AttachmentRow
@@ -197,6 +203,25 @@ class AttachmentService:
         await self._store.add_attachment(row)
         return row
 
+    def image_store(self, session_id: str) -> Callable[[bytes, str], Awaitable[str]]:
+        """ToolContext.store_image for one conversation: keeps an image a tool
+        made (a screenshot) as an attachment of it, and returns the id."""
+
+        async def store(data: bytes, media_type: str) -> str:
+            kind, sniffed = sniff(data)
+            if kind != "image":
+                raise AttachmentError(
+                    "attachment_unsupported",
+                    f"A tool's image must be an image, not {media_type}.",
+                )
+            extension = {"image/jpeg": "jpg"}.get(sniffed, sniffed.split("/")[-1])
+            row = await self.add(
+                filename=f"screenshot.{extension}", data=data, session_id=session_id
+            )
+            return row.id
+
+        return store
+
     async def read(self, row: AttachmentRow) -> bytes:
         return await asyncio.to_thread(self._blob(row.sha256).read_bytes)
 
@@ -252,22 +277,25 @@ class AttachmentService:
     def resolver(self, *, vision: bool | None, pdf: bool | None) -> ResolveMessages:
         """Turn references into request content for a model with these abilities."""
 
-        cache: dict[str, list[ContentPart]] = {}
+        cache: dict[tuple[str, bool], list[ContentPart]] = {}
 
-        async def resolve_part(part: ContentPart) -> list[ContentPart]:
+        async def resolve_part(part: ContentPart, *, tool: bool) -> list[ContentPart]:
             reference = _reference(part)
             if reference is None:
                 return [part]
-            if reference in cache:
-                return cache[reference]
+            key = (reference, tool)
+            if key in cache:
+                return cache[key]
             row = await self._store.attachment(reference.removeprefix(REFERENCE_PREFIX))
             if row is None:
                 resolved: list[ContentPart] = [
                     TextPart(text="[An attached file is no longer available.]")
                 ]
+            elif tool and row.kind == "image":
+                resolved = await self._tool_image(row, vision=vision)
             else:
                 resolved = await self._resolve_row(row, vision=vision, pdf=pdf)
-            cache[reference] = resolved
+            cache[key] = resolved
             return resolved
 
         async def resolve(messages: list[ChatMessage]) -> list[ChatMessage]:
@@ -280,11 +308,24 @@ class AttachmentService:
                     continue
                 content: list[ContentPart] = []
                 for part in message.content:
-                    content.extend(await resolve_part(part))
+                    content.extend(
+                        await resolve_part(part, tool=message.role == "tool")
+                    )
                 out.append(replace(message, content=content))
             return out
 
         return resolve
+
+    async def _tool_image(
+        self, row: AttachmentRow, *, vision: bool | None
+    ) -> list[ContentPart]:
+        """An image a tool made (a screenshot): the image alone, since the tool's
+        text says what it shows, or a note for a model that cannot see images."""
+
+        if vision is False:
+            return [TextPart(text=TOOL_IMAGE_NOTE)]
+        data = base64.b64encode(await self.read(row)).decode("ascii")
+        return [ImagePart(data=data, media_type=_image_type(row.media_type))]
 
     async def _resolve_row(
         self, row: AttachmentRow, *, vision: bool | None, pdf: bool | None

@@ -50,7 +50,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..agent.cancel import CancelToken
-from ..agent.content import ContentPart, content_text
+from ..agent.content import ContentPart, ImagePart, TextPart, content_text
 from ..agent.context import fit_observation
 from ..agent.events import (
     AgentEvent,
@@ -144,6 +144,44 @@ def display_args(arguments: str | None) -> dict[str, Any]:
     except json.JSONDecodeError:
         return {}
     return value if isinstance(value, dict) else {}
+
+
+#: How a stored message points at an attachment (attachments.REFERENCE_PREFIX).
+#: Spelled out here so the core does not import the attachment service, which
+#: brings the database and the PDF worker with it; a test keeps the two equal.
+ATTACHMENT_REFERENCE = "attachment:"
+
+
+def tool_content(text: str, images: Sequence[str]) -> str | list[ContentPart]:
+    """A tool message's content: its text, then a reference per image it made.
+
+    Without images it is the text itself, exactly as before, so a conversation
+    with no screenshots is stored and sent as it always was. The references
+    are resolved to bytes only for the request that needs them, or to a note
+    for a model that cannot see images (AttachmentService.resolver), which
+    also takes each image's real media type from its attachment row.
+    """
+
+    if not images:
+        return text
+    return [
+        TextPart(text=text),
+        *(ImagePart(path=ATTACHMENT_REFERENCE + image) for image in images),
+    ]
+
+
+def with_images(
+    details: dict[str, Any] | None, images: Sequence[str]
+) -> dict[str, Any] | None:
+    """The details the window gets for a call: the tool's own, plus the images
+    it made, so the transcript can fetch and show each one by its id."""
+
+    if not images:
+        return details
+    return {
+        **(details or {}),
+        "images": [{"attachment_id": image} for image in images],
+    }
 
 
 # ---- what the hooks share ----------------------------------------------------
@@ -680,14 +718,17 @@ async def _run_calls(
             duration_ms=result.duration_ms,
             decision=result.decision,
             decided_by=result.decided_by,
-            details=result.details,
+            details=with_images(result.details, result.images),
         )
         # Pairing invariant: this tool message immediately follows the
-        # assistant message that requested it.
+        # assistant message that requested it. A screenshot rides along even
+        # when the call failed: it shows the state the failure left.
         io.history.append(
             ChatMessage(
                 role="tool",
-                content=fit_observation(summary, io.observation_limit),
+                content=tool_content(
+                    fit_observation(summary, io.observation_limit), result.images
+                ),
                 tool_call_id=call.id,
                 name=call.name,
             )

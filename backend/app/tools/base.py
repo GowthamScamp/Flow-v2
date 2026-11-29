@@ -73,6 +73,10 @@ class ToolResult:
     # every call in the round says so, and not while the user has typed something
     # for the model to read (Pi's `terminate`).
     terminate: bool = False
+    # Images the call produced (a screenshot), as attachment ids from
+    # ToolContext.store_image. They follow the text in the tool's message; a
+    # model that cannot see images is told one was left out instead.
+    images: tuple[str, ...] = ()
 
     @classmethod
     def success(cls, output: str) -> ToolResult:
@@ -278,6 +282,11 @@ class ToolContext:
     # Keeps a command prefix the user chose to always allow in this workspace. Without
     # it, nothing can be allowed for good and the dialog does not offer it.
     remember_command: Callable[[str], Awaitable[None]] | None = None
+    # Keeps an image a tool made (its bytes and mime type, e.g. a screenshot) as
+    # an attachment of this conversation and returns the attachment id for
+    # ToolResult.images. None when nothing stores images (headless runs): a tool
+    # then answers in text alone.
+    store_image: Callable[[bytes, str], Awaitable[str]] | None = None
     # Per-run research limits from persisted application settings.
     max_sources: int | None = None
     fetch_timeout_seconds: float | None = None

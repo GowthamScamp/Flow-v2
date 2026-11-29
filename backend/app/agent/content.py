@@ -59,6 +59,9 @@ ContentPart = Annotated[
 MessageContent = str | list[ContentPart] | None
 _parts_adapter = TypeAdapter(list[ContentPart])
 
+#: What a model that cannot see images reads where a tool's screenshot was.
+TOOL_IMAGE_NOTE = "[A screenshot was taken here; this model cannot see images.]"
+
 
 def content_text(content: MessageContent) -> str:
     """Display/summary projection, excluding binary bytes and local paths."""

@@ -3641,6 +3641,7 @@ async def chat_socket(ws: WebSocket) -> None:
                 pdf=capabilities.pdf if capabilities else None,
             )
         )
+        loop.set_image_store(attachment_service(store).image_store(session_id))
     loop.configure_accounting(
         _call_model(selected_profile, settings_service, app_settings, demo=demo),
         _call_model(compaction_profile, settings_service, app_settings, demo=demo),
