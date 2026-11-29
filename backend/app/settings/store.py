@@ -10,12 +10,15 @@ from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
+from typing import Literal
 
 from ..file_security import ensure_private_directory, ensure_private_file
 from ..migrations import backup_before_upgrade, execute_statements
 from ..operations.models import OperationRecord, OperationStatus
 from .models import (
+    AccessGrantRecord,
     AppSettings,
+    McpServerRecord,
     ModelInfo,
     ProviderProfile,
     SearchProfile,
@@ -23,7 +26,13 @@ from .models import (
     utc_now,
 )
 
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 17
+
+#: Grants a user keeps are a short list chosen one at a time. The cap keeps a
+#: runaway caller from growing the table, which is read on every access decision.
+MAX_ACCESS_GRANTS = 1_000
+#: Servers are added one at a time by the user.
+MAX_MCP_SERVERS = 100
 
 #: Columns added in v7 for the Perplexica model overrides. `optimization_mode`
 #: is non-nullable in the model, so existing rows need a value rather than NULL.
@@ -727,6 +736,57 @@ class SettingsStore:
                     (15, utc_now().isoformat()),
                 )
                 conn.execute("PRAGMA user_version = 15")
+                current = 15
+            if current < 16:
+                # Access (PLAN D3, D8): the folders and apps the user chose to keep
+                # granted. Grants for one chat or one task live in memory and never
+                # reach this table. A folder's path compares without case, as
+                # Windows does, so one folder cannot hold two grants.
+                #
+                # This is also a fence, as v6 and v14 were: the permission defaults
+                # in the settings payload gained `computer_use`, which a v15
+                # binary's strict model would reject at load instead of failing
+                # with the clear "newer than supported" error.
+                execute_statements(
+                    conn,
+                    """
+                    CREATE TABLE IF NOT EXISTS access_grants (
+                        id TEXT PRIMARY KEY,
+                        kind TEXT NOT NULL,
+                        target TEXT NOT NULL COLLATE NOCASE,
+                        level TEXT NOT NULL,
+                        scope TEXT NOT NULL,
+                        display_name TEXT NOT NULL DEFAULT '',
+                        created_at TEXT NOT NULL,
+                        UNIQUE(kind, target)
+                    );
+                    """,
+                )
+                conn.execute(
+                    "INSERT OR REPLACE INTO settings_migrations VALUES (?, ?)",
+                    (16, utc_now().isoformat()),
+                )
+                conn.execute("PRAGMA user_version = 16")
+                current = 16
+            if current < 17:
+                # MCP servers (3.0, PLAN §5): each server the user added, with its
+                # tools pinned as they were approved. A fence too: the settings
+                # payload gained `apps`, which a v16 binary would reject.
+                execute_statements(
+                    conn,
+                    """
+                    CREATE TABLE IF NOT EXISTS mcp_servers (
+                        id TEXT PRIMARY KEY,
+                        position INTEGER NOT NULL,
+                        record TEXT NOT NULL
+                    );
+                    """,
+                )
+                conn.execute(
+                    "INSERT OR REPLACE INTO settings_migrations VALUES (?, ?)",
+                    (17, utc_now().isoformat()),
+                )
+                conn.execute("PRAGMA user_version = 17")
 
     # -- global application settings -------------------------------------
 
@@ -1225,6 +1285,166 @@ class SettingsStore:
         with self._lock, self._connect() as conn:
             conn.execute("DELETE FROM workspace_profiles WHERE id = ?", (workspace_id,))
         return profile
+
+    # -- access grants (v16) ---------------------------------------------
+    #
+    # Only the rows. What may be granted, and what a grant allows, is decided in
+    # app/access/, which is the only intended caller.
+
+    def list_access_grants(self) -> list[AccessGrantRecord]:
+        """Every kept grant. A row that no longer validates is left out.
+
+        Leaving it out fails closed: the folder or app is treated as not granted,
+        and the agent asks, instead of one damaged row stopping every decision.
+        """
+
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM access_grants ORDER BY kind, target COLLATE NOCASE, id"
+            ).fetchall()
+        records: list[AccessGrantRecord] = []
+        for row in rows:
+            try:
+                records.append(AccessGrantRecord.model_validate(dict(row)))
+            except Exception:
+                logging.getLogger(__name__).warning(
+                    "Ignored an invalid stored access grant (id %s)", row["id"]
+                )
+        return records
+
+    def save_access_grant(self, record: AccessGrantRecord) -> AccessGrantRecord:
+        """Keep a grant, replacing the level of one already kept for its target.
+
+        A target keeps its first id, so a list in Settings does not reshuffle
+        when a level changes.
+        """
+
+        saved = AccessGrantRecord.model_validate(record.model_dump())
+        try:
+            with self._lock, self._connect() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                existing = conn.execute(
+                    "SELECT id FROM access_grants WHERE kind = ? AND target = ?",
+                    (saved.kind, saved.target),
+                ).fetchone()
+                if existing is None:
+                    count = conn.execute(
+                        "SELECT COUNT(*) FROM access_grants"
+                    ).fetchone()[0]
+                    if int(count) >= MAX_ACCESS_GRANTS:
+                        raise SettingsStoreError(
+                            f"at most {MAX_ACCESS_GRANTS} access grants can be kept"
+                        )
+                conn.execute(
+                    """
+                    INSERT INTO access_grants(
+                        id, kind, target, level, scope, display_name, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(kind, target) DO UPDATE SET
+                        target=excluded.target,
+                        level=excluded.level,
+                        scope=excluded.scope,
+                        display_name=excluded.display_name,
+                        created_at=excluded.created_at
+                    """,
+                    (
+                        saved.id,
+                        saved.kind,
+                        saved.target,
+                        saved.level,
+                        saved.scope,
+                        saved.display_name,
+                        saved.created_at.isoformat(),
+                    ),
+                )
+                row = conn.execute(
+                    "SELECT * FROM access_grants WHERE kind = ? AND target = ?",
+                    (saved.kind, saved.target),
+                ).fetchone()
+        except sqlite3.IntegrityError as exc:
+            raise SettingsConflictError(
+                f"access grant id '{saved.id}' is already in use"
+            ) from exc
+        return AccessGrantRecord.model_validate(dict(row))
+
+    def delete_access_grant(self, grant_id: str) -> bool:
+        """Forget one kept grant. False when there was none with that id."""
+
+        with self._lock, self._connect() as conn:
+            cursor = conn.execute("DELETE FROM access_grants WHERE id = ?", (grant_id,))
+        return cursor.rowcount > 0
+
+    def keep_access_grant(
+        self, kind: Literal["folder", "app"], target: str, level: str, display_name: str
+    ) -> None:
+        """Keep an "always" grant for a target (app/access/grants.py)."""
+
+        self.save_access_grant(
+            AccessGrantRecord.model_validate(
+                {
+                    "kind": kind,
+                    "target": target,
+                    "level": level,
+                    "display_name": display_name[:200],
+                }
+            )
+        )
+
+    def forget_access_grant(self, kind: Literal["folder", "app"], target: str) -> bool:
+        with self._lock, self._connect() as conn:
+            cursor = conn.execute(
+                "DELETE FROM access_grants WHERE kind = ? AND target = ?",
+                (kind, target),
+            )
+        return cursor.rowcount > 0
+
+    # -- MCP servers (v17) -----------------------------------------------
+    #
+    # Each row is one server the user added, with its tools as they were when
+    # it was added or last reviewed (app/mcp/catalog.py pins them).
+
+    def list_mcp_servers(self) -> list[McpServerRecord]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT record FROM mcp_servers ORDER BY position, id"
+            ).fetchall()
+        servers: list[McpServerRecord] = []
+        for row in rows:
+            try:
+                servers.append(McpServerRecord.model_validate_json(row["record"]))
+            except ValueError:
+                logging.getLogger(__name__).warning("Ignored an invalid MCP server row")
+        return servers
+
+    def save_mcp_server(self, record: McpServerRecord) -> McpServerRecord:
+        saved = McpServerRecord.model_validate(
+            {**record.model_dump(), "updated_at": utc_now()}
+        )
+        with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            existing = conn.execute(
+                "SELECT position FROM mcp_servers WHERE id = ?", (saved.id,)
+            ).fetchone()
+            if existing is None:
+                count = conn.execute("SELECT COUNT(*) FROM mcp_servers").fetchone()[0]
+                if int(count) >= MAX_MCP_SERVERS:
+                    raise SettingsStoreError(
+                        f"at most {MAX_MCP_SERVERS} MCP servers can be added"
+                    )
+                position = int(count)
+            else:
+                position = int(existing["position"])
+            conn.execute(
+                "INSERT INTO mcp_servers(id, position, record) VALUES (?, ?, ?) "
+                "ON CONFLICT(id) DO UPDATE SET record = excluded.record",
+                (saved.id, position, saved.model_dump_json()),
+            )
+        return saved
+
+    def delete_mcp_server(self, server_id: str) -> bool:
+        with self._lock, self._connect() as conn:
+            cursor = conn.execute("DELETE FROM mcp_servers WHERE id = ?", (server_id,))
+        return cursor.rowcount > 0
 
     @staticmethod
     def _provider_from_row(row: sqlite3.Row) -> ProviderProfile:

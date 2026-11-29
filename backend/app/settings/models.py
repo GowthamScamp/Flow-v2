@@ -707,6 +707,20 @@ class PermissionCapability(StrEnum):
     MCP_SERVERS = "mcp_servers"
     EXTERNAL_APIS = "external_apis"
     LOCAL_MODELS = "local_models"
+    #: Looking at and acting in the user's own apps (3.0, PLAN D4). Never "allow"
+    #: in a preset: what makes an app's actions automatic is the user's grant for
+    #: that app, never a mode.
+    COMPUTER_USE = "computer_use"
+
+
+#: Capabilities that reach beyond the folder: the user's apps, a browser, and
+#: other programs' tools. Ask and Plan deny them, and every other mode asks, Full
+#: included, so a mode alone never lets them run unattended.
+_NEVER_ALLOWED_BY_MODE = (
+    PermissionCapability.BROWSER_AUTOMATION,
+    PermissionCapability.MCP_SERVERS,
+    PermissionCapability.COMPUTER_USE,
+)
 
 
 def permission_preset(
@@ -741,8 +755,7 @@ def permission_preset(
             PermissionCapability.PACKAGE_INSTALLATION,
             PermissionCapability.GIT_WRITE,
             PermissionCapability.GIT_REMOTE,
-            PermissionCapability.BROWSER_AUTOMATION,
-            PermissionCapability.MCP_SERVERS,
+            *_NEVER_ALLOWED_BY_MODE,
             PermissionCapability.EXTERNAL_APIS,
         ):
             policy[capability] = PermissionDecision.ASK
@@ -757,19 +770,18 @@ def permission_preset(
             PermissionCapability.PACKAGE_INSTALLATION,
             PermissionCapability.GIT_WRITE,
             PermissionCapability.GIT_REMOTE,
-            PermissionCapability.BROWSER_AUTOMATION,
-            PermissionCapability.MCP_SERVERS,
+            *_NEVER_ALLOWED_BY_MODE,
             PermissionCapability.EXTERNAL_APIS,
         ):
             policy[capability] = PermissionDecision.ASK
         return policy
     for capability in PermissionCapability:
         policy[capability] = PermissionDecision.ALLOW
-    # Full mode grants workspace autonomy, not implicit network exfiltration.
+    # Full mode grants workspace autonomy, not implicit network exfiltration, and
+    # not the user's apps, browser or other programs' tools.
     for capability in (
         PermissionCapability.GIT_REMOTE,
-        PermissionCapability.BROWSER_AUTOMATION,
-        PermissionCapability.MCP_SERVERS,
+        *_NEVER_ALLOWED_BY_MODE,
         PermissionCapability.EXTERNAL_APIS,
     ):
         policy[capability] = PermissionDecision.ASK
@@ -906,6 +918,112 @@ class WorkspacePermissionSettings(StrictModel):
     overrides: dict[PermissionCapability, PermissionDecision] = Field(
         default_factory=dict
     )
+
+
+AccessGrantKind = Literal["folder", "app"]
+AccessGrantLevel = Literal["read", "edit", "edit_commands", "look", "act"]
+_LEVELS_BY_KIND: dict[str, frozenset[str]] = {
+    "folder": frozenset({"read", "edit", "edit_commands"}),
+    "app": frozenset({"look", "act"}),
+}
+
+
+class AccessGrantRecord(StrictModel):
+    """A folder or app grant the user chose to keep, as settings v16 stores it.
+
+    Only "always" grants are stored: grants for one chat or one task live in
+    memory and end with it. ``app/access/grants.py`` normalises the target before
+    a record is made, so this only checks the record's own shape.
+    """
+
+    # A path's spaces are part of its name; stripping them would name another
+    # folder.
+    model_config = ConfigDict(
+        extra="forbid", validate_assignment=True, str_strip_whitespace=False
+    )
+
+    id: str = Field(
+        default_factory=lambda: uuid.uuid4().hex, min_length=1, max_length=64
+    )
+    kind: AccessGrantKind
+    #: A canonical folder path, or an app's key: its exe name or its AUMID.
+    target: str = Field(min_length=1, max_length=4_096)
+    level: AccessGrantLevel
+    scope: Literal["always"] = "always"
+    #: What the user sees for an app ("Notepad"). Folders show their path.
+    display_name: str = Field(default="", max_length=200)
+    created_at: datetime = Field(default_factory=utc_now)
+
+    @field_validator("id")
+    @classmethod
+    def validate_id(cls, value: str) -> str:
+        if not _PROFILE_ID.fullmatch(value):
+            raise ValueError("id must contain only letters, numbers, '.', '_' or '-'")
+        return value
+
+    @model_validator(mode="after")
+    def level_fits_kind(self) -> AccessGrantRecord:
+        if self.level not in _LEVELS_BY_KIND[self.kind]:
+            raise ValueError(f"'{self.level}' is not a level for a {self.kind} grant")
+        if "\x00" in self.target:
+            raise ValueError("a grant's target must not contain a NUL character")
+        return self
+
+
+McpPermission = Literal["always", "ask", "block"]
+
+
+class McpToolRecord(StrictModel):
+    """One tool of an MCP server, as it was approved (app/mcp/catalog.py)."""
+
+    name: str = Field(min_length=1, max_length=128)
+    title: str = Field(default="", max_length=200)
+    description: str = Field(default="", max_length=2_000)
+    input_schema: dict[str, Any] = Field(default_factory=dict)
+    read_only: bool = False
+    destructive: bool = True
+    idempotent: bool = False
+    open_world: bool = True
+    #: The hash the tool was approved by; a server that changes the tool's
+    #: description or schema is refused until the user reviews it.
+    pin: str = Field(pattern=r"^[0-9a-f]{64}$")
+    permission: McpPermission = "ask"
+
+
+class McpServerRecord(StrictModel):
+    """An MCP server the user added, or a built-in connector they turned on."""
+
+    id: str = Field(min_length=1, max_length=24, pattern=r"^[a-z0-9][a-z0-9_-]*$")
+    name: str = Field(min_length=1, max_length=80)
+    transport: Literal["stdio", "http", "builtin"]
+    command: str = Field(default="", max_length=1_024)
+    args: list[str] = Field(default_factory=list, max_length=64)
+    #: Environment values that are not secret.
+    env: dict[str, str] = Field(default_factory=dict)
+    #: Environment values that are: the name, and its secret store reference.
+    secret_env: dict[str, str] = Field(default_factory=dict)
+    cwd: str | None = Field(default=None, max_length=4_096)
+    url: str = Field(default="", max_length=2_048)
+    #: An OAuth client id, for a server that does not register clients itself.
+    client_id: str | None = Field(default=None, max_length=256)
+    enabled: bool = True
+    #: Tools that send, post or delete may run; each still asks.
+    sending: bool = False
+    tools: list[McpToolRecord] = Field(default_factory=list, max_length=500)
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+    @model_validator(mode="after")
+    def reachable(self) -> McpServerRecord:
+        if self.transport == "stdio" and not self.command.strip():
+            raise ValueError("a stdio server needs a command")
+        if self.transport == "http" and not self.url.startswith(
+            ("https://", "http://127.0.0.1", "http://localhost")
+        ):
+            raise ValueError("a remote server must be reached over https")
+        if len(self.env) + len(self.secret_env) > 64:
+            raise ValueError("at most 64 environment values")
+        return self
 
 
 class AgentLimits(StrictModel):
@@ -1140,6 +1258,28 @@ class DesktopSettings(StrictModel):
     #: A system notification when a run of more than a minute ends, or a
     #: research plan waits for review, while Flow is in the background.
     notify_when_done: bool = True
+    #: The global stop key, in Electron's accelerator syntax. It is held only
+    #: while something runs (desktop/electron/activity.cjs).
+    stop_key: str = Field(
+        default="Control+Alt+Shift+S",
+        min_length=3,
+        max_length=60,
+        pattern=r"^(?:(?:Control|Ctrl|Alt|Shift|Super|CommandOrControl)\+){2,3}"
+        r"[A-Z0-9]$",
+    )
+
+
+class AppsSettings(StrictModel):
+    """Work's apps (3.0): computer use, Flow's browser, and MCP connections."""
+
+    #: Look at and act in the user's apps (Windows). Off until turned on.
+    computer_use: bool = False
+    #: Screenshots may be sent to a cloud model: a one-time consent.
+    cloud_screenshots: bool = False
+    #: Flow's own browser, with a profile of its own, for websites.
+    browser: bool = True
+    #: MCP connections. Off stops every server at once.
+    mcp: bool = True
 
 
 class ConversationSettings(StrictModel):
@@ -1218,6 +1358,7 @@ class AppSettings(StrictModel):
     appearance: AppearanceSettings = Field(default_factory=AppearanceSettings)
     desktop: DesktopSettings = Field(default_factory=DesktopSettings)
     chat: ChatSettings = Field(default_factory=ChatSettings)
+    apps: AppsSettings = Field(default_factory=AppsSettings)
     keyboard_shortcuts: dict[str, str] = Field(default_factory=dict)
     updated_at: datetime = Field(default_factory=utc_now)
 
@@ -1316,14 +1457,21 @@ __all__ = [
     "QDRANT_DEFAULT_URL",
     "SEARXNG_DEFAULT_BASE_URL",
     "TAVILY_DEFAULT_BASE_URL",
+    "AccessGrantKind",
+    "AccessGrantLevel",
+    "AccessGrantRecord",
     "ActiveProviderKind",
     "AgentLimits",
     "AppSettings",
     "AppearanceSettings",
+    "AppsSettings",
     "CodeGraphSettings",
     "DesktopSettings",
     "ExecutionProfile",
     "LocalModelSettings",
+    "McpPermission",
+    "McpServerRecord",
+    "McpToolRecord",
     "MemorySecretUpdate",
     "ModelInfo",
     "PermissionCapability",

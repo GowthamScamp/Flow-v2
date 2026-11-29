@@ -1,0 +1,73 @@
+:root {
+  color-scheme: dark;
+  --surface: #1d2127;
+  --text: #eef1f4;
+  --muted: #a9b1bb;
+  --live: #4cc38a;
+  --stop: #e5484d;
+  --stop-text: #ffffff;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--surface);
+  color: var(--text);
+  font:
+    13px/1.2 "Segoe UI",
+    system-ui,
+    sans-serif;
+  user-select: none;
+}
+
+body {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 8px 0 14px;
+  border-radius: 10px;
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--live);
+}
+
+.text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+#stop {
+  flex: none;
+  border: 0;
+  border-radius: 7px;
+  padding: 6px 10px;
+  background: var(--stop);
+  color: var(--stop-text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.key {
+  color: var(--stop-text);
+  opacity: 0.85;
+  font-weight: 400;
+}
+
+.key:empty {
+  display: none;
+}

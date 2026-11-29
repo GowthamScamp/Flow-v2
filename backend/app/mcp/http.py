@@ -1,0 +1,195 @@
+"""A remote MCP server over Streamable HTTP (MCP 2025-06-18).
+
+Each message is a POST to the server's one URL. The answer is either a JSON
+body or an event stream of messages, which ends with the response to the
+request. The server may give a session id at initialisation; every later
+request carries it, with the protocol version, as the spec asks.
+
+A server that needs sign-in answers 401 with where to sign in; the
+``authorize`` callback (mcp/oauth.py) gives a token, and the request is tried
+once more with it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+from collections.abc import AsyncIterator, Awaitable, Callable
+
+import httpx
+
+from .protocol import (
+    MAX_MESSAGE_BYTES,
+    PROTOCOL_VERSION,
+    McpClosed,
+    McpError,
+    Message,
+    decode,
+)
+
+#: Gives a bearer token for the server: the 401's ``WWW-Authenticate`` header
+#: (or None for the first try) in, a token out, or None to go without.
+Authorize = Callable[[str | None], Awaitable[str | None]]
+
+_SESSION_HEADER = "Mcp-Session-Id"
+_VERSION_HEADER = "MCP-Protocol-Version"
+
+
+class AuthorizationRequired(McpError):
+    """The server needs the user to sign in first."""
+
+    def __init__(self, challenge: str) -> None:
+        super().__init__("This server needs you to sign in.")
+        self.challenge = challenge
+
+
+class HttpTransport:
+    def __init__(
+        self,
+        url: str,
+        *,
+        authorize: Authorize | None = None,
+        timeout_s: float = 60.0,
+        client: httpx.AsyncClient | None = None,
+        name: str = "server",
+    ) -> None:
+        if not url.startswith(("https://", "http://127.0.0.1", "http://localhost")):
+            raise McpError("A remote MCP server must be reached over https.")
+        self._url = url
+        self._authorize = authorize
+        self._name = name
+        self._own_client = client is None
+        self._client = client or httpx.AsyncClient(
+            timeout=httpx.Timeout(timeout_s, connect=15.0), follow_redirects=False
+        )
+        self._session_id: str | None = None
+        self._version = PROTOCOL_VERSION
+        self._token: str | None = None
+        self._inbox: asyncio.Queue[Message | None] = asyncio.Queue()
+        self._closed = False
+
+    @property
+    def alive(self) -> bool:
+        return not self._closed
+
+    def set_protocol_version(self, version: str) -> None:
+        self._version = version
+
+    async def start(self) -> None:
+        if self._authorize is not None:
+            self._token = await self._authorize(None)
+
+    async def send(self, message: Message) -> None:
+        if self._closed:
+            raise McpClosed(f"{self._name} is closed.")
+        for attempt in range(2):
+            async with self._client.stream(
+                "POST", self._url, json=message, headers=self._headers()
+            ) as reply:
+                if reply.status_code == 401 and attempt == 0 and self._authorize:
+                    challenge = reply.headers.get("www-authenticate", "")
+                    token = await self._authorize(challenge)
+                    if token is None:
+                        raise AuthorizationRequired(challenge)
+                    self._token = token
+                    continue
+                if reply.status_code == 401:
+                    raise AuthorizationRequired(
+                        reply.headers.get("www-authenticate", "")
+                    )
+                if reply.status_code == 404 and self._session_id is not None:
+                    # The server forgot the session: the connection is over.
+                    self._session_id = None
+                    raise McpClosed(f"{self._name} ended the session.")
+                if reply.status_code >= 400:
+                    raise McpError(f"{self._name} answered HTTP {reply.status_code}.")
+                session = reply.headers.get(_SESSION_HEADER)
+                if session:
+                    self._session_id = session[:256]
+                await self._read_reply(reply)
+                return
+
+    async def messages(self) -> AsyncIterator[Message]:
+        while True:
+            message = await self._inbox.get()
+            if message is None:
+                return
+            yield message
+
+    async def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        if self._session_id is not None:
+            with contextlib.suppress(httpx.HTTPError):
+                await self._client.delete(self._url, headers=self._headers(), timeout=5)
+        await self._inbox.put(None)
+        if self._own_client:
+            await self._client.aclose()
+
+    def kill(self) -> None:
+        self._closed = True
+        self._inbox.put_nowait(None)
+
+    def _headers(self) -> dict[str, str]:
+        headers = {
+            "Accept": "application/json, text/event-stream",
+            _VERSION_HEADER: self._version,
+        }
+        if self._session_id is not None:
+            headers[_SESSION_HEADER] = self._session_id
+        if self._token:
+            headers["Authorization"] = f"Bearer {self._token}"
+        return headers
+
+    async def _read_reply(self, reply: httpx.Response) -> None:
+        kind = reply.headers.get("content-type", "").split(";")[0].strip().lower()
+        if reply.status_code == 202 or not kind:
+            await reply.aread()
+            return
+        if kind == "application/json":
+            body = await _bounded(reply)
+            for message in decode(body):
+                await self._inbox.put(message)
+            return
+        if kind == "text/event-stream":
+            async for data in _events(reply):
+                for message in decode(data):
+                    await self._inbox.put(message)
+            return
+        raise McpError(f"{self._name} answered with {kind[:60]}, not JSON.")
+
+
+async def _bounded(reply: httpx.Response) -> bytes:
+    chunks: list[bytes] = []
+    size = 0
+    async for chunk in reply.aiter_bytes():
+        size += len(chunk)
+        if size > MAX_MESSAGE_BYTES:
+            raise McpError("The server sent a reply larger than 16 MB.")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+async def _events(reply: httpx.Response) -> AsyncIterator[str]:
+    """The ``data`` of each event in an event stream."""
+
+    data: list[str] = []
+    size = 0
+    async for line in reply.aiter_lines():
+        if not line:
+            if data:
+                yield "\n".join(data)
+            data, size = [], 0
+            continue
+        if line.startswith("data:"):
+            piece = line[5:].removeprefix(" ")
+            size += len(piece)
+            if size > MAX_MESSAGE_BYTES:
+                raise McpError("The server sent an event larger than 16 MB.")
+            data.append(piece)
+    if data:
+        yield "\n".join(data)
+
+
+__all__ = ["AuthorizationRequired", "Authorize", "HttpTransport"]

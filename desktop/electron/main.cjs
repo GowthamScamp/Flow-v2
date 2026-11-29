@@ -25,6 +25,7 @@ const {
   ipcMain,
   Notification,
   screen,
+  globalShortcut,
 } = require("electron");
 const { spawn, spawnSync } = require("node:child_process");
 const crypto = require("node:crypto");
@@ -34,6 +35,13 @@ const http = require("node:http");
 const { redactText, createRedactedLineWriter } = require("./log-security.cjs");
 const { saveDiagnostics } = require("./diagnostics.cjs");
 const { startUpdateChecks } = require("./updates.cjs");
+const {
+  DEFAULT_STOP_KEY,
+  createActivityController,
+  keyLabel,
+  watchActivity,
+} = require("./activity.cjs");
+const { createIndicator } = require("./overlay.cjs");
 
 // STORAGE ANCHOR — do not rename to match the product.
 //
@@ -677,7 +685,107 @@ function forceTerminateBackendTree(child) {
   });
 }
 
+// ---- The stop key and the "Flow is using…" indicator (3.0) -----------------
+//
+// The backend streams what it is doing; the stop key is registered only while
+// something runs, and the indicator is shown while computer use drives an app.
+// Both reach the same endpoint, which stops every run at once.
+
+const STOP_KEY = DEFAULT_STOP_KEY;
+/** @type {AbortController | null} */
+let activityWatch = null;
+/** @type {ReturnType<typeof createIndicator> | null} */
+let indicator = null;
+
+async function controlRequest(pathname, body) {
+  const origin = backendOrigin;
+  const token = authToken;
+  if (!origin || !token) throw new Error("the backend is not running");
+  const response = await fetch(`${origin}${pathname}`, {
+    method: "POST",
+    signal: AbortSignal.timeout(2_500),
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify(body || {}),
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.json();
+}
+
+async function requestStopAll(source) {
+  const started = Date.now();
+  try {
+    const summary = await controlRequest("/api/v1/runtime/stop-all");
+    log(`stop-all (${source}) answered in ${Date.now() - started} ms:`, JSON.stringify(summary));
+  } catch (err) {
+    log(`stop-all (${source}) failed:`, err.message);
+  }
+}
+
+function desktopIndicator() {
+  if (!indicator) {
+    indicator = createIndicator({
+      BrowserWindow,
+      screen,
+      ipcMain,
+      onStop: () => void requestStopAll("indicator"),
+      onVisible: (visible) => {
+        controlRequest("/api/v1/runtime/indicator", { visible }).catch((err) =>
+          log("indicator report failed:", err.message),
+        );
+      },
+      log,
+    });
+  }
+  return indicator;
+}
+
+const activity = createActivityController({
+  registerStopKey: () => {
+    try {
+      return globalShortcut.register(STOP_KEY, () => void requestStopAll("stop key"));
+    } catch (err) {
+      log("stop key registration failed:", err.message);
+      return false;
+    }
+  },
+  unregisterStopKey: () => {
+    try {
+      globalShortcut.unregister(STOP_KEY);
+    } catch {
+      // Already gone with the app.
+    }
+  },
+  showIndicator: (appName) => desktopIndicator().show(appName, keyLabel(STOP_KEY)),
+  hideIndicator: () => {
+    if (indicator) indicator.hide();
+  },
+  log,
+});
+
+function startActivityWatch() {
+  stopActivityWatch();
+  const controller = new AbortController();
+  activityWatch = controller;
+  void watchActivity({
+    origin: backendOrigin,
+    token: authToken,
+    signal: controller.signal,
+    onSnapshot: (snapshot) => activity.update(snapshot),
+    onDisconnect: () => activity.reset(),
+    log,
+  });
+}
+
+function stopActivityWatch() {
+  if (activityWatch) {
+    activityWatch.abort();
+    activityWatch = null;
+  }
+  activity.reset();
+}
+
 function stopBackend() {
+  stopActivityWatch();
   if (backendShutdown) return backendShutdown;
   if (!backend || backend.exitCode !== null || backend.signalCode !== null) {
     backend = null;
@@ -858,6 +966,7 @@ async function performBackendRestart() {
   await verifyAuthenticatedTransport(backendOrigin);
   const settings = await authenticatedRequest(backendOrigin, "/api/v1/settings");
   applyDesktopPreferences(settings.desktop);
+  startActivityWatch();
   if (win && !win.isDestroyed()) {
     const rendererReady = waitForRendererReady();
     await Promise.all([win.loadURL(backendOrigin), rendererReady]);
@@ -1051,6 +1160,7 @@ if (hasSingleInstanceLock)
         applyDesktopPreferences(settings.desktop);
         // Only once the app works: an update must never race a failed start.
         startUpdateChecks({ isPackaged, log });
+        startActivityWatch();
         break;
       } catch (err) {
         log(`startup failed (attempt ${attempt}):`, err.message);
@@ -1111,6 +1221,11 @@ ${err.message}`,
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
+});
+
+app.on("will-quit", () => {
+  globalShortcut.unregisterAll();
+  if (indicator) indicator.destroy();
 });
 
 // Belt and braces: the child must never outlive the shell.

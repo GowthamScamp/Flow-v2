@@ -21,7 +21,13 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, runtime_chec
 from .background import BackgroundCommands
 
 if TYPE_CHECKING:
+    from ..access.grants import Grants
+    from ..access.limits import ActionBudget
+    from ..access.taint import Taint
     from ..agent.plan import PlanStore
+    from ..browser.session import BrowserSession
+    from ..computer.desktop import Desktop
+    from ..mcp.manager import McpManager
     from ..memory.vector import VectorStore
     from ..rag.service import LibraryService
     from ..research.sources import SourcePolicy
@@ -165,6 +171,15 @@ class ApprovalRequest:
     # The command prefix "Always allow" would add, worked out by the policy from the
     # command itself. None means this request cannot be allowed for good.
     allow_prefix: str | None = None
+    # Computer use, the browser and apps (3.0, access/policy.py): why this asks
+    # (risk tags), the app or server it is for, a screenshot of the element as
+    # an attachment id, where the request came from, and the grants the card
+    # may offer with its answer ("act_task", "act_always", "take_over", ...).
+    risk_tags: tuple[str, ...] = ()
+    target_app: str | None = None
+    preview_attachment_id: str | None = None
+    source: str | None = None
+    offers: tuple[str, ...] = ()
 
 
 @dataclass
@@ -185,6 +200,10 @@ class ApprovalDecision:
     always_allow: bool = False
     #: What the user told the agent when rejecting.
     note: str | None = None
+    #: Which of the request's ``offers`` the user chose with their answer.
+    grant: str | None = None
+    #: The user chose to do this step themselves ("Take over").
+    take_over: bool = False
 
     @classmethod
     def approve(cls, edited_content: str | None = None) -> ApprovalDecision:
@@ -287,6 +306,16 @@ class ToolContext:
     # ToolResult.images. None when nothing stores images (headless runs): a tool
     # then answers in text alone.
     store_image: Callable[[bytes, str], Awaitable[str]] | None = None
+    # Work's apps (3.0): MCP connections, the user's grants and the chat's taint,
+    # the desktop (computer use) and Flow's browser. None where the mode has none.
+    mcp: McpManager | None = None
+    grants: Grants | None = None
+    taint: Taint | None = None
+    desktop: Desktop | None = None
+    browser: BrowserSession | None = None
+    # One task's runaway limits on the desktop and in the browser
+    # (access/limits.py); made with the task's first action.
+    action_budget: ActionBudget | None = None
     # Per-run research limits from persisted application settings.
     max_sources: int | None = None
     fetch_timeout_seconds: float | None = None
