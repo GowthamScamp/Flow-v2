@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator
 
 from ..rag.limits import MAX_DOCUMENT_BASE64_CHARS
 from ..settings import (
@@ -35,8 +35,18 @@ class SearchProfileTestResult(StrictRequest):
     profile: SearchProfilePublic
 
 
+def _work_is_chat(value: object) -> object:
+    """Work is the 3.0 name of the general mode; it is stored as "chat" until
+    the session schema renames it (PLAN Phase 2)."""
+
+    return "chat" if value == "work" else value
+
+
 class SessionCreate(StrictRequest):
-    mode: Literal["coding", "research", "chat", "skeleton"] = "coding"
+    mode: Annotated[
+        Literal["coding", "research", "chat", "skeleton"],
+        BeforeValidator(_work_is_chat),
+    ] = "coding"
     title: str = Field(default="", max_length=200)
     project_id: str | None = Field(default=None, max_length=64)
     settings: ConversationSettings | None = None
@@ -62,7 +72,9 @@ class ProjectCreate(StrictRequest):
     name: str = Field(min_length=1, max_length=120)
     instructions: str = Field(default="", max_length=16_000)
     #: The mode the project is created from, shown beside its name.
-    origin_mode: Literal["chat", "research", "coding"] = "chat"
+    origin_mode: Annotated[
+        Literal["chat", "research", "coding"], BeforeValidator(_work_is_chat)
+    ] = "chat"
 
 
 class ProjectPatch(StrictRequest):

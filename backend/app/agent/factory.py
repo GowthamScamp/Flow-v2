@@ -43,6 +43,11 @@ from .plan import PlanStore
 from .profiles import CODE, WORK, ProfileEnv, build_profile_loop
 
 if TYPE_CHECKING:
+    from ..access.grants import Grants
+    from ..access.taint import Taint
+    from ..browser.session import BrowserSession
+    from ..computer.desktop import Desktop
+    from ..mcp.manager import McpManager
     from ..memory.vector import VectorStore
     from ..rag.service import LibraryService
 
@@ -92,13 +97,20 @@ def build_general_loop(
     search_provider: SearchProvider | None = None,
     permission_policy: dict[str, str] | None = None,
     approve: ApprovalCallback = _deny_all,
+    mcp: McpManager | None = None,
+    grants: Grants | None = None,
+    taint: Taint | None = None,
+    desktop: Desktop | None = None,
+    browser: BrowserSession | None = None,
 ) -> AgentLoop:
     """The Work profile's loop (agent/profiles/work.py).
 
     ``library`` and ``memory`` are offered as tools only when supplied: a tool
     the model can see but that can never succeed is worse than none.
     ``search_provider`` adds read-only web search and page reading (4.10), under
-    the same ``external_apis`` approval research uses.
+    the same ``external_apis`` approval research uses. ``mcp``, ``grants``,
+    ``taint``, ``desktop`` and ``browser`` are Work's apps (3.0); each group is
+    offered only when its service is given.
     """
 
     return build_profile_loop(
@@ -114,6 +126,11 @@ def build_general_loop(
             search_provider=search_provider,
             permission_policy=permission_policy,
             approve=approve,
+            mcp=mcp,
+            grants=grants,
+            taint=taint,
+            desktop=desktop,
+            browser=browser,
         ),
         llm=llm or build_llm_client(),
     )

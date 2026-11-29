@@ -1607,7 +1607,7 @@ async def delete_document(
 @router.get("/sessions")
 async def sessions(
     limit: int = Query(default=50, ge=1, le=200),
-    mode: Literal["coding", "research", "chat", "skeleton"] | None = None,
+    mode: Literal["coding", "research", "chat", "work", "skeleton"] | None = None,
     cursor: float | None = Query(default=None, gt=0),
     status: Literal["active", "idle"] | None = None,
     project_id: str | None = Query(default=None, max_length=64),
@@ -1617,7 +1617,10 @@ async def sessions(
     belong to a project, which the sidebar lists under the project instead."""
 
     rows = await _store().sessions(1_000, project_id=project_id, in_project=in_project)
-    if mode is not None:
+    if mode == "work":
+        # Work holds what was Chat and Research (3.0).
+        rows = [row for row in rows if row.mode in ("chat", "research")]
+    elif mode is not None:
         rows = [row for row in rows if row.mode == mode]
     if cursor is not None:
         rows = [row for row in rows if row.updated_at < cursor]
