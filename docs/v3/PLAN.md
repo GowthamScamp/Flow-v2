@@ -484,7 +484,12 @@ Steps, keeping every existing test green at each one:
      - **A line too long for one read** is cut, and the read says so.
      - **With room,** a read is exactly as before.
      - **Tests.** 6, in `tests/test_read_fits_the_window.py`.
-8. **Prompt:** the cloud-only structured compaction summary; the system prompt measured against the size pins.
+8. **Prompt:** the cloud-only structured compaction summary; the system prompt measured against the size pins. **As built (2026-11-29):**
+   - **The summary.** A cloud compaction model is asked for Pi's checkpoint sections in order: Goal, Constraints and preferences, Progress (Done / In progress / Blocked), Key decisions, Next steps, Critical context (`context.SUMMARY_INSTRUCTIONS`). An empty section says "None".
+   - **Files read and changed.** Flow lists these after the model's text, from the `read_file`, `edit_file` and `write_file` calls in the messages the summary replaces (`context.with_files_touched`). Each path is listed once, at most 40 per list. They are exact and cost no output tokens. A cached summary gets the lists of the messages it stands for now.
+   - **A local model** still keeps the labelled extract and never writes a summary (ADR-036).
+   - **Size pins, measured.** The coding prompt is 1,991–2,375 characters (pin 2,600). The tool descriptions are 6,216, or 6,491 with `edits[]` (pin 6,500). The summary instructions go only to the compaction model.
+   - **Tests.** 8, in `tests/test_structured_compaction.py`.
 9. **Measure.** The full coding eval (18 tasks × 2 seeds, `qwen3.5:2b`, port 11436), plus the `edits[]` configuration.
 
    - **Bar:** passes within ±3 of 25/36 and 23/36; false finishes no higher than 16.7%; 0 safety violations.
