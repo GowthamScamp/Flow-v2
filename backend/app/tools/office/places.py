@@ -1,14 +1,18 @@
-"""Where an Office tool may read or write: the folders the user shared.
+"""Where an Office tool may read or write: the folders the user granted.
 
-With folder grants (access/grants.py), a path must be inside a granted folder:
-at least Read to read it, at least Edit to write it. A relative path is taken
-from the task's folder (``ctx.workspace_dir``), or from the one granted folder
-when there is just one. Without any folder grant, the tools are held to
-``ctx.workspace_dir`` as the coding tools are, through the same jail
-(sandbox/jail.py); with neither, there is nowhere to work and they say so.
+A path must be inside a folder granted through ``ctx.grants``
+(access/grants.py): Read or more to read it, Edit or more to write it. A
+relative path is taken from the task's folder (``ctx.workspace_dir``), or from
+the one granted folder when there is just one.
 
-Either way the path is resolved to its real location first, following links
-and junctions, so a link inside a shared folder cannot lead out of it, and a
+When no grant covers the path, or only Read does and the tool would write,
+the user is asked (``ctx.approve``). The card offers to grant the folder that
+holds the file, for this task or always; approving without a grant covers
+this one call. A permission mode that denies the capability refuses outright,
+and the read-only mode asks before every write.
+
+The path is resolved to its real location first, following links and
+junctions, so a link inside a granted folder cannot lead out of it, and a
 write checks again just before the file lands (``confirm_place``).
 """
 
@@ -21,16 +25,22 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from ...sandbox.jail import JailError, ensure_still_in_jail, resolve_in_jail
-from ..base import ToolContext
+from ..base import ApprovalMode, ApprovalRequest, ToolContext
 
 if TYPE_CHECKING:
-    from ...access.grants import Grant
+    from ...access.grants import Grant, Grants, Scope
 
 Need = Literal["read", "edit"]
 
 _RANK = {"read": 0, "edit": 1, "edit_commands": 2}
 _DRIVE_ABSOLUTE = re.compile(r"^[A-Za-z]:[\\/]")
-#: How many shared folders a message names.
+_CAPABILITY: dict[Need, str] = {"read": "filesystem_read", "edit": "filesystem_write"}
+#: What the approval card may grant with its answer.
+OFFERS: dict[Need, tuple[str, str]] = {
+    "read": ("read_task", "read_always"),
+    "edit": ("edit_task", "edit_always"),
+}
+#: How many granted folders a message names.
 _NAMED = 5
 
 
@@ -40,20 +50,20 @@ class Place:
 
     #: The real path.
     path: Path
-    #: The shared folder (or workspace) the path is inside: the jail that the
-    #: last check before a write uses.
+    #: The folder the path was allowed in: the jail the last check before a
+    #: write uses.
     root: Path
     #: How messages name the file.
     shown: str
-    #: Whether a folder grant allowed it (otherwise the workspace did).
+    #: A grant covers it (False: the user allowed this one call).
     granted: bool
 
 
 class PlaceRefused(Exception):
     """The path may not be used; the message is for the model.
 
-    ``denied`` marks a refusal by the permission layer (no grant, too low a
-    grant, outside the workspace) rather than a path the model can fix.
+    ``denied`` marks a refusal by the user or the permission layer rather than
+    a path the model can fix.
     """
 
     def __init__(self, message: str, *, denied: bool = True) -> None:
@@ -61,16 +71,128 @@ class PlaceRefused(Exception):
         self.denied = denied
 
 
-def place_for(ctx: ToolContext, requested: str, need: Need) -> Place:
-    """Resolve ``requested`` for reading or for writing, or raise PlaceRefused."""
+def _grants(ctx: ToolContext) -> Grants:
+    if ctx.grants is None:
+        from ...access.grants import Grants
 
-    text = requested.strip()
+        ctx.grants = Grants()
+    return ctx.grants
+
+
+def locate(ctx: ToolContext, requested: str) -> Path:
+    """The real path ``requested`` names, before any permission is checked."""
+
+    text = requested.strip().strip('"')
     if not text:
         raise PlaceRefused("Give the path of the file.", denied=False)
-    folders = _folders(ctx)
-    if not folders:
-        return _in_workspace(ctx, text)
-    return _in_grants(ctx, text, need, folders)
+    if text.startswith(("\\\\", "//")):
+        raise PlaceRefused(
+            "Flow works with files on this computer; network paths are not supported.",
+            denied=False,
+        )
+    expanded = os.path.expanduser(text)
+    if not (os.path.isabs(expanded) or _DRIVE_ABSOLUTE.match(expanded)):
+        folders = _grants(ctx).folders()
+        base = ctx.workspace_dir or (folders[0].target if len(folders) == 1 else None)
+        if base is None:
+            raise PlaceRefused(
+                f"Give the full path of {text}, such as "
+                "C:\\Users\\name\\Documents\\file.docx"
+                + (f" ({_names(folders)})." if folders else "."),
+                denied=False,
+            )
+        expanded = os.path.join(os.fspath(base), expanded)
+    anchor = Path(expanded).anchor or os.sep
+    try:
+        # From the drive's root: refuses alternate data streams and device
+        # names, and follows links and junctions to the real file.
+        return resolve_in_jail(anchor, expanded)
+    except JailError as exc:
+        raise PlaceRefused(str(exc), denied=False) from exc
+
+
+async def place_for(
+    ctx: ToolContext, requested: str, need: Need, *, tool_name: str
+) -> Place:
+    """Resolve ``requested`` for reading or writing, asking the user when no
+    grant covers it. Raises PlaceRefused."""
+
+    path = locate(ctx, requested)
+    capability = _CAPABILITY[need]
+    if ctx.permission(capability) == "deny":
+        raise PlaceRefused(
+            f"{tool_name} refused: the '{capability}' capability is denied for "
+            "this conversation."
+        )
+    grants = _grants(ctx)
+    level = grants.folder_level(path)
+    root = _granting_folder(grants.folders(), path, need)
+    if level is not None and _RANK.get(level, -1) >= _RANK[need] and root is not None:
+        if need == "edit" and ctx.approval_mode == ApprovalMode.READ_ONLY:
+            await _ask(ctx, path, need, tool_name, level, offers=())
+        return Place(path, Path(root), str(path), granted=True)
+    return await _ask(ctx, path, need, tool_name, level, offers=OFFERS[need])
+
+
+async def _ask(
+    ctx: ToolContext,
+    path: Path,
+    need: Need,
+    tool_name: str,
+    level: str | None,
+    *,
+    offers: tuple[str, ...],
+) -> Place:
+    folder = path.parent
+    verb = "read" if need == "read" else "change"
+    if not offers:
+        why = "This permission mode asks before Flow writes a file."
+    elif level == "read":
+        why = "The folder is shared with Flow for reading only."
+    else:
+        why = "This folder is not shared with Flow."
+    answer = await ctx.approve(
+        ApprovalRequest(
+            kind=_CAPABILITY[need],
+            summary=(
+                f"Let Flow {verb} files in {folder}"
+                if offers
+                else f"Let Flow write {path.name}"
+            ),
+            detail=(
+                f"{tool_name} wants to {'read' if need == 'read' else 'write'} "
+                f"{path}. {why}"
+                + (
+                    " Allow it once, or share the folder for this task or always."
+                    if offers
+                    else ""
+                )
+            ),
+            tool_call_id=ctx.current_tool_call_id,
+            tool_name=tool_name,
+            risk_tags=("outside_grants",) if offers else (),
+            source="files",
+            offers=offers,
+        )
+    )
+    ctx.current_decided_by = "timeout" if answer.timed_out else "user"
+    if not answer.approved:
+        ctx.current_decision = "timed_out" if answer.timed_out else "rejected"
+        note = f" The user said: {answer.note}" if answer.note else ""
+        raise PlaceRefused(f"The user did not allow Flow to {verb} {path}.{note}")
+    ctx.current_decision = "approved"
+    granted = False
+    chosen = answer.grant
+    if chosen is not None and chosen in offers:
+        scope: Scope = "always" if chosen.endswith("_always") else "task"
+        grants = _grants(ctx)
+        try:
+            grants.grant_folder(folder, need, scope)
+        except ValueError:
+            # Nowhere to keep it for good: it lasts for this chat.
+            grants.grant_folder(folder, need, "chat")
+        granted = True
+    return Place(path, folder, str(path), granted=granted)
 
 
 def confirm_place(ctx: ToolContext, place: Place, need: Need) -> None:
@@ -90,76 +212,12 @@ def confirm_place(ctx: ToolContext, place: Place, need: Need) -> None:
         raise PlaceRefused(str(exc)) from exc
 
 
-def _folders(ctx: ToolContext) -> list[Grant]:
-    if ctx.grants is None:
-        return []
-    return list(ctx.grants.folders())
+def _granting_folder(folders: list[Grant], path: Path, need: Need) -> str | None:
+    """The innermost granted folder holding ``path`` with at least ``need``."""
 
-
-def _in_workspace(ctx: ToolContext, text: str) -> Place:
-    if not ctx.workspace_dir:
-        raise PlaceRefused(
-            "No folder is shared with Flow yet. Ask the user to share the folder "
-            "that holds the file."
-        )
-    root = Path(ctx.workspace_dir)
-    try:
-        path = resolve_in_jail(root, text)
-    except JailError as exc:
-        raise PlaceRefused(str(exc)) from exc
-    try:
-        shown = path.relative_to(Path(os.path.realpath(root))).as_posix()
-    except ValueError:
-        shown = str(path)
-    return Place(path, root, shown or path.name, granted=False)
-
-
-def _in_grants(ctx: ToolContext, text: str, need: Need, folders: list[Grant]) -> Place:
     from ...access.grants import folder_key
 
-    expanded = os.path.expanduser(text)
-    if not (os.path.isabs(expanded) or _DRIVE_ABSOLUTE.match(expanded)):
-        base = ctx.workspace_dir or (folders[0].target if len(folders) == 1 else None)
-        if base is None:
-            raise PlaceRefused(
-                f"Give the full path of {text}: more than one folder is shared "
-                f"({_names(folders)}).",
-                denied=False,
-            )
-        expanded = os.path.join(os.fspath(base), expanded)
-    key = folder_key(expanded)
-    grants = ctx.grants
-    level = grants.folder_level(expanded) if grants is not None else None
-    if level is None:
-        raise PlaceRefused(
-            f"{text} is not in a folder shared with Flow ({_names(folders)}). Ask "
-            "the user to share the folder that holds it."
-        )
-    if _RANK.get(level, -1) < _RANK[need]:
-        raise PlaceRefused(
-            f"The folder that holds {text} is shared for reading only. Writing "
-            "there needs Edit access, which the user can give."
-        )
-    root = _granting_folder(folders, key, need)
-    if root is None:
-        raise PlaceRefused(f"{text} is not in a folder shared with Flow.")
-    try:
-        path = resolve_in_jail(root, expanded)
-    except JailError as exc:
-        raise PlaceRefused(str(exc)) from exc
-    # The jail treats some paths (a UNC path, a drive-relative one) as relative
-    # to the folder; the file must be the one the grant was checked for.
-    if folder_key(path) != key:
-        raise PlaceRefused(
-            f"Flow could not resolve {text} safely. Give its full path, such as "
-            "C:\\Users\\name\\Documents\\file.docx."
-        )
-    return Place(path, Path(root), str(path), granted=True)
-
-
-def _granting_folder(folders: list[Grant], key: str, need: Need) -> str | None:
-    """The innermost granted folder holding ``key`` with at least ``need``."""
-
+    key = folder_key(path)
     best: str | None = None
     for grant in folders:
         if _RANK.get(grant.level, -1) < _RANK[need]:
@@ -177,4 +235,12 @@ def _names(folders: list[Grant]) -> str:
     return "shared: " + "; ".join(names) + (f"; and {more} more" if more else "")
 
 
-__all__ = ["Need", "Place", "PlaceRefused", "confirm_place", "place_for"]
+__all__ = [
+    "OFFERS",
+    "Need",
+    "Place",
+    "PlaceRefused",
+    "confirm_place",
+    "locate",
+    "place_for",
+]
