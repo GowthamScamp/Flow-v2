@@ -172,6 +172,8 @@ async def test_only_a_work_conversation_outside_a_demo_gets_apps(
     assert apps.mcp is not None and apps.grants is not None and apps.taint is not None
     assert apps.skills is not None
     assert [skill.name for skill in apps.skills.list()] == ["invoices"]
+    # The built-in connectors reach the manager; none starts until used.
+    assert set(apps.mcp._builtins) >= {"outlook", "teams"}
     # Flow's browser is made, and nothing starts until a page is opened.
     from app.browser.session import get_browser
 

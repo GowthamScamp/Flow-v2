@@ -410,6 +410,20 @@ async def _work_apps(
     skills: SkillLibrary | None = None
     with reported_failure("loading skills", expected=(OSError,)):
         skills = await asyncio.to_thread(_SkillLibrary.load)
+    from .connectors import builtin_servers
+
+    def client_id_for(connector_id: str) -> str | None:
+        # Read when the connector's server starts, so a new app id applies.
+        record = next(
+            (
+                r
+                for r in settings_service.store.list_mcp_servers()
+                if r.id == connector_id
+            ),
+            None,
+        )
+        return record.client_id if record is not None else None
+
     apps = (await asyncio.to_thread(settings_service.get_settings)).apps
     browser: BrowserSession | None = None
     if apps.browser:
@@ -418,7 +432,12 @@ async def _work_apps(
 
         browser = get_browser()
     return _WorkApps(
-        mcp=get_mcp_manager(settings_service),
+        mcp=get_mcp_manager(
+            settings_service,
+            builtins=builtin_servers(
+                settings_service.secrets, client_ids=client_id_for
+            ),
+        ),
         grants=_Grants(settings_service.store),
         taint=_Taint(),
         skills=skills,
