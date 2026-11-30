@@ -211,7 +211,8 @@ async def read_port_file(
         try:
             return parse_port_file(target.read_text(encoding="utf-8"))
         except FileNotFoundError:
-            pass
+            # Not written yet: keep waiting.
+            problem = "it did not say where it listens"
         except (OSError, ValueError, UnicodeDecodeError) as exc:
             # Read while still being written: try again.
             problem = str(exc)

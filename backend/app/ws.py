@@ -414,7 +414,7 @@ async def _work_apps(
     browser: BrowserSession | None = None
     if apps.browser:
         # Making it starts nothing: Edge starts on the first page.
-        from .browser.runtime import get_browser
+        from .browser.session import get_browser
 
         browser = get_browser()
     return _WorkApps(

@@ -44,12 +44,12 @@ def _fresh_runtime() -> Iterator[None]:
         runtime._UNHOOK()
     runtime._MANAGER = None
     runtime._UNHOOK = None
-    from app.browser import runtime as browser_runtime
+    from app.browser import session as browser_session
 
-    if browser_runtime._UNHOOK is not None:
-        browser_runtime._UNHOOK()
-    browser_runtime._BROWSER = None
-    browser_runtime._UNHOOK = None
+    if browser_session._UNREGISTER is not None:
+        browser_session._UNREGISTER()
+    browser_session._BROWSER = None
+    browser_session._UNREGISTER = None
 
 
 def _skill(root: Path, name: str) -> None:
@@ -173,7 +173,7 @@ async def test_only_a_work_conversation_outside_a_demo_gets_apps(
     assert apps.skills is not None
     assert [skill.name for skill in apps.skills.list()] == ["invoices"]
     # Flow's browser is made, and nothing starts until a page is opened.
-    from app.browser.runtime import get_browser
+    from app.browser.session import get_browser
 
     assert apps.browser is get_browser()
 
@@ -194,16 +194,16 @@ async def test_the_browser_switch_in_settings_leaves_the_browser_out(
 @pytest.mark.asyncio
 async def test_the_stop_key_and_shutdown_reach_the_browser() -> None:
     from app import stop_all
-    from app.browser import runtime as browser_runtime
+    from app.browser import session as browser_session
 
     before = len(stop_all._HOOKS)
-    browser = browser_runtime.get_browser()
-    assert browser_runtime.get_browser() is browser
+    browser = browser_session.get_browser()
+    assert browser_session.get_browser() is browser
     assert len(stop_all._HOOKS) == before + 1
 
-    await browser_runtime.shutdown_browser()
+    await browser_session.shutdown_browser()
 
-    assert browser_runtime._BROWSER is None and len(stop_all._HOOKS) == before
+    assert browser_session._BROWSER is None and len(stop_all._HOOKS) == before
 
 
 # ---- the Work profile ------------------------------------------------------------

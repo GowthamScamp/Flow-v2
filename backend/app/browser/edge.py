@@ -737,8 +737,9 @@ class EdgeBrowser:
                 )
             return
         except NavigationError:
-            # A name that does not resolve fails in the browser as well.
-            pass
+            # A name that does not resolve fails in the browser as well: let it
+            # report that itself.
+            logger.debug("Flow's browser could not resolve %s", url[:200])
         with contextlib.suppress(BrowserError):
             await client.send(
                 "Fetch.continueRequest", {"requestId": request_id}, session_id=session
