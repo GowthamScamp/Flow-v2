@@ -6,9 +6,10 @@ Sending: ``send_chat_message`` and ``send_channel_message``, named so that
 ``app.mcp.catalog.acts_outward`` keeps them behind the Sending switch, where
 each one asks the user first.
 
-Reading channel messages needs the ``ChannelMessage.Read.All`` permission,
-which an organisation's admin must consent to; without it Graph answers 403
-and the tool says so.
+Reading channel posts needs ``ChannelMessage.Read.All``, which only an
+organisation's admin can consent to. It is not asked for when signing in, so
+anyone can sign in and use chats; where an admin has allowed it, the channel
+tools work, and elsewhere Graph answers 403 and they say so plainly.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from .api import Api, ApiSession, ConnectorSpec
 from .base import (
     BODY_CHARS,
     LIST_CHARS,
+    ApiError,
     BadArguments,
     get,
     id_arg,
@@ -45,13 +47,26 @@ SCOPES = (
     "ChatMessage.Send",
     "Team.ReadBasic.All",
     "Channel.ReadBasic.All",
-    "ChannelMessage.Read.All",
     "ChannelMessage.Send",
 )
 #: How many teams list_channels reads the channels of.
 MAX_TEAMS = 20
 #: The longest message Flow sends.
 MAX_SEND_CHARS = 20_000
+#: What a channel tool says when Graph answers 403.
+CHANNELS_NEED_ADMIN = "Reading channels needs your organisation's admin to allow it."
+
+
+async def _channel_get(s: ApiSession, url: str, params: dict[str, Any]) -> Any:
+    """A channel read; a 403 is the missing admin consent, said plainly."""
+
+    try:
+        return await s.get(url, params=params)
+    except ApiError as exc:
+        if exc.status == 403:
+            raise ApiError(CHANNELS_NEED_ADMIN, status=403) from None
+        raise
+
 
 _CHAT_KINDS = {"oneOnOne": "chat", "group": "group chat", "meeting": "meeting chat"}
 
@@ -141,8 +156,8 @@ async def read_chat(s: ApiSession, args: dict[str, Any]) -> str:
 
 async def list_channels(s: ApiSession, args: dict[str, Any]) -> str:
     teams = items(
-        await s.get(
-            f"{GRAPH}/me/joinedTeams", params={"$select": "id,displayName,description"}
+        await _channel_get(
+            s, f"{GRAPH}/me/joinedTeams", {"$select": "id,displayName,description"}
         )
     )
     if not teams:
@@ -152,9 +167,10 @@ async def list_channels(s: ApiSession, args: dict[str, Any]) -> str:
         team_id = str(team.get("id") or "")
         name = one_line(team.get("displayName"), 120) or "(unnamed team)"
         channels = items(
-            await s.get(
+            await _channel_get(
+                s,
                 f"{GRAPH}/teams/{path_part(team_id)}/channels",
-                params={"$select": "id,displayName"},
+                {"$select": "id,displayName"},
             )
         )
         lines = [f"Team {name} (team id: {team_id})"]
@@ -175,9 +191,10 @@ async def read_channel(s: ApiSession, args: dict[str, Any]) -> str:
     team_id = id_arg(args, "team_id")
     channel_id = id_arg(args, "channel_id")
     top = int_arg(args, "top", default=20, low=1, high=50)
-    data = await s.get(
+    data = await _channel_get(
+        s,
         f"{GRAPH}/teams/{path_part(team_id)}/channels/{path_part(channel_id)}/messages",
-        params={"$top": top},
+        {"$top": top},
     )
     blocks = _messages(items(data), BODY_CHARS // 4)
     if not blocks:

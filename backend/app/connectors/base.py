@@ -48,7 +48,14 @@ class SignInFailed(ConnectorError):
 
 
 class ApiError(ConnectorError):
-    """The service refused, failed, throttled, or could not be reached."""
+    """The service refused, failed, throttled, or could not be reached.
+
+    ``status`` is the HTTP status the service answered, when it answered.
+    """
+
+    def __init__(self, message: str, *, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 class BadArguments(ConnectorError):

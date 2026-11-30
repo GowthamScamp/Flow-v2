@@ -226,7 +226,7 @@ class ApiSession:
                     f"Try again in {max(1, math.ceil(wait))} s."
                 )
             if reply.status_code >= 400:
-                raise ApiError(describe(service, reply))
+                raise ApiError(describe(service, reply), status=reply.status_code)
             if len(reply.content) > MAX_REPLY_BYTES:
                 raise ApiError(f"{service} sent a reply too large to read.")
             if reply.status_code in (202, 204) or not reply.content.strip():

@@ -7,6 +7,7 @@ from datetime import UTC
 import pytest
 
 from app.connectors import base
+from app.connectors.teams import CHANNELS_NEED_ADMIN, SCOPES
 from tests.connectors.fakes import TOKEN, bearer, reply, rig, sent_json
 
 GRAPH = "https://graph.microsoft.com/v1.0"
@@ -128,8 +129,32 @@ async def test_read_channel_says_when_admin_consent_is_missing() -> None:
         "/v1.0/teams/team-1/channels/19:ux@thread.tacv2/messages"
     )
     assert result.is_error
-    assert result.text.startswith("Teams refused: Missing role permissions.")
+    assert result.text == (
+        "Reading channels needs your organisation's admin to allow it."
+    )
     assert TOKEN not in result.text
+
+
+async def test_list_channels_says_the_same_on_a_403() -> None:
+    refused = reply({"error": {"code": "Forbidden", "message": "no"}}, 403)
+    async with rig("teams", refused) as r:
+        result = await r.call("list_channels")
+
+    assert result.is_error and result.text == CHANNELS_NEED_ADMIN
+
+
+async def test_other_failures_keep_their_own_words() -> None:
+    async with rig("teams", reply({"error": {"message": "gone"}}, 404)) as r:
+        result = await r.call(
+            "read_channel", team_id="team-1", channel_id="19:ux@thread.tacv2"
+        )
+
+    assert result.is_error and result.text.startswith("Teams found nothing there")
+
+
+def test_signing_in_never_asks_for_admin_only_permissions() -> None:
+    assert "ChannelMessage.Read.All" not in SCOPES
+    assert {"Chat.Read", "ChatMessage.Send", "ChannelMessage.Send"} <= set(SCOPES)
 
 
 async def test_sending_posts_plain_text_and_says_where_it_went() -> None:
