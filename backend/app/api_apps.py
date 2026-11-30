@@ -65,6 +65,7 @@ from .settings.models import (
 from .settings.store import MAX_MCP_SERVERS
 
 if TYPE_CHECKING:
+    from .mcp.oauth import OAuthClient
     from .mcp.protocol import McpTool
 
 router = APIRouter(prefix="/api/v1/apps", dependencies=[Depends(require_http_auth)])
@@ -312,6 +313,13 @@ class McpDiscovery(_Response):
     pins: dict[str, str] = Field(default_factory=dict)
 
 
+class McpSignIn(_Response):
+    """How signing in to a remote server went. No token is ever returned."""
+
+    ok: bool
+    message: str
+
+
 class McpReviewAccept(_Request):
     """Accept the tools the user was shown, by their pins."""
 
@@ -349,6 +357,31 @@ def http_client() -> httpx.AsyncClient | None:
     its own. Tests put one over ``httpx.MockTransport`` here."""
 
     return None
+
+
+def open_sign_in_page(url: str) -> object:
+    """Open a server's sign-in page in the user's own browser, where they
+    sign in themselves. Tests replace it."""
+
+    import webbrowser
+
+    return webbrowser.open(url)
+
+
+def _oauth_client(
+    record: McpServerRecord, secrets: SecretStore, client: httpx.AsyncClient | None
+) -> OAuthClient:
+    from .mcp.oauth import OAuthClient as _OAuthClient
+    from .mcp.runtime import oauth_reference
+
+    return _OAuthClient(
+        record.url,
+        secrets_store=secrets,
+        reference=oauth_reference(record.id, secrets),
+        client_id=record.client_id,
+        open_browser=open_sign_in_page,
+        http=client,
+    )
 
 
 def _lock(server_id: str) -> asyncio.Lock:
@@ -607,11 +640,22 @@ def _secret_env(record: McpServerRecord, secrets: SecretStore) -> dict[str, str]
     return values
 
 
+def _remote_client() -> httpx.AsyncClient:
+    return http_client() or httpx.AsyncClient(
+        timeout=httpx.Timeout(60.0, connect=15.0), follow_redirects=False
+    )
+
+
 async def _list_tools(
-    record: McpServerRecord, secret_env: dict[str, str]
+    record: McpServerRecord, secret_env: dict[str, str], secrets: SecretStore
 ) -> tuple[list[McpTool], str]:
     """Connect, list the tools, and always close. Returns the tools and what
-    the server calls itself."""
+    the server calls itself.
+
+    A remote server is reached with the user's sign-in when one is kept. It
+    never starts a sign-in: a server that still answers 401 is reported as
+    needing one, and the user signs in with ``sign_in_mcp_server``.
+    """
 
     from .mcp.http import HttpTransport
     from .mcp.session import ClientSession, Transport
@@ -628,8 +672,15 @@ async def _list_tools(
             name=record.name,
         )
     elif record.transport == "http":
-        client = http_client()
-        transport = HttpTransport(record.url, client=client, name=record.name)
+        client = _remote_client()
+        oauth = _oauth_client(record, secrets, client)
+
+        async def kept_only(challenge: str | None) -> str | None:
+            return None if challenge is not None else await oauth.token(None)
+
+        transport = HttpTransport(
+            record.url, client=client, authorize=kept_only, name=record.name
+        )
     else:
         raise _Unreachable(
             f"{record.name} is built into Flow; there is nothing to check."
@@ -798,14 +849,14 @@ async def discover_mcp_server(server_id: ServerId) -> McpDiscovery:
         try:
             secret_env = await asyncio.to_thread(_secret_env, record, service.secrets)
             secret_values = list(secret_env.values())
-            tools, server_name = await _list_tools(record, secret_env)
+            tools, server_name = await _list_tools(record, secret_env, service.secrets)
         except AuthorizationRequired:
             return McpDiscovery(
                 ok=False,
                 sign_in_required=True,
                 message=(
-                    f"{record.name} needs you to sign in. Flow cannot sign in to "
-                    "remote servers from Settings yet."
+                    f"{record.name} needs you to sign in. Choose Sign in, finish "
+                    "in your browser, then check the server again."
                 ),
             )
         except TimeoutError:
@@ -833,6 +884,83 @@ async def discover_mcp_server(server_id: ServerId) -> McpDiscovery:
         )
         _DISCOVERIES[record.id] = discovery
         return _discovery_view(record, discovery)
+
+
+#: Servers with a sign-in under way, so a second click opens no second page.
+_SIGNING_IN: set[str] = set()
+
+
+@router.post("/mcp/servers/{server_id}/sign-in", response_model=McpSignIn)
+async def sign_in_mcp_server(server_id: ServerId) -> McpSignIn:
+    """Sign in to a remote server.
+
+    Flow asks the server where to sign in, opens that page in the user's own
+    browser, and waits (up to five minutes) for them to finish there. The
+    tokens are kept in the system's credential store, where the server's
+    connections find them; they are never returned or logged.
+    """
+
+    service = get_settings_service()
+    try:
+        record = await asyncio.to_thread(_server_record, service, server_id)
+    except Exception as exc:
+        raise _http_error(exc) from exc
+    if record.transport != "http":
+        raise _conflict(f"{record.name} is not a remote server, so it has no sign-in.")
+    if record.id in _SIGNING_IN:
+        raise _conflict(f"Signing in to {record.name} is already under way.")
+    from .mcp.oauth import SignInError
+    from .mcp.protocol import CLIENT_INFO, PROTOCOL_VERSION, request
+
+    _SIGNING_IN.add(record.id)
+    client = _remote_client()
+    try:
+        oauth = _oauth_client(record, service.secrets, client)
+        headers = {
+            "Accept": "application/json, text/event-stream",
+            "MCP-Protocol-Version": PROTOCOL_VERSION,
+        }
+        kept = await oauth.token(None)
+        if kept:
+            headers["Authorization"] = f"Bearer {kept}"
+        probe = request(
+            0,
+            "initialize",
+            {
+                "protocolVersion": PROTOCOL_VERSION,
+                "capabilities": {},
+                "clientInfo": CLIENT_INFO,
+            },
+        )
+        try:
+            reply = await client.post(
+                record.url, json=probe, headers=headers, timeout=DISCOVER_TIMEOUT_S
+            )
+        except httpx.HTTPError as exc:
+            return McpSignIn(
+                ok=False, message=f"Flow could not reach {record.name}: {exc}"
+            )
+        if reply.status_code != 401:
+            message = (
+                f"You are signed in to {record.name}."
+                if kept
+                else f"{record.name} does not need you to sign in."
+            )
+            return McpSignIn(ok=True, message=message)
+        try:
+            await oauth.token(reply.headers.get("www-authenticate", ""))
+        except SignInError as exc:
+            return McpSignIn(ok=False, message=str(exc))
+        except httpx.HTTPError as exc:
+            return McpSignIn(
+                ok=False, message=f"Flow could not reach the sign-in server: {exc}"
+            )
+    finally:
+        _SIGNING_IN.discard(record.id)
+        with contextlib.suppress(Exception):
+            await client.aclose()
+    await _record_audit("mcp_server_signed_in", server=record.id)
+    return McpSignIn(ok=True, message=f"Signed in to {record.name}.")
 
 
 @router.put("/mcp/servers/{server_id}", response_model=McpServerView)
@@ -978,7 +1106,8 @@ async def delete_mcp_server(server_id: ServerId) -> Response:
     from .mcp.runtime import oauth_reference
 
     # Its secret values, and its sign-in when it had one.
-    for reference in (*record.secret_env.values(), oauth_reference(server_id)):
+    signed_in = oauth_reference(server_id, service.secrets)
+    for reference in (*record.secret_env.values(), signed_in):
         try:
             await asyncio.to_thread(service.secrets.delete, reference)
         except SecretStoreError:

@@ -102,11 +102,14 @@ class _Configs:
         self._read_at = 0.0
 
 
-def oauth_reference(server_id: str) -> str:
-    """Where a remote server's sign-in is kept: the system's credential store,
-    under a name of the server's own, so it outlives this Flow process."""
+def oauth_reference(server_id: str, secrets: SecretStore) -> str:
+    """Where a remote server's sign-in is kept, under a name of the server's
+    own: the system's credential store when there is one, so it outlives this
+    Flow process, else this process's memory. Either way the name is one the
+    store keeps values under, so every part of Flow finds the same tokens."""
 
-    return f"keyring:mcp-oauth-{server_id}"
+    kind = "keyring" if secrets.durable else "memory"
+    return f"{kind}:mcp-oauth-{server_id}"
 
 
 def _authorizer(service: SettingsService) -> Callable[[ServerConfig], Authorize | None]:
@@ -127,7 +130,7 @@ def _authorizer(service: SettingsService) -> Callable[[ServerConfig], Authorize 
             client = OAuthClient(
                 config.url,
                 secrets_store=service.secrets,
-                reference=oauth_reference(config.id),
+                reference=oauth_reference(config.id, service.secrets),
                 client_id=client_id,
             )
             held = ((config.url, client_id), client)

@@ -119,7 +119,10 @@ def test_a_remote_server_keeps_one_sign_in_under_its_own_name(
     first, second = authorize(remote), authorize(remote)
 
     assert first is not None and first == second
-    assert runtime.oauth_reference("remote") == "keyring:mcp-oauth-remote"
+    # A store that keeps nothing past the process keeps it in memory.
+    assert runtime.oauth_reference("remote", service.secrets) == (
+        "memory:mcp-oauth-remote"
+    )
     moved = ServerConfig(
         id="remote", name="Remote", transport="http", url="https://y.example.com/mcp"
     )

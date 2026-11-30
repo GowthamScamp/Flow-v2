@@ -39,7 +39,7 @@ def test_schema_v1_database_migrates_search_profiles_without_losing_data(tmp_pat
         connection.execute("PRAGMA user_version = 1")
 
     migrated = SettingsStore(db_path)
-    assert SCHEMA_VERSION == 15
+    assert SCHEMA_VERSION == 17
     assert migrated.schema_version == SCHEMA_VERSION
     assert migrated.get_provider("local").name == "Local"
     assert migrated.list_search_profiles() == []

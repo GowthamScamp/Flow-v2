@@ -7,11 +7,13 @@ its pipes, run with this interpreter, and a remote server behind
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
@@ -618,6 +620,139 @@ def test_a_remote_server_that_needs_sign_in_says_so(apps_api, monkeypatch):
     body = client.post(f"/api/v1/apps/mcp/servers/{server['id']}/discover").json()
     assert body["ok"] is False
     assert body["sign_in_required"] is True
+
+
+def _signed_in_remote(monkeypatch, *, token: str = "tok-1") -> list[str]:
+    """A remote server behind sign-in, its authorization server, and a fake
+    browser that finishes the sign-in on the loopback listener. Returns the
+    pages the browser was asked to open."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url.endswith("/.well-known/oauth-protected-resource"):
+            return httpx.Response(
+                200, json={"authorization_servers": ["https://a.test"]}
+            )
+        if url == "https://a.test/.well-known/oauth-authorization-server":
+            return httpx.Response(
+                200,
+                json={
+                    "authorization_endpoint": "https://a.test/authorize",
+                    "token_endpoint": "https://a.test/token",
+                    "registration_endpoint": "https://a.test/register",
+                },
+            )
+        if url == "https://a.test/register":
+            return httpx.Response(201, json={"client_id": "flow"})
+        if url == "https://a.test/token":
+            return httpx.Response(200, json={"access_token": token, "expires_in": 3600})
+        if request.method == "DELETE":
+            return httpx.Response(200)
+        if request.headers.get("authorization") != f"Bearer {token}":
+            return httpx.Response(
+                401,
+                headers={
+                    "www-authenticate": (
+                        'Bearer resource_metadata="https://locked.test/'
+                        '.well-known/oauth-protected-resource"'
+                    )
+                },
+            )
+        message = json.loads(request.content)
+        if "id" not in message:
+            return httpx.Response(202)
+        if message["method"] == "initialize":
+            result = {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "locked"},
+            }
+        else:
+            result = {"tools": TOOLS}
+        return httpx.Response(
+            200, json={"jsonrpc": "2.0", "id": message["id"], "result": result}
+        )
+
+    _remote(monkeypatch, handler)
+    opened: list[str] = []
+
+    async def answer(url: str) -> None:
+        query = {k: v[0] for k, v in parse_qs(urlsplit(url).query).items()}
+        redirect = urlsplit(query["redirect_uri"])
+        reader, writer = await asyncio.open_connection("127.0.0.1", redirect.port)
+        writer.write(
+            f"GET /callback?code=c&state={query['state']} HTTP/1.1\r\n\r\n".encode()
+        )
+        await writer.drain()
+        await reader.read()
+        writer.close()
+
+    def browser(url: str) -> bool:
+        opened.append(url)
+        asyncio.get_running_loop().create_task(answer(url))
+        return True
+
+    monkeypatch.setattr(api_apps, "open_sign_in_page", browser)
+    return opened
+
+
+def test_signing_in_to_a_remote_server_lets_it_be_checked(apps_api, monkeypatch):
+    client, _ = apps_api
+    opened = _signed_in_remote(monkeypatch)
+    server = _add(
+        client,
+        {"name": "Locked", "transport": "http", "url": "https://locked.test/mcp"},
+    )
+    server_id = server["id"]
+
+    before = client.post(f"/api/v1/apps/mcp/servers/{server_id}/discover").json()
+    assert before["sign_in_required"] is True and opened == []
+
+    signed = client.post(f"/api/v1/apps/mcp/servers/{server_id}/sign-in")
+    assert signed.status_code == 200, signed.text
+    assert signed.json()["ok"] is True
+    [page] = opened
+    assert page.startswith("https://a.test/authorize?")
+    assert "code_challenge_method=S256" in page
+
+    after = client.post(f"/api/v1/apps/mcp/servers/{server_id}/discover").json()
+    assert after["ok"] is True, after
+    assert [tool["name"] for tool in after["tools"]] == ["search_mail", "send_message"]
+    # Checking again never signs in again.
+    assert len(opened) == 1
+    assert "tok-1" not in json.dumps(after)
+
+
+def test_signing_in_is_only_for_remote_servers(apps_api, monkeypatch, fake_server):
+    client, _ = apps_api
+    opened = _signed_in_remote(monkeypatch)
+    server = _add(client, _stdio_body(fake_server))
+
+    response = client.post(f"/api/v1/apps/mcp/servers/{server['id']}/sign-in")
+
+    assert response.status_code == 409
+    assert opened == []
+
+
+def test_a_server_that_needs_no_sign_in_says_so(apps_api, monkeypatch):
+    client, _ = apps_api
+    opened: list[str] = []
+    monkeypatch.setattr(api_apps, "open_sign_in_page", opened.append)
+    _remote(
+        monkeypatch,
+        lambda request: httpx.Response(
+            200,
+            json={"jsonrpc": "2.0", "id": 0, "result": {"protocolVersion": "x"}},
+        ),
+    )
+    server = _add(
+        client, {"name": "Open", "transport": "http", "url": "https://open.test/mcp"}
+    )
+
+    body = client.post(f"/api/v1/apps/mcp/servers/{server['id']}/sign-in").json()
+
+    assert body["ok"] is True and "does not need" in body["message"]
+    assert opened == []
 
 
 def test_an_unreachable_remote_server_is_reported(apps_api, monkeypatch):
