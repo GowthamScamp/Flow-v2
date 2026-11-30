@@ -110,6 +110,7 @@ describe("DesktopSection", () => {
       restore_window: true,
       open_logs_on_error: false,
       notify_when_done: true,
+      stop_key: "Control+Alt+Shift+S",
     },
   });
   const bootstrap = {

@@ -183,8 +183,8 @@ export interface PendingApproval {
   offers?: string[];
 }
 
-/** How far an app grant reaches: look or act, for this task or always. */
-export type ApprovalGrant = `${"look" | "act"}_${"task" | "always"}`;
+/** How far a grant reaches: look or act in an app, read or edit a folder; for this task or always. */
+export type ApprovalGrant = `${"look" | "act" | "read" | "edit"}_${"task" | "always"}`;
 
 /** The rarer answers to a review. */
 export interface ApprovalAnswerOptions {

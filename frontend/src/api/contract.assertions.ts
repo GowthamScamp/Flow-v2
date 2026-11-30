@@ -30,7 +30,15 @@
  */
 import type { components } from "./generated";
 import type {
+  AccessGrant,
   AppSettings,
+  Blocklist,
+  McpDiscovery,
+  McpReviewInput,
+  McpServer,
+  McpServerCreateInput,
+  McpServerUpdateInput,
+  McpSignIn,
   CodeGraphDetails,
   CodeGraphEdgeDetails,
   CodeGraphImpact,
@@ -176,6 +184,20 @@ export type _SearchProfileTestResult = Assert<
 export type _AppSettings = Assert<
   ConformsAsResponse<Schemas["AppSettings-Output"], AppSettings, "permissions">
 >;
+
+// Work's apps (3.0): Settings → Access and Extensions.
+export type _AccessGrant = Assert<ConformsAsResponse<Schemas["AccessGrantRecord"], AccessGrant>>;
+export type _Blocklist = Assert<ConformsAsResponse<Schemas["Blocklist"], Blocklist>>;
+export type _McpServer = Assert<ConformsAsResponse<Schemas["McpServerView"], McpServer>>;
+export type _McpServerCreate = Assert<
+  ConformsAsRequest<Schemas["McpServerCreate"], McpServerCreateInput>
+>;
+export type _McpServerUpdate = Assert<
+  ConformsAsRequest<Schemas["McpServerUpdate"], McpServerUpdateInput>
+>;
+export type _McpDiscovery = Assert<ConformsAsResponse<Schemas["McpDiscovery"], McpDiscovery>>;
+export type _McpReview = Assert<ConformsAsRequest<Schemas["McpReviewAccept"], McpReviewInput>>;
+export type _McpSignIn = Assert<ConformsAsResponse<Schemas["McpSignIn"], McpSignIn>>;
 
 /** Recovers the part of `permissions` the contract *can* express: the decisions. */
 export type _PermissionDecisions = Assert<
