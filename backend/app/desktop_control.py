@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from typing import Protocol
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -164,7 +164,7 @@ async def report_indicator(request: Request, state: IndicatorState) -> dict[str,
 
 async def activity_events(
     subscription: ActivitySubscription, *, keepalive_s: float = ACTIVITY_KEEPALIVE_S
-) -> AsyncIterator[str]:
+) -> AsyncGenerator[str]:
     """The activity stream's events: the current state, then each change.
 
     A comment opens it and keeps it alive while nothing changes. It ends when

@@ -319,7 +319,12 @@ class OAuthClient:
             client_id=client_id,
             token_endpoint=endpoint,
         )
-        self._secrets.put(json.dumps(asdict(tokens)), reference=self._reference)
+        # A store keeps a value under the reference it was given only when the
+        # reference is one of its own kind; otherwise it picks one. Keep using
+        # the one it chose, so the tokens are found again.
+        self._reference = self._secrets.put(
+            json.dumps(asdict(tokens)), reference=self._reference
+        )
         return tokens
 
 

@@ -102,20 +102,37 @@ class _Configs:
         self._read_at = 0.0
 
 
+def oauth_reference(server_id: str) -> str:
+    """Where a remote server's sign-in is kept: the system's credential store,
+    under a name of the server's own, so it outlives this Flow process."""
+
+    return f"keyring:mcp-oauth-{server_id}"
+
+
 def _authorizer(service: SettingsService) -> Callable[[ServerConfig], Authorize | None]:
+    # One sign-in client per server, kept while the server's address and
+    # client id stay the same: its lock lets one sign-in run at a time, however
+    # many connections ask, and it remembers where the store kept the tokens.
+    clients: dict[str, tuple[tuple[str, str | None], OAuthClient]] = {}
+
     def authorize(config: ServerConfig) -> Authorize | None:
         if config.transport != "http":
             return None
         record = next(
             (r for r in service.store.list_mcp_servers() if r.id == config.id), None
         )
-        client = OAuthClient(
-            config.url,
-            secrets_store=service.secrets,
-            reference=f"mcp-oauth-{config.id}",
-            client_id=record.client_id if record is not None else None,
-        )
-        return client.token
+        client_id = record.client_id if record is not None else None
+        held = clients.get(config.id)
+        if held is None or held[0] != (config.url, client_id):
+            client = OAuthClient(
+                config.url,
+                secrets_store=service.secrets,
+                reference=oauth_reference(config.id),
+                client_id=client_id,
+            )
+            held = ((config.url, client_id), client)
+            clients[config.id] = held
+        return held[1].token
 
     return authorize
 
@@ -151,4 +168,10 @@ async def shutdown_mcp() -> None:
         await manager.aclose()
 
 
-__all__ = ["CONFIG_TTL_S", "get_mcp_manager", "server_config", "shutdown_mcp"]
+__all__ = [
+    "CONFIG_TTL_S",
+    "get_mcp_manager",
+    "oauth_reference",
+    "server_config",
+    "shutdown_mcp",
+]

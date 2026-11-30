@@ -108,6 +108,26 @@ def test_the_manager_reads_the_servers_in_settings_and_the_switch_turns_them_off
     assert manager.catalog() == []
 
 
+def test_a_remote_server_keeps_one_sign_in_under_its_own_name(
+    service: SettingsService,
+) -> None:
+    authorize = runtime._authorizer(service)
+    remote = ServerConfig(
+        id="remote", name="Remote", transport="http", url="https://x.example.com/mcp"
+    )
+
+    first, second = authorize(remote), authorize(remote)
+
+    assert first is not None and first == second
+    assert runtime.oauth_reference("remote") == "keyring:mcp-oauth-remote"
+    moved = ServerConfig(
+        id="remote", name="Remote", transport="http", url="https://y.example.com/mcp"
+    )
+    assert authorize(moved) != first
+    local = ServerConfig(id="local", name="Local", transport="stdio", command="x")
+    assert authorize(local) is None
+
+
 def test_the_stop_key_reaches_the_manager(service: SettingsService) -> None:
     from app import stop_all
 

@@ -975,7 +975,10 @@ async def delete_mcp_server(server_id: ServerId) -> Response:
         except Exception as exc:
             raise _http_error(exc) from exc
         _DISCOVERIES.pop(server_id, None)
-    for reference in record.secret_env.values():
+    from .mcp.runtime import oauth_reference
+
+    # Its secret values, and its sign-in when it had one.
+    for reference in (*record.secret_env.values(), oauth_reference(server_id)):
         try:
             await asyncio.to_thread(service.secrets.delete, reference)
         except SecretStoreError:
