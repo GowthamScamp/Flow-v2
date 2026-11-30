@@ -108,6 +108,11 @@ async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
                 from .mcp.runtime import shutdown_mcp
 
                 await shutdown_mcp()
+            # Flow's browser likewise (3.0).
+            if "app.browser.runtime" in sys.modules:
+                from .browser.runtime import shutdown_browser
+
+                await shutdown_browser()
             await shutdown_services()
             await shutdown_codegraph()
     finally:

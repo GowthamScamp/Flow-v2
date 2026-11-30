@@ -616,9 +616,29 @@ _TOOL_CAPABILITIES = {
     # the workspace or the network, so they sit with the other reads.
     "search_documents": "filesystem_read",
     "recall_memory": "filesystem_read",
+    # Work's apps (3.0). No mode allows these by itself: Ask and Plan deny them
+    # here, and in every other mode each tool asks in context (the browser's
+    # risk tags and Take over, a connected app's Sending and permissions).
+    "browser_open": "browser_automation",
+    "browser_look": "browser_automation",
+    "browser_act": "browser_automation",
+    "find_tools": "mcp_servers",
+    "use_tool": "mcp_servers",
 }
 
-_GATED_TOOLS = {"write_file", "edit_file", "run_command", "run_tests"}
+# Tools that ask in their own gate, with the detail the user needs to decide,
+# so the registry does not ask a second, vaguer question first.
+_GATED_TOOLS = {
+    "write_file",
+    "edit_file",
+    "run_command",
+    "run_tests",
+    "browser_open",
+    "browser_look",
+    "browser_act",
+    "find_tools",
+    "use_tool",
+}
 _WEB = "external_apis"
 
 

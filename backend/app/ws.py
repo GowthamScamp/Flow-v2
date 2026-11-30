@@ -63,6 +63,7 @@ from . import config as config_module
 if TYPE_CHECKING:
     from .access.grants import Grants
     from .access.taint import Taint
+    from .browser.session import BrowserSession
     from .mcp.manager import McpManager
     from .skills.library import SkillLibrary
 from .agent.budget import Budget
@@ -386,6 +387,7 @@ class _WorkApps:
     grants: Grants | None = None
     taint: Taint | None = None
     skills: SkillLibrary | None = None
+    browser: BrowserSession | None = None
 
 
 async def _work_apps(
@@ -408,11 +410,19 @@ async def _work_apps(
     skills: SkillLibrary | None = None
     with reported_failure("loading skills", expected=(OSError,)):
         skills = await asyncio.to_thread(_SkillLibrary.load)
+    apps = (await asyncio.to_thread(settings_service.get_settings)).apps
+    browser: BrowserSession | None = None
+    if apps.browser:
+        # Making it starts nothing: Edge starts on the first page.
+        from .browser.runtime import get_browser
+
+        browser = get_browser()
     return _WorkApps(
         mcp=get_mcp_manager(settings_service),
         grants=_Grants(settings_service.store),
         taint=_Taint(),
         skills=skills,
+        browser=browser,
     )
 
 
@@ -511,6 +521,7 @@ def _build_for_mode(
             grants=work_apps.grants if work_apps else None,
             taint=work_apps.taint if work_apps else None,
             skills=work_apps.skills if work_apps else None,
+            browser=work_apps.browser if work_apps else None,
         )
     if mode == "research":
         if demo:

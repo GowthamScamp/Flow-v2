@@ -44,6 +44,12 @@ def _fresh_runtime() -> Iterator[None]:
         runtime._UNHOOK()
     runtime._MANAGER = None
     runtime._UNHOOK = None
+    from app.browser import runtime as browser_runtime
+
+    if browser_runtime._UNHOOK is not None:
+        browser_runtime._UNHOOK()
+    browser_runtime._BROWSER = None
+    browser_runtime._UNHOOK = None
 
 
 def _skill(root: Path, name: str) -> None:
@@ -166,6 +172,38 @@ async def test_only_a_work_conversation_outside_a_demo_gets_apps(
     assert apps.mcp is not None and apps.grants is not None and apps.taint is not None
     assert apps.skills is not None
     assert [skill.name for skill in apps.skills.list()] == ["invoices"]
+    # Flow's browser is made, and nothing starts until a page is opened.
+    from app.browser.runtime import get_browser
+
+    assert apps.browser is get_browser()
+
+
+@pytest.mark.asyncio
+async def test_the_browser_switch_in_settings_leaves_the_browser_out(
+    service: SettingsService,
+) -> None:
+    settings = service.get_settings()
+    settings.apps.browser = False
+    service.store.save_settings(settings)
+
+    apps = await _work_apps("chat", service, demo=False)
+
+    assert apps is not None and apps.browser is None
+
+
+@pytest.mark.asyncio
+async def test_the_stop_key_and_shutdown_reach_the_browser() -> None:
+    from app import stop_all
+    from app.browser import runtime as browser_runtime
+
+    before = len(stop_all._HOOKS)
+    browser = browser_runtime.get_browser()
+    assert browser_runtime.get_browser() is browser
+    assert len(stop_all._HOOKS) == before + 1
+
+    await browser_runtime.shutdown_browser()
+
+    assert browser_runtime._BROWSER is None and len(stop_all._HOOKS) == before
 
 
 # ---- the Work profile ------------------------------------------------------------
@@ -208,6 +246,56 @@ def test_the_skills_group_is_offered_only_when_a_skill_is_installed(
     listing = skills_prompt(library)
     assert listing is not None and listing in str(with_skills.history[0].content)
     assert "use_skill" not in {s["name"] for s in without._tools.schemas()}
+
+
+def test_the_browser_group_is_offered_only_with_flows_browser() -> None:
+    from app.agent.profiles.work import WORK_BROWSER_PROMPT
+    from app.browser.edge import EdgeBrowser
+
+    with_browser = build_general_loop(llm=MockLLMClient(), browser=EdgeBrowser())
+    without = build_general_loop(llm=MockLLMClient())
+
+    names = {schema["name"] for schema in with_browser._tools.schemas()}
+    assert {"browser_open", "browser_look", "browser_act"} <= names
+    assert WORK_BROWSER_PROMPT in str(with_browser.history[0].content)
+    assert "browser_look" not in {s["name"] for s in without._tools.schemas()}
+    assert WORK_BROWSER_PROMPT not in str(without.history[0].content)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("name", "arguments", "capability"),
+    [
+        ("browser_look", "{}", "browser_automation"),
+        ("use_tool", '{"name": "mail__search"}', "mcp_servers"),
+    ],
+)
+async def test_a_mode_that_denies_the_users_apps_refuses_their_tools(
+    name: str, arguments: str, capability: str
+) -> None:
+    from app.tools.apps import app_tools
+    from app.tools.browser import browser_tools
+
+    asked: list[str] = []
+
+    async def approve(request: Any) -> Any:
+        asked.append(request.summary)
+        raise AssertionError("the registry must not ask")
+
+    for decision, refused in (("deny", True), ("ask", False)):
+        registry = ToolRegistry(
+            ToolContext(permission_policy={capability: decision}, approve=approve)
+        )
+        for item in (*browser_tools(), *app_tools()):
+            registry.register(item)
+
+        result = await registry.dispatch(name, arguments)
+
+        # Denied by the mode; otherwise the tool's own gate decides (here it
+        # fails plainly: there is no browser and no connected app).
+        assert not result.ok
+        assert ("refused" in (result.error or "")) is refused, result.error
+    assert asked == []
 
 
 def test_works_services_reach_the_tools_context() -> None:
