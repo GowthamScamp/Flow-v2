@@ -98,6 +98,24 @@ def _retrieval_prompt(setup: Setup) -> str:
     return "\n\n".join(parts)
 
 
+def _skill_tools(setup: Setup) -> Sequence[Tool]:
+    from ...tools.skills import skill_tools
+
+    assert setup.env.skills is not None
+    return skill_tools(setup.env.skills)
+
+
+def _has_skills(setup: Setup) -> bool:
+    return bool(setup.env.skills)
+
+
+def _skills_prompt(setup: Setup) -> str:
+    from ...skills.prompt import skills_prompt
+
+    assert setup.env.skills is not None
+    return skills_prompt(setup.env.skills) or ""
+
+
 def _has_web(setup: Setup) -> bool:
     return setup.env.search_provider is not None
 
@@ -140,6 +158,13 @@ WORK = AgentProfile(
             applies=_has_retrieval,
             prompt=_retrieval_prompt,
             priority=20,
+        ),
+        ToolGroup(
+            "skills",
+            _skill_tools,
+            applies=_has_skills,
+            prompt=_skills_prompt,
+            priority=25,
         ),
         ToolGroup("web", web_tools, applies=_has_web, prompt=_web_prompt, priority=30),
         ToolGroup(

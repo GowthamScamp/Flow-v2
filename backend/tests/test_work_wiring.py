@@ -46,6 +46,15 @@ def _fresh_runtime() -> Iterator[None]:
     runtime._UNHOOK = None
 
 
+def _skill(root: Path, name: str) -> None:
+    folder = root / name
+    folder.mkdir(parents=True)
+    (folder / "SKILL.md").write_text(
+        f"---\nname: {name}\ndescription: Helps with {name}.\n---\nStep one.\n",
+        encoding="utf-8",
+    )
+
+
 def _record(**overrides: Any) -> McpServerRecord:
     values: dict[str, Any] = {
         "id": "notes",
@@ -116,15 +125,24 @@ async def test_shutting_down_forgets_the_manager(service: SettingsService) -> No
     assert runtime._MANAGER is None and runtime._UNHOOK is None
 
 
-def test_only_a_work_conversation_outside_a_demo_gets_apps(
-    service: SettingsService,
+@pytest.mark.asyncio
+async def test_only_a_work_conversation_outside_a_demo_gets_apps(
+    service: SettingsService, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert _work_apps("coding", service, demo=False) is None
-    assert _work_apps("chat", service, demo=True) is None
-    assert _work_apps("chat", None, demo=False) is None
-    apps = _work_apps("chat", service, demo=False)
+    from app import config as config_module
+
+    here = config_module.config.model_copy(update={"data_dir": tmp_path})
+    monkeypatch.setattr(config_module, "config", here)
+    _skill(tmp_path / "skills", "invoices")
+
+    assert await _work_apps("coding", service, demo=False) is None
+    assert await _work_apps("chat", service, demo=True) is None
+    assert await _work_apps("chat", None, demo=False) is None
+    apps = await _work_apps("chat", service, demo=False)
     assert apps is not None
     assert apps.mcp is not None and apps.grants is not None and apps.taint is not None
+    assert apps.skills is not None
+    assert [skill.name for skill in apps.skills.list()] == ["invoices"]
 
 
 # ---- the Work profile ------------------------------------------------------------
@@ -150,6 +168,23 @@ def test_the_apps_group_is_offered_only_when_an_app_is_connected() -> None:
     assert WORK_APPS_PROMPT in str(with_apps.history[0].content)
     assert "find_tools" not in [s["name"] for s in without._tools.schemas()]
     assert WORK_APPS_PROMPT not in str(without.history[0].content)
+
+
+def test_the_skills_group_is_offered_only_when_a_skill_is_installed(
+    tmp_path: Path,
+) -> None:
+    from app.skills import SkillLibrary, skills_prompt
+
+    _skill(tmp_path, "invoices")
+    library = SkillLibrary.load(user_dir=tmp_path)
+    with_skills = build_general_loop(llm=MockLLMClient(), skills=library)
+    without = build_general_loop(llm=MockLLMClient(), skills=SkillLibrary())
+
+    names = {schema["name"] for schema in with_skills._tools.schemas()}
+    assert {"use_skill", "read_skill_file"} <= names
+    listing = skills_prompt(library)
+    assert listing is not None and listing in str(with_skills.history[0].content)
+    assert "use_skill" not in {s["name"] for s in without._tools.schemas()}
 
 
 def test_works_services_reach_the_tools_context() -> None:

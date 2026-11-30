@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     from ...mcp.manager import McpManager
     from ...memory.vector import VectorStore
     from ...rag.service import LibraryService
+    from ...skills.library import SkillLibrary
 
 ProfileId = Literal["work", "code"]
 
@@ -81,6 +82,8 @@ class ProfileEnv:
     taint: Taint | None = None
     desktop: Desktop | None = None
     browser: BrowserSession | None = None
+    #: The skills the user installed, loaded once for the conversation.
+    skills: SkillLibrary | None = None
 
 
 @dataclass(frozen=True)

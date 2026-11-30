@@ -50,6 +50,7 @@ if TYPE_CHECKING:
     from ..mcp.manager import McpManager
     from ..memory.vector import VectorStore
     from ..rag.service import LibraryService
+    from ..skills.library import SkillLibrary
 
 _SKELETON_PROMPT = (
     "You are a minimal agent used to exercise the loop. When asked to do "
@@ -102,6 +103,7 @@ def build_general_loop(
     taint: Taint | None = None,
     desktop: Desktop | None = None,
     browser: BrowserSession | None = None,
+    skills: SkillLibrary | None = None,
 ) -> AgentLoop:
     """The Work profile's loop (agent/profiles/work.py).
 
@@ -109,8 +111,9 @@ def build_general_loop(
     the model can see but that can never succeed is worse than none.
     ``search_provider`` adds read-only web search and page reading (4.10), under
     the same ``external_apis`` approval research uses. ``mcp``, ``grants``,
-    ``taint``, ``desktop`` and ``browser`` are Work's apps (3.0); each group is
-    offered only when its service is given.
+    ``taint``, ``desktop`` and ``browser`` are Work's apps (3.0), and
+    ``skills`` the user's installed skills; each group is offered only when its
+    service is given.
     """
 
     return build_profile_loop(
@@ -131,6 +134,7 @@ def build_general_loop(
             taint=taint,
             desktop=desktop,
             browser=browser,
+            skills=skills,
         ),
         llm=llm or build_llm_client(),
     )

@@ -64,6 +64,7 @@ if TYPE_CHECKING:
     from .access.grants import Grants
     from .access.taint import Taint
     from .mcp.manager import McpManager
+    from .skills.library import SkillLibrary
 from .agent.budget import Budget
 from .agent.cancel import CancelToken
 from .agent.coding_run import CodingRun, VerifySetup, repository_map_hook
@@ -384,15 +385,17 @@ class _WorkApps:
     mcp: McpManager | None = None
     grants: Grants | None = None
     taint: Taint | None = None
+    skills: SkillLibrary | None = None
 
 
-def _work_apps(
+async def _work_apps(
     mode: str, settings_service: SettingsService | None, *, demo: bool
 ) -> _WorkApps | None:
     """Work's apps, made only for a Work conversation, and never in a demo.
 
     Imported here, not at module level, so starting the server loads none of
-    them (tests/test_light_startup.py).
+    them (tests/test_light_startup.py). The skills are read from disk once per
+    conversation, off the event loop.
     """
 
     if mode != "chat" or demo or settings_service is None:
@@ -400,11 +403,16 @@ def _work_apps(
     from .access.grants import Grants as _Grants
     from .access.taint import Taint as _Taint
     from .mcp.runtime import get_mcp_manager
+    from .skills.library import SkillLibrary as _SkillLibrary
 
+    skills: SkillLibrary | None = None
+    with reported_failure("loading skills", expected=(OSError,)):
+        skills = await asyncio.to_thread(_SkillLibrary.load)
     return _WorkApps(
         mcp=get_mcp_manager(settings_service),
         grants=_Grants(settings_service.store),
         taint=_Taint(),
+        skills=skills,
     )
 
 
@@ -502,6 +510,7 @@ def _build_for_mode(
             mcp=work_apps.mcp if work_apps else None,
             grants=work_apps.grants if work_apps else None,
             taint=work_apps.taint if work_apps else None,
+            skills=work_apps.skills if work_apps else None,
         )
     if mode == "research":
         if demo:
@@ -3497,7 +3506,7 @@ async def chat_socket(ws: WebSocket) -> None:
             library=chat_library,
             memory=vectors if mode == "chat" else None,
             session_id=session_id,
-            work_apps=_work_apps(mode, settings_service, demo=demo),
+            work_apps=await _work_apps(mode, settings_service, demo=demo),
         )
         # The chat box's web search choice, until a prompt brings another (ADR-057).
         if app_settings is not None and not demo:
