@@ -171,7 +171,20 @@ export interface PendingApproval {
   expiresAt?: number;
   /** The command prefix "Always allow" would add; null when it cannot be offered. */
   allowPrefix?: string | null;
+  /** Why Flow asks about an app or the screen (`sends_message`, `types_text`…). */
+  riskTags?: string[];
+  /** The app the action is in; null when it is not about an app. */
+  targetApp?: string | null;
+  /** A picture of what the action is aimed at, as an attachment id. */
+  previewAttachmentId?: string | null;
+  /** Where the idea came from when it was not the user. */
+  source?: string | null;
+  /** The answers offered beyond yes and no: app grants and `take_over`. */
+  offers?: string[];
 }
+
+/** How far an app grant reaches: look or act, for this task or always. */
+export type ApprovalGrant = `${"look" | "act"}_${"task" | "always"}`;
 
 /** The rarer answers to a review. */
 export interface ApprovalAnswerOptions {
@@ -179,6 +192,10 @@ export interface ApprovalAnswerOptions {
   alwaysAllow?: boolean;
   /** Rejecting: what the agent should do instead. */
   message?: string;
+  /** Allowing an app: what Flow may do in it, and for how long. */
+  grant?: ApprovalGrant;
+  /** The user does this step themselves; Flow waits for them. */
+  takeOver?: boolean;
 }
 
 export interface Adapters {
@@ -1140,6 +1157,8 @@ export const useSession = create<SessionState>((set, get) => {
         ...(editedContent !== undefined ? { edited_content: editedContent } : {}),
         ...(options?.alwaysAllow ? { always_allow: true } : {}),
         ...(note ? { message: note } : {}),
+        ...(options?.grant ? { grant: options.grant } : {}),
+        ...(options?.takeOver ? { take_over: true } : {}),
       });
       if (sent) set({ approval: null });
     },
@@ -1597,6 +1616,11 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
           scopeDescription: ev.scope_description,
           expiresAt: ev.expires_at,
           allowPrefix: ev.allow_prefix ?? null,
+          riskTags: ev.risk_tags ?? [],
+          targetApp: ev.target_app ?? null,
+          previewAttachmentId: ev.preview_attachment_id ?? null,
+          source: ev.source ?? null,
+          offers: ev.offers ?? [],
         },
         agentState: "awaiting_approval",
       };

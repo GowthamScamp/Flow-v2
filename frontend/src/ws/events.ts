@@ -200,6 +200,16 @@ export interface ApprovalRequestEvent {
   expires_at?: number;
   /** The command prefix "Always allow" would add; null when it cannot be offered. */
   allow_prefix?: string | null;
+  /** Why Flow asks, as short tags (access/risk.py): `sends_message`, `types_text`… */
+  risk_tags?: string[];
+  /** The app the action is in ("Notepad"); null when it is not about an app. */
+  target_app?: string | null;
+  /** A picture of what the action is aimed at (an attachment id). */
+  preview_attachment_id?: string | null;
+  /** Where the idea came from when it was not the user ("email from a@b.com"). */
+  source?: string | null;
+  /** The answers offered: `look_task`, `act_always`, `take_over`… */
+  offers?: string[];
 }
 export interface TurnReportEvent {
   type: "turn_report";
@@ -485,6 +495,12 @@ export type ClientMessage =
       approved: boolean;
       edited_content?: string;
       remember_session?: boolean;
+      always_allow?: boolean;
+      message?: string;
+      /** An app grant: `look_task`, `look_always`, `act_task` or `act_always`. */
+      grant?: `${"look" | "act"}_${"task" | "always"}`;
+      /** The user does this step themselves; Flow waits. */
+      take_over?: boolean;
     }
   | { type: "cancel" }
   | { type: "artifact_update"; artifact_id: string; content: string }
@@ -811,6 +827,16 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
             scope_description: z.string().nullable().optional(),
             expires_at: z.number().optional(),
             allow_prefix: z.string().nullable().optional(),
+            risk_tags: z.array(z.string()).nullable().optional(),
+            target_app: z.string().nullable().optional(),
+            preview_attachment_id: z
+              .string()
+              .regex(/^[A-Za-z0-9_-]{1,128}$/)
+              .nullable()
+              .optional()
+              .catch(null),
+            source: z.string().nullable().optional(),
+            offers: z.array(z.string()).nullable().optional(),
           })
           .loose(),
         rawPayload,
@@ -828,6 +854,11 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
         scope_description: payload.scope_description,
         expires_at: payload.expires_at,
         allow_prefix: payload.allow_prefix ?? null,
+        risk_tags: payload.risk_tags ?? [],
+        target_app: payload.target_app ?? null,
+        preview_attachment_id: payload.preview_attachment_id ?? null,
+        source: payload.source ?? null,
+        offers: payload.offers ?? [],
       };
     }
     case "approval_expired": {

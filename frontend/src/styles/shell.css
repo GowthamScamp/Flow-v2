@@ -1721,7 +1721,8 @@ button.topbar-crumb-project:hover {
   box-shadow: var(--shadow-dialog);
 }
 
-.approval-dialog > header {
+.approval-dialog > header,
+.app-approval > header {
   border-bottom: 1px solid var(--line);
   padding: var(--flow-space-3) var(--flow-space-5);
 }
@@ -1805,7 +1806,8 @@ button.topbar-crumb-project:hover {
   overflow-wrap: anywhere;
 }
 
-.approval-dialog > footer {
+.approval-dialog > footer,
+.app-approval > footer {
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -1814,7 +1816,8 @@ button.topbar-crumb-project:hover {
   padding: var(--flow-space-3) var(--flow-space-5);
 }
 
-.approval-dialog > footer button {
+.approval-dialog > footer button,
+.app-approval > footer button {
   display: inline-flex;
   align-items: center;
   gap: var(--flow-space-2);
@@ -1894,7 +1897,113 @@ button.topbar-crumb-project:hover {
   border-color: transparent !important;
 }
 
-.approval-dialog > footer button:hover {
+/* Flow's hands on an app: risk tags, a preview, the grant and Take over. */
+.app-approval {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.app-approval-summary {
+  font-family: var(--flow-font-ui);
+  font-weight: 600;
+}
+
+.risk-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--flow-space-1);
+  margin: var(--flow-space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A tag is words, never colour alone (UX.md §11). */
+.risk-tag {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--flow-radius-xs);
+  padding: 0 var(--flow-space-2);
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: var(--row-2xs);
+}
+
+.risk-tag.never {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.app-approval-preview {
+  display: grid;
+  width: 100%;
+  min-height: 6rem;
+  max-height: 16rem;
+  place-items: center;
+  overflow: hidden;
+  margin-bottom: var(--flow-space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--flow-radius-sm);
+  padding: 0;
+  background: var(--surface-subtle);
+  color: var(--text-faint);
+  cursor: zoom-in;
+}
+
+.app-approval-preview:hover,
+.app-approval-preview:focus-visible {
+  border-color: var(--accent);
+}
+
+.app-approval-preview img {
+  max-width: 100%;
+  max-height: 16rem;
+  object-fit: contain;
+}
+
+.grant-choice {
+  display: grid;
+  gap: var(--flow-space-1);
+  margin: var(--flow-space-3) 0 0;
+  border: 0;
+  padding: 0;
+}
+
+.grant-choice legend {
+  margin-bottom: var(--flow-space-1);
+  padding: 0;
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.grant-choice label {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: baseline;
+  column-gap: var(--flow-space-2);
+  row-gap: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--flow-radius-sm);
+  padding: var(--flow-space-2) var(--flow-space-3);
+  cursor: pointer;
+}
+
+.grant-choice label:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.grant-choice small {
+  grid-column: 2;
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+}
+
+.approval-dialog > footer button:hover,
+.app-approval > footer button:hover {
   background: var(--surface-subtle);
   color: var(--text);
 }
@@ -2880,13 +2989,15 @@ button.topbar-crumb-project:hover {
     scrollbar-width: none;
   }
 
-  .approval-dialog > footer {
+  .approval-dialog > footer,
+  .app-approval > footer {
     flex-wrap: wrap;
     justify-content: stretch;
     padding: var(--flow-space-3);
   }
 
-  .approval-dialog > footer button {
+  .approval-dialog > footer button,
+  .app-approval > footer button {
     flex: 1 1 auto;
     justify-content: center;
   }
