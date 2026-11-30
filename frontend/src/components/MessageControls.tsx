@@ -11,7 +11,7 @@ import {
   RotateCcw,
   Undo2,
 } from "lucide-react";
-import { authToken } from "../api/client";
+import { useAttachmentImageUrl } from "../hooks/useAttachmentImage";
 import { openInCanvas } from "../lib/canvas";
 import { useSession, type AssistantMessage, type UserMessage } from "../store/session";
 import type { AttachmentInfo } from "../ws/events";
@@ -179,27 +179,7 @@ function formatBytes(bytes: number): string {
 
 /** An authenticated image thumbnail; <img src> cannot carry the bearer token. */
 function useAttachmentUrl(attachment: AttachmentInfo): string | null {
-  const [url, setUrl] = useState<string | null>(null);
-  useEffect(() => {
-    if (attachment.kind !== "image") return;
-    let current = true;
-    let objectUrl: string | null = null;
-    void (async () => {
-      const token = await authToken();
-      const response = await fetch(
-        `/api/v1/attachments/${encodeURIComponent(attachment.id)}/content`,
-        { headers: token ? { authorization: `Bearer ${token}` } : {}, cache: "force-cache" },
-      );
-      if (!response.ok || !current) return;
-      objectUrl = URL.createObjectURL(await response.blob());
-      if (current) setUrl(objectUrl);
-    })().catch(() => undefined);
-    return () => {
-      current = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [attachment.id, attachment.kind]);
-  return url;
+  return useAttachmentImageUrl(attachment.kind === "image" ? attachment.id : null);
 }
 
 export function attachmentSummary(attachment: AttachmentInfo): string {

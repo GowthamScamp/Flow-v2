@@ -126,6 +126,8 @@ export interface ToolResultEvent {
   decision?: string;
   decided_by?: string;
   output_run_id?: string | null;
+  /** Attachment ids of the images the call made (screenshots), oldest first. */
+  images?: string[];
 }
 export interface ToolOutputDeltaEvent {
   type: "tool_output_delta";
@@ -607,6 +609,22 @@ const envelopeSchema = z
   })
   .strict();
 
+/**
+ * The images a tool call made, from its `details` (`images: [{attachment_id}]`,
+ * harness/core.py `with_images`). Anything malformed is skipped, not fatal:
+ * the call's text result still shows.
+ */
+export function toolImages(details: Record<string, unknown> | null | undefined): string[] {
+  const images = details?.images;
+  if (!Array.isArray(images)) return [];
+  const ids: string[] = [];
+  for (const image of images) {
+    const id = (image as { attachment_id?: unknown } | null)?.attachment_id;
+    if (typeof id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(id)) ids.push(id);
+  }
+  return ids;
+}
+
 function decodePayload<T>(schema: z.ZodType<T>, value: unknown): T | null {
   const parsed = schema.safeParse(value);
   return parsed.success ? parsed.data : null;
@@ -727,11 +745,13 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
             decision: z.string().optional(),
             decided_by: z.string().optional(),
             output_run_id: z.string().nullable().optional(),
+            details: z.record(z.string(), z.unknown()).nullable().optional(),
           })
           .loose(),
         rawPayload,
       );
       if (!payload) return null;
+      const images = toolImages(payload.details);
       return {
         type: "tool_result",
         tool_call_id: payload.tool_call_id,
@@ -742,6 +762,7 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
         decision: payload.decision,
         decided_by: payload.decided_by,
         output_run_id: payload.output_run_id,
+        ...(images.length ? { images } : {}),
       };
     }
     case "tool_output_delta": {

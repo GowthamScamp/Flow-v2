@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { normalizeServerEvent } from "./events";
+import { normalizeServerEvent, toolImages } from "./events";
 
 function envelope(type: string, payload: Record<string, unknown>, version = "1.0") {
   return {
@@ -141,6 +141,24 @@ describe("normalizeServerEvent", () => {
       ok: true,
       summary: "12 lines",
     });
+  });
+
+  it("carries the images a tool made, from its details, and skips malformed ones", () => {
+    expect(
+      normalizeServerEvent(
+        envelope("tool_completed", {
+          tool_call_id: "call-18",
+          name: "screenshot",
+          ok: true,
+          summary: "Took a screenshot",
+          details: {
+            images: [{ attachment_id: "a1b2" }, { attachment_id: 7 }, null, { other: "x" }],
+          },
+        }),
+      ),
+    ).toMatchObject({ type: "tool_result", images: ["a1b2"] });
+    expect(toolImages({ images: [{ attachment_id: "../etc" }] })).toEqual([]);
+    expect(toolImages(null)).toEqual([]);
   });
 
   it("maps exactly one terminal frame and ignores acknowledgement-only frames", () => {

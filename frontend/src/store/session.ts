@@ -94,6 +94,8 @@ export interface ToolCard {
   decision?: string;
   decidedBy?: string;
   outputRunId?: string | null;
+  /** Attachment ids of the images (screenshots) the call made. */
+  images?: string[];
   /** When the call was announced, for a live block's elapsed time; absent on
    * calls restored from history. */
   startedAt?: number;
@@ -1510,6 +1512,7 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
             decision: ev.decision,
             decidedBy: ev.decided_by,
             outputRunId: ev.output_run_id,
+            ...(ev.images?.length ? { images: ev.images } : {}),
           };
           break;
         }
