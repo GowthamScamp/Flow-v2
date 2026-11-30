@@ -14,7 +14,15 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from .protocol import CallResult, McpClosed, McpError, McpTool, TextContent, ToolHints
+from .protocol import (
+    CallResult,
+    McpClosed,
+    McpError,
+    McpTimeout,
+    McpTool,
+    TextContent,
+    ToolHints,
+)
 from .session import CALL_TIMEOUT_S
 
 Handler = Callable[[dict[str, Any]], Awaitable[CallResult]]
@@ -116,7 +124,15 @@ class InProcessConnection:
                 return await task
         except TimeoutError:
             task.cancel()
-            raise McpError(f"{name} did not finish in {timeout_s:g} s.") from None
+            raise McpTimeout(f"{name} did not finish in {timeout_s:g} s.") from None
+        except asyncio.CancelledError:
+            # ``kill`` cancelled the handler, not the caller: the call fails, as
+            # a session's does, rather than looking to the caller as if it had
+            # been stopped itself.
+            current = asyncio.current_task()
+            if task.cancelled() and (current is None or not current.cancelling()):
+                raise McpClosed(f"{self._server.name} was stopped.") from None
+            raise
         finally:
             self._calls.discard(task)
 

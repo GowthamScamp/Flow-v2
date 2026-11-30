@@ -109,7 +109,13 @@ class ClientSession:
 
     @property
     def alive(self) -> bool:
-        return self._open and self._transport.alive
+        return self._open and self._transport.alive and not self._reader_ended
+
+    @property
+    def _reader_ended(self) -> bool:
+        # A reader that stopped (a line over the limit, a broken stream) leaves
+        # nothing to answer a request: the session is over, not merely quiet.
+        return self._reader is not None and self._reader.done()
 
     @property
     def instructions(self) -> str:
@@ -197,7 +203,7 @@ class ClientSession:
     async def _request(
         self, method: str, params: dict[str, Any], *, timeout_s: float
     ) -> dict[str, Any]:
-        if not self._transport.alive:
+        if not self._transport.alive or self._reader_ended:
             raise McpClosed(f"{self._name} is not running.")
         request_id = next(self._ids)
         future: asyncio.Future[dict[str, Any]] = (
