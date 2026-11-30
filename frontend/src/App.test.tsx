@@ -63,6 +63,21 @@ test("assigning a draft's session ID preserves the mounted workbench", async () 
   expect(lifecycle.unmount).not.toHaveBeenCalled();
 });
 
+test("Ctrl+1 and Ctrl+2 switch to Work and Code, each at its last item", async () => {
+  localStorage.setItem("flow:mode-sessions", JSON.stringify({ work: "w1", coding: "c1" }));
+  renderAt("/work/w1");
+  expect(await screen.findByTestId("route")).toHaveTextContent("work /work/w1");
+
+  fireEvent.keyDown(window, { key: "2", ctrlKey: true });
+  expect(await screen.findByTestId("route")).toHaveTextContent("coding /coding/c1");
+  fireEvent.keyDown(window, { key: "1", ctrlKey: true });
+  expect(await screen.findByTestId("route")).toHaveTextContent("work /work/w1");
+  // Shift or Alt with the digit is some other shortcut, not a mode switch.
+  fireEvent.keyDown(window, { key: "2", ctrlKey: true, shiftKey: true });
+  expect(screen.getByTestId("route")).toHaveTextContent("work /work/w1");
+  localStorage.clear();
+});
+
 test.each([
   ["/chat/abc", "work /work/abc"],
   ["/research/abc", "work /work/abc"],

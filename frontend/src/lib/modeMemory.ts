@@ -23,6 +23,28 @@ export const NEW_ITEM_LABEL: Record<AppMode, string> = {
   coding: "New session",
 };
 
+/** Asks the open workbench to start a new item (the /clear and Research path). */
+const NEW_ITEM_EVENT = "flow:new-conversation";
+
+/**
+ * Start a new item from somewhere that cannot navigate (the composer): the
+ * workbench starts it in the project on screen. With no `kind`, the item is
+ * of the mode on screen.
+ */
+export function requestNewItem(kind?: StartKind): void {
+  window.dispatchEvent(new CustomEvent(NEW_ITEM_EVENT, { detail: { kind } }));
+}
+
+/** Listen for `requestNewItem`; returns the function that stops listening. */
+export function onNewItemRequest(handler: (kind: StartKind | undefined) => void): () => void {
+  const listener = (event: Event) => {
+    const kind = (event as CustomEvent<{ kind?: unknown } | null>).detail?.kind;
+    handler(kind === "work" || kind === "coding" || kind === "research" ? kind : undefined);
+  };
+  window.addEventListener(NEW_ITEM_EVENT, listener);
+  return () => window.removeEventListener(NEW_ITEM_EVENT, listener);
+}
+
 /** Route segments 2.x used for what is now Work; they redirect to `/work`. */
 const LEGACY_WORK_SEGMENTS = new Set(["chat", "research"]);
 

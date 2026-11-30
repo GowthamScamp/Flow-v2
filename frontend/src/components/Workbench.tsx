@@ -10,6 +10,7 @@ import { useRunNotifications } from "../hooks/useRunNotifications";
 import {
   draftRoute,
   forgetSession,
+  onNewItemRequest,
   rememberModeSession,
   type AppMode,
   type StartKind,
@@ -533,27 +534,28 @@ export function Workbench({
     if (compact) setDrawerOpen(false);
   }
 
-  /** New conversation, /clear and the shortcut: inside this screen's project, if any. */
-  function newConversation(): void {
+  /**
+   * New task or session, /clear, the shortcut and the Research chip: inside
+   * this screen's project, if any. `kind` "research" starts a Work task that
+   * researches; only Work asks for it.
+   */
+  function newConversation(kind: StartKind = requestedMode): void {
+    const next: StartKind = kind === "research" && requestedMode !== "work" ? requestedMode : kind;
     // The route first: starting the conversation clears the open one's project.
-    const route = newConversationRoute(requestedMode);
-    startConversation(requestedMode);
+    const route = newConversationRoute(next);
+    startConversation(next);
     goto(route);
   }
 
-  // /clear in the composer.
+  // /clear and the Research chip in the composer.
   const newConversationRef = useRef(newConversation);
   newConversationRef.current = newConversation;
-  useEffect(() => {
-    const handle = () => newConversationRef.current();
-    window.addEventListener("flow:new-conversation", handle);
-    return () => window.removeEventListener("flow:new-conversation", handle);
-  }, []);
+  useEffect(() => onNewItemRequest((kind) => newConversationRef.current(kind)), []);
 
   const sidebar = (
     <ErrorBoundary panel name="Conversations">
       <SessionSidebar
-        onNewConversation={newConversation}
+        onNewConversation={() => newConversation()}
         mode={requestedMode}
         onOpenSession={(id) => goto(`/${requestedMode}/${id}`)}
         activeProjectId={projectViewId}

@@ -3,7 +3,9 @@ import { ArrowUp, FileCode, Library, Loader2, Paperclip, Pencil, Plus, Square } 
 import { toBase64 } from "../api/base64";
 import { backend } from "../api/client";
 import { useSession } from "../store/session";
+import { requestNewItem } from "../lib/modeMemory";
 import { ResearchOptions } from "./research/ResearchOptions";
+import { ResearchChip } from "./research/ResearchChip";
 import { FOCUS_COMPOSER_EVENT, useComposer } from "../store/composer";
 import type { AttachmentInfo } from "../ws/events";
 import { AttachmentChip } from "./MessageControls";
@@ -347,7 +349,7 @@ export function Composer({
     }
     const word = text.trim();
     if (mode === "coding" && !busy && (word === "/clear" || word === "/compact")) {
-      if (word === "/clear") window.dispatchEvent(new CustomEvent("flow:new-conversation"));
+      if (word === "/clear") requestNewItem();
       else if (!compactNext()) return;
       clearDraft(useComposer.getState().context);
       setText("");
@@ -773,6 +775,7 @@ export function Composer({
             </button>
             <ThinkToggle />
             <WebSearchMenu />
+            {!busy && <ResearchChip />}
             {mode === "research" && !busy && <ResearchOptions />}
           </div>
           <div className="composer-submit">

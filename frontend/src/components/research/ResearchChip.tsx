@@ -1,0 +1,68 @@
+import { FlaskConical } from "lucide-react";
+import { requestNewItem } from "../../lib/modeMemory";
+import { useApp } from "../../store/app";
+import { effectiveChoice, isMode, MODES, useResearchRun } from "../../store/researchRun";
+import { useSession } from "../../store/session";
+import { MenuButton, type MenuChoice } from "../ui/MenuButton";
+
+export type ResearchChoice = "off" | "standard" | "deep";
+
+/**
+ * Research in Work's composer row: Off, Standard or Deep (UX.md §4.2).
+ * Research is something a Work task does, not a mode, so this is the one
+ * place it is turned on.
+ *
+ * The server picks a task's loop when the task is created, so turning
+ * research on or off starts a new task in the same project: on an empty
+ * draft that is simply this task changing; with a conversation under way the
+ * menu says so first.
+ */
+export function ResearchChip() {
+  const mode = useSession((state) => state.mode);
+  const started = useSession((state) => state.sessionId !== null || state.timeline.length > 0);
+  const chosen = useResearchRun((state) => state.mode);
+  const format = useResearchRun((state) => state.format);
+  const setMode = useResearchRun((state) => state.setMode);
+  const defaultMode = useApp((state) => state.bootstrap?.settings.research.default_preset);
+  if (mode !== "work" && mode !== "research") return null;
+
+  const depth = effectiveChoice(
+    { mode: chosen, format },
+    isMode(defaultMode) ? defaultMode : "standard",
+  ).mode;
+  const value: ResearchChoice = mode === "research" ? depth : "off";
+  const switching = started ? " Starts a new task." : "";
+  const choices: MenuChoice<ResearchChoice>[] = [
+    {
+      value: "off",
+      label: "Off",
+      hint: `Works on the task without a research run.${mode === "research" ? switching : ""}`,
+    },
+    ...MODES.map((item) => ({
+      value: item.value,
+      label: item.label,
+      hint: `${item.hint}.${mode === "work" ? switching : ""}`,
+    })),
+  ];
+
+  function choose(next: ResearchChoice) {
+    if (next === value) return;
+    if (next === "off") {
+      requestNewItem("work");
+      return;
+    }
+    setMode(next);
+    if (mode === "work") requestNewItem("research");
+  }
+
+  return (
+    <MenuButton
+      label="Research"
+      value={value}
+      choices={choices}
+      onChange={choose}
+      icon={<FlaskConical aria-hidden size={14} />}
+      className={`research-chip ${value === "off" ? "" : "on"}`}
+    />
+  );
+}

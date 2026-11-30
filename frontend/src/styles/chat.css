@@ -2247,6 +2247,13 @@
 }
 
 /* Research's Mode and Format menus in the composer's toolbar. */
+/* Research on: the chip takes the research colour, with its words (never
+   colour alone). */
+.research-chip.on .menu-button-trigger {
+  border-color: color-mix(in srgb, var(--mode-research) 45%, var(--line));
+  color: var(--mode-research);
+}
+
 .research-options {
   display: inline-flex;
   flex-wrap: wrap;
