@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, TerminalSquare } from "lucide-react";
 import type { DocumentCitation, LiveSource, ToolCard } from "../store/session";
 import { SourceChipRow } from "./SourceCard";
+import { ToolImageStrip } from "./ToolImages";
 import { backend } from "../api/client";
 import { toolChange, toolVerb } from "../lib/toolLine";
 
@@ -161,6 +162,10 @@ export function ToolCallCard({
           )}
         </div>
       )}
+      {/* Screenshots stay in view, open or closed: they are what the step saw. */}
+      {card.images?.length ? (
+        <ToolImageStrip images={card.images} what={toolVerb(card.name)} />
+      ) : null}
       <SourceChipRow sources={sources} documents={documents} />
     </div>
   );

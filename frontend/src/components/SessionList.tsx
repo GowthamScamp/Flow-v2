@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import type { SearchResult, SessionSummary } from "../api/types";
 import { backend } from "../api/client";
+import { appModeOf, NEW_ITEM_LABEL, type AppMode } from "../lib/modeMemory";
 import { formatAbsolute, plural } from "../lib/time";
 import { useProjects } from "../store/projects";
 import { ACTIVE_RUN_STATUSES, useRunPolling, useRuns } from "../store/runs";
@@ -41,7 +42,8 @@ export function SessionList({
   excludeProjects?: boolean;
   /** A heading above the list ("Recents"). */
   heading?: string;
-  mode?: "coding" | "research" | "chat";
+  /** Only this mode's items; Work lists 2.x chat and research conversations too. */
+  mode?: AppMode;
   /** Offer a filter to this workspace's conversations (coding). */
   workspace?: { id: string; name: string };
   onOpenSession?: (id: string) => void;
@@ -129,10 +131,14 @@ export function SessionList({
     let current = true;
     setSearching(true);
     const timer = window.setTimeout(() => {
+      // The server stores Work's tasks under two names (chat, research), so
+      // Work searches everything and keeps its own here.
       void backend
-        .searchConversations(text, mode)
+        .searchConversations(text, mode === "coding" ? "coding" : undefined)
         .then((results) => {
-          if (current) setHits(results);
+          if (current) {
+            setHits(mode ? results.filter((hit) => appModeOf(hit.mode) === mode) : results);
+          }
         })
         .catch(() => {
           // Fall back to the title filter below rather than an empty list.
@@ -150,7 +156,7 @@ export function SessionList({
 
   const groups = useMemo(() => {
     const normalized = query.trim().toLowerCase();
-    const inMode = mode ? rows.filter((row) => row.mode === mode) : rows;
+    const inMode = mode ? rows.filter((row) => appModeOf(row.mode) === mode) : rows;
     const byMode =
       workspace && thisWorkspace
         ? inMode.filter((row) => row.workspace_profile_id === workspace.id)
@@ -379,8 +385,10 @@ export function SessionList({
         )}
         {loaded && !status && hits === null && !groups.length && (
           <EmptyState
-            title={query ? "No conversations match this search" : "No conversations yet"}
-            detail={query ? "Try a different word." : "Start one with New conversation."}
+            title={query ? "Nothing matches this search" : "Nothing here yet"}
+            detail={
+              query ? "Try a different word." : `Start one with ${NEW_ITEM_LABEL[mode ?? "work"]}.`
+            }
           />
         )}
       </div>

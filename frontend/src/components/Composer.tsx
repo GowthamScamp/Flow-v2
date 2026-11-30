@@ -3,7 +3,9 @@ import { ArrowUp, FileCode, Library, Loader2, Paperclip, Pencil, Plus, Square } 
 import { toBase64 } from "../api/base64";
 import { backend } from "../api/client";
 import { useSession } from "../store/session";
+import { requestNewItem } from "../lib/modeMemory";
 import { ResearchOptions } from "./research/ResearchOptions";
+import { ResearchChip } from "./research/ResearchChip";
 import { FOCUS_COMPOSER_EVENT, useComposer } from "../store/composer";
 import type { AttachmentInfo } from "../ws/events";
 import { AttachmentChip } from "./MessageControls";
@@ -337,8 +339,8 @@ export function Composer({
       }
       return;
     }
-    if (busy && (mode === "coding" || mode === "chat") && text.trim()) {
-      // So do chat and coding runs: the agent reads it at its next step.
+    if (busy && (mode === "coding" || mode === "work") && text.trim()) {
+      // So do Work and Code runs: the agent reads it at its next step.
       if (steerAgent(text)) {
         clearDraft(useComposer.getState().context);
         setText("");
@@ -347,7 +349,7 @@ export function Composer({
     }
     const word = text.trim();
     if (mode === "coding" && !busy && (word === "/clear" || word === "/compact")) {
-      if (word === "/clear") window.dispatchEvent(new CustomEvent("flow:new-conversation"));
+      if (word === "/clear") requestNewItem();
       else if (!compactNext()) return;
       clearDraft(useComposer.getState().context);
       setText("");
@@ -499,7 +501,7 @@ export function Composer({
       setLibraryCandidates([]);
       setAttachmentStatus(
         `${added.join(", ")} added to the library. ` +
-          `Ask about ${added.length === 1 ? "it" : "them"} in any chat conversation.`,
+          `Ask about ${added.length === 1 ? "it" : "them"} in any Work task.`,
       );
     } catch (cause) {
       // The offer stays: nothing was stored, so withdrawing it would lose the
@@ -745,8 +747,10 @@ export function Composer({
             connected || (transportEnabled && !sessionId)
               ? mode === "research"
                 ? "Ask a research question, or use /commands…"
-                : mode === "chat"
-                  ? "Ask anything…"
+                : mode === "work"
+                  ? busy
+                    ? "Reply, or steer the work…"
+                    : "Ask, or describe a task…"
                   : workspaceId
                     ? "Ask, @file, or use /commands…"
                     : "Ask, or use /commands…"
@@ -771,6 +775,7 @@ export function Composer({
             </button>
             <ThinkToggle />
             <WebSearchMenu />
+            {!busy && <ResearchChip />}
             {mode === "research" && !busy && <ResearchOptions />}
           </div>
           <div className="composer-submit">
@@ -869,7 +874,7 @@ const SLASH_COMMANDS: Record<string, readonly (readonly [string, string])[]> = {
     ["/research", "Request sourced research"],
     ["/plan", "Create or update the research plan"],
   ],
-  chat: [],
+  work: [],
 };
 
 /** A project's own command, with what was typed after it put where it asks. */

@@ -18,7 +18,7 @@ function withSetting(web_search: "off" | "ask" | "auto" | undefined) {
 }
 
 beforeEach(() => {
-  useSession.setState({ mode: "chat" });
+  useSession.setState({ mode: "work" });
 });
 
 afterEach(() => {

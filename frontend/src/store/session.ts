@@ -6,7 +6,7 @@ import { create } from "zustand";
 import { backend } from "../api/client";
 import type { ArtifactRecord, SessionSummary, UsageTotals } from "../api/types";
 import type { ResearchBasis } from "../api/types";
-import { ChatSocket, type Mode } from "../ws/client";
+import { ChatSocket, sessionMode, type Mode } from "../ws/client";
 import { useCodeGraphLive } from "./codeGraphLive";
 import { settingsForNewConversation, thinkingOn, useConversationModel } from "./conversationModel";
 import { useFollowups } from "./followups";
@@ -28,17 +28,6 @@ import type {
   VerificationCheck,
   VerificationEvent,
 } from "../ws/events";
-
-// Every value the `Mode` union admits. Omitting "chat" made isMode("chat") false, which
-// silently disabled the mode-adoption guard below: a chat conversation opened
-// on a /coding route could not correct itself and ran with the coding prompt
-// and tool registry against a transcript that had neither.
-const MODES: readonly Mode[] = ["coding", "research", "chat", "skeleton"];
-
-/** Guards the free-form `mode` string a stored session summary carries. */
-function isMode(value: unknown): value is Mode {
-  return typeof value === "string" && (MODES as readonly string[]).includes(value);
-}
 
 export interface UserMessage {
   kind: "user";
@@ -105,6 +94,8 @@ export interface ToolCard {
   decision?: string;
   decidedBy?: string;
   outputRunId?: string | null;
+  /** Attachment ids of the images (screenshots) the call made. */
+  images?: string[];
   /** When the call was announced, for a live block's elapsed time; absent on
    * calls restored from history. */
   startedAt?: number;
@@ -180,7 +171,20 @@ export interface PendingApproval {
   expiresAt?: number;
   /** The command prefix "Always allow" would add; null when it cannot be offered. */
   allowPrefix?: string | null;
+  /** Why Flow asks about an app or the screen (`sends_message`, `types_text`…). */
+  riskTags?: string[];
+  /** The app the action is in; null when it is not about an app. */
+  targetApp?: string | null;
+  /** A picture of what the action is aimed at, as an attachment id. */
+  previewAttachmentId?: string | null;
+  /** Where the idea came from when it was not the user. */
+  source?: string | null;
+  /** The answers offered beyond yes and no: app grants and `take_over`. */
+  offers?: string[];
 }
+
+/** How far an app grant reaches: look or act, for this task or always. */
+export type ApprovalGrant = `${"look" | "act"}_${"task" | "always"}`;
 
 /** The rarer answers to a review. */
 export interface ApprovalAnswerOptions {
@@ -188,6 +192,10 @@ export interface ApprovalAnswerOptions {
   alwaysAllow?: boolean;
   /** Rejecting: what the agent should do instead. */
   message?: string;
+  /** Allowing an app: what Flow may do in it, and for how long. */
+  grant?: ApprovalGrant;
+  /** The user does this step themselves; Flow waits for them. */
+  takeOver?: boolean;
 }
 
 export interface Adapters {
@@ -284,6 +292,8 @@ export interface SessionState {
   artifacts: ArtifactRecord[];
   /** Set while a Stop has been sent but the turn hasn't ended yet. */
   stopping: boolean;
+  /** The app Flow's hands are on right now ("Notepad"); null when none. */
+  usingApp: string | null;
   /** Drive the scripted offline scenario, so the full flow works with no API key. */
   demo: boolean;
   /** The conversation this socket is attached to; survives reloads. */
@@ -727,13 +737,20 @@ export const useSession = create<SessionState>((set, get) => {
         if (generation !== connectionGeneration) return false;
         const row = rows.find((item) => item.id === resolvedSession && !item.requires_rebind);
         if (row) set({ sessionTitle: row.title, projectId: row.project_id ?? null });
+        // Read under its 3.0 name: a 2.x chat is a Work task. Every stored
+        // mode must be recognised here, or the adoption guard below silently
+        // stops working: a Work task opened on a /coding route could not
+        // correct itself and ran with the coding prompt and tool registry
+        // against a transcript that had neither.
+        const stored = row ? sessionMode(row.mode) : null;
         if (!row) {
           resolvedSession = null;
-        } else if (isMode(row.mode) && row.mode !== mode) {
+        } else if (stored && stored !== mode) {
           // A conversation carries the mode it was created in. Adopting it on
           // resume keeps the badge, the prompt composition, and the tool
-          // registry in agreement with the transcript being reopened.
-          mode = row.mode;
+          // registry in agreement with the transcript being reopened; a
+          // research task opened at /work/<id> runs the research pipeline.
+          mode = stored;
           set({ mode });
         }
       }
@@ -867,6 +884,7 @@ export const useSession = create<SessionState>((set, get) => {
     plan: [],
     artifacts: [],
     stopping: false,
+    usingApp: null,
     demo: false,
     sessionId: null,
     reconnectAttempt: 0,
@@ -915,6 +933,7 @@ export const useSession = create<SessionState>((set, get) => {
           submitting: false,
           stopping: false,
           approval: null,
+          usingApp: null,
         });
         return;
       }
@@ -1142,6 +1161,8 @@ export const useSession = create<SessionState>((set, get) => {
         ...(editedContent !== undefined ? { edited_content: editedContent } : {}),
         ...(options?.alwaysAllow ? { always_allow: true } : {}),
         ...(note ? { message: note } : {}),
+        ...(options?.grant ? { grant: options.grant } : {}),
+        ...(options?.takeOver ? { take_over: true } : {}),
       });
       if (sent) set({ approval: null });
     },
@@ -1227,6 +1248,7 @@ const FRESH = {
   plan: [] as PlanStep[],
   artifacts: [] as ArtifactRecord[],
   stopping: false,
+  usingApp: null as string | null,
   submitting: false,
   connectionHalted: false,
   agentState: "idle" as AgentState,
@@ -1271,7 +1293,7 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
       return {
         adapters: ev.adapters,
         usageTotals: ev.usage_totals ?? null,
-        mode: ev.mode as Mode,
+        mode: sessionMode(ev.mode) ?? s.mode,
         sessionId: ev.session_id,
         // A resumed session arrives with its history; redraw it as a timeline.
         timeline: ev.history?.length ? rebuildTimeline(ev.history) : s.timeline,
@@ -1514,6 +1536,7 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
             decision: ev.decision,
             decidedBy: ev.decided_by,
             outputRunId: ev.output_run_id,
+            ...(ev.images?.length ? { images: ev.images } : {}),
           };
           break;
         }
@@ -1598,9 +1621,17 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
           scopeDescription: ev.scope_description,
           expiresAt: ev.expires_at,
           allowPrefix: ev.allow_prefix ?? null,
+          riskTags: ev.risk_tags ?? [],
+          targetApp: ev.target_app ?? null,
+          previewAttachmentId: ev.preview_attachment_id ?? null,
+          source: ev.source ?? null,
+          offers: ev.offers ?? [],
         },
         agentState: "awaiting_approval",
       };
+
+    case "using_app":
+      return { usingApp: ev.app?.trim() || null };
 
     case "approval_expired":
       return {
@@ -1670,7 +1701,7 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
         (item) => (item.kind === "assistant" || item.kind === "thinking") && item.streaming,
       );
       if (!s.busy && !s.stopping && !hasStreamingContent)
-        return { approval: null, autoApproveWrites: false, autoApproveWeb: false };
+        return { approval: null, autoApproveWrites: false, autoApproveWeb: false, usingApp: null };
       const timeline = finalizeStreaming(
         s,
         ev.stopped
@@ -1693,6 +1724,8 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
         agentState: ev.stopped ? "stopped" : "idle",
         // A stop can land while a review is open; clear it so nothing dangles.
         approval: null,
+        // Nothing uses an app once the turn is over, whatever frame was lost.
+        usingApp: null,
         // "Approve the rest of this turn" ends with the turn. Carrying it over
         // would silently turn one considered decision into a standing grant.
         autoApproveWrites: false,

@@ -1,26 +1,36 @@
-import { Braces, FlaskConical, Home, MessageCircle, type LucideIcon } from "lucide-react";
+import { Braces, Briefcase, type LucideIcon } from "lucide-react";
 import { useNavigate } from "../app/navigation";
 import { flushScroll, modeRoute, type AppMode } from "../lib/modeMemory";
 
-const ITEMS: { id: AppMode | "home"; label: string; icon: LucideIcon }[] = [
-  { id: "home", label: "Home", icon: Home },
-  { id: "chat", label: "Chat", icon: MessageCircle },
-  { id: "research", label: "Research", icon: FlaskConical },
-  { id: "coding", label: "Code", icon: Braces },
+const ITEMS: { id: AppMode; label: string; icon: LucideIcon; key: string }[] = [
+  { id: "work", label: "Work", icon: Briefcase, key: "1" },
+  { id: "coding", label: "Code", icon: Braces, key: "2" },
 ];
 
 /**
- * Home plus the three modes, available on every screen.
+ * The mode Ctrl+1 (Work) or Ctrl+2 (Code) asks for, or null for any other key.
  *
- * Choosing a mode returns to the conversation that mode last showed (and its
- * scroll position), so moving Chat → Code → Chat never loses your place. Runs
- * keep going on the backend while you are elsewhere.
+ * The keys are handled once, app-wide (App.tsx): the switcher is drawn in
+ * several places at once, and each copy listening would switch twice.
+ */
+export function modeShortcutTarget(event: KeyboardEvent): AppMode | null {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return null;
+  return ITEMS.find((item) => item.key === event.key)?.id ?? null;
+}
+
+/**
+ * The two modes, Work and Code, available on every screen.
+ *
+ * Choosing a mode returns to the task that mode last showed (and its scroll
+ * position), so moving Work → Code → Work never loses your place. Runs keep
+ * going on the backend while you are elsewhere. `current` is null on the
+ * landing, which belongs to neither.
  */
 export function ModeSwitcher({
   current,
   variant = "bar",
 }: {
-  current: AppMode | "home";
+  current: AppMode | null;
   variant?: "bar" | "sidebar";
 }) {
   const navigate = useNavigate();
@@ -35,10 +45,11 @@ export function ModeSwitcher({
             type="button"
             className={active ? "active" : ""}
             aria-current={active ? "page" : undefined}
-            title={item.label}
+            aria-keyshortcuts={`Control+${item.key}`}
+            title={`${item.label} (Ctrl+${item.key})`}
             onClick={() => {
               flushScroll();
-              navigate(item.id === "home" ? "/" : modeRoute(item.id));
+              navigate(modeRoute(item.id));
             }}
           >
             <Icon aria-hidden size={14} />

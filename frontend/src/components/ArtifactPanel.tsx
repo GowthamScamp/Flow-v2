@@ -85,10 +85,10 @@ export function ArtifactPanel({
   const research = mode === "research";
 
   const available = useMemo<ArtifactTab[]>(() => {
-    // Chat has no plan tool, workspace, or checkpoints. Its surface is the
-    // document library the assistant can search, plus the trace of any
-    // retrieval it ran.
-    if (mode === "chat") {
+    // A Work task (a 2.x chat) has no plan tool, workspace, or checkpoints.
+    // Its surface is the document library the assistant can search, plus the
+    // trace of any retrieval it ran.
+    if (mode === "work" || mode === "chat") {
       const chatTabs: ArtifactTab[] = ["library"];
       if (hasCanvas) chatTabs.push("canvas");
       if (tools.length || errors.length) chatTabs.push("output");

@@ -90,12 +90,12 @@ describe("ArtifactPanel", () => {
     expect(tabNames()).toContain("Trace");
   });
 
-  it("gives a chat conversation its library, not coding surfaces", () => {
+  it("gives a Work task its library, not coding surfaces", () => {
     // Chat used to render no artifact panel at all, so the library tab it was
     // given here could never be reached.
     render(
       <ConfirmProvider>
-        <ArtifactPanel workspace={workspace} mode="chat" />
+        <ArtifactPanel workspace={workspace} mode="work" />
       </ConfirmProvider>,
     );
     expect(tabNames()).toEqual(["Library"]);

@@ -24,8 +24,8 @@ export function runEndedMessage(
   const minutes = Math.max(1, Math.round(elapsedMs / 60_000));
   const took = `It took ${minutes} minute${minutes === 1 ? "" : "s"}.`;
   if (outcome === "failed") {
-    const what =
-      mode === "research" ? "Research" : mode === "chat" ? "The reply" : "The coding run";
+    const work = mode === "work" || mode === "chat";
+    const what = mode === "research" ? "Research" : work ? "The task" : "The coding run";
     return {
       title: `${what} stopped with an error`,
       body: `${took} Open Flow to see what happened.`,
@@ -36,7 +36,9 @@ export function runEndedMessage(
       ? { title: "Research report ready", body: `${took} Open Flow to read it.` }
       : { title: "Research finished", body: `${took} Open Flow to see the answer.` };
   }
-  if (mode === "chat") return { title: "Reply ready", body: `${took} Open Flow to read it.` };
+  if (mode === "work" || mode === "chat") {
+    return { title: "Task done", body: `${took} Open Flow to see the result.` };
+  }
   return { title: "Coding run finished", body: `${took} Open Flow to review the changes.` };
 }
 

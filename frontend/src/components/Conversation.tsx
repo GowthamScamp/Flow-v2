@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDown, FolderClosed, RefreshCw, WifiOff } from "lucide-react";
-import { rememberScroll, savedScroll } from "../lib/modeMemory";
+import { draftRoute, rememberScroll, savedScroll, type StartKind } from "../lib/modeMemory";
 import { useSession, type TimelineItem } from "../store/session";
 import { useComposer } from "../store/composer";
 import { ACTIVITY_PREFIX, transcriptRowKeys } from "../store/activity";
@@ -30,8 +30,8 @@ function prefersReducedMotion(): boolean {
   );
 }
 
-const STARTERS: Record<"chat" | "coding" | "research", string[]> = {
-  chat: [
+const STARTERS: Record<StartKind, string[]> = {
+  work: [
     "Help me think through a decision I am weighing",
     "Draft this, then tell me what is weak about it",
     "Explain this the way you would explain it to a colleague",
@@ -453,7 +453,7 @@ function RestoringTranscript() {
  * A new conversation started inside a project joins it (B-198); this is the
  * way to one that does not, in the same mode.
  */
-function StartOutsideProject({ mode }: { mode: "coding" | "research" | "chat" }) {
+function StartOutsideProject({ mode }: { mode: StartKind }) {
   const navigate = useNavigate();
   return (
     <button
@@ -461,7 +461,7 @@ function StartOutsideProject({ mode }: { mode: "coding" | "research" | "chat" })
       className="empty-in-project-leave"
       onClick={() => {
         useSession.getState().startConversation(mode);
-        navigate(`/${mode}/new`);
+        navigate(draftRoute(mode));
       }}
     >
       Start outside the project
@@ -484,10 +484,9 @@ function EmptyState({
       ? state.projects?.find((project) => project.id === state.draftProjectId)
       : undefined,
   );
-  // Chat has no workspace, no tools, and no artifact panel, so it must not
-  // inherit the coding copy: that promised a plan and tool trace which cannot
-  // appear here, and offered "Find and fix the failing tests" as a starter.
-  const kind = mode === "research" || mode === "chat" ? mode : "coding";
+  // A Work task must not inherit the coding copy: that promised a repository
+  // plan and offered "Find and fix the failing tests" as a starter.
+  const kind: StartKind = mode === "research" || mode === "work" ? mode : "coding";
 
   return (
     <div className="conversation-empty">
@@ -520,8 +519,8 @@ function EmptyState({
         </div>
       ) : (
         <p>
-          {kind === "chat"
-            ? "Think out loud, draft, and explore ideas. No workspace or tools, just the conversation."
+          {kind === "work"
+            ? "Describe a task: think it through, draft, or research with sources. Flow says what it does at each step."
             : "Ask for a code change or repository analysis. Flow keeps its plan, tool trace, and approvals visible."}
         </p>
       )}

@@ -38,11 +38,10 @@ describe("CommandPalette", () => {
       />,
     );
 
-    fireEvent.change(
-      screen.getByPlaceholderText("Search conversations, workspaces, and commands…"),
-      { target: { value: "new research" } },
-    );
-    fireEvent.click(screen.getByText("New research conversation"));
+    fireEvent.change(screen.getByPlaceholderText("Search tasks, workspaces, and commands…"), {
+      target: { value: "new research" },
+    });
+    fireEvent.click(screen.getByText("New research task"));
 
     expect(onStartConversation).toHaveBeenCalledWith("research");
     expect(onOpenChange).toHaveBeenCalledWith(false);
@@ -99,10 +98,9 @@ describe("CommandPalette", () => {
     render(
       <CommandPalette {...baseProps} onOpenChange={onOpenChange} onOpenCodeMap={onOpenCodeMap} />,
     );
-    fireEvent.change(
-      screen.getByPlaceholderText("Search conversations, workspaces, and commands…"),
-      { target: { value: "dependencies" } },
-    );
+    fireEvent.change(screen.getByPlaceholderText("Search tasks, workspaces, and commands…"), {
+      target: { value: "dependencies" },
+    });
     fireEvent.click(screen.getByText("Open the code map (full window)"));
     expect(onOpenCodeMap).toHaveBeenCalled();
     expect(onOpenChange).toHaveBeenCalledWith(false);

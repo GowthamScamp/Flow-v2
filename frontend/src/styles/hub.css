@@ -432,12 +432,13 @@
 }
 
 /* Each mode's own colour, as on its badge (shell.css): the landing's mode
-   cards, a mode's home and the recent conversations. Fixed, so the accent
-   never changes which mode is which (2026-11-14). */
-.workflow-icon.chat,
-.mode-hero-icon.chat,
-.recent-mode.chat {
-  --mode: var(--mode-chat);
+   cards, a mode's home and the recent conversations. Research's colour marks
+   research inside Work. Fixed, so the accent never changes which mode is
+   which (2026-11-14). */
+.workflow-icon.work,
+.mode-hero-icon.work,
+.recent-mode.work {
+  --mode: var(--mode-work);
 }
 
 .workflow-icon.research,
@@ -452,9 +453,9 @@
   --mode: var(--mode-code);
 }
 
-.workflow-icon:is(.chat, .research, .code),
-.mode-hero-icon:is(.chat, .research, .code),
-.recent-mode:is(.chat, .research, .code) {
+.workflow-icon:is(.work, .research, .code),
+.mode-hero-icon:is(.work, .research, .code),
+.recent-mode:is(.work, .research, .code) {
   background: color-mix(in srgb, var(--mode) 13%, transparent);
   color: var(--mode);
 }

@@ -185,6 +185,78 @@ describe("session transport coordination", () => {
     });
   });
 
+  it("reads an app approval's risk tags and offers, and answers with a grant or Take over", async () => {
+    useSession.getState().connect("work", "session-1");
+    useSession.getState().setTransportEnabled(true);
+    await waitForSockets(1);
+    const socket = FakeWebSocket.instances[0];
+    socket.open();
+    socket.message(ready());
+    const approval = {
+      kind: "computer_use",
+      summary: "Allow Flow to look at Notepad?",
+      detail: "",
+      risk_tags: ["types_text"],
+      target_app: "Notepad",
+      preview_attachment_id: "crop1",
+      source: null,
+      offers: ["look_task", "act_task", "take_over"],
+    };
+    socket.message(envelope("approval_required", { id: "app-1", ...approval }, 1));
+
+    expect(useSession.getState().approval).toMatchObject({
+      riskTags: ["types_text"],
+      targetApp: "Notepad",
+      previewAttachmentId: "crop1",
+      source: null,
+      offers: ["look_task", "act_task", "take_over"],
+    });
+    useSession.getState().answerApproval(true, undefined, undefined, { grant: "act_task" });
+    expect(JSON.parse(socket.sent[socket.sent.length - 1] ?? "{}")).toEqual({
+      type: "approval",
+      id: "app-1",
+      approved: true,
+      grant: "act_task",
+    });
+
+    socket.message(envelope("approval_required", { id: "app-2", ...approval }, 2));
+    useSession.getState().answerApproval(false, undefined, undefined, { takeOver: true });
+    expect(JSON.parse(socket.sent[socket.sent.length - 1] ?? "{}")).toEqual({
+      type: "approval",
+      id: "app-2",
+      approved: false,
+      take_over: true,
+    });
+  });
+
+  it("drops a preview id that is not an attachment id", async () => {
+    useSession.getState().connect("work", "session-1");
+    useSession.getState().setTransportEnabled(true);
+    await waitForSockets(1);
+    const socket = FakeWebSocket.instances[0];
+    socket.open();
+    socket.message(ready());
+    socket.message(
+      envelope(
+        "approval_required",
+        {
+          id: "app-3",
+          kind: "computer_use",
+          summary: "Click OK",
+          detail: "",
+          preview_attachment_id: "../../secrets",
+        },
+        1,
+      ),
+    );
+    expect(useSession.getState().approval).toMatchObject({
+      id: "app-3",
+      previewAttachmentId: null,
+      riskTags: [],
+      offers: [],
+    });
+  });
+
   it("retires the previous socket and state before switching routes", async () => {
     useSession.getState().connect("coding", "session-1");
     useSession.getState().setTransportEnabled(true);

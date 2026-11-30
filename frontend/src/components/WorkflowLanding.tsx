@@ -1,9 +1,9 @@
 import {
   ArrowRight,
   Braces,
+  Briefcase,
   FlaskConical,
   History,
-  MessageCircle,
   Settings,
   ShieldCheck,
 } from "lucide-react";
@@ -13,9 +13,11 @@ import { useNavigate } from "../app/navigation";
 import type { Bootstrap, SessionSummary } from "../api/types";
 import { FlowLogo } from "./brand/FlowLogo";
 import { ModeSwitcher } from "./ModeSwitcher";
+import { modeBadgeClass } from "./ProjectList";
 import { SessionEntry } from "./SessionEntry";
 import { ThemeToggle } from "./ThemeToggle";
 import { useApp } from "../store/app";
+import { appModeOf, draftRoute, sessionRoute } from "../lib/modeMemory";
 import { researchCapability } from "../lib/researchCapability";
 import { formatRelative, plural } from "../lib/time";
 import { Tip } from "./Tip";
@@ -83,9 +85,10 @@ export function WorkflowLanding({
   }
   const recent = bootstrap.sessions.slice(0, 5);
   const counts = {
-    coding: bootstrap.sessions.filter((item) => item.mode === "coding").length,
+    coding: bootstrap.sessions.filter((item) => appModeOf(item.mode) === "coding").length,
+    // A 2.x chat or research conversation is one of Work's tasks.
+    work: bootstrap.sessions.filter((item) => appModeOf(item.mode) === "work").length,
     research: bootstrap.sessions.filter((item) => item.mode === "research").length,
-    chat: bootstrap.sessions.filter((item) => item.mode === "chat").length,
   };
 
   return (
@@ -95,7 +98,7 @@ export function WorkflowLanding({
           <FlowLogo size={22} />
           Flow
         </span>
-        <ModeSwitcher current="home" />
+        <ModeSwitcher current={null} />
         <div>
           {health === "unconfigured" ? (
             <span className="hub-health">
@@ -139,35 +142,36 @@ export function WorkflowLanding({
         <p className="eyebrow">Choose a mode</p>
         <h1>What would you like to work on?</h1>
         <p>
-          Chat, code, or research — each mode keeps its own conversations. Your projects, reports,
-          and active tasks stay available in all three.
+          Work or Code — each mode keeps its own conversations, and research happens inside Work.
+          Your projects, reports, and active tasks stay available in both.
         </p>
       </section>
 
       <section className="workflow-grid" aria-label="Modes">
         <WorkflowCard
-          mode="chat"
-          icon={<MessageCircle aria-hidden size={22} />}
-          title="Chat"
-          description="Think out loud, draft, and explore ideas."
-          detail={plural(counts.chat, "saved conversation")}
-          onOpen={() => navigate("/chat")}
+          mode="work"
+          icon={<Briefcase aria-hidden size={22} />}
+          title="Work"
+          description="Think out loud, draft, and get tasks done."
+          detail={plural(counts.work, "saved task")}
+          onOpen={() => navigate("/work")}
         />
         <WorkflowCard
           mode="code"
           icon={<Braces aria-hidden size={22} />}
           title="Coding Assistant"
           description="Explore, edit, run, and verify projects."
-          detail={plural(counts.coding, "saved conversation")}
+          detail={plural(counts.coding, "saved session")}
           onOpen={() => navigate("/coding")}
         />
+        {/* Not a third mode: a Work task that searches, reads and cites. */}
         <WorkflowCard
           mode="research"
           icon={<FlaskConical aria-hidden size={22} />}
-          title="Research Assistant"
-          description="Investigate questions, evaluate sources, and create reports."
-          detail={plural(counts.research, "saved conversation")}
-          onOpen={() => navigate("/research")}
+          title="Research a topic"
+          description="A Work task that investigates sources and writes a cited answer or report."
+          detail={plural(counts.research, "research task")}
+          onOpen={() => navigate(draftRoute("research"))}
         />
       </section>
 
@@ -237,7 +241,7 @@ function WorkflowCard({
   onOpen,
 }: {
   /** The mode's own colour on its icon, as on its badges. */
-  mode: "chat" | "research" | "code";
+  mode: "work" | "research" | "code";
   icon: React.ReactNode;
   title: string;
   description: string;
@@ -270,25 +274,24 @@ function RecentSession({
   onChanged: () => void | Promise<void>;
 }) {
   const navigate = useNavigate();
-  const mode =
-    session.mode === "research" ? "research" : session.mode === "chat" ? "chat" : "coding";
-  const label = mode === "research" ? "Research" : mode === "chat" ? "Chat" : "Coding";
+  const kind = modeBadgeClass(session.mode);
+  const label = kind === "research" ? "Research" : kind === "work" ? "Work" : "Coding";
   return (
     <SessionEntry
       session={session}
       leading={
-        <span className={`recent-mode ${mode === "coding" ? "code" : mode}`}>
-          {mode === "research" ? (
+        <span className={`recent-mode ${kind}`}>
+          {kind === "research" ? (
             <FlaskConical aria-hidden size={13} />
-          ) : mode === "chat" ? (
-            <MessageCircle aria-hidden size={13} />
+          ) : kind === "work" ? (
+            <Briefcase aria-hidden size={13} />
           ) : (
             <Braces aria-hidden size={13} />
           )}
         </span>
       }
       subtitle={`${label} · ${plural(session.message_count, "message")} · ${formatRelative(session.updated_at)}`}
-      onOpen={() => navigate(`/${mode}/${session.id}`)}
+      onOpen={() => navigate(sessionRoute(session.mode, session.id))}
       onChanged={onChanged}
     />
   );

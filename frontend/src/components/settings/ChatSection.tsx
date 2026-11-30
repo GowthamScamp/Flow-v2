@@ -42,7 +42,7 @@ export function ChatSection({ draft, setDraft }: DraftProps) {
       toast({
         level: "info",
         title: "Conversation imported",
-        message: `“${result.title}” is now in your ${result.mode === "coding" ? "Code" : result.mode === "research" ? "Research" : "Chat"} history.`,
+        message: `“${result.title}” is now in your ${result.mode === "coding" ? "Code" : "Work"} history.`,
       });
     } catch (cause) {
       toast({

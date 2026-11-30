@@ -72,11 +72,13 @@ describe("WorkflowLanding", () => {
     renderLanding();
 
     expect(screen.getByText("Coding Assistant")).toBeInTheDocument();
-    expect(screen.getByText("Research Assistant")).toBeInTheDocument();
+    expect(screen.getAllByText("Work").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Chat")).toBeNull();
     expect(screen.getByText("Model knowledge only")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByText("Research Assistant"));
-    expect(screen.getByText("Research mode home")).toBeInTheDocument();
+    // Research is not a mode: it starts a Work task that researches.
+    fireEvent.click(screen.getByText("Research a topic"));
+    expect(screen.getByText("New research task")).toBeInTheDocument();
   });
 
   it("calls the choices modes, because a workspace is a code folder", () => {
@@ -131,8 +133,8 @@ describe("WorkflowLanding", () => {
 
 function LandingTestRoute() {
   const location = useLocation();
-  return location.pathname === "/research" ? (
-    <div>Research mode home</div>
+  return location.pathname === "/work/new" && location.search === "?research=1" ? (
+    <div>New research task</div>
   ) : (
     <WorkflowLanding bootstrap={bootstrap} onOpenSettings={onOpenSettings} />
   );

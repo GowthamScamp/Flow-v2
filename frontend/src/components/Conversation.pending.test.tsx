@@ -20,7 +20,7 @@ describe("the waiting row", () => {
       transportEnabled: true,
       connected: true,
       sessionId: "session-1",
-      mode: "chat",
+      mode: "work",
       busy: false,
       stopping: false,
       modelStatus: null,

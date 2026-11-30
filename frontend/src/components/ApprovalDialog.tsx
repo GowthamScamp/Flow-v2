@@ -4,6 +4,7 @@ import { AlertTriangle, FastForward, PencilLine, ShieldCheck, X } from "lucide-r
 import { useSession } from "../store/session";
 import { DiffView } from "./DiffView";
 import { useReturnFocus } from "../lib/returnFocus";
+import { AppApprovalCard, isAppApproval } from "./AppApprovalCard";
 
 // CodeMirror's merge view loads with the first reviewable edit.
 const DiffReview = lazy(() => import("./DiffReview"));
@@ -23,6 +24,10 @@ const DiffReview = lazy(() => import("./DiffReview"));
  * with the turn, is cleared when another conversation is opened, and never
  * covers a command. Research's web searches and page reads get the same
  * turn-scoped choice, covering web requests only.
+ *
+ * Flow's hands on an app (computer use, the browser) get their own card in
+ * the same dialog: AppApprovalCard, with risk tags, a preview, app grants and
+ * Take over. Nothing about those is ever approved for the rest of the turn.
  */
 export function ApprovalDialog() {
   const approval = useSession((s) => s.approval);
@@ -53,8 +58,14 @@ export function ApprovalDialog() {
   // A lockfile, a secret, or settings that can run commands: "approve the rest of
   // this turn" does not reach these, which is why the backend asks at all.
   const autoWrite = autoApproveWrites && isWrite && approval.kind !== "protected_write";
-  // A web search or page read: research's own network access.
-  const isWeb = approval !== null && !isWrite && approval.kind.toLowerCase() === "external_apis";
+  const appApproval = approval !== null && isAppApproval(approval);
+  // A web search or page read: research's own network access. An action in
+  // an app or the browser is never one, even when it reaches the network.
+  const isWeb =
+    approval !== null &&
+    !isWrite &&
+    !appApproval &&
+    approval.kind.toLowerCase() === "external_apis";
 
   // Once the turn's remaining writes are approved, later write requests are
   // answered without ever being shown. A command still opens the dialog: it
@@ -69,6 +80,43 @@ export function ApprovalDialog() {
   if (!approval) return null;
   if (autoWrite) return null;
   if (isWeb && autoApproveWeb) return null;
+
+  if (appApproval) {
+    return (
+      <Dialog.Root open modal>
+        <Dialog.Portal>
+          <Dialog.Overlay className="approval-backdrop" />
+          <Dialog.Content
+            className="approval-dialog"
+            aria-labelledby="approval-summary"
+            aria-describedby={undefined}
+            onEscapeKeyDown={(event) => event.preventDefault()}
+            onPointerDownOutside={(event) => event.preventDefault()}
+            onCloseAutoFocus={returnFocus.onCloseAutoFocus}
+            onOpenAutoFocus={(event) => {
+              returnFocus.onOpenAutoFocus(event);
+              event.preventDefault();
+              rejectRef.current?.focus();
+            }}
+          >
+            <Dialog.Title className="sr-only">Flow needs you</Dialog.Title>
+            <AppApprovalCard
+              key={approval.id}
+              approval={approval}
+              denyRef={rejectRef}
+              onAnswer={(approved, reply) =>
+                answer(approved, undefined, undefined, {
+                  message: reply.message,
+                  grant: reply.grant,
+                  takeOver: reply.takeOver,
+                })
+              }
+            />
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+    );
+  }
 
   const looksLikeDiff = approval.detail.startsWith("---") || approval.detail.includes("@@");
   const kind = approval.kind.toLowerCase();

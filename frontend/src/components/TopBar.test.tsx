@@ -11,7 +11,7 @@ function bar(extra: Partial<Parameters<typeof TopBar>[0]> = {}) {
       branch={null}
       onSelectWorkspace={vi.fn()}
       onManageWorkspaces={vi.fn()}
-      mode="chat"
+      mode="work"
       permission="supervised"
       paletteShortcut="Ctrl K"
       onOpenPalette={vi.fn()}
@@ -47,11 +47,11 @@ describe("TopBar: where you are inside a project (B-198)", () => {
     expect(onOpenProject).toHaveBeenCalledWith("p1");
   });
 
-  it("calls a conversation that has no title yet a new conversation", () => {
+  it("calls a task that has no title yet a new task", () => {
     render(bar({ project: KAGGLE, conversationTitle: null, onOpenProject: vi.fn() }));
 
     expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent(
-      "kaggle/New conversation",
+      "kaggle/New task",
     );
   });
 

@@ -59,9 +59,10 @@ describe("run notifications", () => {
     expect(runEndedMessage("research", "finished", 90_000, true)?.title).toBe(
       "Research report ready",
     );
-    expect(runEndedMessage("chat", "failed", 61_000, false)?.title).toBe(
-      "The reply stopped with an error",
+    expect(runEndedMessage("work", "failed", 61_000, false)?.title).toBe(
+      "The task stopped with an error",
     );
+    expect(runEndedMessage("work", "finished", 61_000, false)?.title).toBe("Task done");
     expect(runEndedMessage("coding", "stopped", 600_000, false)).toBeNull();
   });
 });

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "../app/navigation";
 import { backend } from "../api/client";
 import type { RunRecord, SessionSummary } from "../api/types";
+import { sessionRoute } from "../lib/modeMemory";
 import { formatAbsolute, formatRelative } from "../lib/time";
 import {
   ACTIVE_RUN_STATUSES as ACTIVE,
@@ -140,16 +141,14 @@ export function TaskCenter({
             {runs.slice(0, 12).map((run) => {
               const session = sessionsById.get(run.session_id);
               // A run belongs to the mode its conversation was created in.
-              // Collapsing anything-but-research to "coding" sent every chat
+              // Collapsing anything-but-research to "coding" sent every Work
               // task to /coding/<id>, where the workbench would mount the
               // wrong loop for the transcript it was about to load.
-              const mode =
-                session?.mode === "research" || session?.mode === "chat" ? session.mode : "coding";
               return (
                 <article key={run.id}>
                   <button
                     className="task-open"
-                    onClick={() => navigate(`/${mode}/${run.session_id}`)}
+                    onClick={() => navigate(sessionRoute(session?.mode, run.session_id))}
                   >
                     <RunIcon status={run.status} />
                     <span>

@@ -63,14 +63,14 @@ describe("Composer", () => {
     });
   });
 
-  describe("while a chat run works (3.0)", () => {
+  describe("while a Work task runs (3.0)", () => {
     const steerAgent = vi.fn();
 
     beforeEach(() => {
       localStorage.clear();
       useFollowups.setState({ queues: {}, paused: {} });
       steerAgent.mockReset().mockReturnValue(true);
-      useSession.setState({ busy: true, mode: "chat", sessionId: "chat-1", steerAgent });
+      useSession.setState({ busy: true, mode: "work", sessionId: "chat-1", steerAgent });
     });
 
     it("sends Enter to the agent at its next step", () => {
@@ -405,10 +405,10 @@ describe("Composer", () => {
     }
   });
 
-  it("offers no coding shortcuts in a chat and sends a slash verbatim", () => {
+  it("offers no coding shortcuts in a Work task and sends a slash verbatim", () => {
     // One command list for every mode offered `/test` in a chat that has no
     // workspace, and expanded it into instructions the model could not follow.
-    useSession.setState({ mode: "chat" });
+    useSession.setState({ mode: "work" });
     render(<Composer />);
     const input = screen.getByLabelText("Message");
     fireEvent.change(input, { target: { value: "/test" } });

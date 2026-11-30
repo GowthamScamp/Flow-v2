@@ -1,13 +1,12 @@
 import { useState } from "react";
 import { PanelLeftClose, Plus, Search, Settings, ShieldCheck } from "lucide-react";
+import { NEW_ITEM_LABEL, type AppMode } from "../lib/modeMemory";
 import { FlowLogo } from "./brand/FlowLogo";
 import { ModeSwitcher } from "./ModeSwitcher";
 import { ProjectList } from "./ProjectList";
 import { SessionList } from "./SessionList";
 import { ThemeToggle } from "./ThemeToggle";
 import { Tip } from "./Tip";
-
-export type SidebarMode = "coding" | "research" | "chat";
 
 /**
  * The left column: the mode switcher, what you have worked on, and the two
@@ -32,7 +31,7 @@ export function SessionSidebar({
   onOpenProject,
 }: {
   onNewConversation: () => void;
-  mode: SidebarMode;
+  mode: AppMode;
   onOpenSession: (id: string) => void;
   onOpenSettings: () => void;
   onOpenAudit: () => void;
@@ -78,7 +77,7 @@ export function SessionSidebar({
 
       <button className="sidebar-new" onClick={onNewConversation}>
         <Plus aria-hidden size={14} />
-        New conversation
+        {NEW_ITEM_LABEL[mode]}
         <kbd>{newSessionShortcut}</kbd>
       </button>
 

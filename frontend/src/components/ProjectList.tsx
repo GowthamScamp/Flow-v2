@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight, FolderClosed, Plus, X } from "lucide-react";
-import type { ProjectMode } from "../api/types";
+import { appModeOf, type AppMode } from "../lib/modeMemory";
 import { matchesProject, PROJECT_MODE_LABEL, useProjects } from "../store/projects";
 import { Tip } from "./Tip";
 import { Skeleton } from "./ui/StateViews";
@@ -24,18 +24,25 @@ function writeCollapsed(value: boolean): void {
 }
 
 /**
- * The class that gives a mode its own colour, wherever it is drawn. Code had
- * none, so its badge in the sidebar was plain grey while the top bar's was
- * coloured (the owner's review, 2026-11-14).
+ * The class that gives a conversation's kind its own colour, wherever it is
+ * drawn: a Work task, a Work task that researches, or Code. Code had none, so
+ * its badge in the sidebar was plain grey while the top bar's was coloured
+ * (the owner's review, 2026-11-14).
  */
-export function modeBadgeClass(mode: string): "chat" | "research" | "code" {
-  return mode === "research" ? "research" : mode === "chat" ? "chat" : "code";
+export function modeBadgeClass(mode: string): "work" | "research" | "code" {
+  if (mode === "research") return "research";
+  return appModeOf(mode) === "work" ? "work" : "code";
+}
+
+/** A project belongs to a mode, never to research: 2.x research projects are Work's. */
+export function projectBadgeClass(origin: string): "work" | "code" {
+  return appModeOf(origin) === "work" ? "work" : "code";
 }
 
 /**
  * The sidebar's Projects (the owner's review, 2026-10-30): the same projects
- * in Chat, Research and Code, each with the mode it was made in at the end of
- * its row. A new project is made in the mode on screen.
+ * in Work and Code, each with the mode it was made in at the end of its row.
+ * A new project is made in the mode on screen.
  */
 export function ProjectList({
   query,
@@ -44,7 +51,7 @@ export function ProjectList({
   onOpenProject,
 }: {
   query: string;
-  mode: ProjectMode;
+  mode: AppMode;
   activeProjectId: string | null;
   onOpenProject: (id: string) => void;
 }) {
@@ -175,7 +182,7 @@ export function ProjectList({
                     type="button"
                     className={`project-row${project.id === activeProjectId ? " active" : ""}`}
                     aria-current={project.id === activeProjectId ? "page" : undefined}
-                    title={`${project.name} · made in ${PROJECT_MODE_LABEL[project.origin_mode]}`}
+                    title={`${project.name} · made in ${PROJECT_MODE_LABEL[appModeOf(project.origin_mode)]}`}
                     onClick={() => onOpenProject(project.id)}
                   >
                     <FolderClosed aria-hidden size={14} />
@@ -183,8 +190,8 @@ export function ProjectList({
                     {project.session_count > 0 && (
                       <small className="project-row-count">{project.session_count}</small>
                     )}
-                    <span className={`mode-badge ${modeBadgeClass(project.origin_mode)}`}>
-                      {PROJECT_MODE_LABEL[project.origin_mode].toLowerCase()}
+                    <span className={`mode-badge ${projectBadgeClass(project.origin_mode)}`}>
+                      {PROJECT_MODE_LABEL[appModeOf(project.origin_mode)].toLowerCase()}
                     </span>
                   </button>
                 </li>

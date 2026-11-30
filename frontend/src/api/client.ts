@@ -44,7 +44,7 @@ import type {
   SearchProfileTestResult,
   SearchProfileUpdateInput,
   ConversationSettings,
-  ProjectMode,
+  ProjectOrigin,
   ProjectSummary,
   SearchResult,
 } from "./types";
@@ -510,7 +510,7 @@ export const backend = {
       120_000,
     ),
   projects: async () => (await api<{ projects: ProjectSummary[] }>("/projects")).projects,
-  createProject: (value: { name: string; instructions?: string; origin_mode?: ProjectMode }) =>
+  createProject: (value: { name: string; instructions?: string; origin_mode?: ProjectOrigin }) =>
     api<ProjectSummary>("/projects", { method: "POST", body: JSON.stringify(value) }),
   updateProject: (id: string, value: { name?: string; instructions?: string }) =>
     api<ProjectSummary>(`/projects/${encodeURIComponent(id)}`, {

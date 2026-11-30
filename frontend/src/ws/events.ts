@@ -126,6 +126,8 @@ export interface ToolResultEvent {
   decision?: string;
   decided_by?: string;
   output_run_id?: string | null;
+  /** Attachment ids of the images the call made (screenshots), oldest first. */
+  images?: string[];
 }
 export interface ToolOutputDeltaEvent {
   type: "tool_output_delta";
@@ -198,6 +200,16 @@ export interface ApprovalRequestEvent {
   expires_at?: number;
   /** The command prefix "Always allow" would add; null when it cannot be offered. */
   allow_prefix?: string | null;
+  /** Why Flow asks, as short tags (access/risk.py): `sends_message`, `types_text`… */
+  risk_tags?: string[];
+  /** The app the action is in ("Notepad"); null when it is not about an app. */
+  target_app?: string | null;
+  /** A picture of what the action is aimed at (an attachment id). */
+  preview_attachment_id?: string | null;
+  /** Where the idea came from when it was not the user ("email from a@b.com"). */
+  source?: string | null;
+  /** The answers offered: `look_task`, `act_always`, `take_over`… */
+  offers?: string[];
 }
 export interface TurnReportEvent {
   type: "turn_report";
@@ -397,6 +409,14 @@ export interface GraphStatusEvent {
 }
 
 /** Files changed and the graph took them in (the agent's edits or the watcher). */
+/**
+ * Flow's hands are on an app now (`app`), or no longer (null). A connection
+ * event: not persisted, never replayed.
+ */
+export interface UsingAppEvent {
+  type: "using_app";
+  app: string | null;
+}
 export interface GraphUpdatedEvent {
   type: "graph_updated";
   files: string[];
@@ -441,7 +461,8 @@ export type ServerEvent =
   | GraphProgressEvent
   | GraphStatusEvent
   | GraphUpdatedEvent
-  | ResearchUpdateEvent;
+  | ResearchUpdateEvent
+  | UsingAppEvent;
 
 /** A research run's mode and output format (ADR-040), sent with its prompt.
  * The server still accepts the retired depth, budget and site-rule fields
@@ -483,6 +504,12 @@ export type ClientMessage =
       approved: boolean;
       edited_content?: string;
       remember_session?: boolean;
+      always_allow?: boolean;
+      message?: string;
+      /** An app grant: `look_task`, `look_always`, `act_task` or `act_always`. */
+      grant?: `${"look" | "act"}_${"task" | "always"}`;
+      /** The user does this step themselves; Flow waits. */
+      take_over?: boolean;
     }
   | { type: "cancel" }
   | { type: "artifact_update"; artifact_id: string; content: string }
@@ -607,6 +634,22 @@ const envelopeSchema = z
   })
   .strict();
 
+/**
+ * The images a tool call made, from its `details` (`images: [{attachment_id}]`,
+ * harness/core.py `with_images`). Anything malformed is skipped, not fatal:
+ * the call's text result still shows.
+ */
+export function toolImages(details: Record<string, unknown> | null | undefined): string[] {
+  const images = details?.images;
+  if (!Array.isArray(images)) return [];
+  const ids: string[] = [];
+  for (const image of images) {
+    const id = (image as { attachment_id?: unknown } | null)?.attachment_id;
+    if (typeof id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(id)) ids.push(id);
+  }
+  return ids;
+}
+
 function decodePayload<T>(schema: z.ZodType<T>, value: unknown): T | null {
   const parsed = schema.safeParse(value);
   return parsed.success ? parsed.data : null;
@@ -727,11 +770,13 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
             decision: z.string().optional(),
             decided_by: z.string().optional(),
             output_run_id: z.string().nullable().optional(),
+            details: z.record(z.string(), z.unknown()).nullable().optional(),
           })
           .loose(),
         rawPayload,
       );
       if (!payload) return null;
+      const images = toolImages(payload.details);
       return {
         type: "tool_result",
         tool_call_id: payload.tool_call_id,
@@ -742,6 +787,7 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
         decision: payload.decision,
         decided_by: payload.decided_by,
         output_run_id: payload.output_run_id,
+        ...(images.length ? { images } : {}),
       };
     }
     case "tool_output_delta": {
@@ -790,6 +836,16 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
             scope_description: z.string().nullable().optional(),
             expires_at: z.number().optional(),
             allow_prefix: z.string().nullable().optional(),
+            risk_tags: z.array(z.string()).nullable().optional(),
+            target_app: z.string().nullable().optional(),
+            preview_attachment_id: z
+              .string()
+              .regex(/^[A-Za-z0-9_-]{1,128}$/)
+              .nullable()
+              .optional()
+              .catch(null),
+            source: z.string().nullable().optional(),
+            offers: z.array(z.string()).nullable().optional(),
           })
           .loose(),
         rawPayload,
@@ -807,6 +863,11 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
         scope_description: payload.scope_description,
         expires_at: payload.expires_at,
         allow_prefix: payload.allow_prefix ?? null,
+        risk_tags: payload.risk_tags ?? [],
+        target_app: payload.target_app ?? null,
+        preview_attachment_id: payload.preview_attachment_id ?? null,
+        source: payload.source ?? null,
+        offers: payload.offers ?? [],
       };
     }
     case "approval_expired": {
@@ -1258,6 +1319,13 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
       return payload
         ? { type: "graph_status", state: payload.state, error: payload.error ?? null }
         : null;
+    }
+    case "using_app": {
+      const payload = decodePayload(
+        z.object({ app: z.string().max(200).nullable() }).loose(),
+        rawPayload,
+      );
+      return payload ? { type: "using_app", app: payload.app } : null;
     }
     case "graph_updated": {
       const payload = decodePayload(

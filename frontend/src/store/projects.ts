@@ -1,11 +1,12 @@
 import { create } from "zustand";
 import { backend } from "../api/client";
-import type { ProjectMode, ProjectSummary } from "../api/types";
+import type { ProjectOrigin, ProjectSummary } from "../api/types";
+import type { AppMode } from "../lib/modeMemory";
 
 /**
- * Projects, shared by Chat, Research and Coding (the owner's review,
- * 2026-10-30). The sidebar lists them in every mode; each remembers the mode
- * it was made in. A conversation in a project lives only there.
+ * Projects, shared by Work and Code (the owner's review, 2026-10-30). The
+ * sidebar lists them in both modes; each remembers the mode it was made in.
+ * A conversation in a project lives only there.
  */
 interface ProjectsState {
   /** Null until the first load. */
@@ -20,7 +21,7 @@ interface ProjectsState {
    */
   draftProjectId: string | null;
   load: () => Promise<void>;
-  create: (name: string, origin: ProjectMode) => Promise<ProjectSummary | null>;
+  create: (name: string, origin: ProjectOrigin) => Promise<ProjectSummary | null>;
   /** A conversation moved, a project was renamed or deleted: reload. */
   changed: () => Promise<void>;
   setDraftProject: (id: string | null) => void;
@@ -70,8 +71,8 @@ export function matchesProject(project: ProjectSummary, query: string): boolean 
   return words.every((word) => text.includes(word));
 }
 
-export const PROJECT_MODE_LABEL: Record<ProjectMode, string> = {
-  chat: "Chat",
-  research: "Research",
+/** A mode's name where a project says which it was made in. */
+export const PROJECT_MODE_LABEL: Record<AppMode, string> = {
+  work: "Work",
   coding: "Code",
 };

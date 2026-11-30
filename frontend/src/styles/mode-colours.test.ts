@@ -3,11 +3,11 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 /**
- * Each mode has its own colour -- coral Chat, honey Research, plum Code --
- * the same wherever the mode is drawn, and fixed: changing the Appearance
- * accent recolours the controls, never which mode is which (the owner's
- * review, 2026-11-14). Code's badge had no colour class at all, so in the
- * sidebar it was plain grey while the top bar's was coloured.
+ * Each mode has its own colour -- coral Work, plum Code, and honey for the
+ * research Work does -- the same wherever it is drawn, and fixed: changing the
+ * Appearance accent recolours the controls, never which mode is which (the
+ * owner's review, 2026-11-14). Code's badge had no colour class at all, so in
+ * the sidebar it was plain grey while the top bar's was coloured.
  *
  * Read from disk: Vitest stubs CSS imports with empty strings.
  */
@@ -57,7 +57,7 @@ function mix(colour: string, ground: string, share: number): string {
   return `#${channel(1)}${channel(3)}${channel(5)}`;
 }
 
-const MODES = ["chat", "research", "code"] as const;
+const MODES = ["work", "research", "code"] as const;
 
 describe("mode colours", () => {
   const root = rules("styles.css").find((item) => item.selector === ":root")?.body ?? "";
@@ -103,7 +103,13 @@ describe("mode colours", () => {
   });
 
   it("are fixed: no theme family or accent sets them", () => {
-    expect(source("themes.css")).not.toMatch(/--mode-(chat|research|code)\s*:/);
+    expect(source("themes.css")).not.toMatch(/--mode-(work|chat|research|code)\s*:/);
+  });
+
+  it("left 2.x's Chat token behind: nothing reads or declares --mode-chat", () => {
+    for (const file of ["styles.css", "shell.css", "hub.css", "themes.css"]) {
+      expect(source(file), file).not.toMatch(/--mode-chat\b/);
+    }
   });
 
   it("colour each mode's badge and icons, and nothing there reads the accent", () => {
@@ -124,7 +130,7 @@ describe("mode colours", () => {
     }
     const painted = [
       ...rules("shell.css").filter((item) => item.selector.startsWith(".mode-badge:is(")),
-      ...rules("hub.css").filter((item) => /:is\(\.chat, \.research, \.code\)/.test(item.selector)),
+      ...rules("hub.css").filter((item) => /:is\(\.work, \.research, \.code\)/.test(item.selector)),
     ];
     // One rule paints the badges; one paints the three kinds of icon.
     expect(painted).toHaveLength(2);

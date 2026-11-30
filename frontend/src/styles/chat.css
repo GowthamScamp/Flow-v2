@@ -1489,6 +1489,108 @@
   color: var(--code-ink-soft);
 }
 
+/* Screenshots a step took: thumbnails under the card, full size in a lightbox. */
+.tool-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--flow-space-2);
+  padding: var(--flow-space-2) var(--flow-space-3);
+}
+
+.tool-image-thumb {
+  display: grid;
+  width: 7.5rem;
+  height: 4.5rem;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--flow-radius-xs);
+  padding: 0;
+  background: var(--surface-subtle);
+  color: var(--text-faint);
+  cursor: zoom-in;
+}
+
+.tool-image-thumb:hover,
+.tool-image-thumb:focus-visible {
+  border-color: var(--accent);
+}
+
+.tool-image-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.image-lightbox-backdrop {
+  position: fixed;
+  inset: var(--window-top) 0 0;
+  z-index: var(--z-modal-backdrop);
+  background: rgb(0 0 0 / 70%);
+}
+
+.image-lightbox {
+  position: fixed;
+  z-index: var(--z-modal);
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  width: calc(100% - (2 * var(--flow-space-4)));
+  max-width: 72rem;
+  max-height: 90vh;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--flow-radius-lg);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-dialog);
+}
+
+.image-lightbox > header,
+.image-lightbox > footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--flow-space-2);
+  padding: var(--flow-space-2) var(--flow-space-3);
+}
+
+.image-lightbox > footer {
+  justify-content: center;
+  border-top: 1px solid var(--line);
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+}
+
+.image-lightbox-title {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.image-lightbox-frame {
+  display: grid;
+  min-height: 12rem;
+  flex: 1;
+  place-items: center;
+  overflow: auto;
+  background: var(--ground);
+}
+
+.image-lightbox-frame img {
+  max-width: 100%;
+  max-height: calc(90vh - 7rem);
+  object-fit: contain;
+}
+
+.image-lightbox-loading {
+  margin: 0;
+  color: var(--text-faint);
+  font-size: var(--text-sm);
+}
+
 /* Research sources, rendered inline as they are discovered.
    The CSP forbids remote images, so `.source-favicon` is a letter avatar tinted
    by a hash of the hostname rather than a fetched favicon. Transitions here sit
@@ -2145,6 +2247,13 @@
 }
 
 /* Research's Mode and Format menus in the composer's toolbar. */
+/* Research on: the chip takes the research colour, with its words (never
+   colour alone). */
+.research-chip.on .menu-button-trigger {
+  border-color: color-mix(in srgb, var(--mode-research) 45%, var(--line));
+  color: var(--mode-research);
+}
+
 .research-options {
   display: inline-flex;
   flex-wrap: wrap;

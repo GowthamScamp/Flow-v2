@@ -442,8 +442,14 @@ export interface ChatPreferences {
   auto_titles: boolean;
 }
 
-/** The mode a project was made in; its conversations may be of any mode. */
+/**
+ * The mode a project was made in, as the server stores it; its conversations
+ * may be of any mode. 2.x names: `chat` and `research` are both Work now.
+ */
 export type ProjectMode = "chat" | "research" | "coding";
+
+/** The mode a new project is made in. The server stores `work` as `chat`. */
+export type ProjectOrigin = "work" | "coding";
 
 export interface ProjectSummary {
   id: string;
