@@ -1426,12 +1426,16 @@ class SettingsStore:
                 "SELECT position FROM mcp_servers WHERE id = ?", (saved.id,)
             ).fetchone()
             if existing is None:
-                count = conn.execute("SELECT COUNT(*) FROM mcp_servers").fetchone()[0]
+                count, last = conn.execute(
+                    "SELECT COUNT(*), MAX(position) FROM mcp_servers"
+                ).fetchone()
                 if int(count) >= MAX_MCP_SERVERS:
                     raise SettingsStoreError(
                         f"at most {MAX_MCP_SERVERS} MCP servers can be added"
                     )
-                position = int(count)
+                # After the last one, not at the count: a removal leaves a gap,
+                # and the count would then tie with the last server.
+                position = int(last) + 1 if last is not None else 0
             else:
                 position = int(existing["position"])
             conn.execute(

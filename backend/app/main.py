@@ -20,6 +20,7 @@ import base64
 import contextlib
 import hashlib
 import re
+import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -32,6 +33,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import config as config_module
+from .api_apps import router as api_apps_router
 from .api_chat import CANVAS_BODY_LIMIT, IMPORT_BODY_LIMIT, attachment_service
 from .api_chat import router as api_chat_router
 from .api_code import router as api_code_router
@@ -101,6 +103,16 @@ async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
             # Reap process-owned work before closing its diagnostic handlers.
             install_policy(None)
             await shutdown_session_runs()
+            # MCP servers run only once used; stop them if any were (3.0).
+            if "app.mcp.runtime" in sys.modules:
+                from .mcp.runtime import shutdown_mcp
+
+                await shutdown_mcp()
+            # Flow's browser likewise (3.0).
+            if "app.browser.runtime" in sys.modules:
+                from .browser.runtime import shutdown_browser
+
+                await shutdown_browser()
             await shutdown_services()
             await shutdown_codegraph()
     finally:
@@ -160,6 +172,7 @@ app.include_router(api_chat_router)
 app.include_router(api_code_router)
 app.include_router(api_graph_router)
 app.include_router(desktop_control_router)
+app.include_router(api_apps_router)
 
 
 @app.get("/health")

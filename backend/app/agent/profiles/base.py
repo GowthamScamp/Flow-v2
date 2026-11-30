@@ -32,8 +32,14 @@ from ..loop import AgentLoop
 from ..plan import PlanStore
 
 if TYPE_CHECKING:
+    from ...access.grants import Grants
+    from ...access.taint import Taint
+    from ...browser.session import BrowserSession
+    from ...computer.desktop import Desktop
+    from ...mcp.manager import McpManager
     from ...memory.vector import VectorStore
     from ...rag.service import LibraryService
+    from ...skills.library import SkillLibrary
 
 ProfileId = Literal["work", "code"]
 
@@ -69,6 +75,15 @@ class ProfileEnv:
     session_id: str | None = None
     #: A small model sees at most SMALL_MODEL_MAX_TOOLS tools.
     small_model: bool = False
+    #: Work's apps (3.0): connected MCP servers, the user's grants, the chat's
+    #: taint, the desktop driver and Flow's browser. None where not in use.
+    mcp: McpManager | None = None
+    grants: Grants | None = None
+    taint: Taint | None = None
+    desktop: Desktop | None = None
+    browser: BrowserSession | None = None
+    #: The skills the user installed, loaded once for the conversation.
+    skills: SkillLibrary | None = None
 
 
 @dataclass(frozen=True)

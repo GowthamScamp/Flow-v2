@@ -52,13 +52,20 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from fastapi import WebSocket, WebSocketDisconnect
 from fastapi.websockets import WebSocketState
 from pydantic import ValidationError
 
 from . import config as config_module
+
+if TYPE_CHECKING:
+    from .access.grants import Grants
+    from .access.taint import Taint
+    from .browser.session import BrowserSession
+    from .mcp.manager import McpManager
+    from .skills.library import SkillLibrary
 from .agent.budget import Budget
 from .agent.cancel import CancelToken
 from .agent.coding_run import CodingRun, VerifySetup, repository_map_hook
@@ -146,6 +153,9 @@ from .run_registry import (
     canonical_workspace_key,
     register_session_run,
     resolve_session_approval,
+    session_run_active,
+    subscribe_activity,
+    unsubscribe_activity,
     workspace_mutation_active,
 )
 from .sandbox.base import Sandbox
@@ -212,6 +222,8 @@ _CONNECTION_EVENTS = frozenset(
         "graph_progress",
         "graph_status",
         "graph_updated",
+        # Which app computer use drives now: live state, not history.
+        "using_app",
     }
 )
 
@@ -366,6 +378,54 @@ def _optional_search_runtime(
     )
 
 
+@dataclass(frozen=True)
+class _WorkApps:
+    """Work's apps for one conversation (3.0): the process's MCP connections,
+    and this chat's grants and taint."""
+
+    mcp: McpManager | None = None
+    grants: Grants | None = None
+    taint: Taint | None = None
+    skills: SkillLibrary | None = None
+    browser: BrowserSession | None = None
+
+
+async def _work_apps(
+    mode: str, settings_service: SettingsService | None, *, demo: bool
+) -> _WorkApps | None:
+    """Work's apps, made only for a Work conversation, and never in a demo.
+
+    Imported here, not at module level, so starting the server loads none of
+    them (tests/test_light_startup.py). The skills are read from disk once per
+    conversation, off the event loop.
+    """
+
+    if mode != "chat" or demo or settings_service is None:
+        return None
+    from .access.grants import Grants as _Grants
+    from .access.taint import Taint as _Taint
+    from .mcp.runtime import get_mcp_manager
+    from .skills.library import SkillLibrary as _SkillLibrary
+
+    skills: SkillLibrary | None = None
+    with reported_failure("loading skills", expected=(OSError,)):
+        skills = await asyncio.to_thread(_SkillLibrary.load)
+    apps = (await asyncio.to_thread(settings_service.get_settings)).apps
+    browser: BrowserSession | None = None
+    if apps.browser:
+        # Making it starts nothing: Edge starts on the first page.
+        from .browser.runtime import get_browser
+
+        browser = get_browser()
+    return _WorkApps(
+        mcp=get_mcp_manager(settings_service),
+        grants=_Grants(settings_service.store),
+        taint=_Taint(),
+        skills=skills,
+        browser=browser,
+    )
+
+
 def _build_for_mode(
     mode: str,
     workspace: str | None,
@@ -390,6 +450,7 @@ def _build_for_mode(
     library: LibraryService | None = None,
     memory: VectorStore | None = None,
     session_id: str | None = None,
+    work_apps: _WorkApps | None = None,
 ) -> AgentLoop:
     """Build the loop for a mode.
 
@@ -456,6 +517,11 @@ def _build_for_mode(
             search_provider=search_provider,
             permission_policy=permission_policy,
             approve=approve,
+            mcp=work_apps.mcp if work_apps else None,
+            grants=work_apps.grants if work_apps else None,
+            taint=work_apps.taint if work_apps else None,
+            skills=work_apps.skills if work_apps else None,
+            browser=work_apps.browser if work_apps else None,
         )
     if mode == "research":
         if demo:
@@ -939,6 +1005,7 @@ class _Connection:
         # first-turn setup a preparation and a turn may both wait on.
         self._local_model: _LocalModel | None = None
         self._prepare_task: asyncio.Task[None] | None = None
+        self._using_app_watch: asyncio.Task[Any] | None = None
         self._first_turn_task: asyncio.Future[None] | None = None
         # Off for a local model: the title request would push the conversation
         # out of Ollama's one prompt cache right before the next message.
@@ -1734,6 +1801,12 @@ class _Connection:
                 "scope_description": req.scope_description,
                 "expires_at": time.time() + req.timeout_seconds,
                 "allow_prefix": req.allow_prefix,
+                # Computer use, the browser and apps (3.0, access/policy.py).
+                "risk_tags": list(req.risk_tags),
+                "target_app": req.target_app,
+                "preview_attachment_id": req.preview_attachment_id,
+                "source": req.source,
+                "offers": list(req.offers),
             },
         )
         try:
@@ -1811,6 +1884,8 @@ class _Connection:
         remember_session: bool = False,
         always_allow: bool = False,
         note: str | None = None,
+        grant: str | None = None,
+        take_over: bool = False,
     ) -> None:
         fut = self._pending.get(req_id)
         if fut is not None and not fut.done():
@@ -1821,6 +1896,8 @@ class _Connection:
                     remember_session=remember_session,
                     always_allow=always_allow,
                     note=note,
+                    grant=grant if approved else None,
+                    take_over=take_over,
                 )
             )
 
@@ -2844,9 +2921,41 @@ class _Connection:
             error_message=message,
         )
 
+    def watch_using_app(self) -> None:
+        """Tell the window which app computer use drives (the "Using <app>"
+        chip), while this conversation has a run (3.0)."""
+
+        if self._using_app_watch is not None:
+            return
+        self._using_app_watch = _spawn_background(
+            self._forward_using_app(), label="using_app"
+        )
+
+    async def _forward_using_app(self) -> None:
+        subscription = subscribe_activity()
+        shown: str | None = None
+        try:
+            while not subscription.closed:
+                snapshot = await subscription.next(timeout_s=30)
+                if snapshot is None:
+                    continue
+                running = self._session_id is not None and session_run_active(
+                    self._session_id
+                )
+                app = snapshot.using_app if running else None
+                if app != shown:
+                    shown = app
+                    with contextlib.suppress(WebSocketDisconnect, RuntimeError):
+                        await self.send("using_app", {"app": app})
+        finally:
+            unsubscribe_activity(subscription)
+
     async def close(self) -> None:
         """Release this connection and cancel a run only for an explicit close."""
         self._transport_attached = False
+        if self._using_app_watch is not None:
+            self._using_app_watch.cancel()
+            self._using_app_watch = None
         self.stop()
         await self._loop.stop_background_commands()
         task = self._active_task
@@ -3088,6 +3197,10 @@ async def chat_socket(ws: WebSocket) -> None:
     demo = ws.query_params.get("demo", "").lower() in ("1", "true", "yes") and (
         demo_enabled or not auth_required()
     )
+    # Work is the 3.0 name of the general mode; sessions keep "chat" until the
+    # session schema renames it (PLAN Phase 2).
+    if mode == "work":
+        mode = "chat"
     if mode not in ("skeleton", "coding", "research", "chat"):
         mode = "skeleton"
     if approval not in {m.value for m in ApprovalMode}:
@@ -3404,6 +3517,7 @@ async def chat_socket(ws: WebSocket) -> None:
             library=chat_library,
             memory=vectors if mode == "chat" else None,
             session_id=session_id,
+            work_apps=await _work_apps(mode, settings_service, demo=demo),
         )
         # The chat box's web search choice, until a prompt brings another (ADR-057).
         if app_settings is not None and not demo:
@@ -3564,6 +3678,8 @@ async def chat_socket(ws: WebSocket) -> None:
         search_provider=selected_search_provider,
     )
     loop.set_tool_output_callback(conn.send_tool_output)
+    if mode == "chat" and not demo:
+        conn.watch_using_app()
     if (
         mode == "coding"
         and workspace
@@ -4235,6 +4351,8 @@ async def chat_socket(ws: WebSocket) -> None:
                             message.remember_session,
                             message.always_allow,
                             message.message,
+                            message.grant,
+                            message.take_over,
                         )
                 elif isinstance(message, ArtifactUpdateMessage):
                     artifact_id = message.artifact_id
