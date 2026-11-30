@@ -165,7 +165,11 @@ class TokenVault:
     def __init__(self, secrets_store: SecretKeeper, name: str) -> None:
         self._secrets = secrets_store
         self._name = name
-        self._kind = _KINDS[0]
+        # As mcp/runtime.oauth_reference names them: the credential store when
+        # the store is durable, else this process's memory. A store that keeps
+        # a piece elsewhere is followed (``_put``).
+        durable = getattr(secrets_store, "durable", True)
+        self._kind = _KINDS[0] if durable is not False else _KINDS[1]
 
     def _read(self, reference: str) -> str | None:
         try:

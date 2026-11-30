@@ -394,7 +394,7 @@ async def test_the_module_sign_in_needs_setup_without_an_app_id(
         await sign_in("outlook", Keeper(), open_browser=opened.append)
 
     assert opened == []
-    assert status("outlook", Keeper(), client_id="x") == "signed_out"
+    assert status("outlook", Keeper(), client_id="x").state == "signed_out"
 
 
 @pytest.mark.asyncio

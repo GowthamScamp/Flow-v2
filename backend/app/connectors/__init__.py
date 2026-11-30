@@ -10,6 +10,18 @@ the McpManager gets them as ``builtins`` and a ``McpServerRecord`` with
 - ``builtin_servers(secrets)``: the factories ``McpManager(builtins=...)`` takes.
 - ``sign_in``, ``sign_out``, ``status``: the provider sign-in, for Settings.
 
+A connector's app id (OAuth client id) is the one its settings record holds
+(``McpServerRecord.client_id``), else the environment variable its
+``ConnectorInfo`` names. Flow ships no app registration of its own: without
+an id, ``status`` says how to register one.
+
+Built: Outlook (mail and calendar) and Teams (chats and channels), both over
+Microsoft Graph. TODO(connectors): Slack (``slack.com/api``: search.messages,
+conversations.history, chat.postMessage) and Gmail (``gmail.googleapis.com``:
+messages.list/get, drafts.create/send). Their sign-in providers are ready in
+oauth.py (SLACK, GOOGLE, tested); each needs a module like outlook.py with a
+``SPEC``, an entry in ``CONNECTORS`` and a branch in ``_spec``.
+
 Light: importing this loads nothing else. A connector's module, httpx and the
 sign-in code load when its server first starts or Settings asks about it.
 """
@@ -76,8 +88,33 @@ CONNECTORS: Mapping[str, ConnectorInfo] = {
             ),
             client_id_env="FLOW_MS_CLIENT_ID",
         ),
+        ConnectorInfo(
+            id="teams",
+            name="Teams",
+            description="Read your Teams chats and channels; send messages.",
+            provider="microsoft",
+            needs_sign_in=True,
+            instructions=(
+                "Microsoft Teams chats and channels of the signed-in account. "
+                "Find a chat with list_chats or a channel with list_channels, then "
+                "read it by id. Sending a message cannot be undone: write the text, "
+                "show it to the user, and send only when they ask. Reading channel "
+                f"posts may need the organisation's admin consent. {_UNTRUSTED}"
+            ),
+            client_id_env="FLOW_MS_CLIENT_ID",
+        ),
     )
 }
+
+
+@dataclass(frozen=True)
+class ConnectorStatus:
+    """A connector's sign-in as Settings shows it."""
+
+    #: "needs_setup" (no app id), "signed_out" or "signed_in".
+    state: Status
+    #: What to do next, in words for the user ("" when signed in).
+    message: str
 
 
 def _spec(connector_id: str) -> ConnectorSpec:
@@ -85,6 +122,10 @@ def _spec(connector_id: str) -> ConnectorSpec:
         from . import outlook
 
         return outlook.SPEC
+    if connector_id == "teams":
+        from . import teams
+
+        return teams.SPEC
     raise KeyError(f"Flow has no built-in connector {connector_id[:40]!r}.")
 
 
@@ -146,33 +187,47 @@ def connector_server(
     return spec.build(api)
 
 
+ClientIds = Mapping[str, str | None] | Callable[[str], str | None]
+
+
+def _client_id(client_ids: ClientIds | None, connector_id: str) -> str | None:
+    if client_ids is None:
+        return None
+    if callable(client_ids):
+        return client_ids(connector_id)
+    return client_ids.get(connector_id)
+
+
 def builtin_servers(
     secrets: SecretKeeper,
     *,
-    client_ids: Mapping[str, str] | None = None,
+    client_ids: ClientIds | None = None,
     client: httpx.AsyncClient | None = None,
     sleep: Sleep | None = None,
 ) -> dict[str, Callable[[], InProcessServer]]:
     """``McpManager(builtins=...)``: each connector's id to a function that
     builds its server. Nothing is built, imported or signed in until then.
 
-    ``client_ids`` maps a provider ("microsoft", "google", "slack") to its app
-    id; without one the provider's environment variable is read. ``client``
-    and ``sleep`` are for tests.
+    ``client_ids`` gives a connector's app id by connector id: a mapping, or
+    a function read each time a server starts (so a client id changed in
+    Settings is used from the next start), typically the settings record's
+    ``client_id``. Without one the connector's environment variable is read.
+    ``client`` and ``sleep`` are for tests.
     """
 
-    ids = dict(client_ids or {})
-    kept: dict[str, ConnectorAuth] = {}
+    # One sign-in per connector and app id: its lock lets one refresh run at
+    # a time however often the server restarts.
+    kept: dict[tuple[str, str | None], ConnectorAuth] = {}
 
     def factory(connector_id: str) -> Callable[[], InProcessServer]:
         def build() -> InProcessServer:
-            auth = kept.get(connector_id)
+            client_id = _client_id(client_ids, connector_id)
+            auth = kept.get((connector_id, client_id))
             if auth is None:
-                provider = CONNECTORS[connector_id].provider
                 auth = connector_auth(
-                    connector_id, secrets, client_id=ids.get(provider), http=client
+                    connector_id, secrets, client_id=client_id, http=client
                 )
-                kept[connector_id] = auth
+                kept[(connector_id, client_id)] = auth
             return connector_server(connector_id, auth, client=client, sleep=sleep)
 
         return build
@@ -206,11 +261,35 @@ def sign_out(connector_id: str, secrets: SecretKeeper) -> None:
 
 
 def status(
-    connector_id: str, secrets: SecretKeeper, *, client_id: str | None = None
-) -> Status:
-    """ "needs_setup" (no app id), "signed_out" or "signed_in"."""
+    connector_id: str,
+    secrets: SecretKeeper,
+    *,
+    client_id: str | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> ConnectorStatus:
+    """The connector's sign-in state, and what to do next.
 
-    return connector_auth(connector_id, secrets, client_id=client_id).status()
+    Without an app id the message says how to register one, where to put
+    its id, and which environment variable is read otherwise.
+    """
+
+    from .base import NeedsSetup
+
+    info = CONNECTORS[connector_id]
+    auth = connector_auth(connector_id, secrets, client_id=client_id, environ=environ)
+    state = auth.status()
+    if state == "signed_in":
+        return ConnectorStatus(state, "")
+    if state == "needs_setup":
+        try:
+            auth.client_id()
+        except NeedsSetup as exc:
+            return ConnectorStatus(state, str(exc))
+    return ConnectorStatus(
+        state,
+        f"Sign in to {info.name} to let Flow use it. Your browser opens the "
+        f"{auth.provider.name} sign-in page; Flow never sees your password.",
+    )
 
 
 class _NoSecrets:
@@ -232,7 +311,9 @@ def _unsigned(connector_id: str) -> ConnectorAuth:
 
 __all__ = [
     "CONNECTORS",
+    "ClientIds",
     "ConnectorInfo",
+    "ConnectorStatus",
     "ProviderId",
     "builtin_servers",
     "connector_auth",
