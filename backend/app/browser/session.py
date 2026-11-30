@@ -3,10 +3,14 @@
 Implemented over the Chrome DevTools Protocol for the Edge that Flow starts
 with its own profile (edge.py); tests use a fake. A page is seen as an
 accessibility snapshot whose nodes have refs, and acted on by ref.
+
+``get_browser()`` is the one browser of this Flow process and
+``shutdown_browser()`` closes it when Flow ends.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
@@ -106,6 +110,37 @@ class BrowserSession(Protocol):
     async def aclose(self) -> None: ...
 
 
+_BROWSER: BrowserSession | None = None
+_UNREGISTER: Callable[[], None] | None = None
+
+
+def get_browser() -> BrowserSession:
+    """This process's browser, made on first use. Cheap: Edge starts with the
+    first ``open``. The stop key reaches it from the moment it exists."""
+
+    global _BROWSER, _UNREGISTER
+    if _BROWSER is None:
+        from ..stop_all import register_stop_hook
+        from .edge import EdgeBrowser
+
+        browser = EdgeBrowser()
+        _UNREGISTER = register_stop_hook(browser.stop, name="Flow's browser")
+        _BROWSER = browser
+    return _BROWSER
+
+
+async def shutdown_browser() -> None:
+    """Close this process's browser if it was made (at Flow's shutdown)."""
+
+    global _BROWSER, _UNREGISTER
+    browser, _BROWSER = _BROWSER, None
+    unregister, _UNREGISTER = _UNREGISTER, None
+    if unregister is not None:
+        unregister()
+    if browser is not None:
+        await browser.aclose()
+
+
 __all__ = [
     "MAX_NODES",
     "BrowserActResult",
@@ -114,4 +149,6 @@ __all__ = [
     "ElementInfo",
     "PageNode",
     "PageSnapshot",
+    "get_browser",
+    "shutdown_browser",
 ]
