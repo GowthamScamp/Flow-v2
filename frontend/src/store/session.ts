@@ -292,6 +292,8 @@ export interface SessionState {
   artifacts: ArtifactRecord[];
   /** Set while a Stop has been sent but the turn hasn't ended yet. */
   stopping: boolean;
+  /** The app Flow's hands are on right now ("Notepad"); null when none. */
+  usingApp: string | null;
   /** Drive the scripted offline scenario, so the full flow works with no API key. */
   demo: boolean;
   /** The conversation this socket is attached to; survives reloads. */
@@ -882,6 +884,7 @@ export const useSession = create<SessionState>((set, get) => {
     plan: [],
     artifacts: [],
     stopping: false,
+    usingApp: null,
     demo: false,
     sessionId: null,
     reconnectAttempt: 0,
@@ -930,6 +933,7 @@ export const useSession = create<SessionState>((set, get) => {
           submitting: false,
           stopping: false,
           approval: null,
+          usingApp: null,
         });
         return;
       }
@@ -1244,6 +1248,7 @@ const FRESH = {
   plan: [] as PlanStep[],
   artifacts: [] as ArtifactRecord[],
   stopping: false,
+  usingApp: null as string | null,
   submitting: false,
   connectionHalted: false,
   agentState: "idle" as AgentState,
@@ -1625,6 +1630,9 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
         agentState: "awaiting_approval",
       };
 
+    case "using_app":
+      return { usingApp: ev.app?.trim() || null };
+
     case "approval_expired":
       return {
         approval: s.approval?.id === ev.id ? null : s.approval,
@@ -1693,7 +1701,7 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
         (item) => (item.kind === "assistant" || item.kind === "thinking") && item.streaming,
       );
       if (!s.busy && !s.stopping && !hasStreamingContent)
-        return { approval: null, autoApproveWrites: false, autoApproveWeb: false };
+        return { approval: null, autoApproveWrites: false, autoApproveWeb: false, usingApp: null };
       const timeline = finalizeStreaming(
         s,
         ev.stopped
@@ -1716,6 +1724,8 @@ export function reduce(s: SessionState, ev: ServerEvent): Partial<SessionState> 
         agentState: ev.stopped ? "stopped" : "idle",
         // A stop can land while a review is open; clear it so nothing dangles.
         approval: null,
+        // Nothing uses an app once the turn is over, whatever frame was lost.
+        usingApp: null,
         // "Approve the rest of this turn" ends with the turn. Carrying it over
         // would silently turn one considered decision into a standing grant.
         autoApproveWrites: false,

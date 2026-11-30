@@ -25,6 +25,7 @@ import {
 } from "../lib/permissionModes";
 import { byRecentUse } from "../lib/recentWorkspaces";
 import { ModeSwitcher } from "./ModeSwitcher";
+import { UsingAppChip } from "./UsingAppChip";
 
 type WorkspaceProfile = Bootstrap["workspaces"][number];
 
@@ -277,6 +278,7 @@ export function TopBar(props: Props) {
               {permissionLabel(props.permission)}
             </span>
           ))}
+        <UsingAppChip />
         {props.taskCenter}
         {props.onOpenCodeMap && (
           <Tip label="Code map: how this codebase connects">

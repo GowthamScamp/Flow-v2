@@ -409,6 +409,14 @@ export interface GraphStatusEvent {
 }
 
 /** Files changed and the graph took them in (the agent's edits or the watcher). */
+/**
+ * Flow's hands are on an app now (`app`), or no longer (null). A connection
+ * event: not persisted, never replayed.
+ */
+export interface UsingAppEvent {
+  type: "using_app";
+  app: string | null;
+}
 export interface GraphUpdatedEvent {
   type: "graph_updated";
   files: string[];
@@ -453,7 +461,8 @@ export type ServerEvent =
   | GraphProgressEvent
   | GraphStatusEvent
   | GraphUpdatedEvent
-  | ResearchUpdateEvent;
+  | ResearchUpdateEvent
+  | UsingAppEvent;
 
 /** A research run's mode and output format (ADR-040), sent with its prompt.
  * The server still accepts the retired depth, budget and site-rule fields
@@ -1310,6 +1319,13 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
       return payload
         ? { type: "graph_status", state: payload.state, error: payload.error ?? null }
         : null;
+    }
+    case "using_app": {
+      const payload = decodePayload(
+        z.object({ app: z.string().max(200).nullable() }).loose(),
+        rawPayload,
+      );
+      return payload ? { type: "using_app", app: payload.app } : null;
     }
     case "graph_updated": {
       const payload = decodePayload(

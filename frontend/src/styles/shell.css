@@ -1897,6 +1897,47 @@ button.topbar-crumb-project:hover {
   border-color: transparent !important;
 }
 
+/* "Using Notepad ■" in the top bar while Flow's hands are on an app. */
+.using-app-chip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--flow-space-1);
+  min-height: var(--row-sm);
+  border: 1px solid var(--warning);
+  border-radius: var(--flow-radius-sm);
+  padding: 0 var(--flow-space-1) 0 var(--flow-space-2);
+  color: var(--text);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+
+.using-app-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--warning);
+}
+
+.using-app-chip button {
+  display: grid;
+  width: var(--row-2xs);
+  height: var(--row-2xs);
+  place-items: center;
+  border: 0;
+  border-radius: var(--flow-radius-xs);
+  padding: 0;
+  background: transparent;
+  color: var(--text-soft);
+  cursor: pointer;
+}
+
+.using-app-chip button:hover,
+.using-app-chip button:focus-visible {
+  background: var(--surface-subtle);
+  color: var(--danger);
+}
+
 /* Flow's hands on an app: risk tags, a preview, the grant and Take over. */
 .app-approval {
   display: flex;
