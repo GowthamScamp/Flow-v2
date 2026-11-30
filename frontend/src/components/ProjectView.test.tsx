@@ -59,23 +59,24 @@ describe("ProjectView", () => {
   });
 
   it("shows where the project was made and its conversations of every mode", async () => {
-    render(<ProjectView projectId="p1" mode="chat" onClose={vi.fn()} />);
+    render(<ProjectView projectId="p1" mode="work" onClose={vi.fn()} />);
 
     expect(screen.getByRole("heading", { name: "Black holes" })).toBeInTheDocument();
-    expect(screen.getByText(/made in/i)).toHaveTextContent("Made in research");
+    expect(screen.getByText(/made in/i)).toHaveTextContent("Made in work");
     const research = await screen.findByRole("button", { name: /^kerr metric review/i });
 
     fireEvent.click(research);
-    expect(navigate).toHaveBeenCalledWith("/research/s2");
+    // A 2.x research conversation opens as a Work task.
+    expect(navigate).toHaveBeenCalledWith("/work/s2");
   });
 
   it("starts a new conversation in this project, in the mode on screen", async () => {
     // A conversation is open behind the project, as when it is opened from
     // the sidebar while reading one (B-197).
-    useSession.setState({ sessionId: "open-before", mode: "chat" });
+    useSession.setState({ sessionId: "open-before", mode: "work" });
     render(<ProjectView projectId="p1" mode="coding" onClose={vi.fn()} />);
 
-    fireEvent.click(screen.getByRole("button", { name: /new code conversation in this project/i }));
+    fireEvent.click(screen.getByRole("button", { name: /new session in this project/i }));
 
     expect(navigate).toHaveBeenCalledWith("/coding/new?in=p1");
     // It leaves that conversation first, so the new route is not mistaken
@@ -86,7 +87,7 @@ describe("ProjectView", () => {
 
   it("moves a conversation out of the project", async () => {
     vi.mocked(backend.updateSession).mockResolvedValue(session("s1", "chat", "Event horizons"));
-    render(<ProjectView projectId="p1" mode="chat" onClose={vi.fn()} />);
+    render(<ProjectView projectId="p1" mode="work" onClose={vi.fn()} />);
 
     fireEvent.click(
       await screen.findByRole("button", { name: "Move Event horizons out of this project" }),
@@ -100,7 +101,7 @@ describe("ProjectView", () => {
   it("deletes the project after asking, keeping its conversations", async () => {
     const onClose = vi.fn();
     vi.mocked(backend.deleteProject).mockResolvedValue(null);
-    render(<ProjectView projectId="p1" mode="chat" onClose={onClose} />);
+    render(<ProjectView projectId="p1" mode="work" onClose={onClose} />);
 
     fireEvent.click(screen.getByRole("button", { name: /delete project/i }));
 
@@ -110,7 +111,7 @@ describe("ProjectView", () => {
 
   it("says so when the project is gone", () => {
     useProjects.setState({ projects: [] });
-    render(<ProjectView projectId="p1" mode="chat" onClose={vi.fn()} />);
+    render(<ProjectView projectId="p1" mode="work" onClose={vi.fn()} />);
 
     expect(screen.getByText("This project no longer exists")).toBeInTheDocument();
   });

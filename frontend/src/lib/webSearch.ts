@@ -1,7 +1,7 @@
 import type { MenuChoice } from "../components/ui/MenuButton";
 
 /**
- * Web search, one choice for Chat, Research and Code (ADR-057, the owner's
+ * Web search, one choice for Work, Research and Code (ADR-057, the owner's
  * review of 2026-11-08). It is a setting, and it also rides on every prompt,
  * so a change applies to the next message without reopening the conversation.
  */
@@ -20,7 +20,7 @@ export function webSearchMode(value: unknown): WebSearchMode {
 
 /** The menu's choices. Research asks once per round of searches, not per query. */
 export function webSearchChoices(
-  mode: "chat" | "research" | "coding",
+  mode: "work" | "research" | "coding",
 ): readonly MenuChoice<WebSearchMode>[] {
   return [
     {

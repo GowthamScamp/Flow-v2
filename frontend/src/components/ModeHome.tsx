@@ -1,9 +1,9 @@
 import {
   ArrowRight,
   Braces,
+  Briefcase,
   FolderOpen,
   FlaskConical,
-  MessageCircle,
   Plus,
   Search,
   Settings,
@@ -14,6 +14,7 @@ import { useNavigate } from "../app/navigation";
 import { backend } from "../api/client";
 import type { Bootstrap } from "../api/types";
 import { useApp } from "../store/app";
+import { appModeOf, draftRoute, NEW_ITEM_LABEL, type AppMode } from "../lib/modeMemory";
 import { researchCapability } from "../lib/researchCapability";
 import { formatAbsolute, formatRelative, plural } from "../lib/time";
 import { Tip } from "./Tip";
@@ -23,22 +24,30 @@ import { ModeSwitcher } from "./ModeSwitcher";
 import { SessionEntry } from "./SessionEntry";
 import { useSessionActions } from "./useSessionActions";
 
-type WorkspaceMode = "coding" | "research" | "chat";
+interface Suggestion {
+  title: string;
+  prompt: string;
+  /** Starts a Work task that researches, with sources. */
+  research?: boolean;
+}
 
-const SUGGESTIONS: Record<WorkspaceMode, { title: string; prompt: string }[]> = {
-  chat: [
+const SUGGESTIONS: Record<AppMode, Suggestion[]> = {
+  work: [
     {
       title: "Think something through",
       prompt: "Help me think through this decision, laying out the options and tradeoffs.",
     },
     {
-      title: "Explain a concept",
-      prompt: "Explain this concept clearly, starting from the fundamentals.",
+      title: "Research a topic, with sources",
+      prompt: "Research this topic and clearly separate verified evidence from model knowledge.",
+      research: true,
     },
     { title: "Draft some writing", prompt: "Help me draft and refine a piece of writing." },
     {
-      title: "Brainstorm ideas",
-      prompt: "Brainstorm ideas with me and help me pick the strongest ones.",
+      title: "Compare approaches",
+      prompt:
+        "Compare the leading approaches, their tradeoffs, and the strength of available evidence.",
+      research: true,
     },
   ],
   coding: [
@@ -60,36 +69,19 @@ const SUGGESTIONS: Record<WorkspaceMode, { title: string; prompt: string }[]> = 
       prompt: "Help me plan and implement a production-quality feature in this project.",
     },
   ],
-  research: [
-    {
-      title: "Investigate a topic",
-      prompt:
-        "Research this topic from first principles and clearly separate verified evidence from model knowledge.",
-    },
-    {
-      title: "Compare approaches",
-      prompt:
-        "Compare the leading approaches, their tradeoffs, and the strength of available evidence.",
-    },
-    {
-      title: "Validate a claim",
-      prompt:
-        "Assess this claim, identify what evidence would verify it, and report any uncertainty.",
-    },
-    {
-      title: "Create a report",
-      prompt: "Create a structured research plan and an editable report for this question.",
-    },
-  ],
 };
 
+/**
+ * A mode's home: its recent items, a way to start one, and ideas to start
+ * from. Work's home also starts research, which a Work task does.
+ */
 export function ModeHome({
   bootstrap,
   mode,
   onOpenSettings,
 }: {
   bootstrap: Bootstrap;
-  mode: WorkspaceMode;
+  mode: AppMode;
   onOpenSettings: (section?: string) => void;
 }) {
   const navigate = useNavigate();
@@ -107,14 +99,14 @@ export function ModeHome({
     () =>
       bootstrap.sessions.filter(
         (item) =>
-          item.mode === mode &&
+          // A 2.x chat or research conversation is one of Work's tasks.
+          appModeOf(item.mode) === mode &&
           (!query.trim() || item.title.toLowerCase().includes(query.trim().toLowerCase())),
       ),
     [bootstrap.sessions, mode, query],
   );
-  const research = mode === "research";
+  const work = mode === "work";
   const searchState = researchCapability(bootstrap.settings);
-  const chat = mode === "chat";
   const provider = bootstrap.providers.find(
     (item) => item.id === bootstrap.settings.selected_provider_id,
   );
@@ -184,11 +176,11 @@ export function ModeHome({
     }
   }
 
-  function start(prompt?: string) {
+  function start(prompt?: string, research = false) {
     if (prompt) {
       setDraft(prompt);
     }
-    navigate(`/${mode}/new`);
+    navigate(draftRoute(research ? "research" : mode));
   }
 
   async function openProject() {
@@ -242,24 +234,16 @@ export function ModeHome({
       </header>
 
       <section className="mode-hero">
-        <span className={`mode-hero-icon ${research ? "research" : chat ? "chat" : "code"}`}>
-          {research ? (
-            <FlaskConical aria-hidden size={24} />
-          ) : chat ? (
-            <MessageCircle aria-hidden size={24} />
-          ) : (
-            <Braces aria-hidden size={24} />
-          )}
+        <span className={`mode-hero-icon ${work ? "work" : "code"}`}>
+          {work ? <Briefcase aria-hidden size={24} /> : <Braces aria-hidden size={24} />}
         </span>
         <div>
-          <p className="eyebrow">{research ? "Research mode" : chat ? "Chat mode" : "Code mode"}</p>
-          <h1>{research ? "Research Assistant" : chat ? "Chat Assistant" : "Coding Assistant"}</h1>
+          <p className="eyebrow">{work ? "Work mode" : "Code mode"}</p>
+          <h1>{work ? "Work" : "Coding Assistant"}</h1>
           <p>
-            {research
-              ? "Investigate questions, evaluate evidence, and build structured reports."
-              : chat
-                ? "Think out loud, draft, and explore ideas — no workspace or tools required."
-                : "Understand repositories, make focused changes, and verify the result."}
+            {work
+              ? "Think out loud, draft, and research with sources. Each task keeps its own conversation."
+              : "Understand repositories, make focused changes, and verify the result."}
           </p>
         </div>
         <div className="mode-health">
@@ -274,12 +258,12 @@ export function ModeHome({
         <button className="new-task-card" onClick={() => start()}>
           <Plus aria-hidden size={20} />
           <span>
-            <strong>New {research ? "research" : chat ? "chat" : "coding"} task</strong>
+            <strong>{NEW_ITEM_LABEL[mode]}</strong>
             <small>Start with a fresh, focused conversation.</small>
           </span>
           <ArrowRight aria-hidden size={17} />
         </button>
-        {!research && !chat && (
+        {!work && (
           <button className="open-project-card" onClick={() => void openProject()}>
             <FolderOpen aria-hidden size={20} />
             <span>
@@ -293,13 +277,18 @@ export function ModeHome({
             <ArrowRight aria-hidden size={17} />
           </button>
         )}
-        {research && (
+        {work && (
+          // Research is part of Work: a task that searches, reads and cites.
+          // Said plainly here is how it will search, before it starts.
           <div className={`research-capability ${searchState.tone}`}>
             <FlaskConical aria-hidden size={18} />
             <span>
-              <strong>{searchState.title}</strong>
-              <small>{searchState.detail}</small>
+              <strong>Research a topic</strong>
+              <small>
+                {searchState.title}. {searchState.detail}
+              </small>
             </span>
+            <button onClick={() => start(undefined, true)}>Start research</button>
             <button onClick={() => onOpenSettings("research")}>Configure</button>
           </div>
         )}
@@ -308,7 +297,7 @@ export function ModeHome({
       <section className="mode-content-grid">
         <div className="mode-recents">
           <header>
-            <h2>Recent conversations</h2>
+            <h2>{work ? "Recent tasks" : "Recent sessions"}</h2>
             {sessions.length > 0 && (
               <label className="select-all">
                 <input
@@ -396,7 +385,7 @@ export function ModeHome({
         <aside className="suggested-tasks">
           <h2>Start with an idea</h2>
           {SUGGESTIONS[mode].map((item) => (
-            <button key={item.title} onClick={() => start(item.prompt)}>
+            <button key={item.title} onClick={() => start(item.prompt, item.research)}>
               <strong>{item.title}</strong>
               <small>{item.prompt}</small>
               <ArrowRight aria-hidden size={13} />

@@ -1,18 +1,12 @@
 import { useState } from "react";
 import { PanelLeftClose, Plus, Search, Settings, ShieldCheck } from "lucide-react";
-import type { AppMode } from "../lib/modeMemory";
+import { NEW_ITEM_LABEL, type AppMode } from "../lib/modeMemory";
 import { FlowLogo } from "./brand/FlowLogo";
 import { ModeSwitcher } from "./ModeSwitcher";
 import { ProjectList } from "./ProjectList";
 import { SessionList } from "./SessionList";
 import { ThemeToggle } from "./ThemeToggle";
 import { Tip } from "./Tip";
-
-/** What a mode calls one of its items: a task in Work, a session in Code. */
-export const NEW_ITEM_LABEL: Record<AppMode, string> = {
-  work: "New task",
-  coding: "New session",
-};
 
 /**
  * The left column: the mode switcher, what you have worked on, and the two

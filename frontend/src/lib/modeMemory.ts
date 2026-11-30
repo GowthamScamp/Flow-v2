@@ -17,6 +17,12 @@ export type AppMode = "work" | "coding";
 /** What a new item starts as: a Work task, a Work task that researches, or Code. */
 export type StartKind = AppMode | "research";
 
+/** What a mode calls starting one of its items: a task in Work, a session in Code. */
+export const NEW_ITEM_LABEL: Record<AppMode, string> = {
+  work: "New task",
+  coding: "New session",
+};
+
 /** Route segments 2.x used for what is now Work; they redirect to `/work`. */
 const LEGACY_WORK_SEGMENTS = new Set(["chat", "research"]);
 

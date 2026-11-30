@@ -37,22 +37,23 @@ describe("ProjectList", () => {
   });
 
   it("lists the same projects in any mode, each ending with where it was made", async () => {
-    render(<ProjectList query="" mode="chat" activeProjectId="p1" onOpenProject={vi.fn()} />);
+    render(<ProjectList query="" mode="work" activeProjectId="p1" onOpenProject={vi.fn()} />);
 
     const row = await screen.findByRole("button", { name: /black holes/i });
     expect(row).toHaveAttribute("aria-current", "page");
-    expect(row.lastElementChild).toHaveTextContent("research");
+    // 2.x research and chat projects are both Work's now.
+    expect(row.lastElementChild).toHaveTextContent("work");
     expect(screen.getByRole("button", { name: /flow app/i }).lastElementChild).toHaveTextContent(
       "code",
     );
     expect(screen.getByRole("button", { name: /notes/i }).lastElementChild).toHaveTextContent(
-      "chat",
+      "work",
     );
   });
 
   it("keeps the projects whose name or instructions match the search", async () => {
     render(
-      <ProjectList query="physics" mode="chat" activeProjectId={null} onOpenProject={vi.fn()} />,
+      <ProjectList query="physics" mode="work" activeProjectId={null} onOpenProject={vi.fn()} />,
     );
 
     expect(await screen.findByRole("button", { name: /notes/i })).toBeInTheDocument();
@@ -62,9 +63,9 @@ describe("ProjectList", () => {
   it("makes a new project in the mode on screen and opens it", async () => {
     const onOpen = vi.fn();
     vi.mocked(backend.createProject).mockResolvedValue(
-      project({ id: "p9", name: "Thesis", origin_mode: "research" }),
+      project({ id: "p9", name: "Thesis", origin_mode: "chat" }),
     );
-    render(<ProjectList query="" mode="research" activeProjectId={null} onOpenProject={onOpen} />);
+    render(<ProjectList query="" mode="work" activeProjectId={null} onOpenProject={onOpen} />);
     await screen.findByRole("button", { name: /black holes/i });
 
     fireEvent.click(screen.getByRole("button", { name: "New project" }));
@@ -74,12 +75,12 @@ describe("ProjectList", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
 
     await waitFor(() => expect(onOpen).toHaveBeenCalledWith("p9"));
-    expect(backend.createProject).toHaveBeenCalledWith({ name: "Thesis", origin_mode: "research" });
+    expect(backend.createProject).toHaveBeenCalledWith({ name: "Thesis", origin_mode: "work" });
   });
 
   it("folds away, and remembers it, but still shows a search's matches", async () => {
     const { rerender } = render(
-      <ProjectList query="" mode="chat" activeProjectId={null} onOpenProject={vi.fn()} />,
+      <ProjectList query="" mode="work" activeProjectId={null} onOpenProject={vi.fn()} />,
     );
     await screen.findByRole("button", { name: /black holes/i });
 
@@ -88,7 +89,7 @@ describe("ProjectList", () => {
     expect(window.localStorage.getItem("flow:sidebar-projects-collapsed")).toBe("1");
 
     rerender(
-      <ProjectList query="black" mode="chat" activeProjectId={null} onOpenProject={vi.fn()} />,
+      <ProjectList query="black" mode="work" activeProjectId={null} onOpenProject={vi.fn()} />,
     );
     expect(screen.getByRole("button", { name: /black holes/i })).toBeInTheDocument();
   });

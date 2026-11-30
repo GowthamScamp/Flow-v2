@@ -337,8 +337,8 @@ export function Composer({
       }
       return;
     }
-    if (busy && (mode === "coding" || mode === "chat") && text.trim()) {
-      // So do chat and coding runs: the agent reads it at its next step.
+    if (busy && (mode === "coding" || mode === "work") && text.trim()) {
+      // So do Work and Code runs: the agent reads it at its next step.
       if (steerAgent(text)) {
         clearDraft(useComposer.getState().context);
         setText("");
@@ -499,7 +499,7 @@ export function Composer({
       setLibraryCandidates([]);
       setAttachmentStatus(
         `${added.join(", ")} added to the library. ` +
-          `Ask about ${added.length === 1 ? "it" : "them"} in any chat conversation.`,
+          `Ask about ${added.length === 1 ? "it" : "them"} in any Work task.`,
       );
     } catch (cause) {
       // The offer stays: nothing was stored, so withdrawing it would lose the
@@ -745,8 +745,10 @@ export function Composer({
             connected || (transportEnabled && !sessionId)
               ? mode === "research"
                 ? "Ask a research question, or use /commands…"
-                : mode === "chat"
-                  ? "Ask anything…"
+                : mode === "work"
+                  ? busy
+                    ? "Reply, or steer the work…"
+                    : "Ask, or describe a task…"
                   : workspaceId
                     ? "Ask, @file, or use /commands…"
                     : "Ask, or use /commands…"
@@ -869,7 +871,7 @@ const SLASH_COMMANDS: Record<string, readonly (readonly [string, string])[]> = {
     ["/research", "Request sourced research"],
     ["/plan", "Create or update the research plan"],
   ],
-  chat: [],
+  work: [],
 };
 
 /** A project's own command, with what was typed after it put where it asks. */

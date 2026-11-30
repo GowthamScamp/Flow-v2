@@ -53,7 +53,7 @@ interface Props {
   onOpenCodeMap?: () => void;
   /** The project this screen works in, named before the conversation (B-198). */
   project?: { id: string; name: string };
-  /** The open conversation's title; a new one is "New conversation". */
+  /** The open task's title; a new one is "New task" (or "New session" in Code). */
   conversationTitle?: string | null;
   /** The project's own page is on screen, so it is the last crumb. */
   projectPageOpen?: boolean;
@@ -67,15 +67,18 @@ interface Props {
 function ProjectCrumbs({
   project,
   conversationTitle,
+  untitled,
   projectPageOpen,
   onOpenProject,
 }: {
   project: { id: string; name: string };
   conversationTitle?: string | null;
+  /** What an item with no title yet is called in this mode. */
+  untitled: string;
   projectPageOpen?: boolean;
   onOpenProject?: (id: string) => void;
 }) {
-  const title = conversationTitle?.trim() || "New conversation";
+  const title = conversationTitle?.trim() || untitled;
   return (
     <nav className="topbar-crumbs" aria-label="Breadcrumb">
       {projectPageOpen || !onOpenProject ? (
@@ -223,6 +226,7 @@ export function TopBar(props: Props) {
         <ProjectCrumbs
           project={props.project}
           conversationTitle={props.conversationTitle}
+          untitled={appModeOf(props.mode) === "coding" ? "New session" : "New task"}
           projectPageOpen={props.projectPageOpen}
           onOpenProject={props.onOpenProject}
         />

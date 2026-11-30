@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import type { SearchResult, SessionSummary } from "../api/types";
 import { backend } from "../api/client";
-import { appModeOf, type AppMode } from "../lib/modeMemory";
+import { appModeOf, NEW_ITEM_LABEL, type AppMode } from "../lib/modeMemory";
 import { formatAbsolute, plural } from "../lib/time";
 import { useProjects } from "../store/projects";
 import { ACTIVE_RUN_STATUSES, useRunPolling, useRuns } from "../store/runs";
@@ -385,8 +385,10 @@ export function SessionList({
         )}
         {loaded && !status && hits === null && !groups.length && (
           <EmptyState
-            title={query ? "No conversations match this search" : "No conversations yet"}
-            detail={query ? "Try a different word." : "Start one with New conversation."}
+            title={query ? "Nothing matches this search" : "Nothing here yet"}
+            detail={
+              query ? "Try a different word." : `Start one with ${NEW_ITEM_LABEL[mode ?? "work"]}.`
+            }
           />
         )}
       </div>

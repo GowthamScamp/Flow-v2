@@ -428,7 +428,7 @@ describe("the open conversation's project (B-198)", () => {
     expect(useSession.getState().projectId).toBeNull();
 
     useSession.setState({ projectId: "p1" });
-    useSession.getState().startConversation("chat");
+    useSession.getState().startConversation("work");
     expect(useSession.getState().projectId).toBeNull();
   });
 });
@@ -438,7 +438,7 @@ describe("the project a new conversation joins (B-202)", () => {
 
   beforeEach(() => {
     createSession.mockClear();
-    useSession.getState().startConversation("chat");
+    useSession.getState().startConversation("work");
     useSession.getState().setTransportEnabled(true);
   });
 

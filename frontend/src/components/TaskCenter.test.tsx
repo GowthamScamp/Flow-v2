@@ -157,8 +157,9 @@ describe("TaskCenter routes a run to its own mode", () => {
   }
 
   it.each([
-    ["chat", "/chat/session-1"],
-    ["research", "/research/session-1"],
+    ["chat", "/work/session-1"],
+    ["work", "/work/session-1"],
+    ["research", "/work/session-1"],
     ["coding", "/coding/session-1"],
   ])("opens a %s run at %s", async (mode, expected) => {
     // Every non-research mode used to collapse to "coding", so a chat run

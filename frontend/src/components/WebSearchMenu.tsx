@@ -39,7 +39,7 @@ export function WebSearchMenu() {
     <MenuButton
       label="Web search"
       value={value}
-      choices={webSearchChoices(mode === "skeleton" ? "chat" : mode)}
+      choices={webSearchChoices(mode === "skeleton" ? "work" : mode)}
       onChange={(next) => void choose(next)}
       icon={<Icon aria-hidden size={14} />}
       className={`web-search-menu ${value}`}

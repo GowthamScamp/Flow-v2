@@ -3,6 +3,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { Command } from "cmdk";
 import {
   Braces,
+  Briefcase,
   Code2,
   FileCode2,
   Files,
@@ -13,7 +14,6 @@ import {
   LayoutPanelLeft,
   ListChecks,
   ListCollapse,
-  MessageCircle,
   MessageSquare,
   Microscope,
   Network,
@@ -21,13 +21,15 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  SquarePen,
   TerminalSquare,
   type LucideIcon,
 } from "lucide-react";
 import type { Bootstrap, SessionSummary } from "../api/types";
 import { backend } from "../api/client";
 import { formatShortcut, type ShortcutAction } from "../lib/shortcuts";
-import { modeRoute, type AppMode } from "../lib/modeMemory";
+import { modeRoute, sessionRoute, type AppMode, type StartKind } from "../lib/modeMemory";
+import { modeBadgeClass } from "./ProjectList";
 import { useReturnFocus } from "../lib/returnFocus";
 import { plural } from "../lib/time";
 import type { ArtifactTab } from "../store/app";
@@ -54,8 +56,9 @@ interface Props {
   selectedWorkspaceId: string | null;
   onSelectWorkspace: (id: string) => void;
   onNavigate: (route: string) => void;
-  onStartConversation: (mode: AppMode) => void;
-  /** The mode Ctrl+N starts a conversation in (its hint sits on that entry). */
+  /** Start a Work task, a Work task that researches, or a Code session. */
+  onStartConversation: (kind: StartKind) => void;
+  /** The mode Ctrl+N starts an item in (its hint sits on that entry). */
   currentMode?: AppMode;
   onShowShortcuts?: () => void;
   /** Workbench-only actions: omitted on the landing and mode-home screens. */
@@ -80,7 +83,7 @@ export function CommandPalette({
   onSelectWorkspace,
   onNavigate,
   onStartConversation,
-  currentMode = "chat",
+  currentMode = "work",
   onShowShortcuts,
   onArtifactTab,
   onOpenCodeMap,
@@ -110,35 +113,36 @@ export function CommandPalette({
     };
   }, [open]);
 
-  const starts: { mode: AppMode; label: string; keywords: string[]; icon: LucideIcon }[] = [
+  // Research is a Work task that searches and cites; it starts from here too.
+  const starts: { kind: StartKind; label: string; keywords: string[]; icon: LucideIcon }[] = [
     {
-      mode: "chat",
-      label: "New chat conversation",
-      keywords: ["think", "draft"],
-      icon: MessageCircle,
+      kind: "work",
+      label: "New task",
+      keywords: ["work", "chat", "think", "draft"],
+      icon: SquarePen,
     },
-    { mode: "coding", label: "New code conversation", keywords: ["code", "repo"], icon: Code2 },
+    { kind: "coding", label: "New code session", keywords: ["code", "repo"], icon: Code2 },
     {
-      mode: "research",
-      label: "New research conversation",
-      keywords: ["sources", "cite"],
+      kind: "research",
+      label: "New research task",
+      keywords: ["research", "sources", "cite"],
       icon: FlaskConical,
     },
   ];
   // The current mode's entry comes first and carries the Ctrl+N hint: that is
-  // the conversation the shortcut actually starts.
-  starts.sort((a, b) => Number(b.mode === currentMode) - Number(a.mode === currentMode));
+  // the item the shortcut actually starts.
+  starts.sort((a, b) => Number(b.kind === currentMode) - Number(a.kind === currentMode));
 
   const groups: { heading: string; actions: PaletteAction[] }[] = [
     {
       heading: "Start",
       actions: starts.map((item) => ({
-        id: `new-${item.mode}`,
+        id: `new-${item.kind}`,
         label: item.label,
         keywords: ["new", "conversation", ...item.keywords],
-        shortcut: item.mode === currentMode ? ("new_session" as const) : undefined,
+        shortcut: item.kind === currentMode ? ("new_session" as const) : undefined,
         icon: item.icon,
-        run: () => onStartConversation(item.mode),
+        run: () => onStartConversation(item.kind),
       })),
     },
   ];
@@ -187,16 +191,11 @@ export function CommandPalette({
         run: () => onNavigate("/"),
       },
       {
-        id: "go-chat",
-        label: "Chat",
-        icon: MessageCircle,
-        run: () => onNavigate(modeRoute("chat")),
-      },
-      {
-        id: "go-research",
-        label: "Research",
-        icon: FlaskConical,
-        run: () => onNavigate(modeRoute("research")),
+        id: "go-work",
+        label: "Work",
+        keywords: ["chat", "tasks", "research"],
+        icon: Briefcase,
+        run: () => onNavigate(modeRoute("work")),
       },
       { id: "go-code", label: "Code", icon: Braces, run: () => onNavigate(modeRoute("coding")) },
       ...sections.map(([section, label]) => ({
@@ -298,8 +297,8 @@ export function CommandPalette({
         row.id !== sessionId &&
         !row.requires_rebind &&
         // Anything the workbench can actually route to. Listing only coding
-        // and research hid every chat conversation from the palette.
-        (row.mode === "coding" || row.mode === "research" || row.mode === "chat"),
+        // and research hid every Work task from the palette.
+        row.mode !== "skeleton",
     )
     .slice(0, 8);
   if (recent.length) {
@@ -308,10 +307,10 @@ export function CommandPalette({
       actions: recent.map((row) => ({
         id: `session-${row.id}`,
         label: row.title,
-        detail: `${row.mode} · ${plural(row.message_count, "message")}`,
-        keywords: [row.mode],
+        detail: `${modeBadgeClass(row.mode)} · ${plural(row.message_count, "message")}`,
+        keywords: [modeBadgeClass(row.mode)],
         icon: MessageSquare,
-        run: () => onNavigate(`/${row.mode}/${row.id}`),
+        run: () => onNavigate(sessionRoute(row.mode, row.id)),
       })),
     });
   }
@@ -330,7 +329,7 @@ export function CommandPalette({
           <Command label="Flow commands" loop>
             <div className="palette-search">
               <Search aria-hidden size={16} />
-              <Command.Input placeholder="Search conversations, workspaces, and commands…" />
+              <Command.Input placeholder="Search tasks, workspaces, and commands…" />
               <kbd>Esc</kbd>
             </div>
             <Command.List>
