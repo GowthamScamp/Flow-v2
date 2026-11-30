@@ -624,6 +624,10 @@ _TOOL_CAPABILITIES = {
     "browser_act": "browser_automation",
     "find_tools": "mcp_servers",
     "use_tool": "mcp_servers",
+    # Work's Office tools: the folder grants they check are their own gate.
+    "office_read": "filesystem_read",
+    "office_write": "filesystem_write",
+    "office_edit": "filesystem_write",
 }
 
 # Tools that ask in their own gate, with the detail the user needs to decide,
@@ -638,6 +642,9 @@ _GATED_TOOLS = {
     "browser_act",
     "find_tools",
     "use_tool",
+    "office_read",
+    "office_write",
+    "office_edit",
 }
 _WEB = "external_apis"
 

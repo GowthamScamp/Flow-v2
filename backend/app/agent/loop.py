@@ -936,6 +936,9 @@ class AgentLoop:
             if isinstance(user_message, str)
             else content_text(user_message)
         )[:20_000]
+        # Each request starts with a fresh budget of desktop and browser
+        # actions (access/limits.py): the limit is per task, not per chat.
+        self._tools.context.action_budget = None
         extensions = standard(
             tools=self._tools,
             budget=self._budget,

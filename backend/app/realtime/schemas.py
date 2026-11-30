@@ -125,10 +125,11 @@ class ApprovalMessage(ClientMessageBase):
     always_allow: bool = False
     #: Rejecting: what the agent should do instead.
     message: str | None = Field(default=None, max_length=2_000)
-    #: Which of the request's offers the user chose (3.0): "look_task",
-    #: "look_always", "act_task", "act_always".
+    #: Which of the request's offers the user chose (3.0): an app grant
+    #: ("look_task", "act_always", ...) or a folder grant ("read_task",
+    #: "edit_always", ...). A tool honours it only if it offered it.
     grant: str | None = Field(
-        default=None, max_length=32, pattern=r"^(look|act)_(task|always)$"
+        default=None, max_length=32, pattern=r"^(look|act|read|edit)_(task|always)$"
     )
     #: The user does this step themselves ("Take over").
     take_over: bool = False

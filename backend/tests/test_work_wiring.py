@@ -298,6 +298,35 @@ async def test_a_mode_that_denies_the_users_apps_refuses_their_tools(
     assert asked == []
 
 
+def test_office_is_offered_in_a_work_conversation_with_folder_grants() -> None:
+    from app.access.grants import Grants
+    from app.agent.profiles.work import WORK_OFFICE_PROMPT
+
+    with_grants = build_general_loop(llm=MockLLMClient(), grants=Grants())
+    without = build_general_loop(llm=MockLLMClient())
+
+    names = {schema["name"] for schema in with_grants._tools.schemas()}
+    assert {"office_read", "office_write", "office_edit"} <= names
+    assert WORK_OFFICE_PROMPT in str(with_grants.history[0].content)
+    assert "office_read" not in {s["name"] for s in without._tools.schemas()}
+
+
+@pytest.mark.asyncio
+async def test_each_request_starts_with_a_fresh_action_budget() -> None:
+    from app.access.limits import ActionBudget
+
+    registry = ToolRegistry(ToolContext())
+    registry.register(_Recorder())
+    spent = ActionBudget()
+    registry.context.action_budget = spent
+    loop = AgentLoop(MockLLMClient([MockTurn(text="Done.")]), registry, "Hi.")
+
+    async for _ in loop.run_turn("hello"):
+        pass
+
+    assert registry.context.action_budget is not spent
+
+
 def test_works_services_reach_the_tools_context() -> None:
     from app.access.grants import Grants
     from app.access.taint import Taint
@@ -323,6 +352,10 @@ def test_an_approval_answer_names_a_grant_it_was_offered() -> None:
         {"type": "approval", "id": "a1", "approved": True, "grant": "act_task"}
     )
     assert answer.grant == "act_task" and answer.take_over is False
+    folder = ApprovalMessage.model_validate(
+        {"type": "approval", "id": "a1", "approved": True, "grant": "edit_always"}
+    )
+    assert folder.grant == "edit_always"
     with pytest.raises(ValidationError):
         ApprovalMessage.model_validate(
             {"type": "approval", "id": "a1", "approved": True, "grant": "root"}
