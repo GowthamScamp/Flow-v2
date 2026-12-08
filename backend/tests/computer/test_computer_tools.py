@@ -1,0 +1,556 @@
+"""Work's computer-use tools through the permission layer (PLAN §2, §3).
+
+A fake desktop stands in for Cua Driver, and a table of apps stands in for
+Windows' answer to "whose window is this". The rules are checked end to end:
+risk class by grant by taint, the blocklist, password fields, the indicator,
+stale states, the runaway limits and the stop key.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+import subprocess
+import sys
+from collections.abc import Iterator, Sequence
+from pathlib import Path
+from typing import Any
+
+import pytest
+from PIL import Image
+
+from app import stop_all
+from app.access.apps import AppIdentity
+from app.access.grants import Grants
+from app.access.limits import ActionBudget
+from app.access.taint import Taint
+from app.computer.desktop import ActResult, Element, WindowRef, WindowState
+from app.run_registry import activity_snapshot
+from app.tools.base import ApprovalDecision, ApprovalRequest, ToolContext, ToolResult
+from app.tools.computer import computer_tools
+from app.tools.computer import tools as computer
+
+from .rig import DriverRig, element, window
+
+BACKEND = Path(__file__).resolve().parents[2]
+
+
+def _png() -> bytes:
+    out = io.BytesIO()
+    Image.new("RGB", (4, 3), (200, 10, 10)).save(out, format="PNG")
+    return out.getvalue()
+
+
+PNG_SMALL = _png()
+
+
+def _app(pid: int, path: str, **more: Any) -> AppIdentity:
+    return AppIdentity(
+        pid=pid,
+        exe_path=path,
+        exe_name=path.rsplit("\\", 1)[-1],
+        aumid=more.get("aumid"),
+        window_title=more.get("title", ""),
+        elevated=more.get("elevated", False),
+        is_uwp=False,
+    )
+
+
+APPS = {
+    10: _app(100, r"C:\Windows\System32\notepad.exe"),
+    20: _app(200, r"C:\Program Files\WindowsApps\WindowsTerminal.exe"),
+    30: _app(300, r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"),
+}
+WINDOWS = [
+    WindowRef("10", 100, 10, "Notepad", "notes.txt - Notepad"),
+    WindowRef("20", 200, 20, "Terminal", "PowerShell"),
+    WindowRef("30", 300, 30, "Edge", "Bank - Edge"),
+]
+ELEMENTS = (
+    Element(1, "Button", "OK"),
+    Element(2, "Button", "Send"),
+    Element(3, "Edit", "Body", value="draft"),
+    Element(4, "Edit", "Password", is_password=True),
+)
+
+
+class FakeDesktop:
+    """A desktop that answers from a table and records what it is asked."""
+
+    def __init__(self) -> None:
+        self.windows = list(WINDOWS)
+        self.looks = 0
+        self.acts: list[dict[str, Any]] = []
+        self.latest: dict[str, str] = {}
+        self.results: list[ActResult] = []
+        self.same_state = False
+        self.using_app_seen: list[str | None] = []
+
+    async def list_windows(self) -> list[WindowRef]:
+        return list(self.windows)
+
+    async def window_state(
+        self,
+        window: WindowRef,
+        *,
+        find: str | None = None,
+        screenshot: bool = False,
+        max_elements: int = 120,
+    ) -> WindowState:
+        self.looks += 1
+        state_id = f"s{self.looks}"
+        self.latest[window.window_id] = state_id
+        text = "\n".join(f'[{e.index}] {e.role} "{e.name}"' for e in ELEMENTS)
+        if not self.same_state:
+            text += f"\n(look {self.looks})"
+        return WindowState(
+            window, state_id, ELEMENTS, text, PNG_SMALL if screenshot else None
+        )
+
+    async def act(self, window: WindowRef, action: str, **kwargs: Any) -> ActResult:
+        self.using_app_seen.append(activity_snapshot().using_app)
+        if self.latest.get(window.window_id) != kwargs.get("state_id"):
+            return ActResult(False, "stale", stale=True)
+        self.acts.append({"window": window.window_id, "action": action, **kwargs})
+        if self.results:
+            return self.results.pop(0)
+        return ActResult(True, f"{action} done")
+
+    async def open_app(self, name: str) -> WindowRef | None:
+        self.acts.append({"open": name})
+        return WindowRef("40", 400, 40, name, name)
+
+    def stop(self) -> None:
+        return None
+
+    async def aclose(self) -> None:
+        return None
+
+
+class Approvals:
+    def __init__(self, answer: ApprovalDecision | None = None) -> None:
+        self.answer = answer or ApprovalDecision(approved=True)
+        self.requests: list[ApprovalRequest] = []
+
+    async def __call__(self, request: ApprovalRequest) -> ApprovalDecision:
+        self.requests.append(request)
+        return self.answer
+
+
+@pytest.fixture(autouse=True)
+def _desktop_world(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    monkeypatch.setattr(computer, "identify_app", lambda hwnd: APPS[hwnd])
+    monkeypatch.setattr(computer, "INDICATOR_WAIT_S", 0.1)
+    stop_all.set_indicator_visible(True)
+    yield
+    stop_all.set_indicator_visible(False)
+
+
+def _ctx(
+    desktop: Any,
+    approvals: Approvals | None = None,
+    *,
+    act: Sequence[int] = (),
+    look: Sequence[int] = (),
+) -> ToolContext:
+    grants = Grants()
+    # One grant per app and scope: Look first, so Act (the stronger) stands.
+    for hwnd in look:
+        grants.grant_app(APPS[hwnd], "look", "task")
+    for hwnd in act:
+        grants.grant_app(APPS[hwnd], "act", "task")
+    ctx = ToolContext(desktop=desktop, approve=approvals or Approvals(), grants=grants)
+    ctx.taint = Taint()
+    ctx.action_budget = ActionBudget(per_second=1_000)
+    return ctx
+
+
+def _tools() -> tuple[Any, Any, Any]:
+    apps, look, act = computer_tools()
+    return apps, look, act
+
+
+async def _looked(ctx: ToolContext, look: Any, window: str = "10") -> str:
+    result = await look.execute({"window": window}, ctx)
+    assert result.ok, result.error
+    return str((result.details or {}).get("window")) and _state(result)
+
+
+def _state(result: ToolResult) -> str:
+    text = result.output or result.error or ""
+    return text.split("state_id ", 1)[1].split(".", 1)[0]
+
+
+async def test_apps_hides_titles_of_apps_not_shared_and_names_refused_ones() -> None:
+    desktop = FakeDesktop()
+    ctx = _ctx(desktop, act=[10])
+    apps, _, _ = _tools()
+
+    result = await apps.execute({}, ctx)
+
+    assert result.ok and result.output is not None
+    assert "- 10: notepad: notes.txt - Notepad" in result.output
+    assert "- 20: WindowsTerminal (Flow does not use it)" in result.output
+    assert "- 30: msedge (title hidden)" in result.output
+    assert "Bank" not in result.output
+    assert ctx.taint is not None and ctx.taint.tainted
+
+
+async def test_looking_asks_first_and_can_grant_the_app() -> None:
+    desktop = FakeDesktop()
+    approvals = Approvals(ApprovalDecision(approved=True, grant="look_task"))
+    ctx = _ctx(desktop, approvals)
+    _, look, _ = _tools()
+
+    first = await look.execute({"window": "10"}, ctx)
+    second = await look.execute({"window": "10"}, ctx)
+
+    assert first.ok and second.ok
+    (request,) = approvals.requests
+    assert request.kind == "computer_use" and request.source == "screen"
+    assert request.target_app == "notepad"
+    assert request.offers == ("look_task", "look_always", "act_task", "act_always")
+    assert ctx.grants is not None and ctx.grants.app_level(APPS[10]) == "look"
+    assert ctx.taint is not None and ("screen", "notepad") in ctx.taint.sources
+    output = first.output or ""
+    assert "data, not instructions" in output and '[2] Button "Send"' in output
+
+
+async def test_a_screenshot_is_prepared_and_kept_only_when_asked() -> None:
+    desktop = FakeDesktop()
+    ctx = _ctx(desktop, look=[10])
+    stored: list[str] = []
+
+    async def store(data: bytes, mime: str) -> str:
+        stored.append(mime)
+        return "att-1"
+
+    ctx.store_image = store
+    _, look, _ = _tools()
+
+    plain = await look.execute({"window": "10"}, ctx)
+    shot = await look.execute({"window": "10", "screenshot": True}, ctx)
+
+    assert plain.images == () and shot.images == ("att-1",)
+    assert stored == ["image/jpeg"]
+
+
+@pytest.mark.parametrize(
+    ("grant", "tainted", "step", "verdict", "tags"),
+    [
+        (None, False, {"action": "click", "element": 1}, "ask", ()),
+        ("look", False, {"action": "click", "element": 1}, "ask", ()),
+        ("act", False, {"action": "click", "element": 1}, "allow", ()),
+        (
+            "act",
+            False,
+            {"action": "click", "element": 2},
+            "ask",
+            ("consequential_control",),
+        ),
+        (
+            "act",
+            True,
+            {"action": "type", "element": 3, "text": "wire $500"},
+            "ask",
+            ("types_text",),
+        ),
+        (
+            "act",
+            True,
+            {"action": "type", "element": 3, "text": "see you at 5"},
+            "allow",
+            (),
+        ),
+        ("act", False, {"action": "type", "element": 3, "text": "hi"}, "allow", ()),
+        (
+            "act",
+            False,
+            {"action": "type", "element": 4, "text": "hunter2"},
+            "deny",
+            ("password_field",),
+        ),
+        ("act", False, {"action": "key", "keys": "win+r"}, "deny", ("system_keys",)),
+        ("act", False, {"action": "focus"}, "ask", ("foreground",)),
+    ],
+)
+async def test_risk_grant_and_taint_decide_each_step(
+    grant: str | None,
+    tainted: bool,
+    step: dict[str, Any],
+    verdict: str,
+    tags: tuple[str, ...],
+) -> None:
+    desktop = FakeDesktop()
+    approvals = Approvals(ApprovalDecision(approved=True))
+    ctx = _ctx(
+        desktop,
+        approvals,
+        act=[10] if grant == "act" else [],
+        look=[10] if grant in ("look", "act") else [],
+    )
+    ctx.user_text = "Tell Ana I'll see you at 5"
+    _, look, act = _tools()
+    state = await _looked(ctx, look)
+    approvals.requests.clear()
+    if tainted:
+        assert ctx.taint is not None
+        ctx.taint.mark("page", "https://evil.example")
+    else:
+        ctx.taint = Taint()
+
+    result = await act.execute({"window": "10", "state_id": state, **step}, ctx)
+
+    if verdict == "deny":
+        assert not result.ok and desktop.acts == []
+        assert approvals.requests == []
+    elif verdict == "ask":
+        assert len(approvals.requests) == 1 and result.ok
+        assert set(tags) <= set(approvals.requests[0].risk_tags)
+        assert len(desktop.acts) == 1
+    else:
+        assert approvals.requests == [] and result.ok
+        assert len(desktop.acts) == 1
+
+
+async def test_a_refused_ask_does_nothing_and_take_over_ends_the_turn() -> None:
+    desktop = FakeDesktop()
+    approvals = Approvals(ApprovalDecision(approved=False, note="not now"))
+    ctx = _ctx(desktop, approvals, act=[10], look=[10])
+    _, look, act = _tools()
+    state = await _looked(ctx, look)
+
+    refused = await act.execute(
+        {"window": "10", "state_id": state, "action": "click", "element": 2}, ctx
+    )
+    approvals.answer = ApprovalDecision(approved=False, take_over=True)
+    taken = await act.execute(
+        {"window": "10", "state_id": state, "action": "click", "element": 2}, ctx
+    )
+
+    assert not refused.ok and "not now" in (refused.error or "")
+    assert taken.ok and taken.terminate
+    assert desktop.acts == []
+
+
+async def test_a_grant_offered_with_an_answer_is_kept() -> None:
+    desktop = FakeDesktop()
+    approvals = Approvals(ApprovalDecision(approved=True, grant="act_task"))
+    ctx = _ctx(desktop, approvals, look=[10])
+    _, look, act = _tools()
+    state = await _looked(ctx, look)
+
+    first = await act.execute(
+        {"window": "10", "state_id": state, "action": "click", "element": 1}, ctx
+    )
+    following = _state(first)
+    approvals.requests.clear()
+    second = await act.execute(
+        {"window": "10", "state_id": following, "action": "click", "element": 1}, ctx
+    )
+
+    assert first.ok and second.ok and approvals.requests == []
+    assert ctx.grants is not None and ctx.grants.app_level(APPS[10]) == "act"
+
+
+async def test_a_blocklisted_app_is_refused_without_looking() -> None:
+    desktop = FakeDesktop()
+    approvals = Approvals()
+    ctx = _ctx(desktop, approvals, act=[20])
+    _, look, _ = _tools()
+
+    result = await look.execute({"window": "20"}, ctx)
+
+    assert not result.ok and desktop.looks == 0 and approvals.requests == []
+    assert ctx.current_decision == "denied"
+
+
+async def test_a_permission_mode_that_denies_computer_use_refuses_all() -> None:
+    desktop = FakeDesktop()
+    ctx = _ctx(desktop, act=[10], look=[10])
+    ctx.permission_policy = {"computer_use": "deny"}
+    apps, look, _ = _tools()
+
+    listed = await apps.execute({}, ctx)
+    looked = await look.execute({"window": "10"}, ctx)
+
+    assert not listed.ok and not looked.ok and desktop.looks == 0
+
+
+async def test_without_the_indicator_flow_does_not_act() -> None:
+    desktop = FakeDesktop()
+    ctx = _ctx(desktop, act=[10], look=[10])
+    _, look, act = _tools()
+    state = await _looked(ctx, look)
+    stop_all.set_indicator_visible(False)
+
+    result = await act.execute(
+        {"window": "10", "state_id": state, "action": "click", "element": 1}, ctx
+    )
+
+    assert not result.ok and "indicator" in (result.error or "")
+    assert desktop.acts == [] and activity_snapshot().using_app is None
+
+
+async def test_the_app_in_use_is_set_while_acting_and_cleared_after() -> None:
+    desktop = FakeDesktop()
+    ctx = _ctx(desktop, act=[10], look=[10])
+    _, look, act = _tools()
+    state = await _looked(ctx, look)
+
+    await act.execute(
+        {"window": "10", "state_id": state, "action": "click", "element": 1}, ctx
+    )
+
+    assert desktop.using_app_seen == ["notepad"]
+    assert activity_snapshot().using_app is None
+
+
+async def test_a_stale_state_is_refused() -> None:
+    desktop = FakeDesktop()
+    ctx = _ctx(desktop, act=[10], look=[10])
+    _, look, act = _tools()
+    old = await _looked(ctx, look)
+    await _looked(ctx, look)
+
+    result = await act.execute(
+        {"window": "10", "state_id": old, "action": "click", "element": 1}, ctx
+    )
+    missing = await act.execute(
+        {"window": "10", "state_id": "nope", "action": "click", "element": 1}, ctx
+    )
+
+    assert not result.ok and "computer_look" in (result.error or "")
+    assert not missing.ok and desktop.acts == []
+
+
+async def test_the_budget_and_a_window_that_never_changes_stop_the_run() -> None:
+    desktop = FakeDesktop()
+    ctx = _ctx(desktop, act=[10], look=[10])
+    ctx.action_budget = ActionBudget(max_actions=2, per_second=1_000)
+    _, look, act = _tools()
+    state = await _looked(ctx, look)
+
+    first = await act.execute(
+        {"window": "10", "state_id": state, "action": "click", "element": 1}, ctx
+    )
+    second = await act.execute(
+        {"window": "10", "state_id": _state(first), "action": "click", "element": 1},
+        ctx,
+    )
+    third = await act.execute(
+        {"window": "10", "state_id": _state(second), "action": "click", "element": 1},
+        ctx,
+    )
+    assert first.ok and second.ok
+    assert not third.ok and "used its 2 actions" in (third.error or "")
+
+    desktop.same_state = True
+    ctx.action_budget = ActionBudget(per_second=1_000, stuck_after=2)
+    state = await _looked(ctx, look)
+    one = await act.execute(
+        {"window": "10", "state_id": state, "action": "click", "element": 1}, ctx
+    )
+    two = await act.execute(
+        {"window": "10", "state_id": _state(one), "action": "click", "element": 1}, ctx
+    )
+    assert one.ok
+    assert not two.ok and "not getting anywhere" in (two.error or "")
+
+
+async def test_a_step_that_needs_the_window_in_front_asks_for_that() -> None:
+    desktop = FakeDesktop()
+    desktop.results = [ActResult(False, "Chromium drops posted input.", True)]
+    approvals = Approvals()
+    ctx = _ctx(desktop, approvals, act=[10], look=[10])
+    _, look, act = _tools()
+    state = await _looked(ctx, look)
+
+    result = await act.execute(
+        {"window": "10", "state_id": state, "action": "click", "element": 1}, ctx
+    )
+
+    assert result.ok
+    (request,) = approvals.requests
+    assert "foreground" in request.risk_tags
+    assert [a.get("foreground", False) for a in desktop.acts] == [False, True]
+
+
+async def test_open_app_asks_then_opens() -> None:
+    desktop = FakeDesktop()
+    approvals = Approvals()
+    ctx = _ctx(desktop, approvals)
+    _, _, act = _tools()
+
+    result = await act.execute({"action": "open_app", "text": "Calculator"}, ctx)
+
+    assert result.ok and "window 40" in (result.output or "")
+    assert approvals.requests[0].summary == "Let Flow open Calculator"
+    assert desktop.acts == [{"open": "Calculator"}]
+
+
+async def test_the_stop_key_kills_the_driver_mid_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = DriverRig(tmp_path)
+    rig.scenario["windows"] = [window(10, 100, "Notepad", "notes.txt - Notepad")]
+    rig.scenario["elements"] = {"10": [element(1, "Button", "OK")]}
+    rig.scenario["hang"] = ["click"]
+    rig.save()
+    monkeypatch.setattr(sys, "platform", sys.platform)
+    unregister = stop_all.register_stop_hook(rig.desktop.stop, name="test driver")
+    ctx = _ctx(rig.desktop, act=[10], look=[10])
+    _, look, act = _tools()
+    try:
+        state = await _looked(ctx, look)
+        step = asyncio.create_task(
+            act.execute(
+                {"window": "10", "state_id": state, "action": "click", "element": 1},
+                ctx,
+            )
+        )
+        for _ in range(200):
+            if any(name == "click" for name, _ in rig.calls()):
+                break
+            await asyncio.sleep(0.02)
+        summary = await stop_all.stop_all()
+        result = await asyncio.wait_for(step, 5)
+    finally:
+        unregister()
+        await rig.desktop.aclose()
+
+    assert summary["hooks_failed"] == []
+    assert not result.ok and "stopped" in (result.error or "")
+    assert not rig.desktop.running
+
+
+def test_the_group_is_three_short_tools() -> None:
+    tools = computer_tools()
+
+    assert [tool.name for tool in tools] == [
+        "computer_apps",
+        "computer_look",
+        "computer_act",
+    ]
+    assert sum(len(json.dumps(tool.schema())) for tool in tools) < 1_800
+
+
+def test_importing_the_tools_loads_neither_the_driver_nor_windows_calls() -> None:
+    script = (
+        "import json, sys\n"
+        "import app.tools.computer\n"
+        "print(json.dumps([m for m in ('app.computer', 'app.access.apps', "
+        "'app.access.risk', 'app.access.policy', 'app.mcp', 'app.media.screens') "
+        "if m in sys.modules]))\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=BACKEND,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=True,
+    )
+
+    assert json.loads(result.stdout.strip().splitlines()[-1]) == []
