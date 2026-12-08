@@ -7,6 +7,7 @@ import { shortcutError } from "../lib/shortcuts";
 import { ProviderSettingsPanel } from "./ProviderSettings";
 import { AboutSection } from "./settings/AboutSection";
 import { AppearanceSection } from "./settings/AppearanceSection";
+import { AppsSection } from "./settings/AppsSection";
 import { AuditSection } from "./settings/AuditSection";
 import { ChatSection } from "./settings/ChatSection";
 import { CodeGraphSection } from "./settings/CodeGraphSection";
@@ -15,6 +16,7 @@ import { LimitSection } from "./settings/LimitSection";
 import { PermissionSection } from "./settings/PermissionSection";
 import { PrivacySection } from "./settings/PrivacySection";
 import { LocalModelSection } from "./settings/LocalModelSection";
+import { McpSection } from "./settings/McpSection";
 import { ResearchSection } from "./settings/ResearchSection";
 import { UsageSection } from "./settings/UsageSection";
 import { WorkspaceSection } from "./settings/WorkspaceSection";
@@ -221,6 +223,10 @@ export function SettingsView({
           />
         )}
         {section === "permissions" && <PermissionSection bootstrap={bootstrap} refresh={refresh} />}
+        {(section === "apps" || section === "browser") && (
+          <AppsSection draft={draft} setDraft={setDraft} view={section} />
+        )}
+        {section === "connectors" && <McpSection draft={draft} setDraft={setDraft} />}
         {section === "research" && (
           <ResearchSection
             bootstrap={bootstrap}

@@ -506,8 +506,8 @@ export type ClientMessage =
       remember_session?: boolean;
       always_allow?: boolean;
       message?: string;
-      /** An app grant: `look_task`, `look_always`, `act_task` or `act_always`. */
-      grant?: `${"look" | "act"}_${"task" | "always"}`;
+      /** A grant: look or act in an app, read or edit a folder; this task or always. */
+      grant?: `${"look" | "act" | "read" | "edit"}_${"task" | "always"}`;
       /** The user does this step themselves; Flow waits. */
       take_over?: boolean;
     }

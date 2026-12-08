@@ -1,6 +1,17 @@
 import type {
+  AccessGrant,
   AppSettings,
+  Blocklist,
   Bootstrap,
+  McpDiscovery,
+  McpReviewInput,
+  McpServer,
+  McpServerCreateInput,
+  McpServerUpdateInput,
+  McpSignIn,
+  Connector,
+  ConnectorSignIn,
+  ConnectorUpdateInput,
   ModelInfo,
   ModelRuntimeStatus,
   OperationRecord,
@@ -85,6 +96,10 @@ const DEFAULT_API_TIMEOUT_MS = 30_000;
  * specific error wins the race.
  */
 const MODEL_LOAD_TIMEOUT_MS = 200_000;
+/** A server's first start can install or download (npx, uvx). */
+const MCP_DISCOVER_TIMEOUT_MS = 120_000;
+/** The backend waits up to five minutes for the browser sign-in; a little more here. */
+const MCP_SIGN_IN_TIMEOUT_MS = 330_000;
 
 function boundedSignal(source: AbortSignal | null | undefined, timeoutMs: number) {
   const controller = new AbortController();
@@ -509,6 +524,55 @@ export const backend = {
       { method: "POST", body: JSON.stringify({ document }) },
       120_000,
     ),
+  // Work's apps (3.0): kept grants, the blocklist and MCP servers.
+  accessGrants: async () => (await api<{ grants: AccessGrant[] }>("/apps/access/grants")).grants,
+  revokeAccessGrant: (id: string) =>
+    api<void>(`/apps/access/grants/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  accessBlocklist: () => api<Blocklist>("/apps/access/blocklist"),
+  mcpServers: async () => (await api<{ servers: McpServer[] }>("/apps/mcp/servers")).servers,
+  addMcpServer: (value: McpServerCreateInput) =>
+    api<McpServer>("/apps/mcp/servers", { method: "POST", body: JSON.stringify(value) }),
+  /** Starts the server, lists its tools and stops it: allow for a slow start. */
+  discoverMcpServer: (id: string) =>
+    api<McpDiscovery>(
+      `/apps/mcp/servers/${encodeURIComponent(id)}/discover`,
+      { method: "POST" },
+      MCP_DISCOVER_TIMEOUT_MS,
+    ),
+  /** Waits while the user signs in in their browser: up to five minutes. */
+  signInMcpServer: (id: string) =>
+    api<McpSignIn>(
+      `/apps/mcp/servers/${encodeURIComponent(id)}/sign-in`,
+      { method: "POST" },
+      MCP_SIGN_IN_TIMEOUT_MS,
+    ),
+  updateMcpServer: (id: string, value: McpServerUpdateInput) =>
+    api<McpServer>(`/apps/mcp/servers/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(value),
+    }),
+  deleteMcpServer: (id: string) =>
+    api<void>(`/apps/mcp/servers/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  reviewMcpServer: (id: string, value: McpReviewInput) =>
+    api<McpServer>(`/apps/mcp/servers/${encodeURIComponent(id)}/review`, {
+      method: "POST",
+      body: JSON.stringify(value),
+    }),
+  connectors: async () => (await api<{ connectors: Connector[] }>("/apps/connectors")).connectors,
+  updateConnector: (id: string, value: ConnectorUpdateInput) =>
+    api<Connector>(`/apps/connectors/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(value),
+    }),
+  /** Waits while the user signs in in their browser: up to five minutes. */
+  signInConnector: (id: string) =>
+    api<ConnectorSignIn>(
+      `/apps/connectors/${encodeURIComponent(id)}/sign-in`,
+      { method: "POST" },
+      MCP_SIGN_IN_TIMEOUT_MS,
+    ),
+  signOutConnector: (id: string) =>
+    api<Connector>(`/apps/connectors/${encodeURIComponent(id)}/sign-out`, { method: "POST" }),
   projects: async () => (await api<{ projects: ProjectSummary[] }>("/projects")).projects,
   createProject: (value: { name: string; instructions?: string; origin_mode?: ProjectOrigin }) =>
     api<ProjectSummary>("/projects", { method: "POST", body: JSON.stringify(value) }),

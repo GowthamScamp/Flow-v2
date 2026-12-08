@@ -30,6 +30,15 @@ describe("the words on an app approval", () => {
     expect(riskTagLabel("password_field")).toBe("Password field");
     expect(riskTagLabel("types_text")).toBe("Types text");
     expect(riskTagLabel("new_site")).toBe("New site");
+    expect(riskTagLabel("sign_in")).toBe("Sign-in page");
+    expect(riskTagLabel("submits_form")).toBe("Submits a form");
+    expect(riskTagLabel("read_only_mode")).toBe("Read-only mode");
+    expect(riskTagLabel("outside_grants")).toBe("Outside your folders");
+    expect(riskTagLabel("sends_or_changes")).toBe("Sends or changes something");
+    expect(grantOffers(["read_task", "edit_always", "write_task"])).toEqual([
+      "read_task",
+      "edit_always",
+    ]);
   });
 
   it("keeps only well-formed grants and knows an app approval when it sees one", () => {
@@ -97,6 +106,35 @@ describe("AppApprovalCard: using an app", () => {
     expect(onAnswer).toHaveBeenLastCalledWith(true, { grant: "look_task" });
     fireEvent.keyDown(screen.getByRole("button", { name: "Deny" }), { key: "d", altKey: true });
     expect(onAnswer).toHaveBeenLastCalledWith(false, { message: "use the menu" });
+  });
+});
+
+describe("AppApprovalCard: a folder", () => {
+  const folder = request({
+    kind: "folder_grant",
+    summary: "Use the folder Downloads?",
+    targetApp: null,
+    detail: "C:\\Users\\me\\Downloads",
+    offers: ["read_task", "read_always", "edit_task", "edit_always"],
+  });
+
+  it("offers Read or Read and edit, and says what Allow grants", () => {
+    const onAnswer = vi.fn();
+    render(<AppApprovalCard approval={folder} onAnswer={onAnswer} />);
+
+    expect(screen.getByText(/Needs you/)).toHaveTextContent("Needs you · A folder");
+    expect(screen.getByRole("group", { name: "What Flow may do with this folder" })).toBeVisible();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Allow reading this folder for this task" }),
+    );
+    expect(onAnswer).toHaveBeenLastCalledWith(true, { grant: "read_task" });
+
+    fireEvent.click(screen.getByRole("radio", { name: /^Read and edit/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /^Always/ }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Allow reading and editing this folder, always" }),
+    );
+    expect(onAnswer).toHaveBeenLastCalledWith(true, { grant: "edit_always" });
   });
 });
 

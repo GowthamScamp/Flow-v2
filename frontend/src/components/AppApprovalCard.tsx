@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
-import { Hand, ImageIcon, MonitorSmartphone, ShieldCheck, X } from "lucide-react";
+import { FolderOpen, Hand, ImageIcon, MonitorSmartphone, ShieldCheck, X } from "lucide-react";
 import { useAttachmentImageUrl } from "../hooks/useAttachmentImage";
 import type { ApprovalGrant, PendingApproval } from "../store/session";
 import { ImageLightbox } from "./ToolImages";
@@ -7,7 +7,8 @@ import { ImageLightbox } from "./ToolImages";
 /**
  * The approval card for Flow's hands on an app: using one at all (the grant
  * card), and one action in it (the computer or browser action card), with
- * Take over where it is offered. Plain words throughout (UX.md §2): what Flow
+ * Take over where it is offered. A folder grant (read or edit) uses the same
+ * card. Plain words throughout (UX.md §2): what Flow
  * wants to do, in which app, why it asks, and what each button does.
  */
 
@@ -23,6 +24,11 @@ export const RISK_TAG_LABEL: Record<string, string> = {
   system_keys: "System keys",
   blocked_app: "Blocked app",
   foreground: "Brings the window to the front",
+  sign_in: "Sign-in page",
+  submits_form: "Submits a form",
+  read_only_mode: "Read-only mode",
+  outside_grants: "Outside your folders",
+  sends_or_changes: "Sends or changes something",
 };
 
 /** A tag the list above does not know yet still reads as words. */
@@ -33,7 +39,7 @@ export function riskTagLabel(tag: string): string {
   return words ? words[0].toUpperCase() + words.slice(1) : tag;
 }
 
-const GRANT_PATTERN = /^(look|act)_(task|always)$/;
+const GRANT_PATTERN = /^(look|act|read|edit)_(task|always)$/;
 
 /** The grants an approval offers, in the order the card lists them. */
 export function grantOffers(offers: readonly string[]): ApprovalGrant[] {
@@ -50,13 +56,20 @@ export function isAppApproval(approval: PendingApproval): boolean {
   );
 }
 
-type Level = "look" | "act";
+type Level = "look" | "act" | "read" | "edit";
 type Scope = "task" | "always";
 
 const LEVELS: { value: Level; label: string; hint: string }[] = [
   { value: "look", label: "Look", hint: "See its window and read what is on it" },
   { value: "act", label: "Look and act", hint: "Also click, type and press keys in it" },
+  { value: "read", label: "Read", hint: "Open and read the files in it" },
+  { value: "edit", label: "Read and edit", hint: "Also create, change and move files in it" },
 ];
+
+/** A folder grant reads or edits; an app grant looks or acts. */
+function isFolderLevel(level: string): boolean {
+  return level === "read" || level === "edit";
+}
 
 const SCOPES: { value: Scope; label: string; hint: string }[] = [
   { value: "task", label: "This task", hint: "Until this task ends" },
@@ -89,7 +102,8 @@ export function AppApprovalCard({
   const levels = LEVELS.filter((level) => grants.some((grant) => grant.startsWith(level.value)));
   const canTakeOver = offers.includes("take_over");
   const never = tags.some((tag) => NEVER_TAGS.has(tag));
-  const app = approval.targetApp?.trim() || "this app";
+  const folder = grants.some((grant) => isFolderLevel(grant.split("_")[0]));
+  const app = approval.targetApp?.trim() || (folder ? "this folder" : "this app");
 
   const [level, setLevel] = useState<Level>(levels[0]?.value ?? "look");
   const scopes = SCOPES.filter((scope) => grants.includes(`${level}_${scope.value}`));
@@ -136,8 +150,13 @@ export function AppApprovalCard({
     <div className="app-approval" ref={root}>
       <header>
         <p className="approval-kind">
-          <MonitorSmartphone aria-hidden size={15} />
-          Needs you · {approval.targetApp ? approval.targetApp : "Your screen"}
+          {folder ? (
+            <FolderOpen aria-hidden size={15} />
+          ) : (
+            <MonitorSmartphone aria-hidden size={15} />
+          )}
+          Needs you ·{" "}
+          {approval.targetApp ? approval.targetApp : folder ? "A folder" : "Your screen"}
         </p>
         <h2 className="approval-summary app-approval-summary" id="approval-summary">
           {approval.summary}
@@ -184,7 +203,9 @@ export function AppApprovalCard({
 
         {levels.length > 0 && (
           <fieldset className="grant-choice">
-            <legend>What Flow may do in {app}</legend>
+            <legend>
+              What Flow may do {folder ? "with" : "in"} {app}
+            </legend>
             {levels.map((item) => (
               <label key={item.value}>
                 <input
@@ -261,7 +282,7 @@ export function AppApprovalCard({
             aria-keyshortcuts="Alt+A"
           >
             <ShieldCheck aria-hidden size={14} />
-            {grant ? allowLabel(grant) : "Allow"}
+            {grant ? allowLabel(grant, app) : "Allow"}
           </button>
         )}
       </footer>
@@ -269,12 +290,21 @@ export function AppApprovalCard({
   );
 }
 
-/** The Allow button says exactly what it grants. */
-function allowLabel(grant: ApprovalGrant): string {
-  const [level, scope] = grant.split("_");
-  return `Allow ${level === "act" ? "looking and acting" : "looking"}${
-    scope === "always" ? ", always" : " for this task"
-  }`;
+const ALLOW_VERB: Record<Level, string> = {
+  look: "looking",
+  act: "looking and acting",
+  read: "reading",
+  edit: "reading and editing",
+};
+
+/**
+ * The Allow button says exactly what it grants: "Allow looking for this task",
+ * "Allow reading this folder for this task".
+ */
+function allowLabel(grant: ApprovalGrant, target: string): string {
+  const [level, scope] = grant.split("_") as [Level, Scope];
+  const object = isFolderLevel(level) ? ` ${target}` : "";
+  return `Allow ${ALLOW_VERB[level]}${object}${scope === "always" ? ", always" : " for this task"}`;
 }
 
 /** The element Flow is about to act on, as the screen shows it. */

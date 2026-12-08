@@ -379,6 +379,7 @@ export interface AppSettings {
     font_scale: number;
   };
   desktop: DesktopPreferences;
+  apps: AppsSettings;
   chat: ChatPreferences;
   keyboard_shortcuts: Record<string, string>;
   updated_at: string;
@@ -484,6 +485,185 @@ export interface DesktopPreferences {
   open_logs_on_error: boolean;
   /** A system notification when a long run ends while Flow is in the background. */
   notify_when_done: boolean;
+  /** The global stop key, as an Electron accelerator ("Control+Alt+Shift+S"). */
+  stop_key: string;
+}
+
+/** Work's apps (3.0): computer use, Flow's browser, and MCP connections. */
+export interface AppsSettings {
+  /** Look at and act in the user's apps (Windows). Off until turned on. */
+  computer_use: boolean;
+  /** Screenshots may go to a cloud model: a one-time consent. */
+  cloud_screenshots: boolean;
+  /** Flow's own browser, with a profile of its own. */
+  browser: boolean;
+  /** MCP connections; off stops every server at once. */
+  mcp: boolean;
+}
+
+/** A grant the user chose to keep ("Always"), for an app or a folder. */
+export interface AccessGrant {
+  id: string;
+  kind: "folder" | "app";
+  target: string;
+  level: "read" | "edit" | "edit_commands" | "look" | "act";
+  scope: "always";
+  display_name: string;
+  created_at?: string;
+}
+
+/** One rule of the built-in list of apps Flow refuses, or asks before using. */
+export interface BlockRule {
+  kind: string;
+  level: "refuse" | "ask";
+  reason: string;
+  names: string[];
+  packages: string[];
+}
+
+export interface Blocklist {
+  rules: BlockRule[];
+  always_refused: string[];
+}
+
+export type McpPermission = "always" | "ask" | "block";
+
+/** A kept (approved) tool of an MCP server. */
+export interface McpTool {
+  name: string;
+  title: string;
+  description: string;
+  input_schema: Record<string, unknown>;
+  read_only: boolean;
+  destructive: boolean;
+  idempotent: boolean;
+  open_world: boolean;
+  pin: string;
+  permission: McpPermission;
+  /** It sends or changes something outside Flow. */
+  acts_outward: boolean;
+  decision: "allow" | "ask" | "deny";
+  decision_reason: string;
+}
+
+export interface McpServer {
+  id: string;
+  name: string;
+  transport: "stdio" | "http" | "builtin";
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+  secret_env_names: string[];
+  cwd: string | null;
+  url: string;
+  client_id: string | null;
+  enabled: boolean;
+  sending: boolean;
+  tools: McpTool[];
+  /** Exactly what Flow will run, for the user to read before a check. */
+  command_line: string;
+  review_needed: boolean;
+  checked_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface McpServerCreateInput {
+  name: string;
+  transport: "stdio" | "http";
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  secret_env?: Record<string, string>;
+  url?: string;
+  client_id?: string | null;
+}
+
+export interface McpServerUpdateInput {
+  name?: string | null;
+  enabled?: boolean | null;
+  sending?: boolean | null;
+  permissions?: Record<string, McpPermission> | null;
+}
+
+/** A tool a check found, beside what was kept before. */
+export interface McpDiscoveredTool {
+  name: string;
+  title: string;
+  description: string;
+  input_schema: Record<string, unknown>;
+  read_only: boolean;
+  destructive: boolean;
+  idempotent: boolean;
+  open_world: boolean;
+  pin: string;
+  acts_outward: boolean;
+  default_permission: McpPermission;
+  permission: McpPermission;
+  change: "new" | "changed" | "unchanged";
+  previous_description?: string | null;
+  previous_title?: string | null;
+}
+
+export interface McpRemovedTool {
+  name: string;
+  title: string;
+  description: string;
+}
+
+export interface McpDiscovery {
+  ok: boolean;
+  message: string;
+  sign_in_required: boolean;
+  server_name: string;
+  tools?: McpDiscoveredTool[];
+  removed?: McpRemovedTool[];
+  changed: boolean;
+  pins?: Record<string, string>;
+}
+
+export interface McpReviewInput {
+  /** Exactly the pins the check returned, so nothing changed is approved unseen. */
+  pins: Record<string, string>;
+  permissions?: Record<string, McpPermission>;
+}
+
+export interface McpSignIn {
+  ok: boolean;
+  message: string;
+}
+
+/** A built-in connector's sign-in: needs an app id, signed out, or signed in. */
+export type ConnectorState = "needs_setup" | "signed_out" | "signed_in";
+
+/** A connector built into Flow (Outlook, Teams), run as an in-process MCP server. */
+export interface Connector {
+  id: string;
+  name: string;
+  description: string;
+  provider: string;
+  state: ConnectorState;
+  message: string;
+  /** The app (client) id the provider's sign-in uses; null when none is set. */
+  client_id: string | null;
+  /** The environment variable that can supply the app id instead. */
+  client_id_env: string;
+  enabled: boolean;
+  sending: boolean;
+  tools: McpTool[];
+}
+
+export interface ConnectorUpdateInput {
+  enabled?: boolean | null;
+  sending?: boolean | null;
+  /** An empty string clears the app id. */
+  client_id?: string | null;
+}
+
+export interface ConnectorSignIn {
+  ok: boolean;
+  message: string;
+  connector: Connector;
 }
 
 export interface SessionSummary {
