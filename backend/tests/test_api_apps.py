@@ -755,6 +755,97 @@ def test_a_server_that_needs_no_sign_in_says_so(apps_api, monkeypatch):
     assert opened == []
 
 
+# ---- built-in connectors ----------------------------------------------------------
+
+
+def test_the_connectors_are_listed_off_and_needing_an_app_id(apps_api, monkeypatch):
+    client, _ = apps_api
+    monkeypatch.delenv("FLOW_MS_CLIENT_ID", raising=False)
+
+    body = client.get("/api/v1/apps/connectors").json()
+
+    by_id = {item["id"]: item for item in body["connectors"]}
+    assert set(by_id) == {"outlook", "teams"}
+    outlook = by_id["outlook"]
+    assert outlook["enabled"] is False and outlook["state"] == "needs_setup"
+    assert "FLOW_MS_CLIENT_ID" in outlook["message"]
+    tools = {tool["name"]: tool for tool in outlook["tools"]}
+    assert tools["send_draft"]["acts_outward"] is True
+    assert tools["search_mail"]["acts_outward"] is False
+    assert {tool["decision"] for tool in outlook["tools"]} == {"deny"}
+
+
+def test_turning_a_connector_on_keeps_it_as_a_builtin_server(apps_api, monkeypatch):
+    client, _ = apps_api
+    monkeypatch.delenv("FLOW_MS_CLIENT_ID", raising=False)
+
+    turned = client.put(
+        "/api/v1/apps/connectors/outlook",
+        json={"enabled": True, "client_id": " app-1 "},
+    )
+
+    assert turned.status_code == 200, turned.text
+    view = turned.json()
+    assert view["enabled"] is True and view["client_id"] == "app-1"
+    assert view["state"] == "signed_out"
+    tools = {tool["name"]: tool for tool in view["tools"]}
+    assert tools["search_mail"]["decision"] == "ask"
+    # Sending is off until the user turns it on.
+    assert tools["send_draft"]["decision"] == "deny"
+    [server] = client.get("/api/v1/apps/mcp/servers").json()["servers"]
+    assert server["id"] == "outlook" and server["transport"] == "builtin"
+
+    sending = client.put("/api/v1/apps/connectors/outlook", json={"sending": True})
+    tools = {tool["name"]: tool for tool in sending.json()["tools"]}
+    assert tools["send_draft"]["decision"] == "ask"
+    assert sending.json()["client_id"] == "app-1"
+
+    cleared = client.put("/api/v1/apps/connectors/outlook", json={"client_id": ""})
+    assert cleared.json()["client_id"] is None
+    assert cleared.json()["state"] == "needs_setup"
+
+
+def test_a_tool_permission_survives_a_connector_update(apps_api, monkeypatch):
+    client, _ = apps_api
+    client.put("/api/v1/apps/connectors/teams", json={"enabled": True})
+    changed = client.put(
+        "/api/v1/apps/mcp/servers/teams",
+        json={"permissions": {"list_chats": "always"}},
+    )
+    assert changed.status_code == 200, changed.text
+
+    again = client.put("/api/v1/apps/connectors/teams", json={"sending": True}).json()
+
+    tools = {tool["name"]: tool for tool in again["tools"]}
+    assert tools["list_chats"]["permission"] == "always"
+
+
+def test_signing_in_without_an_app_id_says_how_to_add_one(apps_api, monkeypatch):
+    client, _ = apps_api
+    monkeypatch.delenv("FLOW_MS_CLIENT_ID", raising=False)
+    opened: list[str] = []
+    monkeypatch.setattr(api_apps, "open_sign_in_page", opened.append)
+
+    body = client.post("/api/v1/apps/connectors/outlook/sign-in").json()
+
+    assert body["ok"] is False and body["message"]
+    assert body["connector"]["state"] == "needs_setup"
+    assert opened == []
+
+
+def test_signing_out_and_unknown_connectors(apps_api, monkeypatch):
+    client, _ = apps_api
+    monkeypatch.delenv("FLOW_MS_CLIENT_ID", raising=False)
+    client.put("/api/v1/apps/connectors/outlook", json={"client_id": "app-1"})
+
+    signed_out = client.post("/api/v1/apps/connectors/outlook/sign-out")
+
+    assert signed_out.status_code == 200
+    assert signed_out.json()["state"] == "signed_out"
+    assert client.put("/api/v1/apps/connectors/nope", json={}).status_code == 404
+    assert client.post("/api/v1/apps/connectors/nope/sign-in").status_code == 404
+
+
 def test_an_unreachable_remote_server_is_reported(apps_api, monkeypatch):
     client, _ = apps_api
 

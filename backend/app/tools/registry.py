@@ -624,6 +624,10 @@ _TOOL_CAPABILITIES = {
     "browser_act": "browser_automation",
     "find_tools": "mcp_servers",
     "use_tool": "mcp_servers",
+    # Computer use: app grants, risk classes and the indicator are the gate.
+    "computer_apps": "computer_use",
+    "computer_look": "computer_use",
+    "computer_act": "computer_use",
     # Work's Office tools: the folder grants they check are their own gate.
     "office_read": "filesystem_read",
     "office_write": "filesystem_write",
@@ -642,6 +646,9 @@ _GATED_TOOLS = {
     "browser_act",
     "find_tools",
     "use_tool",
+    "computer_apps",
+    "computer_look",
+    "computer_act",
     "office_read",
     "office_write",
     "office_edit",

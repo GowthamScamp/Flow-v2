@@ -180,13 +180,16 @@ def html_to_text(html: str, limit: int = BODY_CHARS) -> str:
     """The readable text of an HTML body, at most about ``limit`` characters."""
 
     parser = _Text(limit)
+    gave_up = False
     try:
         parser.feed(html[:MAX_HTML_CHARS])
         parser.close()
     except (AssertionError, ValueError):
-        # HTMLParser gives up on some broken markup; what it read so far stands.
-        pass
-    return _tidy(parser.text, limit, cut=parser.cut or len(html) > MAX_HTML_CHARS)
+        # HTMLParser gives up on some broken markup; what it read so far stands,
+        # marked as cut so the model knows the body may go on.
+        gave_up = True
+    cut = gave_up or parser.cut or len(html) > MAX_HTML_CHARS
+    return _tidy(parser.text, limit, cut=cut)
 
 
 def plain_text(text: str, limit: int = BODY_CHARS) -> str:

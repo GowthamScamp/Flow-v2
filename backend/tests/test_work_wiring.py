@@ -50,6 +50,12 @@ def _fresh_runtime() -> Iterator[None]:
         browser_session._UNREGISTER()
     browser_session._BROWSER = None
     browser_session._UNREGISTER = None
+    from app.computer import desktop as desktop_module
+
+    if desktop_module._UNREGISTER is not None:
+        desktop_module._UNREGISTER()
+    desktop_module._DESKTOP = None
+    desktop_module._UNREGISTER = None
 
 
 def _skill(root: Path, name: str) -> None:
@@ -172,6 +178,8 @@ async def test_only_a_work_conversation_outside_a_demo_gets_apps(
     assert apps.mcp is not None and apps.grants is not None and apps.taint is not None
     assert apps.skills is not None
     assert [skill.name for skill in apps.skills.list()] == ["invoices"]
+    # The built-in connectors reach the manager; none starts until used.
+    assert set(apps.mcp._builtins) >= {"outlook", "teams"}
     # Flow's browser is made, and nothing starts until a page is opened.
     from app.browser.session import get_browser
 
@@ -189,6 +197,26 @@ async def test_the_browser_switch_in_settings_leaves_the_browser_out(
     apps = await _work_apps("chat", service, demo=False)
 
     assert apps is not None and apps.browser is None
+
+
+@pytest.mark.asyncio
+async def test_computer_use_is_off_until_turned_on_in_settings(
+    service: SettingsService,
+) -> None:
+    import sys
+
+    from app.computer.desktop import get_desktop
+
+    off = await _work_apps("chat", service, demo=False)
+    settings = service.get_settings()
+    settings.apps.computer_use = True
+    service.store.save_settings(settings)
+    on = await _work_apps("chat", service, demo=False)
+
+    assert off is not None and off.desktop is None
+    # Made on Windows only, and nothing starts until a computer_* call.
+    expected = get_desktop() if sys.platform == "win32" else None
+    assert on is not None and on.desktop is expected
 
 
 @pytest.mark.asyncio
@@ -248,6 +276,20 @@ def test_the_skills_group_is_offered_only_when_a_skill_is_installed(
     assert "use_skill" not in {s["name"] for s in without._tools.schemas()}
 
 
+def test_the_computer_group_is_offered_only_with_a_desktop() -> None:
+    from app.agent.profiles.work import WORK_COMPUTER_PROMPT
+    from app.computer.driver import CuaDesktop
+
+    with_desktop = build_general_loop(llm=MockLLMClient(), desktop=CuaDesktop())
+    without = build_general_loop(llm=MockLLMClient())
+
+    names = {schema["name"] for schema in with_desktop._tools.schemas()}
+    assert {"computer_apps", "computer_look", "computer_act"} <= names
+    assert WORK_COMPUTER_PROMPT in str(with_desktop.history[0].content)
+    assert "computer_look" not in {s["name"] for s in without._tools.schemas()}
+    assert WORK_COMPUTER_PROMPT not in str(without.history[0].content)
+
+
 def test_the_browser_group_is_offered_only_with_flows_browser() -> None:
     from app.agent.profiles.work import WORK_BROWSER_PROMPT
     from app.browser.edge import EdgeBrowser
@@ -268,6 +310,7 @@ def test_the_browser_group_is_offered_only_with_flows_browser() -> None:
     [
         ("browser_look", "{}", "browser_automation"),
         ("use_tool", '{"name": "mail__search"}', "mcp_servers"),
+        ("computer_look", '{"window": "1"}', "computer_use"),
     ],
 )
 async def test_a_mode_that_denies_the_users_apps_refuses_their_tools(
@@ -275,6 +318,7 @@ async def test_a_mode_that_denies_the_users_apps_refuses_their_tools(
 ) -> None:
     from app.tools.apps import app_tools
     from app.tools.browser import browser_tools
+    from app.tools.computer import computer_tools
 
     asked: list[str] = []
 
@@ -286,13 +330,13 @@ async def test_a_mode_that_denies_the_users_apps_refuses_their_tools(
         registry = ToolRegistry(
             ToolContext(permission_policy={capability: decision}, approve=approve)
         )
-        for item in (*browser_tools(), *app_tools()):
+        for item in (*browser_tools(), *app_tools(), *computer_tools()):
             registry.register(item)
 
         result = await registry.dispatch(name, arguments)
 
         # Denied by the mode; otherwise the tool's own gate decides (here it
-        # fails plainly: there is no browser and no connected app).
+        # fails plainly: there is no browser, connected app or desktop).
         assert not result.ok
         assert ("refused" in (result.error or "")) is refused, result.error
     assert asked == []

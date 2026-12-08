@@ -113,6 +113,11 @@ async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
                 from .browser.session import shutdown_browser
 
                 await shutdown_browser()
+            # And the computer-use driver (3.0).
+            if "app.computer.desktop" in sys.modules:
+                from .computer.desktop import shutdown_desktop
+
+                await shutdown_desktop()
             await shutdown_services()
             await shutdown_codegraph()
     finally:

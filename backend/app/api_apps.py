@@ -65,6 +65,7 @@ from .settings.models import (
 from .settings.store import MAX_MCP_SERVERS
 
 if TYPE_CHECKING:
+    from .connectors import ConnectorInfo
     from .mcp.oauth import OAuthClient
     from .mcp.protocol import McpTool
 
@@ -1117,11 +1118,257 @@ async def delete_mcp_server(server_id: ServerId) -> Response:
     return Response(status_code=204)
 
 
+# ---- built-in connectors -----------------------------------------------------
+#
+# Outlook and Teams run inside Flow as MCP servers (app/connectors). Turning
+# one on keeps a ``transport="builtin"`` server row under the connector's id,
+# so its tools are found, pinned, permitted and called like any other
+# server's; its per-tool permissions use PUT /mcp/servers/{id}.
+
+ConnectorId = Annotated[str, ApiPath(pattern=r"^[a-z]{1,24}$")]
+ConnectorState = Literal["needs_setup", "signed_out", "signed_in"]
+
+
+class ConnectorView(_Response):
+    id: str
+    name: str
+    description: str
+    provider: str
+    #: Its sign-in: no app id yet, signed out, or signed in.
+    state: ConnectorState
+    #: What to do next, in words for the user ("" when signed in).
+    message: str
+    #: The app (client) id it signs in with: a public id, not a secret.
+    client_id: str | None
+    #: The environment variable read for the app id when none is set here.
+    client_id_env: str
+    enabled: bool
+    sending: bool
+    tools: list[McpToolView]
+
+
+class ConnectorList(_Response):
+    connectors: list[ConnectorView]
+
+
+class ConnectorUpdate(_Request):
+    enabled: bool | None = None
+    sending: bool | None = None
+    #: A new app id; an empty string clears it. Left out: unchanged.
+    client_id: str | None = Field(default=None, max_length=256)
+
+
+class ConnectorSignIn(_Response):
+    """How signing in went. No token is ever returned."""
+
+    ok: bool
+    message: str
+    connector: ConnectorView
+
+
+def _connector_info(connector_id: str) -> ConnectorInfo:
+    from .connectors import CONNECTORS
+
+    info = CONNECTORS.get(connector_id)
+    if info is None:
+        raise SettingsNotFoundError(f"There is no built-in connector '{connector_id}'.")
+    return info
+
+
+def _connector_record(
+    service: SettingsService, connector_id: str
+) -> McpServerRecord | None:
+    return next(
+        (r for r in service.store.list_mcp_servers() if r.id == connector_id), None
+    )
+
+
+def _connector_tools(
+    info: ConnectorInfo, kept: McpServerRecord | None
+) -> list[McpToolRecord]:
+    """The connector's tools as this Flow builds them, pinned, keeping the
+    permission the user chose for each one still offered."""
+
+    from .mcp.catalog import default_permission, pin
+
+    chosen = {tool.name: tool.permission for tool in kept.tools} if kept else {}
+    return [
+        McpToolRecord(
+            name=tool.name,
+            title=tool.title[:200],
+            description=tool.description[:2_000],
+            input_schema=tool.input_schema,
+            read_only=tool.hints.read_only,
+            destructive=tool.hints.destructive,
+            idempotent=tool.hints.idempotent,
+            open_world=tool.hints.open_world,
+            pin=pin(tool),
+            permission=chosen.get(tool.name, default_permission(tool)),
+        )
+        for tool in info.tools()
+    ]
+
+
+def _connector_view(service: SettingsService, info: ConnectorInfo) -> ConnectorView:
+    """Reads the store and the credential store: call it off the event loop."""
+
+    from .connectors import status
+
+    record = _connector_record(service, info.id)
+    client_id = record.client_id if record else None
+    state = status(info.id, service.secrets, client_id=client_id)
+    shown = record or McpServerRecord(
+        id=info.id,
+        name=info.name,
+        transport="builtin",
+        enabled=False,
+        tools=_connector_tools(info, None),
+    )
+    return ConnectorView(
+        id=info.id,
+        name=info.name,
+        description=info.description,
+        provider=info.provider,
+        state=state.state,
+        message=state.message,
+        client_id=client_id,
+        client_id_env=info.client_id_env,
+        enabled=record.enabled if record else False,
+        sending=record.sending if record else False,
+        tools=[_tool_view(shown, tool) for tool in shown.tools],
+    )
+
+
+@router.get("/connectors", response_model=ConnectorList)
+async def list_connectors() -> ConnectorList:
+    from .connectors import CONNECTORS
+
+    service = get_settings_service()
+
+    def views() -> list[ConnectorView]:
+        return [_connector_view(service, info) for info in CONNECTORS.values()]
+
+    try:
+        return ConnectorList(connectors=await asyncio.to_thread(views))
+    except Exception as exc:
+        raise _http_error(exc) from exc
+
+
+@router.put("/connectors/{connector_id}", response_model=ConnectorView)
+async def update_connector(
+    connector_id: ConnectorId, request: ConnectorUpdate
+) -> ConnectorView:
+    """Turn a connector on or off, allow its sending, or set its app id."""
+
+    service = get_settings_service()
+
+    def apply() -> ConnectorView:
+        info = _connector_info(connector_id)
+        kept = _connector_record(service, connector_id)
+        client_id = kept.client_id if kept else None
+        if request.client_id is not None:
+            client_id = request.client_id.strip() or None
+        service.store.save_mcp_server(
+            McpServerRecord(
+                id=info.id,
+                name=info.name,
+                transport="builtin",
+                client_id=client_id,
+                enabled=(
+                    request.enabled
+                    if request.enabled is not None
+                    else (kept.enabled if kept else False)
+                ),
+                sending=(
+                    request.sending
+                    if request.sending is not None
+                    else (kept.sending if kept else False)
+                ),
+                tools=_connector_tools(info, kept),
+                created_at=kept.created_at if kept else utc_now(),
+            )
+        )
+        return _connector_view(service, info)
+
+    async with _lock(connector_id):
+        try:
+            view = await asyncio.to_thread(apply)
+        except Exception as exc:
+            raise _http_error(exc) from exc
+    await _record_audit(
+        "connector_changed",
+        connector=connector_id,
+        enabled=view.enabled,
+        sending=view.sending,
+    )
+    return view
+
+
+@router.post("/connectors/{connector_id}/sign-in", response_model=ConnectorSignIn)
+async def sign_in_connector(connector_id: ConnectorId) -> ConnectorSignIn:
+    """Sign in to a connector's service in the user's own browser (up to five
+    minutes). The tokens are kept in the system's credential store."""
+
+    from .connectors import sign_in
+    from .connectors.base import ConnectorError
+
+    service = get_settings_service()
+    try:
+        info = _connector_info(connector_id)
+        record = await asyncio.to_thread(_connector_record, service, connector_id)
+    except Exception as exc:
+        raise _http_error(exc) from exc
+    if connector_id in _SIGNING_IN:
+        raise _conflict(f"Signing in to {info.name} is already under way.")
+    _SIGNING_IN.add(connector_id)
+    ok, message = True, f"Signed in to {info.name}."
+    try:
+        await sign_in(
+            connector_id,
+            service.secrets,
+            client_id=record.client_id if record else None,
+            open_browser=open_sign_in_page,
+        )
+    except ConnectorError as exc:
+        ok, message = False, str(exc)
+    finally:
+        _SIGNING_IN.discard(connector_id)
+    if ok:
+        await _record_audit("connector_signed_in", connector=connector_id)
+    view = await asyncio.to_thread(_connector_view, service, info)
+    return ConnectorSignIn(ok=ok, message=message, connector=view)
+
+
+@router.post("/connectors/{connector_id}/sign-out", response_model=ConnectorView)
+async def sign_out_connector(connector_id: ConnectorId) -> ConnectorView:
+    """Forget a connector's sign-in. Its settings stay."""
+
+    from .connectors import sign_out
+
+    service = get_settings_service()
+
+    def apply() -> ConnectorView:
+        info = _connector_info(connector_id)
+        sign_out(connector_id, service.secrets)
+        return _connector_view(service, info)
+
+    try:
+        view = await asyncio.to_thread(apply)
+    except Exception as exc:
+        raise _http_error(exc) from exc
+    await _record_audit("connector_signed_out", connector=connector_id)
+    return view
+
+
 __all__ = [
     "DISCOVER_TIMEOUT_S",
     "RESERVED_IDS",
     "AccessGrantList",
     "Blocklist",
+    "ConnectorList",
+    "ConnectorSignIn",
+    "ConnectorUpdate",
+    "ConnectorView",
     "McpDiscovery",
     "McpReviewAccept",
     "McpServerCreate",

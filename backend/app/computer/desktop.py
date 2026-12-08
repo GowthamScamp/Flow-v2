@@ -8,6 +8,7 @@ decided by the permission layer (access/policy.py) before it reaches here.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
@@ -73,6 +74,8 @@ class ActResult:
     message: str = ""
     #: The action needs the window in front, which needs the user's approval.
     background_unavailable: bool = False
+    #: The state the action named is not the window's latest: nothing was done.
+    stale: bool = False
 
 
 class Desktop(Protocol):
@@ -111,6 +114,38 @@ class Desktop(Protocol):
     async def aclose(self) -> None: ...
 
 
+_DESKTOP: Desktop | None = None
+_UNREGISTER: Callable[[], None] | None = None
+
+
+def get_desktop() -> Desktop:
+    """This process's desktop driver, made on first use. Cheap: Cua Driver
+    starts with the first call. The stop key reaches it from the moment it
+    exists, and kills the driver at once."""
+
+    global _DESKTOP, _UNREGISTER
+    if _DESKTOP is None:
+        from ..stop_all import register_stop_hook
+        from .driver import CuaDesktop
+
+        desktop = CuaDesktop()
+        _UNREGISTER = register_stop_hook(desktop.stop, name="Cua Driver")
+        _DESKTOP = desktop
+    return _DESKTOP
+
+
+async def shutdown_desktop() -> None:
+    """Stop this process's driver if it was made (at Flow's shutdown)."""
+
+    global _DESKTOP, _UNREGISTER
+    desktop, _DESKTOP = _DESKTOP, None
+    unregister, _UNREGISTER = _UNREGISTER, None
+    if unregister is not None:
+        unregister()
+    if desktop is not None:
+        await desktop.aclose()
+
+
 __all__ = [
     "ActResult",
     "ActionName",
@@ -119,4 +154,6 @@ __all__ = [
     "ScrollDirection",
     "WindowRef",
     "WindowState",
+    "get_desktop",
+    "shutdown_desktop",
 ]
