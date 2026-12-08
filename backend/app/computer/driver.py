@@ -322,8 +322,6 @@ class CuaDesktop:
         )
         args["delivery_mode"] = "foreground" if foreground else "background"
         result = await self._call(name, args)
-        # Whatever happened, the window may have changed: a new look is needed.
-        self._latest.pop(window.window_id, None)
         data = result.structured or {}
         error = data.get("error") if isinstance(data.get("error"), dict) else {}
         code = str((error or {}).get("code") or "")
@@ -331,11 +329,14 @@ class CuaDesktop:
         if code == "background_unavailable" or (
             result.is_error and "background_unavailable" in result.text
         ):
+            # Nothing was delivered: the state still stands for a retry in front.
             return ActResult(
                 False,
                 summary or "This app only takes that with its window in front.",
                 background_unavailable=True,
             )
+        # Something was delivered and the window may have changed: look again.
+        self._latest.pop(window.window_id, None)
         effect = data.get("effect")
         ok = not result.is_error and effect != "refused" and not code
         if not summary:
