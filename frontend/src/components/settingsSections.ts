@@ -7,6 +7,9 @@ export type Section =
   | "providers"
   | "workspaces"
   | "permissions"
+  | "apps"
+  | "browser"
+  | "connectors"
   | "research"
   | "code-graph"
   | "memory"
@@ -33,6 +36,17 @@ export const SETTINGS_SECTIONS: readonly {
     id: "permissions",
     label: "Permissions & sandbox",
     description: "Approval and execution posture",
+  },
+  {
+    id: "apps",
+    label: "Apps",
+    description: "Access · computer use, kept grants, blocked apps",
+  },
+  { id: "browser", label: "Browser", description: "Access · Flow's own Edge profile" },
+  {
+    id: "connectors",
+    label: "Apps & connectors",
+    description: "Extensions · MCP servers and their tools",
   },
   {
     id: "research",

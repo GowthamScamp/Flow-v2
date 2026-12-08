@@ -3,6 +3,7 @@ import { configuredShortcut, SHORTCUT_DEFINITIONS, type ShortcutAction } from ".
 import { THEME_ACCENTS, THEME_FAMILIES, useTheme } from "../../store/theme";
 import type { AppSettings } from "../../api/types";
 import { NumberRow, SelectRow, TextRow, ToggleRow, type DraftProps } from "./rows";
+import { StopKeyRow } from "./StopKeyRow";
 
 export function ThemePalettePicker({ draft, setDraft }: DraftProps) {
   const setFamily = useTheme((state) => state.setFamily);
@@ -152,6 +153,12 @@ export function AppearanceSection({
           ))}
           <p className="field-help">Message send remains Enter; use Shift+Enter for a new line.</p>
         </div>
+      )}
+      {showShortcuts && (
+        <StopKeyRow
+          value={draft.desktop.stop_key}
+          onChange={(stop_key) => setDraft({ ...draft, desktop: { ...draft.desktop, stop_key } })}
+        />
       )}
     </div>
   );
