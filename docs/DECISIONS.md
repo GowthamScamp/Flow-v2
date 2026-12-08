@@ -1460,3 +1460,130 @@ Short ADR-style records of significant choices made during the production overha
   step limit. Only what the turn wrote is known, so a file put back to what it held before the turn is caught a round
   later, when the run returns to a state it wrote. The eval's records show a stop but not a note a run went on from;
   the report says how the trace was taken.
+
+## ADR-062 — The engine: Pi's loop, ported into Flow's Python backend
+
+- **Status:** Implemented (2026-11-24, through `07f7249`, `4f0efc8` and `f92df11`). The coding eval that measures it
+  (step 9 of Phase 1) is still running. Full text: [v3/PLAN.md](v3/PLAN.md) D1.
+- **Context:** Flow 3.0 needs one agent loop for coding and for general work. Pi's design (steering, a follow-up queue,
+  an outer loop for checks, structured tool details) fits small local models well; embedding Node/Pi would add a
+  second runtime.
+- **Decision:** Keep Flow's Python port of Pi's loop (`backend/app/harness/core.py`): steering, the follow-up queue,
+  Pi's outer loop, `details` and `terminate`, `edits[]`, read paging, and a structured compaction summary for cloud
+  models. No Node runtime is embedded.
+- **Consequences:** one loop to test and trace; Pi's later changes are ported by hand.
+
+## ADR-063 — Two modes, Work and Code; Research lives in Work
+
+- **Status:** Implemented (`37d4a29`, `5f650d9`, `cce85b7`, `ebbc376`). Amended 2026-11-24: the general mode is
+  **Work** (was Chat). Full text: [v3/PLAN.md](v3/PLAN.md) D2 and the 3.0 plan §1.
+- **Decision:** two modes, **Work | Code** (Ctrl+1 / Ctrl+2). An item in Work is a task; Research is a chip in Work's
+  composer (Off / Standard / Deep), never a mode. The backend accepts `chat` and `research` as aliases, and the 2.x
+  routes `/chat/…` and `/research/…` open in Work.
+- **Consequences:** sessions keep their stored mode; Usage still counts Work and Research in Work apart.
+
+## ADR-064 — Work works on the computer, through Access the user grants
+
+- **Status:** Implemented (`4751f37`, `c60b483`, `d89a8fa`). Full text: [v3/PLAN.md](v3/PLAN.md) D3.
+- **Decision:** `backend/app/access/` is the one permission layer under both modes. `policy.decide` sorts every action
+  into a risk class; **folder grants** (Read / Edit / Edit and commands) and **app grants** (Look / Look and act) are
+  kept for this task, this chat or always (settings v16). A tool honours only a grant its own approval card offered.
+- **Consequences:** a mode alone never lets an app, the browser or an MCP tool run unattended (ADR-065).
+
+## ADR-065 — Safety for an agent on the user's computer
+
+- **Status:** Implemented (`4751f37`, `c60b483`, `40d02bd`). Full text: [v3/PLAN.md](v3/PLAN.md) D4.
+- **Decision:**
+  - **Risk classes:** Look (allowed, taints the task), Act (needs Look and act), Type (asks when the task is tainted and
+    the user did not write the text), Consequential (send, submit, delete, pay, install, sign in: always asks), Never
+    (Flow itself, terminals, password managers, security tools, credential prompts, elevated windows, password
+    fields).
+  - **Taint is sticky** per task: screen, page, mail and MCP results mark it.
+  - **Runaway limits:** 150 actions per task, 2 a second, and a stop when the window stops changing.
+  - `computer_use`, `browser_automation` and `mcp_servers` are never "allow" in any preset, Full included; Ask and Plan
+    deny them.
+- **Consequences:** more approval cards in a tainted task; that is the intended cost.
+
+## ADR-066 — Connectors behind one permission gateway
+
+- **Status:** Implemented as MCP servers (amended by ADR-073): Outlook (`3cecbff`) and Teams (`ed4e3bc`, `d9a0e92`).
+  Full text: [v3/PLAN.md](v3/PLAN.md) D5.
+- **Decision:** connectors are built-in MCP servers on the in-process transport, behind the same Sending gate and
+  per-tool Always / Ask / Block as any other server. Sign-in uses the provider's own page in the system browser; the
+  tokens go to the system credential store. Teams asks only for permissions an ordinary user can consent to.
+- **Consequences:** Microsoft sign-in needs an Entra app (client) id, from Settings or `FLOW_MS_CLIENT_ID`; until one
+  is set, the connector shows "Needs an app id".
+
+## ADR-067 — The new UI
+
+- **Status:** Partly implemented (Work | Code, approval and app cards, the using chip, the Research chip, Settings for
+  Apps, Browser, MCP and the stop key). The rest follows [v3/UX.md](v3/UX.md) §13. Full text:
+  [v3/PLAN.md](v3/PLAN.md) D6.
+- **Decision:** the Cowork-style two-mode patterns, in Flow's own look, words and colours (the trade-dress rule,
+  UX.md §11).
+
+## ADR-068 — Models: size the context, test the model, fit the tools
+
+- **Status:** Accepted, not yet built as one piece. Full text: [v3/PLAN.md](v3/PLAN.md) D7.
+- **Decision:** size the context window to the model, probe tool use before relying on it, and give small models
+  fewer tools: a profile offers at most 20 tools, or 12 to a small model, dropping the lowest-priority groups first
+  (ADR-069).
+
+## ADR-069 — Work and Code are profiles on the one loop
+
+- **Status:** Implemented (`37d4a29`; Work's groups in `d89a8fa`, `66157ff`, `b952a3d`).
+- **Context:** the two modes differ in tools and prompt, not in how the loop runs.
+- **Decision:** `AgentProfile` (in `backend/app/agent/profiles/`) holds a mode's base prompt and its `ToolGroup`s. A
+  group applies only when its service is present, and has a priority: trimming to the tool limit drops the highest
+  number first. Work's groups: memory 20, office 22, skills 25, web 30, apps 40, browser 45, computer 50. Prompt sections
+  are composed in a fixed order, so the prompt cache holds. `build_general_loop` and `build_coding_loop` stay as thin
+  wrappers.
+- **Consequences:** a new capability is a new group, with no change to the loop; the parity test keeps Code's prompt
+  and schemas byte-identical.
+
+## ADR-070 — One stop for everything: stop-all, the activity feed and a global stop key
+
+- **Status:** Implemented (`f365f6c`; settings in `9308510`).
+- **Decision:** `POST /api/v1/runtime/stop-all` (on the token-authenticated loopback router) cancels every run and
+  every registered stop hook: the desktop driver, Flow's browser and MCP servers. Electron learns from
+  `GET /api/v1/runtime/activity` when a run is active, and only then registers the global stop key (default
+  Ctrl+Alt+Shift+S, `DesktopSettings.stop_key`). The overlay's Stop reaches the same endpoint; Esc and the using
+  chip's ■ stop the task on screen.
+- **Consequences:** while Flow acts in an app, the user has a way out that works in any window.
+
+## ADR-071 — Computer use through Cua Driver, without a VM
+
+- **Status:** Implemented behind a setting, off by default, Windows only (`cedc06b`, `c660c8c`, `b952a3d`). Not yet
+  bundled into the installer, and not yet measured by the Work eval.
+- **Context:** Cua Driver (MIT) is a Rust MCP server that reads each window's UI Automation tree and acts on elements
+  by index without taking focus, so a text-only model can use it. Its own installer turns on telemetry and adds a
+  scheduled task.
+- **Decision:**
+  - Flow runs a pinned `cua-driver.exe` itself, found through `FLOW_CUA_DRIVER` or Flow's own `bin` folder, never PATH;
+    it never runs Cua's installer. One driver per process, started on the first `computer_*` call, stopped when idle
+    and by the stop key, with telemetry off and only the tools Flow wraps.
+  - The model sees three tools: `computer_apps`, `computer_look` and `computer_act`. Each step re-identifies the
+    window's app and asks `policy.decide` (ADR-065); a stale state is refused; Flow acts only while its indicator is
+    confirmed on screen (fail closed), one task at a time.
+- **Consequences:** the real desktop is reachable, so the permission layer and the blocklist carry all the safety;
+  tests use a fake driver only.
+
+## ADR-072 — Flow's own browser: Edge with a Flow profile over CDP
+
+- **Status:** Implemented (`232affa`, `d741cef`, `f0b38dd`, `b27f99e`, `66157ff`, `c1acd9d`).
+- **Decision:** Flow starts `msedge.exe` with `--user-data-dir` under Flow's data folder and `--remote-debugging-port=0`,
+  attaches only to the Edge it launched, through a minimal CDP client on the already-pinned `websockets` (no
+  Playwright), with one tab. `browser_open` takes public http and https addresses only. Page text is spotlighted as
+  data and taints the task; signing in, buying, sending and submitting ask; password fields are refused, with Take
+  over.
+- **Consequences:** none of the user's own sign-ins are reachable; a site that needs one asks the user to take over.
+
+## ADR-073 — MCP is the connection layer for apps (amends ADR-066)
+
+- **Status:** Implemented (`42a6637`, `19f7fac`, `54c3105`, `be0ee93`).
+- **Decision:** an in-house MCP client (stdio, Streamable HTTP, in-process), with OAuth (discovery, PKCE, a loopback
+  redirect, refresh) and tokens in the system credential store. Each tool's description and schema are pinned by hash
+  when the server is checked; a change pauses its tools until reviewed. `readOnlyHint` and the like can only make a
+  tool stricter; tools that send are blocked until Sending is on, and still ask. Work reaches every server through two
+  fixed tools, `find_tools` and `use_tool`, so the prompt stays small and cached, and a server starts only when used.
+- **Consequences:** no `mcp` SDK dependency; interop with the reference SDK is a dev-only test, not yet added.
