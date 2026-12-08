@@ -86,7 +86,7 @@ export function StopKeyRow({
   }
 
   return (
-    <div className="settings-subsection stop-key">
+    <div className="settings-subsection">
       <div className="settings-subsection-heading">
         <div>
           <strong>Stop key</strong>

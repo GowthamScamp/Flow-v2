@@ -4,6 +4,7 @@ import { backend } from "../../api/client";
 import type { McpDiscovery, McpPermission, McpServer } from "../../api/types";
 import { useConfirm } from "../ConfirmDialog";
 import { EmptyState, ErrorState, Skeleton } from "../ui/StateViews";
+import { ConnectorsList } from "./ConnectorsList";
 import { McpAddServer } from "./McpAddServer";
 import { McpReview } from "./McpReview";
 import { ToggleRow, type DraftProps } from "./rows";
@@ -14,8 +15,8 @@ function errorText(cause: unknown): string {
 
 /**
  * Settings → Extensions → Apps & connectors (MCP): the master switch, each
- * server with its tools, and adding one. Built-in connectors (Outlook, Teams)
- * get their own page next.
+ * server the user added with its tools, adding one, and the connectors built
+ * into Flow (Outlook, Teams), which are listed on their own.
  */
 export function McpSection({ draft, setDraft }: DraftProps) {
   const [servers, setServers] = useState<McpServer[] | null>(null);
@@ -26,7 +27,8 @@ export function McpSection({ draft, setDraft }: DraftProps) {
   const load = useCallback(async () => {
     setError("");
     try {
-      setServers(await backend.mcpServers());
+      // Built-in connectors are set up in their own list below.
+      setServers((await backend.mcpServers()).filter((server) => server.transport !== "builtin"));
     } catch (cause) {
       setError(errorText(cause));
     }
@@ -89,14 +91,7 @@ export function McpSection({ draft, setDraft }: DraftProps) {
         </button>
       )}
 
-      <section className="settings-subsection" aria-labelledby="connectors-next">
-        <div className="settings-subsection-heading">
-          <div>
-            <strong id="connectors-next">Connectors — coming next</strong>
-            <p>Outlook and Teams, built into Flow, will be set up here.</p>
-          </div>
-        </div>
-      </section>
+      <ConnectorsList />
     </div>
   );
 }

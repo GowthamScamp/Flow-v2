@@ -633,6 +633,39 @@ export interface McpSignIn {
   message: string;
 }
 
+/** A built-in connector's sign-in: needs an app id, signed out, or signed in. */
+export type ConnectorState = "needs_setup" | "signed_out" | "signed_in";
+
+/** A connector built into Flow (Outlook, Teams), run as an in-process MCP server. */
+export interface Connector {
+  id: string;
+  name: string;
+  description: string;
+  provider: string;
+  state: ConnectorState;
+  message: string;
+  /** The app (client) id the provider's sign-in uses; null when none is set. */
+  client_id: string | null;
+  /** The environment variable that can supply the app id instead. */
+  client_id_env: string;
+  enabled: boolean;
+  sending: boolean;
+  tools: McpTool[];
+}
+
+export interface ConnectorUpdateInput {
+  enabled?: boolean | null;
+  sending?: boolean | null;
+  /** An empty string clears the app id. */
+  client_id?: string | null;
+}
+
+export interface ConnectorSignIn {
+  ok: boolean;
+  message: string;
+  connector: Connector;
+}
+
 export interface SessionSummary {
   id: string;
   mode: "coding" | "research" | "chat" | "skeleton";

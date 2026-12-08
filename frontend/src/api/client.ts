@@ -9,6 +9,9 @@ import type {
   McpServerCreateInput,
   McpServerUpdateInput,
   McpSignIn,
+  Connector,
+  ConnectorSignIn,
+  ConnectorUpdateInput,
   ModelInfo,
   ModelRuntimeStatus,
   OperationRecord,
@@ -555,6 +558,21 @@ export const backend = {
       method: "POST",
       body: JSON.stringify(value),
     }),
+  connectors: async () => (await api<{ connectors: Connector[] }>("/apps/connectors")).connectors,
+  updateConnector: (id: string, value: ConnectorUpdateInput) =>
+    api<Connector>(`/apps/connectors/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(value),
+    }),
+  /** Waits while the user signs in in their browser: up to five minutes. */
+  signInConnector: (id: string) =>
+    api<ConnectorSignIn>(
+      `/apps/connectors/${encodeURIComponent(id)}/sign-in`,
+      { method: "POST" },
+      MCP_SIGN_IN_TIMEOUT_MS,
+    ),
+  signOutConnector: (id: string) =>
+    api<Connector>(`/apps/connectors/${encodeURIComponent(id)}/sign-out`, { method: "POST" }),
   projects: async () => (await api<{ projects: ProjectSummary[] }>("/projects")).projects,
   createProject: (value: { name: string; instructions?: string; origin_mode?: ProjectOrigin }) =>
     api<ProjectSummary>("/projects", { method: "POST", body: JSON.stringify(value) }),

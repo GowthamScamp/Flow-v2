@@ -39,6 +39,9 @@ import type {
   McpServerCreateInput,
   McpServerUpdateInput,
   McpSignIn,
+  Connector,
+  ConnectorSignIn,
+  ConnectorUpdateInput,
   CodeGraphDetails,
   CodeGraphEdgeDetails,
   CodeGraphImpact,
@@ -198,6 +201,13 @@ export type _McpServerUpdate = Assert<
 export type _McpDiscovery = Assert<ConformsAsResponse<Schemas["McpDiscovery"], McpDiscovery>>;
 export type _McpReview = Assert<ConformsAsRequest<Schemas["McpReviewAccept"], McpReviewInput>>;
 export type _McpSignIn = Assert<ConformsAsResponse<Schemas["McpSignIn"], McpSignIn>>;
+export type _Connector = Assert<ConformsAsResponse<Schemas["ConnectorView"], Connector>>;
+export type _ConnectorUpdate = Assert<
+  ConformsAsRequest<Schemas["ConnectorUpdate"], ConnectorUpdateInput>
+>;
+export type _ConnectorSignIn = Assert<
+  ConformsAsResponse<Schemas["ConnectorSignIn"], ConnectorSignIn>
+>;
 
 /** Recovers the part of `permissions` the contract *can* express: the decisions. */
 export type _PermissionDecisions = Assert<
