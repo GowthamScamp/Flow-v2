@@ -45,6 +45,7 @@ import contextlib
 import logging
 import re
 import sqlite3
+import sys
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
@@ -64,6 +65,7 @@ if TYPE_CHECKING:
     from .access.grants import Grants
     from .access.taint import Taint
     from .browser.session import BrowserSession
+    from .computer.desktop import Desktop
     from .mcp.manager import McpManager
     from .skills.library import SkillLibrary
 from .agent.budget import Budget
@@ -388,6 +390,7 @@ class _WorkApps:
     taint: Taint | None = None
     skills: SkillLibrary | None = None
     browser: BrowserSession | None = None
+    desktop: Desktop | None = None
 
 
 async def _work_apps(
@@ -431,6 +434,12 @@ async def _work_apps(
         from .browser.session import get_browser
 
         browser = get_browser()
+    desktop: Desktop | None = None
+    if apps.computer_use and sys.platform == "win32":
+        # Likewise: Cua Driver starts with the first computer_* call.
+        from .computer.desktop import get_desktop
+
+        desktop = get_desktop()
     return _WorkApps(
         mcp=get_mcp_manager(
             settings_service,
@@ -442,6 +451,7 @@ async def _work_apps(
         taint=_Taint(),
         skills=skills,
         browser=browser,
+        desktop=desktop,
     )
 
 
@@ -541,6 +551,7 @@ def _build_for_mode(
             taint=work_apps.taint if work_apps else None,
             skills=work_apps.skills if work_apps else None,
             browser=work_apps.browser if work_apps else None,
+            desktop=work_apps.desktop if work_apps else None,
         )
     if mode == "research":
         if demo:
