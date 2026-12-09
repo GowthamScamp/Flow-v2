@@ -1553,8 +1553,8 @@ Short ADR-style records of significant choices made during the production overha
 
 ## ADR-071 — Computer use through Cua Driver, without a VM
 
-- **Status:** Implemented behind a setting, off by default, Windows only (`cedc06b`, `c660c8c`, `b952a3d`). Not yet
-  bundled into the installer, and not yet measured by the Work eval.
+- **Status:** Implemented behind a setting, off by default, Windows only (`cedc06b`, `c660c8c`, `b952a3d`). Bundled
+  by `desktop/scripts/bundle-cua-driver.mjs`. Not yet measured by the Work eval.
 - **Context:** Cua Driver (MIT) is a Rust MCP server that reads each window's UI Automation tree and acts on elements
   by index without taking focus, so a text-only model can use it. Its own installer turns on telemetry and adds a
   scheduled task.
