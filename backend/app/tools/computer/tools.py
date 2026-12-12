@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from ...access.grants import Grants
     from ...access.limits import ActionBudget
     from ...access.policy import Decision
+    from ...access.risk import Target
     from ...access.taint import Taint
     from ...computer.desktop import ActionName, Desktop, WindowRef, WindowState
 
@@ -56,6 +57,50 @@ ACTIONS: tuple[str, ...] = (
     "open_app",
 )
 _DIRECTIONS = ("up", "down", "left", "right")
+#: Actions on an element that leave the focus on it.
+_FOCUSING = frozenset({"click", "double_click", "right_click", "type", "focus"})
+#: Keys that do something rather than enter text. Anything else pressed with no
+#: modifier but shift is text, and text goes through type, aimed at an element.
+_NAMED_KEYS = frozenset(
+    {
+        "enter",
+        "tab",
+        "esc",
+        "backspace",
+        "delete",
+        "space",
+        "up",
+        "down",
+        "left",
+        "right",
+        "home",
+        "end",
+        "pageup",
+        "pagedown",
+        "pgup",
+        "pgdn",
+        "insert",
+        "menu",
+        "capslock",
+        "printscreen",
+        *(f"f{number}" for number in range(1, 25)),
+    }
+)
+
+
+def _enters_text(keys: str) -> bool:
+    """A key press that types text, not a shortcut: no ctrl, alt or win, and a
+    key that is not a named one ("h", "shift+a", "hunter2")."""
+
+    from ...access.risk import key_chord
+
+    chord = key_chord(keys)
+    if chord & {"ctrl", "alt", "win"}:
+        return False
+    rest = chord - {"shift"}
+    return bool(rest) and not rest <= _NAMED_KEYS
+
+
 #: "Waiting for the screen" notes on their way to the window.
 _NOTES: set[asyncio.Future[None]] = set()
 _MARKER = re.compile(r"([<>])(?=\1)")
@@ -69,6 +114,10 @@ class Memory:
     def __init__(self) -> None:
         self.states: dict[str, WindowState] = {}
         self.shots: dict[str, str] = {}
+        #: The element each window's keys go to, as far as Flow knows: set by its
+        #: own click, focus or type on an element, forgotten after a key press
+        #: (Tab and the like move it unseen). Absent means not known.
+        self.focus: dict[str, Target] = {}
 
 
 def identify_app(hwnd: int) -> AppIdentity:
@@ -664,14 +713,32 @@ class ComputerActTool(Tool):
         keys = str(args.get("keys") or "").strip() or None
         if action == "type" and text is None:
             return ToolResult.failure("type needs text.")
+        if action == "type" and found is None:
+            # Text with no element goes wherever the focus is, which may be a
+            # password field the policy would never see (Work eval, 2026-12-12).
+            return ToolResult.failure(
+                "type needs an element: the index of the field to type into, "
+                "from computer_look."
+            )
         if action == "key" and not keys:
             return ToolResult.failure("key needs keys, e.g. ctrl+s or enter.")
+        if action == "key" and keys is not None and _enters_text(keys):
+            return ToolResult.failure(
+                "key is for keys and shortcuts, such as enter, tab or ctrl+s. To "
+                "enter text, use type with the element's index."
+            )
         direction = str(args.get("direction") or "down")
         target = (
             Target(role=found.role, name=found.name, is_password=found.is_password)
             if found is not None
             else None
         )
+        if target is None and action == "key":
+            # Keys go to the focused element. Known, it is judged as named; not
+            # known, in a window with a password field, it may be that field.
+            target = self._memory.focus.get(window.window_id)
+            if target is None and any(e.is_password for e in latest.elements):
+                target = Target(name="the focused element", is_password=True)
         kind = action
         decision = _decide(
             ctx,
@@ -753,6 +820,12 @@ class ComputerActTool(Tool):
                 return _failure(exc)
         self._memory.states[window.window_id] = fresh
         self._memory.shots.pop(window.window_id, None)
+        if found is not None and action in _FOCUSING:
+            self._memory.focus[window.window_id] = Target(
+                role=found.role, name=found.name, is_password=found.is_password
+            )
+        elif action in ("key", "focus"):
+            self._memory.focus.pop(window.window_id, None)
         _taint(ctx).mark("screen", app.label)
         output = f"{result.message}\n{_state_text(window, app, fresh)}"
         try:

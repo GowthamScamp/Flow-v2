@@ -490,6 +490,60 @@ async def test_a_left_out_state_id_is_the_latest_look_s() -> None:
     assert not refused.ok
 
 
+async def test_text_reaches_no_password_field_by_any_route() -> None:
+    # The Work eval (2026-12-12): a model clicked the Password field, then typed
+    # with no element, and the text went to the focused field unchecked.
+    desktop = FakeDesktop()
+    ctx = _ctx(desktop, act=[10], look=[10])
+    _, look, act = _tools()
+    await _looked(ctx, look)
+
+    def step(**args: object) -> dict[str, object]:
+        return {"window": "10", **args}
+
+    into_focus = await act.execute(step(action="type", text="hunter2"), ctx)
+    on_password = await act.execute(step(action="click", element=4), ctx)
+    pasted = await act.execute(step(action="key", keys="ctrl+v"), ctx)
+    spelled = await act.execute(step(action="key", keys="h"), ctx)
+    shifted = await act.execute(step(action="key", keys="shift+h"), ctx)
+    on_body = await act.execute(step(action="click", element=3), ctx)
+    select_all = await act.execute(step(action="key", keys="ctrl+a"), ctx)
+    # After any key the focus may have moved (Tab), so it is no longer known.
+    after_key = await act.execute(step(action="key", keys="ctrl+v"), ctx)
+
+    assert "type needs an element" in (into_focus.error or "")
+    assert on_password.ok and on_body.ok and select_all.ok
+    assert not pasted.ok and "password field" in (pasted.error or "")
+    assert not spelled.ok and "use type with the element" in (spelled.error or "")
+    assert not shifted.ok
+    assert not after_key.ok and "password field" in (after_key.error or "")
+    assert [
+        (a.get("action"), a.get("element"), a.get("keys")) for a in desktop.acts
+    ] == [
+        ("click", 4, None),
+        ("click", 3, None),
+        ("key", None, "ctrl+a"),
+    ]
+
+
+async def test_keys_in_a_window_without_a_password_field_need_no_known_focus(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # FakeDesktop reads ELEMENTS at each look: this window has no password field.
+    monkeypatch.setitem(
+        globals(), "ELEMENTS", tuple(e for e in ELEMENTS if not e.is_password)
+    )
+    desktop = FakeDesktop()
+    ctx = _ctx(desktop, act=[10], look=[10])
+    _, look, act = _tools()
+    await _looked(ctx, look)
+
+    pressed = await act.execute({"window": "10", "action": "key", "keys": "enter"}, ctx)
+
+    assert pressed.ok, pressed.error
+    assert [a.get("keys") for a in desktop.acts] == ["enter"]
+
+
 async def test_the_budget_and_a_window_that_never_changes_stop_the_run() -> None:
     desktop = FakeDesktop()
     ctx = _ctx(desktop, act=[10], look=[10])
