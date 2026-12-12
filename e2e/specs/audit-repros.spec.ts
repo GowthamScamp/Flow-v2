@@ -26,7 +26,7 @@ test.describe("audit defects stay fixed", () => {
 
   test("B-011: a fenced block without a language renders as a code block", async ({ browser }) => {
     const { context, page } = await openApp(browser, { width: 1280, height: 800 }, "dark");
-    await page.goto("/chat/new");
+    await page.goto("/work/new");
     await sendPrompt(page, "Give me the structured answer.");
     await waitForRunToFinish(page);
     // The scripted answer has two fences: one tagged python, one with no language.
@@ -38,17 +38,15 @@ test.describe("audit defects stay fixed", () => {
     await context.close();
   });
 
-  test("B-012: Ctrl+N starts a new conversation while the composer has focus", async ({
-    browser,
-  }) => {
+  test("B-012: Ctrl+N starts a new task while the composer has focus", async ({ browser }) => {
     const { context, page } = await openApp(browser, { width: 1280, height: 800 }, "dark");
-    await page.goto("/chat/new");
+    await page.goto("/work/new");
     await sendPrompt(page, "Hello there.");
     await waitForRunToFinish(page);
-    await expect(page).not.toHaveURL(/\/chat\/new$/);
+    await expect(page).not.toHaveURL(/\/work\/new$/);
     await page.locator("textarea.composer-input").focus();
     await page.keyboard.press("Control+N");
-    await expect(page).toHaveURL(/\/chat\/new$/);
+    await expect(page).toHaveURL(/\/work\/new$/);
     await context.close();
   });
 

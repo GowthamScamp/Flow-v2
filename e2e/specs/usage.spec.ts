@@ -17,16 +17,19 @@ test("a chat turn is counted in Settings → Usage, not under the answer", async
   const app = await openApp(browser, { width: 1280, height: 800 }, "light");
   const { page } = app;
   try {
-    await page.goto("/chat/new");
+    await page.goto("/work/new");
     await sendPrompt(page, "Say hello in one line.");
     await waitForRunToFinish(page);
     await expect(page.locator(".markdown-message").first()).toBeVisible();
     await expect(page.getByText("Usage and cost")).toHaveCount(0);
 
-    await page.goto("/chat?settings=usage");
+    await page.goto("/work?settings=usage");
     const local = page.getByRole("region", { name: "Ollama" });
     await expect(local).toBeVisible();
-    const chat = local.locator(".usage-modes li").filter({ hasText: "Chat" });
+    // "Research (Work)" has a row of its own; this is Work's.
+    const chat = local
+      .locator(".usage-modes li")
+      .filter({ has: page.locator(".usage-mode-name", { hasText: /^Work$/ }) });
     await expect(chat.locator(".usage-percent")).not.toHaveText("0%");
     await expect(page.getByRole("region", { name: "API" })).toContainText(
       "No API model has answered in this period.",

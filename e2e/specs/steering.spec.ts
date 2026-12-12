@@ -14,7 +14,7 @@ function workspacePath(): string {
 }
 
 function sessionIdOf(page: Page): string {
-  const match = /^\/(chat|coding|research)\/([^/]+)$/.exec(new URL(page.url()).pathname);
+  const match = /^\/(work|chat|coding|research)\/([^/]+)$/.exec(new URL(page.url()).pathname);
   if (!match || match[2] === "new") throw new Error(`no session id in ${page.url()}`);
   return match[2];
 }
@@ -38,7 +38,7 @@ test.describe("steering and follow-ups", () => {
     request,
   }) => {
     const { context, page } = await openApp(browser, { width: 1280, height: 800 }, "dark");
-    await page.goto("/chat/new");
+    await page.goto("/work/new");
     await sendPrompt(page, "Pause briefly, then answer.");
     const conversation = page.locator(".conversation-scroll");
     await expect(conversation).toContainText("beat2");
@@ -62,7 +62,7 @@ test.describe("steering and follow-ups", () => {
     request,
   }) => {
     const { context, page } = await openApp(browser, { width: 1280, height: 800 }, "dark");
-    await page.goto("/chat/new");
+    await page.goto("/work/new");
     await sendPrompt(page, "Pause briefly, then answer.");
     const conversation = page.locator(".conversation-scroll");
     await expect(conversation).toContainText("beat2");

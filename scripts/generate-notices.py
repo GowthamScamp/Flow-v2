@@ -310,8 +310,15 @@ def _vendored() -> list[tuple[str, str, str, list[str]]]:
         for name in ("ripgrep-LICENSE-MIT", "ripgrep-UNLICENSE")
         if (ripgrep / name).is_file()
     ]
+    # desktop/scripts/bundle-cua-driver.mjs puts these beside cua-driver.exe.
+    cua_texts = [
+        (ripgrep / name).read_text(encoding="utf-8").strip()
+        for name in ("cua-driver-LICENSE.md", "cua-driver-THIRD_PARTY_NOTICES.md")
+        if (ripgrep / name).is_file()
+    ]
     return [
         ("ripgrep (bundled executable)", "15.2.0", "MIT OR Unlicense", ripgrep_texts),
+        ("Cua Driver (bundled executable)", "0.68.1", "MIT", cua_texts),
         (
             "tiktoken o200k_base encoding (vendored data)",
             "0.14.0",

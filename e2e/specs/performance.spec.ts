@@ -83,7 +83,7 @@ test.describe("performance", () => {
     });
 
     // -- time to first token ------------------------------------------------------
-    await page.goto("/chat/new");
+    await page.goto("/work/new");
     const sent = Date.now();
     await sendPrompt(page, "Say hello.");
     await page.locator(".assistant-message").first().waitFor();
@@ -99,7 +99,7 @@ test.describe("performance", () => {
     const sessionId = imported.id ?? imported.session_id;
     expect(sessionId).toBeTruthy();
     const opening = Date.now();
-    await page.goto(`/chat/${sessionId}`);
+    await page.goto(`/work/${sessionId}`);
     await page.getByText("Question 100:", { exact: false }).waitFor({ timeout: 30_000 });
     metrics.open_200_messages_ms = Date.now() - opening;
 

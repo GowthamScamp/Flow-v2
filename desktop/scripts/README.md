@@ -10,6 +10,7 @@ is a `node --test` suite; the gate runs them all.
 | `prepare-backend-env.mjs`                             | Prepares `backend/.release-venv` from the locks                                                               |
 | `build-backend.mjs`                                   | Freezes the backend with PyInstaller and runs its self-check                                                  |
 | `bundle-ripgrep.mjs`                                  | Bundles a pinned, checksum-verified ripgrep beside the backend                                                |
+| `bundle-cua-driver.mjs`                               | Bundles a pinned, checksum- and signature-verified Cua Driver (Windows)                                       |
 | `clean-release.mjs`                                   | Removes earlier package output before a release build                                                         |
 | `verify-release-version.mjs`                          | Checks every release-facing version agrees                                                                    |
 | `verify-notices.mjs`                                  | Fails a release whose third-party notices do not match what ships                                             |

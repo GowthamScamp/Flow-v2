@@ -59,9 +59,9 @@ test("the main flows run without a console error or warning", async ({ browser, 
   const { context, page, problems } = await openApp(browser, { width: 1280, height: 800 }, "dark");
 
   try {
-    for (const route of ["/", "/chat", "/coding", "/research"]) await visit(page, route);
+    for (const route of ["/", "/work", "/coding"]) await visit(page, route);
 
-    await visit(page, "/chat/new");
+    await visit(page, "/work/new");
     await turnOnThinking(page);
     await sendPrompt(page, "Think about a short greeting.");
     await waitForRunToFinish(page);
@@ -75,7 +75,7 @@ test("the main flows run without a console error or warning", async ({ browser, 
     await waitForRunToFinish(page);
     for (const tab of ["Plan", "Files", "Changes", "Graph", "Trace"]) await openTab(page, tab);
 
-    await visit(page, "/research/new");
+    await visit(page, "/work/new?research=1");
     await sendPrompt(page, "What is example.com used for?");
     await waitForRunToFinish(page, 120_000);
     for (const tab of ["Sources", "Report"]) await openTab(page, tab);
@@ -86,7 +86,7 @@ test("the main flows run without a console error or warning", async ({ browser, 
     }
 
     // The palette and the shortcut reference work outside a conversation too.
-    await visit(page, "/chat");
+    await visit(page, "/work");
     await page.locator(".mode-home").waitFor();
     await page.keyboard.press("Control+K");
     await page.locator("[cmdk-root]").waitFor();

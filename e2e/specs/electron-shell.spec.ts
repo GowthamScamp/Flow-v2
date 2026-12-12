@@ -179,7 +179,7 @@ test("the desktop shell boots, onboards, chats, reports diagnostics, and stops i
   await win.keyboard.press("Escape");
 
   await win.evaluate(() => {
-    window.history.pushState(null, "", "/chat/new");
+    window.history.pushState(null, "", "/work/new");
     window.dispatchEvent(new PopStateEvent("popstate"));
   });
   const box = win.locator("textarea.composer-input");

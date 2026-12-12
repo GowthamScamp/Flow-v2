@@ -25,7 +25,7 @@ test("a model out of memory loads with a visible step, then answers", async ({
   const app = await openApp(browser, { width: 1280, height: 800 }, "light");
   const { page } = app;
   try {
-    await page.goto("/chat/new");
+    await page.goto("/work/new");
     const chip = page.getByRole("button", { name: /^Model: / });
     await expect(chip).toHaveAccessibleName("Model: fake-model · not loaded");
 
@@ -56,7 +56,7 @@ test("Unload frees the model and Load brings it back, from the model chip", asyn
   const app = await openApp(browser, { width: 1280, height: 800 }, "dark");
   const { page } = app;
   try {
-    await page.goto("/chat/new");
+    await page.goto("/work/new");
     const chip = page.getByRole("button", { name: /^Model: / });
     await expect(chip).toHaveAccessibleName("Model: fake-model");
     await chip.click();
@@ -80,7 +80,7 @@ test("scrolling up while an answer streams stays where the reader put it", async
   const app = await openApp(browser, { width: 900, height: 520 }, "light");
   const { page } = app;
   try {
-    await page.goto("/chat/new");
+    await page.goto("/work/new");
     await sendPrompt(page, "Write a slow, long answer please.");
     const scroller = page.locator(".conversation-scroll");
     await expect(scroller).toContainText("word150", { timeout: 30_000 });
@@ -106,7 +106,7 @@ test("the sidebar closes from its own button and reopens from the top bar", asyn
   const app = await openApp(browser, { width: 1280, height: 800 }, "light");
   const { page } = app;
   try {
-    await page.goto("/chat/new");
+    await page.goto("/work/new");
     await page.getByRole("button", { name: "Close sidebar" }).click();
     await expect(page.getByRole("button", { name: "Close sidebar" })).toHaveCount(0);
 

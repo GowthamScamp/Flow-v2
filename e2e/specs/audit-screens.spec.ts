@@ -239,7 +239,7 @@ test.describe("screenshot and console audit", () => {
     const app = await openApp(browser, { width: 1280, height: 800 }, "dark");
     const page = app.page;
 
-    await settle(page, "/chat/new");
+    await settle(page, "/work/new");
     await turnOnThinking(page);
     await sendPrompt(page, "Give me a structured overview, and think it through first.");
     await waitForRunToFinish(page);
@@ -253,7 +253,7 @@ test.describe("screenshot and console audit", () => {
     await waitForRunToFinish(page);
     const coding = page.url();
 
-    await settle(page, "/research/new");
+    await settle(page, "/work/new?research=1");
     // Research starts at once: asking is the consent to search and read
     // the web for this run.
     await sendPrompt(page, "What is example.com used for?");
@@ -280,9 +280,8 @@ test.describe("screenshot and console audit", () => {
 
         try {
           await shot("01-landing", () => settle(page, "/"));
-          await shot("02-chat-home", () => settle(page, "/chat"));
+          await shot("02-work-home", () => settle(page, "/work"));
           await shot("03-coding-home", () => settle(page, "/coding"));
-          await shot("04-research-home", () => settle(page, "/research"));
 
           await shot("05-chat-conversation", async () => {
             await settle(page, sessions.chat);
@@ -316,7 +315,7 @@ test.describe("screenshot and console audit", () => {
           });
 
           await shot("41-streaming", async () => {
-            await settle(page, "/chat/new");
+            await settle(page, "/work/new");
             await sendPrompt(page, "Write a slow, long answer please.");
             await page.locator(".composer-stop").waitFor();
             await page.waitForTimeout(2_000);
@@ -341,7 +340,7 @@ test.describe("screenshot and console audit", () => {
           await waitForRunToFinish(page, 60_000);
 
           await shot("44-error", async () => {
-            await settle(page, "/chat/new");
+            await settle(page, "/work/new");
             await sendPrompt(page, "Please fail now.");
             await waitForRunToFinish(page);
           });

@@ -24,7 +24,7 @@ function workspacePath(): string {
   return path.join(runDir, "workspace");
 }
 function sessionIdOf(page: Page): string {
-  const match = /^\/(chat|coding|research)\/([^/]+)$/.exec(new URL(page.url()).pathname);
+  const match = /^\/(work|chat|coding|research)\/([^/]+)$/.exec(new URL(page.url()).pathname);
   if (!match || match[2] === "new") throw new Error(`no session id in ${page.url()}`);
   return match[2];
 }
@@ -53,7 +53,7 @@ test.describe("streaming reliability", () => {
       { width: 1280, height: 800 },
       "dark",
     );
-    await page.goto("/chat/new");
+    await page.goto("/work/new");
     await page.evaluate(() => {
       let active = true;
       let previous = performance.now();
@@ -137,7 +137,7 @@ test.describe("streaming reliability", () => {
     request,
   }) => {
     const { context, page } = await openApp(browser, { width: 1280, height: 800 }, "dark");
-    await page.goto("/chat/new");
+    await page.goto("/work/new");
     await sendPrompt(page, "Please fail now.");
     await waitForRunToFinish(page);
     const { runs } = await api<{ runs: Run[] }>(
@@ -154,7 +154,7 @@ test.describe("streaming reliability", () => {
 
   test("B-010: stopped text remains incomplete after reload", async ({ browser, request }) => {
     const { context, page } = await openApp(browser, { width: 1280, height: 800 }, "dark");
-    await page.goto("/chat/new");
+    await page.goto("/work/new");
     await sendPrompt(page, "Write a slow, long answer please.");
     await expect(page.locator(".conversation-scroll")).toContainText("word5", { timeout: 15_000 });
     await page.locator(".composer-stop").click();

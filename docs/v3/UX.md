@@ -1,19 +1,19 @@
 # Flow 3.0 UX specification
 
-**Status:** Phase 0 of [PLAN.md](PLAN.md), 2026-11-16. Every new control in Phases 2–5 is built from this file, once, in this design.
+**Status:** Phase 0 of [PLAN.md](PLAN.md), 2026-11-16; revised 2026-12-08 for the two modes **Work | Code** and Work's apps (computer use, the browser, MCP connectors). Every new control in Phases 2–5 is built from this file, once, in this design.
 
 **Builds on:** 2.1.3 as it ships (the [Flow-video screenshots](../../../Flow-video/images/screens/)), the decisions in PLAN.md D2, D3 and D6, and the research in [RESEARCH.md](RESEARCH.md) §2.
 
 ## 1. Principles
 
 1. **Say what is happening, always.**
-   - Every chat shows its state: idle, working, waiting for the model, needs you, done, failed, stopped or interrupted.
+   - Every task shows its state: idle, working, waiting for the model, needs you, done, failed, stopped or interrupted.
    - Every step shows what it touches.
    - Users said they could not tell when a task had started, so a task that starts says so in the conversation.
 2. **Never surprise.**
    - Nothing is sent, deleted for good, run outside a granted folder, or sent to the cloud without the user seeing it first.
    - Panels never open by themselves in the middle of reading.
-3. **Local first, and visibly so.** Every chat shows where it runs, on this device or in the cloud, and what that has cost.
+3. **Local first, and visibly so.** Every task shows where it runs, on this device or in the cloud, and what that has cost.
 4. **Slow is fine; silent is not.** A 2B model on a CPU takes time, so each wait is named ("Loading model", "Reading 3,200 tokens") and offers one way out.
 5. **One way to do each thing.**
    - One approval card design.
@@ -26,9 +26,9 @@
 
 | Use | Not |
 |---|---|
-| **Chat** (the mode); a **chat** (one item in it) | task, conversation (in UI strings) |
+| **Work** (the mode); a **task** (one item in it) | Chat, conversation (in UI strings) |
 | **Code** (the mode); a **session** | |
-| **New chat** / **New session** | New conversation |
+| **New task** / **New session** | New conversation, New chat |
 | **Steps** (the plan and what ran) | Progress |
 | **Outputs** (files made or changed, reports) | Artifacts |
 | **In use** (folders, instructions, skills, connectors, model) | Context |
@@ -37,8 +37,12 @@
 | **Extensions** (connectors and skills) | Integrations, plugins |
 | **Needs you** (an approval or question waiting) | |
 | **Runs on this device** / **Runs in the cloud** | local/remote |
+| **Apps** (the user's own programs Flow may look at or act in) | windows, processes |
+| **Look** / **Look and act** (an app grant) | read, control |
+| **Take over** (the user does a step themselves) | manual mode |
+| **Apps & connectors** (MCP servers, Outlook, Teams) | integrations, plugins |
 
-"Research" stays as a word for what Chat does. It is never a mode.
+"Research" stays as a word for what Work does. It is never a mode: a task researches when its Research chip is Standard or Deep.
 
 ## 3. App shell
 
@@ -46,9 +50,9 @@
 ┌──────────────────────┬──────────────────────────────────────────────────────┬─────────────────────┐
 │ ≋ Flow        ☼  ⇤   │ ←  Tidy my Downloads     [● On this device]  $0.00   │ Steps Outputs In use│
 │ ┌──────────────────┐ │                                       ⌕ Ctrl K  ▤  ⊟ │                     │
-│ │ ◉ Chat  │  {} Code│ │ ───────────────────────────────────────────────────── │  ☑ Look at the files│
+│ │ ◉ Work  │  {} Code│ │ ───────────────────────────────────────────────────── │  ☑ Look at the files│
 │ └──────────────────┘ │                                                      │  ◐ Sort by type 0:41│
-│ ＋ New chat   Ctrl N  │   (conversation column, max 760 px, centred)          │  ○ Report          │
+│ ＋ New task   Ctrl N  │   (conversation column, max 760 px, centred)          │  ○ Report          │
 │ ⌕ Search             │                                                      │                     │
 │                      │                                                      │  ── 2 waiting ──    │
 │ PROJECTS ˅        ＋  │                                                      │  [approval mirror]  │
@@ -67,8 +71,8 @@
 ```
 
 **Sidebar** (from 2.1.3's `SessionSidebar`, changed):
-- **Mode switch: Chat | Code.** A two-segment control (Ctrl+1 / Ctrl+2). The home button and the Research segment are removed. Home becomes the empty state of each mode (§4.1).
-- **New chat / New session** (Ctrl+N), then **Search** (Ctrl+K opens the palette).
+- **Mode switch: Work | Code.** A two-segment control (Ctrl+1 / Ctrl+2). The home button and the Chat and Research segments are removed. Home becomes the empty state of each mode (§4.1). The 2.x routes `/chat/…` and `/research/…` open in Work (`/research/new` starts a task with Research on).
+- **New task / New session** (Ctrl+N), then **Search** (Ctrl+K opens the palette).
 - **Projects** as today (ADR-041/059). A project also holds **default folder grants** and **instructions** (§8.4).
 - **Recents.** Each row shows the title and a status line, and keeps the row actions as today. The status line is one of:
 
@@ -82,9 +86,9 @@
   | ■ | Stopped |
   | ↻ | Interrupted |
 
-  - The mode chip (CHAT/CODE) shows only under "All" filters, because the switch already says which mode you are in.
+  - The mode chip (WORK/CODE) shows only under "All" filters, because the switch already says which mode you are in.
   - **Needs you** rows sort to the top of Today.
-- **Outputs.** A library of every file made or changed and every report, across chats, filterable by type.
+- **Outputs.** A library of every file made or changed and every report, across tasks, filterable by type.
 - **Extensions:** connectors and skills (§9).
 - **Footer:**
   - **runtime** (Ollama state and the default model; click to open Settings → Models);
@@ -93,6 +97,7 @@
 
 **Top bar:**
 - Back, the title (click to rename), and the **runs-on chip**: `● On this device` or `☁ Cloud · OpenRouter · model`.
+- **Using chip** (Work, while Flow acts in an app or the browser): `Using Notepad ■`. ■ stops this task, like the composer's Stop; the stop key (§10) stops everything.
   - The chip opens a popover: where each step ran, which data went to the cloud, and the connector consents (PLAN D5).
 - **Cost** (cloud only; hidden when $0 and local).
 - Search, and the panel toggles: Activity ▤, right rail ⊟.
@@ -101,13 +106,13 @@
 **Right rail** (replaces `ArtifactPanel`'s per-mode tabs):
 - **Three tabs: Steps · Outputs · In use.** Code adds **Changes · Files · Graph · Terminal** after them, as today.
 - **Opening and closing:**
-  - It opens once, by itself, the first time a chat produces a step list or an output. It never opens again by itself in that chat.
+  - It opens once, by itself, the first time a task produces a step list or an output. It never opens again by itself in that task.
   - It remembers open or closed per mode (local storage).
   - Ctrl+. toggles it.
 - **Width:** 360 px by default; resizable from 300 to 640 px.
 - **On narrow windows** (< 1100 px) it becomes an overlay sheet.
 
-## 4. Chat
+## 4. Work
 
 ### 4.1 Empty state (the old home)
 
@@ -141,7 +146,7 @@
   - **Active chips** follow, and only those (each has an ×):
     - `Research: Deep`;
     - `Web: Ask` (shown only when it differs from the default);
-    - `Downloads · Edit`, one per folder granted to this chat;
+    - `Downloads · Edit`, one per folder granted to this task;
     - `Outlook`;
     - the approval chip, shown only when not on the default (Ask).
   - **Thinking toggle,** when the model supports it.
@@ -193,7 +198,7 @@
 │ Flow wants Edit access to  C:\Users\…\Downloads         │
 │ Why: to sort the files you asked about.                 │
 │ Level: (•) Edit  ( ) Read only  ( ) Edit + Commands     │
-│ [Allow for this chat]  [Choose another folder…]  [No]   │
+│ [Allow for this task]  [Choose another folder…]  [No]   │
 └─────────────────────────────────────────────────────────┘
 ```
 
@@ -230,7 +235,7 @@ Made: Downloads-summary.docx  [Open]  [Show in folder]
 
 ### 4.5 Outputs tab
 
-- **Files this chat created or changed** (with **Diff**), and **reports**.
+- **Files this task created or changed** (with **Diff**), and **reports**.
 - **Each row:** name, folder, size, made or changed, [Open] [Show in folder] [Diff].
 - **Preview** for docx, xlsx, pptx, pdf, images and Markdown. Office previews are text and table renders, not full fidelity.
 
@@ -240,8 +245,9 @@ Made: Downloads-summary.docx  [Open]  [Show in folder]
 - **Instructions loaded,** with their file paths. Untrusted ones are marked and can be [Trust] or [Ignore].
 - **Skills loaded.**
 - **Connectors in use,** with their cloud consent.
+- **Apps in use:** each app granted to this task (Look / Look and act), and Flow's browser when it is open.
 - **Model:** where it runs, tokens/s, and a **context meter** (used / window; "cut" when Ollama cut the prompt).
-- **Taint notice,** when present: "This chat has read outside content (2 emails, 1 web page). Sending, commands and new websites will ask first."
+- **Taint notice,** when present: "This task has read outside content (2 emails, 1 web page, a window). Sending, commands, typing text you did not write and new websites will ask first."
 
 ### 4.7 Model menu
 
@@ -255,9 +261,37 @@ Made: Downloads-summary.docx  [Open]  [Show in folder]
 - **Recommended** is marked from `catalog.json`.
 - **Models that failed the probe** say "Limited: can't use tools reliably", with a link.
 
+### 4.8 Computer use
+
+Work can look at and act in the user's own apps through Cua Driver (PLAN §3). It is **off until turned on** in Settings → Access → Apps, and works on Windows only. There is no VM: Flow's permission layer is the boundary.
+
+- **What the model gets:** `computer_apps` (open windows; the titles of apps not shared with Flow are hidden), `computer_look` (one window's elements and a state id; a screenshot only when asked) and `computer_act` (click, type, key, scroll, focus, open an app, on an element from the latest look).
+- **App grant card** the first time Flow wants an app: "Let Flow look at Notepad", with **Look** or **Look and act**, for **this task** or **always**.
+- **Risk classes** decide each step:
+
+  | Class | Example | Rule |
+  |---|---|---|
+  | Look | read a granted window | allowed; the task becomes tainted |
+  | Act | click, scroll, focus | allowed with Look and act; otherwise asks |
+  | Type | typing text | asks, showing the text, when the task is tainted and the user did not write it |
+  | Consequential | Send, Submit, Delete, Pay, Install, Sign in, Enter in a messaging app | always asks, with the element shown |
+  | Never | Flow itself, terminals, password managers, Windows Security, Task Manager, credential prompts, elevated windows, password fields | refused |
+
+- **Take over** is offered where Flow will not act (password fields, sign-in): the user does the step, then tells Flow to go on.
+- **Indicator.** While Flow acts, an always-on-top strip says "Flow is using Notepad — Stop (Ctrl+Alt+Shift+S)" and the top bar shows the using chip. If the strip cannot be shown, Flow does not act (fail closed).
+- **One task uses the screen at a time;** another shows "Waiting for the screen". A task stops after 150 actions, and when the window stops changing.
+
+### 4.9 Browser
+
+Flow's own browser: Edge with a profile of its own, so none of the user's sign-ins (Settings → Access → Browser; on by default, started only when a page is opened).
+
+- **Tools:** `browser_open` (public http and https addresses only), `browser_look` (the page's elements with refs, its address and title) and `browser_act` (click, type, select, press, scroll, back).
+- What a page says is data, never instructions; reading a page taints the task.
+- **Signing in, buying, sending and submitting always ask.** Password fields are refused, and **Take over** lets the user sign in themselves.
+
 ## 5. Activity
 
-Opened from the top bar (▤) or Ctrl+Shift+A. It shows every action in this chat, newest first: time, verb, target, step, [Undo].
+Opened from the top bar (▤) or Ctrl+Shift+A. It shows every action in this task, newest first: time, verb, target, step, [Undo].
 
 - **Undo** is offered per row and per turn ("Undo this turn").
 - **Actions that cannot be undone** (sent mail, commands without a snapshot) show "Cannot be undone" in place of Undo.
@@ -267,8 +301,8 @@ Opened from the top bar (▤) or Ctrl+Shift+A. It shows every action in this cha
 ## 6. Code
 
 - **The 2.1.3 coding workspace moves in whole.** That covers Plan/Ask/Edit/Auto modes, Commands on/off, the Changes diff with Roll back turn and Revert file, Files, Graph, the terminal, checkpoints, @file and /commands. Its right-rail tabs follow Steps · Outputs · In use.
-- **Steering and follow-up** behave as in Chat (§4.2).
-- **The approval card** has the same design as Chat's. Code keeps its four permission modes (ADR-051).
+- **Steering and follow-up** behave as in Work (§4.2).
+- **The approval card** has the same design as Work's. Code keeps its four permission modes (ADR-051).
 
 ## 7. States and recovery
 
@@ -278,16 +312,19 @@ Opened from the top bar (▤) or Ctrl+Shift+A. It shows every action in this cha
 | Loading the model | "Loading qwen3.5:9b (6.6 GB) into memory…" with a progress bar | Use a cloud model |
 | Reading the prompt | "Reading 3,200 tokens…" | — |
 | Streaming | Text, plus tokens/s in In use | Stop |
-| Waiting for the model | Recents and title: "Waiting for the model (another chat is using it)" | Run in the cloud |
+| Waiting for the model | Recents and title: "Waiting for the model (another task is using it)" | Run in the cloud |
 | Ollama not running | Card | Start Ollama |
 | Out of memory, or model unloaded | Card: "The model ran out of memory." | Try a smaller model |
-| Context cut | Notice: "Older parts of this chat didn't fit." | Retry with less context |
+| Context cut | Notice: "Older parts of this task didn't fit." | Retry with less context |
 | Model can't call tools | Card after the probe or a parse failure | Use a cloud model / Ask mode |
 | Stuck | "Stopped going round in circles" (ADR-061) | Steer, or Retry |
 | Budget reached | "Reached this task's step / money limit" | Continue (+N steps) |
 | Cloud error 402/429 | "OpenRouter: out of credit / busy" | Retry, or switch model |
 | Folder unavailable | "Downloads isn't reachable (removed drive?)" | Choose folder |
 | Interrupted | Card (§4.3) | Resume |
+| Waiting for the screen | Status on the step: "Waiting for the screen: another task is using it." | Stop |
+| Driver unavailable | The step fails: "Computer use is not available here." | Turn it on in Settings → Access → Apps |
+| Indicator not shown | The step fails and nothing is done | Restart Flow |
 
 ## 8. Settings and onboarding
 
@@ -302,14 +339,16 @@ Settings → **Access** (new):
 
 The other sections:
 - **Models:** as today, plus the probe results and catalog recommendations.
-- **Extensions → Connectors / Skills:** §9.
+- **Access → Apps:** Computer use on/off, the one-time consent to send screenshots to a cloud model, the kept app and folder grants with Revoke, and the built-in blocklist with its reasons (read only).
+- **Access → Browser:** Flow's own browser on/off.
+- **Extensions → Apps & connectors:** §9.
 - **Privacy:**
   - Local only / Local first / Cloud;
   - per-connector cloud consent;
   - OpenRouter data collection.
 - **Approvals:** the default mode, and the per-tool Always / Ask / Block list.
-- **Usage:** by activity (chat, coding, research).
-- **Appearance, Shortcuts, About & license:** as today.
+- **Usage:** by activity (Work, Code, Research in Work).
+- **Appearance, About & license:** as today. **Shortcuts** adds the **Stop key**, with a recorder.
 
 ### 8.2 Onboarding (new users)
 
@@ -323,18 +362,27 @@ The other sections:
 ### 8.3 What's new (upgraders from 2.x, once)
 
 Three cards:
-1. "Research is now part of Chat", with a picture of the chip.
-2. "Chat can work in folders you choose", covering Access and Ask mode.
-3. "Your research chats are in Chat now."
+1. "Research is now part of Work", with a picture of the chip.
+2. "Work can use folders and apps you choose", covering Access and Ask mode.
+3. "Your chats and research are in Work now."
 
 ### 8.4 Projects
 
-- **A project holds:** instructions, pinned files, default folder grants for chats in it, and the code repository for sessions.
-- **New chat inside a project** starts with those grants already shown as chips.
+- **A project holds:** instructions, pinned files, default folder grants for tasks in it, and the code repository for sessions.
+- **New task inside a project** starts with those grants already shown as chips.
 
 ## 9. Extensions
 
-**Connectors list.** Each row shows:
+Settings → Extensions → **Apps & connectors** has one switch for all of it (off stops every server at once), then two lists.
+
+**MCP servers the user added** (a program on this computer, or a remote https server):
+- **Add a server.** A program's exact command line is shown and confirmed before it first runs.
+- **Check its tools** lists them; each tool's description and schema are pinned, and a later change pauses the server's tools until **Review changes**.
+- **Sign in** for a remote server that needs it: the system browser opens, and the result is kept in Windows Credential Manager.
+- Per server, **Use** and **Sending**; per tool, **Always / Ask / Block**. A tool that sends or changes things runs only with Sending on, and still asks.
+- Work reaches the tools through `find_tools` and `use_tool`; a server starts only when a task needs one of its tools.
+
+**Connectors built into Flow** (Outlook, Teams), run inside Flow. Each row shows:
 - the service icon (generic, not the vendor's logo, unless their brand guidelines allow it);
 - the account;
 - the status: Connected / Reconnect needed / Off;
@@ -354,8 +402,8 @@ Three cards:
 
 | Keys | Action |
 |---|---|
-| Ctrl+1 / Ctrl+2 | Chat / Code |
-| Ctrl+N | New chat / session |
+| Ctrl+1 / Ctrl+2 | Work / Code |
+| Ctrl+N | New task / session |
 | Ctrl+K | Command palette |
 | Enter / Alt+Enter / Shift+Enter | Send or steer / Queue follow-up / New line |
 | Esc | Stop |
@@ -366,6 +414,7 @@ Three cards:
 | Ctrl+Shift+I | Model menu |
 | Alt+A / Alt+D | Allow / Deny the focused approval |
 | Ctrl+/ | Shortcut sheet |
+| Ctrl+Alt+Shift+S (configurable) | **Stop key:** stops every run, the desktop driver and the browser, from anywhere in Windows. Registered only while a run is active |
 
 The palette lists every command with its shortcut. `shortcuts.spec.ts` checks every key.
 
@@ -389,7 +438,7 @@ The palette lists every command with its shortcut. `shortcuts.spec.ts` checks ev
 - **Focus** returns to the composer after an approval.
 - **Contrast:** 4.5:1 for text and 3:1 for icons and borders, in every theme.
 - **Reduced motion:** no animated progress, only text.
-- **Screen readers** hear where a chat runs: "Runs on this device".
+- **Screen readers** hear where a task runs: "Runs on this device".
 - **The responsive grid** is tested at 6 widths × 3 heights (as today). The rail becomes an overlay under 1100 px, and the sidebar collapses under 800 px.
 
 ## 13. Where each piece is built
@@ -405,3 +454,4 @@ The palette lists every command with its shortcut. `shortcuts.spec.ts` checks ev
 | Top bar runs-on chip and cost | 4 | `TopBar` |
 | Onboarding, What's new | 4 | `Onboarding.tsx` |
 | Extensions (connectors, skills) | 3 (skills), 5 (connectors) | Settings |
+| Computer use, browser, MCP servers, stop key and indicator | 4 | `AppApprovalCard`, `AppsSection`, `McpSection`, `ConnectorsList`, `StopKeyRow`, `desktop/electron/overlay.cjs` |

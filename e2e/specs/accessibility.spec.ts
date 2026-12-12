@@ -113,7 +113,7 @@ async function scan(page: Page, scheme: Scheme, screen: string): Promise<Finding
 
 /** One conversation per mode, created through the UI the way a user would. */
 async function seedConversations(page: Page): Promise<Sessions> {
-  await settle(page, "/chat/new");
+  await settle(page, "/work/new");
   await turnOnThinking(page);
   await sendPrompt(page, "Give me a structured overview, and think it through first.");
   await waitForRunToFinish(page);
@@ -129,7 +129,7 @@ async function seedConversations(page: Page): Promise<Sessions> {
   await waitForRunToFinish(page);
   const coding = page.url();
 
-  await settle(page, "/research/new");
+  await settle(page, "/work/new?research=1");
   // Research starts at once: no plan to approve.
   await sendPrompt(page, "What is example.com used for?");
   await waitForRunToFinish(page, 120_000);
@@ -157,11 +157,10 @@ test.describe("accessibility", () => {
       };
 
       await check("landing", () => settle(page, "/"));
-      await check("chat-home", () => settle(page, "/chat"));
+      await check("work-home", () => settle(page, "/work"));
       await check("coding-home", () => settle(page, "/coding"));
-      await check("research-home", () => settle(page, "/research"));
       await check("research-format-menu", async () => {
-        await settle(page, "/research/new");
+        await settle(page, "/work/new?research=1");
         await page.getByRole("button", { name: /^Format: / }).click();
         await page.getByRole("menu", { name: "Format" }).waitFor();
       });
@@ -209,7 +208,7 @@ test.describe("accessibility", () => {
       await page.keyboard.press("Escape");
 
       await check("research-run-live", async () => {
-        await settle(page, "/research/new");
+        await settle(page, "/work/new?research=1");
         await sendPrompt(page, "What is example.com used for?");
         await page
           .getByRole("region", { name: "Research run" })
@@ -239,7 +238,7 @@ test.describe("accessibility", () => {
       await waitForRunToFinish(page, 60_000);
 
       await check("error-state", async () => {
-        await settle(page, "/chat/new");
+        await settle(page, "/work/new");
         await sendPrompt(page, "Please fail now.");
         await waitForRunToFinish(page);
       });
@@ -256,7 +255,7 @@ test.describe("accessibility", () => {
     const { context, page } = await openApp(browser, { width: 1280, height: 800 }, "light");
     // No transitions, so a style read right after blur is the unfocused style.
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await settle(page, "/chat/new");
+    await settle(page, "/work/new");
     const composer = page.locator("textarea.composer-input");
     await composer.waitFor();
 
@@ -331,7 +330,7 @@ test.describe("accessibility", () => {
   test("the reduced-motion preference turns motion off", async ({ browser }) => {
     const { context: app, page } = await openApp(browser, { width: 1280, height: 800 }, "light");
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await settle(page, "/chat/new");
+    await settle(page, "/work/new");
     await page.locator("textarea.composer-input").waitFor();
     const moving = await page.evaluate(() =>
       Array.from(document.querySelectorAll<HTMLElement>("#root *"))
