@@ -639,6 +639,12 @@ class ComputerActTool(Tool):
                 f"Look first: call computer_look with window {window.window_id}, "
                 "then act on an element it lists, with its state_id."
             )
+        if not state_id:
+            # Left out, as small models do: the window's latest state, which the
+            # last look or act showed the model. A wrong one is still refused
+            # below, and the driver refuses this one too if it is no longer the
+            # window's latest.
+            state_id = latest.state_id
         if latest.state_id != state_id:
             return ToolResult.failure(
                 "That state_id is not the window's latest. Call computer_look and "

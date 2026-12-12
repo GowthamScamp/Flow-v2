@@ -473,6 +473,23 @@ async def test_acting_before_looking_says_which_look_to_take() -> None:
     assert "Look first: call computer_look with window 10" in (result.error or "")
 
 
+async def test_a_left_out_state_id_is_the_latest_look_s() -> None:
+    # Small models drop state_id; the latest look is what they were shown.
+    desktop = FakeDesktop()
+    ctx = _ctx(desktop, act=[10], look=[10])
+    _, look, act = _tools()
+    seen = await _looked(ctx, look)
+
+    acted = await act.execute({"window": "10", "action": "click", "element": 1}, ctx)
+    # The window changed since, behind Flow's back: the driver still refuses.
+    desktop.latest["10"] = "changed"
+    refused = await act.execute({"window": "10", "action": "click", "element": 1}, ctx)
+
+    assert acted.ok, acted.error
+    assert desktop.acts[0]["state_id"] == seen and len(desktop.acts) == 1
+    assert not refused.ok
+
+
 async def test_the_budget_and_a_window_that_never_changes_stop_the_run() -> None:
     desktop = FakeDesktop()
     ctx = _ctx(desktop, act=[10], look=[10])
