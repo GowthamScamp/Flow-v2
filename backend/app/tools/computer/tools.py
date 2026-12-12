@@ -633,7 +633,13 @@ class ComputerActTool(Tool):
         window, app = resolved
         state_id = str(args.get("state_id") or "").strip()
         latest = self._memory.states.get(window.window_id)
-        if latest is None or latest.state_id != state_id:
+        if latest is None:
+            # Small models act before looking; say what to call, with what.
+            return ToolResult.failure(
+                f"Look first: call computer_look with window {window.window_id}, "
+                "then act on an element it lists, with its state_id."
+            )
+        if latest.state_id != state_id:
             return ToolResult.failure(
                 "That state_id is not the window's latest. Call computer_look and "
                 "act on what it shows now."

@@ -460,6 +460,19 @@ async def test_a_stale_state_is_refused() -> None:
     assert not missing.ok and desktop.acts == []
 
 
+async def test_acting_before_looking_says_which_look_to_take() -> None:
+    desktop = FakeDesktop()
+    ctx = _ctx(desktop, act=[10], look=[10])
+    _, _, act = _tools()
+
+    result = await act.execute(
+        {"window": "notepad", "action": "type", "text": "hi"}, ctx
+    )
+
+    assert not result.ok and desktop.acts == []
+    assert "Look first: call computer_look with window 10" in (result.error or "")
+
+
 async def test_the_budget_and_a_window_that_never_changes_stop_the_run() -> None:
     desktop = FakeDesktop()
     ctx = _ctx(desktop, act=[10], look=[10])
