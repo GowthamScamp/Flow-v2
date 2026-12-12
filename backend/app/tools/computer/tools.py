@@ -182,6 +182,40 @@ def _failure(exc: Exception) -> ToolResult:
     return ToolResult.failure(str(exc) or type(exc).__name__)
 
 
+def _named_window(
+    windows: list[WindowRef], wanted: str
+) -> WindowRef | ToolResult | None:
+    """The one open window of the app ``wanted`` names, as computer_apps lists it.
+
+    Small models often give the app's name where the window's id goes
+    ("notepad" for "1"). Only the name computer_apps already shows is matched,
+    never a title, and the window found is identified and decided on exactly as
+    one given by its id.
+    """
+
+    from ...access.apps import UnsupportedPlatform, WindowGone
+
+    name = wanted.lower().removesuffix(".exe")
+    if not name:
+        return None
+    found: list[WindowRef] = []
+    for window in windows[:60]:
+        if window.hwnd is None:
+            continue
+        try:
+            label = identify_app(window.hwnd).label
+        except (WindowGone, UnsupportedPlatform):
+            continue
+        if label.lower() == name:
+            found.append(window)
+    if len(found) > 1:
+        ids = ", ".join(window.window_id for window in found[:8])
+        return ToolResult.failure(
+            f"{wanted[:20]} has {len(found)} windows: {ids}. Give one of these ids."
+        )
+    return found[0] if found else None
+
+
 async def _resolve(
     ctx: ToolContext, desktop: Desktop, window_id: str
 ) -> tuple[WindowRef, AppIdentity] | ToolResult:
@@ -196,10 +230,15 @@ async def _resolve(
     except DriverError as exc:
         return _failure(exc)
     window = next((w for w in windows if w.window_id == wanted), None)
+    if window is None:
+        named = _named_window(windows, wanted)
+        if isinstance(named, ToolResult):
+            return named
+        window = named
     if window is None or window.hwnd is None:
         return ToolResult.failure(
-            f"There is no window {wanted[:20]} now. Call computer_apps for the "
-            "open windows."
+            f"There is no window {wanted[:20]} now. Give a window's id: the "
+            "number before the colon in computer_apps."
         )
     try:
         app = identify_app(window.hwnd)

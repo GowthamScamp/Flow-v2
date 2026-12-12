@@ -366,6 +366,41 @@ async def test_a_blocklisted_app_is_refused_without_looking() -> None:
     assert ctx.current_decision == "denied"
 
 
+async def test_a_window_named_by_its_app_is_that_app_s_one_window() -> None:
+    # Small models write "notepad" where computer_apps' id "10" belongs.
+    desktop = FakeDesktop()
+    approvals = Approvals()
+    ctx = _ctx(desktop, approvals, look=[10], act=[20])
+    _, look, act = _tools()
+
+    by_name = await look.execute({"window": "notepad"}, ctx)
+    by_exe = await look.execute({"window": "Notepad.exe"}, ctx)
+    # Named, a refused app is refused as it is by its id.
+    refused = await act.execute(
+        {"window": "WindowsTerminal", "action": "click", "element": 1}, ctx
+    )
+    # Only the name computer_apps shows: a hidden title finds nothing.
+    by_title = await look.execute({"window": "Bank - Edge"}, ctx)
+
+    assert by_name.ok and (by_name.details or {}).get("window") == "10"
+    assert by_exe.ok and (by_exe.details or {}).get("window") == "10"
+    assert not refused.ok and desktop.acts == [] and approvals.requests == []
+    assert not by_title.ok and "number before the colon" in (by_title.error or "")
+    assert desktop.looks == 2
+
+
+async def test_an_app_with_several_windows_needs_the_id() -> None:
+    desktop = FakeDesktop()
+    desktop.windows.append(WindowRef("11", 100, 10, "Notepad", "todo.txt - Notepad"))
+    ctx = _ctx(desktop, look=[10])
+    _, look, _ = _tools()
+
+    result = await look.execute({"window": "notepad"}, ctx)
+
+    assert not result.ok and desktop.looks == 0
+    assert "notepad has 2 windows: 10, 11" in (result.error or "")
+
+
 async def test_a_permission_mode_that_denies_computer_use_refuses_all() -> None:
     desktop = FakeDesktop()
     ctx = _ctx(desktop, act=[10], look=[10])
