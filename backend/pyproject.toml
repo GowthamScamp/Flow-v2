@@ -56,6 +56,11 @@ dependencies = [
     # for library ingest and report export.
     "trafilatura==2.3.1",
     "python-docx==1.2.0",
+    # Work's Office tools (3.0, P3.4): Excel and PowerPoint files, imported on
+    # first use only (app/tools/office/formats.py). Approved by the owner
+    # 2026-12-12. Both MIT; python-pptx brings XlsxWriter (BSD-2-Clause).
+    "openpyxl==3.1.5",
+    "python-pptx==1.0.2",
 ]
 
 [project.optional-dependencies]

@@ -11,3 +11,4 @@ qa-artifacts/
 **/.runs/
 frontend/src/api/generated.ts
 frontend/src/api/openapi.generated.json
+desktop/.cache/

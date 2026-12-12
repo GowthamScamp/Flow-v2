@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import json
 import os
 import subprocess
@@ -227,6 +226,92 @@ async def test_writing_a_word_file_with_an_edit_grant(tmp_path: Path) -> None:
     assert "Sales were **up** this week." in (read.output or "")
 
 
+async def test_writing_and_reading_an_excel_workbook(tmp_path: Path) -> None:
+    ctx, approvals = context(tmp_path, "edit")
+    path = tmp_path / "sales.xlsx"
+    content = "\n".join(
+        [
+            "# Sales",
+            "| Region | Sales |",
+            "| --- | --- |",
+            "| North | 12 |",
+            "| South | 3.5 |",
+            "# Notes",
+            "Checked on **Friday**.",
+        ]
+    )
+
+    result = await OfficeWriteTool().execute(
+        {"path": str(path), "content": content}, ctx
+    )
+
+    assert result.ok, result.error
+    assert approvals.requests == []
+    import openpyxl
+
+    workbook = openpyxl.load_workbook(path)
+    assert workbook.sheetnames == ["Sales", "Notes"]
+    sales = workbook["Sales"]
+    assert [cell.value for cell in sales[1]] == ["Region", "Sales"]
+    assert sales["B2"].value == 12 and sales["B3"].value == 3.5
+    assert workbook["Notes"]["A1"].value == "Checked on Friday."
+
+    # What office_write makes, office_read gives back.
+    read = await OfficeReadTool().execute({"path": str(path)}, ctx)
+    assert read.ok, read.error
+    lines = (read.output or "").splitlines()
+    assert lines[0].startswith(f"Excel workbook {_real(path)}")
+    for line in ("## Sales", "| Region | Sales |", "| North | 12 |", "## Notes"):
+        assert line in lines, line
+
+
+async def test_writing_and_reading_a_powerpoint_deck(tmp_path: Path) -> None:
+    ctx, approvals = context(tmp_path, "edit")
+    path = tmp_path / "plan.pptx"
+    content = "\n".join(
+        [
+            "# Plan",
+            "- Ship on Friday",
+            "  - Tell the team",
+            "# Risks",
+            "| Risk | Owner |",
+            "| --- | --- |",
+            "| Late | Ann |",
+        ]
+    )
+
+    result = await OfficeWriteTool().execute(
+        {"path": str(path), "content": content}, ctx
+    )
+
+    assert result.ok, result.error
+    assert approvals.requests == []
+    import pptx
+
+    deck = pptx.Presentation(str(path))
+    slides = list(deck.slides)
+    titles = [slide.shapes.title.text for slide in slides if slide.shapes.title]
+    assert titles == ["Plan", "Risks"]
+    body = slides[0].placeholders[1].text_frame.paragraphs
+    assert [(p.text, p.level) for p in body] == [
+        ("Ship on Friday", 0),
+        ("Tell the team", 1),
+    ]
+
+    read = await OfficeReadTool().execute({"path": str(path)}, ctx)
+    assert read.ok, read.error
+    lines = (read.output or "").splitlines()
+    assert lines[0].startswith(f"PowerPoint presentation {_real(path)}")
+    for line in (
+        "# Plan",
+        "- Ship on Friday",
+        "  - Tell the team",
+        "# Risks",
+        "- Late | Ann",
+    ):
+        assert line in lines, line
+
+
 async def test_an_existing_file_is_replaced_only_when_asked(tmp_path: Path) -> None:
     path = make_docx(tmp_path / "plan.docx")
     ctx, _ = context(tmp_path, "edit")
@@ -393,14 +478,12 @@ async def test_edit_changes_only_word_files(tmp_path: Path) -> None:
     assert approvals.requests == []
 
 
-@pytest.mark.skipif(
-    importlib.util.find_spec("openpyxl") is not None
-    or importlib.util.find_spec("pptx") is not None,
-    reason="openpyxl or python-pptx is installed",
-)
 async def test_excel_and_powerpoint_say_their_library_is_missing(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # As in a build without them: importing a module set to None fails.
+    monkeypatch.setitem(sys.modules, "openpyxl", None)
+    monkeypatch.setitem(sys.modules, "pptx", None)
     (tmp_path / "book.xlsx").write_bytes(b"PK\x03\x04 not really")
     ctx, approvals = context(tmp_path, "edit")
 

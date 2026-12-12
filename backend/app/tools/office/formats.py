@@ -1,10 +1,10 @@
 """Which files the Office tools handle, and the libraries each one needs.
 
-Word files use python-docx, which ships with Flow. Excel needs openpyxl and
-PowerPoint python-pptx, which are not installed yet (they wait on the owner's
-approval): each is imported on first use, by name, so Flow starts and runs
-without them, and a call that needs one says plainly that it is missing.
-PDFs are read with pypdf, in research's bounded worker process.
+Word files use python-docx, Excel openpyxl and PowerPoint python-pptx, all of
+which ship with Flow (the last two since 2026-12-12). Each is imported on first
+use, by name, so Flow starts without loading them; a build or checkout without
+one says plainly that it is missing. PDFs are read with pypdf, in research's
+bounded worker process.
 """
 
 from __future__ import annotations
@@ -41,11 +41,11 @@ LABELS: dict[OfficeKind, str] = {
 _PACKAGES: dict[OfficeKind, tuple[str, str]] = {
     "xlsx": (
         "openpyxl",
-        "Excel files need the openpyxl package, which is not installed yet.",
+        "Excel files need the openpyxl package, which is not installed here.",
     ),
     "pptx": (
         "pptx",
-        "PowerPoint files need the python-pptx package, which is not installed yet.",
+        "PowerPoint files need the python-pptx package, which is not installed here.",
     ),
 }
 

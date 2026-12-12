@@ -190,7 +190,7 @@ Pi has no approvals or sandbox by design, and those are what Flow adds.
 - Create and read `.docx` (python-docx, already in Flow), `.xlsx` (openpyxl) and `.pptx` (python-pptx). Read PDFs (pypdf, already in Flow).
 - New files go into a granted folder or the Flow Workspace and appear in **Outputs**.
 - Files made from web or email content get Mark-of-the-Web.
-- `openpyxl` and `python-pptx` are new dependencies, asked for when Phase 3 starts.
+- `openpyxl` and `python-pptx` are new dependencies, asked for when Phase 3 starts. Approved and added 2026-12-12 (`openpyxl` 3.1.5, `python-pptx` 1.0.2).
 
 **D3b — Skills.**
 

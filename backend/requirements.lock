@@ -13,6 +13,7 @@ click==8.4.2
 colorama==0.4.6
 courlan==1.4.0
 dateparser==1.4.3
+et_xmlfile==2.0.0
 fastapi==0.139.2
 fastembed==0.9.1
 filelock==4.2.4
@@ -38,6 +39,7 @@ mmh3==5.2.1
 networkx==3.7
 numpy==2.5.1
 onnxruntime==1.27.0
+openpyxl==3.1.5
 packaging==26.3
 pathspec==1.1.1
 pillow==13.0.0
@@ -50,6 +52,7 @@ pypdf==6.21.4
 python-dateutil==2.9.0.post0
 python-docx==1.2.0
 python-dotenv==1.2.2
+python-pptx==1.0.2
 pytz==2026.5
 pywin32==312; sys_platform == "win32"
 pywinpty==3.0.5; sys_platform == "win32"
@@ -85,3 +88,4 @@ uvicorn[standard]==0.51.0
 watchfiles==1.2.0
 websockets==16.1.1
 win32_setctime==1.2.0; sys_platform == "win32"
+XlsxWriter==3.3.5

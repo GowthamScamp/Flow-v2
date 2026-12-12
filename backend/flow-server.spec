@@ -110,6 +110,11 @@ a = Analysis(
         "encodings.idna",
         # Runtime-selected credential and document backends.
         "pypdf",
+        # Work's Office tools import these by name on first use
+        # (app/tools/office/formats.py), out of PyInstaller's sight. Named
+        # here, their contrib hooks collect the rest (python-pptx's templates).
+        "openpyxl",
+        "pptx",
         # Semantic memory. `qdrant_client` and the ONNX stack are imported
         # inside functions so the app starts without them, which also keeps
         # them out of PyInstaller's reach unless named here.
