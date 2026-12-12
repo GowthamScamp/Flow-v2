@@ -11,7 +11,7 @@ import { ensureSeeded, openApp } from "../support/app";
 
 const WIDTHS = [360, 600, 820, 1024, 1280, 1920];
 const HEIGHTS = [600, 800, 1080];
-const SCREENS = ["/chat/new", "/research/new", "/coding/new", "/?settings=appearance"];
+const SCREENS = ["/work/new", "/work/new?research=1", "/coding/new", "/?settings=appearance"];
 
 test.describe("fits any window", () => {
   test.beforeEach(async ({ request }) => {

@@ -19,7 +19,7 @@ const CONFIGURABLE = [
   "Command palette",
   "Toggle conversation sidebar",
   "Show tool output",
-  "New conversation",
+  "New task or session",
   "Toggle artifact panel",
   "Collapse or expand searching and thinking",
 ];
@@ -54,7 +54,7 @@ test.describe("keyboard shortcuts", () => {
     );
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     try {
-      await page.goto("/chat/new");
+      await page.goto("/work/new");
       const composer = page.locator("textarea.composer-input");
       await composer.waitFor();
 
@@ -154,14 +154,15 @@ test.describe("keyboard shortcuts", () => {
       await page.keyboard.press("Control+J");
       await expect(artifacts).toBeHidden();
 
-      // Ctrl+N starts a new conversation, even from the composer.
+      // Ctrl+N starts a new task, even from the composer.
       await composer.focus();
       await page.keyboard.press("Control+N");
-      await expect(page).toHaveURL(/\/chat\/new$/);
+      await expect(page).toHaveURL(/\/work\/new$/);
       await expect(page.locator(".user-message")).toHaveCount(0);
 
-      // In Research, Ctrl+J opens the runtime panel.
-      await page.goto("/research/new");
+      // In Code, Ctrl+J opens the runtime panel. Work, Research included,
+      // has none: there the key opens the Output tab, as checked above.
+      await page.goto("/coding/new");
       await page.locator("textarea.composer-input").waitFor();
       await focusPage(page);
       const runtime = page.getByRole("region", { name: "Runtime output" });

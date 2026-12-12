@@ -20,9 +20,9 @@ const PERIODS: { value: UsagePeriod; label: string }[] = [
 ];
 
 const MODE_LABELS: Record<UsageMode, string> = {
-  chat: "Chat",
-  coding: "Coding",
-  research: "Research",
+  chat: "Work",
+  coding: "Code",
+  research: "Research (Work)",
 };
 
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });

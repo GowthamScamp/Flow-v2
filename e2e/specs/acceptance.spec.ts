@@ -95,7 +95,7 @@ async function openCard(card: Locator): Promise<void> {
 }
 
 async function sessionId(page: Page): Promise<string> {
-  const match = /\/(chat|coding|research)\/([^/]+)$/.exec(new URL(page.url()).pathname);
+  const match = /\/(work|chat|coding|research)\/([^/]+)$/.exec(new URL(page.url()).pathname);
   if (!match || match[2] === "new") throw new Error(`no conversation in ${page.url()}`);
   return match[2];
 }
@@ -107,7 +107,7 @@ test.describe("acceptance (scripted model)", () => {
 
   test("chat: edit an early message into a navigable branch", async ({ browser }) => {
     const { context, page } = await openApp(browser, { width: 1280, height: 800 }, "light");
-    await page.goto("/chat/new");
+    await page.goto("/work/new");
     await sendPrompt(page, "First question about apples.");
     await waitForRunToFinish(page);
     await sendPrompt(page, "Second question about pears.");
@@ -159,7 +159,7 @@ test.describe("acceptance (scripted model)", () => {
     });
     try {
       const { context, page } = await openApp(browser, { width: 1280, height: 800 }, "light");
-      await page.goto("/chat/new");
+      await page.goto("/work/new");
       await page.locator("textarea.composer-input").waitFor();
       await page.locator('input[type="file"][aria-label="Attach files"]').setInputFiles([
         { name: "figures.pdf", mimeType: "application/pdf", buffer: pdf("Quarterly figures") },
@@ -204,7 +204,7 @@ test.describe("acceptance (scripted model)", () => {
       { width: 1280, height: 800 },
       "light",
     );
-    await page.goto("/chat/new");
+    await page.goto("/work/new");
     await page.locator("textarea.composer-input").waitFor();
     await page
       .locator('input[type="file"][aria-label="Attach files"]')
@@ -224,13 +224,13 @@ test.describe("acceptance (scripted model)", () => {
     request,
   }) => {
     const { context, page } = await openApp(browser, { width: 1280, height: 800 }, "light");
-    await page.goto("/chat/new");
+    await page.goto("/work/new");
     await sendPrompt(page, "Remember the word xylophonic for later.");
     await waitForRunToFinish(page);
     const id = await sessionId(page);
 
     // Another conversation, so the search has to find the old one.
-    await page.goto("/chat/new");
+    await page.goto("/work/new");
     await sendPrompt(page, "Something unrelated.");
     await waitForRunToFinish(page);
 
@@ -240,7 +240,7 @@ test.describe("acceptance (scripted model)", () => {
       .or(page.locator('section[aria-label="Search results"]'));
     await expect(results.first()).toContainText("xylophonic");
     await results.first().locator("mark", { hasText: "xylophonic" }).first().click();
-    await expect(page).toHaveURL(new RegExp(`/chat/${id}$`));
+    await expect(page).toHaveURL(new RegExp(`/work/${id}$`));
 
     await page.getByRole("button", { name: "Conversation settings" }).click();
     const dialog = page.getByRole("dialog");
@@ -387,7 +387,7 @@ test.describe("acceptance (scripted model)", () => {
         await expect(second.page.locator(".pending-reply")).toHaveCount(0);
 
         // A chat touches no files, so it has nothing to wait for.
-        await chat.page.goto("/chat/new");
+        await chat.page.goto("/work/new");
         await sendPrompt(chat.page, "Say hello.");
         await waitForRunToFinish(chat.page, 30_000);
         await expect(chat.page.locator(".markdown-message").first()).toBeVisible();
@@ -520,7 +520,7 @@ test.describe("acceptance (scripted model)", () => {
       { width: 1280, height: 800 },
       "light",
     );
-    await page.goto("/chat/new");
+    await page.goto("/work/new");
     await sendPrompt(page, "A chat to come back to.");
     await waitForRunToFinish(page);
     const chat = page.url();
@@ -528,16 +528,14 @@ test.describe("acceptance (scripted model)", () => {
     const modes = page.getByRole("navigation", { name: "Modes" });
     await modes.getByRole("button", { name: "Code" }).click();
     await expect(page).toHaveURL(/\/coding/);
-    await modes.getByRole("button", { name: "Research" }).click();
-    await expect(page).toHaveURL(/\/research/);
-    await modes.getByRole("button", { name: "Home" }).click();
+    await page.goto("/");
     await expect(page).toHaveURL(/\/$/);
 
-    // Chat returns to the conversation it was showing.
+    // Work returns to the task it was showing.
     await page.goto("/coding");
     await page
       .getByRole("navigation", { name: "Modes" })
-      .getByRole("button", { name: "Chat" })
+      .getByRole("button", { name: "Work" })
       .click();
     await expect(page).toHaveURL(chat);
     await expect(page.getByText("A chat to come back to.")).toBeVisible();
@@ -551,7 +549,7 @@ test.describe("acceptance (scripted model)", () => {
     await page.keyboard.press("Escape");
 
     await page.getByRole("button", { name: "Back to mode home" }).click();
-    await expect(page).toHaveURL(/\/chat$/);
+    await expect(page).toHaveURL(/\/work$/);
     expect(problems.filter((problem) => problem.kind === "pageerror")).toEqual([]);
     await context.close();
   });
@@ -686,7 +684,7 @@ test.describe("acceptance (scripted model)", () => {
       { width: 1280, height: 800 },
       "light",
     );
-    await page.goto("/research/new");
+    await page.goto("/work/new?research=1");
     await page.locator("textarea.composer-input").waitFor();
     // The answer sits deep in the file: past what a first read shows.
     const notes = `Pilot review.\n${"Background on the support desk. ".repeat(60)}\nThe pilot cut ticket volume by 18 percent in the third quarter.\n`;
@@ -750,7 +748,7 @@ test.describe("acceptance (scripted model)", () => {
       "light",
     );
     try {
-      await page.goto("/research/new");
+      await page.goto("/work/new?research=1");
       await page.locator("textarea.composer-input").waitFor();
       await page.locator('input[type="file"][aria-label="Attach files"]').setInputFiles([
         {
@@ -795,7 +793,7 @@ test.describe("acceptance (scripted model)", () => {
       "light",
     );
     try {
-      await page.goto("/research/new");
+      await page.goto("/work/new?research=1");
       await page.locator("textarea.composer-input").waitFor();
       const before = (await (await request.get(`${SEARCH_BASE_URL}/calls`)).json()) as unknown[];
       await sendPrompt(page, "What is example.com used for?");
@@ -815,7 +813,7 @@ test.describe("acceptance (scripted model)", () => {
       await page.getByRole("button", { name: "Web search: Ask" }).click();
       await page.getByRole("menuitemradio", { name: /^Off/ }).click();
       await expect(page.getByRole("button", { name: "Web search: Off" })).toBeVisible();
-      await page.goto("/research/new");
+      await page.goto("/work/new?research=1");
       await page.locator("textarea.composer-input").waitFor();
       await page.locator('input[type="file"][aria-label="Attach files"]').setInputFiles([
         {
@@ -839,7 +837,7 @@ test.describe("acceptance (scripted model)", () => {
     }
   });
 
-  test("research: the Mode menu picks Deep, which writes a report", async ({
+  test("research: the Research menu picks Deep, which writes a report", async ({
     browser,
     request,
   }) => {
@@ -849,17 +847,17 @@ test.describe("acceptance (scripted model)", () => {
       { width: 1280, height: 800 },
       "light",
     );
-    await page.goto("/research/new");
+    await page.goto("/work/new?research=1");
     await page.locator("textarea.composer-input").waitFor();
     // Claude-style menus: each choice says what it does; the keyboard works.
-    const mode = page.getByRole("button", { name: /^Mode: / });
+    const mode = page.getByRole("button", { name: /^Research: / });
     await mode.click();
-    const menu = page.getByRole("menu", { name: "Mode" });
+    const menu = page.getByRole("menu", { name: "Research" });
     await expect(menu.getByRole("menuitemradio", { name: /Deep/ })).toContainText(
       "Plans the question, searches in rounds and writes a cited report",
     );
     await menu.getByRole("menuitemradio", { name: /Deep/ }).click();
-    await expect(page.getByRole("button", { name: "Mode: Deep" })).toBeFocused();
+    await expect(page.getByRole("button", { name: "Research: Deep" })).toBeFocused();
     // The format follows the mode: Deep writes a report.
     await expect(page.getByRole("button", { name: "Format: Report" })).toBeVisible();
 

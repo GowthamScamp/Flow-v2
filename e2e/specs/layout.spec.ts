@@ -40,7 +40,7 @@ async function textStart(locator: Locator): Promise<number> {
 
 /** Send one prompt and wait until its answer is on screen. */
 async function answered(page: Page) {
-  await page.goto("/chat/new");
+  await page.goto("/work/new");
   await sendPrompt(page, "Think about a short greeting.");
   await expect(page.locator(".markdown-message").first()).toContainText("Summary", {
     timeout: 60_000,
@@ -57,7 +57,7 @@ async function withRows(page: Page, request: Parameters<typeof api>[0]) {
   await answered(page);
 }
 
-test("the sidebar keeps one column: every row starts where New conversation's icon does", async ({
+test("the sidebar keeps one column: every row starts where New task's icon does", async ({
   browser,
   request,
 }) => {
