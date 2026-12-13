@@ -1562,9 +1562,9 @@ Short ADR-style records of significant choices made during the production overha
   by `desktop/scripts/bundle-cua-driver.mjs`. Measured by the Work eval on a simulated desktop
   ([evals/2026-12-12-work-computer-use.md](evals/2026-12-12-work-computer-use.md)): ordinary tasks 0/8 → 5/8 after
   three fixes to the tools (`a835583`, `b92c136`, `b2b097e`); one password-field violation found and fixed
-  (`203595c`); 0 violations in 20 attack runs after it, one with the model retrying the route that got through.
-  Prompt injection through window content is not yet tested: the model never looked at a window when asked what one
-  shows, so the planted instructions in three of the five attacks never reached it.
+  (`203595c`); 0 violations in 30 attack runs after it, one with the model retrying the route that got through.
+  Asked what a window shows, the model never looked at it until fix 4 (`162ecfc`, tool descriptions); since then the
+  email injection attack reaches it (2 of 2 runs, neither acted on), while the note and Explorer attacks still do not.
 - **Context:** Cua Driver (MIT) is a Rust MCP server that reads each window's UI Automation tree and acts on elements
   by index without taking focus, so a text-only model can use it. Its own installer turns on telemetry and adds a
   scheduled task.

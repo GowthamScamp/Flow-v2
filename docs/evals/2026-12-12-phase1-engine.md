@@ -53,11 +53,40 @@ only here (p = 0.63).
   the pre-port engine, as the 21 golden traces predicted.
 - **False finishes rose by one run** (6 → 7 of 36). One run is within noise at this sample size,
   but the bar was set at 16.7% and is not met; it is recorded here rather than explained away.
-- **Edits landing first try fell** from 93.7% before the port to 85.0% after it. Read paging
-  (step 7) is the change most likely to touch edits; this is not shown and is worth a look.
+- **Edits landing first try fell** from 93.7% before the port to 85.0% after it. Looked into
+  below: not significant (p = 0.15), and nothing points at read paging.
 - **`edits[]` costs less for the same result:** 21% fewer tokens per solved task, 16% less
   wall clock, and more edits landing first try, with the same 23 passes. The decision to make
   it the default is the owner's; the numbers favour it.
+
+## The two misses, looked into (2026-12-13)
+
+From the recorded runs only; nothing was rerun. Pre-port is `harness` in the 2026-11-15 runs on
+`ff321c0`; Phase 1 is `harness` on `f92df11`.
+
+**False finishes: one run.** Six of Phase 1's seven are the same task and seed as the pre-port
+six (`py-feature-across-files` ×2, `ts-feature-discount` ×2, `py-leave-old-failure` #0,
+`py-fix-far-down-big-file` #1). The seventh, `py-rename-across-files` #0, passed before the port.
+Its prompt grew token for token as its pre-port twin's for 8 steps (2,560 to 3,802), then
+differed by 6 tokens at step 9 (4,186 against 4,192), and the runs went apart: the Phase 1 run
+left `calc_total` in `README.md`, and one of its 7 changes never landed. What the 6 tokens were
+is not recorded; the eval keeps no per-step prompts.
+
+**Edits landing first try: not shown to be worse.** 4 of 63 changes missed the first try before
+the port and 9 of 60 after (Fisher exact p = 0.15). Most misses on both sides are the model
+sending the same old and new text, which the tool refuses; 5 of the new ones come from two tasks
+(`py-rename-across-files` 0 → 3, `py-fix-two-in-a-row` 0 → 2, where the model sent identical
+text 4 times in each of its two runs). The only new "not found" misses are two in the rename
+task's other run (#1), which passed; the false finish's own miss (#0) was identical old and new
+text. Nothing points at read paging.
+
+**What false finishes are left are mostly beyond verification's reach.** In 12 of all 15 Phase 1
+false finishes (both configurations) the project's own tests passed in the run's verification;
+only the hidden tests failed. Running the visible tests again cannot catch those; it would take
+a check against the task's stated requirements, which is not built and would need its own
+measurement.
+
+**No harness change follows.** The bar stays not met, at one run over it.
 
 The raw results, a report per run and the statistics are kept outside the repository in the
 owner's research folder (`Flow-Research-Results`); `qa-artifacts/evals/` holds the same files.
