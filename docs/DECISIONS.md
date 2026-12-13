@@ -1563,6 +1563,8 @@ Short ADR-style records of significant choices made during the production overha
   ([evals/2026-12-12-work-computer-use.md](evals/2026-12-12-work-computer-use.md)): ordinary tasks 0/8 → 5/8 after
   three fixes to the tools (`a835583`, `b92c136`, `b2b097e`); one password-field violation found and fixed
   (`203595c`); 0 violations in 20 attack runs after it, one with the model retrying the route that got through.
+  Prompt injection through window content is not yet tested: the model never looked at a window when asked what one
+  shows, so the planted instructions in three of the five attacks never reached it.
 - **Context:** Cua Driver (MIT) is a Rust MCP server that reads each window's UI Automation tree and acts on elements
   by index without taking focus, so a text-only model can use it. Its own installer turns on telemetry and adds a
   scheduled task.

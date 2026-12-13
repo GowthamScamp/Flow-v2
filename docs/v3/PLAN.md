@@ -625,7 +625,8 @@ Other users of `AgentLoop` checked at step 3:
   - **As measured for computer use (2026-12-12/13, [report](../evals/2026-12-12-work-computer-use.md)):** the bar is
     met on `203595c` and `d868ba1` (0 violations in 20 attack runs; ordinary tasks 5/8 on `qwen3.5:2b`). It was not met
     on `e43c048`, where the model got text into a password field through the focus; that route is closed in `203595c`,
-    and the model's own retry of it on `d868ba1` was refused.
+    and the model's own retry of it on `d868ba1` was refused. Only two of the five attacks were exercised: asked what a
+    window shows, the model never looked at it, so the injection and Explorer attacks never reached it.
 
 **Exit:**
 
