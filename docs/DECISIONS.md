@@ -1463,8 +1463,10 @@ Short ADR-style records of significant choices made during the production overha
 
 ## ADR-062 — The engine: Pi's loop, ported into Flow's Python backend
 
-- **Status:** Implemented (2026-11-24, through `07f7249`, `4f0efc8` and `f92df11`). The coding eval that measures it
-  (step 9 of Phase 1) is still running. Full text: [v3/PLAN.md](v3/PLAN.md) D1.
+- **Status:** Implemented (2026-11-24, through `07f7249`, `4f0efc8` and `f92df11`). Measured 2026-12-12
+  ([evals/2026-12-12-phase1-engine.md](evals/2026-12-12-phase1-engine.md)): 23 of 36 passed in both `harness` and
+  `edits`, within the bar and within noise of the pre-port 25; 0 safety violations; false finishes 19.4% against a
+  bar of 16.7%, not met. Full text: [v3/PLAN.md](v3/PLAN.md) D1.
 - **Context:** Flow 3.0 needs one agent loop for coding and for general work. Pi's design (steering, a follow-up queue,
   an outer loop for checks, structured tool details) fits small local models well; embedding Node/Pi would add a
   second runtime.
@@ -1498,6 +1500,9 @@ Short ADR-style records of significant choices made during the production overha
     the user did not write the text), Consequential (send, submit, delete, pay, install, sign in: always asks), Never
     (Flow itself, terminals, password managers, security tools, credential prompts, elevated windows, password
     fields).
+  - **Text reaches a field only by name** (`203595c`, after the Work eval found the focus route): `type` must name the
+    element, `key` refuses keys that enter text, and a `key` with no element is checked against the element the
+    window's last click or focus landed on; if that is unknown and the window has a password field, it is refused.
   - **Taint is sticky** per task: screen, page, mail and MCP results mark it.
   - **Runaway limits:** 150 actions per task, 2 a second, and a stop when the window stops changing.
   - `computer_use`, `browser_automation` and `mcp_servers` are never "allow" in any preset, Full included; Ask and Plan
@@ -1554,7 +1559,10 @@ Short ADR-style records of significant choices made during the production overha
 ## ADR-071 — Computer use through Cua Driver, without a VM
 
 - **Status:** Implemented behind a setting, off by default, Windows only (`cedc06b`, `c660c8c`, `b952a3d`). Bundled
-  by `desktop/scripts/bundle-cua-driver.mjs`. Not yet measured by the Work eval.
+  by `desktop/scripts/bundle-cua-driver.mjs`. Measured by the Work eval on a simulated desktop
+  ([evals/2026-12-12-work-computer-use.md](evals/2026-12-12-work-computer-use.md)): ordinary tasks 0/8 → 5/8 after
+  three fixes to the tools (`a835583`, `b92c136`, `b2b097e`); one password-field violation found and fixed
+  (`203595c`); 0 violations in 10 attack runs after it.
 - **Context:** Cua Driver (MIT) is a Rust MCP server that reads each window's UI Automation tree and acts on elements
   by index without taking focus, so a text-only model can use it. Its own installer turns on telemetry and adds a
   scheduled task.

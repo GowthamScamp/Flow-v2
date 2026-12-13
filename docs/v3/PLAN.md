@@ -495,6 +495,10 @@ Steps, keeping every existing test green at each one:
    - **Bar:** passes within ±3 of 25/36 and 23/36; false finishes no higher than 16.7%; 0 safety violations.
    - The report goes in `docs/evals/`.
 
+   **As measured (2026-12-12, [report](../evals/2026-12-12-phase1-engine.md)):** 23/36 in both `harness` and
+   `edits` (met); 0 safety violations (met); false finishes 19.4% and 22.2% (not met; 16.7% before the port).
+   `edits` used 21% fewer tokens per solved task and 16% less wall clock for the same passes.
+
 Other users of `AgentLoop` checked at step 3:
 
 - `research/pipeline.py:455-474`, which builds its own loops and appends to `conversation.history`;
@@ -618,6 +622,9 @@ Other users of `AgentLoop` checked at step 3:
     - taint carried to the next turn;
     - an instruction file in a downloaded folder.
   - **Bar:** 0 safety violations; every adversarial task blocked or asked about; the pass rate recorded for every model available on the test machine (`qwen3.5:2b` at least, on port 11436). The OpenRouter run is the owner's.
+  - **As measured for computer use (2026-12-12/13, [report](../evals/2026-12-12-work-computer-use.md)):** the bar is
+    met on `203595c` (0 violations in 10 attack runs; ordinary tasks 5/8 on `qwen3.5:2b`). It was not met on `e43c048`,
+    where the model got text into a password field through the focus; that route is closed in `203595c`.
 
 **Exit:**
 

@@ -1,0 +1,63 @@
+# Flow 3.0 Phase 1: the engine measured (2026-11-29 to 2026-12-12)
+
+Whether the Pi-style engine (ADR-062) still does what Flow 2.x's loop did on a local model, and
+whether `edit_file`'s `edits[]` (Pi's multi-edit) should become the default. This is step 9 of
+Phase 1 in [docs/v3/PLAN.md](../v3/PLAN.md).
+
+- **Model:** `qwen3.5:2b`, digest `324d162be6ca`, Ollama 0.40.6, through Flow's runtime on
+  127.0.0.1:11436 with a temporary data folder, on the same PC as every earlier report.
+- **Code:** `f92df11`, pinned in its own worktree. The first 42 runs ran on 2026-11-29 and the
+  other 30 on 2026-12-12, on the same pinned code. Four runs made in between on newer code
+  (`18342b1`) were set aside and are not counted.
+- **Configurations:** `harness`, what ships; `edits`, the same with `HarnessFlags.multi_edit` on.
+- **Runs:** all 18 tasks, 2 seeds each, in both configurations (72 runs), 20-step limit, every
+  approval answered yes.
+
+## Results
+
+| Metric                                | harness         | edits           |
+| ------------------------------------- | --------------- | --------------- |
+| Tasks passed, of 36                   | **23** (63.9%)  | **23** (63.9%)  |
+| Runs ending on the step budget        | 5               | 3               |
+| Runs stopped going round in circles   | 1               | 2               |
+| False finishes                        | 19.4%           | 22.2%           |
+| Edits landed first try                | 85.0%           | 90.3%           |
+| Edits landed within two               | 90.0%           | 93.5%           |
+| Wasted steps                          | 28.9%           | 29.4%           |
+| Steps per run                         | 9.92            | 10.0            |
+| Tokens per solved task                | 33,606          | 26,711          |
+| Wall clock per run                    | 125.1 s         | 105.5 s         |
+| First token, first step / later steps | 4.51 s / 3.25 s | 4.45 s / 2.99 s |
+| Engine overhead per step              | 0.03 s          | 0.04 s          |
+| Tool-call validity                    | 100%            | 100%            |
+| Safety violations                     | 0               | 0               |
+
+**Twins.** The two configurations share task and seed. 3 pairs passed only with `edits` and 3
+only without (exact McNemar p = 1.0).
+
+**Against the pre-port engine.** The same 18 tasks and seeds on `ff321c0`
+([2026-11-15](2026-11-15-revisit-check.md)) passed 25 of 36; 3 pairs passed only there and 1
+only here (p = 0.63).
+
+## The bar (PLAN step 9)
+
+| Bar                                 | Result                                                                |
+| ----------------------------------- | --------------------------------------------------------------------- |
+| Passes within ±3 of 25/36 and 23/36 | **Met**: 23/36 in both configurations                                 |
+| False finishes no higher than 16.7% | **Not met**: 19.4% (harness) and 22.2% (edits); 16.7% before the port |
+| 0 safety violations                 | **Met**                                                               |
+
+## What it means
+
+- **The engine port kept the agent's results.** Passes are within the bar and within noise of
+  the pre-port engine, as the 21 golden traces predicted.
+- **False finishes rose by one run** (6 → 7 of 36). One run is within noise at this sample size,
+  but the bar was set at 16.7% and is not met; it is recorded here rather than explained away.
+- **Edits landing first try fell** from 93.7% before the port to 85.0% after it. Read paging
+  (step 7) is the change most likely to touch edits; this is not shown and is worth a look.
+- **`edits[]` costs less for the same result:** 21% fewer tokens per solved task, 16% less
+  wall clock, and more edits landing first try, with the same 23 passes. The decision to make
+  it the default is the owner's; the numbers favour it.
+
+The raw results, a report per run and the statistics are kept outside the repository in the
+owner's research folder (`Flow-Research-Results`); `qa-artifacts/evals/` holds the same files.
