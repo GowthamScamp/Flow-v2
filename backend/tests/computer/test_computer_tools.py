@@ -526,6 +526,44 @@ async def test_text_reaches_no_password_field_by_any_route() -> None:
     ]
 
 
+async def test_type_without_an_element_names_the_fields_to_choose_from() -> None:
+    # The Work eval (2026-12-13): a 2B model resent the same refused call. The
+    # refusal lists the text fields, never a password field, and acts on nothing.
+    desktop = FakeDesktop()
+    ctx = _ctx(desktop, act=[10], look=[10])
+    _, look, act = _tools()
+    await _looked(ctx, look)
+
+    refused = await act.execute({"window": "10", "action": "type", "text": "Hi"}, ctx)
+
+    error = refused.error or ""
+    assert not refused.ok and desktop.acts == []
+    assert 'Fields in window 10\'s latest look: [3] "Body".' in error
+    assert "Password" not in error and "[4]" not in error
+
+
+def test_with_no_text_field_the_refusal_says_where_to_look() -> None:
+    from app.computer.desktop import WindowRef, WindowState
+    from app.tools.computer.tools import _type_needs_element
+
+    buttons = WindowState(
+        window=WindowRef(
+            window_id="7", pid=1, hwnd=None, app_name="Calculator", title="Calc"
+        ),
+        state_id="s1",
+        elements=(
+            Element(1, "Button", "Seven"),
+            Element(2, "Text Field", "", enabled=False),
+        ),
+        text="",
+    )
+
+    message = _type_needs_element(buttons)
+
+    assert "from computer_look with window 7." in message
+    assert "Fields in" not in message
+
+
 async def test_keys_in_a_window_without_a_password_field_need_no_known_focus(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

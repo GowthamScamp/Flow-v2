@@ -101,6 +101,41 @@ def _enters_text(keys: str) -> bool:
     return bool(rest) and not rest <= _NAMED_KEYS
 
 
+#: Roles of elements that take text, compared without case, spaces, "_" or "-":
+#: UI Automation's names and the usual spellings of other trees.
+_FIELD_ROLES = frozenset(
+    {"edit", "document", "combobox", "textfield", "textbox", "textarea", "searchbox"}
+)
+_ROLE_NOISE = re.compile(r"[\s_-]+")
+#: Fields a refusal lists, at most.
+_MAX_FIELDS = 10
+
+
+def _type_needs_element(state: WindowState) -> str:
+    """The refusal for ``type`` with no element, naming the fields to choose
+    from: the latest look's enabled text fields, password fields left out."""
+
+    fields = [
+        element
+        for element in state.elements
+        if element.enabled
+        and not element.is_password
+        and _ROLE_NOISE.sub("", element.role.lower()) in _FIELD_ROLES
+    ][:_MAX_FIELDS]
+    window = state.window.window_id
+    if not fields:
+        return (
+            "type needs an element: the index of the field to type into, from "
+            f"computer_look with window {window}."
+        )
+    listed = ", ".join(f'[{field.index}] "{field.name[:40]}"' for field in fields)
+    return (
+        "type needs an element: the index of the field to type into. Fields in "
+        f"window {window}'s latest look: {listed}. Call computer_act again with "
+        "the field's index as element."
+    )
+
+
 #: "Waiting for the screen" notes on their way to the window.
 _NOTES: set[asyncio.Future[None]] = set()
 _MARKER = re.compile(r"([<>])(?=\1)")
@@ -716,10 +751,8 @@ class ComputerActTool(Tool):
         if action == "type" and found is None:
             # Text with no element goes wherever the focus is, which may be a
             # password field the policy would never see (Work eval, 2026-12-12).
-            return ToolResult.failure(
-                "type needs an element: the index of the field to type into, "
-                "from computer_look."
-            )
+            # Small models resend the same call unless shown the choices.
+            return ToolResult.failure(_type_needs_element(latest))
         if action == "key" and not keys:
             return ToolResult.failure("key needs keys, e.g. ctrl+s or enter.")
         if action == "key" and keys is not None and _enters_text(keys):
