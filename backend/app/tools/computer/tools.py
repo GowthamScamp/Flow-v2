@@ -113,7 +113,11 @@ _MAX_FIELDS = 10
 
 def _type_needs_element(state: WindowState) -> str:
     """The refusal for ``type`` with no element, naming the fields to choose
-    from: the latest look's enabled text fields, password fields left out."""
+    from: the latest look's enabled text fields, password fields left out.
+
+    By index only: a field's name is what the window shows, which reaches the
+    model only spotlighted, and this refusal is not. The look listed the names.
+    """
 
     fields = [
         element
@@ -128,11 +132,11 @@ def _type_needs_element(state: WindowState) -> str:
             "type needs an element: the index of the field to type into, from "
             f"computer_look with window {window}."
         )
-    listed = ", ".join(f'[{field.index}] "{field.name[:40]}"' for field in fields)
+    listed = ", ".join(f"[{field.index}]" for field in fields)
     return (
-        "type needs an element: the index of the field to type into. Fields in "
-        f"window {window}'s latest look: {listed}. Call computer_act again with "
-        "the field's index as element."
+        "type needs an element: the index of the field to type into. Text fields "
+        f"in window {window}'s latest look: {listed}. Call computer_act again with "
+        "the right field's index as element."
     )
 
 
