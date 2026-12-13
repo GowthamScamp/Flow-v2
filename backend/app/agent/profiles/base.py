@@ -16,6 +16,7 @@ from __future__ import annotations
 import os
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING, Literal
 
 from ...harness.core import Extension
@@ -120,6 +121,8 @@ class ToolGroup:
     applies: Callable[[Setup], bool] = _always
     prompt: Callable[[Setup], str | None] = _no_prompt
     priority: int = 50
+    #: Its tools return screenshots, so only the newest are sent to the model.
+    images: bool = False
 
 
 @dataclass(frozen=True)
@@ -168,12 +171,16 @@ def build_profile_loop(
     setup = profile.prepare(env)
     registry = ToolRegistry(setup.context)
     sections: list[str] = []
-    for group, tools in offered(profile, setup):
+    groups = offered(profile, setup)
+    for group, tools in groups:
         for tool in tools:
             registry.register(tool)
         section = group.prompt(setup)
         if section:
             sections.append(section)
+    extensions = profile.extensions
+    if any(group.images for group, _ in groups):
+        extensions = (*extensions, _screenshot_window(env))
     base = profile.base_prompt(setup)
     return AgentLoop(
         llm=llm,
@@ -186,8 +193,21 @@ def build_profile_loop(
         plan=setup.plan,
         initial_history=env.initial_history,
         flags=env.flags,
-        extensions=profile.extensions,
+        extensions=extensions,
     )
+
+
+def _screenshot_window(env: ProfileEnv) -> Callable[[], Extension]:
+    """Only the newest screenshots go to the model: one when its context window
+    is small, three otherwise. The history keeps them all (B-210)."""
+
+    # Imported here: only Work's app groups return screenshots, and starting the
+    # server must not load them (tests/test_light_startup.py).
+    from ...harness.images import SMALL_WINDOW_TOKENS, ImageWindow
+
+    window = (env.budget or Budget()).max_tokens
+    small = env.small_model or window < SMALL_WINDOW_TOKENS
+    return partial(ImageWindow.for_model, small=small)
 
 
 __all__ = [

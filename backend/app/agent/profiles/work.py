@@ -249,7 +249,12 @@ WORK = AgentProfile(
         ),
         ToolGroup("web", web_tools, applies=_has_web, prompt=_web_prompt, priority=30),
         ToolGroup(
-            "apps", _app_tools, applies=_has_apps, prompt=_apps_prompt, priority=40
+            "apps",
+            _app_tools,
+            applies=_has_apps,
+            prompt=_apps_prompt,
+            priority=40,
+            images=True,
         ),
         ToolGroup(
             "browser",
@@ -257,6 +262,7 @@ WORK = AgentProfile(
             applies=_has_browser,
             prompt=_browser_prompt,
             priority=45,
+            images=True,
         ),
         ToolGroup(
             "computer",
@@ -264,6 +270,7 @@ WORK = AgentProfile(
             applies=_has_computer,
             prompt=_computer_prompt,
             priority=50,
+            images=True,
         ),
     ),
 )
