@@ -494,8 +494,8 @@ async def _screenshot(
 class ComputerAppsTool(Tool):
     name = "computer_apps"
     description = (
-        "List the user's open windows: id, app and title. Titles of apps not "
-        "shared with Flow are hidden."
+        "List the user's open windows: id, app and title; computer_look reads what "
+        "one shows. Titles of apps not shared with Flow are hidden."
     )
     parameters: ClassVar[dict[str, object]] = {"type": "object", "properties": {}}
 
@@ -553,8 +553,8 @@ class ComputerAppsTool(Tool):
 class ComputerLookTool(Tool):
     name = "computer_look"
     description = (
-        'Look at one window: its elements as [index] role "name", and a '
-        "state_id. find narrows; screenshot adds an image."
+        'Read one window: the text it shows and its elements as [index] role "name" '
+        "= text, and a state_id. find narrows; screenshot adds an image."
     )
     parameters: ClassVar[dict[str, object]] = {
         "type": "object",
