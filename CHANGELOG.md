@@ -58,6 +58,9 @@ ADR-062 to ADR-073 and the [threat model](docs/v3/THREAT_MODEL.md).
   permission preset; in Work, sending, submitting, deleting, paying, installing and signing in always ask.
 - `dompurify` 3.5.1, through mermaid, for two `SAFE_FOR_TEMPLATES` bypasses (GHSA-qm7q-q8h9-jg8q,
   GHSA-hrxw-jjj6-2g2j). Neither Flow nor mermaid sets that option, so 2.1.3 was not exposed (B-211).
+- `filelock` 4.3.0 and `lxml_html_clean` 0.4.7, for 31 advisories in the shipped Python lock. Those in
+  `filelock` need another local account writing to a shared lock folder; the `lxml_html_clean` one
+  needs `comments=False`, which its one caller does not set (B-213).
 - A task that has read a screen, a page, mail or an MCP result stays tainted; typing text the user did not
   write then asks first.
 

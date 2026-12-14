@@ -6180,7 +6180,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------------
-dompurify 3.4.17
+dompurify 3.5.1
 License: (MPL-2.0 OR Apache-2.0)
 
 Source code: https://github.com/cure53/DOMPurify
@@ -12410,7 +12410,7 @@ Additional Notes:
 This project also includes third-party libraries with their respective licenses. Please refer to the documentation of each library for details regarding its usage and licensing terms.
 
 ------------------------------------------------------------------------------
-filelock 4.2.4
+filelock 4.3.0
 License: MIT
 
 MIT License
@@ -14374,7 +14374,7 @@ be used in advertising or otherwise to promote the sale, use or other deal-
 ings in this Software without prior written authorization from him.
 
 ------------------------------------------------------------------------------
-lxml_html_clean 0.4.5
+lxml_html_clean 0.4.7
 License: BSD-3-Clause
 
 Copyright (c) 2004 Infrae. All rights reserved.
