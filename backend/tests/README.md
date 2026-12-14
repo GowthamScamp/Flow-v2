@@ -30,4 +30,5 @@ and skip elsewhere.
 | Packaging and licences           | `test_selfcheck.py`, `test_third_party_notices.py`, `test_import_boundaries.py`, `test_declared_dependencies.py`                                                                                                                                                                                                   |
 
 Helpers: `conftest.py` (import path), `links.py` (directory links without elevation),
-`ollama_fakes.py` and `research_fakes.py` (scripted models).
+`ollama_fakes.py` and `research_fakes.py` (scripted models), `sample_repo.py` (a small
+repository with a known bug, for the coding end-to-end tests).

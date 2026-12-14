@@ -1,6 +1,6 @@
 """
 Materializes a tiny, self-contained sample repo with a known bug and a test that
-catches it — used by the coding-mode demo and the end-to-end test.
+catches it — used by the coding-mode end-to-end tests.
 
 The "test suite" is a plain ``run_tests.py`` script that uses ``assert`` and a
 non-zero exit on failure, so it runs under a bare ``python`` with **no pytest or

@@ -22,7 +22,7 @@ def _call(cid: str, name: str, **args: object) -> ToolCall:
 
 def fix_bank_overdraft_scenario() -> list[MockTurn]:
     """Coding mode: explore → plan → edit → verify → report, fixing the sample
-    `bank` repo's overdraft bug (see app/samples/fixture.py).
+    `bank` repo's overdraft bug (see tests/sample_repo.py).
 
     Mirrors what the coding prompt asks for: read first, make one focused edit,
     run the tests to verify, then report.

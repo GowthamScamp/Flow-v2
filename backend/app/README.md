@@ -22,7 +22,6 @@ conversation.
 | [`search/`](search/README.md)         | Web search providers                                                                 |
 | [`settings/`](settings/README.md)     | Settings, profiles and credential storage                                            |
 | [`tools/`](tools/README.md)           | The tools the agent can call, per mode                                               |
-| [`samples/`](samples/README.md)       | A sample repository for the demo and tests                                           |
 | `assets/tokenizer/`                   | The vendored o200k tokenizer, read offline (MIT; see its licence file)               |
 
 ## Modules

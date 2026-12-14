@@ -276,8 +276,8 @@ def _coding_session(tmp_path):
     from app import config as config_module
     from app import services
     from app.memory.db import SessionStore
-    from app.samples.fixture import materialize_sample
     from app.settings import ProviderProfileCreate
+    from tests.sample_repo import materialize_sample
 
     materialize_sample(tmp_path)
     service = services.get_settings_service()
