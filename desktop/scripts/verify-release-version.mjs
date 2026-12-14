@@ -120,6 +120,14 @@ const releaseVersions = [
     requiredMatch("backend/app/main.py", /^\s*version\s*=\s*["']([^"']+)["']/m, "FastAPI version"),
   ],
   [
+    "backend diagnostics application version",
+    requiredMatch(
+      "backend/app/diagnostics.py",
+      /^\s*"application"\s*:\s*["']([^"']+)["']/m,
+      "diagnostics application version",
+    ),
+  ],
+  [
     "packaged smoke-test fallback version",
     requiredMatch(
       "desktop/scripts/boot-check.mjs",

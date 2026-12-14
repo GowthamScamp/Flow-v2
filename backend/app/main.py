@@ -128,7 +128,7 @@ async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(
     title="Flow",
-    version="2.1.3",
+    version="3.0.0-beta.1",
     description="Local-first AI coding and research workspace.",
     lifespan=_lifespan,
     responses={

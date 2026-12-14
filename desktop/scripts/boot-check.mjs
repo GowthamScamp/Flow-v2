@@ -50,7 +50,7 @@ function resolveTarget() {
     const executable = path.join(
       projectDir,
       "release",
-      `Flow-${process.env.npm_package_version ?? "2.1.3"}-portable.exe`,
+      `Flow-${process.env.npm_package_version ?? "3.0.0-beta.1"}-portable.exe`,
     );
     if (!existsSync(executable)) {
       console.error(

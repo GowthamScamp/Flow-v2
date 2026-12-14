@@ -23,7 +23,7 @@ MAX_BUNDLE_BYTES = 20 * 1024 * 1024
 
 def _versions() -> dict[str, str]:
     result = {
-        "application": "2.1.3",
+        "application": "3.0.0-beta.1",
         "python": platform.python_version(),
         "platform": platform.platform(),
         "sqlite": sqlite3.sqlite_version,

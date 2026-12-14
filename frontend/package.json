@@ -1,7 +1,7 @@
 {
   "name": "flow-frontend",
   "private": true,
-  "version": "2.1.3",
+  "version": "3.0.0-beta.1",
   "license": "SEE LICENSE IN LICENSE.txt",
   "type": "module",
   "engines": {
