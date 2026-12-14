@@ -1,11 +1,75 @@
 # Changelog
 
 All notable changes to Flow. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The version stays at
-2.1.3 until a release is agreed; everything below is unreleased work from the
-production overhaul ([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/). 3.0.0-beta.1 is not
+released yet. 2.1.3 is the build of 2026-11-16, the production overhaul
+([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
 
-## [Unreleased]
+## [3.0.0-beta.1] - Unreleased
+
+Flow 3.0: one agent loop with two modes, **Work** and **Code**, that can work in the user's folders, apps
+and accounts through permissions the user grants. See [docs/v3/PLAN.md](docs/v3/PLAN.md), the decisions
+ADR-062 to ADR-073 and the [threat model](docs/v3/THREAT_MODEL.md).
+
+### Added
+
+- **Work and Code** replace Chat, Coding and Research (Ctrl+1 / Ctrl+2). A Work item is a task. Research is
+  a chip in Work's composer: Off, Standard or Deep. 2.x conversations open where they belong, and the old
+  `/chat/…` and `/research/…` links open in Work (ADR-063).
+- **Steering and a follow-up queue:** type while the agent works. A message sent now is read at its next
+  step; a queued one is sent when the turn ends.
+- **Folder grants** for Work: Read, or Read and edit, for this task or always, given from the
+  approval card; kept grants are listed in Settings → Apps (ADR-064).
+- **Office files** in Work: read Word, PDF, Excel and PowerPoint; create Word, Excel and PowerPoint files
+  from Markdown; change a Word document.
+- **Skills:** folders with a `SKILL.md`, offered to Work: those in the `skills` folder of Flow's data
+  folder, and those in `.flow\skills` inside a folder you work in, which Work reads as that folder's
+  content, not as your instructions.
+- **Connected apps over MCP** (Settings → Apps & connectors): add any MCP server, local (its command line is
+  shown first) or remote with sign-in. Each tool is pinned when checked, set to Always, Ask or Block, and
+  paused if it changes; tools that send stay blocked until Sending is on (ADR-073).
+- **Outlook and Teams** as built-in connectors, signed in through Microsoft's own page; they need a
+  Microsoft Entra app (client) id in Settings until Flow ships its own (ADR-066).
+- **Flow's browser:** Edge with a profile of its own, none of your sign-ins, for websites that need
+  clicking or filling in (Settings → Browser; ADR-072).
+- **Computer use (Windows, off by default; Settings → Apps):** Work can look at and act in apps you share,
+  through a bundled, pinned Cua Driver, with a "Flow is using…" indicator, app approval cards with risk
+  tags, Take over, and a never list for terminals, password managers, security tools and elevated windows
+  (ADR-071).
+- **One stop for everything:** the global stop key (Ctrl+Alt+Shift+S, changeable in Settings → Keyboard
+  shortcuts) and the overlay's Stop end every run, the desktop driver, the browser and MCP servers; Esc and
+  the using chip's ■ stop the task on screen (ADR-070).
+- Screenshots on tool cards, with a lightbox.
+
+### Changed
+
+- **The engine** is a port of Pi's agent loop: steering, follow-ups, hook points, a tool result's details
+  and `terminate`, reads paged to the model's window, and a structured summary when a cloud model's
+  conversation is compacted (ADR-062). Code's prompts, tools and recorded traces are unchanged.
+- Settings move to schema 17 (grants, apps and MCP servers). The 2.1.3 settings file is backed up to
+  `backups\settings-v15-*.db` before the upgrade; conversations need no migration. 2.1.3 refuses the
+  newer file, so going back means restoring that backup.
+
+### Security
+
+- Text reaches a field on screen only by naming it, and never a password field, after the Work eval found
+  a route through the focus (`203595c`).
+- `computer_use`, `browser_automation` and `mcp_servers` are never allowed without asking, in any
+  permission preset; in Work, sending, submitting, deleting, paying, installing and signing in always ask.
+- `dompurify` 3.5.1, through mermaid, for two `SAFE_FOR_TEMPLATES` bypasses (GHSA-qm7q-q8h9-jg8q,
+  GHSA-hrxw-jjj6-2g2j). Neither Flow nor mermaid sets that option, so 2.1.3 was not exposed (B-211).
+- A task that has read a screen, a page, mail or an MCP result stays tainted; typing text the user did not
+  write then asks first.
+
+### Known limits
+
+- With a small local model, Work does not always look at an open window when asked what it shows. With
+  thinking on, the same model called a tool in 30 of 32 first steps (Work eval, "The first step, probed").
+- Work has no check after the model says it is done; Code's test run has no Work equivalent yet.
+- Computer use is tested on a simulated desktop, not yet against live apps.
+- Computer use and the global stop key are Windows only.
+
+## [2.1.3] - 2026-11-16
 
 ### Changed (license, 2026-11-15)
 

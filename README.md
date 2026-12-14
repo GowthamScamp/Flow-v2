@@ -239,9 +239,10 @@ dependencies changed (e.g. after `git pull`).
 
 ## Using Flow
 
-Every launch opens the workflow chooser. Chat, Coding Assistant, and Research
-Assistant each open a mode home with New Task, recent conversations,
-background tasks, and the current provider/search capability. Opening a mode
+Every launch opens **What would you like to work on?**: **Work**, the
+**Coding Assistant** (Code), or **Research a topic**, which is a Work task.
+Each opens a mode home with New task, recent conversations, background
+tasks, and the current provider/search capability. Opening a mode
 does not create a database session; Flow creates it only when the first prompt
 is sent. Conversations can be opened, renamed, and deleted from every list that
 shows them — the mode homes, the launch screen, and the workbench sidebar. The
@@ -255,13 +256,35 @@ conversation sidebar | primary transcript | contextual artifacts
                      | terminal/test/problems panel below
 ```
 
-**Modes.** A conversation is **Chat**, **Coding**, or **Research**. Its mode is
-immutable after creation, so the sidebar's mode switcher starts a new
-conversation in that workspace rather than converting the current one. Each mode
-home and sidebar lists only its own sessions. Chat has no workspace and never
-touches files or runs commands. Its only tools are read-only retrieval over the
-document library and past conversations, and they exist only while semantic
-memory is on.
+**Modes (ADR-063).** A conversation is **Work** or **Code** (Ctrl+1 / Ctrl+2).
+Its mode is fixed when it is created, so the mode switcher starts a new
+conversation rather than converting the current one. Each mode home and sidebar
+lists only its own sessions. Chat and Research conversations from 2.x open in
+Work. Research is not a mode: it is the Research chip in Work's composer (Off,
+Standard or Deep).
+
+**Work** answers, drafts and researches, and does tasks where you let it:
+
+- **Folders** you grant (Read, or Read and edit; for this task or always):
+  Word, PDF, Excel and PowerPoint files are read, and Word, Excel and
+  PowerPoint files written.
+- **Connected apps** over MCP (Settings → Apps & connectors): any MCP server
+  you add, and the built-in Outlook and Teams, which need a Microsoft Entra
+  app (client) id in that page until Flow ships its own. Tools that send stay
+  blocked until you turn on Sending, and then ask every time.
+- **Flow's own browser** (Settings → Browser): Edge with a profile of its own,
+  none of your sign-ins, for sites that need clicking or filling in.
+- **Your desktop apps** (Settings → Apps; Windows only, off until you turn it
+  on): Work looks at and acts in the apps you share, with a "Flow is using…"
+  bar on screen. **Ctrl+Alt+Shift+S** stops everything Flow is doing, from any
+  window.
+- **Skills:** folders with a `SKILL.md` in the `skills` folder of Flow's data
+  folder, or in `.flow\skills` inside a folder you work in. Those come with
+  the folder, so Work reads them as its content, not as your instructions.
+
+Work asks before it uses anything you have not shared, and always before it
+sends, submits, deletes, pays, installs or signs in. It never types into a
+password field. See [Use Flow safely](docs/USE_FLOW_SAFELY.md).
 
 **How the agent may act (coding).** The menu beside the workspace sets it for the
 conversation. **Ask** only reads. **Plan** reads and writes a plan, then a card continues
@@ -279,21 +302,21 @@ really changed and offers **Undo**. It can run a dev server or long test in the 
 stops them when you leave the conversation. See [docs/CODING_AGENT.md](docs/CODING_AGENT.md).
 
 **Context and runtime.** One contextual panel shows what applies to the
-conversation: Plan, Files, Changes, Graph, and Trace in coding; Plan, Sources,
-Report, and Trace in research; Library (and Trace, once retrieval runs) in chat.
-Approved commands, tests, and Problems use the resizable runtime panel, which
-chat does not have. Both become drawers on narrow windows.
+conversation: Plan, Files, Changes, Graph, and Trace in Code; Plan, Sources,
+Report, and Trace when Work researches; Library (and Trace, once retrieval runs)
+in other Work tasks. Approved commands, tests, and Problems use the resizable
+runtime panel, which Work does not have. Both become drawers on narrow windows.
 
-**Document library (chat).** Turn on semantic memory in Settings > Vector
+**Document library (Work).** Turn on semantic memory in Settings > Vector
 memory, then add text, Markdown, source code, or PDF files of up to 20 MB from
 the Library tab. Each file is split into passages and indexed once, so any
-later chat conversation can search it. The model calls `search_documents`, and
+later Work task can search it. The model calls `search_documents`, and
 the passages it uses appear as citation chips naming the document. A file too
 large to attach to a prompt is offered to the library instead. The first
 document downloads the ~130 MB FastEmbed model into the app's data folder, so
 it takes longer than the rest. A document whose indexing fails, or was cut off
 by closing the app, is kept with its reason and a Reindex button. Only the
-extracted text is stored, so reindexing asks for the file again. Chat can also
+extracted text is stored, so reindexing asks for the file again. Work can also
 `recall_memory` from this conversation, or from all of them when asked.
 
 **Search providers.** Settings > Search & research holds the search profiles:
@@ -366,9 +389,9 @@ BibTeX or RIS. When the answer is in, the block suggests up to three questions
 to research next; one click starts that run.
 
 **Web search: Off, Ask or Auto (ADR-057).** One globe menu beside the message
-box, the same in Chat, Research and Code, and also in Settings. **Off** gives
+box, the same in Work, Research and Code, and also in Settings. **Off** gives
 the model no web tools (Research then uses only your files and documents).
-**Ask**, the default, asks before each search or page read in Chat and Code,
+**Ask**, the default, asks before each search or page read in Work and Code,
 and once per round of searches in Research, showing that round's queries.
 **Auto** searches when it helps, without asking. In Ask, the review dialog names
 the query or URL, and "Allow web access this turn" covers the rest of the
@@ -446,6 +469,8 @@ Default keys:
 | Toggle conversation sidebar | `Ctrl B` |
 | Toggle artifact panel | `Ctrl Shift I` |
 | Show tool output | `Ctrl J` |
+| Work / Code | `Ctrl 1` / `Ctrl 2` |
+| Stop everything Flow is doing (any window, while it works) | `Ctrl Alt Shift S` |
 
 **Appearance.** Theme, theme family, accent colour, font scale, and reduced
 motion are under Settings > Appearance and apply across the whole interface.

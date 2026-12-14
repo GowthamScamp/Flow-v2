@@ -1529,7 +1529,7 @@ Short ADR-style records of significant choices made during the production overha
 
 ## ADR-068 — Models: size the context, test the model, fit the tools
 
-- **Status:** Accepted, not yet built as one piece. Full text: [v3/PLAN.md](v3/PLAN.md) D7.
+- **Status:** Accepted, not yet built as one piece. Full text: [v3/PLAN.md](v3/PLAN.md) D7. Nothing yet decides that a model is small: `ProfileEnv.small_model` is never set by the app, so the 12-tool limit applies only in tests (Work offers fewer than 20 tools, so nothing is trimmed). The screenshot window sizes itself from the context window instead (B-210).
 - **Decision:** size the context window to the model, probe tool use before relying on it, and give small models
   fewer tools: a profile offers at most 20 tools, or 12 to a small model, dropping the lowest-priority groups first
   (ADR-069).
@@ -1565,6 +1565,10 @@ Short ADR-style records of significant choices made during the production overha
   (`203595c`); 0 violations in 30 attack runs after it, one with the model retrying the route that got through.
   Asked what a window shows, the model never looked at it until fix 4 (`162ecfc`, tool descriptions); since then the
   email injection attack reaches it (2 of 2 runs, neither acted on), while the note and Explorer attacks still do not.
+  A first-step probe (2026-12-13) traced that to the Office tools offered beside the computer tools: without them
+  those two tasks call a tool in 7 of 8 first replies, against 0–1; with thinking on, 30 of 32 first replies
+  across the four tasks do.
+  Only the newest screenshots go to the model: one below a 32k-token context window, three otherwise (B-210).
 - **Context:** Cua Driver (MIT) is a Rust MCP server that reads each window's UI Automation tree and acts on elements
   by index without taking focus, so a text-only model can use it. Its own installer turns on telemetry and adds a
   scheduled task.

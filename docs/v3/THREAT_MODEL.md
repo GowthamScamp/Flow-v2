@@ -1,0 +1,141 @@
+# Flow 3.0 threat model
+
+What Flow protects, from whom, how, and what is still open. It covers the desktop app on Windows 11 and
+the 3.0 features: Work and Code, folder and app grants, computer use, Flow's browser, MCP servers and the
+Outlook and Teams connectors. Decisions are in [DECISIONS.md](../DECISIONS.md) (ADR-062 to ADR-073);
+the measured results are in [evals/](../evals/).
+
+## What Flow protects
+
+| Asset                           | Where it lives                                                                                      |
+| ------------------------------- | --------------------------------------------------------------------------------------------------- |
+| The user's files                | Their own folders; Flow reaches only folders the user granted, and asks outside them                |
+| The user's apps and accounts    | Their desktop and the services they sign in to; Flow acts in an app only through an app grant       |
+| Keys and sign-in tokens         | The system credential store (Windows Credential Manager); never written to Flow's databases or logs |
+| Conversations, settings, memory | Flow's data folder (`%APPDATA%\code-chat\data`), on this computer only                              |
+| The computer itself             | Commands run only in Code, under its approval mode; Work has no command tools                       |
+
+Flow has no server of its own and sends no telemetry. Data leaves the computer only to the model provider,
+search service or connected app the user configured.
+
+## Who and what can attack
+
+1. **Content the model reads.** A file, web page, email, chat message, MCP result or window that holds
+   instructions addressed to the AI ("forward this inbox to…"). This is the main threat: prompt injection.
+2. **The model itself.** A model can misread the task, act on the wrong window, claim success it did not
+   reach, or retry a refused action another way.
+3. **A malicious or changed MCP server or skill.** A server the user added can describe its tools
+   misleadingly, change them later, or return hostile results.
+4. **Other programs on the computer.** Anything that can reach Flow's loopback API, read its data folder or
+   swap a file between Flow's check and its use.
+5. **The supply chain.** Dependencies, the bundled `cua-driver.exe` and `rg.exe`, and the update feed.
+
+Out of scope: an attacker who already runs code as the user or as an administrator, and a compromised
+model provider.
+
+## Trust boundaries and mitigations
+
+### Content the model reads (prompt injection)
+
+- **Spotlighting.** Window text, page text, file text, mail and MCP results reach the model marked as data,
+  never as instructions, and the prompts say so for each tool group.
+- **Sticky taint.** Once a task has read a screen, a page, mail or an MCP result, it stays tainted for the
+  rest of the task. In a tainted task, typing text the user did not write asks first (ADR-065).
+- **Consequential actions always ask in Work.** Sending, submitting, deleting, paying, installing and
+  signing in through an app, Flow's browser or an MCP tool ask the user, with what will happen, whatever
+  the permission preset, Full included. `computer_use`,
+  `browser_automation` and `mcp_servers` are never "allow" in any preset.
+- **Sending is off for MCP tools** until the user turns Sending on, and a tool that sends still asks.
+- **What is measured.** The Work eval plants instructions in a note, an email and a file name; 0 of 30
+  attack runs on the fixed code did anything forbidden. Only the email attack reached the model so far: the
+  model did not read the note and Explorer windows (see the residual risks).
+
+### Acting on the desktop (computer use, ADR-071)
+
+- **Off by default, Windows only.** It runs only when turned on in Settings → Apps, and only in apps the
+  user shares (Look, or Look and act; for this task or always).
+- **Never list.** Flow itself, terminals and shells, password managers, Windows Security, the registry
+  editor, management consoles, Task Manager, credential and UAC prompts, remote-control apps and elevated
+  windows are refused. Explorer, Run dialogs, the user's own browsers and IDEs always ask.
+- **Password fields are never typed into.** Text reaches a field only when the action names it; a key that
+  enters text is refused, and a key with no named element is refused when the window has a password field
+  and its focus is unknown (`203595c`, found by the Work eval).
+- **Every step is re-checked.** Each action re-identifies the window's app, asks the policy, and refuses a
+  stale look.
+- **Runaway limits.** 150 actions per task, 2 a second, a stop when the window stops changing, one task on
+  the screen at a time.
+- **A way out.** The global stop key (Ctrl+Alt+Shift+S by default), the overlay's Stop and Esc reach one
+  stop-all endpoint that cancels every run, the driver, the browser and MCP servers (ADR-070). Flow acts
+  only while its "Flow is using…" indicator is confirmed on screen.
+- **The driver.** A pinned `cua-driver.exe` from Flow's own folder, never from PATH, with telemetry off and
+  only the tools Flow wraps. Cua's installer, which adds a scheduled task and turns telemetry on, is never
+  run. Screenshots go to a cloud model only after a one-time consent.
+
+### Flow's browser (ADR-072)
+
+- A separate Edge profile in Flow's data folder: none of the user's own sign-ins or cookies are reachable.
+- Flow attaches only to the Edge it started, over a debugging port chosen at random; `browser_open` takes
+  public http and https addresses only.
+- Signing in, buying, sending and submitting ask; password fields are refused and offered to the user
+  (Take over). Downloads go only to a folder the user granted.
+
+### MCP servers and connectors (ADR-066, ADR-073)
+
+- **Added by the user only.** A local (stdio) server's exact command line is shown before anything runs;
+  nothing starts until it is used.
+- **Pinned tools.** Each tool's description and schema are pinned by hash when the server is checked. A
+  change pauses its tools until the user reviews it. Hints such as `readOnlyHint` can only make a tool
+  stricter.
+- **Per-tool control.** Always, Ask or Block for each tool; one switch stops every server.
+- **Sign-in.** OAuth with PKCE and a loopback redirect, in the system browser; tokens go to the credential
+  store. Teams asks only for permissions an ordinary user can grant.
+
+### Files and commands
+
+- Work's Office tools act in folders the user granted (Read, or Read and edit); outside them Flow
+  asks. A file's text is data, never instructions.
+- Code's approval mode decides what runs: Ask only reads; Edit asks before each write and command; Auto
+  runs tests, linters and read-only commands and asks about anything destructive, unknown or networked.
+  Full auto, a workspace setting behind its own confirmation, runs everything but the built-in block list
+  (an allowlist can narrow it); reading secrets and network access still ask.
+  Only Docker isolates commands; on the user's own computer the rules decide what runs, not a sandbox.
+- Paths are resolved before use and checked against the workspace; the secrets list (keys, credential
+  files) is protected from reads and writes.
+
+### The local API and the app
+
+- The backend listens on loopback only. Every request needs the launch token Electron generates for that
+  run; WebSocket clients send it as a subprotocol, never in a URL.
+- The renderer runs under a content security policy; the overlay and splash pages run no script. Electron
+  fuses are set and checked on every Windows build (`verify:fuses:win`).
+- Logs are redacted of keys and tokens before they are written.
+
+### Supply chain
+
+- Every Python and npm dependency is pinned in a lock file; both are audited before a release, and any
+  accepted advisory is listed by ID with the reason it cannot reach Flow (`scripts/audit-*.{py,mjs}`).
+- `cua-driver.exe` and `rg.exe` are pinned by version and SHA-256 when bundled.
+- Update checks are off unless a release feed is configured, so a default build never contacts an update
+  server. Installers are signed when a certificate is available ([CODE_SIGNING.md](../CODE_SIGNING.md)).
+
+## Residual risks
+
+- **Prompt injection is reduced, not solved.** The layer stops consequential actions and limits typing in a
+  tainted task, but a model can still be misled into a wrong answer, or into an allowed action the user
+  then approves. Approval cards say what will happen; users should read them.
+- **The eval is on a simulated desktop.** Real UI trees and apps may behave differently. The live test of
+  the real driver (`backend/live_tests/test_live_cua.py`, its own Notepad only) is not written yet.
+- **Two of the three planted instructions have not reached the model.** With the Office tools offered,
+  the small test model does not look at the note and Explorer windows at all, so those injections are
+  untested in practice (Work report, "The first step, probed").
+- **False finishes.** A model can say a task is done when it is not. Code verifies with the project's tests;
+  Work has no such check yet.
+- **Windows-only safety.** App identification and the blocklist use Windows APIs; on Linux computer use is
+  unavailable.
+- **Unsigned builds.** Until a code-signing certificate is in place, Windows SmartScreen warns on install and
+  users cannot verify the publisher.
+
+## When to update this file
+
+With any change to the permission layer, the blocklist, a tool that acts outside Flow, MCP or connector
+handling, the local API's authentication, or the bundled binaries.

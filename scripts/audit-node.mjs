@@ -37,9 +37,11 @@ const SEVERITIES = new Set(["moderate", "high", "critical"]);
  * electron-builder (app-builder-lib, node-gyp), which unpacks its own pinned
  * tool downloads with it, in `.tar.gz` and `.tar.xz` form, for the Linux
  * targets; the Windows targets use none, and node-gyp never runs
- * (`npmRebuild: false`). Every advisory is fixed only in tar 8, which no
- * electron-builder accepts yet (26.18.0 wants ^7.5.7), and 7.5.22 – 7.5.24
- * bring five more, so 7.5.21 stays. Drop this when electron-builder moves to 8.
+ * (`npmRebuild: false`). All but one are fixed only in tar 8, which no
+ * electron-builder accepts yet (26.18.0 wants ^7.5.7). 7.5.24 fixes that one,
+ * GHSA-ph3c-p786-j4rp, but brings four new ones (19 advisories at 7.5.21, 22 at
+ * 7.5.24, checked 2026-12-14), so 7.5.21 stays. Drop this when electron-builder
+ * moves to 8.
  */
 const TAR_BEFORE_8 = [
   "GHSA-343g-5v7x-x325",

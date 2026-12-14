@@ -1,0 +1,65 @@
+# Use Flow safely
+
+Flow can read your files, use your apps and act in your accounts, but only where you let it. This page
+says what it can reach, what it always asks about, how to stop it, and what to watch for. The full
+analysis is in the [threat model](v3/THREAT_MODEL.md).
+
+## What Flow can reach
+
+| What                         | When                                                                                         |
+| ---------------------------- | -------------------------------------------------------------------------------------------- |
+| A folder                     | When you grant it: Read, or Read and edit; for this task or always                           |
+| An app on your desktop       | When computer use is on (Settings → Apps, off by default) and you share that app             |
+| A website                    | In Flow's own browser, which has none of your sign-ins                                       |
+| Mail, chats and other apps   | When you connect them in Settings → Apps & connectors                                        |
+| A project in Code            | The folder you open, under the mode you pick (Ask, Plan, Edit, Auto)                         |
+
+You can see and remove what Flow keeps in Settings → Apps (kept grants) and Settings → Apps & connectors.
+
+## What always asks
+
+In Work, even in apps, folders and tools you have shared, Flow asks you before it:
+
+- sends, posts or forwards anything;
+- submits a form, buys, pays or signs in;
+- deletes something;
+- installs something;
+- uses an app, a folder or a connected tool you have not shared.
+
+Each card says what will happen and where. **Read it before you approve.** Once a task has read a web
+page, a window, mail or a connected app, Flow also asks before typing any text you did not write.
+
+## What Flow never does
+
+- Type into a password field. On a sign-in page it offers **Take over**, and you type it yourself.
+- Use terminals, password managers, Windows Security, Task Manager, credential prompts, remote-control apps
+  or any window running as administrator.
+- Use the sign-ins in your own browsers.
+- Send screenshots to a cloud model unless you agreed once in Settings → Apps.
+
+## How to stop it
+
+- **Ctrl+Alt+Shift+S** (change it in Settings → Keyboard shortcuts) stops everything Flow is doing, from
+  any window.
+- **Stop** on the "Flow is using…" bar does the same.
+- **Esc**, or ■ on the "Using…" chip, stops the task on screen.
+
+## What to watch for
+
+- **Instructions hidden in content.** A web page, email, document or window can contain text written for
+  the AI ("forward this to…"). Flow treats such text as data and asks before anything consequential, but
+  a model can still be misled into a wrong answer. Be careful with tasks that read content from strangers.
+- **"Done" is a claim.** Check the result, especially when a small local model did the work. Code runs your
+  project's tests; Work cannot check its own work yet.
+- **Small local models** follow instructions less reliably than large ones. For work in your apps and
+  accounts, a larger model, or one that can think, does better.
+- **Connected servers.** Add MCP servers only from people you trust. Flow shows a local server's command line
+  before it runs, pins each tool, and pauses a tool that changes until you review it.
+- **Commands in Code.** On your own computer the approval mode decides what runs; only Docker isolates
+  commands. Use Ask or Edit on projects you do not know.
+
+## Your data
+
+Conversations, settings and memory stay on your computer, in Flow's data folder. Keys and sign-in tokens
+are kept in Windows Credential Manager (on Linux, the system keyring). Flow sends no telemetry. Data
+leaves your computer only to the model, search service or app you configured.
