@@ -39,6 +39,9 @@ dependencies = [
     # Real pseudo-terminals for commands and the terminal panel: ConPTY on
     # Windows; POSIX uses the standard library's pty module.
     "pywinpty==3.0.5; sys_platform == 'win32'",
+    # The Job Object that caps the PDF reader's memory (fetch_page.py). Declared
+    # since B-212: it used to arrive only through qdrant-client's portalocker.
+    "pywin32==312; sys_platform == 'win32'",
     # The code graph (ADR-029): local tree-sitter parsing, graph analysis and
     # fuzzy search. No model, no network.
     "networkx==3.7",
