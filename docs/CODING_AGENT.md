@@ -3,6 +3,10 @@
 How Flow's coding agent works, for someone changing it. The reasons behind each choice are in
 [DECISIONS.md](DECISIONS.md) (ADR-043 onward), and the measurements are in [evals/](evals/).
 
+In 3.0 this is the **Code** mode (`agent/profiles/code.py`), one of two profiles on the same loop. Its
+prompts, tools and recorded traces are unchanged by the move (ADR-063); the loop now runs on the Pi-style
+core in `harness/` ([ARCHITECTURE.md](ARCHITECTURE.md#flow-30-one-loop-two-modes)).
+
 ## What it is built around
 
 A local model is small and slow. Its mistakes are mostly about form (whitespace, a command for the wrong shell), and each

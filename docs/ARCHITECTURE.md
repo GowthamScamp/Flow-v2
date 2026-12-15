@@ -39,6 +39,47 @@ renderer ◀──text_delta / tool / research_update / run events── ws.py
 The backend and renderer share a loopback origin in production. The desktop
 generates a new authentication token for every launch.
 
+## Flow 3.0: one loop, two modes
+
+3.0 keeps everything below and puts one agent loop under two modes, **Work** and **Code**
+(ADR-062 – ADR-073, [v3/PLAN.md](v3/PLAN.md); the security analysis is in
+[v3/THREAT_MODEL.md](v3/THREAT_MODEL.md)):
+
+```text
+ws.py ── agent/factory.py ── build_profile_loop(profile, env)     agent/profiles/
+           ├─ Code: files, commands, git, plan, web; CodingRun's checks as a follow-up
+           └─ Work: retrieval, Office, Skills, web, apps (MCP), browser, computer
+                └─ agent/loop.py ── harness/core.py      rounds, hook points, steering, follow-ups
+                                      └─ harness/extensions.py   one switch per safeguard
+every app, browser and computer action ──▶ access/policy.decide()  allow · ask · deny
+                                            risk · grants · taint · blocklist · apps · limits
+stop key · overlay Stop · Esc ──▶ POST /api/v1/runtime/stop-all ──▶ stop_all.py
+```
+
+| Where | What it does |
+| ----- | ------------ |
+| `backend/app/harness/core.py` | The Pi-style loop: one user turn, round by round, with hook points, steering and follow-up queues, and a tool result's `details` and `terminate` |
+| `backend/app/harness/extensions.py` | Flow's safeguards as extensions on those hook points, each with its own switch in `HarnessFlags`, so the evals can turn them off one at a time |
+| `backend/app/harness/images.py` | `ImageWindow`: only the newest screenshots go to the model (one below a 32k-token window, three otherwise); the history keeps them all |
+| `backend/app/agent/profiles/` | `AgentProfile` and `ToolGroup`. `build_profile_loop` offers the groups that apply, trims them to the tool limit, and composes the prompt in a stable order for the prompt cache. `work.py` and `code.py` are the two modes |
+| `backend/app/access/` | The permission layer. `policy.decide` is its one decision; `risk.py` puts an action in one of five classes; `grants.py` holds folder (Read, Read and edit) and app (Look, Look and act) grants for a task, a chat or always; `taint.py` marks a chat that has read a screen, a page, mail or an MCP result; `blocklist.py` is the built-in never and always-ask list; `apps.py` says which app owns a window; `limits.py` caps a task at 150 actions, 2 a second, and stops it when the screen stops changing |
+| `backend/app/computer/` | The `Desktop` interface and `CuaDesktop`, over the bundled, pinned Cua Driver, which reads each window's UI Automation tree and acts without taking focus |
+| `backend/app/browser/` | Edge with Flow's own profile (`launcher.py`), a minimal DevTools Protocol client (`cdp.py`), and the `BrowserSession` interface the tools use |
+| `backend/app/mcp/` | Flow's own MCP client: stdio and Streamable HTTP, OAuth, servers started on first use and stopped when idle (`manager.py`), and each tool's name, pin and permission (`catalog.py`) |
+| `backend/app/connectors/` | Outlook, Teams, Slack and Gmail, written as MCP servers that run inside Flow (`mcp/inprocess.py`), so they are pinned and permitted like any server |
+| `backend/app/tools/apps.py` | `find_tools` and `use_tool`, the model's only view of MCP tools; their schemas never change, so the prompt cache holds whatever servers are added |
+| `backend/app/tools/office/`, `backend/app/skills/` | Office files (read Word, PDF, Excel and PowerPoint; write Word, Excel and PowerPoint) and Skills (`SKILL.md` folders) |
+| `backend/app/tools/computer/`, `backend/app/tools/browser/` | `computer_apps`, `computer_look`, `computer_act`; `browser_open`, `browser_look`, `browser_act` |
+| `backend/app/stop_all.py` | Cancels every run, then whatever else acts on the machine: the desktop driver, the browser and MCP calls |
+| `backend/app/api_apps.py` | `/api/v1/apps`: kept grants, the blocklist, MCP servers |
+| `desktop/electron/activity.cjs` | Follows `GET /api/v1/runtime/activity` and registers the global stop key only while something runs |
+| `desktop/electron/overlay.cjs` | The "Flow is using…" indicator: never focused, no script in its page; the backend refuses computer actions until it is on screen |
+
+Work's apps, the browser and computer use are imported on first use, never by starting the
+server (`tests/test_light_startup.py`). On the wire the general mode is still called `chat`:
+the WebSocket accepts `mode=work` and runs it as `chat`, stored sessions keep `chat` and
+`research`, and `GET /api/v1/sessions?mode=work` lists both.
+
 ## Backend modules
 
 ### Settings
