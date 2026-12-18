@@ -1,11 +1,11 @@
 /**
- * Preload — deliberately almost empty.
+ * Preload — a small, fixed bridge.
  *
  * The renderer is the same React app that runs in a browser: it talks to the
- * backend over HTTP and a WebSocket, and needs nothing from Node. Exposing more
- * than this would hand a web page filesystem and process access it has no use
- * for, so the bridge carries only a marker the UI can use to know it's running
- * inside the desktop shell.
+ * backend over HTTP and a WebSocket, and needs nothing from Node. The bridge
+ * therefore exposes no Node API, only the named desktop actions below. Each one
+ * is a single IPC message whose handler in main.cjs checks that it came from
+ * the backend's own origin, and validates its arguments, before doing anything.
  */
 
 const { contextBridge, ipcRenderer } = require("electron");

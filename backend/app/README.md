@@ -8,14 +8,22 @@ conversation.
 
 | Package                               | What it holds                                                                        |
 | ------------------------------------- | ------------------------------------------------------------------------------------ |
+| [`harness/`](harness/README.md)       | The engine both modes run on: Pi's loop, with Flow's safeguards as extensions        |
 | [`agent/`](agent/README.md)           | The agent loop both modes share: messages, events, budgets, compaction, verification |
+| [`access/`](access/README.md)         | The permission layer: folder and app grants, risk classes, the blocklist             |
+| [`mcp/`](mcp/README.md)               | The MCP client: the connection layer for apps                                        |
+| [`connectors/`](connectors/README.md) | Built-in connectors (Outlook, Teams) as in-process MCP servers                       |
+| [`browser/`](browser/README.md)       | Flow's own browser: Edge with a Flow profile, over CDP                               |
+| [`computer/`](computer/README.md)     | Computer use through Cua Driver                                                      |
+| [`media/`](media/README.md)           | Screenshots made ready for a vision model                                            |
+| [`skills/`](skills/README.md)         | Skills: folders of instructions Work can use                                         |
 | [`api/`](api/README.md)               | REST request and response schemas                                                    |
 | [`codegraph/`](codegraph/README.md)   | The code graph: a local, incremental index of a workspace                            |
 | [`llm/`](llm/README.md)               | Model providers (Ollama, OpenRouter) and the local model runtime                     |
 | [`memory/`](memory/README.md)         | Conversations in SQLite, and vector memory                                           |
 | [`operations/`](operations/README.md) | Persisted, cancellable background work                                               |
 | [`prompts/`](prompts/README.md)       | System prompts for each mode                                                         |
-| [`rag/`](rag/README.md)               | The chat document library                                                            |
+| [`rag/`](rag/README.md)               | The document library Work searches                                                   |
 | [`realtime/`](realtime/README.md)     | WebSocket message schemas                                                            |
 | [`research/`](research/README.md)     | The staged research engine                                                           |
 | [`sandbox/`](sandbox/README.md)       | Where the agent's commands run, and the path jail                                    |
@@ -36,6 +44,7 @@ conversation.
 | `api_chat.py`                             | Chat REST: search, undoable delete, projects, attachments, export and import |
 | `api_code.py`                             | Code REST: turn rollback and the turn list behind it                         |
 | `api_graph.py`                            | Code graph REST: status, search, views, connections, path, impact, insights  |
+| `api_apps.py`                             | Work's apps settings REST: kept grants, the blocklist, and MCP servers       |
 | `auth.py`                                 | Local transport authentication and browser-origin checks                     |
 | `services.py`                             | Process-wide services shared by REST and WebSocket                           |
 | `session_binding.py`                      | What a conversation is bound to: provider, workspace and permissions         |
@@ -57,6 +66,7 @@ conversation.
 | `clock.py`                                | Timezone-aware timestamps                                                    |
 | `diagnostics.py`                          | A bounded, redacted support bundle (never databases or transcripts)          |
 | `desktop_control.py`                      | The control plane for the process that owns the local API                    |
+| `stop_all.py`                             | Stops everything Flow is doing on the user's behalf, at once (the stop key)  |
 | `file_security.py`                        | Private permissions for local runtime state                                  |
 | `http_security.py`                        | Request-size limits and secret-safe validation errors                        |
 | `logging_security.py`, `logging_setup.py` | Redacted, bounded JSON logs                                                  |

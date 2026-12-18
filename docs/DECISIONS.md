@@ -238,7 +238,7 @@ Short ADR-style records of significant choices made during the production overha
 
 ## ADR-017 — Consistent public failures and isolated renderer recovery
 
-- **Status:** Implemented in task 1.8 (2026-10-04); final verification recorded in PROGRESS.md.
+- **Status:** Implemented in task 1.8 (2026-10-04); final verification recorded in history/overhaul/PROGRESS.md.
 - **Decision:** Keep legacy REST detail fields alongside canonical code, message, hint
   and server-generated request ID. Publish the error-code enum through OpenAPI and
   generated TypeScript. Apply security headers to every HTTP response, including
@@ -263,7 +263,7 @@ Short ADR-style records of significant choices made during the production overha
 
 ## ADR-018 — Bounded support diagnostics with a fixed native save action
 
-- **Status:** Implemented in task 1.9 (2026-10-04); verification recorded in PROGRESS.md.
+- **Status:** Implemented in task 1.9 (2026-10-04); verification recorded in history/overhaul/PROGRESS.md.
 - **Decision:** Route backend and Uvicorn logs through a JSON formatter and rotating
   app-data file, retaining five 10 MiB backups. Contextvars correlate concurrent HTTP
   requests and agent runs without leaking identifiers into other tasks. Redact again
@@ -474,7 +474,7 @@ Short ADR-style records of significant choices made during the production overha
   on the session and take effect when the conversation reconnects.
 - **Decision:** KaTeX runs after rehype-sanitize from the sanitized math text with `trust: false`;
   Mermaid renders with `securityLevel: "strict"` into an `<img>` data URL. Mermaid's optional ELK layout
-  (1.4 MiB) is stubbed at build time; the budget follows PLAN.md (entry < 500 KiB, lazy < 700 KiB).
+  (1.4 MiB) is stubbed at build time; the budget follows the overhaul PLAN.md, now in history/overhaul (entry < 500 KiB, lazy < 700 KiB).
 
 ## ADR-028 — Code mode: shadow-git turn snapshots, real PTYs, four permission modes
 

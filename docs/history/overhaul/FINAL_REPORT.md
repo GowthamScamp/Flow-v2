@@ -14,7 +14,7 @@ All work is in local commits on `overhaul/production` (92 commits from
 
 | Phase | Outcome | Commit |
 | ----- | ------- | ------ |
-| 0 Discovery | Audit of the existing app: 47 defects and the spec gaps, recorded in [AUDIT.md](../AUDIT.md) | `63aa1cd` |
+| 0 Discovery | Audit of the existing app: 47 defects and the spec gaps, recorded in [AUDIT.md](../../../AUDIT.md) | `63aa1cd` |
 | 1 Foundations | Fresh-checkout setup scripts; strict typing (mypy strict, TS strict); ESLint, Prettier, Ruff and pre-commit hooks; e2e harness with a scripted model; CI workflows; typed configuration; secret redaction in every log; typed errors end to end; structured rotating logs and diagnostics export; versioned migrations with automatic backups | `7911758`…`54cae2e` |
 | 2 Shared core | Provider interface v2 (content parts, reasoning control, typed errors); native Anthropic adapter; OpenAI-compatible profiles; per-model capabilities; one retry policy; partial answers kept on stop/failure; scoped tool runtime with allow/ask/deny; real token counting and visible compaction; per-call usage and cost ledger | `2338bc5`…`a9c5fb8` |
 | 3 Shell | Mode switcher with per-mode state, settings that save as you go, command palette and shortcut reference, design tokens and shared primitives, UI defect sweep | `fa7926c` |
@@ -60,7 +60,7 @@ production hides.
 
 ### 2.3 Audit items (9.3)
 
-[AUDIT.md](../AUDIT.md) lists 82 defects (B-001–B-082) and the spec gaps:
+[AUDIT.md](../../../AUDIT.md) lists 82 defects (B-001–B-082) and the spec gaps:
 
 - **Defects:** every one is fixed, except two:
   - B-029, the LICENSE, is the owner's decision.
@@ -81,7 +81,7 @@ production hides.
 
 ### 2.4 Acceptance scenarios (9.4)
 
-**Scripted model.** [e2e/specs/acceptance.spec.ts](../e2e/specs/acceptance.spec.ts) covers:
+**Scripted model.** [e2e/specs/acceptance.spec.ts](../../../e2e/specs/acceptance.spec.ts) covers:
 
 - branching (edit, regenerate, ‹ n/m ›);
 - PDF and image attachments;
@@ -93,7 +93,7 @@ production hides.
 **Live models.** The OpenRouter account has no credit, so paid models answer HTTP 402. The
 strong-model run the spec asks for was therefore not possible, and spend was US$0.00. The live runs
 used the local Ollama `qwen3.5:2b` on CPU through
-[scripts/live-acceptance.py](../scripts/live-acceptance.py), with an isolated copy of the settings.
+[scripts/live-acceptance.py](../../../scripts/live-acceptance.py), with an isolated copy of the settings.
 A 2B model shows that the flows work end to end, but it cannot show answer quality.
 
 | Scenario | Result |
@@ -139,7 +139,7 @@ An independent review is still worth doing before a release.
 ### 2.7 Final review (2026-10-13)
 
 A second pass went over the whole codebase against the spec, the "done when" criteria of all 81 tasks in
-[remaining_work.md](../remaining_work.md), and every AUDIT row still marked "verify in 9". It found:
+[remaining_work.md](remaining_work.md), and every AUDIT row still marked "verify in 9". It found:
 
 - **Defects, all fixed** (AUDIT B-060 – B-065):
   - the Anthropic price table overstated Sonnet 5.5 cache reads twofold and had no Haiku 5.5;

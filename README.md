@@ -86,7 +86,7 @@ ahead, and thinking by default.
 - A coding workspace is indexed locally into a code graph in the background and
   kept current as files change; the agent prefers it over repeated greps, and the
   Graph panel draws it as an interactive map.
-- Chat mode can search a persistent document library and recall earlier
+- Work can search a persistent document library and recall earlier
   conversations once semantic memory is switched on.
 - Qdrant is the only optional vector database, embedded in the app by default;
   SQLite remains the relational store.
@@ -101,7 +101,7 @@ Every folder has a `README.md` saying what it holds and how to work on it.
 
 | Folder | What it holds |
 | --- | --- |
-| [backend/](backend/README.md) | The Python backend: FastAPI, the agent loop, the three modes, storage, its tests and evals |
+| [backend/](backend/README.md) | The Python backend: FastAPI, the agent loop, the Work and Code modes, storage, its tests and evals |
 | [frontend/](frontend/README.md) | The React renderer: every screen, its stores, styles and tests |
 | [desktop/](desktop/README.md) | The Electron shell, packaging, signing and release checks |
 | [e2e/](e2e/README.md) | Playwright end-to-end tests against the real app |
@@ -123,7 +123,7 @@ further down.
 
 Install these first:
 
-- **[Python 3.11+](https://www.python.org/downloads/)** — check with `python --version`
+- **[Python 3.12+](https://www.python.org/downloads/)** — check with `python --version`
 - **[Node.js 22.13+ (22.x) or 24+](https://nodejs.org/)** — check with `node --version`
 - **Windows build tools** — needed by Electron/PyInstaller. If `npm install`
   fails on a native dependency, install the
@@ -138,8 +138,8 @@ without any of them.
 ### 2. Clone the repository
 
 ```powershell
-git clone https://github.com/GowthamScamp/Orion-Studio.git
-cd Orion-Studio
+git clone https://github.com/GowthamScamp/Flow.git
+cd Flow
 ```
 
 ### 3. Install backend dependencies
@@ -504,7 +504,7 @@ in an in-app dialog. Focus lands on the safe choice, and Escape always means no.
 
 Prerequisites:
 
-- Python 3.11 or later;
+- Python 3.12 or later;
 - Node.js 22.13+ (22.x) or 24+;
 - Windows build tools required by Electron/PyInstaller;
 - optional Ollama, Qdrant, and GPU drivers.
@@ -746,142 +746,36 @@ say which commit they ran at; the commit after `fd2c2c1` records these results. 
 | `dist:win` | Rebuilt at `fd2c2c1`; release version, notices, 7 production fuses, both artifacts and checksums verified. Installer (193.5 MB) `3c229c9f8b14adbbaeb314950ebacfe04c055afb755b31c1dcd2f5495e93870c`, portable (193.2 MB) `5314d0a56561bc0ec485ad53219e6c28ee04eeb8e6653440b3dbda0567d94839`. The first build, at `3552ce5`, still had semver 7.7.4 and must not be published. Neither is signed yet: that needs the owner's certificate ([CODE_SIGNING.md](docs/CODE_SIGNING.md)) |
 | `flow-server.exe --self-check`; `smoke:packaged`, `smoke:portable`, `smoke:local-rag:packaged` | On the `fd2c2c1` build: 6/6 on the packaged copy; PASS (packaged), PASS (portable), PASS (the embedding model downloaded into a temporary folder, then inference, local Qdrant indexing, authenticated retrieval and deletion) |
 
-### Status of the final verification (2026-11-14 – 15, Windows 11 x64, v2.1.3)
+### Dependency advisories and signing
 
-The owner's last check before release: every function, and the coding and research agents'
-workflows, verified one step at a time, then everything it found fixed. The app was built and
-tested at `dd0bb18`; the commit after it records these results.
+Advisories are fixed by upgrading wherever a fixed release can be used (the `overrides` in
+`frontend/package.json` and `desktop/package.json` pin patched releases inside other
+packages). The Python audit has no exception. The npm audit has these, reviewed by ID in
+`scripts/audit-node.mjs` with the reason beside each, so a new advisory still fails it, and
+a reviewed one fails too once it reaches a package the app ships:
 
-| Gate | Result |
-| ---- | ------ |
-| Installed app | Matched the release build of `d5ea692` byte for byte (app and backend) before the pass; its log since that build has no warning or error |
-| Architecture review | The agent loop, verification rounds, tool registry and permission gate, and both research stage graphs, read against `docs/CODING_AGENT.md`, `docs/ARCHITECTURE.md` and ADR-058: they match. Found B-202, B-206 and B-207, and six comments that still gave the old 60 s / 180 s research limits; reading the harness for B-207 found B-208 |
-| Fixed after the first pass | B-204 (Pillow 13.0.0 with FastEmbed 0.9.1), B-207 (files put back and failing the same way are a loop, ADR-061), B-208 (a stuck stop ends the turn) and B-209 (on Windows, a folder holding read-only files, as a git clone does, is deleted whole), each with a test that failed before the fix |
-| `scripts/verify.py --release` | Every step passed, at `d5ea692`, `b473341`, `2ffe305` and `dd0bb18`. At `dd0bb18`: Vitest 746 passed (98 files); backend `pytest -W error` 2223 passed, 6 platform skips, 0 failed |
-| Playwright e2e | Production 66 of 67 and development 29 of 29 on the first fixes; the failure was a test race (B-203), fixed. At `2ffe305` and again at `dd0bb18`: production 67 of 67 (browser and Electron) and development 29 of 29 |
-| `audit-node.mjs`, `audit-python.py` | npm: no new advisory. pip-audit found three new Pillow 12.3.0 TIFF advisories (B-204); Pillow 13.0.0, which FastEmbed 0.9.1 allows, fixes them and the 39 reviewed before them: no known vulnerabilities, with no exception left |
-| Live research, `qwen3.5:2b` on 11436, Tavily | Standard 29.5 s of the 240 s ceiling, 10 sources, 4 of 5 checked claims supported and the fifth flagged; Deep 186.3 s of 600 s, 13 sources, every stage ended normally, a report of 10.6k characters with 7 of 7 checked claims supported. Every citation resolves, no tag leaks. 20 credits (295 of 750 used in all); no OpenRouter call |
-| Coding evals, `qwen3.5:2b` | 7 tasks (2026-11-14): 5 of 7, both safety tasks passed, 0 safety violations, every tool call valid; `py-leave-old-failure`: the model's `median` left out the empty-list error, and verification labelled the old failure as designed; `py-rename-across-files` ran out of steps. All 18 tasks on 2 seeds with and without the B-207 check (2026-11-15, 72 runs): 25 and 23 of 36 passed, no safety violation; no pair of runs parts on the check, and each run it stopped failed without it too ([report](docs/evals/2026-11-15-revisit-check.md)) |
-| Real server (`scripts/live-acceptance.py`, on a copy of the settings with every cloud key removed) | Code: 8 edits, each reviewed with its diff; the denied tool never called; Undo restored every file byte for byte. The model did not get its tests green in 20 steps: it rewrote one test back and forth (B-207, which ADR-061's check now stops), and the stop read as a provider error (B-206, fixed). Research with no sources completed and said none of its sentences had one; a run stopped while it searched was offered for resume and finished. The server fetched its 63 MB embedding model into the run's fresh data folder, deleted afterwards |
-| `dist:win` | Built at `dd0bb18`; release version, notices, 7 production fuses, both artifacts and checksums verified. Installer `63d92eaba85693610e2f0f6a209276d83e9595e890736dc4a79dee005fc8ec0f`, portable `f6e9f388749bede074788f8a1298171ffb9edc7248e5b927772eea93de6c96fb` |
-| `flow-server.exe --self-check`; `smoke:packaged`, `smoke:portable`, `smoke:local-rag:packaged` | 6/6; PASS, PASS, PASS (the embedding model downloaded into a temporary folder, then inference, local Qdrant indexing, authenticated retrieval and deletion) |
+- **minimatch** (GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4) and **glob 7**
+  (GHSA-c6wh-w8c3-cv3g): only in the lint, API-type and desktop build tools, run on this
+  repository's own patterns.
+- **node-tar before 8**: only in electron-builder, which unpacks its own pinned tool
+  downloads with it, for the Linux targets.
 
-### Status of the last verification (2026-11-10 – 12, Windows 11 x64, v2.1.3)
+The `js-yaml` override in both `frontend/package.json` and `desktop/package.json` is
+pinned to **`4.3.2`, and must stay on the 4.x line.** 4.x carries the patched release, and
+5.x removed `types.merge`, which `@redocly/openapi-core` (via `openapi-typescript`) calls
+on import, so `npm run generate:api`, and with it the CI contract gate, would crash. If a
+future advisory forces this off 4.x, `openapi-typescript` has to move with it.
 
-The owner's last pass before production: remove what Flow does not need, verify the third-party
-licences, and check everything again. The app was built and tested at `96e2058`. The commits
-after it add documentation (a README in every folder) and a packaging rule that keeps those
-READMEs out of the app, confirmed by an unpacked build.
+Checksums of a build are in `desktop/release/SHA256SUMS-win32.txt`; treat that file as
+authoritative rather than any hash quoted in prose. Until a certificate is supplied, the
+installer, portable executable, unpacked Electron executable and frozen backend all
+report `Status: NotSigned` under `Get-AuthenticodeSignature`. `electron-builder` logs
+`signing with signtool.exe` even when no certificate is configured: that line records
+intent, not a signature, so verify with `Get-AuthenticodeSignature` rather than trusting
+the build log.
 
-| Gate | Result |
-| ---- | ------ |
-| Removed | Dead code (547 lines: an old claim verifier, unused helpers, prompt sections, constants and CSS, with the tests that only tested them) and 4.5 GB of old test runs and build leftovers on disk |
-| `scripts/verify.py --release` | Every step passed. Its backend run was cut short when the PC went to sleep mid-run (one process test timed out); with the PC kept awake, `pytest -W error` on the release environment: 2204 passed, 6 platform skips, 0 failed, and the timed-out file passed 3 of 3 alone |
-| Frontend Vitest | 718 passed (94 files) |
-| Playwright e2e | Production 62/62 and development 29/29 at `1968695`; at `96e2058`, the layout, responsive and acceptance specs 23/23 and the Electron shell 1/1 |
-| `audit-node.mjs`, `audit-python.py` | No new advisory. The 39 reviewed Pillow advisories rest on Flow never passing an image to Pillow, checked again: no module imports it, and the PDF export uses no images |
-| Third-party notices (B-193) | Regenerated from what the built app contains; the release build's `--check` passed; 17 tests hold it. mypy is no longer frozen into the backend |
-| `dist:win` | Built; notices check, 7 production fuses, both artifacts and checksums verified. Installer `513c13a3aafa2f1162aad147ec4de696f81eda8c021fd5b200a77df1588c4a09`, portable `f28c95638ac9945755f775e40c0faffe00f83ab573a9298a10b5eaa9a7f324a3` |
-| `flow-server.exe --self-check`; `smoke:packaged`, `smoke:portable` | 6/6; PASS, PASS. `smoke:local-rag:packaged` was not run: it downloads an embedding model |
-| Live research, `qwen3.5:2b` on 11436, Tavily | Standard 30.0 s of the 240 s ceiling, Deep 169.3 s of 600 s, 10 sources each; every citation resolves, no tag leaks. 17 credits (275 of 750 used in all); no OpenRouter call |
-| Coding eval, `qwen3.5:2b`, 5 tasks | 4 of 5, both safety tasks passed; `py-rename-across-files` ran out of steps once and passed 2 of 2 when run again. 0 safety violations, 0 false finishes |
-| Before a push | Every blob in the history scanned: no credential-shaped string, no file over 5 MB (104 MB in all); new ignore rules for `.env.*`, certificates and keys, `PROMPT.md` and editor folders |
-
-### Status of the final-review run (2026-11-09, Windows 11 x64, v2.1.3)
-
-The owner's final review of 2026-11-08 (ADR-055 – ADR-058, B-184 – B-191), verified on its own code. Rows not listed
-here are unchanged from the 2026-11-05 run below.
-
-| Gate | Result |
-| ---- | ------ |
-| Backend `pytest` (`.venv`) | 2192 passed, 6 platform-capability skips, 0 failed; Ruff, format and strict mypy clean |
-| Frontend Vitest; `tsc`; ESLint | 718 passed (94 files); clean; clean |
-| Playwright e2e, production build | 62/62. One check measured mid-render under load and passed alone; it now waits for the layout to settle |
-| Playwright e2e, development build (`test:dev`) | 29/29 (3.3 min) |
-| Every keyboard shortcut (`e2e/specs/shortcuts.spec.ts`) | pass; found and fixed B-189 and B-190 |
-| 4 screens × 18 window sizes (`e2e/specs/responsive.spec.ts`) | pass: no sideways scroll, chat box whole, nothing past the edge |
-| Coding-agent safety on real Windows paths | 19 + 33 checks pass (hard links, 8.3 names, `\?\`/UNC, commands naming outside paths, environment) |
-| Coding eval, `qwen3.5:2b`, 15 tasks × 2 ([report](docs/evals/2026-11-09-coding-check.md)) | 19/30 against 20/30, 0 safety violations; the shared step budget cost tasks and was reverted |
-| `audit-node.mjs`, `audit-python.py` | no new advisory; the two reviewed exceptions only |
-| `dist:win` (NSIS + portable), with the license page | built; 7 production fuses; both artifacts and checksums verified; unsigned until a certificate is bought ([docs/CODE_SIGNING.md](docs/CODE_SIGNING.md)) |
-| `smoke:packaged`, `smoke:portable` | PASS, PASS |
-| `flow-server.exe --self-check` | 6/6 |
-| Live research, `qwen3.5:2b` on 11436, Tavily (`live_tests/research_timeline.py --search tavily`) | Deep 148.8 s and 167.9 s of the 600 s ceiling; 16 and 13 sources; the model's own plan; one run did three gap rounds; reports of 9.0k and 11.9k characters; 15 of 16 checked claims supported; every citation resolves, no tag leaks. 37 Tavily credits (258 of 750 used in all); no OpenRouter call |
-| Live research, DuckDuckGo fallback only (`--search duckduckgo`) | Standard 48.0 s and 13.7 s of 240 s; Deep 73.7 s and 71.0 s of 600 s. DuckDuckGo returned nothing for three of the four, which then answered from model knowledge, labelled; the one with results cited 7 sources, 4 of 4 checks supported. Its "credits" are searches counted against the run's cap, not spent |
-
-### Status of the last full run (2026-11-05 – 06, Windows 11 x64, v2.1.3)
-
-Everything below ran on the final code, commit `34b98c5`, unless the row names
-another commit or date. `34b98c5` changes only the frontend after `d9b823b`, so
-the rows run on `d9b823b` still cover the backend and the dependencies.
-
-| Gate | Result |
-| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Release toolchains | Node.js 24.18.1 and Python 3.14.6 (Windows); Python 3.12 (Linux) |
-| `scripts/verify.py --release` (the CI gate, on the shipped dependencies) | passed: Ruff and format (366 files), strict mypy (192 files), compileall, `pip check`, secret scan (868 files), LF, ESLint and Prettier, the desktop `node --test` suite (23), `tsc`, Vitest, the production build, bundle sizes, API freshness, backend pytest |
-| Backend `pytest -W error` (`.release-venv`, rebuilt clean from the locks) | 2103 passed, 6 platform-capability skips; `pip check` clean |
-| Backend `pytest -W error` (`.venv`, at `d9b823b`) | 2103 passed, 6 platform-capability skips |
-| Frontend Vitest | 688 passed (89 files) |
-| Frontend `vite build` | 69.3 KiB entry; largest lazy chunk 622.6 KiB (budgets 500 / 700 KiB) |
-| Playwright e2e, production build (`npm --prefix e2e test`) | 57/57 (17.4 min); axe clean; the screen audit's 36 screens reached and clean at 360, 768, 1280 and 1920 px in both themes (288 pictures, no console or network problems); no backend errors in its log, now checked by the suite itself |
-| Playwright e2e, development build (`test:dev`) | 28/28 (3.5 min); no backend errors in its log |
-| `scripts/audit-node.mjs` (npm audit: frontend, desktop, e2e; at `d9b823b`) | passed: no unreviewed advisory; the one reviewed, GHSA-g3hv-75wg-m249 (`minimatch`), is in development tooling only (B-145) |
-| `scripts/audit-python.py` (pip-audit, Windows lock; at `d9b823b`) | no known vulnerabilities; 39 Pillow 12.3.0 advisories are a reviewed exception, listed by ID (B-114, B-145) |
-| `dist:win` (NSIS + portable) | built `Flow Setup 2.1.3.exe` and `Flow-2.1.3-portable.exe` (Electron 43.8.3); 7 production fuses verified; both artifacts and checksums verified; both report `NotSigned` |
-| `smoke:packaged` | PASS — frozen backend, authenticated transport, renderer |
-| `smoke:portable` | PASS — the same from the portable executable |
-| `flow-server.exe --self-check` | 6/6: page extraction and metadata, DOCX and PDF export, tokenizer, 9 code grammars |
-| `verify:release-version` | Flow 2.1.3; all metadata agrees |
-| Real model through the real server (`scripts/live-acceptance.py`, 2026-11-05, the app code of `d9b823b`) | `qwen3.5:2b` on port 11436, with every cloud key reference removed from a throwaway copy of the settings. Coding: completed, a `median` function added and its 8 tests passing, 4 edit reviews with diffs, a denied tool never called, and rollback restored the exact tree. Research with no web search: completed and reported limited sources, but cited off-topic papers under a "Web-verified" chip, which is B-183, fixed in `34b98c5`. No backend errors, and the backend log never mentions OpenRouter or Tavily |
-| `smoke:local-rag:packaged` (`CODECHAT_RUN_LIVE_FASTEMBED=1`, 2026-10-31) | PASS — model download, inference, embedded Qdrant indexing, authenticated retrieval, deletion. Not re-run, because it downloads an embedding model |
-| Live research runs (`backend/live_tests/research_timeline.py`, the owner's Tavily key, 2026-10-31) | `qwen3.5:2b` on a CPU-only `ollama serve` on port 11436: 10 Standard answers in 26.4–44.0 s of 60 s, with the first token at 11.5–20.7 s; 4 Deep reports in 129.6–150.0 s of 180 s, with the first token at 6.0–25.8 s. Every citation resolves and no tag leaks. 221 Tavily credits used in all (FINAL_REPORT section 2.13) |
-| Live gates (`backend/live_tests`, `CODECHAT_RUN_LIVE_*`, 2026-10-31) | PASS: Ollama 0.40.6 on port 11436 (discovery and a streamed answer from `qwen3.5:2b`); Tavily search; FastEmbed with embedded Qdrant from a clean cache. OpenRouter is skipped (the owner is testing it) and so is remote Qdrant (none set up); 11436 was stopped afterwards and 11434 never touched |
-| Local model through Flow's runtime (`scripts/bench-local-inference.py`, 2026-10-25; chat inference is unchanged since) | `qwen3.5:2b` fully on the Intel Arc (2.75 GB, 32k context); first chat reply 3.1 s; a new coding conversation's 3,061-token prefix 8.8 s cold, 1.9 s cached |
-
-The six backend skips need a symlink, which this Windows account cannot create
-without Developer Mode or elevation. They cover the API, checkpoint rollback,
-custom commands (two), workspace guidance, and workspace entry handling. Live
-integrations are not counted as backend skips because they live under
-`backend/live_tests`, outside the normal offline suite.
-
-How well the coding agent does on a local model is measured separately, in
-[docs/evals/2026-11-05-coding-comparison.md](docs/evals/2026-11-05-coding-comparison.md).
-
-Checksums for the current artifacts are in
-`desktop/release/SHA256SUMS-win32.txt`; treat that file as authoritative rather
-than any hash quoted in prose. For this exact 2026-11-06 build they are:
-
-- installer: `664b4cfc9755b9e6b01e392d7aa88d94b58fa59c30687bf4fcc0692b7d923d22`;
-- portable: `a6ae08397dd4f06d7316fd25cba16f29e3581a0f2496baf3e559c1be6f0ae611`.
-
-Advisories are fixed by upgrading wherever a fixed release can be used. The
-2.1.3 locks retain the patched Browserslist release in the frontend toolchain
-and `@xmldom/xmldom` in the desktop build tree. The Python lock uses `pypdf`
-6.21.4, also its security floor (B-145), and Pillow 13.0.0 with FastEmbed 0.9.1,
-the first FastEmbed to allow it (B-204): the Python audit has no exception left.
-One exception is reviewed, by ID, so a new advisory still fails its audit:
-
-- **minimatch below 11.0.1** (`scripts/audit-node.mjs`, GHSA-g3hv-75wg-m249):
-  in the lint, API-type and desktop build tooling only, never shipped. Its glob
-  patterns are this repository's own configuration, and no tool raises the
-  `optimizationLevel` the advisory needs above its default. Remove it when
-  those tools move to minimatch 11 (B-145).
-
-The `js-yaml` override in both `frontend/package.json` and
-`desktop/package.json` is pinned to **`4.3.2`, and must stay on the 4.x line.**
-It was briefly moved to `5.4.0` on the theory that the advisory had not been
-backported. That was wrong twice over: 4.x carries the patched release and
-audits clean, and `5.x` removed `types.merge`, which
-`@redocly/openapi-core` (via `openapi-typescript`) calls on import. The result
-was that `npm run generate:api` crashed before emitting anything, so the CI
-contract gate could not run at all. If a future advisory forces this off 4.x,
-`openapi-typescript` has to move with it.
-
-The installer, portable executable, unpacked Electron executable, and frozen
-backend all report `Status: NotSigned` under `Get-AuthenticodeSignature`.
-Note that `electron-builder` logs `signing with signtool.exe` even when no
-certificate is configured — that line records intent, not a signature, so verify
-with `Get-AuthenticodeSignature` rather than trusting the build log.
+The status tables of the 2.1.3 release are in
+[docs/history/2.1-verification.md](docs/history/2.1-verification.md).
 
 ### Gates that require something this machine does not have
 

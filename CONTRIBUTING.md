@@ -1,8 +1,8 @@
 # Contributing
 
 Run `scripts/setup.ps1` on Windows or `scripts/setup.sh` on Linux to install the
-pinned development environments. Use Node 22.13+ (22.x) or 24+. Work on a local branch;
-the production overhaul currently has no authorization to push or tag releases.
+pinned development environments. Use Python 3.12+ and Node 22.13+ (22.x) or 24+. Work on a branch of your own
+and open a pull request; only the maintainer tags releases.
 
 ## Quality checks
 
@@ -56,7 +56,7 @@ moderate severity or above unless the advisory is reviewed in the script by ID, 
 one too once it reaches a production dependency.
 
 On Linux, use `backend/.venv/bin/python` and omit the Electron command. The
-browser project runs Chat and Code against the local scripted provider and
+browser project runs Work and Code against the local scripted provider and
 checks persisted answers after reload. It then walks every main flow
 (`console-clean.spec.ts`) and fails on any console error or warning, first
 against the production build and then against a development build:

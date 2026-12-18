@@ -11,6 +11,12 @@ node desktop/scripts/require-node.mjs
 if [[ ! -x backend/.venv/bin/python ]]; then
   python3 -m venv backend/.venv
 fi
+# backend/pyproject.toml's requires-python. An older interpreter installs
+# without complaint and then fails at run time.
+if ! backend/.venv/bin/python -c 'import sys; raise SystemExit(sys.version_info < (3, 12))'; then
+  printf 'backend/.venv uses a Python older than 3.12. Delete it and run setup again with python3 at 3.12 or newer.\n' >&2
+  exit 1
+fi
 (cd backend && .venv/bin/python -m pip install -r requirements-ubuntu.txt)
 for package in frontend desktop e2e; do
   npm --prefix "$package" ci

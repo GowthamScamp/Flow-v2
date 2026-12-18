@@ -1,6 +1,7 @@
 # Backend
 
-The Python half of Flow: a FastAPI server that runs the agent loop for Chat, Code and Research,
+The Python half of Flow: a FastAPI server that runs the agent loop for Work and Code (Research
+runs inside Work),
 keeps conversations in SQLite, and talks to the model (Ollama on this computer, or OpenRouter).
 The desktop app starts it as a frozen binary, `flow-server.exe`, built with PyInstaller.
 
@@ -8,7 +9,7 @@ The desktop app starts it as a frozen binary, `flow-server.exe`, built with PyIn
 | ------------------------------------- | -------------------------------------------------------------------------- |
 | [`app/`](app/README.md)               | The application                                                            |
 | [`tests/`](tests/README.md)           | The pytest suite                                                           |
-| [`evals/`](evals/README.md)           | Coding and research evaluations on real models                             |
+| [`evals/`](evals/README.md)           | Coding, Work and research evaluations on real models                       |
 | [`live_tests/`](live_tests/README.md) | Opt-in tests against real services                                         |
 | [`scripts/`](scripts/README.md)       | Maintenance: the secret scan, fixture recording, the tokenizer             |
 | `run_server.py`                       | The PyInstaller entry point                                                |

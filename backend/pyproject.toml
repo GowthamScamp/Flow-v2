@@ -4,7 +4,9 @@ version = "3.0.0-beta.1"
 description = "Flow local-first AI coding and research workspace backend."
 # Proprietary freeware: the End User License Agreement in ../LICENSE.txt (ADR-055).
 license = "LicenseRef-Flow-EULA"
-requires-python = ">=3.11"
+# 3.12 is the oldest Python CI tests (Ubuntu) and the code needs: file_security
+# uses shutil.rmtree(onexc=), new in 3.12. mypy checks against 3.12 below.
+requires-python = ">=3.12"
 
 # Loose lower bounds keep source development usable on newer Python releases
 # where exact pinned wheels may not yet exist. Release builds are produced from
@@ -113,6 +115,9 @@ markers = [
 
 [tool.mypy]
 strict = true
+# The oldest supported Python, so a standard-library call newer than it fails
+# the check instead of failing on a user's machine (B-215).
+python_version = "3.12"
 plugins = ["pydantic.mypy"]
 files = ["app"]
 cache_dir = ".mypy_cache"
@@ -133,6 +138,8 @@ module = ["keyring", "winpty"]
 ignore_missing_imports = true
 
 [tool.ruff]
+# Kept at py311 although 3.12 is required: a py312 target only asks for PEP 695
+# rewrites of working generics, which is churn without a fix.
 target-version = "py311"
 line-length = 88
 # The eval tasks' repositories hold deliberate bugs for the agent to find.

@@ -56,7 +56,7 @@ jobs:
             throw "Tracked text must use LF line endings"
           }
 
-      # The backend declares `requires-python = ">=3.11"`, so the two release
+      # The backend declares `requires-python = ">=3.12"`, so the two release
       # pipelines are free to differ — but they must differ *on purpose*. This
       # pin matches the Windows development environment, so a local
       # `dist:win` and a CI build freeze the same interpreter. Ubuntu pins 3.12

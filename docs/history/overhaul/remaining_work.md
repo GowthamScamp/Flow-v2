@@ -108,8 +108,8 @@ top to bottom once, then work task by task. Everything here is derived from the 
 
 **Status (2026-10-13): every task is implemented and its acceptance criteria are tested,** except the items
 that need the owner: a LICENSE, live OpenRouter and research-eval runs (no credit), a push for hosted CI, and a
-signing certificate. See [docs/FINAL_REPORT.md](docs/FINAL_REPORT.md). The rest of this file is the original
-execution brief, kept as written; [AUDIT.md](AUDIT.md) is the live defect register (B-001 – B-065).
+signing certificate. See [docs/FINAL_REPORT.md](FINAL_REPORT.md). The rest of this file is the original
+execution brief, kept as written; [AUDIT.md](../../../AUDIT.md) is the live defect register (B-001 – B-065).
 
 ### Read these first (all in the repo)
 
@@ -915,7 +915,7 @@ Actions unless D2 allows a push; managed vLLM needs an NVIDIA GPU), recommended 
 ## 8. Defect register (as of Phase 0)
 
 This is the Phase 0 register, kept for reference. The current register, with every status and the defects found
-later (B-048 – B-065), is [AUDIT.md](AUDIT.md) §5.
+later (B-048 – B-065), is [AUDIT.md](../../../AUDIT.md) §5.
 
 Severity: P0 crash/data loss/security · P1 broken feature · P2 degraded UX · P3 polish. Repro steps and evidence for
 each are in AUDIT.md §5.

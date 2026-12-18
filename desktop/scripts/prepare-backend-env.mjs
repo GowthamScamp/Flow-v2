@@ -84,8 +84,9 @@ function pythonIdentity(command) {
   const match = /^(\d+)\.(\d+)\.(\d+)/.exec(identity.version ?? "");
   if (!match) throw new Error(`could not parse Python version: ${identity.version ?? raw}`);
   const [, major, minor] = match.map(Number);
-  if (major !== 3 || minor < 11) {
-    throw new Error(`Python 3.11 or newer is required; found ${identity.version}`);
+  // backend/pyproject.toml's requires-python.
+  if (major !== 3 || minor < 12) {
+    throw new Error(`Python 3.12 or newer is required; found ${identity.version}`);
   }
   return identity;
 }

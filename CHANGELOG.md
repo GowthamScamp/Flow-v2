@@ -3,7 +3,7 @@
 All notable changes to Flow. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). 3.0.0-beta.1 is not
 released yet. 2.1.3 is the build of 2026-11-16, the production overhaul
-([docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md)).
+([docs/OVERHAUL_SPEC.md](docs/history/overhaul/OVERHAUL_SPEC.md)).
 
 ## [3.0.0-beta.1] - Unreleased
 
@@ -49,6 +49,10 @@ ADR-062 to ADR-073 and the [threat model](docs/v3/THREAT_MODEL.md).
 - Settings move to schema 17 (grants, apps and MCP servers). The 2.1.3 settings file is backed up to
   `backups\settings-v15-*.db` before the upgrade; conversations need no migration. 2.1.3 refuses the
   newer file, so going back means restoring that backup.
+- Building from source needs **Python 3.12** or later, the oldest version CI tests; 3.11 was claimed but
+  could not delete a folder (B-215). The setup scripts now refuse an older Python and say what to do.
+- The 2.x overhaul's working files moved from the repository root to `docs/history/overhaul/`, and
+  README's 2.1.3 verification tables to `docs/history/2.1-verification.md` (B-217).
 
 ### Security
 

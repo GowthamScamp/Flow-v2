@@ -5,8 +5,8 @@ Python backend must not be cross-compiled from Windows.
 
 ## Supported release artifacts
 
-- `Flow-2.1.3-ubuntu-x64.AppImage`
-- `Flow-2.1.3-ubuntu-x64.deb`
+- `Flow-<version>-ubuntu-x64.AppImage` (for example `Flow-3.0.0-beta.1-ubuntu-x64.AppImage`)
+- `Flow-<version>-ubuntu-x64.deb`
 - bundled Linux PyInstaller backend
 
 ## Build prerequisites
@@ -53,7 +53,7 @@ backend/.release-venv/bin/python -m pytest -q backend/tests
 ```
 
 The release environment uses `python3` by default. Set
-`FLOW_BUILD_PYTHON=/absolute/path/to/python3` when the intended Python 3.11+
+`FLOW_BUILD_PYTHON=/absolute/path/to/python3` when the intended Python 3.12+
 interpreter is not the first `python3` on `PATH`.
 
 Then:
@@ -90,7 +90,7 @@ The script deliberately rejects WSL. Release binaries must be produced on a
 native Ubuntu host or by `.github/workflows/build-ubuntu.yml`; PyInstaller output
 is platform-native and must not be copied from a Windows environment.
 
-As of the 2026-10-22 v2.1.3 verification, this native Ubuntu pipeline has not
+As of the 3.0.0-beta.1 verification (2026-12-18), this native Ubuntu pipeline has not
 been executed: the release host is Windows, and nothing has been pushed for CI. No AppImage, DEB, keyring, or Linux
 backend result is claimed until the Ubuntu workflow completes.
 

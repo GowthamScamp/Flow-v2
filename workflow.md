@@ -9,25 +9,26 @@ FastAPI, React, Electron, SQLite, Qdrant, Ollama, and OpenRouter code.
 
 Flow has three product layers:
 
-1. Choose Chat, Coding, or Research.
+1. Choose Work or Code (or Research a topic, which is a Work task).
 2. Open that mode's home and choose a new or existing task.
 3. Work in a focused agent workbench while Flow persists and supervises the
    run.
+
+One agent loop (`backend/app/harness/core.py`) runs both modes; an
+`AgentProfile` (`backend/app/agent/profiles/`) gives each its tools and prompt,
+and the permission layer (`backend/app/access/`) sits under both.
 
 ```text
 Electron desktop
   -> starts an authenticated loopback FastAPI service
   -> loads the React application from the same trusted origin
-  -> opens the workflow chooser
-       -> Chat home
-            -> new draft or existing chat
-            -> chat workbench
-       -> Coding home
+  -> opens the launch screen
+       -> Work home
+            -> new draft (optionally researching) or existing task
+            -> Work workbench
+       -> Code home
             -> new draft or existing coding session
-            -> coding workbench
-       -> Research home
-            -> new draft or existing research session
-            -> research workbench
+            -> Code workbench
 
 Workbench prompt
   -> lazy session creation on first send
@@ -99,33 +100,35 @@ Provider keys and the launch token are not supplied to any subprocess,
 Stable routes are:
 
 ```text
-/                         workflow chooser
-/chat                     chat mode home
-/chat/:sessionId          chat workbench
-/coding                   coding mode home
-/coding/:sessionId        coding workbench
-/research                 research mode home
-/research/:sessionId      research workbench
+/                         launch screen
+/work                     Work home
+/work/new                 a new Work task (`?research=1`: one that researches)
+/work/:sessionId          Work workbench
+/coding                   Code home
+/coding/new               a new Code session
+/coding/:sessionId        Code workbench
 /audit                    deep link that opens the Audit section of the drawer
 ?settings=<section>       Settings drawer over the current route
+?in=<projectId>           the new task joins that project
 ```
 
 In-app entry points to Audit — the sidebar, the launch screen, and the command
 palette — all use `?settings=audit`, so the screen you were on stays mounted.
 `/audit` matches no screen of its own, so navigating to it replaces the current
-screen with the workflow chooser; it exists only for external links.
+screen with the launch screen; it exists only for external links.
 
-Legacy `/settings/:section` addresses redirect to the equivalent screen with
-the drawer open.
+The 2.x routes redirect, keeping their query string: `/chat/*` and
+`/research/*` go to `/work/*`, and `/research/new` to `/work/new?research=1`.
+Legacy `/settings/:section` addresses open the drawer on that section.
 
 Every application launch begins at `/`. Selecting a workflow opens its mode
 home, not an empty persisted conversation. Browser/Electron Back and Forward
-use normal route history. Returning to the chooser does not cancel backend-owned
-runs.
+use normal route history. Returning to the launch screen does not cancel
+backend-owned runs.
 
-Chat, Coding, and Research modes are immutable for a persisted session. Starting the
-other mode creates a new draft. Recent lists are filtered by mode and may show
-active-run indicators.
+Work and Code are immutable for a persisted session. Starting the other mode
+creates a new draft. Recent lists are filtered by mode and may show active-run
+indicators.
 
 ## 4. Bootstrap, onboarding, and disconnected operation
 
@@ -169,21 +172,18 @@ the draft.
 
 ## 5. Mode homes and lazy session creation
 
-The Coding home provides New coding task, Open project folder, recent
-workspaces, recent coding sessions, background tasks, and suggested actions.
-A general programming question does not require a project.
+Both homes show the connected model and offer recent conversations (searchable,
+with batch delete) and suggestions.
 
-The Research home provides New research task, recent research sessions,
-reports, source collections, and the current verification capability:
+The Code home provides New session and Open project folder. A general
+programming question does not require a project.
 
-- Web verification available;
-- Model knowledge only;
-- Search service degraded.
-
-The Chat home provides New chat task, recent chat sessions, and suggestions. A
-chat has no workspace. With semantic memory on, its runs get the read-only
-`search_documents` and `recall_memory` tools, and its artifact panel gets the
-Library tab (section 13.1).
+The Work home provides New task and Research a topic. A Work task has no
+workspace; it reaches the folders, apps and connectors you grant (section 11).
+With semantic memory on, its runs get the read-only `search_documents` and
+`recall_memory` tools, and its artifact panel gets the Library tab (section
+13.1). A task that researches runs the pipeline of section 10 and shows its
+Sources and Report.
 
 Every list that shows a conversation — the mode homes, the launch screen's
 recent work, and the workbench sidebar — can open, rename, and delete it, using
@@ -264,9 +264,10 @@ draft and reverts the live appearance preview to what is persisted, so closing
 without saving means what it says.
 
 Sections cover Providers & models (with Local model for Ollama), Workspaces,
-Permissions & sandbox, Search & research, Code graph, Vector memory, Agent,
-Chat, Appearance, Keyboard shortcuts, Privacy & retention, Desktop,
-Diagnostics, and Audit log.
+Permissions & sandbox, Apps (computer use), Browser, Apps & connectors (MCP),
+Search & research, Code graph, Vector memory, Agent, Chat (custom
+instructions, presets and import), Usage, Appearance, Keyboard shortcuts,
+Privacy & retention, Desktop, Diagnostics, Audit log, and About & license.
 
 Provider/workspace/permission changes affect future runs. They never silently
 retarget an active session. A historical session with an archived provider or
@@ -507,7 +508,8 @@ Each capability resolves to `allow`, `ask`, or `deny`:
 - browser automation;
 - MCP invocation;
 - external network/API;
-- local-model runtime.
+- local-model runtime;
+- computer use (the user's own apps), which no preset sets to `allow`.
 
 Resolution order:
 
@@ -526,6 +528,19 @@ exposure, command-injection, and unsafe-network behavior even in Full.
 Approval choices are Allow once, Always allow for this workspace, Deny, and
 Edit proposed content where supported. The resolved policy is snapshotted for
 the run and every decision is audited.
+
+Work's folders, apps and browser go through the permission layer
+(`backend/app/access/`, ADR-064 and ADR-065): folder grants (read, edit, or
+edit and run commands) and app grants (look, or look and act), each for this
+task, this chat or always.
+`policy.decide` puts every computer-use and browser action in one of five risk
+classes (look, act, type, consequential, never): blocklisted apps, password
+fields and system key chords are refused; send, submit, delete, pay, install
+and sign-in always ask; typing text the user did not write asks once the chat
+has read a screen, page or MCP result. Ctrl+Alt+Shift+S, from any window, and
+the "Flow is using…" bar's Stop reach `POST /api/v1/runtime/stop-all`, which
+stops every run (ADR-070); Esc stops the task on screen. See
+[docs/USE_FLOW_SAFELY.md](docs/USE_FLOW_SAFELY.md).
 
 ## 12. Provider workflows
 
@@ -567,7 +582,7 @@ that reading short (ADR-036):
   or 30 or 5 minutes after its last use.
 - **Keep the prompt cache.** Recollections and the plan ride on the newest
   message, so the conversation before it is a prefix the cache holds; an opened
-  chat or coding conversation is read into the cache ahead of the next message;
+  Work or Code conversation is read into the cache ahead of the next message;
   a local model writes no conversation title, and research workers take turns.
 - **Think only when asked.** Thinking is off by default for models that can
   turn it off; the composer's Think toggle turns it on per conversation.
@@ -609,7 +624,7 @@ database is used.
    reason, and any vectors already written are removed.
 5. At startup, a document still `pending` or `indexing` is marked failed with a
    Reindex instruction, because no process remains to finish it.
-6. Search returns passages only from `ready` documents. In chat,
+6. Search returns passages only from `ready` documents. In Work,
    `search_documents` announces each cited document once as a citation chip.
 7. Reindex replaces a document's passages and vectors in place, and delete
    removes both. Changes to one document are serialized.
@@ -716,7 +731,7 @@ Outputs are written under `desktop/release/`.
 
 The results of the latest full run (suites, browser, audits, packaging, the
 frozen backend's self-check and the clean-cache FastEmbed gate) are in README's
-"Status of the last full run" and [docs/FINAL_REPORT.md](docs/FINAL_REPORT.md).
+"Production verification" section.
 The Windows binaries are unsigned development artifacts, not a production
 release, until a code-signing certificate is supplied.
 
@@ -738,7 +753,7 @@ drivers, and models are detected but never installed automatically.
 ## 19. Production acceptance checklist
 
 - Launch succeeds with no external services.
-- Every launch shows the workflow chooser.
+- Every launch shows the launch screen.
 - Mode homes do not create empty sessions.
 - Settings opens over the active screen without interrupting a run.
 - Research works with no search profile (built-in DuckDuckGo and scholarly
@@ -763,7 +778,7 @@ drivers, and models are detected but never installed automatically.
 - Research site and date rules reach every search engine as its own filters
   and are enforced again on every result, page and paper, including through
   the DuckDuckGo fallback chain.
-- Opening a coding or chat session never blocks other sessions on disk work.
+- Opening a Code or Work session never blocks other sessions on disk work.
 - Backend, frontend, generated-contract, security, and packaging checks pass.
 - Windows installer/portable artifacts pass Windows smoke tests.
 - AppImage and `.deb` are produced and tested natively on Ubuntu/Linux CI.

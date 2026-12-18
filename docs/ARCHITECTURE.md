@@ -206,7 +206,7 @@ No relational data is moved to Qdrant, and no alternate vector database exists.
   one document are serialized, so concurrent reindexes cannot mix versions.
 - `limits.py` holds the size limit once. The request schema and the HTTP body
   limit derive from it, and a contract test ties it to the renderer's copy.
-- `search_documents` and `recall_memory` are registered for chat runs only when
+- `search_documents` and `recall_memory` are registered for Work runs only when
   a vector store exists, and both are read-only.
 
 ### Code graph
@@ -336,8 +336,8 @@ Deep (ceiling 600 s)      route ∥ library ─▶ model plan (4–6 sub-questio
   Local model (Ollama);
 - `components/Onboarding.tsx`: skippable two-provider setup (Ollama,
   OpenRouter);
-- `components/WorkflowLanding.tsx`: the launch-time Chat/Coding/Research
-  chooser;
+- `components/WorkflowLanding.tsx`: the launch screen (Work, Code, Research
+  a topic);
 - `components/ModeHome.tsx`: new tasks, recents, suggestions, and capability
   status for one immutable mode;
 - `components/ProviderSettings.tsx`: provider configuration/runtime controls;
@@ -352,7 +352,7 @@ Deep (ceiling 600 s)      route ∥ library ─▶ model plan (4–6 sub-questio
 - `components/Composer.tsx`: persistent draft, attachments, slash commands,
   `@` mentions, and the offer to add an oversized file to the library;
 - `components/mentions.ts`: mention parsing, replacement, and path ranking;
-- `components/LibraryPanel.tsx`: the chat document library;
+- `components/LibraryPanel.tsx`: the document library Work searches;
 - `components/GraphPanel.tsx` + `components/graph/`: the code graph's Map
   (WebGL renderer with a Web Worker layout, its own lazy chunk) and Overview
   tabs;
@@ -369,10 +369,12 @@ Deep (ceiling 600 s)      route ∥ library ─▶ model plan (4–6 sub-questio
 
 ### Navigation and shell layout
 
-Every launch opens the workflow chooser. Chat, Coding, and Research each have a
-mode home; a persisted workbench is opened only for an existing session or after the
-first prompt lazily creates a session. Settings is represented by a query
-parameter and opens over the mounted current screen.
+Every launch opens the launch screen, which offers Work, the Coding Assistant
+(Code) and Research a topic, a Work task that researches. Work (`/work`) and
+Code (`/coding`) each have a mode home; a persisted workbench is opened only
+for an existing session or after the first prompt lazily creates a session. The
+2.x routes `/chat/*` and `/research/*` redirect to `/work`. Settings is
+represented by a query parameter and opens over the mounted current screen.
 
 The workbench keeps conversations on the left, the transcript in the middle,
 one contextual artifact panel on the right, and a resizable runtime panel below.
@@ -387,9 +389,11 @@ one contextual artifact panel on the right, and a resizable runtime panel below.
 └──────────────┴────────────────────────────┴──────────────┘
 ```
 
-The artifact panel carries **Plan**, **Files**, **Changes**, **Graph**,
-**Sources**, **Report**, and **Trace**, plus **Library** in chat mode. Each mode
-shows only the tabs that apply to it. The bottom runtime panel carries terminal/test output
+The artifact panel shows only the tabs that apply to the conversation. A Work
+task has **Library**; a Code session has **Plan**, and **Files** and **Graph**
+once it has a workspace, and **Changes** once it changed a file; a research
+task has **Plan**, **Sources** and **Report**. Any of them gains **Canvas**
+when it has a canvas and **Trace** once a tool has run. The bottom runtime panel carries terminal/test output
 and Problems. Contextual panels remain collapsed until requested or relevant
 runtime output arrives.
 
@@ -401,9 +405,11 @@ settings.
 
 ### Conversation mode
 
-Chat, coding, or research mode belongs to the *conversation*. It is chosen once, in
-the empty state or when starting a new conversation, and is read-only afterwards
-— shown as a badge in the topbar and against each row in the session list.
+Work or Code belongs to the *conversation* (a research task is a Work task that
+researches). It is chosen once, in the empty state or when starting a new
+conversation, and is read-only afterwards — shown as a badge in the topbar and
+against each row in the session list. Chat and Research conversations from 2.x
+open in Work.
 `session.startConversation()` is the only action that clears a transcript;
 choosing a mode never discards one.
 
@@ -546,8 +552,8 @@ bundled.
 
 The production frontend is route-split and manifest-checked: the entry chunk
 must remain below 500 KiB and any isolated lazy chunk below 700 KiB. The code
-map and the C++ grammar stay in their own lazy chunks. The measured sizes and
-the results of the latest full verification are in
-[FINAL_REPORT.md](FINAL_REPORT.md) and README's "Status of the last full run".
+map and the C++ grammar stay in their own lazy chunks. The results of the
+latest full verification are in README's "Production verification" section;
+2.1.3's are in [history/2.1-verification.md](history/2.1-verification.md).
 The local Windows binaries remain unsigned development artifacts pending
 signing and native Ubuntu qualification.

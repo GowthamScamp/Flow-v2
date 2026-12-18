@@ -57,7 +57,7 @@ jobs:
       # Ubuntu 24.04's system Python, so the frozen backend is built against the
       # interpreter the target distribution actually ships. The Windows pipeline
       # pins 3.14 to match its development environment; both satisfy the
-      # backend's `requires-python = ">=3.11"`. The divergence is deliberate —
+      # backend's `requires-python = ">=3.12"`. The divergence is deliberate —
       # see the matching note in build-windows.yml.
       - name: Use Python 3.12
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0

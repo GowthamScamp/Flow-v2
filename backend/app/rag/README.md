@@ -1,6 +1,6 @@
 # backend/app/rag
 
-The chat document library: files the user adds, chunked and indexed so Chat can cite them.
+The document library: files the user adds, chunked and indexed so Work can cite them.
 
 | Module       | What it does                                                      |
 | ------------ | ----------------------------------------------------------------- |
@@ -9,4 +9,4 @@ The chat document library: files the user adds, chunked and indexed so Chat can 
 | `service.py` | The library: ingest a file, index it, retrieve from it, delete it |
 | `limits.py`  | How large a document may be, in every unit a layer measures       |
 
-Chat reaches it through the `search_documents` tool in `../tools/chat/`.
+Work reaches it through the `search_documents` tool in `../tools/chat/`.

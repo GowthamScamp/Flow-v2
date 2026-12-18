@@ -22,6 +22,12 @@ try {
             Invoke-SetupStep python @('-m', 'venv', 'backend/.venv')
         }
     }
+    # backend/pyproject.toml's requires-python. An older interpreter installs
+    # without complaint and then fails at run time.
+    & 'backend/.venv/Scripts/python.exe' -c 'import sys; raise SystemExit(sys.version_info < (3, 12))'
+    if ($LASTEXITCODE -ne 0) {
+        throw 'backend/.venv uses a Python older than 3.12. Delete backend/.venv and run setup again with -PythonExecutable pointing at Python 3.12 or newer.'
+    }
     Push-Location -LiteralPath (Join-Path $projectRoot 'backend')
     try { Invoke-SetupStep '.venv/Scripts/python.exe' @('-m', 'pip', 'install', '-r', 'requirements-dev.lock') }
     finally { Pop-Location }

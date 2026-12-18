@@ -1,14 +1,14 @@
 # Progress — production overhaul
 
-Spec: [docs/OVERHAUL_SPEC.md](docs/OVERHAUL_SPEC.md). Plan: [PLAN.md](PLAN.md). Issues: [AUDIT.md](AUDIT.md).
-Decisions: [docs/DECISIONS.md](docs/DECISIONS.md). Branch: `overhaul/production` (local commits only, never pushed).
+Spec: [docs/OVERHAUL_SPEC.md](OVERHAUL_SPEC.md). Plan: [PLAN.md](PLAN.md). Issues: [AUDIT.md](../../../AUDIT.md).
+Decisions: [docs/DECISIONS.md](../../DECISIONS.md). Branch: `overhaul/production` (local commits only, never pushed).
 
 Read this file first after any break or context compaction.
 
 ## Current phase
 
 **All nine phases are implemented and verified** (Phase 9 closed 2026-10-11); see
-[docs/FINAL_REPORT.md](docs/FINAL_REPORT.md). Work followed the owner's strategy of 2026-10-05:
+[docs/FINAL_REPORT.md](FINAL_REPORT.md). Work followed the owner's strategy of 2026-10-05:
 implementation first across all phases, then consolidated testing in Phase 9.
 
 A final review on 2026-10-13 checked the codebase against the spec and every task's acceptance criteria. It
@@ -316,7 +316,7 @@ and the top-bar meter removed.
       account has no credit, so paid models answer HTTP 402). Results are in FINAL_REPORT section 2.
   - **9.5 Review:** done by the implementing agent, at the owner's instruction to work as a single
     agent (no separate reviewer).
-  - **9.6:** [docs/FINAL_REPORT.md](docs/FINAL_REPORT.md).
+  - **9.6:** [docs/FINAL_REPORT.md](FINAL_REPORT.md).
 
 - **Phase 8 Hardening (2026-10-10), tasks 8.1–8.5:**
   - **8.1 Performance:** session list paged by 100 rows; file-tree children mounted only when a folder
@@ -924,7 +924,7 @@ and the defect register.
 ## Coding agent (2026-11-01 to 2026-11-05)
 
 From the design "CODE_CHAT Harness Engine", on the owner's fast track. Measured against the
-baseline in [docs/evals/](docs/evals/), and decided in ADR-045 to ADR-054.
+baseline in [docs/evals/](../../evals/), and decided in ADR-045 to ADR-054.
 
 - [x] Measure first: 10 tasks with hidden tests, a bare-loop baseline, the first real numbers.
 - [x] Shell and environment, time limits, protected paths, a command parser, one run per folder.
@@ -934,7 +934,7 @@ baseline in [docs/evals/](docs/evals/), and decided in ADR-045 to ADR-054.
 - [x] Prompt cache fixes and a smaller prompt.
 - [x] Custom slash commands, one-line tool rows, the report card, the sandbox badge.
 - [x] The on/off comparison of verification and the repository map, and
-      [its report](docs/evals/2026-11-05-coding-comparison.md): the map is off by default, and
+      [its report](../../evals/2026-11-05-coding-comparison.md): the map is off by default, and
       verification stays (ADR-054).
 - [x] Release checks on the final code, `34b98c5`: every gate, both browser suites, the packages
       and the real-model run (README, "Status of the last full run"). They found B-181 – B-183.
@@ -957,7 +957,7 @@ The overhaul is complete. What remains needs the owner:
 
 ## Decisions
 
-Full records in [docs/DECISIONS.md](docs/DECISIONS.md):
+Full records in [docs/DECISIONS.md](../../DECISIONS.md):
 
 - ADR-001 desktop only — accepted
 - ADR-002 keep CodeMirror 6 — accepted
