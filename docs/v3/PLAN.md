@@ -729,14 +729,14 @@ Other users of `AgentLoop` checked at step 3:
   - self-check and checksums.
 - **A `3.0.0-beta` prerelease for at least two weeks** (the owner publishes it), then 3.0.0. The Linux build runs on Ubuntu.
 
-**Status (2026-12-16): release candidate `3.0.0-beta.1`, built and verified at `3552ce5`.** The results are in the README, "Status of the 3.0.0-beta.1 verification".
+**Status (2026-12-18): release candidate `3.0.0-beta.1`, rebuilt and verified at `fd2c2c1`.** The first build, at `3552ce5` (2026-12-16), is superseded: two npm advisories published after it (B-214) reached `semver`, which the app ships. The results are in the README, "Status of the 3.0.0-beta.1 verification".
 
 - **Done:**
   - the upgrade from a copy of 2.1.3 data, and the backup that going back needs (CHANGELOG);
   - the docs: README, ARCHITECTURE, CODING_AGENT, CHANGELOG (its 3.0.0-beta.1 section is the "What's new in 3.0"), [USE_FLOW_SAFELY.md](../USE_FLOW_SAFELY.md) and [THREAT_MODEL.md](THREAT_MODEL.md);
   - the switches: computer use (off until turned on), Flow's browser and MCP in Settings, and Sending (off) for each MCP server;
   - the full gates: `verify.py --browser` and `--release`, both dependency audits, e2e (both projects) and the development console, the coding eval on port 11436 ([report](../evals/2026-12-15-3.0-release-candidate.md));
-  - the builds: the installer and the portable app, the packaged self-check (6/6), `smoke:packaged`, `smoke:portable`, `smoke:local-rag:packaged` and the checksums. Neither file is signed yet.
+  - at `fd2c2c1`, all of these again except the coding eval (the backend has not changed since `3552ce5`), then the builds: the installer and the portable app, the packaged self-check (6/6), `smoke:packaged`, `smoke:portable`, `smoke:local-rag:packaged` and the checksums. Neither file is signed yet.
 - **Not done in this pass:**
   - the upgrade in every migration order (only 2.1.3 → 3.0 was run);
   - the diagnostics export has the versions, stored health and redacted logs, but no hardware or probe results;

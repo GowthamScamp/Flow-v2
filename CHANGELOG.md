@@ -61,6 +61,8 @@ ADR-062 to ADR-073 and the [threat model](docs/v3/THREAT_MODEL.md).
 - `filelock` 4.3.0 and `lxml_html_clean` 0.4.7, for 31 advisories in the shipped Python lock. Those in
   `filelock` need another local account writing to a shared lock folder; the `lxml_html_clean` one
   needs `comments=False`, which its one caller does not set (B-213).
+- `semver` 7.8.6, through `electron-updater`, for a ReDoS in range parsing (GHSA-rfgr-cjwv-66j6), and
+  `vite` 8.1.7 for the development server (GHSA-p4f5-76q4-ffq7; the app ships no Vite server) (B-214).
 - A task that has read a screen, a page, mail or an MCP result stays tainted; typing text the user did not
   write then asks first.
 
