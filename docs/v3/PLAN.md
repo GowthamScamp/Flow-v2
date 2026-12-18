@@ -741,7 +741,8 @@ Other users of `AgentLoop` checked at step 3:
   - the upgrade in every migration order (only 2.1.3 → 3.0 was run);
   - the diagnostics export has the versions, stored health and redacted logs, but no hardware or probe results;
   - Linux: Access and Connectors off is not checked; it needs an Ubuntu build;
-  - the research and Work evals were not run again at `3552ce5` (Work last ran at `162ecfc`), and `scripts/live-acceptance.py` was not run.
+  - the research and Work evals were not run again at `3552ce5` (Work last ran at `162ecfc`), and `scripts/live-acceptance.py` was not run;
+  - D7 is not built as one piece (ADR-068): there is no RAM and VRAM model catalog (`catalog.json`), no tool-calling probe when a model is chosen, and no OpenRouter `data_collection` setting. The P3.13 Chat eval became the Work eval (`backend/evals/work/`).
 - **The owner's:** the EULA (it still says 2.1.3 and does not cover computer use) and a privacy policy, both reviewed by a lawyer; code signing; a Microsoft Entra app id for Outlook and Teams; publishing the beta for at least two weeks.
 
 **3.1 backlog:** scheduled tasks, Chat's browser (Edge with a Flow profile over the DevTools protocol, behind a reliability spike), the MCP client, sub-agents, Access and Connectors on Linux, Microsoft's WAM sign-in, Execution Containers as a native sandbox.
