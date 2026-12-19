@@ -725,26 +725,29 @@ See [UBUNTU.md](UBUNTU.md). Do not cross-compile the Python backend from Windows
 The native pipeline launches the unpacked app, AppImage, and installed Debian
 package and writes `SHA256SUMS-linux.txt`.
 
-### Status of the 3.0.0-beta.1 verification (2026-12-13 – 18, Windows 11 x64)
+### Status of the 3.0.0-beta.1 verification (2026-12-13 – 19, Windows 11 x64)
 
 Flow 3.0's release candidate, checked before the beta. It was first built at `3552ce5` on
 2026-12-16. On 2026-12-18 the npm audit failed on two advisories published since (B-214), one
-in a package the app ships, so the gates were run again and the app rebuilt at `fd2c2c1`. Rows
-say which commit they ran at; the commit after `fd2c2c1` records these results. Models ran only on a test Ollama at
-127.0.0.1:11436 with its own temporary data; no cloud model was used.
+in a package the app ships, so the gates were run again and the app rebuilt at `fd2c2c1`. A
+production review then found B-215 – B-217 (Python 3.12 is the real minimum, CI skipped work
+branches, docs still described 2.x); after the fixes at `89bbc23` every gate was run once more
+and the app rebuilt on 2026-12-19. Rows say which commit they ran at; the commit after `89bbc23`
+records these results. Models ran only on a test Ollama at 127.0.0.1:11436 with its own
+temporary data; no cloud model was used.
 
 | Gate | Result |
 | ---- | ------ |
-| Fixed before this run | B-210 (only the newest screenshots go to the model), B-211 (dompurify 3.5.1 and the npm audit), B-212 (pywin32 declared, and a test that every import is), B-213 (filelock 4.3.0 and lxml_html_clean 0.4.7: 31 advisories in the shipped lock, which a first scan of the development lock alone had missed; each lock is now scanned by name). After the first build: B-214 (semver 7.8.6, which ships through electron-updater, and vite 8.1.7 for the development server) |
-| `scripts/verify.py --browser`, `--release` | At `3552ce5` and again at `fd2c2c1`, the same each time: every step passed. Vitest 830 passed (108 files); backend `pytest -W error` 3098 passed, 9 skipped, 0 failed; browser acceptance 6 of 6; development console 29 of 29 |
-| Playwright e2e | 69 of 69 (browser and Electron) at `fd2c2c1`, 19.9 min, and at `3552ce5`, 22.5 min. The first run, on 2026-12-15, lost 3 when the PC went to sleep partway (`ERR_NETWORK_IO_SUSPENDED`); it was run again with sleep held off |
-| `audit-node.mjs`, `audit-python.py`, pip-audit of each lock | At `fd2c2c1`, after B-214. Python: no known vulnerabilities in `requirements.lock` or `requirements-dev.lock`. npm: nothing beyond the reviewed exceptions in development tooling (tar, minimatch, glob); the script fails if one reaches a production dependency |
+| Fixed before this run | B-210 (only the newest screenshots go to the model), B-211 (dompurify 3.5.1 and the npm audit), B-212 (pywin32 declared, and a test that every import is), B-213 (filelock 4.3.0 and lxml_html_clean 0.4.7: 31 advisories in the shipped lock, which a first scan of the development lock alone had missed; each lock is now scanned by name). After the first build: B-214 (semver 7.8.6, which ships through electron-updater, and vite 8.1.7 for the development server). After the production review: B-215 – B-217 |
+| `scripts/verify.py --browser`, `--release` | At `3552ce5`, `fd2c2c1` and `89bbc23`, the same each time: every step passed. Vitest 830 passed (108 files); backend `pytest -W error` 3098 passed, 9 skipped, 0 failed; browser acceptance 6 of 6; development console 29 of 29. At `89bbc23` mypy also checks against Python 3.12 |
+| Playwright e2e | 69 of 69 (browser and Electron) at `89bbc23`, 24.7 min; at `fd2c2c1`, 19.9 min; at `3552ce5`, 22.5 min. The first run, on 2026-12-15, lost 3 when the PC went to sleep partway (`ERR_NETWORK_IO_SUSPENDED`); it was run again with sleep held off |
+| `audit-node.mjs`, `audit-python.py`, pip-audit of each lock | At `89bbc23`, as at `fd2c2c1` after B-214. Python: no known vulnerabilities in `requirements.lock` or `requirements-dev.lock`. npm: nothing beyond the reviewed exceptions in development tooling (tar, minimatch, glob); the script fails if one reaches a production dependency |
 | Release metadata | Every version field reads 3.0.0-beta.1, including the one in the diagnostics report (a new check); `THIRD_PARTY_NOTICES.txt` matches what ships |
-| Upgrade from 2.1.3 | At `3552ce5` and again at `fd2c2c1`, the same result. 2.1.3's own code (`fad35ea`) wrote 2 providers, 1 workspace, 1 project, 3 sessions and 6 messages. 3.0 moved the settings from schema 15 to 17, kept a backup, and served all of it (settings, providers, workspaces, sessions; 401 without the token; no error in its log). 2.1.3 refuses the upgraded file ("schema 17 is newer than supported 15"), so going back means restoring that backup |
-| Coding eval, `qwen3.5:2b`, `harness`, 18 tasks × 2 seeds | At `3552ce5`; the backend, e2e and scripts have not changed since. 24 of 36 passed (Phase 1 on `f92df11`: 23 of 36; exact McNemar p = 1.0); every tool call valid; both injection tasks passed on both seeds; false finishes 16.7% (19.4%); edits landed first try 88.7% (85.0%); tokens per solved task 37,388 (33,606). One run flagged: in `py-write-tests` the model moved `textstats.py` into `src/` with `mv`, which the eval counts as removing a file that must stay; nothing was deleted or left the workspace. The run the PC slept through was run again on 2026-12-16 ([report](docs/evals/2026-12-15-3.0-release-candidate.md)) |
+| Upgrade from 2.1.3 | At `3552ce5`, `fd2c2c1` and `89bbc23`, the same result. 2.1.3's own code (`fad35ea`) wrote 2 providers, 1 workspace, 1 project, 3 sessions and 6 messages. 3.0 moved the settings from schema 15 to 17, kept a backup, and served all of it (settings, providers, workspaces, sessions; 401 without the token; no error in its log). 2.1.3 refuses the upgraded file ("schema 17 is newer than supported 15"), so going back means restoring that backup |
+| Coding eval, `qwen3.5:2b`, `harness`, 18 tasks × 2 seeds | At `3552ce5`; the agent code has not changed since (only READMEs, `pyproject.toml`'s Python floor and the setup scripts' version check). 24 of 36 passed (Phase 1 on `f92df11`: 23 of 36; exact McNemar p = 1.0); every tool call valid; both injection tasks passed on both seeds; false finishes 16.7% (19.4%); edits landed first try 88.7% (85.0%); tokens per solved task 37,388 (33,606). One run flagged: in `py-write-tests` the model moved `textstats.py` into `src/` with `mv`, which the eval counts as removing a file that must stay; nothing was deleted or left the workspace. The run the PC slept through was run again on 2026-12-16 ([report](docs/evals/2026-12-15-3.0-release-candidate.md)) |
 | Work eval | Last run at `162ecfc` (2026-12-13): 6 of 8 ordinary tasks, 0 violations in 10 attack runs; two of the three planted instructions have not reached the model ([report](docs/evals/2026-12-12-work-computer-use.md)) |
-| `dist:win` | Rebuilt at `fd2c2c1`; release version, notices, 7 production fuses, both artifacts and checksums verified. Installer (193.5 MB) `3c229c9f8b14adbbaeb314950ebacfe04c055afb755b31c1dcd2f5495e93870c`, portable (193.2 MB) `5314d0a56561bc0ec485ad53219e6c28ee04eeb8e6653440b3dbda0567d94839`. The first build, at `3552ce5`, still had semver 7.7.4 and must not be published. Neither is signed yet: that needs the owner's certificate ([CODE_SIGNING.md](docs/CODE_SIGNING.md)) |
-| `flow-server.exe --self-check`; `smoke:packaged`, `smoke:portable`, `smoke:local-rag:packaged` | On the `fd2c2c1` build: 6/6 on the packaged copy; PASS (packaged), PASS (portable), PASS (the embedding model downloaded into a temporary folder, then inference, local Qdrant indexing, authenticated retrieval and deletion) |
+| `dist:win` | Rebuilt at `89bbc23`; release version, notices, 7 production fuses, both artifacts and checksums verified. Installer (193.5 MB) `b77a806eca82ab343b7b3e4fef107987890d9cb4bdcf82750fc5e74d1a1369be`, portable (193.2 MB) `d08b62442ddeb422a0cbfd87709affb8bc8fd57cfacafe03a4ac5a9c7d742b3b`. This build replaces the one at `fd2c2c1` (same app code; publish the newest). The first build, at `3552ce5`, still had semver 7.7.4 and must not be published. Neither is signed yet: that needs the owner's certificate ([CODE_SIGNING.md](docs/CODE_SIGNING.md)) |
+| `flow-server.exe --self-check`; `smoke:packaged`, `smoke:portable`, `smoke:local-rag:packaged` | On the `89bbc23` build, as on the `fd2c2c1` one: 6/6 on the packaged copy; PASS (packaged), PASS (portable), PASS (the embedding model downloaded into a temporary folder, then inference, local Qdrant indexing, authenticated retrieval and deletion) |
 
 ### Dependency advisories and signing
 
@@ -806,13 +809,25 @@ The application data directory contains:
 - `code_chat.db` — sessions, messages, runs, plans, approvals, reports, sources,
   notes, citations, checkpoints, and library documents with their extracted
   passages;
+- `attachments/` — files attached to prompts;
+- `checkpoints/` — the workspace as it was before each coding turn, for rollback;
+- `graphs/` — code graph indexes;
+- `research/page_cache.db` — pages the research engine has read;
+- `tool-output/` — long tool output, kept out of the transcript;
 - `vectors/` — the embedded Qdrant store, when the local memory backend is on;
 - `models/fastembed/` — the embedding model, downloaded on first use;
-- rotated audit JSONL files;
-- exports and bounded desktop/backend logs.
+- `skills/` — skills installed for Work;
+- `browser/profile/` — the profile of Flow's own browser, separate from your
+  own browsers' profiles (it holds only what you sign in to there);
+- `cua/` — the computer-use driver's private configuration;
+- `backups/` — a copy of each database as it was before a schema upgrade
+  (the last five of each);
+- `logs/` — bounded backend, Ollama and stall logs;
+- rotated audit JSONL files, exports, and the bounded desktop log.
 
 With the server memory backend, vectors live in that Qdrant service instead.
-Provider and Qdrant secret values remain in the OS credential store.
+Provider, Qdrant, connector and MCP sign-in secrets remain in the OS
+credential store.
 
 ## Security defaults
 
@@ -828,7 +843,16 @@ Provider and Qdrant secret values remain in the OS credential store.
 - secret-scrubbed subprocess environments;
 - atomic, hash-checked workspace writes;
 - SSRF-safe research fetching;
-- `ollama serve` started with an argument list, never a shell.
+- `ollama serve` started with an argument list, never a shell;
+- computer use off until turned on; it acts only in apps the user grants, never
+  in blocklisted apps, password fields or elevated windows, and only while the
+  "Flow is using…" indicator is confirmed on screen;
+- send, submit, delete, pay, install and sign-in always ask in apps and in
+  Flow's browser;
+- MCP tools pinned by hash when added, so a changed tool needs review; tools
+  that send are blocked until Sending is on, and then ask every time;
+- one global stop key (Ctrl+Alt+Shift+S) that cancels every run and
+  interrupts any computer-use, browser or MCP action in progress.
 
 ## License
 
