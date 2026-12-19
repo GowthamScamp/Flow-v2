@@ -732,16 +732,16 @@ Other users of `AgentLoop` checked at step 3:
 **Status (2026-12-19): release candidate `3.0.0-beta.1`, rebuilt and verified at `89bbc23`.** The first build, at `3552ce5` (2026-12-16), is superseded: two npm advisories published after it (B-214) reached `semver`, which the app ships. The build at `fd2c2c1` (2026-12-18) is superseded too: a production review after it found B-215 – B-217 (Python 3.12 floor, CI trigger, docs), fixed at `89bbc23` with no change to the app's code. The results are in the README, "Status of the 3.0.0-beta.1 verification".
 
 - **Done:**
-  - the upgrade from a copy of 2.1.3 data, and the backup that going back needs (CHANGELOG);
+  - the upgrade from data written by 2.0.0, 2.1.0, 2.1.2 and 2.1.3, and the backups that going back needs (CHANGELOG, B-218);
   - the docs: README, ARCHITECTURE, CODING_AGENT, CHANGELOG (its 3.0.0-beta.1 section is the "What's new in 3.0"), [USE_FLOW_SAFELY.md](../USE_FLOW_SAFELY.md) and [THREAT_MODEL.md](THREAT_MODEL.md);
   - the switches: computer use (off until turned on), Flow's browser and MCP in Settings, and Sending (off) for each MCP server;
   - the full gates: `verify.py --browser` and `--release`, both dependency audits, e2e (both projects) and the development console, the coding eval on port 11436 ([report](../evals/2026-12-15-3.0-release-candidate.md));
   - at `fd2c2c1` and again at `89bbc23`, all of these again except the coding eval (the agent code has not changed since `3552ce5`), then the builds: the installer and the portable app, the packaged self-check (6/6), `smoke:packaged`, `smoke:portable`, `smoke:local-rag:packaged` and the checksums. Neither file is signed yet.
+  - on the last verified build (2026-12-19, `fd84c14`): the Work eval (6 of 8, 0 violations, as at `162ecfc`) and the baseline's 5 research questions (no worse on any measure) ([report](../evals/2026-12-19-release-checks.md));
 - **Not done in this pass:**
-  - the upgrade in every migration order (only 2.1.3 → 3.0 was run);
   - the diagnostics export has the versions, stored health and redacted logs, but no hardware or probe results;
   - Linux: Access and Connectors off is not checked; it needs an Ubuntu build;
-  - the research and Work evals were not run again at `3552ce5` (Work last ran at `162ecfc`), and `scripts/live-acceptance.py` was not run;
+  - `scripts/live-acceptance.py` was not run (it needs OpenRouter, which the owner tests by hand);
   - D7 is not built as one piece (ADR-068): there is no RAM and VRAM model catalog (`catalog.json`), no tool-calling probe when a model is chosen, and no OpenRouter `data_collection` setting. The P3.13 Chat eval became the Work eval (`backend/evals/work/`).
 - **The owner's:** the EULA (it still says 2.1.3 and does not cover computer use) and a privacy policy, both reviewed by a lawyer; code signing; a Microsoft Entra app id for Outlook and Teams; publishing the beta for at least two weeks.
 

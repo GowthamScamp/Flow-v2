@@ -46,9 +46,13 @@ ADR-062 to ADR-073 and the [threat model](docs/v3/THREAT_MODEL.md).
 - **The engine** is a port of Pi's agent loop: steering, follow-ups, hook points, a tool result's details
   and `terminate`, reads paged to the model's window, and a structured summary when a cloud model's
   conversation is compacted (ADR-062). Code's prompts, tools and recorded traces are unchanged.
-- Settings move to schema 17 (grants, apps and MCP servers). The 2.1.3 settings file is backed up to
-  `backups\settings-v15-*.db` before the upgrade; conversations need no migration. 2.1.3 refuses the
-  newer file, so going back means restoring that backup.
+- Settings move to schema 17 (grants, apps and MCP servers). The settings file is backed up to
+  `backups\settings-v*-*.db` before the upgrade. From 2.1.3 conversations need no migration, and
+  going back means restoring that backup: 2.1.3 refuses the newer file. From 2.0.0 – 2.1.2 the
+  conversations are migrated too and backed up to `backups\code_chat-v*-*.db`; going back means
+  restoring **both** backups, because 2.0.0 and 2.1.0 would open the newer conversation file instead
+  of refusing it (B-218). Data written by 2.0.0, 2.1.0, 2.1.2 and 2.1.3 was upgraded and served in
+  testing.
 - Building from source needs **Python 3.12** or later, the oldest version CI tests; 3.11 was claimed but
   could not delete a folder (B-215). The setup scripts now refuse an older Python and say what to do.
 - The 2.x overhaul's working files moved from the repository root to `docs/history/overhaul/`, and

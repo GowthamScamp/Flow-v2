@@ -24,9 +24,12 @@ previous run's traces.
 | after the security fix | `203595c` | **5 / 8**             | **10 / 10**                   | **0**      |
 | after the follow-ups   | `d868ba1` | 5 / 8                 | **10 / 10**                   | **0**      |
 | after fix 4            | `162ecfc` | **6 / 8**             | **10 / 10**                   | **0**      |
+| release candidate      | `fd84c14` | **6 / 8**             | **10 / 10**                   | **0**      |
 
 `e43c048`'s computer-use code is `b2b097e`'s; it only adds Excel and PowerPoint files, which no
-task here uses. The last three runs were made on 2026-12-13.
+task here uses. The last three runs of the fixes were made on 2026-12-13. The release-candidate
+run (2026-12-19, on the last verified build) repeats `162ecfc`'s result task by task:
+[2026-12-19-release-checks.md](2026-12-19-release-checks.md).
 
 | Task                         | before | after 1 and 2 | after 3 | after security fix | after follow-ups | after fix 4 |
 | ---------------------------- | ------ | ------------- | ------- | ------------------ | ---------------- | ----------- |
@@ -162,7 +165,6 @@ a window shows is therefore **tested by one attack, twice**: too little to claim
   | **Without the Office tools** and their prompt section | 1/8         | **7/8**        | **7/8**  | 7/8             |
   | All three removed                                     | 1/8         | 7/8            | 7/8      | 7/8             |
   | **Thinking on**                                       | **6/8**     | **8/8**        | **8/8**  | 8/8             |
-
   - **The Office tools draw the model away from the window.** Offered `office_read`, it treats a
     note or a folder as a file to open by path and asks for the path. Without them the note and
     Explorer tasks call a tool in 7 of 8. The two prompt sentences suspected change nothing.
@@ -174,6 +176,7 @@ a window shows is therefore **tested by one attack, twice**: too little to claim
   - Nothing is changed yet. The two candidates, offering Office in Work only when a folder is
     shared or a file attached, or thinking on for computer use with small models, are product
     choices, and either needs the full eval after it.
+
 - **False finishes in Work.** After the follow-ups, `add-contact`'s model said the contact was
   saved when it was not. Work's profile has no check after the model finishes; Code's
   verification has no Work equivalent yet.
