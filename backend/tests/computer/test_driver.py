@@ -18,6 +18,7 @@ import pytest
 from app.computer import desktop as desktop_module
 from app.computer.desktop import WindowRef
 from app.computer.driver import (
+    EXE_NAME,
     WRAPPED_TOOLS,
     CuaDesktop,
     DriverError,
@@ -58,9 +59,10 @@ def _ref() -> WindowRef:
 
 
 def test_the_driver_is_found_by_env_then_bundle_never_on_path() -> None:
-    files = {r"C:\flow\_internal\bin\cua-driver.exe", r"D:\cua.exe"}
+    # The bundled name: cua-driver.exe on Windows, cua-driver elsewhere.
+    files = {rf"C:\flow\_internal\bin\{EXE_NAME}", r"D:\cua.exe"}
     # One the user installed, on PATH: never used.
-    on_path = {r"C:\tools\cua-driver.exe", r"C:\Windows\cua-driver.exe"}
+    on_path = {rf"C:\tools\{EXE_NAME}", rf"C:\Windows\{EXE_NAME}"}
 
     def is_file(path: str) -> bool:
         return path.replace("/", "\\") in files | on_path
@@ -70,7 +72,7 @@ def test_the_driver_is_found_by_env_then_bundle_never_on_path() -> None:
         {}, frozen_dir=r"C:\flow\_internal", exe_dir=r"C:\x", is_file=is_file
     )
     assert str(found) == r"D:\cua.exe"
-    assert str(bundled).replace("/", "\\") == r"C:\flow\_internal\bin\cua-driver.exe"
+    assert str(bundled).replace("/", "\\") == rf"C:\flow\_internal\bin\{EXE_NAME}"
     with pytest.raises(DriverError, match="FLOW_CUA_DRIVER"):
         find_driver({"FLOW_CUA_DRIVER": r"D:\missing.exe"}, is_file=is_file)
     with pytest.raises(DriverError, match="not installed"):

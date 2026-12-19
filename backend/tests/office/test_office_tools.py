@@ -176,7 +176,12 @@ async def test_device_names_and_network_paths_are_refused(tmp_path: Path) -> Non
     )
     network = await OfficeReadTool().execute({"path": r"\\server\share\file.docx"}, ctx)
 
-    assert not device.ok and "reserved" in (device.error or "")
+    if sys.platform == "win32":
+        assert not device.ok and "reserved" in (device.error or "")
+    else:
+        # Device names address devices on Windows alone; elsewhere con.docx is
+        # an ordinary file (the jail refuses them on Windows only).
+        assert device.ok, device.error
     assert not network.ok and "network paths" in (network.error or "")
     assert approvals.requests == []
 

@@ -669,6 +669,11 @@ async def test_open_app_asks_then_opens() -> None:
     assert desktop.acts == [{"open": "Calculator"}]
 
 
+@pytest.mark.skipif(
+    sys.platform != "win32",
+    reason="the real driver names windows by HWND, on Windows only; Work offers "
+    "computer use there alone (ws.py)",
+)
 async def test_the_stop_key_kills_the_driver_mid_step(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

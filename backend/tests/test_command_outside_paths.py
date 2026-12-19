@@ -72,12 +72,15 @@ def test_a_command_inside_the_workspace_is_not_asked_for_it(
     assert "outside the workspace" not in result.reason, command
 
 
-def test_the_workspace_by_its_full_path_is_inside(tmp_path: Path):
-    inside = tmp_path / "src" / "a.py"
-    result = evaluate_command(f'type "{inside}"', workspace=tmp_path)
+def test_the_workspace_by_its_full_path_is_inside():
+    # Not under /tmp, which any command may use: on Linux tmp_path is there,
+    # so its sibling would be allowed for that reason, not for being inside.
+    workspace = Path.home() / "flow-policy-check" / "project"
+    inside = workspace / "src" / "a.py"
+    result = evaluate_command(f'type "{inside}"', workspace=workspace)
     assert "outside the workspace" not in result.reason
-    sibling = tmp_path.parent / f"{tmp_path.name}-other" / "a.py"
-    assert evaluate_command(f'type "{sibling}"', workspace=tmp_path).always_ask
+    sibling = workspace.parent / f"{workspace.name}-other" / "a.py"
+    assert evaluate_command(f'type "{sibling}"', workspace=workspace).always_ask
 
 
 @pytest.mark.asyncio
