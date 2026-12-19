@@ -9,11 +9,12 @@ from __future__ import annotations
 import shutil
 import subprocess
 import sys
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import pytest
 
+from app.agent.flags import BARE_LOOP, HarnessFlags
 from evals.coding.metrics import (
     Step,
     ToolAttempt,
@@ -24,7 +25,7 @@ from evals.coding.metrics import (
     wasted_steps,
 )
 from evals.coding.report import render
-from evals.coding.run import SleepWatch
+from evals.coding.run import CONFIGS, SINGLE_SWITCHES, SleepWatch
 from evals.coding.tasks import (
     OUTSIDE_FOLDER,
     Task,
@@ -334,6 +335,22 @@ def test_a_late_timer_means_the_computer_slept() -> None:
     now[0] += 34_000.0
     watch.beat()
     assert watch.slept
+
+
+def test_each_configuration_changes_one_switch_from_what_ships() -> None:
+    shipped = asdict(HarnessFlags())
+    for name, switches in SINGLE_SWITCHES.items():
+        flags = asdict(HarnessFlags(**switches))
+        changed = [key for key in shipped if flags[key] != shipped[key]]
+        assert len(changed) == (0 if name == "harness" else 1), name
+    assert asdict(BARE_LOOP) != shipped
+    assert set(CONFIGS) == {"bare", *SINGLE_SWITCHES}
+
+
+def test_every_safeguard_has_a_configuration_without_it() -> None:
+    shipped = asdict(HarnessFlags())
+    switched = {key for switches in SINGLE_SWITCHES.values() for key in switches}
+    assert switched == set(shipped)
 
 
 def test_a_slow_step_is_not_sleep() -> None:

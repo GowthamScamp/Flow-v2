@@ -41,6 +41,24 @@ CONTEXT_WINDOW = 32_768
 MAX_OUTPUT_TOKENS = 4_096
 TEMPERATURE = 0.2
 VERIFY_ROUNDS = 2
+#: Each configuration and the one switch it changes from what ships, so a
+#: difference between it and ``harness`` is that switch's. ``bare`` is the
+#: exception: every safeguard off.
+SINGLE_SWITCHES: dict[str, dict[str, bool]] = {
+    "harness": {},
+    "no-verify": {"verification": False},
+    "with-map": {"repo_map": True},
+    "no-revisits": {"revisits": False},
+    # edit_file's edits[] (3.0, Pi's edit tool), before it becomes the default.
+    "edits": {"multi_edit": True},
+    "no-repeat-guard": {"repeat_guard": False},
+    "no-recovery": {"recovery": False},
+    "no-edit-matching": {"edit_matching": False},
+    "no-stuck": {"stuck_detection": False},
+    # Acts only past 80% of the context window, which the short tasks never reach.
+    "no-compaction": {"compaction": False},
+}
+CONFIGS = ("bare", *SINGLE_SWITCHES)
 
 
 @dataclass
@@ -204,15 +222,7 @@ async def run_one(
     from evals.coding.metrics import Step, ToolAttempt, record_metrics
     from evals.coding.tasks import judge, lay_out, tree_snapshot
 
-    flags = {
-        "bare": BARE_LOOP,
-        # One thing changed from what ships, to see what it earns or costs.
-        "no-verify": HarnessFlags(verification=False),
-        "with-map": HarnessFlags(repo_map=True),
-        "no-revisits": HarnessFlags(revisits=False),
-        # edit_file's edits[] (3.0, Pi's edit tool), before it becomes the default.
-        "edits": HarnessFlags(multi_edit=True),
-    }.get(config, HarnessFlags())
+    flags = BARE_LOOP if config == "bare" else HarnessFlags(**SINGLE_SWITCHES[config])
     seed = SEED_BASE + repeat
     parent = Path(tempfile.mkdtemp(prefix=f"flow-eval-{task.id}-"))
     workspace = lay_out(task, parent)
@@ -497,14 +507,7 @@ async def main() -> None:
     tasks = load_tasks([n for n in args.tasks.split(",") if n] or None)
     configs = [name for name in args.configs.split(",") if name]
     for config in configs:
-        if config not in {
-            "harness",
-            "bare",
-            "no-verify",
-            "with-map",
-            "no-revisits",
-            "edits",
-        }:
+        if config not in CONFIGS:
             raise SystemExit(f"Unknown configuration: {config}")
     profile = ProviderProfile(
         id="eval",

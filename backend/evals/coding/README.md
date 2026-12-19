@@ -18,6 +18,9 @@ cd backend
 .venv/Scripts/python.exe -m evals.coding.report results.jsonl
 ```
 
-`--tasks name,name` picks tasks; `--configs` compares harness settings (`harness`, `bare`,
-`no-verify`, `with-map`). `backend/tests/test_coding_evals.py` checks that every task can be
-solved. Do not add files to `tasks/`: the agent reads what is there.
+`--tasks name,name` picks tasks; `--configs` compares harness settings. `harness` is what ships
+and `bare` has every safeguard off. Each other configuration changes one switch from `harness`
+(`SINGLE_SWITCHES` in `run.py`): `no-verify`, `with-map`, `no-revisits`, `edits`,
+`no-repeat-guard`, `no-recovery`, `no-edit-matching`, `no-stuck` and `no-compaction`.
+`backend/tests/test_coding_evals.py` checks that every task can be solved and that each
+configuration changes one switch. Do not add files to `tasks/`: the agent reads what is there.
