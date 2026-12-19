@@ -23,6 +23,12 @@ export const NEW_ITEM_LABEL: Record<AppMode, string> = {
   coding: "New session",
 };
 
+/** What a mode calls one of its items, and several: tasks in Work, sessions in Code. */
+export const ITEM_NOUN: Record<AppMode, { one: string; many: string }> = {
+  work: { one: "task", many: "tasks" },
+  coding: { one: "session", many: "sessions" },
+};
+
 /** Asks the open workbench to start a new item (the /clear and Research path). */
 const NEW_ITEM_EVENT = "flow:new-conversation";
 

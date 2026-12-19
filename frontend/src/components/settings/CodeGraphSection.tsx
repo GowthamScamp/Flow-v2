@@ -34,10 +34,10 @@ export function CodeGraphSection({ draft, setDraft }: DraftProps) {
         onChange={(repo_map) => patch({ repo_map })}
       />
       <p className="settings-hint">
-        At the start of each coding conversation the agent receives the most connected files and
-        their main definitions. It adds about 1,500 tokens to each request, and a small local model
-        can take the list for the whole project and stop looking, so it starts off. The graph tool
-        answers either way.
+        At the start of each Code session the agent receives the most connected files and their main
+        definitions. It adds about 1,500 tokens to each request, and a small local model can take
+        the list for the whole project and stop looking, so it starts off. The graph tool answers
+        either way.
       </p>
       <div className="safety-callout">
         <strong>Where the graph lives</strong>

@@ -21,7 +21,7 @@ export interface ShortcutDefinition {
 
 export const SHORTCUT_DEFINITIONS: readonly ShortcutDefinition[] = [
   { action: "command_palette", label: "Command palette", defaultValue: "Mod+K" },
-  { action: "toggle_sidebar", label: "Toggle conversation sidebar", defaultValue: "Mod+B" },
+  { action: "toggle_sidebar", label: "Toggle sidebar", defaultValue: "Mod+B" },
   { action: "toggle_bottom", label: "Show tool output", defaultValue: "Mod+J" },
   { action: "new_session", label: "New task or session", defaultValue: "Mod+N" },
   { action: "toggle_inspector", label: "Toggle artifact panel", defaultValue: "Mod+Shift+I" },

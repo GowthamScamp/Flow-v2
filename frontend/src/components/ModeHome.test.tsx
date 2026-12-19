@@ -107,7 +107,7 @@ describe("ModeHome", () => {
     renderHome();
 
     fireEvent.click(screen.getByRole("button", { name: "Rename Refactor the parser" }));
-    fireEvent.change(screen.getByLabelText("Conversation title"), {
+    fireEvent.change(screen.getByLabelText("Title"), {
       target: { value: "Rewrite the parser" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save title" }));
@@ -124,7 +124,7 @@ describe("ModeHome", () => {
     renderHome();
 
     fireEvent.click(screen.getByRole("button", { name: "Rename Refactor the parser" }));
-    fireEvent.change(screen.getByLabelText("Conversation title"), {
+    fireEvent.change(screen.getByLabelText("Title"), {
       target: { value: "   " },
     });
     fireEvent.click(screen.getByRole("button", { name: "Cancel rename" }));
@@ -139,9 +139,7 @@ describe("ModeHome", () => {
 
     expect(screen.getByText("Older conversation 14")).toBeInTheDocument();
     // One per row; the header's "Select all" is deliberately excluded.
-    expect(screen.getAllByRole("checkbox", { name: /^Select (?!all conversations)/ })).toHaveLength(
-      16,
-    );
+    expect(screen.getAllByRole("checkbox", { name: /^Select (?!all sessions)/ })).toHaveLength(16);
   });
 
   it("deletes a selection in one confirmed action", async () => {
@@ -153,7 +151,7 @@ describe("ModeHome", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Delete selected/ }));
     // One question for the batch, naming the count.
-    expect(await screen.findByText("Delete 2 conversations?")).toBeInTheDocument();
+    expect(await screen.findByText("Delete 2 sessions?")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Delete 2" }));
 
     await waitFor(() => expect(backend.deleteSession).toHaveBeenCalledTimes(2));
@@ -177,7 +175,7 @@ describe("ModeHome", () => {
   it("selects and clears every row from the header", () => {
     renderHome();
 
-    fireEvent.click(screen.getByRole("checkbox", { name: "Select all conversations" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select all sessions" }));
     expect(screen.getByText("16 selected")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Clear" }));
@@ -224,14 +222,14 @@ describe("ModeHome", () => {
     expect(screen.getByText("2 selected")).toBeInTheDocument();
 
     // Matches 1 and 10-14, so both selected rows leave the list.
-    fireEvent.change(screen.getByLabelText("Search recent conversations"), {
+    fireEvent.change(screen.getByLabelText("Search recent sessions"), {
       target: { value: "Older conversation 1" },
     });
 
     expect(screen.queryByText(/\d+ selected/)).not.toBeInTheDocument();
 
     // The selection is hidden, not discarded: clearing the filter restores it.
-    fireEvent.change(screen.getByLabelText("Search recent conversations"), {
+    fireEvent.change(screen.getByLabelText("Search recent sessions"), {
       target: { value: "" },
     });
     expect(screen.getByText("2 selected")).toBeInTheDocument();
@@ -253,14 +251,14 @@ describe("ModeHome", () => {
     renderHome();
 
     fireEvent.click(screen.getByRole("checkbox", { name: "Select Refactor the parser" }));
-    fireEvent.change(screen.getByLabelText("Search recent conversations"), {
+    fireEvent.change(screen.getByLabelText("Search recent sessions"), {
       target: { value: "Older conversation 1" },
     });
 
-    fireEvent.click(screen.getByRole("checkbox", { name: "Select all conversations" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select all sessions" }));
     expect(screen.getByText("6 selected")).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText("Search recent conversations"), {
+    fireEvent.change(screen.getByLabelText("Search recent sessions"), {
       target: { value: "" },
     });
     expect(screen.getByText("7 selected")).toBeInTheDocument();

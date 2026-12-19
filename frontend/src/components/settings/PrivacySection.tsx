@@ -61,7 +61,7 @@ export function PrivacySection({
       {showPrivacy && (
         <>
           <ToggleRow
-            label="Retain conversation history"
+            label="Keep task and session history"
             checked={draft.privacy.retain_history}
             onChange={(retain_history) => patchPrivacy({ retain_history })}
           />
@@ -100,8 +100,8 @@ export function PrivacySection({
             <div>
               <strong>Semantic memory</strong>
               <p>
-                Qdrant is the only vector database, and it powers both recall and the chat document
-                library. Conversation storage remains in SQLite.
+                Qdrant is the only vector database, and it powers both recall and Work's document
+                library. Tasks and sessions are stored in SQLite.
               </p>
             </div>
             <ToggleRow

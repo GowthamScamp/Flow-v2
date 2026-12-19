@@ -39,7 +39,7 @@ export function runEndedMessage(
   if (mode === "work" || mode === "chat") {
     return { title: "Task done", body: `${took} Open Flow to see the result.` };
   }
-  return { title: "Coding run finished", body: `${took} Open Flow to review the changes.` };
+  return { title: "Code session finished", body: `${took} Open Flow to review the changes.` };
 }
 
 function away(): boolean {

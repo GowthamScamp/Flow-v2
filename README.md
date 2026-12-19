@@ -239,9 +239,9 @@ dependencies changed (e.g. after `git pull`).
 
 ## Using Flow
 
-Every launch opens **What would you like to work on?**: **Work**, the
-**Coding Assistant** (Code), or **Research a topic**, which is a Work task.
-Each opens a mode home with New task, recent conversations, background
+Every launch opens **What would you like to work on?**: **Work**, **Code**,
+or **Research a topic**, which is a Work task.
+Each opens a mode home with New task (New session in Code), recent tasks or sessions, background
 tasks, and the current provider/search capability. Opening a mode
 does not create a database session; Flow creates it only when the first prompt
 is sent. Conversations can be opened, renamed, and deleted from every list that
@@ -466,7 +466,7 @@ Default keys:
 | --------------------------- | -------------- |
 | Command palette | `Ctrl K` |
 | New conversation | `Ctrl N` |
-| Toggle conversation sidebar | `Ctrl B` |
+| Toggle sidebar | `Ctrl B` |
 | Toggle artifact panel | `Ctrl Shift I` |
 | Show tool output | `Ctrl J` |
 | Work / Code | `Ctrl 1` / `Ctrl 2` |

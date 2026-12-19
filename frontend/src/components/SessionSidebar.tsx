@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { PanelLeftClose, Plus, Search, Settings, ShieldCheck } from "lucide-react";
-import { NEW_ITEM_LABEL, type AppMode } from "../lib/modeMemory";
+import { ITEM_NOUN, NEW_ITEM_LABEL, type AppMode } from "../lib/modeMemory";
 import { FlowLogo } from "./brand/FlowLogo";
 import { ModeSwitcher } from "./ModeSwitcher";
 import { ProjectList } from "./ProjectList";
@@ -52,7 +52,7 @@ export function SessionSidebar({
   // conversations by title and text.
   const [query, setQuery] = useState("");
   return (
-    <aside className="app-sidebar" aria-label="Conversations">
+    <aside className="app-sidebar" aria-label={`Projects and ${ITEM_NOUN[mode].many}`}>
       <div className="sidebar-head">
         <span className="sidebar-brand">
           <FlowLogo size={19} />
@@ -88,7 +88,7 @@ export function SessionSidebar({
           onChange={(event) => setQuery(event.target.value)}
           // Short enough to fit the column; the label says what it searches.
           placeholder="Search"
-          aria-label="Search projects and conversations"
+          aria-label={`Search projects and ${ITEM_NOUN[mode].many}`}
         />
       </label>
 

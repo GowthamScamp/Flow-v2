@@ -96,7 +96,7 @@ export function PromptControls({ item }: { item: UserMessage }) {
           onClick={() => setRewinding(true)}
           disabled={busy}
           aria-label="Rewind to this message"
-          title="Go back to this message: its files, the conversation, or both."
+          title="Go back to this message: its files, the messages, or both."
         >
           <Undo2 aria-hidden size={12} />
           Rewind

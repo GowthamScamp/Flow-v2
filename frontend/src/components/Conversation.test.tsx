@@ -42,7 +42,7 @@ describe("Conversation", () => {
     // one the reader notices first is the wrong one.
     render(<Conversation />);
 
-    expect(screen.getByText(/restoring this conversation/i)).toBeInTheDocument();
+    expect(screen.getByText(/restoring the history/i)).toBeInTheDocument();
     expect(screen.queryByText(/connect a model to begin/i)).toBeNull();
   });
 
@@ -65,7 +65,7 @@ describe("Conversation", () => {
     useSession.setState({ sessionId: null, connected: false });
     render(<Conversation />);
 
-    expect(screen.queryByText(/restoring this conversation/i)).toBeNull();
+    expect(screen.queryByText(/restoring the history/i)).toBeNull();
     expect(screen.getByText(/what are we working on/i)).toBeInTheDocument();
   });
 });

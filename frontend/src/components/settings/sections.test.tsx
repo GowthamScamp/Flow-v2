@@ -298,11 +298,11 @@ describe("PrivacySection", () => {
       <PrivacySection draft={withMemory("local")} setDraft={vi.fn()} view="memory" />,
     );
     expect(screen.getByLabelText("Enabled")).toBeInTheDocument();
-    expect(screen.queryByLabelText("Retain conversation history")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Keep task and session history")).not.toBeInTheDocument();
     unmount();
 
     render(<PrivacySection draft={withMemory("local")} setDraft={vi.fn()} view="privacy" />);
-    expect(screen.getByLabelText("Retain conversation history")).toBeInTheDocument();
+    expect(screen.getByLabelText("Keep task and session history")).toBeInTheDocument();
     expect(screen.queryByLabelText("Vector storage")).not.toBeInTheDocument();
   });
 

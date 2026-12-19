@@ -142,8 +142,8 @@ export function WorkflowLanding({
         <p className="eyebrow">Choose a mode</p>
         <h1>What would you like to work on?</h1>
         <p>
-          Work or Code — each mode keeps its own conversations, and research happens inside Work.
-          Your projects, reports, and active tasks stay available in both.
+          Work or Code — tasks in Work, sessions in Code, and research happens inside Work. Your
+          projects, reports, and active tasks stay available in both.
         </p>
       </section>
 
@@ -159,7 +159,7 @@ export function WorkflowLanding({
         <WorkflowCard
           mode="code"
           icon={<Braces aria-hidden size={22} />}
-          title="Coding Assistant"
+          title="Code"
           description="Explore, edit, run, and verify projects."
           detail={plural(counts.coding, "saved session")}
           onOpen={() => navigate("/coding")}
@@ -195,8 +195,8 @@ export function WorkflowLanding({
             </div>
           ) : (
             <div className="hub-empty">
-              <strong>No conversations yet</strong>
-              <span>Choose a mode above to start your first conversation.</span>
+              <strong>Nothing here yet</strong>
+              <span>Choose a mode above to start your first task or session.</span>
             </div>
           )}
         </div>
@@ -275,7 +275,7 @@ function RecentSession({
 }) {
   const navigate = useNavigate();
   const kind = modeBadgeClass(session.mode);
-  const label = kind === "research" ? "Research" : kind === "work" ? "Work" : "Coding";
+  const label = kind === "research" ? "Research" : kind === "work" ? "Work" : "Code";
   return (
     <SessionEntry
       session={session}

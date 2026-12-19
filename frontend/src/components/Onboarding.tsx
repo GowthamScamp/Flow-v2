@@ -358,7 +358,7 @@ export function Onboarding({ bootstrap, onComplete }: Props) {
             <h1 id="onboarding-title">Choose how the coding agent may act</h1>
             <p className="muted">
               Ask keeps reads fast and asks before edits, commands, destructive actions, or network
-              access. You can change this for any conversation later.
+              access. You can change this for any task or session later.
             </p>
             <div className="permission-list">
               {PERMISSION_MODES.map(({ id, label: title, description: copy }) => (

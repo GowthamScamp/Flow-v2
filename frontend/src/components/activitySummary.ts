@@ -113,7 +113,7 @@ export function stepTitle(step: ToolCard): string {
     case "search_documents":
       return `Searched your documents for ${quoted(text(args.query))}`;
     case "recall_memory":
-      return `Searched earlier conversations for ${quoted(text(args.query))}`;
+      return `Searched earlier tasks and sessions for ${quoted(text(args.query))}`;
     case "fetch_page":
     case "read_source": {
       const url = text(args.url) || text(args.source);

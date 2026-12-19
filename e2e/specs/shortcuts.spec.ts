@@ -17,7 +17,7 @@ import {
 
 const CONFIGURABLE = [
   "Command palette",
-  "Toggle conversation sidebar",
+  "Toggle sidebar",
   "Show tool output",
   "New task or session",
   "Toggle artifact panel",
@@ -126,7 +126,7 @@ test.describe("keyboard shortcuts", () => {
       await expect(activity).toHaveAttribute("aria-expanded", before ?? "");
 
       // Ctrl+B hides and shows the sidebar (outside a text field).
-      const sidebar = page.getByRole("complementary", { name: "Conversations" });
+      const sidebar = page.getByRole("complementary", { name: "Projects and tasks" });
       await expect(sidebar).toBeVisible();
       await focusPage(page);
       await page.keyboard.press("Control+B");

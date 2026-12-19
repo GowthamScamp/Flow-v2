@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import type { SearchResult, SessionSummary } from "../api/types";
 import { backend } from "../api/client";
-import { appModeOf, NEW_ITEM_LABEL, type AppMode } from "../lib/modeMemory";
+import { appModeOf, ITEM_NOUN, NEW_ITEM_LABEL, type AppMode } from "../lib/modeMemory";
 import { formatAbsolute, plural } from "../lib/time";
 import { useProjects } from "../store/projects";
 import { ACTIVE_RUN_STATUSES, useRunPolling, useRuns } from "../store/runs";
@@ -56,6 +56,8 @@ export function SessionList({
   onSessionDeleted?: (id: string) => void;
 }) {
   const [rows, setRows] = useState<SessionSummary[]>([]);
+  /** "tasks" in Work, "sessions" in Code; both when the list is not one mode's. */
+  const noun = mode ? ITEM_NOUN[mode] : { one: "item", many: "tasks and sessions" };
   const [ownQuery, setQuery] = useState("");
   const query = controlledQuery ?? ownQuery;
   const projectRevision = useProjects((state) => state.revision);
@@ -104,7 +106,7 @@ export function SessionList({
       setRows(await backend.sessions(excludeProjects ? { inProject: false } : {}));
       setStatus("");
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "Could not load conversation history.");
+      setStatus(error instanceof Error ? error.message : `Could not load your ${noun.many}.`);
     } finally {
       setLoaded(true);
     }
@@ -215,8 +217,8 @@ export function SessionList({
             <input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search conversations"
-              aria-label="Search conversations"
+              placeholder={`Search ${noun.many}`}
+              aria-label={`Search ${noun.many}`}
             />
           </label>
         </div>
@@ -224,7 +226,7 @@ export function SessionList({
       {heading && hits === null && <h2 className="session-list-heading">{heading}</h2>}
 
       {workspace && (
-        <div className="session-scope" role="group" aria-label="Which conversations to list">
+        <div className="session-scope" role="group" aria-label={`Which ${noun.many} to list`}>
           <button aria-pressed={thisWorkspace} onClick={() => setThisWorkspace(true)}>
             {workspace.name}
           </button>
@@ -296,7 +298,7 @@ export function SessionList({
                         maxLength={200}
                         value={title}
                         onChange={(event) => setTitle(event.target.value)}
-                        aria-label="Conversation title"
+                        aria-label="Title"
                       />
                       <button type="submit" disabled={!title.trim()} aria-label="Save title">
                         <Check aria-hidden size={12} />
@@ -375,10 +377,10 @@ export function SessionList({
             Show {Math.min(PAGE_SIZE, total - limit)} more of {total - limit}
           </button>
         )}
-        {!loaded && <Skeleton rows={4} label="Loading conversations" />}
+        {!loaded && <Skeleton rows={4} label={`Loading ${noun.many}`} />}
         {loaded && status && !rows.length && (
           <ErrorState
-            title="Could not load conversations"
+            title={`Could not load ${noun.many}`}
             detail={status}
             onRetry={() => void refresh()}
           />
@@ -434,7 +436,7 @@ function MoveToProject({ row }: { row: SessionSummary }) {
     } catch (cause) {
       toast({
         level: "error",
-        title: "Could not move the conversation",
+        title: `Could not move “${row.title}”`,
         message: cause instanceof Error ? cause.message : String(cause),
       });
     }

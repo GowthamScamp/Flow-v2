@@ -71,7 +71,10 @@ describe("WorkflowLanding", () => {
   it("shows the two stable workflow choices and opens a mode home", () => {
     renderLanding();
 
-    expect(screen.getByText("Coding Assistant")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /^Code\s*Explore, edit, run, and verify/ }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Coding Assistant")).toBeNull();
     expect(screen.getAllByText("Work").length).toBeGreaterThan(0);
     expect(screen.queryByText("Chat")).toBeNull();
     expect(screen.getByText("Model knowledge only")).toBeInTheDocument();
@@ -98,14 +101,16 @@ describe("WorkflowLanding", () => {
     fireEvent.click(screen.getByText("Activity"));
 
     expect(onOpenSettings).toHaveBeenCalledWith("audit");
-    expect(screen.getByText("Coding Assistant")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /^Code\s*Explore, edit, run, and verify/ }),
+    ).toBeInTheDocument();
   });
 
   it("renames a conversation from the recent list", async () => {
     renderLanding();
 
     fireEvent.click(screen.getByRole("button", { name: "Rename Evidence review" }));
-    fireEvent.change(screen.getByLabelText("Conversation title"), {
+    fireEvent.change(screen.getByLabelText("Title"), {
       target: { value: "Evidence review v2" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save title" }));

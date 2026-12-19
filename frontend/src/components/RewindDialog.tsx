@@ -64,7 +64,7 @@ export function RewindDialog({ seq, onClose }: { seq: number; onClose: () => voi
                 ? "Checking what would change…"
                 : filesChanged
                   ? rollbackSummary(preview)
-                  : "No file has changed since this message, so only the conversation goes back.")}
+                  : "No file has changed since this message, so only the messages go back.")}
           </p>
           <footer>
             <button ref={cancelRef} type="button" className="quiet-action" onClick={onClose}>
@@ -85,11 +85,11 @@ export function RewindDialog({ seq, onClose }: { seq: number; onClose: () => voi
               disabled={preview === null && problem === null}
               onClick={() => choose(false, true)}
             >
-              Conversation only
+              Messages only
             </button>
             {filesChanged && (
               <button type="button" className="primary-action" onClick={() => choose(true, true)}>
-                Code and conversation
+                Code and messages
               </button>
             )}
           </footer>

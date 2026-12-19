@@ -53,6 +53,11 @@ ADR-062 to ADR-073 and the [threat model](docs/v3/THREAT_MODEL.md).
   restoring **both** backups, because 2.0.0 and 2.1.0 would open the newer conversation file instead
   of refusing it (B-218). Data written by 2.0.0, 2.1.0, 2.1.2 and 2.1.3 was upgraded and served in
   testing.
+- **The app's words follow the two modes** (UX.md §2, B-219): Work holds tasks and Code holds sessions, so
+  lists, searches, dialogs, toasts and empty states say "task" or "session" instead of "conversation";
+  the launch screen and Code's home say **Code** instead of "Coding Assistant"; Settings' **Chat** section
+  is now **Instructions & presets** (its link, `?settings=chat`, still works); "Research tools in coding
+  mode", "Coding run finished" and the shortcut "Toggle conversation sidebar" are renamed to match.
 - Building from source needs **Python 3.12** or later, the oldest version CI tests; 3.11 was claimed but
   could not delete a folder (B-215). The setup scripts now refuse an older Python and say what to do.
 - The 2.x overhaul's working files moved from the repository root to `docs/history/overhaul/`, and

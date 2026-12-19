@@ -219,7 +219,7 @@ The header shows Back, workspace, Git branch, mode, the model chip, permission
 posture, and connection state. The model chip says whether a local model is
 starting, loading, in memory, not loaded or offline, with its memory, CPU or
 GPU, and context, and offers Load and Unload; an OpenRouter model shows as
-cloud. Token usage is in Conversation settings, not the header.
+cloud. Token usage is in the task's (or session's) settings, not the header.
 The artifact panel is collapsed by default and exposes Plan, Files, Changes,
 Sources, Report, and Trace when relevant. The runtime panel opens for command,
 test, or problem output and is resizable.
@@ -265,8 +265,8 @@ without saving means what it says.
 
 Sections cover Providers & models (with Local model for Ollama), Workspaces,
 Permissions & sandbox, Apps (computer use), Browser, Apps & connectors (MCP),
-Search & research, Code graph, Vector memory, Agent, Chat (custom
-instructions, presets and import), Usage, Appearance, Keyboard shortcuts,
+Search & research, Code graph, Vector memory, Agent, Instructions & presets
+(custom instructions, presets, titles and import), Usage, Appearance, Keyboard shortcuts,
 Privacy & retention, Desktop, Diagnostics, Audit log, and About & license.
 
 Provider/workspace/permission changes affect future runs. They never silently

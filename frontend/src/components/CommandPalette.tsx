@@ -139,7 +139,7 @@ export function CommandPalette({
       actions: starts.map((item) => ({
         id: `new-${item.kind}`,
         label: item.label,
-        keywords: ["new", "conversation", ...item.keywords],
+        keywords: ["new", "task", "session", "conversation", ...item.keywords],
         shortcut: item.kind === currentMode ? ("new_session" as const) : undefined,
         icon: item.icon,
         run: () => onStartConversation(item.kind),
@@ -242,7 +242,7 @@ export function CommandPalette({
   if (onToggleSidebar) {
     view.push({
       id: "sidebar",
-      label: "Toggle conversation sidebar",
+      label: "Toggle sidebar",
       shortcut: "toggle_sidebar",
       icon: LayoutPanelLeft,
       run: onToggleSidebar,
@@ -303,7 +303,7 @@ export function CommandPalette({
     .slice(0, 8);
   if (recent.length) {
     groups.splice(1, 0, {
-      heading: "Conversations",
+      heading: "Recent",
       actions: recent.map((row) => ({
         id: `session-${row.id}`,
         label: row.title,

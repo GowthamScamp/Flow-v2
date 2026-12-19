@@ -214,8 +214,8 @@ export function LibraryPanel({
 
       {documents !== null && documents.length === 0 ? (
         <p className="library-empty">
-          Nothing here yet. A document you add can be searched by the assistant in any conversation,
-          instead of being pasted into one prompt and forgotten.
+          Nothing here yet. A document you add can be searched by the assistant in any task, instead
+          of being pasted into one prompt and forgotten.
         </p>
       ) : (
         <ul className="library-list">

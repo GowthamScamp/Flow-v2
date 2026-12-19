@@ -248,8 +248,8 @@ describe("ResearchWorkspace", () => {
     ]);
     render(<ResearchWorkspace view="sources" sessionId="session-1" />);
 
-    expect(await screen.findByText("Your file, attached to this conversation")).toBeInTheDocument();
-    expect(screen.getByText("Attached to this conversation")).toBeInTheDocument();
+    expect(await screen.findByText("Your file, attached to this task")).toBeInTheDocument();
+    expect(screen.getByText("Attached to this task")).toBeInTheDocument();
     expect(screen.getByText("your file")).toBeInTheDocument();
     expect(screen.queryByLabelText("Source URL is not an HTTP link")).toBeNull();
     expect(screen.queryByRole("button", { name: "Copy source URL" })).toBeNull();

@@ -59,7 +59,7 @@ export function SessionEntry({
             maxLength={200}
             value={title}
             onChange={(event) => setTitle(event.target.value)}
-            aria-label="Conversation title"
+            aria-label="Title"
           />
           <button type="submit" disabled={!title.trim()} aria-label="Save title">
             <Check aria-hidden size={12} />

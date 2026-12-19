@@ -112,7 +112,8 @@ export function UsageSection({ draft, setDraft }: DraftProps) {
       )}
       <p className="usage-note">
         Shares are of each card&apos;s own tokens: local and API usage are never added together.
-        Usage counts the conversations kept on this computer, so deleting one removes its usage.
+        Usage counts the tasks and sessions kept on this computer, so deleting one removes its
+        usage.
         {summary && summary.unattributed_calls > 0
           ? ` ${requests(summary.unattributed_calls)} from removed providers are not counted.`
           : ""}

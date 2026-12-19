@@ -36,18 +36,18 @@ export function ChatSection({ draft, setDraft }: DraftProps) {
     try {
       const parsed: unknown = JSON.parse(await file.text());
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        throw new Error("This file is not a conversation export.");
+        throw new Error("This file is not a Flow export.");
       }
       const result = await backend.importSession(parsed as Record<string, unknown>);
       toast({
         level: "info",
-        title: "Conversation imported",
+        title: result.mode === "coding" ? "Session imported" : "Task imported",
         message: `“${result.title}” is now in your ${result.mode === "coding" ? "Code" : "Work"} history.`,
       });
     } catch (cause) {
       toast({
         level: "error",
-        title: "Could not import the conversation",
+        title: "Could not import the file",
         message: cause instanceof Error ? cause.message : String(cause),
       });
     } finally {
@@ -66,11 +66,11 @@ export function ChatSection({ draft, setDraft }: DraftProps) {
           placeholder="For example: I work in TypeScript and Python. Keep answers short; show code before prose."
           onChange={(event) => patch({ custom_instructions: event.target.value })}
         />
-        <small>Added to every conversation in every mode, after the mode's own instructions.</small>
+        <small>Added to every task and session, after the mode's own instructions.</small>
       </label>
 
       <ToggleRow
-        label="Name new conversations with the model after the first answer"
+        label="Name new tasks and sessions with the model after the first answer"
         checked={chat.auto_titles}
         onChange={(auto_titles) => patch({ auto_titles })}
       />
@@ -95,8 +95,8 @@ export function ChatSection({ draft, setDraft }: DraftProps) {
           </button>
         </header>
         <p>
-          A preset sets a conversation's instructions, model and effort in one step. Choose one from
-          a conversation's settings.
+          A preset sets the instructions, model and effort of a task or session in one step. Choose
+          one from its settings.
         </p>
         {!chat.presets.length && <p className="settings-empty">No presets yet.</p>}
         {chat.presets.map((preset) => (
@@ -160,10 +160,10 @@ export function ChatSection({ draft, setDraft }: DraftProps) {
 
       <section className="settings-subsection" aria-labelledby="import-heading">
         <header>
-          <h3 id="import-heading">Import a conversation</h3>
+          <h3 id="import-heading">Import a task or session</h3>
         </header>
         <p>
-          Bring in a conversation exported as JSON from Flow, with all of its branches. Attached
+          Bring in a task or session exported as JSON from Flow, with all of its branches. Attached
           files are listed by name; their contents are not part of an export.
         </p>
         <input
@@ -172,7 +172,7 @@ export function ChatSection({ draft, setDraft }: DraftProps) {
           accept="application/json,.json"
           className="sr-only"
           tabIndex={-1}
-          aria-label="Import a conversation file"
+          aria-label="Import a task or session file"
           onChange={(event) => {
             void importConversation(event.target.files?.[0]);
             event.target.value = "";

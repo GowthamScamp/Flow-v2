@@ -425,7 +425,9 @@ export function Composer({
     try {
       const session = await ensureSession();
       if (!session) {
-        setAttachmentStatus("Connect a model in Settings first: files belong to a conversation.");
+        setAttachmentStatus(
+          "Connect a model in Settings first: files belong to a task or session.",
+        );
         return;
       }
       for (const file of selected) {
@@ -868,7 +870,7 @@ const SLASH_COMMANDS: Record<string, readonly (readonly [string, string])[]> = {
     ["/tour", "A guided tour of this codebase"],
     ["/init", "Write CODE_CHAT.md, so future runs start knowing this project"],
     ["/compact", "Shorten older context before the next message"],
-    ["/clear", "Start a new conversation in this folder"],
+    ["/clear", "Start a new session in this folder"],
   ],
   research: [
     ["/research", "Request sourced research"],

@@ -22,14 +22,14 @@ describe("RewindDialog", () => {
     });
     render(<RewindDialog seq={4} onClose={onClose} />);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Code and conversation" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Code and messages" }));
     expect(rewind).toHaveBeenLastCalledWith(4, { code: true, conversation: true });
     expect(onClose).toHaveBeenCalled();
     expect(screen.getByRole("status")).toHaveTextContent("lost if you roll back: mine.py");
 
     fireEvent.click(screen.getByRole("button", { name: "Code only" }));
     expect(rewind).toHaveBeenLastCalledWith(4, { code: true, conversation: false });
-    fireEvent.click(screen.getByRole("button", { name: "Conversation only" }));
+    fireEvent.click(screen.getByRole("button", { name: "Messages only" }));
     expect(rewind).toHaveBeenLastCalledWith(4, { code: false, conversation: true });
   });
 
@@ -43,8 +43,8 @@ describe("RewindDialog", () => {
 
     expect(await screen.findByText(/No file has changed/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Code only" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Code and conversation" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Conversation only" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Code and messages" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Messages only" })).toBeEnabled();
   });
 
   it("starts on Cancel and stays open if the message could not be sent", async () => {
@@ -57,7 +57,7 @@ describe("RewindDialog", () => {
     render(<RewindDialog seq={2} onClose={onClose} />);
 
     expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
-    fireEvent.click(await screen.findByRole("button", { name: "Conversation only" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Messages only" }));
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByRole("status")).toHaveTextContent("Could not reach the server");
   });

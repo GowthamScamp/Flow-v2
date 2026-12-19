@@ -56,7 +56,7 @@ export function LocalModelSection({ draft, setDraft }: DraftProps) {
         onChange={(value) => patch({ keep_loaded: value as LocalModelSettings["keep_loaded"] })}
       />
       <ToggleRow
-        label="Read an open conversation into the model ahead of the next message"
+        label="Read an open task or session into the model ahead of the next message"
         checked={local.prepare_conversations}
         onChange={(prepare_conversations) => patch({ prepare_conversations })}
       />
@@ -67,7 +67,7 @@ export function LocalModelSection({ draft, setDraft }: DraftProps) {
       />
       <p className="settings-hint">
         Thinking makes a local model reason before it answers, which on a CPU is most of the wait.
-        With this off, the Think button beside the message box turns it on for one conversation.
+        With this off, the Think button beside the message box turns it on for one task or session.
       </p>
     </div>
   );

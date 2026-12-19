@@ -315,7 +315,7 @@ export function PermissionSection({
               }}
             />
             <small>
-              Applies in Edit and Auto, from the next time a conversation opens. Destructive
+              Applies in Edit and Auto, from the next time a task or session opens. Destructive
               commands and secrets still ask. Save defaults applies these.
             </small>
           </label>
@@ -326,7 +326,7 @@ export function PermissionSection({
             onChange={(execution_profile) => changeExecution(workspace, execution_profile)}
           />
           <ToggleRow
-            label="Research tools in coding mode"
+            label="Research tools in Code"
             checked={workspace.research_enabled}
             onChange={(research_enabled) => void update(workspace.id, { research_enabled })}
           />

@@ -14,7 +14,7 @@ import { useNavigate } from "../app/navigation";
 import { backend } from "../api/client";
 import type { Bootstrap } from "../api/types";
 import { useApp } from "../store/app";
-import { appModeOf, draftRoute, NEW_ITEM_LABEL, type AppMode } from "../lib/modeMemory";
+import { appModeOf, draftRoute, ITEM_NOUN, NEW_ITEM_LABEL, type AppMode } from "../lib/modeMemory";
 import { researchCapability } from "../lib/researchCapability";
 import { formatAbsolute, formatRelative, plural } from "../lib/time";
 import { Tip } from "./Tip";
@@ -239,10 +239,10 @@ export function ModeHome({
         </span>
         <div>
           <p className="eyebrow">{work ? "Work mode" : "Code mode"}</p>
-          <h1>{work ? "Work" : "Coding Assistant"}</h1>
+          <h1>{work ? "Work" : "Code"}</h1>
           <p>
             {work
-              ? "Think out loud, draft, and research with sources. Each task keeps its own conversation."
+              ? "Think out loud, draft, and research with sources. Each task keeps its own history."
               : "Understand repositories, make focused changes, and verify the result."}
           </p>
         </div>
@@ -259,7 +259,9 @@ export function ModeHome({
           <Plus aria-hidden size={20} />
           <span>
             <strong>{NEW_ITEM_LABEL[mode]}</strong>
-            <small>Start with a fresh, focused conversation.</small>
+            <small>
+              {work ? "Start with a fresh, focused task." : "Start with a fresh, focused session."}
+            </small>
           </span>
           <ArrowRight aria-hidden size={17} />
         </button>
@@ -312,7 +314,7 @@ export function ModeHome({
                     }
                   }}
                   onChange={toggleAllVisible}
-                  aria-label="Select all conversations"
+                  aria-label={`Select all ${ITEM_NOUN[mode].many}`}
                 />
                 Select all
               </label>
@@ -323,7 +325,7 @@ export function ModeHome({
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder="Search"
-                aria-label="Search recent conversations"
+                aria-label={`Search recent ${ITEM_NOUN[mode].many}`}
               />
             </label>
           </header>
@@ -377,8 +379,10 @@ export function ModeHome({
             </>
           ) : (
             <div className="hub-empty">
-              <strong>{query ? "No matching conversations" : "No saved conversations"}</strong>
-              <span>Start a task to create one.</span>
+              <strong>
+                {query ? `No matching ${ITEM_NOUN[mode].many}` : `No saved ${ITEM_NOUN[mode].many}`}
+              </strong>
+              <span>{work ? "Start a task to create one." : "Start a session to create one."}</span>
             </div>
           )}
         </div>

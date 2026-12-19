@@ -13,6 +13,7 @@ import { useSession } from "../store/session";
 import { toast } from "../store/toasts";
 import { EFFORT_OPTIONS } from "./settings/ChatSection";
 import { useReturnFocus } from "../lib/returnFocus";
+import { appModeOf, ITEM_NOUN } from "../lib/modeMemory";
 import { Skeleton } from "./ui/StateViews";
 
 function download(name: string, content: string, type: string) {
@@ -29,7 +30,7 @@ function fileName(title: string, extension: string): string {
     title
       .replace(/[^\w\- ]+/g, "")
       .trim()
-      .slice(0, 60) || "conversation";
+      .slice(0, 60) || "flow-export";
   return `${base}.${extension}`;
 }
 
@@ -52,6 +53,10 @@ export function ConversationSettingsDialog({
   const returnFocus = useReturnFocus();
   const resume = useSession((state) => state.resumeSession);
   const [session, setSession] = useState<SessionSummary | null>(null);
+  const openMode = useSession((state) => state.mode);
+  /** A task in Work, a session in Code: the open one's mode until this one loads. */
+  const noun = ITEM_NOUN[appModeOf(session?.mode ?? openMode)];
+  const nounLabel = noun.one === "task" ? "Task" : "Session";
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [settings, setSettings] = useState<ConversationSettings>({});
   const [projectId, setProjectId] = useState<string>("");
@@ -115,7 +120,7 @@ export function ConversationSettingsDialog({
       onOpenChange(false);
       // Model and instructions are fixed when the conversation connects.
       if (!busy) resume(sessionId);
-      toast({ level: "info", title: "Conversation settings saved" });
+      toast({ level: "info", title: `${nounLabel} settings saved` });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -125,7 +130,7 @@ export function ConversationSettingsDialog({
 
   async function exportAs(format: "md" | "json") {
     try {
-      const title = session?.title ?? "conversation";
+      const title = session?.title ?? noun.one;
       if (format === "md") {
         download(
           fileName(title, "md"),
@@ -154,12 +159,12 @@ export function ConversationSettingsDialog({
           {...returnFocus}
         >
           <header>
-            <Dialog.Title>Conversation settings</Dialog.Title>
+            <Dialog.Title>{nounLabel} settings</Dialog.Title>
             <Dialog.Close className="icon-button" aria-label="Close conversation settings">
               <X aria-hidden size={15} />
             </Dialog.Close>
           </header>
-          {!session && !error && <Skeleton rows={3} label="Loading the conversation's settings" />}
+          {!session && !error && <Skeleton rows={3} label={`Loading the ${noun.one}'s settings`} />}
           {session && (
             <div className="settings-stack">
               {presets.length > 0 && (
@@ -211,7 +216,7 @@ export function ConversationSettingsDialog({
                 </select>
               </label>
               <label className="setting-row setting-row-stacked">
-                <span>Instructions for this conversation</span>
+                <span>Instructions for this {noun.one}</span>
                 <textarea
                   rows={4}
                   maxLength={16000}

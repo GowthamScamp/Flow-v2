@@ -234,7 +234,7 @@ test.describe("acceptance (scripted model)", () => {
     await sendPrompt(page, "Something unrelated.");
     await waitForRunToFinish(page);
 
-    await page.getByLabel("Search projects and conversations").fill("xylophonic");
+    await page.getByLabel("Search projects and tasks").fill("xylophonic");
     const results = page
       .getByRole("region", { name: "Search results" })
       .or(page.locator('section[aria-label="Search results"]'));
@@ -242,7 +242,7 @@ test.describe("acceptance (scripted model)", () => {
     await results.first().locator("mark", { hasText: "xylophonic" }).first().click();
     await expect(page).toHaveURL(new RegExp(`/work/${id}$`));
 
-    await page.getByRole("button", { name: "Conversation settings" }).click();
+    await page.getByRole("button", { name: "Task settings" }).click();
     const dialog = page.getByRole("dialog");
     const markdown = page.waitForEvent("download");
     await dialog.getByRole("button", { name: "Export Markdown" }).click();
@@ -435,7 +435,7 @@ test.describe("acceptance (scripted model)", () => {
       await page.getByRole("button", { name: "Rewind to this message" }).click();
       const rewind = page.getByRole("dialog");
       await expect(rewind).toContainText("1 file removed", { timeout: 15_000 });
-      await rewind.getByRole("button", { name: "Code and conversation" }).click();
+      await rewind.getByRole("button", { name: "Code and messages" }).click();
 
       // The file is gone, the prompt is back in the composer, and the message left.
       await expect.poll(() => notes().filter((name) => !before.includes(name))).toEqual([]);

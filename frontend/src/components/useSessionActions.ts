@@ -3,6 +3,14 @@ import type { SessionSummary } from "../api/types";
 import { backend } from "../api/client";
 import { toast } from "../store/toasts";
 import { useConfirm } from "./ConfirmDialog";
+import { appModeOf, ITEM_NOUN } from "../lib/modeMemory";
+
+/** "tasks", "sessions", or both when a selection spans Work and Code. */
+function itemsNoun(sessions: readonly SessionSummary[]): string {
+  const modes = new Set(sessions.map((item) => appModeOf(item.mode)));
+  if (modes.size !== 1) return "tasks and sessions";
+  return ITEM_NOUN[modes.has("coding") ? "coding" : "work"].many;
+}
 
 /**
  * Rename and delete for a conversation, shared by every surface that lists one.
@@ -46,7 +54,7 @@ export function useSessionActions(onChanged: () => void | Promise<void>) {
       title:
         sessions.length === 1
           ? `Deleted “${sessions[0].title}”`
-          : `Deleted ${sessions.length} conversations`,
+          : `Deleted ${sessions.length} ${itemsNoun(sessions)}`,
       message: "You can undo this for the next few minutes.",
       timeoutMs: 10_000,
       action: {
@@ -55,7 +63,7 @@ export function useSessionActions(onChanged: () => void | Promise<void>) {
           void Promise.allSettled(sessions.map((item) => backend.restoreSession(item.id))).then(
             async (results) => {
               const failed = results.filter((result) => result.status === "rejected").length;
-              setError(failed ? `${failed} conversation(s) could not be restored.` : "");
+              setError(failed ? `${failed} of them could not be restored.` : "");
               await onChanged();
             },
           );
@@ -109,7 +117,7 @@ export function useSessionActions(onChanged: () => void | Promise<void>) {
       title:
         sessions.length === 1
           ? `Delete “${sessions[0].title}”?`
-          : `Delete ${sessions.length} conversations?`,
+          : `Delete ${sessions.length} ${itemsNoun(sessions)}?`,
       body: "Their stored messages, runs, artifacts, and memory are removed. This cannot be undone.",
       confirmLabel: sessions.length === 1 ? "Delete" : `Delete ${sessions.length}`,
       tone: "danger",

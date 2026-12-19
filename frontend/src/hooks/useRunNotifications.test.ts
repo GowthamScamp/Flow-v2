@@ -36,7 +36,7 @@ describe("run notifications", () => {
     renderHook(() => useRunNotifications(true));
     run(LONG_RUN_MS + 30_000);
     expect(notify).toHaveBeenCalledWith(
-      "Coding run finished",
+      "Code session finished",
       "It took 2 minutes. Open Flow to review the changes.",
     );
   });

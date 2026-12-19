@@ -369,8 +369,8 @@ Deep (ceiling 600 s)      route ∥ library ─▶ model plan (4–6 sub-questio
 
 ### Navigation and shell layout
 
-Every launch opens the launch screen, which offers Work, the Coding Assistant
-(Code) and Research a topic, a Work task that researches. Work (`/work`) and
+Every launch opens the launch screen, which offers Work, Code and Research a
+topic, a Work task that researches. Work (`/work`) and
 Code (`/coding`) each have a mode home; a persisted workbench is opened only
 for an existing session or after the first prompt lazily creates a session. The
 2.x routes `/chat/*` and `/research/*` redirect to `/work`. Settings is

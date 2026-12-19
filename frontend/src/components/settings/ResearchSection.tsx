@@ -297,7 +297,7 @@ export function ResearchSection({
         }
       />
       <p className="settings-hint">
-        The same choice as the globe in the chat box, for Chat, Research and Code. Ask shows each
+        The same choice as the globe in the message box, for Work, research and Code. Ask shows each
         search before it runs, and in Research each round of searches. Off answers from the model
         and your own files.
       </p>
@@ -337,15 +337,14 @@ export function ResearchSection({
         value={research.worker_provider_id ?? ""}
         options={["", ...bootstrap.providers.filter((p) => p.enabled).map((p) => p.id)]}
         labels={Object.fromEntries([
-          ["", "Same as the conversation"],
+          ["", "Same as the task's model"],
           ...bootstrap.providers.map((p) => [p.id, `${p.name} · ${p.model}`]),
         ])}
         onChange={(value) => patch({ worker_provider_id: value || null })}
       />
       <p className="settings-hint">
         This model routes the question, picks the evidence and writes Standard answers; the
-        conversation&apos;s model plans and reviews Deep runs. A faster model here keeps runs on
-        time.
+        task&apos;s own model plans and reviews Deep runs. A faster model here keeps runs on time.
       </p>
       <ToggleRow
         label="Fall back to built-in DuckDuckGo search"

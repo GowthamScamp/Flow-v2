@@ -2,7 +2,14 @@ import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDown, FolderClosed, RefreshCw, WifiOff } from "lucide-react";
-import { draftRoute, rememberScroll, savedScroll, type StartKind } from "../lib/modeMemory";
+import {
+  appModeOf,
+  draftRoute,
+  ITEM_NOUN,
+  rememberScroll,
+  savedScroll,
+  type StartKind,
+} from "../lib/modeMemory";
 import { useSession, type TimelineItem } from "../store/session";
 import { useComposer } from "../store/composer";
 import { ACTIVITY_PREFIX, transcriptRowKeys } from "../store/activity";
@@ -261,7 +268,7 @@ export function Conversation({
           <WifiOff aria-hidden size={15} />
           <span>
             {connectionHalted
-              ? "This conversation could not start. Fix the problem shown below, then retry."
+              ? `This ${ITEM_NOUN[appModeOf(mode)].one} could not start. Fix the problem shown below, then retry.`
               : reconnectAttempt
                 ? `Connection lost · retry ${reconnectAttempt} is scheduled. Your draft remains local.`
                 : "Connecting to the local agent…"}
@@ -444,7 +451,7 @@ function RestoringTranscript() {
       <span className="transcript-restoring-bar" aria-hidden>
         <i />
       </span>
-      Restoring this conversation...
+      Restoring the history...
     </div>
   );
 }
@@ -649,7 +656,7 @@ function errorTitle(code: string | undefined): string | null {
   if (code.includes("rate_limit")) return "The model provider is rate-limiting requests";
   if (code.includes("overloaded")) return "The model provider is overloaded";
   if (code.includes("auth")) return "The model provider rejected the credentials";
-  if (code.includes("context")) return "The conversation no longer fits the model's context";
+  if (code.includes("context")) return "The history no longer fits the model's context";
   if (code.includes("network") || code.includes("timeout"))
     return "The model provider could not be reached";
   if (code.startsWith("provider") || code.includes("upstream") || code === "run_error")
@@ -666,7 +673,7 @@ function errorHint(code: string | undefined): string {
     return "Check the provider's API key in Settings → Providers & models.";
   }
   if (code?.includes("context")) {
-    return "Start a new conversation, or let Flow summarize older messages and retry.";
+    return "Start a new task or session, or let Flow summarize older messages and retry.";
   }
   return "Retry the message. If it keeps failing, test the provider in Settings → Providers & models.";
 }

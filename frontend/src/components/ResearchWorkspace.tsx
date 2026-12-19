@@ -147,9 +147,9 @@ function ReportEditor({
     setDirty(cached !== undefined);
     if (ephemeral) setMode("preview");
     if (cached !== undefined) {
-      setStatus("Restored the unsaved draft for this conversation.");
+      setStatus("Restored the unsaved draft for this task.");
     } else if (ephemeral) {
-      setStatus("Private report: copy or download it before leaving this conversation.");
+      setStatus("Private report: copy or download it before leaving this task.");
     }
   }, [current?.id, current?.updated_at, draftKey, ephemeral, sessionId]);
 
@@ -636,7 +636,7 @@ function SourceLibrary({
             <span className={`retrieval-dot ${source.status}`} />
             <span>
               <strong>{source.title || safeHostname(source.url) || "Untitled source"}</strong>
-              <small>{isUserFile(source.url) ? "Attached to this conversation" : source.url}</small>
+              <small>{isUserFile(source.url) ? "Attached to this task" : source.url}</small>
               <em>
                 {[
                   source.publisher,
@@ -665,7 +665,7 @@ function SourceLibrary({
                 <h2>{current.title || "Untitled source"}</h2>
                 {isUserFile(current.url) ? (
                   <span className="source-url">
-                    <FileText aria-hidden size={10} /> Your file, attached to this conversation
+                    <FileText aria-hidden size={10} /> Your file, attached to this task
                   </span>
                 ) : currentExternalUrl ? (
                   <a

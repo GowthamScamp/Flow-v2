@@ -155,6 +155,8 @@ export function TopBar(props: Props) {
   // governs research's web access.
   const chat = props.mode === "work";
   const usesWorkspace = props.mode !== "work" && props.mode !== "research";
+  /** "Task" in Work, "Session" in Code. */
+  const itemLabel = appModeOf(props.mode) === "coding" ? "Session" : "Task";
 
   return (
     <header className={usesWorkspace ? "topbar topbar-with-workspace" : "topbar"}>
@@ -292,11 +294,11 @@ export function TopBar(props: Props) {
           </Tip>
         )}
         {props.onConversationSettings && (
-          <Tip label="Conversation settings and export">
+          <Tip label={`${itemLabel} settings and export`}>
             <button
               className="icon-button"
               onClick={props.onConversationSettings}
-              aria-label="Conversation settings"
+              aria-label={`${itemLabel} settings`}
             >
               <SlidersHorizontal aria-hidden size={16} />
             </button>

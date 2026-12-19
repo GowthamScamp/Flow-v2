@@ -11,7 +11,10 @@ export async function openInCanvas(input: {
 }): Promise<void> {
   const sessionId = useSession.getState().sessionId;
   if (!sessionId) {
-    toast({ level: "error", title: "Send a message first: a canvas belongs to a conversation." });
+    toast({
+      level: "error",
+      title: "Send a message first: a canvas belongs to a task or session.",
+    });
     return;
   }
   try {

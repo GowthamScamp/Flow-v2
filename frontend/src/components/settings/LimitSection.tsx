@@ -11,12 +11,12 @@ export function LimitSection({ draft, setDraft }: DraftProps) {
   return (
     <div className="settings-stack">
       <label className="permission-row">
-        <span>Conversation summary model</span>
+        <span>Summary model for long histories</span>
         <select
           value={agent.compaction_provider_id ?? ""}
           onChange={(event) => patch({ compaction_provider_id: event.target.value || null })}
         >
-          <option value="">Use the conversation model</option>
+          <option value="">Use the same model</option>
           {providers
             ?.filter((provider) => provider.enabled)
             .map((provider) => (

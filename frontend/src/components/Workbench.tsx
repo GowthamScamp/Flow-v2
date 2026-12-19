@@ -10,6 +10,7 @@ import { useRunNotifications } from "../hooks/useRunNotifications";
 import {
   draftRoute,
   forgetSession,
+  ITEM_NOUN,
   onNewItemRequest,
   rememberModeSession,
   type AppMode,
@@ -129,6 +130,8 @@ export function Workbench({
   const connect = useSession((state) => state.connect);
   const setTransportEnabled = useSession((state) => state.setTransportEnabled);
   const mode = useSession((state) => state.mode);
+  /** "task" in Work, "session" in Code, for what the user sees. */
+  const noun = ITEM_NOUN[requestedMode];
   const sessionId = useSession((state) => state.sessionId);
   const connected = useSession((state) => state.connected);
   const startConversation = useSession((state) => state.startConversation);
@@ -410,7 +413,7 @@ export function Workbench({
       if (sessionId) {
         if (
           !(await confirm({
-            title: "Rebind this conversation to the selected project?",
+            title: `Rebind this ${noun.one} to the selected project?`,
             body: "Existing history remains readable, but future tools will use the new workspace snapshot.",
             confirmLabel: "Rebind",
           }))
@@ -450,14 +453,14 @@ export function Workbench({
         title: busy ? "Stop the current run first" : "Send a message first",
         message: busy
           ? "The permission mode changes between runs."
-          : "The mode applies to a conversation once it exists.",
+          : `The mode applies to a ${noun.one} once it exists.`,
       });
       return false;
     }
     if (
       permission_mode === "full" &&
       !(await confirm({
-        title: "Turn on Full auto for this conversation?",
+        title: `Turn on Full auto for this ${noun.one}?`,
         body: "The agent stops asking before edits and most commands. The built-in block list and any command allowlist stay active.",
         confirmLabel: "Turn on Full auto",
         tone: "danger",
@@ -504,7 +507,7 @@ export function Workbench({
     }
     if (
       !(await confirm({
-        title: "Use the currently selected model for this conversation?",
+        title: `Use the currently selected model for this ${noun.one}?`,
         body: "The existing history is preserved and future runs use a new provider snapshot.",
         confirmLabel: "Use this model",
       }))
@@ -553,7 +556,7 @@ export function Workbench({
   useEffect(() => onNewItemRequest((kind) => newConversationRef.current(kind)), []);
 
   const sidebar = (
-    <ErrorBoundary panel name="Conversations">
+    <ErrorBoundary panel name="The sidebar">
       <SessionSidebar
         onNewConversation={() => newConversation()}
         mode={requestedMode}
@@ -623,7 +626,7 @@ export function Workbench({
   const workArea = compact ? (
     <div className="work-area">
       <section className="center-surface">
-        <ErrorBoundary panel name="Conversation">
+        <ErrorBoundary panel name={`This ${noun.one}`}>
           {center}
         </ErrorBoundary>
       </section>
@@ -640,7 +643,7 @@ export function Workbench({
             <div className="artifact-sheet-bar">
               <button className="quiet-action" onClick={() => setArtifactOpen(false)}>
                 <ArrowLeft aria-hidden size={14} />
-                Back to conversation
+                Back to the {noun.one}
               </button>
               {busy && (
                 <button className="secondary-action" onClick={stop}>
@@ -667,7 +670,7 @@ export function Workbench({
           group's sizes must total 100, so alone it takes the whole width. */}
       <Panel id="conversation" order={1} defaultSize={artifactOpen ? 62 : 100} minSize={30}>
         <section className="center-surface">
-          <ErrorBoundary panel name="Conversation">
+          <ErrorBoundary panel name={`This ${noun.one}`}>
             {center}
           </ErrorBoundary>
         </section>
@@ -728,8 +731,8 @@ export function Workbench({
           <span>
             <strong>
               {binding?.requires_rebind
-                ? "Rebind this conversation to continue"
-                : "Connect a model to start chatting"}
+                ? `Rebind this ${noun.one} to continue`
+                : "Connect a model to start"}
             </strong>
             <small>
               {binding?.requires_rebind

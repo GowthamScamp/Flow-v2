@@ -123,7 +123,7 @@ export function ApprovalDialog() {
   const risk = isWeb
     ? "This sends a request outside your machine: the query to your search service, or a request to the site being read."
     : kind === "secret_read"
-      ? "This file's contents go to the model and stay in this conversation's history. A cloud model sends them off this machine."
+      ? "This file's contents go to the model and stay in its history. A cloud model sends them off this machine."
       : kind.includes("network")
         ? "This action can send data outside your machine."
         : kind.includes("command") || kind.includes("shell") || kind.includes("process")

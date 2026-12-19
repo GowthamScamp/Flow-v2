@@ -97,7 +97,7 @@ describe("SessionList", () => {
     await screen.findByText("Open conversation");
 
     fireEvent.click(screen.getByRole("button", { name: "Rename Open conversation" }));
-    fireEvent.change(screen.getByLabelText("Conversation title"), {
+    fireEvent.change(screen.getByLabelText("Title"), {
       target: { value: "Renamed" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save title" }));
@@ -187,7 +187,7 @@ describe("SessionList", () => {
     expect(backend.sessions).toHaveBeenLastCalledWith({ inProject: false });
     expect(screen.getByRole("heading", { name: "Recents" })).toBeInTheDocument();
     // The sidebar owns the search field.
-    expect(screen.queryByLabelText("Search conversations")).toBeNull();
+    expect(screen.queryByLabelText("Search sessions")).toBeNull();
   });
 
   it("moves a conversation into a project from its row", async () => {

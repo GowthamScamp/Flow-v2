@@ -4,7 +4,7 @@ import { useNavigate } from "../app/navigation";
 import { toBase64 } from "../api/base64";
 import { backend } from "../api/client";
 import type { SessionSummary } from "../api/types";
-import { appModeOf, draftRoute, sessionRoute, type AppMode } from "../lib/modeMemory";
+import { appModeOf, draftRoute, ITEM_NOUN, sessionRoute, type AppMode } from "../lib/modeMemory";
 import { formatRelative, plural } from "../lib/time";
 import { PROJECT_MODE_LABEL, useProjects } from "../store/projects";
 import { useSession } from "../store/session";
@@ -82,10 +82,10 @@ export function ProjectView({
       <section className="project-view">
         <EmptyState
           title="This project no longer exists"
-          detail="It may have been deleted. Its conversations were kept, outside any project."
+          detail="It may have been deleted. Its tasks and sessions were kept, outside any project."
         />
         <button type="button" className="secondary-action" onClick={onClose}>
-          Back to the conversation
+          Back to the {ITEM_NOUN[mode].one}
         </button>
       </section>
     );
@@ -163,7 +163,7 @@ export function ProjectView({
     } catch (cause) {
       toast({
         level: "error",
-        title: "Could not move the conversation",
+        title: `Could not move “${session.title}”`,
         message: errorText(cause),
       });
     }
@@ -173,7 +173,7 @@ export function ProjectView({
     if (!project) return;
     const accepted = await confirm({
       title: `Delete the project “${project.name}”?`,
-      body: "Its instructions and shared files are deleted. Its conversations are kept, outside any project.",
+      body: "Its instructions and shared files are deleted. Its tasks and sessions are kept, outside any project.",
       confirmLabel: "Delete project",
       tone: "danger",
     });
@@ -231,7 +231,7 @@ export function ProjectView({
             <span className={`mode-badge ${projectBadgeClass(project.origin_mode)}`}>
               {PROJECT_MODE_LABEL[appModeOf(project.origin_mode)].toLowerCase()}
             </span>{" "}
-            · {plural(project.session_count, "conversation")} · updated{" "}
+            · {plural(project.session_count, "task or session", "tasks and sessions")} · updated{" "}
             {formatRelative(project.updated_at)}
           </p>
         </div>
@@ -248,7 +248,7 @@ export function ProjectView({
               </button>
             </Tip>
           )}
-          <Tip label="Back to the conversation">
+          <Tip label={`Back to the ${ITEM_NOUN[mode].one}`}>
             <button
               type="button"
               className="icon-button"
@@ -276,11 +276,11 @@ export function ProjectView({
       </button>
 
       <section className="project-view-section" aria-labelledby="project-conversations">
-        <h2 id="project-conversations">Conversations</h2>
-        {sessions === null && <Skeleton rows={3} label="Loading conversations" />}
+        <h2 id="project-conversations">Tasks and sessions</h2>
+        {sessions === null && <Skeleton rows={3} label="Loading tasks and sessions" />}
         {sessions !== null && !sessions.length && (
           <p className="project-view-empty">
-            None yet. Conversations started here, or moved here from the sidebar, stay in this
+            None yet. Tasks and sessions started here, or moved here from the sidebar, stay in this
             project.
           </p>
         )}
@@ -318,7 +318,7 @@ export function ProjectView({
       <section className="project-view-section" aria-labelledby="project-instructions">
         <h2 id="project-instructions">Instructions</h2>
         <p className="project-view-hint">
-          Every conversation in this project, in any mode, starts with these.
+          Every task and session in this project starts with these.
         </p>
         <textarea
           rows={5}
@@ -334,7 +334,7 @@ export function ProjectView({
       <section className="project-view-section" aria-labelledby="project-files">
         <h2 id="project-files">Shared files</h2>
         <p className="project-view-hint">
-          Text and PDFs are read by the model in every conversation.
+          Text and PDFs are read by the model in every task and session.
         </p>
         {files.length > 0 && (
           <div className="attachment-list">

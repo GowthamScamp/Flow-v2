@@ -53,7 +53,7 @@ export class ErrorBoundary extends Component<
         <p className="eyebrow">Renderer recovery</p>
         <h1>Flow hit an unexpected interface error</h1>
         <p>
-          Your saved conversations remain in the local database. Reload the workbench; if the
+          Your saved tasks and sessions remain in the local database. Reload the workbench; if the
           problem repeats, open diagnostics from the desktop recovery screen.
         </p>
         <button className="primary-action" onClick={() => window.location.reload()}>

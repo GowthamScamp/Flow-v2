@@ -301,7 +301,7 @@ export function ProviderSettingsPanel({ bootstrap, refresh, onSelect, onRuntimeC
     if (
       !(await confirm({
         title: `Remove the provider profile “${provider.name}”?`,
-        body: "Its stored credential reference is deleted with it. Conversations that used it stay readable and can be rebound to another provider.",
+        body: "Its stored credential reference is deleted with it. Tasks and sessions that used it stay readable and can be rebound to another provider.",
         confirmLabel: "Remove",
         tone: "danger",
       }))

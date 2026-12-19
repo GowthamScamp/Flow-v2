@@ -1356,7 +1356,7 @@ export function CodeGraphMap({
               aria-pressed={overlay?.kind === "changes"}
               onClick={() => void showChanges()}
               aria-label={`Changes (${allChanges.length})`}
-              title="Uncommitted files and this conversation's edits: what they reach, and the tests to run"
+              title="Uncommitted files and this session's edits: what they reach, and the tests to run"
             >
               <GitPullRequestDraft size={13} aria-hidden />
               <span className="cg-tool-text">Changes</span> {allChanges.length}
