@@ -50,6 +50,26 @@ def test_error_code_registry_is_in_the_generated_contract():
     assert all(item.message and item.hint for item in ERROR_DEFINITIONS.values())
 
 
+def test_error_responses_read_the_same_on_every_python():
+    """The descriptions are Flow's own, not ``http.HTTPStatus``'s, which Python
+    3.13 renamed for 413 and 422: the generated client must not depend on which
+    supported Python made it (B-221)."""
+
+    from app.main import ERROR_DESCRIPTIONS
+
+    paths = app.openapi()["paths"]
+    seen = 0
+    for methods in paths.values():
+        for operation in methods.values():
+            for status, response in operation.get("responses", {}).items():
+                if int(status) in ERROR_DESCRIPTIONS:
+                    assert response["description"] == ERROR_DESCRIPTIONS[int(status)]
+                    seen += 1
+    assert seen
+    assert ERROR_DESCRIPTIONS[413] == "Content Too Large"
+    assert ERROR_DESCRIPTIONS[422] == "Unprocessable Content"
+
+
 def test_wire_errors_preserve_the_provider_failure_code():
     from app.agent.events import ErrorEvent
     from app.protocol import canonical_event_payloads

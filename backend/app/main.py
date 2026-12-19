@@ -65,6 +65,23 @@ from .terminal import terminal_socket
 from .tools.research.fetch_page import fetch_robots
 from .ws import chat_socket
 
+#: The error responses every route may return, described in RFC 9110's words.
+#: Spelled out rather than taken from ``http.HTTPStatus``: Python 3.13 renamed
+#: 413 and 422, so the generated API client differed between the Python 3.12
+#: CI tests and later ones (B-221).
+ERROR_DESCRIPTIONS: dict[int, str] = {
+    400: "Bad Request",
+    401: "Unauthorized",
+    403: "Forbidden",
+    404: "Not Found",
+    409: "Conflict",
+    413: "Content Too Large",
+    422: "Unprocessable Content",
+    500: "Internal Server Error",
+    502: "Bad Gateway",
+    503: "Service Unavailable",
+}
+
 
 @asynccontextmanager
 async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -132,8 +149,8 @@ app = FastAPI(
     description="Local-first AI coding and research workspace.",
     lifespan=_lifespan,
     responses={
-        status: {"model": ErrorResponse}
-        for status in (400, 401, 403, 404, 409, 413, 422, 500, 502, 503)
+        status: {"model": ErrorResponse, "description": description}
+        for status, description in ERROR_DESCRIPTIONS.items()
     },
 )
 # A library document arrives as base64 in a JSON body and may be up to 20 MB,

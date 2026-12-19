@@ -1,5 +1,14 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  act,
+  configure,
+  fireEvent,
+  getConfig,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { backend } from "../../api/client";
 import type {
   ArtifactRecord,
@@ -205,7 +214,17 @@ async function openFirstNode() {
   return screen.findByRole("region", { name: "Details for core.py" });
 }
 
-describe("the code map", () => {
+describe("the code map", { timeout: 30_000 }, () => {
+  // The map, its layout and its previews load lazily. On a shared CI runner,
+  // with coverage on and the whole suite transforming files at once, the
+  // first render has taken over a second, the default wait (B-221).
+  let defaultWait = 1_000;
+  beforeAll(() => {
+    defaultWait = getConfig().asyncUtilTimeout;
+    configure({ asyncUtilTimeout: 10_000 });
+  });
+  afterAll(() => configure({ asyncUtilTimeout: defaultWait }));
+
   beforeEach(() => {
     // The key's open/closed choice is remembered between maps.
     window.localStorage.removeItem("flow:code-map-key");
