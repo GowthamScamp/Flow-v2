@@ -8,6 +8,7 @@ errors at the end of long output were lost.
 
 from __future__ import annotations
 
+import os
 import sys
 import time
 from pathlib import Path
@@ -265,6 +266,17 @@ async def _yes(_request: object) -> ApprovalDecision:
     return ApprovalDecision.approve()
 
 
+@pytest.fixture
+def active_python(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Put the Python running these tests first on PATH, as an activated
+    environment would be. run_tests runs ``python -m pytest`` with whatever
+    ``python`` the user's PATH finds; a CI runner's first one has no pytest
+    (B-220)."""
+
+    first = str(Path(sys.executable).parent)
+    monkeypatch.setenv("PATH", first + os.pathsep + os.environ.get("PATH", ""))
+
+
 def _ctx(tmp_path: Path) -> ToolContext:
     return ToolContext(
         workspace_dir=str(tmp_path),
@@ -317,7 +329,7 @@ def test_run_tests_needs_no_command_from_the_model() -> None:
 @pytest.mark.parametrize("args", [{}, {"command": ""}, {"command": "   "}])
 @pytest.mark.asyncio
 async def test_run_tests_runs_the_projects_own_tests(
-    tmp_path: Path, args: dict[str, str]
+    tmp_path: Path, args: dict[str, str], active_python: None
 ) -> None:
     (tmp_path / "test_ok.py").write_text(
         "def test_ok():\n    assert True\n", encoding="utf-8"
@@ -336,7 +348,9 @@ async def test_run_tests_says_when_it_cannot_tell(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_naming_pytest_uses_the_active_python(tmp_path: Path) -> None:
+async def test_naming_pytest_uses_the_active_python(
+    tmp_path: Path, active_python: None
+) -> None:
     (tmp_path / "test_ok.py").write_text(
         "def test_ok():\n    assert True\n", encoding="utf-8"
     )

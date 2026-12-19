@@ -24,7 +24,7 @@ import ctypes
 import functools
 import sys
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import PureWindowsPath
@@ -291,6 +291,15 @@ _PID_APP_USER_MODEL_ID = 5
 class _Api:
     """The DLL functions, typed once. Private ``WinDLL`` objects, so the
     argument types set here never clash with another module's."""
+
+    # Declared here because ``__init__`` stops before assigning them on any
+    # platform but Windows, so a type check for Linux or macOS sees no
+    # assignment to infer them from (B-220).
+    enum_proc: Callable[..., Any]
+    get_value: Callable[..., Any]
+    release: Callable[..., Any]
+    iid_property_store: _Guid
+    pkey_app_user_model_id: _PropertyKey
 
     def __init__(self) -> None:
         if sys.platform != "win32":
