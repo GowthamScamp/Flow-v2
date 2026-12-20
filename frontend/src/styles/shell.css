@@ -99,7 +99,13 @@
   flex-direction: column;
   overflow: hidden;
   border-right: 1px solid var(--line);
-  background: var(--surface);
+  /* A shade deeper than the page, so the conversation reads as the place the
+     work happens and the column as the way around it. */
+  background: var(--ground);
+  /* Hover and current-row fills: a share of the text colour, so they suit
+     every theme family without a token of their own. */
+  --row-hover: color-mix(in srgb, var(--text) 6%, transparent);
+  --row-current: color-mix(in srgb, var(--text) 9%, transparent);
   /* One column for every row (the owner's review, 2026-11-08). Bordered
      controls -- the mode switcher, New conversation, search -- span the column
      --flow-space-2 in from the sidebar's edges, and every row's icon or first
@@ -139,30 +145,73 @@
   color: var(--accent);
 }
 
-.sidebar-new {
-  display: inline-flex;
+/* The places you go: a new task, search, all tasks, extensions. Plain rows,
+   not buttons in boxes; the New task row's icon is the one mark of colour. */
+.sidebar-nav {
+  display: grid;
+  gap: 1px;
+  margin: 0 var(--flow-space-2) var(--flow-space-3);
+}
+
+.sidebar-nav-item {
+  height: var(--row-sm);
+  display: flex;
   align-items: center;
   gap: var(--flow-space-2);
-  height: var(--row-md);
-  margin: 0 var(--flow-space-2) var(--flow-space-2);
-  border: 1px solid var(--line);
-  border-radius: var(--flow-radius-sm);
-  /* Less the border, so the icon sits on the column. */
-  padding: 0 calc(var(--sidebar-pad) - 1px);
-  background: var(--surface-raised);
-  color: var(--text);
+  border: 0;
+  border-radius: var(--radius-row);
+  padding: 0 var(--sidebar-pad);
+  background: transparent;
+  color: var(--text-soft);
   font-size: var(--text-base);
+  text-align: left;
+}
+
+.sidebar-nav-item > span {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-nav-item:hover {
+  background: var(--row-hover);
+  color: var(--text);
+}
+
+.sidebar-nav-item.active {
+  background: var(--row-current);
+  color: var(--text);
   font-weight: 550;
 }
 
-.sidebar-new:hover {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent);
+.sidebar-nav-item > svg {
+  flex: 0 0 auto;
 }
 
-.sidebar-new kbd {
+.sidebar-nav-item kbd {
   margin-left: auto;
+}
+
+.sidebar-new {
+  color: var(--text);
+  font-weight: 550;
+}
+
+.sidebar-new > svg {
+  width: 1.375rem;
+  height: 1.375rem;
+  /* The ring grows outward, so the label stays on the column. */
+  margin: 0 -3px 0 -4px;
+  border-radius: 50%;
+  padding: 3px;
+  background: var(--flow-accent-600);
+  color: var(--accent-ink);
+}
+
+.sidebar-new:hover {
+  color: var(--text);
 }
 
 .sidebar-scroll {
@@ -202,12 +251,31 @@
   background-color: var(--text-faint);
 }
 
-/* One search over projects and conversations, under New conversation, and
-   the same shape as it. Two classes, to win over .session-search further down. */
-.session-search.sidebar-search {
-  margin: 0 var(--flow-space-2) var(--flow-space-2);
-  border-radius: var(--flow-radius-sm);
+/* One search over projects and tasks, a row like the others but a field:
+   a fill and a hairline say it takes typing (affordances.test.ts). */
+.sidebar-nav-item.sidebar-search {
+  margin: 2px 0;
+  border: 1px solid var(--line);
+  /* Less the border, so the icon stays on the column. */
   padding: 0 calc(var(--sidebar-pad) - 1px);
+  background: var(--surface-raised);
+  color: var(--text-faint);
+  cursor: text;
+}
+
+.sidebar-nav-item.sidebar-search:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.sidebar-search input {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--text-base);
 }
 
 /* Projects (the owner's review, 2026-10-30): the same list in every mode,
@@ -632,12 +700,21 @@
   flex: 0 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--flow-space-1);
   border-top: 1px solid var(--line);
   padding: var(--flow-space-2);
 }
 
-.sidebar-foot button {
+.sidebar-foot-links {
+  display: flex;
+  gap: 2px;
+}
+
+.sidebar-foot-links > button {
+  flex: 1;
+}
+
+.sidebar-foot-links > button {
   display: flex;
   align-items: center;
   gap: var(--flow-space-2);
@@ -651,14 +728,117 @@
   text-align: left;
 }
 
-.sidebar-foot button:hover {
-  background: var(--surface-subtle);
+.sidebar-foot-links > button:hover {
+  background: var(--row-hover);
   color: var(--text);
 }
 
-.sidebar-foot button.active {
-  background: var(--accent-soft);
-  color: var(--accent);
+.sidebar-foot-links > button.active {
+  background: var(--row-current);
+  color: var(--text);
+}
+
+/* The model new tasks use, where it runs, and its last check. */
+.runtime-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: var(--radius-row);
+}
+
+.runtime-row:hover {
+  background: var(--row-hover);
+}
+
+.runtime-row-open {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--flow-space-2);
+  border: 0;
+  border-radius: var(--radius-row);
+  padding: var(--flow-space-1) var(--flow-space-2);
+  background: transparent;
+  text-align: left;
+}
+
+.runtime-row-open > i {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  margin-inline: 3px;
+  border-radius: 50%;
+  background: var(--text-faint);
+}
+
+/* Connected takes the accent, as every ready state does (ready-accent.test.ts). */
+.runtime-row.ready .runtime-row-open > i {
+  background: var(--accent);
+}
+
+.runtime-row.failed .runtime-row-open > i {
+  background: var(--danger);
+}
+
+/* Not known to be broken, so not a warning colour: hollow. */
+.runtime-row.unverified .runtime-row-open > i,
+.runtime-row.unconfigured .runtime-row-open > i {
+  box-shadow: inset 0 0 0 1.5px var(--text-faint);
+  background: transparent;
+}
+
+.runtime-row-open > span {
+  min-width: 0;
+}
+
+.runtime-row-open strong,
+.runtime-row-open small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.runtime-row-open strong {
+  color: var(--text);
+  font-family: var(--flow-font-code);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.runtime-row-open small {
+  margin-top: 1px;
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+}
+
+.runtime-row-test {
+  width: var(--row-xs);
+  height: var(--row-xs);
+  flex: 0 0 auto;
+}
+
+.runtime-row-result {
+  position: absolute;
+  bottom: calc(100% + var(--flow-space-1));
+  left: 0;
+  right: 0;
+  z-index: var(--z-popover);
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--flow-radius-sm);
+  padding: var(--flow-space-2);
+  background: var(--surface-raised);
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+  line-height: var(--leading-snug);
+  box-shadow: var(--shadow-2);
+}
+
+.spinning {
+  animation: spin 1s linear infinite;
 }
 
 .sidebar-list {
@@ -800,44 +980,74 @@
 }
 
 .session-row:hover {
-  background: var(--surface-subtle);
+  background: var(--row-hover);
 }
 
 .session-row.active {
-  background: var(--accent-soft);
-  box-shadow: inset 2px 0 var(--accent);
-}
-
-.session-row.running::before {
-  content: "";
-  position: absolute;
-  top: 13px;
-  /* In the row's padding, so a running row's title stays on the column. */
-  left: calc(var(--sidebar-pad) / 2 - 3px);
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--warning);
-  animation: caret 1.2s ease-in-out infinite;
+  background: var(--row-current);
 }
 
 .session-open {
   min-width: 0;
   flex: 1;
   border: 0;
-  padding: var(--flow-space-2) var(--flow-space-1) var(--flow-space-2) var(--sidebar-pad);
+  padding: 7px var(--flow-space-1) 7px var(--sidebar-pad);
   background: transparent;
   text-align: left;
 }
 
 .session-open strong {
-  display: block;
-  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
   color: var(--text);
   font-size: var(--text-base);
-  font-weight: 550;
+  font-weight: 450;
+}
+
+.session-open strong > span {
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.session-row.active .session-open strong {
+  font-weight: 550;
+}
+
+.session-research-mark {
+  flex: 0 0 auto;
+  color: var(--mode-research);
+}
+
+/* The second line, only when there is something to say. */
+.session-row-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.session-row-status > i {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+}
+
+.session-row-status.needs-you {
+  color: color-mix(in srgb, var(--accent) 70%, var(--text));
+  font-weight: 600;
+}
+
+.session-row-status.needs-you > i {
+  background: var(--accent);
+}
+
+.session-row-status.working > i {
+  background: var(--warning);
+  animation: caret 1.2s ease-in-out infinite;
 }
 
 .session-open small {
@@ -988,7 +1198,7 @@
   flex: 1;
   min-width: 0;
   flex-direction: column;
-  background: var(--ground);
+  background: var(--surface);
 }
 
 .topbar {
@@ -1485,7 +1695,7 @@ button.topbar-crumb-project:hover {
   display: flex;
   flex: 1;
   min-width: 0;
-  background: var(--ground);
+  background: var(--surface);
 }
 
 .work-area [data-panel] > .center-surface {

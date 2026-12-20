@@ -9,7 +9,6 @@ import {
   Files,
   FlaskConical,
   FolderKanban,
-  Home,
   Keyboard,
   LayoutPanelLeft,
   ListChecks,
@@ -61,8 +60,10 @@ interface Props {
   /** The mode Ctrl+N starts an item in (its hint sits on that entry). */
   currentMode?: AppMode;
   onShowShortcuts?: () => void;
-  /** Workbench-only actions: omitted on the landing and mode-home screens. */
+  /** Show a panel of the right rail (opening the rail first). */
   onArtifactTab?: (tab: ArtifactTab) => void;
+  /** Every task (or session) in this mode, with search and bulk delete. */
+  onOpenTaskList?: () => void;
   /** Open the code map over the whole window (coding with a workspace). */
   onOpenCodeMap?: () => void;
   onToggleSidebar?: () => void;
@@ -86,6 +87,7 @@ export function CommandPalette({
   currentMode = "work",
   onShowShortcuts,
   onArtifactTab,
+  onOpenTaskList,
   onOpenCodeMap,
   onToggleSidebar,
   onToggleArtifact,
@@ -183,13 +185,17 @@ export function CommandPalette({
   groups.push({
     heading: "Go to",
     actions: [
-      {
-        id: "go-home",
-        label: "Home",
-        keywords: ["landing", "modes"],
-        icon: Home,
-        run: () => onNavigate("/"),
-      },
+      ...(onOpenTaskList
+        ? [
+            {
+              id: "go-all-tasks",
+              label: currentMode === "coding" ? "All sessions" : "All tasks",
+              keywords: ["history", "list", "delete", "tasks", "sessions"],
+              icon: ListChecks,
+              run: onOpenTaskList,
+            },
+          ]
+        : []),
       {
         id: "go-work",
         label: "Work",

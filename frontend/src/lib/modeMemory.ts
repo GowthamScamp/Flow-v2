@@ -9,7 +9,7 @@
  * scroll position (spec: "switching modes preserves each mode's state"). Runs
  * keep going on the backend regardless; this only remembers where the user
  * was. Everything here is a convenience: storage may be unavailable, and every
- * reader falls back to the mode's home.
+ * reader falls back to a new item in that mode.
  */
 
 export type AppMode = "work" | "coding";
@@ -81,7 +81,7 @@ function write(key: string, value: unknown): void {
   try {
     localStorage.setItem(key, JSON.stringify(value));
   } catch {
-    // Quota or privacy mode: the feature degrades to "open the mode home".
+    // Quota or privacy mode: the feature degrades to "open a new item".
   }
 }
 
@@ -172,10 +172,34 @@ export function forgetSession(sessionId: string): void {
   }
 }
 
-/** Where switching to a mode should go: its last conversation, else its home. */
+/** Where switching to a mode should go: its last item, else a new one. */
 export function modeRoute(mode: AppMode): string {
   const last = lastModeSession(mode);
-  return last ? `/${mode}/${last}` : `/${mode}`;
+  return last ? `/${mode}/${last}` : `/${mode}/new`;
+}
+
+/**
+ * Where a route without an item now goes, or null when the route names one.
+ *
+ * There is no opening page and no mode home: Flow opens on a new task, the
+ * way a conversation app opens on its message box. `/` and `/work` become
+ * `/work/new`, `/coding` becomes `/coding/new`, and `/audit` opens the
+ * activity log over a new task. The query string is kept, so `?settings=` and
+ * `?in=<project>` survive the redirect.
+ */
+export function homeRedirect(pathname: string, search = ""): string | null {
+  const path = pathname.replace(/\/+$/, "") || "/";
+  const target =
+    path === "/" || path === "/work" || path === "/audit"
+      ? "/work/new"
+      : path === "/coding"
+        ? "/coding/new"
+        : null;
+  if (!target) return null;
+  const query = new URLSearchParams(search);
+  if (path === "/audit") query.set("settings", "audit");
+  const suffix = query.toString();
+  return `${target}${suffix ? `?${suffix}` : ""}`;
 }
 
 /** The mode a route shows; a 2.x route names Work while it redirects. */

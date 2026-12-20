@@ -2097,7 +2097,7 @@ export interface components {
              * @default flow
              * @enum {string}
              */
-            theme_family: "flow" | "aurora" | "forest" | "sand" | "mono";
+            theme_family: "flow" | "classic" | "aurora" | "forest" | "sand" | "mono";
             /**
              * Accent
              * @default default

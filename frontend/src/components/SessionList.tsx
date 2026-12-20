@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import * as Popover from "@radix-ui/react-popover";
 import {
   Check,
+  FlaskConical,
   FolderClosed,
   FolderInput,
   Pencil,
@@ -19,7 +20,6 @@ import { useProjects } from "../store/projects";
 import { ACTIVE_RUN_STATUSES, useRunPolling, useRuns } from "../store/runs";
 import { useSession } from "../store/session";
 import { toast } from "../store/toasts";
-import { modeBadgeClass } from "./ProjectList";
 import { useSessionActions } from "./useSessionActions";
 import { useFocusOnMount } from "../hooks/useFocusOnMount";
 import { EmptyState, ErrorState, Skeleton } from "./ui/StateViews";
@@ -97,6 +97,14 @@ export function SessionList({
     () =>
       new Set(
         runs.filter((run) => ACTIVE_RUN_STATUSES.has(run.status)).map((run) => run.session_id),
+      ),
+    [runs],
+  );
+  // A run waiting on an approval is the one state worth interrupting for.
+  const waitingSessionIds = useMemo(
+    () =>
+      new Set(
+        runs.filter((run) => run.status === "awaiting_approval").map((run) => run.session_id),
       ),
     [runs],
   );
@@ -330,17 +338,24 @@ export function SessionList({
                             : `${row.title} · ${formatAbsolute(row.updated_at)}`
                         }
                       >
-                        <strong>{row.title}</strong>
-                        <small>
-                          {/* The mode a conversation was created in, shown as a
-                            badge because it can never be changed in place. */}
-                          <span className={`mode-badge ${modeBadgeClass(row.mode)}`}>
-                            {modeBadgeClass(row.mode)}
-                          </span>
-                          {plural(row.message_count, "message")}
-                          {activeSessionIds.has(row.id) ? " · running" : ""}
-                          {row.requires_rebind ? " · rebind required" : ""}
-                        </small>
+                        <strong>
+                          {/* Research is something a Work task does, so it is a
+                              mark on the row, not a badge naming a mode: the
+                              switch above the list already says which mode. */}
+                          {row.mode === "research" && (
+                            <FlaskConical
+                              aria-label="Research"
+                              className="session-research-mark"
+                              size={12}
+                            />
+                          )}
+                          <span>{row.title}</span>
+                        </strong>
+                        <RowStatus
+                          waiting={waitingSessionIds.has(row.id)}
+                          working={activeSessionIds.has(row.id)}
+                          rebind={Boolean(row.requires_rebind)}
+                        />
                       </button>
                       <div className="session-actions">
                         <button
@@ -404,6 +419,39 @@ export function SessionList({
 }
 
 const PAGE_SIZE = 100;
+
+/**
+ * A row's second line, only when it says something: a quiet list of titles
+ * reads faster than one where every row repeats "2 messages".
+ */
+function RowStatus({
+  waiting,
+  working,
+  rebind,
+}: {
+  waiting: boolean;
+  working: boolean;
+  rebind: boolean;
+}) {
+  if (waiting) {
+    return (
+      <small className="session-row-status needs-you">
+        <i aria-hidden />
+        Needs you
+      </small>
+    );
+  }
+  if (working) {
+    return (
+      <small className="session-row-status working">
+        <i aria-hidden />
+        Working
+      </small>
+    );
+  }
+  if (rebind) return <small className="session-row-status">Rebind required</small>;
+  return null;
+}
 
 function sessionBucket(timestampSeconds: number): string {
   const date = new Date(timestampSeconds * 1_000);

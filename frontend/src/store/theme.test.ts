@@ -37,6 +37,7 @@ describe("theme families", () => {
   it("offers exactly the families the stylesheet defines", () => {
     expect(THEME_FAMILIES.map((item) => item.id)).toEqual([
       "flow",
+      "classic",
       "aurora",
       "forest",
       "sand",

@@ -1238,7 +1238,9 @@ class AppearanceSettings(StrictModel):
     # persisted `theme` on every bootstrap -- so the toggle silently reverted.
     # The renderer still mirrors these into localStorage, because the pre-paint
     # script has to read them before the backend is reachable.
-    theme_family: Literal["flow", "aurora", "forest", "sand", "mono"] = "flow"
+    theme_family: Literal["flow", "classic", "aurora", "forest", "sand", "mono"] = (
+        "flow"
+    )
     accent: Literal["default", "blue", "violet", "teal", "amber", "rose"] = "default"
     reduced_motion: bool = False
     font_scale: float = Field(default=1.0, ge=0.75, le=2.0)

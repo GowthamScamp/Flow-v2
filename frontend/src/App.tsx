@@ -1,41 +1,29 @@
-import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef } from "react";
 import { lazyWithRetry } from "./app/recovery";
 import { ErrorBoundary } from "./app/ErrorBoundary";
 import { useLocation, useNavigate } from "./app/navigation";
-import { backend } from "./api/client";
 import { ApprovalDialog } from "./components/ApprovalDialog";
 import { ConfirmProvider } from "./components/ConfirmDialog";
-import { TaskCenter } from "./components/TaskCenter";
 import { Toasts } from "./components/Toasts";
 import { SETTINGS_SECTION_IDS, type Section } from "./components/settingsSections";
 import { FlowLogo } from "./components/brand/FlowLogo";
 import { modeShortcutTarget } from "./components/ModeSwitcher";
 import {
-  draftRoute,
   flushScroll,
+  homeRedirect,
   legacyModeRedirect,
-  modeFromPath,
   modeRoute,
   type AppMode,
 } from "./lib/modeMemory";
-import { matchesShortcut, modalIsOpen } from "./lib/shortcuts";
+import { modalIsOpen } from "./lib/shortcuts";
 import { useApp } from "./store/app";
-import { useSession } from "./store/session";
 import { useTheme } from "./store/theme";
 
-const CommandPalette = lazyWithRetry(async () => {
-  const module = await import("./components/CommandPalette");
-  return { default: module.CommandPalette };
-});
 const ShortcutHelp = lazyWithRetry(async () => {
   const module = await import("./components/ShortcutHelp");
   return { default: module.ShortcutHelp };
 });
 
-const ModeHome = lazyWithRetry(async () => {
-  const module = await import("./components/ModeHome");
-  return { default: module.ModeHome };
-});
 const Onboarding = lazyWithRetry(async () => {
   const module = await import("./components/Onboarding");
   return { default: module.Onboarding };
@@ -47,10 +35,6 @@ const SettingsDrawer = lazyWithRetry(async () => {
 const Workbench = lazyWithRetry(async () => {
   const module = await import("./components/Workbench");
   return { default: module.Workbench };
-});
-const WorkflowLanding = lazyWithRetry(async () => {
-  const module = await import("./components/WorkflowLanding");
-  return { default: module.WorkflowLanding };
 });
 
 export default function App() {
@@ -68,20 +52,20 @@ export default function App() {
   bootstrapRef.current = bootstrap;
   const shortcutsOpen = useApp((state) => state.shortcutsOpen);
   const setShortcutsOpen = useApp((state) => state.setShortcutsOpen);
-  const [paletteOpen, setPaletteOpen] = useState(false);
-  const routeMode = modeFromPath(location.pathname);
-  const workbenchRoute = /^\/(coding|work)\/[^/]+$/.test(location.pathname);
-  // A 2.x route (`/chat/…`, `/research/…`): where it lives now.
-  const legacyTarget = legacyModeRedirect(location.pathname, location.search);
+  // Every screen is a task. A 2.x route (`/chat/…`, `/research/…`) goes where
+  // it lives now; a route with no task in it (`/`, `/work`, `/coding`, where
+  // the opening page and the mode homes were) opens a new one.
+  const redirectTarget =
+    legacyModeRedirect(location.pathname, location.search) ??
+    homeRedirect(location.pathname, location.search);
 
   useEffect(() => {
-    if (legacyTarget) navigate(legacyTarget, { replace: true });
-  }, [legacyTarget, navigate]);
+    if (redirectTarget) navigate(redirectTarget, { replace: true });
+  }, [redirectTarget, navigate]);
 
-  // App-wide keys. Inside a conversation the workbench owns Ctrl+K and Ctrl+N
-  // (it knows the conversation); everywhere else they are handled here, so the
-  // palette and "new task" work on the landing and mode homes too. Ctrl+1 and
-  // Ctrl+2 switch mode on every screen, so they live here and nowhere else.
+  // App-wide keys. The workbench owns Ctrl+K and Ctrl+N (it knows the task on
+  // screen). Ctrl+1 and Ctrl+2 switch mode on every screen, so they live here
+  // and nowhere else.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing) return;
@@ -97,23 +81,11 @@ export default function App() {
         event.preventDefault();
         flushScroll();
         navigate(modeRoute(target));
-        return;
-      }
-      if (workbenchRoute || modalIsOpen()) return;
-      const shortcuts = snapshot.settings.keyboard_shortcuts;
-      if (matchesShortcut(event, shortcuts, "command_palette")) {
-        event.preventDefault();
-        setPaletteOpen(true);
-      } else if (matchesShortcut(event, shortcuts, "new_session")) {
-        event.preventDefault();
-        const mode = routeMode ?? "work";
-        useSession.getState().startConversation(mode);
-        navigate(draftRoute(mode));
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [navigate, routeMode, setShortcutsOpen, workbenchRoute]);
+  }, [navigate, setShortcutsOpen]);
 
   useEffect(() => initTheme(), [initTheme]);
   useEffect(() => {
@@ -183,13 +155,9 @@ export default function App() {
 
   const params = new URLSearchParams(location.search);
   const requestedSection = params.get("settings") as Section | null;
-  const auditRoute = location.pathname === "/audit";
-  const section = auditRoute
-    ? "audit"
-    : requestedSection && SETTINGS_SECTION_IDS.has(requestedSection)
-      ? requestedSection
-      : "providers";
-  const settingsOpen = auditRoute || requestedSection !== null;
+  const section =
+    requestedSection && SETTINGS_SECTION_IDS.has(requestedSection) ? requestedSection : "providers";
+  const settingsOpen = requestedSection !== null;
 
   function openSettings(nextSection = "providers") {
     const next = new URLSearchParams(location.search);
@@ -201,21 +169,15 @@ export default function App() {
    * Keep the URL naming the section on screen.
    *
    * `replace`, not `push`: clicking through the settings nav should not build
-   * a back-button history of every panel you glanced at. The audit route is
-   * left alone -- it is a route, not a query parameter.
+   * a back-button history of every panel you glanced at.
    */
   function syncSettingsSection(nextSection: Section) {
-    if (auditRoute) return;
     const next = new URLSearchParams(location.search);
     next.set("settings", nextSection);
     navigate(`${location.pathname}?${next.toString()}`, { replace: true });
   }
 
   function closeSettings() {
-    if (auditRoute) {
-      navigate("/");
-      return;
-    }
     const next = new URLSearchParams(location.search);
     next.delete("settings");
     const suffix = next.toString();
@@ -223,12 +185,10 @@ export default function App() {
   }
 
   const conversationMatch = /^\/(coding|work)\/([^/]+)$/.exec(location.pathname);
-  let screen: React.ReactNode;
-  if (legacyTarget) {
-    // The redirect above runs after this render; drawing the landing for one
-    // frame first would flash the wrong screen.
-    screen = null;
-  } else if (conversationMatch) {
+  let screen: React.ReactNode = null;
+  // Anything else is redirected by the effect above, after this render; drawing
+  // a screen for that one frame would flash the wrong one.
+  if (!redirectTarget && conversationMatch) {
     const mode = conversationMatch[1] as AppMode;
     const id = conversationMatch[2];
     screen = (
@@ -239,14 +199,21 @@ export default function App() {
         draft={id === "new"}
         onOpenSettings={openSettings}
         settingsSection={settingsOpen ? section : null}
-        onBack={() => navigate(`/${mode}`)}
       />
     );
-  } else if (location.pathname === "/coding" || location.pathname === "/work") {
-    const mode: AppMode = location.pathname === "/coding" ? "coding" : "work";
-    screen = <ModeHome bootstrap={bootstrap} mode={mode} onOpenSettings={openSettings} />;
-  } else {
-    screen = <WorkflowLanding bootstrap={bootstrap} onOpenSettings={openSettings} />;
+  } else if (!redirectTarget) {
+    // A route that is neither a task nor a redirect (a typo, an old bookmark).
+    screen = (
+      <AppStatus
+        title="Nothing here"
+        detail="This address does not open a task."
+        action={
+          <button className="primary-action" onClick={() => navigate("/work/new")}>
+            Start a new task
+          </button>
+        }
+      />
+    );
   }
 
   return (
@@ -266,36 +233,6 @@ export default function App() {
             />
           </Suspense>
         </ErrorBoundary>
-      )}
-      {/* A conversation mounts its own, in its top bar: this corner is where
-          the composer's Send button sits. */}
-      {!conversationMatch && <TaskCenter sessions={bootstrap.sessions} />}
-      {!workbenchRoute && paletteOpen && (
-        <Suspense fallback={null}>
-          <CommandPalette
-            open
-            onOpenChange={setPaletteOpen}
-            shortcuts={bootstrap.settings.keyboard_shortcuts}
-            workspaces={bootstrap.workspaces}
-            selectedWorkspaceId={bootstrap.settings.selected_workspace_id}
-            onSelectWorkspace={(id) => {
-              void backend
-                .saveSettings({ ...bootstrap.settings, selected_workspace_id: id })
-                .then(refresh)
-                .catch(() => openSettings("workspaces"));
-            }}
-            onNavigate={(route) => {
-              if (route.startsWith("/settings")) openSettings(route.split("/")[2] || "providers");
-              else navigate(route);
-            }}
-            onStartConversation={(kind) => {
-              useSession.getState().startConversation(kind);
-              navigate(draftRoute(kind));
-            }}
-            currentMode={routeMode ?? "work"}
-            onShowShortcuts={() => setShortcutsOpen(true)}
-          />
-        </Suspense>
       )}
       {shortcutsOpen && (
         <Suspense fallback={null}>

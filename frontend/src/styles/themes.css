@@ -38,6 +38,35 @@
  * :root). It exists so the Appearance picker's "Flow" swatch shows its
  * own colours instead of inheriting the family currently applied. */
 [data-theme-family="flow"] {
+  --ground: #f8f8f6;
+  --surface: #fcfcfb;
+  --surface-raised: #ffffff;
+  --surface-subtle: #efefec;
+  --line: #e3e3df;
+  --line-strong: #cbcbc5;
+  --text: #1d1d20;
+  --text-soft: #56575d;
+  --text-faint: #5b5c61;
+  --flow-accent-400: #818cf8;
+  --flow-accent-500: #6366f1;
+  --flow-accent-600: #4f46e5;
+}
+
+[data-theme-family="flow"].dark,
+.dark [data-theme-family="flow"] {
+  --ground: #1a1a19;
+  --surface: #1f1f1e;
+  --surface-raised: #262625;
+  --surface-subtle: #2b2b2a;
+  --line: #353533;
+  --line-strong: #474744;
+  --text: #ededeb;
+  --text-soft: #b5b4af;
+  --text-faint: #a9a8a3;
+}
+
+/* --- classic: the 3.0-beta default, cooler and crisper ----------------- */
+[data-theme-family="classic"] {
   --ground: #f4f4f2;
   --surface: #fbfbfa;
   --surface-raised: #ffffff;
@@ -46,14 +75,14 @@
   --line-strong: #c4c4bd;
   --text: #202124;
   --text-soft: #606168;
-  --text-faint: #5e5e63;
+  --text-faint: #5a5b60;
   --flow-accent-400: #818cf8;
   --flow-accent-500: #6366f1;
   --flow-accent-600: #4f46e5;
 }
 
-[data-theme-family="flow"].dark,
-.dark [data-theme-family="flow"] {
+[data-theme-family="classic"].dark,
+.dark [data-theme-family="classic"] {
   --ground: #111214;
   --surface: #17181b;
   --surface-raised: #1d1f23;
@@ -62,7 +91,7 @@
   --line-strong: #3a3e46;
   --text: #ececef;
   --text-soft: #b0b2b8;
-  --text-faint: #a3a6ab;
+  --text-faint: #a8aab0;
 }
 
 /* --- aurora: cool blue-violet, higher contrast ------------------------- */

@@ -35,25 +35,6 @@ describe("breakpoints", () => {
     expect(rogue).toEqual([]);
   });
 
-  it("does not orphan the third workspace card in the two-column tier", () => {
-    // The landing has exactly three cards. Dropping to two columns without
-    // spanning the last one leaves it alone on a half-width row, which is what
-    // the three-column default was written to avoid.
-    const source = readFileSync(join(process.cwd(), "src", "styles", "hub.css"), "utf8").replace(
-      /\/\*[\s\S]*?\*\//g,
-      "",
-    );
-    // Take everything from the 1100px prelude to the start of the next tier;
-    // the guard only needs to know the rule lives inside this block.
-    const start = source.search(/@media[^{]*\(\s*max-width\s*:\s*1100px\s*\)/);
-    expect(start, "no 1100px tier in hub.css").toBeGreaterThan(-1);
-    const rest = source.slice(start + 1);
-    const next = rest.search(/@media/);
-    const tier = next === -1 ? rest : rest.slice(0, next);
-
-    expect(tier).toMatch(/\.workflow-card:last-child\s*\{[^}]*grid-column\s*:\s*1\s*\/\s*-1/);
-  });
-
   it("still responds at both tiers", () => {
     // A test that only bans values would also pass if every media query were
     // deleted, which would be a far worse regression than a stray width.

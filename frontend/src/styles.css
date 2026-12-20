@@ -34,15 +34,19 @@
 :root {
   color-scheme: light dark;
 
-  --ground: #f4f4f2;
-  --surface: #fbfbfa;
+  /* The calm default (2026-12-20): an off-white canvas with the sidebar a
+     shade deeper, hairline borders and quiet greys, so the conversation and
+     the composer carry the page. The 3.0-beta palette is "Flow classic"
+     (themes.css). Every text step clears 5.7:1 on every surface here. */
+  --ground: #f8f8f6;
+  --surface: #fcfcfb;
   --surface-raised: #ffffff;
-  --surface-subtle: #eeeeeb;
-  --line: #d8d8d3;
-  --line-strong: #c4c4bd;
-  --text: #202124;
-  --text-soft: #606168;
-  --text-faint: #5a5b60;
+  --surface-subtle: #efefec;
+  --line: #e3e3df;
+  --line-strong: #cbcbc5;
+  --text: #1d1d20;
+  --text-soft: #56575d;
+  --text-faint: #5b5c61;
   --accent: var(--flow-accent-600);
   --accent-soft: color-mix(in srgb, var(--flow-accent-600) 12%, transparent);
   --success: #1f674a;
@@ -83,6 +87,8 @@
   --shadow-3: 0 14px 44px rgb(16 18 24 / 12%);
   --shadow-menu: 0 18px 50px rgb(20 22 31 / 18%);
   --shadow-dialog: 0 28px 90px rgb(10 12 18 / 30%);
+  /* The composer floats a little above the page, softly. */
+  --shadow-composer: 0 1px 2px rgb(16 18 24 / 4%), 0 8px 28px rgb(16 18 24 / 7%);
 
   /* Drawer edges cast sideways or upward, so they need a direction the scale
      above cannot carry. These give them the same theme-awareness instead. */
@@ -91,15 +97,16 @@
 }
 
 .dark {
-  --ground: #111214;
-  --surface: #17181b;
-  --surface-raised: #1d1f23;
-  --surface-subtle: #222429;
-  --line: #2d3036;
-  --line-strong: #3a3e46;
-  --text: #ececef;
-  --text-soft: #b0b2b8;
-  --text-faint: #a8aab0;
+  /* Warm charcoal rather than blue-black: easier on the eyes for long tasks. */
+  --ground: #1a1a19;
+  --surface: #1f1f1e;
+  --surface-raised: #262625;
+  --surface-subtle: #2b2b2a;
+  --line: #353533;
+  --line-strong: #474744;
+  --text: #ededeb;
+  --text-soft: #b5b4af;
+  --text-faint: #a9a8a3;
   --accent: var(--flow-accent-400);
   --accent-soft: color-mix(in srgb, var(--flow-accent-400) 14%, transparent);
   --success: #57ba8b;
@@ -125,6 +132,7 @@
   --shadow-3: 0 18px 52px rgb(0 0 0 / 58%);
   --shadow-menu: 0 18px 50px rgb(0 0 0 / 62%);
   --shadow-dialog: 0 28px 90px rgb(0 0 0 / 70%);
+  --shadow-composer: 0 1px 2px rgb(0 0 0 / 35%), 0 10px 30px rgb(0 0 0 / 32%);
 
   --shadow-ink: 0 0 0;
   --shadow-cast: 55%;

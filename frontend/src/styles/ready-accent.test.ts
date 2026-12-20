@@ -34,10 +34,7 @@ function rule(file: string, selector: string): string {
 const READY: [string, string][] = [
   ["shell.css", ".model-status.ok .model-status-dot"],
   ["shell.css", ".capability-chip.capability-ok"],
-  ["hub.css", ".hub-health.ready i"],
-  ["hub.css", ".mode-health i.ready"],
-  ["hub.css", ".research-capability.verified"],
-  ["hub.css", ".research-capability.verified > svg"],
+  ["shell.css", ".runtime-row.ready .runtime-row-open > i"],
   ["settings.css", ".health-pill.healthy"],
 ];
 

@@ -3,7 +3,6 @@ import { sandboxTier } from "../lib/sandboxTier";
 import { useSession } from "../store/session";
 import { Tip } from "./Tip";
 import {
-  ArrowLeft,
   Check,
   ChevronDown,
   FolderClosed,
@@ -43,7 +42,6 @@ interface Props {
   showSidebarToggle: boolean;
   artifactOpen: boolean;
   onToggleArtifact: () => void;
-  onBack: () => void;
   /** The Task Center's toolbar trigger, when the workbench mounts it here. */
   taskCenter?: React.ReactNode;
   /** Opens this conversation's own settings, once it exists. */
@@ -160,11 +158,6 @@ export function TopBar(props: Props) {
 
   return (
     <header className={usesWorkspace ? "topbar topbar-with-workspace" : "topbar"}>
-      <Tip label="Back to this mode's home">
-        <button className="icon-button" onClick={props.onBack} aria-label="Back to mode home">
-          <ArrowLeft aria-hidden size={17} />
-        </button>
-      </Tip>
       {/* Always reachable, also when the sidebar (and its switcher) is hidden. */}
       {props.showSidebarToggle && props.mode !== "skeleton" && (
         <ModeSwitcher current={appModeOf(props.mode)} />

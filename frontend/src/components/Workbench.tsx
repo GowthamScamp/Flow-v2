@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, Square } from "lucide-react";
+import { ArrowLeft, FolderOpen, Square } from "lucide-react";
 import { useLocation, useNavigate } from "../app/navigation";
 import { ErrorBoundary } from "../app/ErrorBoundary";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
@@ -33,8 +33,10 @@ import { ModelStatus } from "./ModelStatus";
 import { ProjectView } from "./ProjectView";
 import { ConversationSettingsDialog } from "./ConversationSettingsDialog";
 import { RuntimePanel } from "./RuntimePanel";
+import { RuntimeRow } from "./RuntimeRow";
 import { SessionSidebar } from "./SessionSidebar";
 import { TaskCenter } from "./TaskCenter";
+import { TaskListPage } from "./TaskListPage";
 import { TopBar } from "./TopBar";
 import { canSwitchThinking, useConversationModel } from "../store/conversationModel";
 import { useActivityToggle } from "../store/activity";
@@ -76,7 +78,6 @@ export function Workbench({
   draft,
   onOpenSettings,
   settingsSection,
-  onBack,
 }: {
   bootstrap: Bootstrap;
   mode: AppMode;
@@ -85,7 +86,6 @@ export function Workbench({
   onOpenSettings: (section?: string) => void;
   /** The Settings section currently open over this screen, or null when closed. */
   settingsSection: string | null;
-  onBack: () => void;
 }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -93,6 +93,8 @@ export function Workbench({
   // conversation's route makes the conversation part of it.
   const routeParams = new URLSearchParams(location.search);
   const projectViewId = routeParams.get("project");
+  // `?view=tasks` shows every task in the main area, over the open one.
+  const taskListOpen = !projectViewId && routeParams.get("view") === "tasks";
   const draftInProject = draft ? routeParams.get("in") : null;
   // `/work/new?research=1`: a new Work task that researches. The server picks
   // the research pipeline when the session is created, so it is asked for here.
@@ -435,6 +437,50 @@ export function Workbench({
     }
   }
 
+  /**
+   * Choose the folder a new Code session works in, from its "Working in" line.
+   * A folder already registered is selected rather than added twice.
+   */
+  async function openFolder(): Promise<void> {
+    const choose = window.flowDesktop?.selectWorkspace;
+    if (!choose) {
+      // In a browser there is no folder picker; Settings adds one by path.
+      onOpenSettings("workspaces");
+      return;
+    }
+    const path = await choose();
+    if (!path) return;
+    const normalise = (value: string) => value.replace(/[\\/]+$/, "").toLowerCase();
+    try {
+      const existing = bootstrap.workspaces.find(
+        (item) => normalise(item.path) === normalise(path),
+      );
+      const id =
+        existing?.id ??
+        (
+          await backend.createWorkspace({
+            name:
+              path
+                .replace(/[\\/]+$/, "")
+                .split(/[\\/]/)
+                .pop() || "Project",
+            path,
+            permission_mode: "supervised",
+            execution_profile: "no_exec",
+            trusted: false,
+            research_enabled: false,
+          })
+        ).id;
+      await selectWorkspace(id);
+    } catch (cause) {
+      toast({
+        level: "error",
+        title: "Could not open that folder",
+        message: cause instanceof Error ? cause.message : String(cause),
+      });
+    }
+  }
+
   /** Change how the agent may act in this conversation, from the header. */
   // The code map over the whole window: a coding conversation with a folder.
   const openCodeMap =
@@ -570,6 +616,9 @@ export function Workbench({
         // conversation you were reading.
         onOpenSettings={() => onOpenSettings("providers")}
         onOpenAudit={() => onOpenSettings("audit")}
+        onOpenExtensions={() => onOpenSettings("connectors")}
+        onOpenTaskList={() => goto(`${location.pathname}?view=tasks`)}
+        taskListActive={taskListOpen}
         settingsActive={settingsSection !== null && settingsSection !== "audit"}
         auditActive={settingsSection === "audit"}
         workspace={workspace ? { id: workspace.id, name: workspace.name } : undefined}
@@ -582,6 +631,7 @@ export function Workbench({
         newSessionShortcut={formatShortcut(shortcuts, "new_session")}
         onClose={closeSidebar}
         closeShortcut={formatShortcut(shortcuts, "toggle_sidebar")}
+        runtime={<RuntimeRow bootstrap={bootstrap} onOpenSettings={onOpenSettings} />}
       />
     </ErrorBoundary>
   );
@@ -610,11 +660,37 @@ export function Workbench({
       mode={requestedMode}
       onClose={() => navigate(location.pathname)}
     />
+  ) : taskListOpen ? (
+    <TaskListPage
+      bootstrap={bootstrap}
+      mode={requestedMode}
+      onOpenSession={(id) => goto(`/${requestedMode}/${id}`)}
+      onNewConversation={() => newConversation()}
+      onClose={() => navigate(location.pathname)}
+    />
   ) : (
     <Conversation
       workspaceId={conversationWorkspaceId}
       modelChip={modelChip}
       onOpenSettings={onOpenSettings}
+      workingIn={
+        requestedMode === "coding" ? (
+          <p className="home-working-in">
+            <FolderOpen aria-hidden size={14} />
+            {workspace ? (
+              <span>
+                Working in <strong>{workspace.name}</strong>
+                {branch ? ` · ${branch}` : ""}
+              </span>
+            ) : (
+              <span>No folder chosen yet</span>
+            )}
+            <button type="button" onClick={() => void openFolder()}>
+              {workspace ? "Change folder" : "Open a folder…"}
+            </button>
+          </p>
+        ) : undefined
+      }
       aboveComposer={
         planWaiting ? (
           <PlanApprovalCard onApprove={(next) => void approvePlan(next)} disabled={approvingPlan} />
@@ -712,7 +788,6 @@ export function Workbench({
         showSidebarToggle={compact || !sidebarOpen}
         artifactOpen={artifactOpen}
         onToggleArtifact={toggleArtifact}
-        onBack={onBack}
         taskCenter={<TaskCenter sessions={bootstrap.sessions} variant="toolbar" />}
         onConversationSettings={sessionId ? () => setConversationSettingsOpen(true) : undefined}
         onPermissionChange={mode === "coding" ? (next) => void changePermission(next) : undefined}
@@ -726,7 +801,8 @@ export function Workbench({
         />
       )}
 
-      {!providerReady && (
+      {/* A new task says this in its own card, under the composer. */}
+      {!providerReady && (sessionId || binding?.requires_rebind) && (
         <div className="model-setup-banner" role="status">
           <span>
             <strong>
@@ -841,6 +917,7 @@ export function Workbench({
         onNavigate={goto}
         onArtifactTab={setArtifactTab}
         onOpenCodeMap={openCodeMap}
+        onOpenTaskList={() => goto(`${location.pathname}?view=tasks`)}
         currentMode={requestedMode}
         onShowShortcuts={() => setShortcutsOpen(true)}
         onStartConversation={(next) => {

@@ -1,303 +1,110 @@
-/* Workflow chooser, mode homes, research provenance, and global task center. */
+/* The All tasks page, task rows, and the global task center.
 
-.workflow-landing,
-.mode-home {
-  min-height: 100%;
+   There is no opening page and no mode home (2026-12-20): a new task is the
+   home. What those screens offered lives on -- the list with search and bulk
+   delete is the All tasks page, the model's health is the sidebar's runtime
+   row (shell.css). */
+
+/* --- All tasks (`?view=tasks`) ------------------------------------------- */
+.task-list-page {
+  height: 100%;
+  min-height: 0;
   overflow-y: auto;
-  /* Room to scroll the last row clear of the fixed Task Center button, which
-     otherwise sat on top of the bottom card's "Open" link. */
-  padding-bottom: 4.5rem;
-  background:
-    radial-gradient(
-      circle at 50% -20%,
-      color-mix(in srgb, var(--accent) 9%, transparent),
-      transparent 38rem
-    ),
-    var(--ground);
-  color: var(--text);
+  padding: var(--flow-space-6) var(--flow-space-6) 3rem;
 }
 
-.hub-topbar {
-  position: sticky;
-  z-index: var(--z-sticky);
-  top: 0;
-  min-height: 3.6rem;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--flow-space-3);
-  border-bottom: 1px solid var(--line);
-  padding: 0 clamp(18px, 4vw, 48px);
-  background: color-mix(in srgb, var(--ground) 88%, transparent);
-  backdrop-filter: blur(16px);
+.task-list-page > * {
+  width: min(100%, var(--column-max));
+  margin-inline: auto;
 }
 
-.hub-topbar > div {
+.task-list-head {
   display: flex;
   align-items: center;
   gap: var(--flow-space-2);
+  margin-bottom: var(--flow-space-4);
 }
 
-.hub-brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  font-size: var(--text-lg);
-  font-weight: 700;
-  letter-spacing: -0.02em;
+.task-list-head h1 {
+  flex: 1;
+  margin: 0;
+  color: var(--text);
+  font-size: var(--text-2xl);
+  font-weight: 650;
+  letter-spacing: -0.01em;
 }
 
-.hub-health {
-  display: inline-flex;
+.task-list-tools {
+  display: flex;
   align-items: center;
-  gap: 7px;
-  max-width: min(30rem, 36vw);
-  overflow: hidden;
+  gap: var(--flow-space-3);
+  margin-bottom: var(--flow-space-3);
+}
+
+/* Scoped to the search field by class, never to `header label` / `header
+   input`: "Select all" is also a label wrapping an input, and a broad rule
+   once stretched its checkbox to full width. */
+.task-list-search {
+  min-width: 0;
+  flex: 1;
+  height: var(--row-md);
+  display: flex;
+  align-items: center;
+  gap: var(--flow-space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--flow-radius-md);
+  padding: 0 var(--flow-space-3);
+  background: var(--surface-raised);
   color: var(--text-faint);
-  font-family: var(--flow-font-code);
-  font-size: var(--text-xs);
+}
+
+.task-list-search:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.task-list-search input {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--text-base);
+}
+
+.task-list-rows {
+  display: grid;
+  gap: 1px;
+  border: 1px solid var(--line);
+  border-radius: var(--flow-radius-md);
+  padding: var(--flow-space-1);
+  background: var(--surface-raised);
+}
+
+.task-list-rows strong,
+.task-list-rows small {
+  display: block;
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.hub-health i,
-.mode-health i {
-  width: 7px;
-  height: 7px;
-  flex: 0 0 auto;
-  border-radius: 50%;
-  background: var(--text-faint);
-}
-
-/* The pill is a button when there is something to re-test. It keeps the pill's
-   own metrics so the header does not shift between the two forms. */
-.hub-health-action {
-  border: 1px solid transparent;
-  border-radius: var(--flow-radius-sm);
-  padding: 3px var(--flow-space-2);
-  background: none;
-  cursor: pointer;
-  transition:
-    border-color var(--motion-fast) var(--ease-standard),
-    color var(--motion-fast) var(--ease-standard);
-}
-
-.hub-health-action:hover:not(:disabled),
-.hub-health-action:focus-visible {
-  border-color: var(--line);
-  color: var(--text-soft);
-}
-
-.hub-health-action:disabled {
-  cursor: progress;
-}
-
-.hub-health.failed i {
-  background: var(--danger);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--danger) 12%, transparent);
-}
-
-/* Unverified is deliberately not a warning colour. Nothing is known to be
-   wrong -- the profile has simply never been tested. */
-.hub-health.unverified i {
-  background: var(--text-faint);
-}
-
-.hub-test-result {
-  width: min(70rem, calc(100% - 40px));
-  margin: 0 auto;
-  padding: var(--flow-space-2) var(--flow-space-3);
-  border: 1px solid var(--line);
-  border-radius: var(--flow-radius-sm);
-  background: var(--surface);
-  color: var(--text-soft);
-  font-size: var(--text-base);
-}
-
-/* Connected: the accent, as on the model chip beside Send. */
-.hub-health.ready i,
-.mode-health i.ready {
-  background: var(--accent);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 14%, transparent);
-}
-
-.workflow-hero {
-  max-width: 52rem;
-  margin: 0 auto;
-  padding: clamp(32px, 6vh, 56px) 24px 30px;
-  text-align: center;
-}
-
-.workflow-hero h1,
-.mode-hero h1 {
-  margin: 8px 0 10px;
-  /* On the type scale, not beside it. This was clamp(2rem, 4vw, 3.25rem) --
-     32-52px against a scale whose largest step is 28px, so the landing heading
-     was nearly twice anything else the product sanctions. The `vw` term carried
-     a second problem: viewport units ignore the Appearance -> font scale
-     setting, which every rem token honours, so the one heading a low-vision
-     user most wanted to enlarge was the one that would not move. */
-  font-size: var(--text-3xl);
-  font-weight: 650;
-  letter-spacing: -0.035em;
-  line-height: 1.15;
-}
-
-.workflow-hero > p:last-child,
-.mode-hero > div > p:last-child {
-  margin: 0;
-  color: var(--text-soft);
-  font-size: var(--text-lg);
-  line-height: var(--leading-normal);
-}
-
-.workflow-grid {
-  width: min(70rem, calc(100% - 40px));
-  display: grid;
-  /* Three modes, three columns. A two-column track left the third card
-     orphaned on its own row at half width, which read as a layout bug and made
-     the landing taller than the 600px minimum window height. */
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--flow-space-3);
-  margin: 0 auto;
-}
-
-.workflow-card {
-  min-height: 12rem;
-  display: flex;
-  align-items: flex-start;
-  flex-direction: column;
-  gap: var(--flow-space-4);
-  border: 1px solid var(--line);
-  border-radius: var(--flow-radius-lg);
-  padding: var(--flow-space-5);
-  background: color-mix(in srgb, var(--surface) 92%, transparent);
-  color: var(--text);
-  text-align: left;
-  box-shadow: var(--shadow-3);
-  /* `background-color`, not `background`: the shorthand sweeps in
-     background-image, and these cards sit on a gradient ground. */
-  transition:
-    border-color var(--motion-base) var(--ease-standard),
-    transform var(--motion-base) var(--ease-standard),
-    background-color var(--motion-base) var(--ease-standard);
-}
-
-.workflow-card:hover,
-.workflow-card:focus-visible {
-  border-color: color-mix(in srgb, var(--accent) 62%, var(--line));
-  background: var(--surface-raised);
-  transform: translateY(-2px);
-}
-
-.workflow-icon,
-.mode-hero-icon {
-  width: 44px;
-  height: 44px;
-  display: grid;
-  place-items: center;
-  border-radius: var(--flow-radius-sm);
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.workflow-card > span:nth-child(2) {
-  display: grid;
-  gap: var(--flow-space-2);
-}
-
-.workflow-card > span:nth-child(2) strong {
-  font-size: var(--text-lg);
-}
-
-.workflow-card > span:nth-child(2) small {
-  color: var(--text-soft);
-  font-size: var(--text-base);
-  line-height: var(--leading-normal);
-}
-
-.workflow-card-foot {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--flow-space-3);
-  margin-top: auto;
-  padding-top: var(--flow-space-3);
-  border-top: 1px solid var(--line);
-}
-
-.workflow-card-foot > small {
+.task-list-rows small {
+  margin-top: 3px;
   color: var(--text-faint);
+  font-size: var(--text-xs);
 }
 
-.workflow-card-foot > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--accent);
-  font-weight: 650;
+.task-list-mark {
+  flex: 0 0 auto;
+  color: var(--mode-research);
 }
 
-.hub-secondary {
-  width: min(70rem, calc(100% - 40px));
-  display: grid;
-  grid-template-columns: minmax(0, 1.7fr) minmax(17rem, 0.8fr);
-  gap: var(--flow-space-3);
-  margin: var(--flow-space-4) auto 64px;
-}
-
-.recent-work,
-.runtime-summary,
-.mode-recents,
-.suggested-tasks {
+.task-list-page .bulk-bar {
+  margin-bottom: var(--flow-space-2);
   border: 1px solid var(--line);
   border-radius: var(--flow-radius-md);
-  background: var(--surface);
-}
-
-.recent-work > header,
-.mode-recents > header {
-  min-height: 3rem;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--flow-space-3);
-  border-bottom: 1px solid var(--line);
-  padding: 0 var(--flow-space-3);
-}
-
-.recent-work > header > span {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--flow-space-2);
-  font-weight: 650;
-}
-
-.recent-work > header button {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  border: 0;
-  background: transparent;
-  color: var(--text-faint);
-}
-
-.recent-list,
-.mode-session-list {
-  display: grid;
-  padding: var(--flow-space-1);
-}
-
-/* Every conversation is listed, so the list scrolls rather than growing the
-   page until the suggestions beside it are pushed off screen. `min-height: 0`
-   because this is a grid item, which otherwise refuses to shrink below its
-   content and would defeat the overflow. */
-.mode-session-list {
-  min-height: 0;
-  max-height: min(52vh, 30rem);
-  overflow-y: auto;
-  overflow-x: hidden;
 }
 
 .select-all {
@@ -403,90 +210,6 @@
   font-size: var(--text-xs);
 }
 
-.recent-list strong,
-.recent-list small,
-.mode-session-list strong,
-.mode-session-list small {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.recent-list small,
-.mode-session-list small {
-  margin-top: 3px;
-  color: var(--text-faint);
-  font-size: var(--text-xs);
-}
-
-.recent-mode {
-  width: 28px;
-  height: 28px;
-  display: grid;
-  flex: 0 0 auto;
-  place-items: center;
-  border-radius: var(--flow-radius-xs);
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-/* Each mode's own colour, as on its badge (shell.css): the landing's mode
-   cards, a mode's home and the recent conversations. Research's colour marks
-   research inside Work. Fixed, so the accent never changes which mode is
-   which (2026-11-14). */
-.workflow-icon.work,
-.mode-hero-icon.work,
-.recent-mode.work {
-  --mode: var(--mode-work);
-}
-
-.workflow-icon.research,
-.mode-hero-icon.research,
-.recent-mode.research {
-  --mode: var(--mode-research);
-}
-
-.workflow-icon.code,
-.mode-hero-icon.code,
-.recent-mode.code {
-  --mode: var(--mode-code);
-}
-
-.workflow-icon:is(.work, .research, .code),
-.mode-hero-icon:is(.work, .research, .code),
-.recent-mode:is(.work, .research, .code) {
-  background: color-mix(in srgb, var(--mode) 13%, transparent);
-  color: var(--mode);
-}
-
-.runtime-summary {
-  padding: var(--flow-space-4);
-}
-
-.runtime-summary dl {
-  display: grid;
-  gap: 0;
-  margin: var(--flow-space-3) 0 0;
-}
-
-.runtime-summary dl > div {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--flow-space-3);
-  border-top: 1px solid var(--line);
-  padding: 10px 0;
-}
-
-.runtime-summary dt {
-  color: var(--text-faint);
-}
-
-.runtime-summary dd {
-  margin: 0;
-  text-align: right;
-}
-
 .hub-empty {
   display: grid;
   place-content: center;
@@ -501,227 +224,7 @@
   color: var(--text-soft);
 }
 
-.back-workspaces {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border: 0;
-  background: transparent;
-  color: var(--text-soft);
-}
-
-.back-workspaces:hover {
-  color: var(--text);
-}
-
-.mode-hero {
-  width: min(70rem, calc(100% - 40px));
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--flow-space-4);
-  margin: 0 auto;
-  padding: clamp(28px, 5vh, 48px) 0 26px;
-}
-
-.mode-hero h1 {
-  /* --text-2xl is documented as the page-heading step; the landing display
-     above is one step larger, which is the whole hierarchy this needs. */
-  font-size: var(--text-2xl);
-}
-
-.mode-health {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  max-width: 24rem;
-  overflow: hidden;
-  color: var(--text-faint);
-  font-family: var(--flow-font-code);
-  font-size: var(--text-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.mode-primary-actions,
-.mode-content-grid {
-  width: min(70rem, calc(100% - 40px));
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--flow-space-3);
-  margin: 0 auto;
-}
-
-.new-task-card,
-.open-project-card,
-.research-capability {
-  min-height: 6rem;
-  display: flex;
-  align-items: center;
-  gap: var(--flow-space-3);
-  border: 1px solid var(--line);
-  border-radius: var(--flow-radius-md);
-  padding: var(--flow-space-3);
-  background: var(--surface);
-  color: var(--text);
-  text-align: left;
-}
-
-.new-task-card {
-  border-color: color-mix(in srgb, var(--accent) 48%, var(--line));
-  background: color-mix(in srgb, var(--accent) 6%, var(--surface));
-}
-
-/* Three states for how research search will actually behave. `.verified` was
-   already being set by ModeHome and had no rule, so a configured search
-   service looked exactly like no search service at all. */
-.research-capability.verified {
-  border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
-  background: color-mix(in srgb, var(--accent) 7%, var(--surface));
-}
-
-.research-capability.verified > svg {
-  color: var(--accent);
-}
-
-.research-capability.fallback {
-  border-color: color-mix(in srgb, var(--warning) 42%, var(--line));
-  background: color-mix(in srgb, var(--warning) 7%, var(--surface));
-}
-
-.research-capability.fallback > svg {
-  color: var(--warning);
-}
-
-.new-task-card:hover,
-.open-project-card:hover {
-  border-color: var(--accent);
-}
-
-.new-task-card > span,
-.open-project-card > span,
-.research-capability > span {
-  min-width: 0;
-  flex: 1;
-}
-
-.new-task-card strong,
-.new-task-card small,
-.open-project-card strong,
-.open-project-card small,
-.research-capability strong,
-.research-capability small {
-  display: block;
-}
-
-.new-task-card small,
-.open-project-card small,
-.research-capability small {
-  margin-top: var(--flow-space-1);
-  color: var(--text-faint);
-}
-
-.research-capability button {
-  border: 0;
-  background: transparent;
-  color: var(--accent);
-}
-
-.mode-content-grid {
-  grid-template-columns: minmax(0, 1.75fr) minmax(17rem, 0.75fr);
-  margin-top: var(--flow-space-4);
-  margin-bottom: 64px;
-}
-
-.mode-recents > header h2,
-.suggested-tasks h2 {
-  margin: 0;
-  font-size: var(--text-base);
-}
-
-/* Scoped to the search field by class, never to `header label` / `header input`.
-   The "Select all" control is also a label wrapping an input in this header, and
-   a `.mode-recents > header input` rule outranks `.select-all input` -- which
-   stretched the checkbox to `width: 100%` and squeezed the search field out of
-   the header. Matches the `.session-search` affordance so the field reads as a
-   field rather than as bare text on the panel background. */
-.mode-search {
-  width: min(15rem, 40%);
-  height: var(--row-sm);
-  display: flex;
-  align-items: center;
-  gap: var(--flow-space-2);
-  border: 1px solid var(--line);
-  border-radius: var(--flow-radius-xs);
-  padding: 0 var(--flow-space-2);
-  background: var(--ground);
-  color: var(--text-faint);
-}
-
-/* Ring the field itself. The old rule ringed the entire header, because the
-   input's `outline: 0` left keyboard focus with nothing to paint. */
-.mode-search:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-soft);
-}
-
-.mode-search input {
-  min-width: 0;
-  flex: 1;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--text);
-  font-size: var(--text-sm);
-}
-
-.suggested-tasks {
-  padding: var(--flow-space-3);
-}
-
-.suggested-tasks h2 {
-  margin-bottom: var(--flow-space-2);
-}
-
-.suggested-tasks > button {
-  width: 100%;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 3px var(--flow-space-2);
-  border: 0;
-  border-top: 1px solid var(--line);
-  padding: var(--flow-space-3) 2px;
-  background: transparent;
-  color: var(--text);
-  text-align: left;
-}
-
-.suggested-tasks > button small {
-  grid-column: 1;
-  overflow: hidden;
-  color: var(--text-faint);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.suggested-tasks > button svg {
-  grid-column: 2;
-  grid-row: 1 / span 2;
-  align-self: center;
-}
-
-.mode-home-status {
-  position: fixed;
-  right: 18px;
-  bottom: 18px;
-  max-width: 32rem;
-  border: 1px solid var(--danger);
-  border-radius: var(--flow-radius-sm);
-  padding: var(--flow-space-3);
-  background: var(--surface-raised);
-  color: var(--danger);
-}
-
+/* --- The task center ------------------------------------------------------ */
 .task-center-trigger {
   position: fixed;
   z-index: var(--z-floating);
@@ -884,98 +387,28 @@
   fill: var(--surface-raised);
 }
 
-@media (max-width: 1100px) {
-  .workflow-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  /* Three cards in two columns orphan the third at half width -- the same
-     layout bug the three-column track above was introduced to fix. The window
-     can sit in this tier for real: `minWidth` is 900, and half of a 1920
-     display is 960. Let the last card take the full row instead. */
-  .workflow-card:last-child {
-    grid-column: 1 / -1;
-  }
-}
-
 @media (max-width: 820px) {
-  .hub-health,
-  .mode-health {
-    display: none;
+  .task-list-page {
+    padding: var(--flow-space-4) var(--flow-space-3) 6rem;
   }
 
-  .workflow-grid,
-  .hub-secondary,
-  .mode-primary-actions,
-  .mode-content-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .workflow-card {
-    min-height: 10rem;
-  }
-
-  .mode-hero {
-    grid-template-columns: auto 1fr;
-  }
-
-  .mode-health {
-    grid-column: 1 / -1;
+  .task-list-tools {
+    flex-wrap: wrap;
   }
 
   .task-center-trigger span {
     display: none;
   }
 
-  /* The corner button floats over the page; keep it off the last card's
-     actions (B-036) by sitting lower and giving the page room to scroll. */
+  /* The corner button floats over the page; keep it off the last row's
+     actions (B-036). */
   .task-center-trigger {
     right: var(--flow-space-3);
     bottom: var(--flow-space-3);
   }
-
-  .workflow-landing,
-  .mode-home {
-    padding-bottom: 6rem;
-  }
-
-  /* Mode homes at phone width: the recents header wraps instead of pushing
-     select-all and search past the right edge (B-039). */
-  .hub-topbar {
-    flex-wrap: wrap;
-    padding-block: var(--flow-space-2);
-  }
-
-  .hub-topbar .mode-switcher-label {
-    display: none;
-  }
-
-  .mode-recents,
-  .suggested-tasks,
-  .mode-session-list {
-    min-width: 0;
-  }
-
-  .mode-recents > header {
-    flex-wrap: wrap;
-    row-gap: var(--flow-space-2);
-  }
-
-  .mode-search {
-    width: 100%;
-  }
-
-  .suggested-tasks button {
-    min-width: 0;
-  }
-
-  .suggested-tasks small {
-    overflow-wrap: anywhere;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .workflow-card,
   .task-running {
     transition: none;
     animation: none;

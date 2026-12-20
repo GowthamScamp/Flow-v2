@@ -19,7 +19,6 @@ function bar(extra: Partial<Parameters<typeof TopBar>[0]> = {}) {
       showSidebarToggle={false}
       artifactOpen={false}
       onToggleArtifact={vi.fn()}
-      onBack={vi.fn()}
       {...extra}
     />
   );

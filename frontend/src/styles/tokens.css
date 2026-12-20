@@ -17,6 +17,7 @@
   --text-xl: 1.125rem; /* 18px — surface headings */
   --text-2xl: 1.375rem; /* 22px — page headings */
   --text-3xl: 1.75rem; /* 28px — onboarding display */
+  --text-display: 1.875rem; /* 30px — the new-task greeting */
   --text-code: 0.78125rem; /* 12.5px — code, diffs, terminal output */
 
   --leading-tight: 1.3;
@@ -36,8 +37,10 @@
   --flow-radius-sm: 7px;
   --flow-radius-md: 10px;
   --flow-radius-lg: 14px;
-  /* The composer: the one surface rounder than a card, as in Claude's. */
-  --radius-composer: 20px;
+  /* The composer: the one surface rounder than a card. */
+  --radius-composer: 22px;
+  /* Rows in the sidebar and the rail: soft, never pill-shaped. */
+  --radius-row: 8px;
 
   --flow-space-1: 4px;
   --flow-space-2: 8px;
@@ -74,7 +77,11 @@
   --flow-accent-600: #4f46e5;
 
   /* Layout constants shared between the shell CSS and the compact breakpoints. */
-  --sidebar-width: 17rem;
+  --sidebar-width: 16.5rem;
+  /* The right rail (Steps · Outputs · In use) at its default width. */
+  --rail-width: 22.5rem;
+  /* The conversation and the composer share one centred column. */
+  --column-max: 47.5rem;
   /* The desktop title strip's height (ADR-056): fixed surfaces start below it.
      WindowFrame sets it on <html>; a browser keeps 0. */
   --window-top: 0px;

@@ -86,10 +86,11 @@ describe("row action affordances", () => {
  * modal command palette, chromeless on purpose, and the dialog frames it.
  */
 const SEARCH_FIELDS: { sheet: string; wrapper: string; label: string }[] = [
-  { sheet: "shell.css", wrapper: ".session-search", label: "conversation sidebar" },
+  { sheet: "shell.css", wrapper: ".session-search", label: "conversation list" },
+  { sheet: "shell.css", wrapper: ".sidebar-search", label: "sidebar search" },
   { sheet: "artifacts.css", wrapper: ".source-filter", label: "research sources" },
   { sheet: "artifacts.css", wrapper: ".explorer-search", label: "workspace file search" },
-  { sheet: "hub.css", wrapper: ".mode-search", label: "mode home recents" },
+  { sheet: "hub.css", wrapper: ".task-list-search", label: "all tasks" },
 ];
 
 /** Declaration blocks paired with the selector list that introduced them. */

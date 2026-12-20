@@ -10,6 +10,17 @@ export function composeDraft(text: string): void {
   useComposer.getState().setDraft(text);
   window.dispatchEvent(new CustomEvent(FOCUS_COMPOSER_EVENT));
 }
+/**
+ * Put ``text`` in the draft of another context, for the composer to find when
+ * it gets there: a new task's research idea writes the research draft, then
+ * switches to it. In the current context this is `setDraft`.
+ */
+export function draftFor(context: string, text: string): void {
+  const state = useComposer.getState();
+  if (context === state.context) state.setDraft(text);
+  else persistDraft(context, text);
+}
+
 const DEFAULT_CONTEXT = "draft:coding";
 
 function storageKey(context: string): string {

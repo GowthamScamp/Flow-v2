@@ -148,7 +148,6 @@ function renderWorkbench({
           draft={false}
           onOpenSettings={onOpenSettings}
           settingsSection={settingsSection}
-          onBack={() => {}}
         />
       </ConfirmProvider>
     </MemoryNavigationProvider>,
@@ -302,7 +301,6 @@ describe("Workbench draft adoption", () => {
         draft={id === "new"}
         onOpenSettings={onOpenSettings}
         settingsSection={null}
-        onBack={() => {}}
       />
     );
   }

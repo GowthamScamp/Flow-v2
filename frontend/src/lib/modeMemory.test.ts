@@ -4,6 +4,7 @@ import {
   draftRoute,
   flushScroll,
   forgetSession,
+  homeRedirect,
   lastModeSession,
   legacyModeRedirect,
   modeFromPath,
@@ -21,8 +22,9 @@ describe("mode memory", () => {
     localStorage.clear();
   });
 
-  it("returns to each mode's last task, else its home", () => {
-    expect(modeRoute("work")).toBe("/work");
+  it("returns to each mode's last task, else a new one", () => {
+    expect(modeRoute("work")).toBe("/work/new");
+    expect(modeRoute("coding")).toBe("/coding/new");
     rememberModeSession("work", "s1");
     rememberModeSession("coding", "s2");
 
@@ -97,5 +99,18 @@ describe("Work and Code routes", () => {
     expect(legacyModeRedirect("/work/abc")).toBeNull();
     expect(legacyModeRedirect("/coding/abc")).toBeNull();
     expect(legacyModeRedirect("/")).toBeNull();
+  });
+
+  it("opens a new task where 3.0 had an opening page or a mode home", () => {
+    expect(homeRedirect("/")).toBe("/work/new");
+    expect(homeRedirect("/work")).toBe("/work/new");
+    expect(homeRedirect("/work/")).toBe("/work/new");
+    expect(homeRedirect("/coding")).toBe("/coding/new");
+    expect(homeRedirect("/", "?settings=providers")).toBe("/work/new?settings=providers");
+    expect(homeRedirect("/coding", "?in=p1")).toBe("/coding/new?in=p1");
+    expect(homeRedirect("/audit")).toBe("/work/new?settings=audit");
+    expect(homeRedirect("/work/new")).toBeNull();
+    expect(homeRedirect("/work/abc")).toBeNull();
+    expect(homeRedirect("/coding/new")).toBeNull();
   });
 });

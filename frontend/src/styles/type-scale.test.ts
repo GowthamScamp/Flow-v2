@@ -47,10 +47,11 @@ describe("type scale", () => {
     }
   });
 
-  it("keeps the landing display one step above the per-mode heading", () => {
-    const hub = readFileSync(join(process.cwd(), "src", "styles", "hub.css"), "utf8");
+  it("sizes the new-task greeting through the display step", () => {
+    // The opening page is gone (2026-12-20); a new task's greeting is the one
+    // display-size line in the product, and it scales with the font setting.
+    const chat = readFileSync(join(process.cwd(), "src", "styles", "chat.css"), "utf8");
 
-    expect(hub).toMatch(/\.workflow-hero h1,\s*\n\.mode-hero h1 \{[^}]*--text-3xl/);
-    expect(hub).toMatch(/\.mode-hero h1 \{[^}]*--text-2xl/);
+    expect(chat).toMatch(/\.conversation-empty h1 \{[^}]*font-size:\s*var\(--text-display\)/);
   });
 });

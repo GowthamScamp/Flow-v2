@@ -150,7 +150,7 @@ export type ResearchBasis =
   "model_knowledge" | "externally_verified" | "mixed" | "verification_unavailable";
 export type ThemeMode = "light" | "dark" | "system";
 /** Palette family. Orthogonal to light/dark and to the accent. */
-export type ThemeFamily = "flow" | "aurora" | "forest" | "sand" | "mono";
+export type ThemeFamily = "flow" | "classic" | "aurora" | "forest" | "sand" | "mono";
 /** Interactive hue. "default" defers to whatever the family sets. */
 export type ThemeAccent = "default" | "blue" | "violet" | "teal" | "amber" | "rose";
 

@@ -72,10 +72,22 @@ describe("mode colours", () => {
   });
 
   it("read clearly on their own tint over every family's grounds", () => {
-    // Light and dark surfaces of all five families (themes.css), darkest and
+    // Light and dark surfaces of all six families (themes.css), darkest and
     // lightest of each.
-    const light = ["#ffffff", "#fbfbfa", "#eeeeeb", "#e9ecf7", "#e7ede4", "#efe8db", "#ebebeb"];
+    const light = [
+      "#ffffff",
+      "#fcfcfb",
+      "#efefec",
+      "#fbfbfa",
+      "#eeeeeb",
+      "#e9ecf7",
+      "#e7ede4",
+      "#efe8db",
+      "#ebebeb",
+    ];
     const darkGrounds = [
+      "#1a1a19",
+      "#2b2b2a",
       "#0e1018",
       "#111214",
       "#222429",
@@ -112,14 +124,9 @@ describe("mode colours", () => {
     }
   });
 
-  it("colour each mode's badge and icons, and nothing there reads the accent", () => {
+  it("colour each mode's badge, and nothing there reads the accent", () => {
     for (const mode of MODES) {
-      for (const [file, selector] of [
-        ["shell.css", `.mode-badge.${mode}`],
-        ["hub.css", `.mode-hero-icon.${mode}`],
-        ["hub.css", `.recent-mode.${mode}`],
-        ["hub.css", `.workflow-icon.${mode}`],
-      ] as const) {
+      for (const [file, selector] of [["shell.css", `.mode-badge.${mode}`]] as const) {
         const rule = rules(file).find((item) =>
           item.selector.split(",").some((part) => part.trim() === selector),
         );
@@ -128,12 +135,11 @@ describe("mode colours", () => {
         );
       }
     }
-    const painted = [
-      ...rules("shell.css").filter((item) => item.selector.startsWith(".mode-badge:is(")),
-      ...rules("hub.css").filter((item) => /:is\(\.work, \.research, \.code\)/.test(item.selector)),
-    ];
-    // One rule paints the badges; one paints the three kinds of icon.
-    expect(painted).toHaveLength(2);
+    const painted = rules("shell.css").filter((item) =>
+      item.selector.startsWith(".mode-badge:is("),
+    );
+    // One rule paints the badges.
+    expect(painted).toHaveLength(1);
     for (const item of painted) {
       expect(item.body).toMatch(/var\(--mode\)/);
       expect(item.body).not.toMatch(/--accent|--success|--warning/);

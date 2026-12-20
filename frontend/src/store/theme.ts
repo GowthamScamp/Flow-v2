@@ -10,7 +10,7 @@
 import { create } from "zustand";
 
 export type Theme = "light" | "dark" | "system";
-export type ThemeFamily = "flow" | "aurora" | "forest" | "sand" | "mono";
+export type ThemeFamily = "flow" | "classic" | "aurora" | "forest" | "sand" | "mono";
 export type ThemeAccent = "default" | "blue" | "violet" | "teal" | "amber" | "rose";
 
 /**
@@ -32,7 +32,8 @@ export const THEME_ACCENTS: { id: ThemeAccent; label: string }[] = [
 ];
 
 export const THEME_FAMILIES: { id: ThemeFamily; label: string; blurb: string }[] = [
-  { id: "flow", label: "Flow", blurb: "The default neutral workbench palette." },
+  { id: "flow", label: "Flow", blurb: "The default: calm off-white, warm charcoal in dark." },
+  { id: "classic", label: "Flow classic", blurb: "The 3.0 beta palette, cooler and crisper." },
   { id: "aurora", label: "Aurora", blurb: "Cool blue-violet with higher contrast." },
   { id: "forest", label: "Forest", blurb: "Muted greens, low glare for long sessions." },
   { id: "sand", label: "Sand", blurb: "Warm paper tones, easy on long reading." },

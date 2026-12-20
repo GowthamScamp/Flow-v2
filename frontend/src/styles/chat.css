@@ -265,20 +265,61 @@
   }
 }
 
+/* A new task is the home (2026-12-20): the greeting, the composer in the
+   middle of the page, and ideas under it. The composer is the same element
+   as in a running task -- only the layout around it changes -- so typing and
+   focus carry straight into the first message. */
+.conversation-home {
+  justify-content: center;
+  /* Sit a little above centre, where the eye lands first. */
+  padding-bottom: 8vh;
+}
+
+/* Only its size changes. Its overflow stays as it is in a running task: the
+   scrollbar gutter the composer lines up with (useScrollGutter) must not move
+   when the first message arrives, or the two measure each other in a loop. */
+.conversation-home .conversation-scroll {
+  flex: 0 0 auto;
+  padding-bottom: var(--flow-space-2);
+}
+
+.conversation-home .transcript {
+  min-height: 0;
+}
+
+/* No fade at the box's top edge: there is nothing behind it to fade. */
+.conversation-home .composer {
+  padding-bottom: 0;
+  background: transparent;
+}
+
+.conversation-home .composer::before {
+  display: none;
+}
+
+.conversation-home .composer-row {
+  box-shadow: var(--shadow-composer);
+}
+
 .conversation-empty {
-  min-height: 48vh;
   display: grid;
-  place-content: center;
   justify-items: center;
-  padding: 40px 20px;
+  gap: var(--flow-space-3);
+  padding: var(--flow-space-4) var(--flow-space-5) var(--flow-space-2);
   text-align: center;
 }
 
-.conversation-empty h2 {
-  margin: var(--flow-space-4) 0 var(--flow-space-2);
-  font-size: clamp(20px, 3vw, 26px);
-  font-weight: 650;
-  letter-spacing: -0.025em;
+.conversation-empty > .flow-logo {
+  color: var(--accent);
+}
+
+.conversation-empty h1 {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--text-display);
+  font-weight: 600;
+  line-height: var(--leading-tight);
+  letter-spacing: -0.02em;
 }
 
 .conversation-empty > p {
@@ -289,69 +330,73 @@
   line-height: var(--leading-normal);
 }
 
-.conversation-mark {
-  position: relative;
-  width: 38px;
-  height: 38px;
-  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line));
-  border-radius: 12px;
-  background: var(--accent-soft);
-  transform: rotate(45deg);
+/* Under the composer: where the task works, then ideas. Same column. */
+.home-below {
+  width: min(var(--chat-measure), 100%);
+  margin: var(--flow-space-4) auto 0;
+  display: grid;
+  justify-items: center;
+  gap: var(--flow-space-3);
+  padding: 0 calc(clamp(16px, 3vw, 32px) + var(--scroll-gutter, 0px));
 }
 
-.conversation-mark span {
-  position: absolute;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--accent);
-  transform: rotate(-45deg);
-}
-
-.conversation-mark span:first-child {
-  top: 11px;
-  left: 11px;
-}
-
-.conversation-mark span:last-child {
-  right: 11px;
-  bottom: 11px;
-}
-
-/* Mode picker shown on a fresh conversation: the one place mode is chosen. */
-.mode-picker {
+/* No model yet: one card with the one thing to do. */
+.home-setup {
+  width: 100%;
   display: flex;
-  gap: var(--flow-space-1);
-  margin: var(--flow-space-5) 0 var(--flow-space-4);
+  align-items: center;
+  gap: var(--flow-space-4);
   border: 1px solid var(--line);
-  border-radius: var(--flow-radius-md);
-  padding: var(--flow-space-1);
-  background: var(--surface);
+  border-radius: var(--flow-radius-lg);
+  padding: var(--flow-space-4);
+  background: var(--surface-raised);
+  text-align: left;
 }
 
-.mode-picker button {
+.home-setup > span {
+  min-width: 0;
+  flex: 1;
+}
+
+.home-setup strong,
+.home-setup small {
+  display: block;
+}
+
+.home-setup small {
+  margin-top: 3px;
+  color: var(--text-faint);
+  font-size: var(--text-sm);
+}
+
+/* "Working in": where a new Code session will read and change files. */
+.home-working-in {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: var(--flow-space-2);
-  min-height: var(--row-md);
-  border: 0;
-  border-radius: var(--flow-radius-sm);
-  padding: 0 var(--flow-space-4);
-  background: transparent;
+  color: var(--text-faint);
+  font-size: var(--text-sm);
+}
+
+.home-working-in strong {
   color: var(--text-soft);
-  font-size: var(--text-base);
   font-weight: 550;
 }
 
-.mode-picker button:hover {
-  background: var(--surface-subtle);
-  color: var(--text);
+.home-working-in button {
+  border: 0;
+  border-radius: var(--flow-radius-xs);
+  padding: 2px var(--flow-space-1);
+  background: transparent;
+  color: color-mix(in srgb, var(--accent) 75%, var(--text));
+  font-size: var(--text-sm);
+  font-weight: 550;
 }
 
-.mode-picker button.active {
+.home-working-in button:hover {
   background: var(--accent-soft);
-  color: var(--accent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
 }
 
 /* Starter suggestions. Selecting one fills the composer rather than sending, so
@@ -361,24 +406,30 @@
   flex-wrap: wrap;
   justify-content: center;
   gap: var(--flow-space-2);
-  max-width: 40rem;
-  margin-top: var(--flow-space-2);
 }
 
 .starter-chips button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   border: 1px solid var(--line);
-  border-radius: 99px;
-  padding: var(--flow-space-2) var(--flow-space-4);
-  background: var(--surface);
+  border-radius: var(--flow-radius-md);
+  padding: 7px var(--flow-space-3);
+  background: var(--surface-raised);
   color: var(--text-soft);
   font-size: var(--text-base);
   text-align: left;
 }
 
+.starter-chips button > svg {
+  flex: 0 0 auto;
+  color: var(--mode-research);
+}
+
 .starter-chips button:hover {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent);
+  border-color: var(--line-strong);
+  background: var(--surface-subtle);
+  color: var(--text);
 }
 
 /* Banners. */

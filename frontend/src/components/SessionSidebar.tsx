@@ -1,5 +1,13 @@
 import { useState } from "react";
-import { PanelLeftClose, Plus, Search, Settings, ShieldCheck } from "lucide-react";
+import {
+  Blocks,
+  ListChecks,
+  PanelLeftClose,
+  Plus,
+  Search,
+  Settings,
+  ShieldCheck,
+} from "lucide-react";
 import { ITEM_NOUN, NEW_ITEM_LABEL, type AppMode } from "../lib/modeMemory";
 import { FlowLogo } from "./brand/FlowLogo";
 import { ModeSwitcher } from "./ModeSwitcher";
@@ -9,10 +17,12 @@ import { ThemeToggle } from "./ThemeToggle";
 import { Tip } from "./Tip";
 
 /**
- * The left column: the mode switcher, what you have worked on, and the two
- * places that are not a conversation. Settings and Audit sit at the foot rather
- * than in a separate activity rail — they are destinations you visit
- * occasionally, not a mode you work in.
+ * The left column, top to bottom: the mode switch, the few places you go
+ * (a new task, search, extensions), your projects and recent tasks, and at the
+ * foot the model in use, Audit and Settings.
+ *
+ * There is no opening page: a new task is the home, so this column is the one
+ * way around the app and is the same on every screen.
  */
 export function SessionSidebar({
   onNewConversation,
@@ -20,24 +30,33 @@ export function SessionSidebar({
   onOpenSession,
   onOpenSettings,
   onOpenAudit,
+  onOpenExtensions,
+  onOpenTaskList,
   onSessionDeleted,
   settingsActive,
   auditActive,
+  taskListActive = false,
   newSessionShortcut,
   workspace,
   onClose,
   closeShortcut,
   activeProjectId = null,
   onOpenProject,
+  runtime,
 }: {
   onNewConversation: () => void;
   mode: AppMode;
   onOpenSession: (id: string) => void;
   onOpenSettings: () => void;
   onOpenAudit: () => void;
+  /** Settings → Apps & connectors: MCP servers, connectors and skills. */
+  onOpenExtensions: () => void;
+  /** Every task (or session) in this mode, with search and bulk delete. */
+  onOpenTaskList: () => void;
   onSessionDeleted?: (id: string) => void;
   settingsActive: boolean;
   auditActive: boolean;
+  taskListActive?: boolean;
   newSessionShortcut: string;
   /** The coding workspace in view; its history can be shown on its own. */
   workspace?: { id: string; name: string };
@@ -47,12 +66,15 @@ export function SessionSidebar({
   /** The project shown in the main area, highlighted in the list. */
   activeProjectId?: string | null;
   onOpenProject?: (id: string) => void;
+  /** The model row at the foot (`RuntimeRow`). */
+  runtime?: React.ReactNode;
 }) {
   // One search for both lists: projects by name and instructions,
   // conversations by title and text.
   const [query, setQuery] = useState("");
+  const noun = ITEM_NOUN[mode];
   return (
-    <aside className="app-sidebar" aria-label={`Projects and ${ITEM_NOUN[mode].many}`}>
+    <aside className="app-sidebar" aria-label={`Projects and ${noun.many}`}>
       <div className="sidebar-head">
         <span className="sidebar-brand">
           <FlowLogo size={19} />
@@ -75,22 +97,35 @@ export function SessionSidebar({
 
       <ModeSwitcher current={mode} variant="sidebar" />
 
-      <button className="sidebar-new" onClick={onNewConversation}>
-        <Plus aria-hidden size={14} />
-        {NEW_ITEM_LABEL[mode]}
-        <kbd>{newSessionShortcut}</kbd>
-      </button>
-
-      <label className="session-search sidebar-search">
-        <Search aria-hidden size={13} />
-        <input
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          // Short enough to fit the column; the label says what it searches.
-          placeholder="Search"
-          aria-label={`Search projects and ${ITEM_NOUN[mode].many}`}
-        />
-      </label>
+      <nav className="sidebar-nav" aria-label="Go to">
+        <button className="sidebar-nav-item sidebar-new" onClick={onNewConversation}>
+          <Plus aria-hidden size={15} />
+          <span>{NEW_ITEM_LABEL[mode]}</span>
+          <kbd>{newSessionShortcut}</kbd>
+        </button>
+        <label className="sidebar-nav-item sidebar-search">
+          <Search aria-hidden size={15} />
+          <input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            // Short enough to fit the column; the label says what it searches.
+            placeholder="Search"
+            aria-label={`Search projects and ${noun.many}`}
+          />
+        </label>
+        <button
+          className={`sidebar-nav-item ${taskListActive ? "active" : ""}`}
+          onClick={onOpenTaskList}
+          aria-current={taskListActive ? "page" : undefined}
+        >
+          <ListChecks aria-hidden size={15} />
+          <span>{mode === "coding" ? "All sessions" : "All tasks"}</span>
+        </button>
+        <button className="sidebar-nav-item" onClick={onOpenExtensions}>
+          <Blocks aria-hidden size={15} />
+          <span>Extensions</span>
+        </button>
+      </nav>
 
       <div className="sidebar-scroll">
         {onOpenProject && (
@@ -114,14 +149,17 @@ export function SessionSidebar({
       </div>
 
       <div className="sidebar-foot">
-        <button className={auditActive ? "active" : ""} onClick={onOpenAudit}>
-          <ShieldCheck aria-hidden size={15} />
-          Audit
-        </button>
-        <button className={settingsActive ? "active" : ""} onClick={onOpenSettings}>
-          <Settings aria-hidden size={15} />
-          Settings
-        </button>
+        {runtime}
+        <div className="sidebar-foot-links">
+          <button className={auditActive ? "active" : ""} onClick={onOpenAudit}>
+            <ShieldCheck aria-hidden size={15} />
+            Audit
+          </button>
+          <button className={settingsActive ? "active" : ""} onClick={onOpenSettings}>
+            <Settings aria-hidden size={15} />
+            Settings
+          </button>
+        </div>
       </div>
     </aside>
   );

@@ -170,7 +170,7 @@ function nativeLogSecrets() {
 }
 
 /** The default dark ground from styles.css. Shared by the window and the splash. */
-const DEFAULT_GROUND = "#111214";
+const DEFAULT_GROUND = "#1a1a19";
 
 /**
  * The title bar (ADR-056). On Windows and Linux the system bar is hidden: the

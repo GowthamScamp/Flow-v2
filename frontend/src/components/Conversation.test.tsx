@@ -66,6 +66,74 @@ describe("Conversation", () => {
     render(<Conversation />);
 
     expect(screen.queryByText(/restoring the history/i)).toBeNull();
-    expect(screen.getByText(/what are we working on/i)).toBeInTheDocument();
+    expect(screen.getByText(/what should we work on/i)).toBeInTheDocument();
+  });
+
+  it("is the home on a new task: greeting, composer in the middle, ideas below", () => {
+    useSession.setState({ sessionId: null, connected: false, mode: "work" });
+    const { container } = render(<Conversation workingIn={<p>Working in demo</p>} />);
+
+    expect(container.querySelector(".conversation-home")).not.toBeNull();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
+      /^Good (morning|afternoon|evening)\. What should we work on\?$/,
+    );
+    // Ideas fill the composer rather than sending.
+    fireEvent.click(screen.getByRole("button", { name: "Draft some writing" }));
+    expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue(
+      "Draft this, then tell me what is weak about it.",
+    );
+    expect(screen.getByText("Working in demo")).toBeInTheDocument();
+  });
+
+  it("starts a research idea as a research task, with its prompt waiting there", () => {
+    useSession.setState({ sessionId: null, connected: false, mode: "work" });
+    const requested = vi.fn();
+    window.addEventListener("flow:new-conversation", requested);
+    try {
+      render(<Conversation />);
+      fireEvent.click(screen.getByRole("button", { name: "Research a topic, with sources" }));
+
+      expect(requested).toHaveBeenCalledTimes(1);
+      expect((requested.mock.calls[0][0] as CustomEvent).detail).toEqual({ kind: "research" });
+      expect(localStorage.getItem("flow:prompt-draft:draft%3Aresearch")).toBe(
+        "Research this topic and clearly separate verified evidence from model knowledge.",
+      );
+    } finally {
+      window.removeEventListener("flow:new-conversation", requested);
+      localStorage.clear();
+    }
+  });
+
+  it("puts the model set-up card where the ideas would be, with no model ready", () => {
+    useSession.setState({ sessionId: null, connected: false, transportEnabled: false });
+    const onOpenSettings = vi.fn();
+    render(<Conversation onOpenSettings={onOpenSettings} />);
+
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Connect a model to begin");
+    expect(screen.queryByRole("button", { name: "Draft some writing" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Set up a model" }));
+    expect(onOpenSettings).toHaveBeenCalledWith("providers");
+  });
+
+  it("leaves the home layout once the task has a message", () => {
+    useSession.setState({
+      sessionId: "session-1",
+      connected: true,
+      timeline: [{ kind: "user", id: "u1", text: "hello" }],
+    });
+    const { container } = render(<Conversation />);
+
+    expect(container.querySelector(".conversation-home")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Draft some writing" })).toBeNull();
+  });
+});
+
+describe("greeting", () => {
+  it("follows the time of day", async () => {
+    const { greeting } = await import("./Conversation");
+    expect(greeting(new Date(2026, 0, 1, 8))).toBe("Good morning");
+    expect(greeting(new Date(2026, 0, 1, 13))).toBe("Good afternoon");
+    expect(greeting(new Date(2026, 0, 1, 21))).toBe("Good evening");
+    expect(greeting(new Date(2026, 0, 1, 2))).toBe("Good evening");
   });
 });

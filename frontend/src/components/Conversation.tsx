@@ -1,17 +1,18 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ArrowDown, FolderClosed, RefreshCw, WifiOff } from "lucide-react";
+import { ArrowDown, FlaskConical, FolderClosed, RefreshCw, WifiOff } from "lucide-react";
 import {
   appModeOf,
   draftRoute,
   ITEM_NOUN,
   rememberScroll,
+  requestNewItem,
   savedScroll,
   type StartKind,
 } from "../lib/modeMemory";
 import { useSession, type TimelineItem } from "../store/session";
-import { useComposer } from "../store/composer";
+import { draftFor, useComposer } from "../store/composer";
 import { ACTIVITY_PREFIX, transcriptRowKeys } from "../store/activity";
 import { useProjects } from "../store/projects";
 import { useNavigate } from "../app/navigation";
@@ -26,6 +27,7 @@ import { ResearchReportCard } from "./research/ResearchReportCard";
 import { useResearchRun } from "../store/researchRun";
 import { MarkdownMessage } from "./MarkdownMessage";
 import { useScrollGutter } from "../hooks/useScrollGutter";
+import { FlowLogo } from "./brand/FlowLogo";
 
 /** Within this of the end, the reader is "at the latest" and it follows again. */
 const RESUME_PX = 8;
@@ -37,23 +39,83 @@ function prefersReducedMotion(): boolean {
   );
 }
 
-const STARTERS: Record<StartKind, string[]> = {
+interface Starter {
+  /** What the chip says. */
+  title: string;
+  /** What choosing it puts in the composer, to edit before sending. */
+  prompt: string;
+  /** Starts a Work task that researches, with sources. */
+  research?: boolean;
+}
+
+/**
+ * Short, safe sample tasks under the composer of a new task. Choosing one
+ * fills the composer rather than sending, so the prompt can be edited first.
+ */
+const STARTERS: Record<StartKind, Starter[]> = {
   work: [
-    "Help me think through a decision I am weighing",
-    "Draft this, then tell me what is weak about it",
-    "Explain this the way you would explain it to a colleague",
+    {
+      title: "Think through a decision",
+      prompt: "Help me think through this decision, laying out the options and tradeoffs.",
+    },
+    {
+      title: "Research a topic, with sources",
+      prompt: "Research this topic and clearly separate verified evidence from model knowledge.",
+      research: true,
+    },
+    {
+      title: "Draft some writing",
+      prompt: "Draft this, then tell me what is weak about it.",
+    },
+    {
+      title: "Compare approaches",
+      prompt:
+        "Compare the leading approaches, their tradeoffs, and the strength of available evidence.",
+      research: true,
+    },
   ],
   coding: [
-    "Explain how this project is structured",
-    "Find and fix the failing tests",
-    "Review my latest changes for bugs",
+    {
+      title: "Understand this project",
+      prompt: "Explain how this project is structured and identify its main entry points.",
+    },
+    {
+      title: "Fix failing tests",
+      prompt:
+        "Run the relevant tests, diagnose the failures, implement a focused fix, and verify it.",
+    },
+    {
+      title: "Review my changes",
+      prompt: "Review the current changes for bugs, security issues, and missing tests.",
+    },
+    {
+      title: "Build a feature",
+      prompt: "Help me plan and implement a production-quality feature in this project.",
+    },
   ],
   research: [
-    "Explain this topic from first principles",
-    "Compare the leading approaches and their tradeoffs",
-    "Assess this claim and clearly state the uncertainty",
+    {
+      title: "Explain from first principles",
+      prompt: "Explain this topic from first principles.",
+    },
+    {
+      title: "Compare approaches",
+      prompt: "Compare the leading approaches and their tradeoffs.",
+    },
+    {
+      title: "Check a claim",
+      prompt: "Assess this claim and clearly state the uncertainty.",
+    },
   ],
 };
+
+/** "Good morning" before noon, "Good afternoon" until six, then evening. */
+export function greeting(now = new Date()): string {
+  const hour = now.getHours();
+  if (hour >= 5 && hour < 12) return "Good morning";
+  if (hour >= 12 && hour < 18) return "Good afternoon";
+  return "Good evening";
+}
 
 /** Interleaved message/tool timeline with reconnect-safe composition. */
 export function Conversation({
@@ -61,8 +123,11 @@ export function Conversation({
   modelChip,
   onOpenSettings,
   aboveComposer,
+  workingIn,
 }: {
   workspaceId?: string;
+  /** On a new task, where it will work (Code's folder), under the composer. */
+  workingIn?: React.ReactNode;
   /** Something for the person to decide, just above where they would reply. */
   aboveComposer?: React.ReactNode;
   /** The model this conversation's messages go to, shown beside Send. */
@@ -261,8 +326,16 @@ export function Conversation({
     element.scrollTo({ top: end, behavior: prefersReducedMotion() ? "auto" : "smooth" });
   }
 
+  // A new task, not yet sent. The composer moves to the middle of the page,
+  // with the greeting above it and ideas below -- the same composer element,
+  // so typing and focus survive the first message. A saved task is never the
+  // home, even for the moment its history is empty while it loads: the layout
+  // would flash between the two.
+  const home = rowKeys.length === 0 && !sessionId;
+  const ready = connected || (transportEnabled && !sessionId);
+
   return (
-    <div className="conversation-shell" ref={shellRef}>
+    <div className={`conversation-shell ${home ? "conversation-home" : ""}`} ref={shellRef}>
       {!connected && sessionId && transportEnabled && (
         <div className="connection-banner" role="status">
           <WifiOff aria-hidden size={15} />
@@ -305,10 +378,7 @@ export function Conversation({
             (sessionId && !connected ? (
               <RestoringTranscript />
             ) : (
-              <EmptyState
-                ready={connected || (transportEnabled && !sessionId)}
-                onOpenSettings={onOpenSettings}
-              />
+              <EmptyState ready={ready} onOpenSettings={onOpenSettings} />
             ))}
           {rows.getVirtualItems().map((virtualRow) => {
             const id = rowKeys[virtualRow.index];
@@ -365,6 +435,9 @@ export function Conversation({
       {mode === "research" && <ResearchResume />}
       {aboveComposer}
       <Composer workspaceId={workspaceId} modelChip={modelChip} />
+      {home && (
+        <HomeSuggestions ready={ready} workingIn={workingIn} onOpenSettings={onOpenSettings} />
+      )}
     </div>
   );
 }
@@ -485,7 +558,6 @@ function EmptyState({
 }) {
   const mode = useSession((state) => state.mode);
   const researchWebAvailable = useSession((state) => state.researchWebAvailable);
-  const setDraft = useComposer((state) => state.setDraft);
   const inProject = useProjects((state) =>
     state.draftProjectId
       ? state.projects?.find((project) => project.id === state.draftProjectId)
@@ -497,8 +569,14 @@ function EmptyState({
 
   return (
     <div className="conversation-empty">
-      <BotMark />
-      <h2>{ready ? "What are we working on?" : "Connect a model to begin"}</h2>
+      <FlowLogo size={30} />
+      <h1>
+        {ready
+          ? kind === "research"
+            ? "What should we research?"
+            : `${greeting()}. What should we work on?`
+          : "Connect a model to begin"}
+      </h1>
       {inProject && (
         <p className="empty-in-project">
           <FolderClosed aria-hidden size={13} />
@@ -506,12 +584,13 @@ function EmptyState({
           <StartOutsideProject mode={kind} />
         </p>
       )}
-      {kind === "research" ? (
+      {kind === "research" && (
         <div className="research-empty">
           <p>
+            <FlaskConical aria-hidden size={13} />
             <strong>Standard</strong> searches the web and answers with citations;{" "}
             <strong>Deep</strong> plans the question, reads sources in full and writes a cited
-            report. Choose an answer or a report under Format.
+            report.
           </p>
           {!researchWebAvailable && (
             <p className="research-empty-setup">
@@ -524,17 +603,67 @@ function EmptyState({
             </p>
           )}
         </div>
-      ) : (
-        <p>
-          {kind === "work"
-            ? "Describe a task: think it through, draft, or research with sources. Flow says what it does at each step."
-            : "Ask for a code change or repository analysis. Flow keeps its plan, tool trace, and approvals visible."}
-        </p>
       )}
-      <div className="starter-chips">
-        {STARTERS[kind].map((text) => (
-          <button key={text} onClick={() => setDraft(text)}>
-            {text}
+    </div>
+  );
+}
+
+/**
+ * Under the composer of a new task: where it will work, then ideas to start
+ * from -- or, with no model ready, the one thing to do about that.
+ */
+function HomeSuggestions({
+  ready,
+  workingIn,
+  onOpenSettings,
+}: {
+  ready: boolean;
+  workingIn?: React.ReactNode;
+  onOpenSettings?: (section?: string) => void;
+}) {
+  const mode = useSession((state) => state.mode);
+  const setDraft = useComposer((state) => state.setDraft);
+  const kind: StartKind = mode === "research" || mode === "work" ? mode : "coding";
+
+  if (!ready) {
+    return (
+      <div className="home-below">
+        <div className="home-setup" role="status">
+          <span>
+            <strong>No model is ready yet</strong>
+            <small>Run one on this computer with Ollama, or use OpenRouter with an API key.</small>
+          </span>
+          {onOpenSettings && (
+            <button className="primary-action" onClick={() => onOpenSettings("providers")}>
+              Set up a model
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="home-below">
+      {workingIn}
+      <div className="starter-chips" aria-label="Ideas to start from">
+        {STARTERS[kind].map((item) => (
+          <button
+            key={item.title}
+            title={item.prompt}
+            onClick={() => {
+              if (item.research && kind === "work") {
+                // Research is a kind of Work task, started on its own route
+                // with a draft of its own: write that one, then go there.
+                draftFor("draft:research", item.prompt);
+                requestNewItem("research");
+              } else {
+                setDraft(item.prompt);
+              }
+            }}
+          >
+            {item.research && <FlaskConical aria-hidden size={13} />}
+            {item.title}
           </button>
         ))}
       </div>
@@ -676,13 +805,4 @@ function errorHint(code: string | undefined): string {
     return "Start a new task or session, or let Flow summarize older messages and retry.";
   }
   return "Retry the message. If it keeps failing, test the provider in Settings → Providers & models.";
-}
-
-function BotMark() {
-  return (
-    <div className="conversation-mark" aria-hidden>
-      <span />
-      <span />
-    </div>
-  );
 }
