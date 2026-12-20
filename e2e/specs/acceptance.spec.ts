@@ -16,7 +16,14 @@
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { cpSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { api, ensureSeeded, openApp, sendPrompt, waitForRunToFinish } from "../support/app";
+import {
+  api,
+  ensureSeeded,
+  openApp,
+  openPanelTab,
+  sendPrompt,
+  waitForRunToFinish,
+} from "../support/app";
 import { LLM_BASE_URL, SEARCH_BASE_URL } from "../support/ports";
 
 function runDir(): string {
@@ -713,12 +720,8 @@ test.describe("acceptance (scripted model)", () => {
       name: "Which teams saw the largest drop in ticket volume?",
     });
     await expect(followUp).toBeVisible();
-    // The report view, in the artifact panel (closed until opened).
-    const tabs = page.getByRole("tablist", { name: "Artifact views" });
-    if (!(await tabs.isVisible().catch(() => false))) {
-      await page.getByRole("button", { name: "Toggle artifact panel" }).click();
-    }
-    await tabs.getByRole("tab", { name: /^Report/ }).click();
+    // The report view, under Outputs in the side panel.
+    await openPanelTab(page, "Report");
     await expect(
       page.getByRole("region", { name: "Research next" }).getByRole("button", {
         name: "Which teams saw the largest drop in ticket volume?",
@@ -809,9 +812,14 @@ test.describe("acceptance (scripted model)", () => {
       const after = (await (await request.get(`${SEARCH_BASE_URL}/calls`)).json()) as unknown[];
       expect(after.length).toBeGreaterThan(before.length);
 
-      // Off, from the globe in the chat box: the next run reads no web at all.
-      await page.getByRole("button", { name: "Web search: Ask" }).click();
-      await page.getByRole("menuitemradio", { name: /^Off/ }).click();
+      // Off, from the chat box's ＋: the next run reads no web at all, and the
+      // choice stays in view as a chip because it is not the default.
+      await page.getByRole("button", { name: "Add files and options" }).click();
+      await page
+        .getByRole("group", { name: "Web search" })
+        .getByRole("button", { name: "Off" })
+        .click();
+      await page.keyboard.press("Escape");
       await expect(page.getByRole("button", { name: "Web search: Off" })).toBeVisible();
       await page.goto("/work/new?research=1");
       await page.locator("textarea.composer-input").waitFor();

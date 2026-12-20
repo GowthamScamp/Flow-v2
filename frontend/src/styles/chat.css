@@ -938,6 +938,156 @@
   color: color-mix(in srgb, var(--accent) 70%, var(--text));
 }
 
+/* ＋ stays lit while its panel is open, so it is clear what the panel hangs from. */
+.composer-tool.composer-plus[data-state="open"] {
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+
+/* The composer's ＋ panel (ComposerMenu.tsx): attach files, then one row per
+   setting, each with its choices side by side and a line on the current one. */
+.composer-menu {
+  z-index: var(--z-popover);
+  width: min(23rem, calc(100vw - 24px));
+  display: grid;
+  gap: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--flow-radius-lg);
+  padding: var(--flow-space-2);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-menu);
+}
+
+.composer-menu-item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--flow-space-3);
+  border: 0;
+  border-radius: var(--flow-radius-md);
+  padding: var(--flow-space-2) var(--flow-space-3);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+
+.composer-menu-item:hover {
+  background: var(--surface-subtle);
+}
+
+.composer-menu-item > svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: var(--text-soft);
+}
+
+.composer-menu-item strong,
+.composer-menu-item small {
+  display: block;
+}
+
+.composer-menu-item strong {
+  font-size: var(--text-base);
+  font-weight: 550;
+}
+
+.composer-menu-item small {
+  margin-top: 2px;
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+  line-height: var(--leading-snug);
+}
+
+.composer-menu-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--flow-space-1) var(--flow-space-3);
+  border-top: 1px solid var(--line);
+  padding: var(--flow-space-2) var(--flow-space-3);
+}
+
+.composer-menu-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--flow-space-2);
+  color: var(--text);
+  font-size: var(--text-base);
+  font-weight: 550;
+}
+
+.composer-menu-label > svg {
+  color: var(--text-soft);
+}
+
+.composer-menu-row > small {
+  grid-column: 1 / -1;
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+  line-height: var(--leading-snug);
+}
+
+/* Choices side by side: a segmented control, the chosen one raised. */
+.composer-menu-choices {
+  display: inline-flex;
+  gap: 2px;
+  border-radius: var(--flow-radius-sm);
+  padding: 2px;
+  background: var(--surface-subtle);
+}
+
+.composer-menu-choices button {
+  min-height: var(--row-xs);
+  border: 0;
+  border-radius: calc(var(--flow-radius-sm) - 2px);
+  padding: 0 var(--flow-space-3);
+  background: transparent;
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.composer-menu-choices button:hover {
+  color: var(--text);
+}
+
+.composer-menu-choices button[aria-pressed="true"] {
+  background: var(--surface-raised);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: var(--shadow-1);
+}
+
+/* Thinking: an on/off switch, the accent when on. */
+.composer-menu-switch > button {
+  position: relative;
+  width: 2.25rem;
+  height: 1.25rem;
+  border: 0;
+  border-radius: 999px;
+  padding: 0;
+  background: var(--line-strong);
+}
+
+.composer-menu-switch > button > i {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: calc(1.25rem - 4px);
+  height: calc(1.25rem - 4px);
+  border-radius: 50%;
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-1);
+}
+
+.composer-menu-switch > button.on {
+  background: var(--flow-accent-600);
+}
+
+.composer-menu-switch > button.on > i {
+  left: auto;
+  right: 2px;
+}
+
 /* Send, Steer and Stop: one round control in one place, whichever it is. */
 .composer-send,
 .composer-stop {

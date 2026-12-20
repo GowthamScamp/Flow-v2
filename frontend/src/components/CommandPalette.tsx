@@ -10,6 +10,7 @@ import {
   FlaskConical,
   FolderKanban,
   Keyboard,
+  Layers,
   LayoutPanelLeft,
   ListChecks,
   ListCollapse,
@@ -151,16 +152,17 @@ export function CommandPalette({
 
   if (onArtifactTab) {
     groups.push({
-      heading: "Artifacts",
+      heading: "Side panel",
       actions: (
         [
-          ["plan", "Show the plan", ListChecks],
+          ["plan", "Show the steps", ListChecks],
+          ["output", "Show what ran", TerminalSquare],
+          ["library", "Show what is in use", Layers],
           ["files", "Browse project files", Files],
           ["changes", "Review changed files", FileCode2],
           ["graph", "Open the code graph", Network],
           ["sources", "Open research sources", FlaskConical],
           ["report", "Open the research report", Microscope],
-          ["output", "Show tool trace", TerminalSquare],
         ] as [ArtifactTab, string, LucideIcon][]
       ).map(([tab, label, icon]) => ({
         id: `artifact-${tab}`,

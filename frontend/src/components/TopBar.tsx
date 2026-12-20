@@ -299,19 +299,15 @@ export function TopBar(props: Props) {
         )}
         <Tip
           label={
-            chat
-              ? props.artifactOpen
-                ? "Hide document library"
-                : "Show document library"
-              : props.artifactOpen
-                ? "Hide artifact panel"
-                : "Show artifact panel"
+            props.artifactOpen
+              ? "Hide steps, outputs and what is in use"
+              : "Show steps, outputs and what is in use"
           }
         >
           <button
             className={`icon-button ${props.artifactOpen ? "active" : ""}`}
             onClick={props.onToggleArtifact}
-            aria-label="Toggle artifact panel"
+            aria-label="Toggle the side panel"
             aria-pressed={props.artifactOpen}
           >
             <PanelRight aria-hidden size={16} />

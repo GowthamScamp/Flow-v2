@@ -13,7 +13,7 @@
 import { expect, test } from "@playwright/test";
 import path from "node:path";
 import { mkdir, writeFile } from "node:fs/promises";
-import { api, ensureSeeded, openApp, sendPrompt } from "../support/app";
+import { api, ensureSeeded, openApp, openPanelTab, sendPrompt } from "../support/app";
 
 function workspacePath(): string {
   const runDir = process.env.E2E_RUN_DIR;
@@ -228,11 +228,7 @@ test.describe("performance", () => {
     );
     await page.goto(`/coding/${session.id}`);
     await page.locator("textarea.composer-input").waitFor();
-    const tabs = page.getByRole("tablist", { name: "Artifact views" });
-    if (!(await tabs.isVisible().catch(() => false))) {
-      await page.getByRole("button", { name: "Toggle artifact panel" }).click();
-    }
-    await tabs.getByRole("tab", { name: /^Graph/ }).click();
+    await openPanelTab(page, "Graph");
     const canvas = page.locator(".artifact-panel canvas").first();
     await canvas.waitFor({ timeout: 60_000 });
     // A repository this size opens on Areas, a couple of dozen dots. The cap is

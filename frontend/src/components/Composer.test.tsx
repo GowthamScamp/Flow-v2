@@ -461,7 +461,7 @@ describe("Composer", () => {
     const box = container.querySelector(".composer-row");
 
     expect(box).toContainElement(screen.getByRole("textbox", { name: "Message" }));
-    expect(box).toContainElement(screen.getByRole("button", { name: "Attach files" }));
+    expect(box).toContainElement(screen.getByRole("button", { name: "Add files and options" }));
     expect(box).toContainElement(screen.getByRole("button", { name: "Send" }));
   });
 });

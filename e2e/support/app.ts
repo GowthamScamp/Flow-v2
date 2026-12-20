@@ -181,11 +181,40 @@ export async function ensureSeeded(
  * asked, and these seeds want a thinking block on screen to audit.
  */
 export async function turnOnThinking(page: Page): Promise<void> {
-  // Exact: a starter suggestion on an empty conversation can contain "Think".
-  const toggle = page.getByRole("button", { name: "Think", exact: true });
-  await toggle.waitFor();
-  if ((await toggle.getAttribute("aria-pressed")) !== "true") await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  // The switch is in the composer's ＋ panel; while it is on, a Think chip
+  // shows beside ＋. Exact: a starter idea on a new task can contain "Think".
+  const chip = page.getByRole("button", { name: "Think", exact: true });
+  const plus = page.getByRole("button", { name: "Add files and options" });
+  await plus.waitFor();
+  if ((await chip.getAttribute("aria-pressed").catch(() => null)) === "true") return;
+  await plus.click();
+  const toggle = page.getByRole("switch", { name: "Thinking" });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("Escape");
+  await expect(chip).toHaveAttribute("aria-pressed", "true");
+}
+
+const OUTPUT_VIEWS = new Set(["Report", "Sources", "Canvas"]);
+
+/**
+ * Open a tab of the side panel -- Steps, Outputs, In use, and Code's Changes,
+ * Files and Graph -- or one of Outputs' views (Report, Sources, Canvas),
+ * opening the panel first when it is closed.
+ */
+export async function openPanelTab(page: Page, name: string): Promise<void> {
+  const tabs = page.getByRole("tablist", { name: "Task details" });
+  if (!(await tabs.isVisible().catch(() => false))) {
+    await page.getByRole("button", { name: "Toggle the side panel" }).click();
+  }
+  const output = OUTPUT_VIEWS.has(name);
+  await tabs.getByRole("tab", { name: new RegExp(`^${output ? "Outputs" : name}`) }).click();
+  if (!output) return;
+  // With one kind of output there are no views to choose: Outputs shows it.
+  const views = page.getByRole("tablist", { name: "Outputs" });
+  if (await views.isVisible().catch(() => false)) {
+    await views.getByRole("tab", { name: new RegExp(`^${name}`) }).click();
+  }
 }
 
 /** Send one prompt from the composer and wait until the run has finished. */

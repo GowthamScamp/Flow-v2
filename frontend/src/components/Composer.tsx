@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowUp, FileCode, Library, Loader2, Paperclip, Pencil, Plus, Square } from "lucide-react";
+import { ArrowUp, FileCode, Library, Loader2, Paperclip, Pencil, Square } from "lucide-react";
 import { toBase64 } from "../api/base64";
 import { backend } from "../api/client";
 import { useSession } from "../store/session";
@@ -11,8 +11,9 @@ import type { AttachmentInfo } from "../ws/events";
 import { AttachmentChip } from "./MessageControls";
 import { FollowupQueue } from "./FollowupQueue";
 import { useFollowups } from "../store/followups";
-import { ThinkToggle } from "./ThinkToggle";
-import { WebSearchMenu } from "./WebSearchMenu";
+import { ComposerMenu } from "./ComposerMenu";
+import { ThinkToggle, useThinkToggle } from "./ThinkToggle";
+import { useWebSearchChoice, WebSearchMenu } from "./WebSearchMenu";
 import {
   applyMention,
   completedMentions,
@@ -127,6 +128,8 @@ export function Composer({
   const sessionId = useSession((s) => s.sessionId);
   const transportEnabled = useSession((s) => s.transportEnabled);
   const mode = useSession((s) => s.mode);
+  const { on: thinkOn } = useThinkToggle();
+  const { value: webValue } = useWebSearchChoice();
   const steerResearch = useSession((s) => s.steerResearch);
   const steerAgent = useSession((s) => s.steerAgent);
   const enqueueFollowUp = useFollowups((s) => s.enqueue);
@@ -765,19 +768,14 @@ export function Composer({
             the right, the way Claude's composer reads. Every state of every
             control keeps the same box, so nothing moves as they change. */}
         <div className="composer-actions">
+          {/* ＋ holds attaching and every choice about how the next message
+              is worked on. A choice that is not on its default shows here as
+              a chip, so what will happen is always in view. */}
           <div className="composer-tools">
-            <button
-              type="button"
-              className="composer-tool"
-              onClick={() => fileRef.current?.click()}
-              title="Attach images, PDFs or text files (or paste or drop them here)"
-              aria-label="Attach files"
-            >
-              <Plus aria-hidden size={17} />
-            </button>
-            <ThinkToggle />
-            <WebSearchMenu />
-            {!busy && <ResearchChip />}
+            <ComposerMenu onAttach={() => fileRef.current?.click()} />
+            {thinkOn && <ThinkToggle />}
+            {webValue !== "ask" && <WebSearchMenu />}
+            {mode === "research" && !busy && <ResearchChip />}
             {mode === "research" && !busy && <ResearchOptions />}
           </div>
           <div className="composer-submit">

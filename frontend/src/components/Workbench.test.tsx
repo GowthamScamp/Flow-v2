@@ -408,3 +408,48 @@ describe("Workbench sidebar wiring", () => {
     expect(startConversation).not.toHaveBeenCalled();
   });
 });
+
+/**
+ * The side panel opens by itself once per task: the first time, during a run,
+ * that the task makes a plan or an output (UX.md §3). Never again in that
+ * task, and never while reading an old one.
+ */
+describe("Workbench side panel", () => {
+  const step = { id: "1", title: "Look at the files", status: "in_progress" } as never;
+
+  beforeEach(() => {
+    useApp.setState({ sidebarOpen: true, artifactOpen: false, runtimeOpen: false });
+    useSession.setState({
+      connect: vi.fn(),
+      setTransportEnabled: vi.fn(),
+      startConversation,
+      timeline: [],
+      artifacts: [],
+      plan: [],
+      sessionId: "s1",
+      connected: true,
+      busy: true,
+    });
+    vi.spyOn(backend, "git").mockResolvedValue({ branch: "main" } as never);
+  });
+
+  it("opens on Steps when a running task makes its plan, and only the first time", () => {
+    renderWorkbench({ requestedSessionId: "s1", path: "/coding/s1" });
+    expect(useApp.getState().artifactOpen).toBe(false);
+
+    act(() => useSession.setState({ plan: [step] }));
+    expect(useApp.getState().artifactOpen).toBe(true);
+    expect(useApp.getState().artifactTab).toBe("plan");
+
+    act(() => useApp.getState().setArtifactOpen(false));
+    act(() => useSession.setState({ plan: [step, { ...(step as object), id: "2" } as never] }));
+    expect(useApp.getState().artifactOpen).toBe(false);
+  });
+
+  it("stays closed when an old task with a plan is opened to read", () => {
+    useSession.setState({ busy: false, plan: [step] });
+    renderWorkbench({ requestedSessionId: "s1", path: "/coding/s1" });
+
+    expect(useApp.getState().artifactOpen).toBe(false);
+  });
+});

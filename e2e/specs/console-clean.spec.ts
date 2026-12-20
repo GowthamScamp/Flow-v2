@@ -17,6 +17,7 @@ import path from "node:path";
 import {
   ensureSeeded,
   openApp,
+  openPanelTab,
   sendPrompt,
   turnOnThinking,
   waitForRunToFinish,
@@ -43,14 +44,6 @@ async function visit(page: Page, route: string): Promise<void> {
   await page.locator("#root *").first().waitFor();
 }
 
-async function openTab(page: Page, name: string): Promise<void> {
-  const tab = page.getByRole("tab", { name: new RegExp(`^${name}`) });
-  if (!(await tab.isVisible())) {
-    await page.getByRole("button", { name: "Toggle artifact panel" }).click();
-  }
-  await tab.click();
-}
-
 test("the main flows run without a console error or warning", async ({ browser, request }) => {
   test.setTimeout(360_000);
   const runDir = process.env.E2E_RUN_DIR;
@@ -73,12 +66,14 @@ test("the main flows run without a console error or warning", async ({ browser, 
     await approval.waitFor({ timeout: 30_000 });
     await approval.getByRole("button", { name: "Approve", exact: true }).click();
     await waitForRunToFinish(page);
-    for (const tab of ["Plan", "Files", "Changes", "Graph", "Trace"]) await openTab(page, tab);
+    for (const tab of ["Steps", "Files", "Changes", "Graph", "In use"]) {
+      await openPanelTab(page, tab);
+    }
 
     await visit(page, "/work/new?research=1");
     await sendPrompt(page, "What is example.com used for?");
     await waitForRunToFinish(page, 120_000);
-    for (const tab of ["Sources", "Report"]) await openTab(page, tab);
+    for (const tab of ["Sources", "Report"]) await openPanelTab(page, tab);
 
     for (const section of SETTINGS) {
       await visit(page, `/?settings=${section}`);

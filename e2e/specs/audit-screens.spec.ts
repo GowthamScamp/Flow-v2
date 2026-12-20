@@ -19,6 +19,7 @@ import path from "node:path";
 import {
   api,
   openApp,
+  openPanelTab,
   seedConfiguration,
   sendPrompt,
   turnOnThinking,
@@ -194,14 +195,6 @@ async function settle(page: Page, route: string): Promise<void> {
   await page.locator("#root *").first().waitFor();
 }
 
-async function openTab(page: Page, name: string): Promise<void> {
-  const tab = page.getByRole("tab", { name: new RegExp(`^${name}`) });
-  if (!(await tab.isVisible().catch(() => false))) {
-    await page.getByRole("button", { name: "Toggle artifact panel" }).click();
-  }
-  await tab.click();
-}
-
 test.describe("screenshot and console audit", () => {
   for (const size of SIZES) {
     for (const scheme of SCHEMES) {
@@ -279,26 +272,33 @@ test.describe("screenshot and console audit", () => {
         const shot = (screen: string, act: () => Promise<void>) => recorder.shot(screen, act);
 
         try {
-          await shot("01-landing", () => settle(page, "/"));
-          await shot("02-work-home", () => settle(page, "/work"));
-          await shot("03-coding-home", () => settle(page, "/coding"));
+          // `/` and the two mode routes open a new task: there is no opening
+          // page or mode home (2026-12-20).
+          await shot("01-new-task", () => settle(page, "/"));
+          await shot("02-new-work-task", () => settle(page, "/work"));
+          await shot("03-new-code-session", () => settle(page, "/coding"));
+          await shot("04-all-tasks", async () => {
+            await settle(page, "/work/new?view=tasks");
+            await page.getByRole("heading", { name: "All tasks" }).waitFor();
+          });
 
           await shot("05-chat-conversation", async () => {
             await settle(page, sessions.chat);
             await page.locator(".markdown-message").first().waitFor();
           });
-          await shot("06-chat-library", () => openTab(page, "Library"));
+          await shot("06-chat-in-use", () => openPanelTab(page, "In use"));
 
           await shot("07-coding-conversation", () => settle(page, sessions.coding));
-          for (const [index, tab] of ["Plan", "Files", "Changes", "Graph", "Trace"].entries()) {
-            await shot(`${String(8 + index).padStart(2, "0")}-coding-${tab.toLowerCase()}`, () =>
-              openTab(page, tab),
+          for (const [index, tab] of ["Steps", "Files", "Changes", "Graph", "In use"].entries()) {
+            const slug = tab.toLowerCase().replace(" ", "-");
+            await shot(`${String(8 + index).padStart(2, "0")}-coding-${slug}`, () =>
+              openPanelTab(page, tab),
             );
           }
 
           await shot("13-research-conversation", () => settle(page, sessions.research));
-          await shot("14-research-sources", () => openTab(page, "Sources"));
-          await shot("15-research-report", () => openTab(page, "Report"));
+          await shot("14-research-sources", () => openPanelTab(page, "Sources"));
+          await shot("15-research-report", () => openPanelTab(page, "Report"));
 
           for (const [index, section] of SETTINGS.entries()) {
             await shot(`${20 + index}-settings-${section}`, async () => {

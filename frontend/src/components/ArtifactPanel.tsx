@@ -5,19 +5,21 @@ import {
   FileCode2,
   Files,
   FlaskConical,
+  FolderGit2,
+  Layers,
   LoaderCircle,
   ListChecks,
   Microscope,
-  Library,
   Network,
+  PackageOpen,
   PenSquare,
-  TerminalSquare,
   X,
   type LucideIcon,
 } from "lucide-react";
 import type { Bootstrap } from "../api/types";
 import { useApp, type ArtifactTab } from "../store/app";
 import { isProblem, useSession } from "../store/session";
+import { CapabilityChips } from "./CapabilityChips";
 import { CheckpointWorkspace } from "./CheckpointWorkspace";
 import { CodeWorkspace } from "./CodeWorkspace";
 import { GraphPanel } from "./GraphPanel";
@@ -32,16 +34,49 @@ const CanvasPanel = lazy(() => import("./CanvasPanel"));
 
 type WorkspaceProfile = Bootstrap["workspaces"][number];
 
-const TAB_META: Record<ArtifactTab, { label: string; icon: LucideIcon }> = {
-  plan: { label: "Plan", icon: ListChecks },
-  files: { label: "Files", icon: Files },
+/**
+ * The rail's tabs. Steps, Outputs and In use are always there, in that
+ * order, in every task, so they are where the eye expects them (UX.md §3);
+ * Code adds its repository views after them.
+ */
+export type RailGroup = "steps" | "outputs" | "inuse" | "changes" | "files" | "graph";
+
+const GROUP_META: Record<RailGroup, { label: string; icon: LucideIcon }> = {
+  steps: { label: "Steps", icon: ListChecks },
+  outputs: { label: "Outputs", icon: PackageOpen },
+  inuse: { label: "In use", icon: Layers },
   changes: { label: "Changes", icon: FileCode2 },
+  files: { label: "Files", icon: Files },
   graph: { label: "Graph", icon: Network },
-  library: { label: "Library", icon: Library },
-  sources: { label: "Sources", icon: FlaskConical },
+};
+
+/** Which tab shows each view the rest of the app can ask for. */
+export const GROUP_OF: Record<ArtifactTab, RailGroup> = {
+  plan: "steps",
+  output: "steps",
+  canvas: "outputs",
+  report: "outputs",
+  sources: "outputs",
+  library: "inuse",
+  changes: "changes",
+  files: "files",
+  graph: "graph",
+};
+
+/** The view a tab opens on when it is chosen by its own name. */
+const FIRST_VIEW: Record<RailGroup, ArtifactTab> = {
+  steps: "plan",
+  outputs: "canvas",
+  inuse: "library",
+  changes: "changes",
+  files: "files",
+  graph: "graph",
+};
+
+const OUTPUT_META: Record<"canvas" | "report" | "sources", { label: string; icon: LucideIcon }> = {
   report: { label: "Report", icon: Microscope },
+  sources: { label: "Sources", icon: FlaskConical },
   canvas: { label: "Canvas", icon: PenSquare },
-  output: { label: "Trace", icon: TerminalSquare },
 };
 
 const AGENT_STATE_LABEL: Record<string, string> = {
@@ -54,11 +89,10 @@ const AGENT_STATE_LABEL: Record<string, string> = {
 };
 
 /**
- * One contextual panel for plans, artifacts, and the complete tool trace.
- * Command/test streams also appear in the dedicated runtime panel below.
- *
- * Tabs are contextual: a tab exists only when the run has produced something
- * for it, so an empty session shows Plan alone rather than six dead headings.
+ * The right rail: what this task is doing and has done (Steps), what it has
+ * made (Outputs), and what it is working with (In use). Code adds Changes,
+ * Files and Graph. Command and test streams also appear in Code's runtime
+ * panel below the conversation.
  */
 export function ArtifactPanel({
   workspace,
@@ -78,105 +112,179 @@ export function ArtifactPanel({
   const artifacts = useSession((state) => state.artifacts);
   const [sourceId, setSourceId] = useState<string | null>(null);
 
-  const tools = useMemo(() => timeline.filter((item) => item.kind === "tool"), [timeline]);
   const errors = useMemo(() => timeline.filter(isProblem), [timeline]);
   const checkpoints = artifacts.filter((item) => item.kind === "file_checkpoint");
   const hasCanvas = artifacts.some((item) => item.kind === "canvas");
-  const research = mode === "research";
+  const coding = mode === "coding";
+  // A Work task (and a 2.x chat) reads the document library; Code reads its
+  // repository instead.
+  const readsLibrary = mode === "work" || mode === "chat" || mode === "research";
 
-  const available = useMemo<ArtifactTab[]>(() => {
-    // A Work task (a 2.x chat) has no plan tool, workspace, or checkpoints.
-    // Its surface is the document library the assistant can search, plus the
-    // trace of any retrieval it ran.
-    if (mode === "work" || mode === "chat") {
-      const chatTabs: ArtifactTab[] = ["library"];
-      if (hasCanvas) chatTabs.push("canvas");
-      if (tools.length || errors.length) chatTabs.push("output");
-      return chatTabs;
-    }
-    const list: ArtifactTab[] = ["plan"];
-    // Research never reads or writes the workspace, so its file tree there
-    // was a coding surface with nothing to do with the conversation.
-    const coding = mode === "coding";
-    if (workspace && coding) list.push("files");
-    if (checkpoints.length) list.push("changes");
-    if (workspace && coding) list.push("graph");
-    if (research && sessionId) list.push("sources", "report");
+  /** What this task has made, newest kind first. */
+  const outputViews = useMemo(() => {
+    const list: ("canvas" | "report" | "sources")[] = [];
+    if (mode === "research" && sessionId) list.push("report", "sources");
     if (hasCanvas) list.push("canvas");
-    if (tools.length || errors.length) list.push("output");
     return list;
-  }, [
-    checkpoints.length,
-    errors.length,
-    hasCanvas,
-    mode,
-    research,
-    sessionId,
-    tools.length,
-    workspace,
-  ]);
+  }, [hasCanvas, mode, sessionId]);
 
-  // Keep the selection valid when a run ends or the workspace changes.
+  const groups = useMemo<RailGroup[]>(() => {
+    const list: RailGroup[] = ["steps", "outputs", "inuse"];
+    if (coding && checkpoints.length) list.push("changes");
+    if (coding && workspace) list.push("files", "graph");
+    return list;
+  }, [checkpoints.length, coding, workspace]);
+
+  // Keep the selection on a tab this task has, when a run ends or the
+  // workspace changes.
   useEffect(() => {
-    if (!available.includes(tab)) setTab(available[0]);
-  }, [available, setTab, tab]);
+    if (!groups.includes(GROUP_OF[tab])) setTab(FIRST_VIEW[groups[0]]);
+  }, [groups, setTab, tab]);
 
-  const active = available.includes(tab) ? tab : available[0];
+  const activeGroup = groups.includes(GROUP_OF[tab]) ? GROUP_OF[tab] : groups[0];
+  const outputView =
+    activeGroup === "outputs"
+      ? (outputViews.find((view) => view === tab) ?? outputViews[0] ?? null)
+      : null;
 
   // "Show in graph" anywhere in the workbench brings the Graph tab forward;
   // the map then applies the request itself.
   const graphFocus = useCodeGraphLive((state) => state.focus);
   useEffect(() => {
-    if (graphFocus && available.includes("graph")) setTab("graph");
-  }, [available, graphFocus, setTab]);
+    if (graphFocus && groups.includes("graph")) setTab("graph");
+  }, [groups, graphFocus, setTab]);
+
+  function choose(group: RailGroup): void {
+    if (group === "outputs") {
+      setTab(outputViews[0] ?? "canvas");
+      return;
+    }
+    setTab(FIRST_VIEW[group]);
+  }
 
   return (
-    <aside className="artifact-panel" aria-label="Artifacts">
+    <aside className="artifact-panel" aria-label="Task details">
       <div className="artifact-tabs">
-        <div className="artifact-tab-list" role="tablist" aria-label="Artifact views">
-          {available.map((item) => {
-            const Icon = TAB_META[item].icon;
+        <div className="artifact-tab-list" role="tablist" aria-label="Task details">
+          {groups.map((group) => {
+            const Icon = GROUP_META[group].icon;
             const count =
-              item === "output" ? errors.length : item === "changes" ? checkpoints.length : 0;
+              group === "steps"
+                ? errors.length
+                : group === "changes"
+                  ? checkpoints.length
+                  : group === "outputs"
+                    ? outputViews.length
+                    : 0;
             return (
               <button
-                key={item}
+                key={group}
                 role="tab"
-                id={`artifact-tab-${item}`}
-                aria-controls={`artifact-panel-${item}`}
-                aria-selected={active === item}
-                tabIndex={active === item ? 0 : -1}
-                className={active === item ? "active" : ""}
-                onClick={() => setTab(item)}
+                id={`artifact-tab-${group}`}
+                aria-controls={`artifact-panel-${group}`}
+                aria-selected={activeGroup === group}
+                tabIndex={activeGroup === group ? 0 : -1}
+                className={activeGroup === group ? "active" : ""}
+                onClick={() => choose(group)}
                 onKeyDown={handleTabKeyDown}
               >
                 <Icon aria-hidden size={13} strokeWidth={1.8} />
-                {TAB_META[item].label}
+                {GROUP_META[group].label}
                 {count > 0 && (
-                  <span className={`panel-count ${item === "output" ? "alert" : ""}`}>{count}</span>
+                  <span className={`panel-count ${group === "steps" ? "alert" : ""}`}>{count}</span>
                 )}
               </button>
             );
           })}
         </div>
         {onClose && (
-          <button className="artifact-close" onClick={onClose} aria-label="Close artifact panel">
+          <button className="artifact-close" onClick={onClose} aria-label="Close the side panel">
             <X aria-hidden size={14} />
           </button>
         )}
       </div>
 
-      {active === "plan" && (
+      {activeGroup === "steps" && (
         <div
           className="artifact-body padded"
           role="tabpanel"
-          id="artifact-panel-plan"
-          aria-labelledby="artifact-tab-plan"
+          id="artifact-panel-steps"
+          aria-labelledby="artifact-tab-steps"
         >
           <PlanTab />
+          <OutputTab />
         </div>
       )}
-      {active === "files" && (
+      {activeGroup === "outputs" && (
+        <div
+          className="artifact-body rail-outputs"
+          role="tabpanel"
+          id="artifact-panel-outputs"
+          aria-labelledby="artifact-tab-outputs"
+        >
+          {outputViews.length > 1 && (
+            <div className="rail-subtabs" role="tablist" aria-label="Outputs">
+              {outputViews.map((view) => {
+                const Icon = OUTPUT_META[view].icon;
+                return (
+                  <button
+                    key={view}
+                    role="tab"
+                    id={`artifact-tab-${view}`}
+                    aria-selected={outputView === view}
+                    tabIndex={outputView === view ? 0 : -1}
+                    className={outputView === view ? "active" : ""}
+                    onClick={() => setTab(view)}
+                    onKeyDown={handleTabKeyDown}
+                  >
+                    <Icon aria-hidden size={12} strokeWidth={1.8} />
+                    {OUTPUT_META[view].label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {outputView === null && (
+            <div className="panel-empty">
+              <strong>Nothing made yet</strong>
+              <span>
+                Reports, drafts opened in the canvas and other things this task makes appear here.
+              </span>
+            </div>
+          )}
+          {(outputView === "sources" || outputView === "report") && (
+            <ResearchWorkspace
+              view={outputView}
+              sessionId={sessionId}
+              selectedSourceId={sourceId}
+              onOpenSource={(next) => {
+                setSourceId(next);
+                setTab("sources");
+              }}
+            />
+          )}
+          {outputView === "canvas" && (
+            <Suspense fallback={<p role="status">Opening canvas…</p>}>
+              <CanvasPanel />
+            </Suspense>
+          )}
+        </div>
+      )}
+      {activeGroup === "inuse" && (
+        <div
+          className="artifact-body padded"
+          role="tabpanel"
+          id="artifact-panel-inuse"
+          aria-labelledby="artifact-tab-inuse"
+        >
+          <InUseTab
+            workspace={coding ? workspace : undefined}
+            readsLibrary={readsLibrary}
+            onOpenSettings={onOpenSettings}
+          />
+        </div>
+      )}
+      {activeGroup === "files" && (
         <div
           className="artifact-body"
           role="tabpanel"
@@ -186,7 +294,7 @@ export function ArtifactPanel({
           <CodeWorkspace workspace={workspace} />
         </div>
       )}
-      {active === "changes" && (
+      {activeGroup === "changes" && (
         <div
           className="artifact-body"
           role="tabpanel"
@@ -196,7 +304,7 @@ export function ArtifactPanel({
           <CheckpointWorkspace sessionId={sessionId} />
         </div>
       )}
-      {active === "graph" && workspace && (
+      {activeGroup === "graph" && workspace && (
         <div
           className="artifact-body padded"
           role="tabpanel"
@@ -216,66 +324,68 @@ export function ArtifactPanel({
           />
         </div>
       )}
-      {active === "library" && (
-        <div
-          className="artifact-body padded"
-          role="tabpanel"
-          id="artifact-panel-library"
-          aria-labelledby="artifact-tab-library"
-        >
-          <LibraryPanel onOpenSettings={onOpenSettings} />
-        </div>
-      )}
-      {(active === "sources" || active === "report") && (
-        <div
-          className="artifact-body"
-          role="tabpanel"
-          id={`artifact-panel-${active}`}
-          aria-labelledby={`artifact-tab-${active}`}
-        >
-          <ResearchWorkspace
-            view={active}
-            sessionId={sessionId}
-            selectedSourceId={sourceId}
-            onOpenSource={(next) => {
-              setSourceId(next);
-              setTab("sources");
-            }}
-          />
-        </div>
-      )}
-      {active === "canvas" && (
-        <div
-          className="artifact-body"
-          role="tabpanel"
-          id="artifact-panel-canvas"
-          aria-labelledby="artifact-tab-canvas"
-        >
-          <Suspense fallback={<p role="status">Opening canvas…</p>}>
-            <CanvasPanel />
-          </Suspense>
-        </div>
-      )}
-      {active === "output" && (
-        <div
-          className="artifact-body padded"
-          role="tabpanel"
-          id="artifact-panel-output"
-          aria-labelledby="artifact-tab-output"
-        >
-          <OutputTab />
-        </div>
-      )}
     </aside>
   );
 }
 
-/** The agent's checklist, plus the run status that used to have no home.
- * Usage is read in Settings → Usage, not beside the conversation. */
+/**
+ * What this task works with: where it reads and writes, the model and the
+ * services behind it, and -- in Work -- the documents it can search.
+ */
+function InUseTab({
+  workspace,
+  readsLibrary,
+  onOpenSettings,
+}: {
+  workspace: WorkspaceProfile | undefined;
+  readsLibrary: boolean;
+  onOpenSettings?: (section: string) => void;
+}) {
+  const adapters = useSession((state) => state.adapters);
+  return (
+    <div className="rail-inuse">
+      {workspace && (
+        <section>
+          <h3>Folder</h3>
+          <p className="rail-inuse-folder">
+            <FolderGit2 aria-hidden size={14} />
+            <span>
+              <strong>{workspace.name}</strong>
+              <small>{workspace.path}</small>
+            </span>
+          </p>
+        </section>
+      )}
+      <section>
+        <h3>Model and tools</h3>
+        <CapabilityChips onOpenSettings={onOpenSettings} />
+        {adapters && (
+          <dl className="run-status-list run-status-adapters">
+            <AdapterRow name="Model" value={adapters.llm} live={adapters.llm !== "mock"} />
+            <AdapterRow name="Search" value={adapters.search} live={adapters.search !== "mock"} />
+            <AdapterRow
+              name="Sandbox"
+              value={adapters.sandbox}
+              live={adapters.sandbox !== "local"}
+            />
+            <AdapterRow name="Memory" value={adapters.memory} live={adapters.memory !== "none"} />
+          </dl>
+        )}
+      </section>
+      {/* The library carries its own heading. */}
+      {readsLibrary && (
+        <section>
+          <LibraryPanel onOpenSettings={onOpenSettings} />
+        </section>
+      )}
+    </div>
+  );
+}
+
+/** The agent's checklist and where the run is now. */
 function PlanTab() {
   const plan = useSession((state) => state.plan);
   const agentState = useSession((state) => state.agentState);
-  const adapters = useSession((state) => state.adapters);
   const busy = useSession((state) => state.busy);
 
   return (
@@ -296,22 +406,6 @@ function PlanTab() {
             </div>
           </dl>
         </div>
-
-        {adapters && (
-          <div>
-            <h3>Adapters</h3>
-            <dl className="run-status-list run-status-adapters">
-              <AdapterRow name="Model" value={adapters.llm} live={adapters.llm !== "mock"} />
-              <AdapterRow name="Search" value={adapters.search} live={adapters.search !== "mock"} />
-              <AdapterRow
-                name="Sandbox"
-                value={adapters.sandbox}
-                live={adapters.sandbox !== "local"}
-              />
-              <AdapterRow name="Memory" value={adapters.memory} live={adapters.memory !== "none"} />
-            </dl>
-          </div>
-        )}
       </div>
     </>
   );
@@ -341,10 +435,10 @@ function OutputTab() {
   if (!tools.length && !errors.length) {
     return (
       <div className="panel-empty">
-        <strong>No tool trace yet</strong>
+        <strong>Nothing has run yet</strong>
         <span>
-          Tool calls, streamed command output, and errors are recorded here. Commands run under the
-          approval posture — this is not an unrestricted host shell.
+          Each step the agent takes -- files read, searches, commands and their output -- is
+          recorded here as it happens.
         </span>
       </div>
     );
@@ -352,6 +446,7 @@ function OutputTab() {
 
   return (
     <div className="panel-output-list">
+      <h3 className="rail-section-title">What ran</h3>
       {errors.map((item) => (
         <div key={item.id} className="problem-row">
           <CircleX aria-hidden size={13} />

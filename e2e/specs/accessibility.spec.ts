@@ -17,6 +17,7 @@ import path from "node:path";
 import {
   ensureSeeded,
   openApp,
+  openPanelTab,
   sendPrompt,
   turnOnThinking,
   waitForRunToFinish,
@@ -69,15 +70,6 @@ function workspacePath(): string {
 async function settle(page: Page, route: string): Promise<void> {
   await page.goto(route);
   await page.locator("#root *").first().waitFor();
-}
-
-/** Opens an artifact tab; tabs exist only when the run produced something for them. */
-async function openTab(page: Page, name: string): Promise<void> {
-  const tabs = page.getByRole("tablist", { name: "Artifact views" });
-  if (!(await tabs.isVisible().catch(() => false))) {
-    await page.getByRole("button", { name: "Toggle artifact panel" }).click();
-  }
-  await tabs.getByRole("tab", { name: new RegExp(`^${name}`) }).click();
 }
 
 async function scan(page: Page, scheme: Scheme, screen: string): Promise<Finding[]> {
@@ -170,11 +162,11 @@ test.describe("accessibility", () => {
         await settle(page, sessions.chat);
         await page.locator(".markdown-message").first().waitFor();
       });
-      await check("chat-library", () => openTab(page, "Library"));
+      await check("chat-in-use", () => openPanelTab(page, "In use"));
 
       await check("coding-conversation", () => settle(page, sessions.coding));
-      for (const tab of ["Plan", "Files", "Changes", "Graph", "Trace"]) {
-        await check(`coding-${tab.toLowerCase()}`, () => openTab(page, tab));
+      for (const tab of ["Steps", "Files", "Changes", "Graph", "In use"]) {
+        await check(`coding-${tab.toLowerCase().replace(" ", "-")}`, () => openPanelTab(page, tab));
       }
       await check("coding-code-map", async () => {
         await page.getByRole("button", { name: "Open the code map" }).click();
@@ -189,8 +181,8 @@ test.describe("accessibility", () => {
       await page.keyboard.press("Escape");
 
       await check("research-conversation", () => settle(page, sessions.research));
-      await check("research-sources", () => openTab(page, "Sources"));
-      await check("research-report", () => openTab(page, "Report"));
+      await check("research-sources", () => openPanelTab(page, "Sources"));
+      await check("research-report", () => openPanelTab(page, "Report"));
 
       for (const section of SETTINGS) {
         await check(`settings-${section}`, async () => {

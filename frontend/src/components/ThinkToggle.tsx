@@ -18,11 +18,11 @@ import { toast } from "../store/toasts";
 // land the other way round and reopen the conversation with the wrong choice.
 let saving: Promise<void> = Promise.resolve();
 
-export function ThinkToggle() {
+/** Whether Think can be switched here, whether it is on, and the switch. */
+export function useThinkToggle(): { visible: boolean; on: boolean; toggle: () => Promise<void> } {
   const model = useConversationModel();
   const sessionId = useSession((state) => state.sessionId);
-  if (!model.canThink) return null;
-  const on = thinkingOn(model, Boolean(sessionId));
+  const on = model.canThink && thinkingOn(model, Boolean(sessionId));
 
   async function toggle() {
     const next = !on;
@@ -52,6 +52,14 @@ export function ThinkToggle() {
     });
     await saving;
   }
+
+  return { visible: model.canThink, on, toggle };
+}
+
+/** The Think chip beside ＋ (shown while it is on; ＋ holds the switch). */
+export function ThinkToggle() {
+  const { visible, on, toggle } = useThinkToggle();
+  if (!visible) return null;
 
   return (
     <button

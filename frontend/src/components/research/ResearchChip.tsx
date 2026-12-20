@@ -17,14 +17,19 @@ export type ResearchChoice = "off" | "standard" | "deep";
  * draft that is simply this task changing; with a conversation under way the
  * menu says so first.
  */
-export function ResearchChip() {
+/** Research's choice (Off, Standard, Deep) and how to change it. */
+export function useResearchChoice(): {
+  visible: boolean;
+  value: ResearchChoice;
+  choices: MenuChoice<ResearchChoice>[];
+  choose: (next: ResearchChoice) => void;
+} {
   const mode = useSession((state) => state.mode);
   const started = useSession((state) => state.sessionId !== null || state.timeline.length > 0);
   const chosen = useResearchRun((state) => state.mode);
   const format = useResearchRun((state) => state.format);
   const setMode = useResearchRun((state) => state.setMode);
   const defaultMode = useApp((state) => state.bootstrap?.settings.research.default_preset);
-  if (mode !== "work" && mode !== "research") return null;
 
   const depth = effectiveChoice(
     { mode: chosen, format },
@@ -54,6 +59,14 @@ export function ResearchChip() {
     setMode(next);
     if (mode === "work") requestNewItem("research");
   }
+
+  return { visible: mode === "work" || mode === "research", value, choices, choose };
+}
+
+/** The Research chip beside ＋, on a task that researches. */
+export function ResearchChip() {
+  const { visible, value, choices, choose } = useResearchChoice();
+  if (!visible) return null;
 
   return (
     <MenuButton

@@ -24,7 +24,6 @@ import { isProblem, useSession } from "../store/session";
 import { PLAN_APPROVED_PROMPT, PlanApprovalCard } from "./PlanApprovalCard";
 import { toast } from "../store/toasts";
 import { ArtifactPanel } from "./ArtifactPanel";
-import { CapabilityChips } from "./CapabilityChips";
 import { CommandPalette } from "./CommandPalette";
 import { useConfirm } from "./ConfirmDialog";
 import { Conversation } from "./Conversation";
@@ -294,6 +293,25 @@ export function Workbench({
   useEffect(() => {
     if (sessionId) rememberModeSession(requestedMode, sessionId);
   }, [requestedMode, sessionId]);
+
+  // The side panel opens by itself once per task: the first time, during a
+  // run, that the task makes a plan or an output. Never again in that task,
+  // and never while reading an old one (UX.md §3: panels do not open in the
+  // middle of reading). Below the compact width it would cover the
+  // conversation, so there it waits to be asked for.
+  const planCount = useSession((state) => state.plan.length);
+  const outputKind = useSession(
+    (state) => state.artifacts.find((item) => item.kind !== "file_checkpoint")?.kind ?? null,
+  );
+  const autoOpened = useRef(new Set<string>());
+  useEffect(() => {
+    if (compact || !busy || !sessionId || autoOpened.current.has(sessionId)) return;
+    if (!planCount && !outputKind) return;
+    autoOpened.current.add(sessionId);
+    const app = useApp.getState();
+    if (app.artifactOpen) return;
+    app.setArtifactTab(planCount ? "plan" : outputKind === "canvas" ? "canvas" : "report");
+  }, [busy, compact, outputKind, planCount, sessionId]);
 
   // Below the compact width the artifact panel covers the conversation. It must
   // never be what a newly opened conversation shows, so close it whenever the
@@ -653,6 +671,9 @@ export function Workbench({
     />
   );
   const conversationWorkspaceId = requestedMode === "coding" ? workspace?.id : undefined;
+  // The side panel's share of the work area: about 360px beside a 1280px
+  // window's sidebar, and wider in Code, whose six tabs need the room.
+  const railSize = requestedMode === "coding" ? 40 : 34;
 
   const center = projectViewId ? (
     <ProjectView
@@ -742,9 +763,14 @@ export function Workbench({
     </div>
   ) : (
     <PanelGroup autoSaveId="flow:artifact-layout" className="work-area" direction="horizontal">
-      {/* Complements the 38 the artifacts panel takes when it is open. A
-          group's sizes must total 100, so alone it takes the whole width. */}
-      <Panel id="conversation" order={1} defaultSize={artifactOpen ? 62 : 100} minSize={30}>
+      {/* Complements the side panel's `railSize` when it is open. A group's
+          sizes must total 100, so alone it takes the whole width. */}
+      <Panel
+        id="conversation"
+        order={1}
+        defaultSize={artifactOpen ? 100 - railSize : 100}
+        minSize={30}
+      >
         <section className="center-surface">
           <ErrorBoundary panel name={`This ${noun.one}`}>
             {center}
@@ -754,7 +780,7 @@ export function Workbench({
       {artifactOpen && (
         <>
           <ResizeHandle />
-          <Panel id="artifacts" order={2} defaultSize={38} minSize={22} maxSize={70}>
+          <Panel id="artifacts" order={2} defaultSize={railSize} minSize={24} maxSize={60}>
             <ErrorBoundary panel name="Artifacts">
               <ArtifactPanel workspace={workspace} mode={mode} onOpenSettings={onOpenSettings} />
             </ErrorBoundary>
@@ -826,7 +852,6 @@ export function Workbench({
         </div>
       )}
 
-      <CapabilityChips onOpenSettings={onOpenSettings} />
       <InterruptedRunBanner />
 
       {chatOnly ? (
