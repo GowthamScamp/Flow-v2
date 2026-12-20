@@ -5,6 +5,7 @@ import { Tip } from "./Tip";
 import {
   Check,
   ChevronDown,
+  FlaskConical,
   FolderClosed,
   FolderKanban,
   GitBranch,
@@ -16,12 +17,7 @@ import {
 } from "lucide-react";
 import type { Bootstrap, PermissionMode } from "../api/types";
 import { appModeOf } from "../lib/modeMemory";
-import {
-  ALL_PERMISSION_MODES,
-  FULL_AUTO,
-  PERMISSION_MODES,
-  permissionLabel,
-} from "../lib/permissionModes";
+import { ALL_PERMISSION_MODES, FULL_AUTO, PERMISSION_MODES } from "../lib/permissionModes";
 import { byRecentUse } from "../lib/recentWorkspaces";
 import { ModeSwitcher } from "./ModeSwitcher";
 import { UsingAppChip } from "./UsingAppChip";
@@ -35,7 +31,6 @@ interface Props {
   onSelectWorkspace: (id: string) => void;
   onManageWorkspaces: () => void;
   mode: string;
-  permission: string;
   paletteShortcut: string;
   onOpenPalette: () => void;
   onToggleSidebar: () => void;
@@ -46,8 +41,6 @@ interface Props {
   taskCenter?: React.ReactNode;
   /** Opens this conversation's own settings, once it exists. */
   onConversationSettings?: () => void;
-  /** Switch this conversation's permission mode (coding conversations). */
-  onPermissionChange?: (mode: PermissionMode) => void;
   /** Open the code map over the whole window (coding with a workspace). */
   onOpenCodeMap?: () => void;
   /** The project this screen works in, named before the conversation (B-198). */
@@ -135,26 +128,58 @@ function SandboxBadge({ onManage }: { onManage: () => void }) {
   );
 }
 
+/**
+ * How the agent may act in this Code session (ADR-051): a native select, in
+ * the composer beside the model, because it decides what happens when you
+ * press Send. Changing it reconnects the session, so it applies between runs.
+ * Before the first message there is no session to change: it shows the mode
+ * the session will start in, read only.
+ */
+export function PermissionPicker({
+  permission,
+  onChange,
+  disabled = false,
+}: {
+  permission: string;
+  onChange: (mode: PermissionMode) => void;
+  disabled?: boolean;
+}) {
+  const description = ALL_PERMISSION_MODES.find((item) => item.id === permission)?.description;
+  return (
+    <label className={`posture-picker posture-${permission}`}>
+      <span className="sr-only">How the agent may act</span>
+      <select
+        value={permission}
+        disabled={disabled}
+        title={
+          disabled
+            ? `${description ?? ""} The session starts in this mode; change it after the first message.`.trim()
+            : description
+        }
+        onChange={(event) => onChange(event.target.value as PermissionMode)}
+      >
+        {[
+          ...PERMISSION_MODES,
+          // Turned on in Settings; shown here only for one already using it.
+          ...(permission === FULL_AUTO.id ? [FULL_AUTO] : []),
+        ].map((item) => (
+          <option key={item.id} value={item.id}>
+            {item.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 export function TopBar(props: Props) {
-  // Three kinds, not two. Collapsing "not research" to code badged every Work
-  // task "code" and described it as exploring and editing a repository.
-  const badge =
-    props.mode === "research"
-      ? { label: "research", hint: "This task searches, reads, and cites sources." }
-      : props.mode === "work"
-        ? {
-            label: "work",
-            hint: "A task: no workspace, commands, or file edits. It can search your document library.",
-          }
-        : { label: "code", hint: "This session explores, edits, runs, and verifies code." };
   // Only a coding conversation uses the workspace, so only it gets the folder
-  // picker. A plain Work task also has no side-effecting tools, so its approval
-  // posture described a setting that did nothing; research keeps it, since it
-  // governs research's web access.
-  const chat = props.mode === "work";
+  // picker. The mode is not badged here: the sidebar's switch says it.
   const usesWorkspace = props.mode !== "work" && props.mode !== "research";
+  const coding = appModeOf(props.mode) === "coding";
   /** "Task" in Work, "Session" in Code. */
-  const itemLabel = appModeOf(props.mode) === "coding" ? "Session" : "Task";
+  const itemLabel = coding ? "Session" : "Task";
+  const untitled = coding ? "New session" : "New task";
 
   return (
     <header className={usesWorkspace ? "topbar topbar-with-workspace" : "topbar"}>
@@ -218,20 +243,24 @@ export function TopBar(props: Props) {
         </Popover.Root>
       )}
 
-      {props.project && (
+      {/* The new-task screen has no title here: its greeting is the page's heading. */}
+      {props.project ? (
         <ProjectCrumbs
           project={props.project}
           conversationTitle={props.conversationTitle}
-          untitled={appModeOf(props.mode) === "coding" ? "New session" : "New task"}
+          untitled={untitled}
           projectPageOpen={props.projectPageOpen}
           onOpenProject={props.onOpenProject}
         />
+      ) : props.conversationTitle === null ? null : (
+        // The task's own name, as the window title would give it.
+        <h1 className="topbar-title" title={props.conversationTitle?.trim() || untitled}>
+          {props.mode === "research" && (
+            <FlaskConical aria-label="Research" className="topbar-research-mark" size={14} />
+          )}
+          <span>{props.conversationTitle?.trim() || untitled}</span>
+        </h1>
       )}
-
-      {/* Read-only: mode is fixed when the conversation is created. */}
-      <span className={`mode-badge ${badge.label}`} title={badge.hint}>
-        {badge.label}
-      </span>
 
       <div className="topbar-meta">
         <button
@@ -244,35 +273,6 @@ export function TopBar(props: Props) {
           <kbd>{props.paletteShortcut}</kbd>
         </button>
         {props.mode === "coding" && <SandboxBadge onManage={props.onManageWorkspaces} />}
-        {!chat &&
-          (props.onPermissionChange ? (
-            <label className={`posture-picker posture-${props.permission}`}>
-              <span className="sr-only">How the agent may act</span>
-              <select
-                value={props.permission}
-                title={
-                  ALL_PERMISSION_MODES.find((item) => item.id === props.permission)?.description
-                }
-                onChange={(event) =>
-                  props.onPermissionChange?.(event.target.value as PermissionMode)
-                }
-              >
-                {[
-                  ...PERMISSION_MODES,
-                  // Turned on in Settings; shown here only for one already using it.
-                  ...(props.permission === FULL_AUTO.id ? [FULL_AUTO] : []),
-                ].map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : (
-            <span className={`posture posture-${props.permission}`}>
-              {permissionLabel(props.permission)}
-            </span>
-          ))}
         <UsingAppChip />
         {props.taskCenter}
         {props.onOpenCodeMap && (

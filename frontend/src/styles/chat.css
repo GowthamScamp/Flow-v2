@@ -64,14 +64,21 @@
   min-width: 0;
 }
 
-/* User turns read as a quiet block rather than a saturated bubble. Prompts here
-   routinely contain paths, stack traces, and pasted code, none of which survive
-   being right-aligned in a coloured pill. */
+/* User turns sit on the right in a soft, uncoloured box, the answer on the
+   left with no box at all: who said what reads at a glance. The box is
+   neutral and wide (not a coloured pill), because prompts here routinely hold
+   paths, stack traces and pasted code, which need the room. */
+.transcript-item:has(> .user-message) {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
 .user-message {
   min-width: 0;
-  border-left: 2px solid var(--accent);
-  border-radius: 0 var(--flow-radius-sm) var(--flow-radius-sm) 0;
-  padding: var(--flow-space-3) var(--flow-space-4);
+  max-width: min(88%, 42rem);
+  border-radius: var(--flow-radius-lg);
+  padding: 10px var(--flow-space-4);
   background: var(--surface-subtle);
   color: var(--text);
   font-size: var(--text-lg);
@@ -859,9 +866,13 @@
 }
 
 /* Tools on the left, the send control on the right. The tools wrap as whole
-   pills in a narrow window; the send control never moves off the right. */
+   pills in a narrow window; the send control never moves off the right. When
+   even 8rem of tools no longer fits beside it (Code's permission picker on a
+   phone-width window), the send control takes a line of its own, still on
+   the right, instead of pushing the box past the window. */
 .composer-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
   gap: var(--flow-space-2);
 }
@@ -869,7 +880,7 @@
 .composer-tools {
   min-width: 0;
   display: flex;
-  flex: 1;
+  flex: 1 1 8rem;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--flow-space-1);
@@ -881,11 +892,18 @@
   flex: 0 1 auto;
   align-items: center;
   gap: var(--flow-space-1);
+  margin-left: auto;
 }
 
 /* The model, beside Send: which model the message goes to is part of sending
    it. Its label shortens before Send ever moves. */
 .composer-model {
+  min-width: 0;
+  display: flex;
+}
+
+/* Code's "how the agent may act", just before the model. */
+.composer-approval {
   min-width: 0;
   display: flex;
 }

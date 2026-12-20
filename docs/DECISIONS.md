@@ -1601,3 +1601,31 @@ Short ADR-style records of significant choices made during the production overha
   tool stricter; tools that send are blocked until Sending is on, and still ask. Work reaches every server through two
   fixed tools, `find_tools` and `use_tool`, so the prompt stays small and cached, and a server starts only when used.
 - **Consequences:** no `mcp` SDK dependency; interop with the reference SDK is a dev-only test, not yet added.
+
+## ADR-074 — A new task is the home: no opening page, a calm default, one ＋ and a three-tab rail
+
+- **Status:** Implemented on `work/3.0-ui` (`41c37ce`, `6c4c619`, and the commit that adds this record).
+- **Context:** the owner asked for a UI that works like Claude Cowork, and for the Work / Research / Code opening
+  page to go. Cowork's current version (studied 2026-12-20 from its help pages and a first-hand review) opens on
+  one message box with no mode to choose, keeps quick questions and long tasks in one Recents list, holds research,
+  connectors and skills behind the box's ＋, and shows a task's progress, outputs and context in a right panel.
+  Flow had an opening page with three cards, a home per mode, an inline row of composer pills, a capability strip
+  over the conversation and nine contextual panel tabs.
+- **Decision:**
+  - No opening page and no mode home. `/`, `/work` and `/coding` open a new task (`homeRedirect`); a new task is
+    the home: a greeting, the composer in the middle of the page (the same element that docks after the first
+    message) and ideas under it, with "Working in" for Code. Work | Code stays as a small switch in the sidebar,
+    and research is a choice under ＋, never a mode.
+  - The sidebar is a short list of places (New task, Search, All tasks, Extensions), projects, one-line Recents
+    with a status only when it says something (Needs you, Working), and the model at the foot. All tasks
+    (`?view=tasks`) keeps the old mode home's search and bulk delete.
+  - The composer has one ＋ for attaching and for every choice about the next message; a choice that is not on
+    its default stays visible as a chip. Code's permission picker sits beside the model.
+  - The right rail has three tabs that are always there, Steps, Outputs and In use, and Code adds Changes, Files
+    and Graph. It opens by itself once per task, the first time a running task makes a plan or an output.
+  - The default theme is a calm off-white (warm charcoal in dark) with Flow's indigo accent; the 3.0-beta palette
+    stays selectable as "Flow classic". Settings is a centred window rather than a drawer.
+  - Patterns are copied, looks are not (UX.md §11): Flow's own typefaces, colours, mark and words.
+- **Consequences:** the first screen is the one where work starts, and the app has one way around it (the
+  sidebar). Approvals are still Flow's modal review dialog, not inline cards; making them inline is a separate
+  change. Saved panel widths are per mode now, so a width saved before this change is not reused.

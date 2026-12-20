@@ -85,7 +85,9 @@
   /* The desktop title strip's height (ADR-056): fixed surfaces start below it.
      WindowFrame sets it on <html>; a browser keeps 0. */
   --window-top: 0px;
-  --chat-measure: 51.25rem; /* 820px — comfortable reading measure */
+  /* The conversation's reading measure: the transcript, the composer and the
+     new-task screen share it. */
+  --chat-measure: var(--column-max);
 
   /* Stacking order, lowest to highest. Every `z-index` in the stylesheets reads
      one of these; `styles/design-values.test.ts` rejects numeric literals so the

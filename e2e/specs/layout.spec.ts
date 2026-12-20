@@ -57,7 +57,7 @@ async function withRows(page: Page, request: Parameters<typeof api>[0]) {
   await answered(page);
 }
 
-test("the sidebar keeps one column: every row starts where New task's icon does", async ({
+test("the sidebar keeps one column: every row starts where the row icons do", async ({
   browser,
   request,
 }) => {
@@ -73,7 +73,22 @@ test("the sidebar keeps one column: every row starts where New task's icon does"
       await expect(sidebar.locator(".session-open").first()).toBeVisible();
 
       const check = async (label: string) => {
-        const column = (await box(sidebar.locator(".sidebar-new svg"))).x;
+        // New task's accent ring grows outward around its glyph (shell.css),
+        // so the column is a plain row icon's edge, and the ring is centred
+        // on that icon instead.
+        const plainIcon = await box(
+          sidebar
+            .getByRole("navigation", { name: "Go to" })
+            .getByRole("button", { name: "All tasks" })
+            .locator("svg"),
+        );
+        const column = plainIcon.x;
+        const ring = await box(sidebar.locator(".sidebar-new svg"));
+        const centre = (found: { x: number; width: number }) => found.x + found.width / 2;
+        expect(
+          Math.abs(centre(ring) - centre(plainIcon)),
+          `New task's ring at ${label}`,
+        ).toBeLessThanOrEqual(1);
         const starts = {
           search: (await box(sidebar.locator(".sidebar-search svg"))).x,
           projectsHeading: await textStart(sidebar.locator("#sidebar-projects-heading")),

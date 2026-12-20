@@ -24,7 +24,7 @@ export const SHORTCUT_DEFINITIONS: readonly ShortcutDefinition[] = [
   { action: "toggle_sidebar", label: "Toggle sidebar", defaultValue: "Mod+B" },
   { action: "toggle_bottom", label: "Show tool output", defaultValue: "Mod+J" },
   { action: "new_session", label: "New task or session", defaultValue: "Mod+N" },
-  { action: "toggle_inspector", label: "Toggle artifact panel", defaultValue: "Mod+Shift+I" },
+  { action: "toggle_inspector", label: "Toggle the side panel", defaultValue: "Mod+Shift+I" },
   {
     action: "toggle_activity",
     label: "Collapse or expand searching and thinking",

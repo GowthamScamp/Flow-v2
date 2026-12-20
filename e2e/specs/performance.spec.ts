@@ -2,7 +2,7 @@
  * Phase 8.1 measurements against the real application and the scripted model.
  *
  * Records, to qa-artifacts/performance/metrics.json:
- * - startup: navigation to the landing screen being interactive;
+ * - startup: navigation to the new-task screen being interactive;
  * - time to first token: Send clicked -> first assistant text on screen;
  * - a 200-message conversation: time to open it, scroll frame intervals, and
  *   the renderer's JS heap after scrolling it end to end (Chromium).

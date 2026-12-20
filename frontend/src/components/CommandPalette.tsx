@@ -259,7 +259,7 @@ export function CommandPalette({
   if (onToggleArtifact) {
     view.push({
       id: "artifacts",
-      label: "Toggle artifact panel",
+      label: "Toggle the side panel",
       shortcut: "toggle_inspector",
       icon: PanelRight,
       run: onToggleArtifact,

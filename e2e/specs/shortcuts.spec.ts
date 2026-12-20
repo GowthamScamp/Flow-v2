@@ -20,7 +20,7 @@ const CONFIGURABLE = [
   "Toggle sidebar",
   "Show tool output",
   "New task or session",
-  "Toggle artifact panel",
+  "Toggle the side panel",
   "Collapse or expand searching and thinking",
 ];
 const FIXED = [
@@ -134,8 +134,8 @@ test.describe("keyboard shortcuts", () => {
       await page.keyboard.press("Control+B");
       await expect(sidebar).toBeVisible();
 
-      // Ctrl+Shift+I opens and closes the artifact panel.
-      const artifacts = page.getByRole("complementary", { name: "Artifacts" });
+      // Ctrl+Shift+I opens and closes the side panel.
+      const artifacts = page.getByRole("complementary", { name: "Task details" });
       const wasOpen = await artifacts.isVisible();
       await focusPage(page);
       await page.keyboard.press("Control+Shift+I");
@@ -143,7 +143,7 @@ test.describe("keyboard shortcuts", () => {
       await page.keyboard.press("Control+Shift+I");
       await expect(artifacts).toBeVisible({ visible: wasOpen });
 
-      // Ctrl+J in Chat shows tool output: the artifact panel's Output.
+      // Ctrl+J in Work shows tool output: Steps, What ran.
       await focusPage(page);
       if (wasOpen) {
         await page.keyboard.press("Control+Shift+I");

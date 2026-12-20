@@ -521,7 +521,9 @@ test.describe("acceptance (scripted model)", () => {
     }
   });
 
-  test("navigation: home, every mode and settings, in every direction", async ({ browser }) => {
+  test("navigation: a new task, every mode and settings, in every direction", async ({
+    browser,
+  }) => {
     const { context, page, problems } = await openApp(
       browser,
       { width: 1280, height: 800 },
@@ -535,8 +537,9 @@ test.describe("acceptance (scripted model)", () => {
     const modes = page.getByRole("navigation", { name: "Modes" });
     await modes.getByRole("button", { name: "Code" }).click();
     await expect(page).toHaveURL(/\/coding/);
+    // There is no opening page (ADR-074): the root opens a new Work task.
     await page.goto("/");
-    await expect(page).toHaveURL(/\/$/);
+    await expect(page).toHaveURL(/\/work\/new$/);
 
     // Work returns to the task it was showing.
     await page.goto("/coding");
@@ -555,8 +558,11 @@ test.describe("acceptance (scripted model)", () => {
     await expect(page).toHaveURL(chat);
     await page.keyboard.press("Escape");
 
-    await page.getByRole("button", { name: "Back to mode home" }).click();
-    await expect(page).toHaveURL(/\/work$/);
+    await page
+      .getByRole("navigation", { name: "Go to" })
+      .getByRole("button", { name: /^New task/ })
+      .click();
+    await expect(page).toHaveURL(/\/work\/new$/);
     expect(problems.filter((problem) => problem.kind === "pageerror")).toEqual([]);
     await context.close();
   });

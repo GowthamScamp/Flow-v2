@@ -43,6 +43,15 @@ ADR-062 to ADR-073 and the [threat model](docs/v3/THREAT_MODEL.md).
 
 ### Changed
 
+- **A new look, and no opening page** (ADR-074). Flow opens on a new task: a greeting, the message box in
+  the middle and a few suggestions; the Work / Research / Code page and the mode home pages are gone.
+  The sidebar has New task, Search, All tasks (search, select all, delete), Extensions, Projects, Recents
+  with a "Needs you" or "Working" line, and the model's state with a Test button. One ＋ in the message
+  box holds Attach files, Research, Format, Web search and Thinking; a chip shows only a setting that is
+  not on its default. The side panel has three tabs, Steps, Outputs and In use (Code adds Changes, Files
+  and Graph), and opens by itself once per task. Code's permission mode sits beside the model, and
+  Settings opens as a centred window. The default theme is a calm off-white and charcoal; the earlier
+  colours are kept as the **Flow classic** theme (Settings → Appearance).
 - **The engine** is a port of Pi's agent loop: steering, follow-ups, hook points, a tool result's details
   and `terminate`, reads paged to the model's window, and a structured summary when a cloud model's
   conversation is compacted (ADR-062). Code's prompts, tools and recorded traces are unchanged.

@@ -82,7 +82,7 @@ test("the main flows run without a console error or warning", async ({ browser, 
 
     // The palette and the shortcut reference work outside a conversation too.
     await visit(page, "/work");
-    await page.locator(".mode-home").waitFor();
+    await page.locator(".conversation-home").waitFor();
     await page.keyboard.press("Control+K");
     await page.locator("[cmdk-root]").waitFor();
     await page.keyboard.press("Escape");

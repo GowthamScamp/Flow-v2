@@ -288,7 +288,12 @@ test.describe("screenshot and console audit", () => {
           });
           await shot("06-chat-in-use", () => openPanelTab(page, "In use"));
 
-          await shot("07-coding-conversation", () => settle(page, sessions.coding));
+          // Each conversation is shot once its history is on screen, not while
+          // it is still connecting.
+          await shot("07-coding-conversation", async () => {
+            await settle(page, sessions.coding);
+            await page.locator(".user-message").first().waitFor();
+          });
           for (const [index, tab] of ["Steps", "Files", "Changes", "Graph", "In use"].entries()) {
             const slug = tab.toLowerCase().replace(" ", "-");
             await shot(`${String(8 + index).padStart(2, "0")}-coding-${slug}`, () =>
@@ -296,7 +301,10 @@ test.describe("screenshot and console audit", () => {
             );
           }
 
-          await shot("13-research-conversation", () => settle(page, sessions.research));
+          await shot("13-research-conversation", async () => {
+            await settle(page, sessions.research);
+            await page.locator(".user-message").first().waitFor();
+          });
           await shot("14-research-sources", () => openPanelTab(page, "Sources"));
           await shot("15-research-report", () => openPanelTab(page, "Report"));
 

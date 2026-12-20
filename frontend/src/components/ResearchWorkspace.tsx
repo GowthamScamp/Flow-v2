@@ -194,8 +194,8 @@ function ReportEditor({
   if (!sessionId || !current) {
     return (
       <EmptyResearch
-        title="No report artifact yet"
-        text="Run research synthesis after fetching and noting evidence. The grounded Markdown report will open here."
+        title="No report yet"
+        text="When research finishes, its report opens here, with each claim linked to its source."
       />
     );
   }
@@ -335,7 +335,7 @@ function ReportEditor({
               if (!switched) element.value = previous;
             });
           }}
-          aria-label="Report artifact"
+          aria-label="Report version"
         >
           {artifacts.map((item) => (
             <option value={item.id} key={item.id}>
@@ -657,7 +657,7 @@ function SourceLibrary({
         {error && <p className="inline-status error">{error}</p>}
       </aside>
 
-      <main className="source-preview">
+      <section className="source-preview" aria-label="Source preview">
         {current ? (
           <>
             <header>
@@ -751,7 +751,7 @@ function SourceLibrary({
             text="Choose evidence from the library to inspect its extracted text and grounded notes."
           />
         )}
-      </main>
+      </section>
 
       <aside className="question-notes">
         <header>Questions & notes</header>

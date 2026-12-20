@@ -1,6 +1,8 @@
 # Flow 3.0 UX specification
 
-**Status:** Phase 0 of [PLAN.md](PLAN.md), 2026-11-16; revised 2026-12-08 for the two modes **Work | Code** and Work's apps (computer use, the browser, MCP connectors). Every new control in Phases 2–5 is built from this file, once, in this design.
+**Status:** Phase 0 of [PLAN.md](PLAN.md), 2026-11-16; revised 2026-12-08 for the two modes **Work | Code** and Work's apps (computer use, the browser, MCP connectors); revised 2026-12-20 for the shell as built in ADR-074 (no opening page, a calm default theme, one ＋ in the composer, the Steps · Outputs · In use rail). Every new control in Phases 2–5 is built from this file, once, in this design.
+
+Where this file still describes something not yet built, the text says **(later)**.
 
 **Builds on:** 2.1.3 as it ships (the [Flow-video screenshots](../../../Flow-video/images/screens/)), the decisions in PLAN.md D2, D3 and D6, and the research in [RESEARCH.md](RESEARCH.md) §2.
 
@@ -29,6 +31,8 @@
 | **Work** (the mode); a **task** (one item in it) | Chat, conversation (in UI strings) |
 | **Code** (the mode); a **session** | |
 | **New task** / **New session** | New conversation, New chat |
+| The **new-task screen** (what Flow opens on) | Home, landing, start page |
+| **All tasks** / **All sessions** (the full list, with search and bulk delete) | History, Archive |
 | **Steps** (the plan and what ran) | Progress |
 | **Outputs** (files made or changed, reports) | Artifacts |
 | **In use** (folders, instructions, skills, connectors, model) | Context |
@@ -42,39 +46,44 @@
 | **Take over** (the user does a step themselves) | manual mode |
 | **Apps & connectors** (MCP servers, Outlook, Teams) | integrations, plugins |
 
-"Research" stays as a word for what Work does. It is never a mode: a task researches when its Research chip is Standard or Deep.
+"Research" stays as a word for what Work does. It is never a mode: a task researches when Research is Standard or Deep (chosen from the composer's ＋, or from a research suggestion on the new-task screen).
 
 ## 3. App shell
 
 ```
-┌──────────────────────┬──────────────────────────────────────────────────────┬─────────────────────┐
-│ ≋ Flow        ☼  ⇤   │ ←  Tidy my Downloads     [● On this device]  $0.00   │ Steps Outputs In use│
-│ ┌──────────────────┐ │                                       ⌕ Ctrl K  ▤  ⊟ │                     │
-│ │ ◉ Work  │  {} Code│ │ ───────────────────────────────────────────────────── │  ☑ Look at the files│
-│ └──────────────────┘ │                                                      │  ◐ Sort by type 0:41│
-│ ＋ New task   Ctrl N  │   (conversation column, max 760 px, centred)          │  ○ Report          │
-│ ⌕ Search             │                                                      │                     │
-│                      │                                                      │  ── 2 waiting ──    │
-│ PROJECTS ˅        ＋  │                                                      │  [approval mirror]  │
-│ RECENTS              │                                                      │                     │
-│  ● Tidy my Downloads │                                                      │                     │
-│    Needs you         │                                                      │                     │
-│  ◐ Q3 report draft   │                                                      │                     │
-│    Waiting for model │                                                      │                     │
-│  ✓ Hash map collis…  │ ┌──────────────────────────────────────────────────┐ │                     │
-│                      │ │ Reply, or steer the work…                         │ │                     │
-│ OUTPUTS              │ │ ＋  [Research: Deep ×] [Downloads · Edit ×]  Ask ˅ │ │                     │
-│ EXTENSIONS           │ │                           ● qwen3.5:9b · local  ↑ │ │                     │
-│ ⚙ Ollama · on device │ └──────────────────────────────────────────────────┘ │                     │
-│ ⚙ Settings           │                                                      │                     │
-└──────────────────────┴──────────────────────────────────────────────────────┴─────────────────────┘
+┌ Sidebar 264 px ──────┬ Tidy my Downloads              ⌕  ⚙  ⊟ ─────────────────┬ Rail 360 px ────────┐
+│ ≋ Flow           ⇤   │                                                         │ Steps│Outputs│In use│
+│ ┌──────────────────┐ │                                                         │ ☑ Look at the files │
+│ │  Work  │  Code   │ │      (conversation column, max 760 px, centred)          │ ◐ Sort by type      │
+│ └──────────────────┘ │                           ┌───────────────────────────┐ │ ○ Report            │
+│ ＋ New task   Ctrl N  │                           │ Tidy my Downloads by type │ │                     │
+│ ⌕ Search projects…   │                           └───────────────────────────┘ │ What ran            │
+│ ☰ All tasks          │   Read 2 files · 1 search ›                             │  Read Downloads\    │
+│ ⧉ Extensions         │   answer text, no box                                   │                     │
+│ PROJECTS ˅        ＋  │                                                         │                     │
+│ RECENTS              │ ┌───────────────────────────────────────────────────┐   │                     │
+│  Tidy my Downloads   │ │ Reply, or steer the work…                         │   │                     │
+│        Needs you     │ │ ＋ [Web: Auto ˅] [Thinking]   ● qwen3.5:9b · local ↑│   │                     │
+│  Q3 report draft ⚗   │ └───────────────────────────────────────────────────┘   │                     │
+│  ● qwen3.5:9b        │                                                         │                     │
+│    On this device ·  │                                                         │                     │
+│    ready      [Test] │                                                         │                     │
+│ ⛨ Audit   ⚙ Settings │                                                         │                     │
+└──────────────────────┴─────────────────────────────────────────────────────────┴─────────────────────┘
 ```
 
+**There is no opening page** (ADR-074). Flow opens on a new task. `/`, `/work` and `/audit` go to `/work/new` (Audit opens over it); `/coding` goes to `/coding/new`. Ctrl+1 / Ctrl+2 still return to each mode's last task. An unknown address shows "Nothing here" with **Start a new task**.
+
 **Sidebar** (from 2.1.3's `SessionSidebar`, changed):
-- **Mode switch: Work | Code.** A two-segment control (Ctrl+1 / Ctrl+2). The home button and the Chat and Research segments are removed. Home becomes the empty state of each mode (§4.1). The 2.x routes `/chat/…` and `/research/…` open in Work (`/research/new` starts a task with Research on).
-- **New task / New session** (Ctrl+N), then **Search** (Ctrl+K opens the palette).
+- **Mode switch: Work | Code.** A two-segment control (Ctrl+1 / Ctrl+2). The home button and the Chat and Research segments are removed. The 2.x routes `/chat/…` and `/research/…` open in Work (`/research/new` starts a task with Research on).
+- **New task / New session** (Ctrl+N).
+- **Search:** a field that filters Projects and Recents as you type. Ctrl+K opens the command palette.
+- **All tasks / All sessions:** the full list in the centre (`?view=tasks`), with search, select all and bulk delete. It replaces the old mode home's list.
+- **Extensions:** opens Settings → Extensions (§9).
 - **Projects** as today (ADR-041/059). A project also holds **default folder grants** and **instructions** (§8.4).
-- **Recents.** Each row shows the title and a status line, and keeps the row actions as today. The status line is one of:
+- **Recents.** Each row shows the title (research tasks carry a small flask mark) and keeps the row actions as today. The mode badges are gone: the switch already says which mode you are in.
+  - **As built,** a status shows only when the row needs attention: **Needs you**, **Working**, or **Rebind required**. A finished task shows no status.
+  - **(later)** The fuller status line from this table:
 
   | Icon | Status line |
   |---|---|
@@ -86,70 +95,73 @@
   | ■ | Stopped |
   | ↻ | Interrupted |
 
-  - The mode chip (WORK/CODE) shows only under "All" filters, because the switch already says which mode you are in.
-  - **Needs you** rows sort to the top of Today.
-- **Outputs.** A library of every file made or changed and every report, across tasks, filterable by type.
-- **Extensions:** connectors and skills (§9).
+  - **(later)** **Needs you** rows sort to the top of Today.
+- **(later) Outputs.** A library of every file made or changed and every report, across tasks, filterable by type.
 - **Footer:**
-  - **runtime** (Ollama state and the default model; click to open Settings → Models);
-  - **Audit** (as today);
-  - **Settings.**
+  - the **runtime row**: the default model, its state ("On this device · ready", "Not running", …) and **Test**; clicking the row opens Settings → Models;
+  - **Audit** and **Settings**, side by side.
 
 **Top bar:**
-- Back, the title (click to rename), and the **runs-on chip**: `● On this device` or `☁ Cloud · OpenRouter · model`.
+- **The title** of the task ("New task" / "New session" until it has one), with a flask mark for research tasks. Inside a project it is a breadcrumb: project › title.
 - **Using chip** (Work, while Flow acts in an app or the browser): `Using Notepad ■`. ■ stops this task, like the composer's Stop; the stop key (§10) stops everything.
   - The chip opens a popover: where each step ran, which data went to the cloud, and the connector consents (PLAN D5).
-- **Cost** (cloud only; hidden when $0 and local).
-- Search, and the panel toggles: Activity ▤, right rail ⊟.
-- **Code only:** the repository and branch, the permission mode (as today) and **Commands on/off**.
+- **Search** (the palette), the task's settings and export, and the **side panel** toggle ⊟.
+- **Code only:** the command reach badge (how far a command can reach; opens workspace settings) and the code map.
+- **Removed:** the back button (there is no mode home to go back to), the mode badge, and the permission picker, which moved into Code's composer (§4.2).
+- **(later)** the runs-on chip in the top bar (today the model chip in the composer and the runtime row say where a task runs), **Cost** (cloud only) and the Activity toggle ▤.
 
-**Right rail** (replaces `ArtifactPanel`'s per-mode tabs):
-- **Three tabs: Steps · Outputs · In use.** Code adds **Changes · Files · Graph · Terminal** after them, as today.
+**Right rail** (replaces `ArtifactPanel`'s per-mode tabs; labelled "Task details"):
+- **Three tabs: Steps · Outputs · In use.** Code adds **Changes** (once there is a checkpoint), **Files** and **Graph** after them. The terminal stays as Code's bottom panel.
+  - **Steps:** the plan as a checklist, then **What ran** (the tool trace).
+  - **Outputs:** the canvas, the research report and its sources. With more than one, a small second row of tabs picks between them. Empty: "Nothing made yet".
+  - **In use:** the folder, then **Model and tools** (the capability chips and search adapters, shown once a model is connected), then the Library. The capability strip above the conversation is gone.
 - **Opening and closing:**
-  - It opens once, by itself, the first time a task produces a step list or an output. It never opens again by itself in that task.
-  - It remembers open or closed per mode (local storage).
-  - Ctrl+. toggles it.
-- **Width:** 360 px by default; resizable from 300 to 640 px.
+  - It opens once, by itself, the first time a task produces a plan or an output. It never opens again by itself in that task, and never on a compact window.
+  - Its width is remembered per mode, so Code's wider tab row does not inherit Work's width.
+  - Ctrl+Shift+I toggles it ("Toggle the side panel", configurable in Settings → Shortcuts). **(later)** Ctrl+. as in §10.
+- **Width:** 34% of the window in Work and 40% in Code by default; resizable.
 - **On narrow windows** (< 1100 px) it becomes an overlay sheet.
 
 ## 4. Work
 
-### 4.1 Empty state (the old home)
+### 4.1 The new-task screen (what Flow opens on)
 
 ```
+                            [Flow mark]
             Good evening. What should we work on?
 
    ┌──────────────────────────────────────────────────────────┐
    │ Ask, or describe a task…                                  │
    │ ＋                              ● qwen3.5:9b · local    ↑ │
    └──────────────────────────────────────────────────────────┘
-   Try:  [Summarise the PDFs in a folder]  [Research a topic, with sources]
-         [Turn notes into a Word document]  [Tidy a folder by file type]
-   Working in: Flow Workspace (Edit) · change
+   [Think through a decision]  [Research a topic, with sources]
+   [Draft some writing]        [Compare approaches]
 ```
 
-- **Suggestions** are short, safe sample tasks. Those needing a folder use the Flow Workspace.
-- **Model not ready** replaces the suggestions with one card (§7), e.g. "Ollama isn't running. [Start Ollama] [Use a cloud model]".
+- **It is the same screen as a task,** not a separate page: the composer sits in the middle while the task is empty and docks to the bottom after the first message. Typing and focus carry over.
+- **The greeting** follows the time of day. A research draft asks "What should we research?"; with no model ready it says "Connect a model to begin".
+- **Suggestions** are short, safe sample tasks, one set per mode. A research suggestion turns Research on and fills the box.
+- **Code** adds a **Working in** line above its suggestions: the folder and branch, with **Change folder** (or **Open a folder…** when none is chosen).
+- **Model not ready** replaces the suggestions with one card: "No model is ready yet" and **Set up a model**. The workbench's model banner shows only once a task exists. **(later)** the specific recovery actions of §7, e.g. "Ollama isn't running. [Start Ollama] [Use a cloud model]".
+- **(later)** Work's "Working in: Flow Workspace (Edit) · change" line.
 
 ### 4.2 Composer
 
 - **Text box:** "Ask, or describe a task…". While working: "Reply, or steer the work…".
 - **Row:**
-  - **＋ menu:**
-    - Attach files;
-    - Add a folder…;
-    - Research ▸ (Standard, Deep);
-    - Web ▸ (Off, Ask, Auto);
-    - Connectors ▸ (each connected account, on/off);
-    - Skills ▸;
-    - Approval ▸ (Ask every time, Auto-approve edits, Trusted).
-  - **Active chips** follow, and only those (each has an ×):
-    - `Research: Deep`;
-    - `Web: Ask` (shown only when it differs from the default);
-    - `Downloads · Edit`, one per folder granted to this task;
-    - `Outlook`;
-    - the approval chip, shown only when not on the default (Ask).
-  - **Thinking toggle,** when the model supports it.
+  - **＋** ("Add files and options") opens one panel, as built:
+    - **Attach files**;
+    - **Research:** Off / Standard / Deep (choosing one closes the panel);
+    - **Format** of the research report, in a research task;
+    - **Web search:** Off / Ask / Auto (ADR-057);
+    - **Thinking,** a switch, when the model supports it.
+    - **(later)** Add a folder…, Connectors ▸ (each connected account, on/off) and Skills ▸.
+  - **Active chips** follow ＋, and only for settings that are not on their default. As built, a chip opens its own menu to change or turn the setting off, instead of an ×:
+    - **Thinking**, when on;
+    - **Web search**, when not Ask;
+    - **Research** and its options, in a research task while nothing is running;
+    - **(later)** `Downloads · Edit`, one per folder granted to this task, and `Outlook`.
+  - **Code only: the approval picker** ("How the agent may act": Ask / Plan / Edit / Auto, and Full auto only when it is already on). It moved here from the top bar, so the choice sits beside Send. On a new session, before the first message, it shows the mode the session will start in, read only (dashed), because there is no session yet to change. Work has no picker: Work asks (Settings → Permissions & sandbox sets the default).
   - **Model button** (§4.7).
   - **Send ↑.** While working it becomes **Stop ■** (Esc). With text typed while working, it is Send again: that steers, and Stop moves beside it.
 - **Keys:**
@@ -420,7 +432,9 @@ The palette lists every command with its shortcut. `shortcuts.spec.ts` checks ev
 
 ## 11. Look and trade dress
 
-- **Flow's own design:** its tokens and five theme families (ADR-056), its mode colours (ADR-060), and the Inter / JetBrains Mono pairing it ships.
+- **Flow's own design:** its tokens and theme families (ADR-056), its mode colours (ADR-060), and the Inter / JetBrains Mono pairing it ships.
+- **The default palette is calm and neutral** (ADR-074): an off-white ground (#f8f8f6) and near-white surfaces in light, warm charcoal (#1a1a19) in dark, hairline borders, a softer composer shadow and Flow's indigo accent. The palette before 3.0 stays selectable as **Flow classic** (Settings → Appearance), beside Aurora, Forest, Sand and Mono.
+- **The user's own message** is a soft bubble on the right; the assistant's text has no box. The conversation column is at most 760 px, centred.
 - **The research colour** marks research activity (the chip, the card), not a mode.
 - **Not used:**
   - Anthropic's typefaces, its clay or orange palette, asterisk or starburst marks;
@@ -447,9 +461,12 @@ The palette lists every command with its shortcut. `shortcuts.spec.ts` checks ev
 |---|---|---|
 | Composer Enter/Alt+Enter, queue strip | 1 | `Composer.tsx`, `store/session.ts` |
 | Research chip, research card, Outputs report | 2 | `ResearchOptions`, `ResearchWorkspace` |
-| Mode switch (two), routes, Recents status | 2 (switch), 4 (status) | `ModeSwitcher`, `WorkflowLanding`, `ModeHome`, `SessionList` |
+| Mode switch (two), routes, Recents status | 2 (switch), 4 (status) | `ModeSwitcher`, `SessionList`, `lib/modeMemory.ts` (`homeRedirect`). `WorkflowLanding` and `ModeHome` were removed (ADR-074) |
+| New-task screen, All tasks, runtime row | UI redesign (ADR-074) | `Conversation.tsx` (empty state), `TaskListPage`, `RuntimeRow`, `SessionSidebar` |
+| ＋ panel and active chips | UI redesign (ADR-074) | `ComposerMenu`, with the hooks `useThinkToggle`, `useWebSearchChoice`, `useResearchChoice`, `useResearchFormat` |
+| Calm default palette, Flow classic | UI redesign (ADR-074) | `styles.css`, `styles/themes.css`, `store/theme.ts` |
 | Approval card, grant card, batch card, notifications | 3 | the 2.1.3 "Review needed" dialog |
-| Steps / Outputs / In use rail, Activity | 3 (data), 4 (shell) | `ArtifactPanel` |
+| Steps / Outputs / In use rail, Activity | 3 (data), 4 (shell); rail built in the UI redesign (ADR-074) | `ArtifactPanel`, rewritten as the rail (`GROUP_OF` maps the old tab ids). Activity is **(later)** |
 | Completion, stopped and interrupted cards | 3 | — |
 | Top bar runs-on chip and cost | 4 | `TopBar` |
 | Onboarding, What's new | 4 | `Onboarding.tsx` |

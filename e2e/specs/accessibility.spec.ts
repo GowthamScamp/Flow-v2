@@ -148,9 +148,20 @@ test.describe("accessibility", () => {
         findings.push(...(await scan(page, scheme, screen)));
       };
 
-      await check("landing", () => settle(page, "/"));
-      await check("work-home", () => settle(page, "/work"));
-      await check("coding-home", () => settle(page, "/coding"));
+      // There is no opening page (ADR-074): "/" and "/coding" open a new task.
+      const composer = page.locator("textarea.composer-input");
+      await check("new-task", async () => {
+        await settle(page, "/");
+        await composer.waitFor();
+      });
+      await check("new-session", async () => {
+        await settle(page, "/coding");
+        await composer.waitFor();
+      });
+      await check("all-tasks", async () => {
+        await settle(page, "/work/new?view=tasks");
+        await page.getByRole("heading", { name: "All tasks" }).waitFor();
+      });
       await check("research-format-menu", async () => {
         await settle(page, "/work/new?research=1");
         await page.getByRole("button", { name: /^Format: / }).click();

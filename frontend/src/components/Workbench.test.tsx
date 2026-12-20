@@ -64,7 +64,7 @@ vi.mock("./SessionSidebar", () => ({
     </div>
   ),
 }));
-vi.mock("./TopBar", () => ({ TopBar: () => <div /> }));
+vi.mock("./TopBar", () => ({ TopBar: () => <div />, PermissionPicker: () => <div /> }));
 vi.mock("./CommandPalette", () => ({
   CommandPalette: ({ open }: { open: boolean }) => (open ? <div data-testid="palette" /> : null),
 }));

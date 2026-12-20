@@ -121,6 +121,7 @@ export function greeting(now = new Date()): string {
 export function Conversation({
   workspaceId,
   modelChip,
+  approval,
   onOpenSettings,
   aboveComposer,
   workingIn,
@@ -132,6 +133,8 @@ export function Conversation({
   aboveComposer?: React.ReactNode;
   /** The model this conversation's messages go to, shown beside Send. */
   modelChip?: React.ReactNode;
+  /** How the agent may act (Code), beside the model. */
+  approval?: React.ReactNode;
   /** Opens Settings at a section ("research" for web search). */
   onOpenSettings?: (section?: string) => void;
 }) {
@@ -434,7 +437,7 @@ export function Conversation({
       )}
       {mode === "research" && <ResearchResume />}
       {aboveComposer}
-      <Composer workspaceId={workspaceId} modelChip={modelChip} />
+      <Composer workspaceId={workspaceId} modelChip={modelChip} approval={approval} />
       {home && (
         <HomeSuggestions ready={ready} workingIn={workingIn} onOpenSettings={onOpenSettings} />
       )}

@@ -42,7 +42,14 @@ describe("ArtifactPanel", () => {
   beforeEach(() => {
     localStorage.clear();
     useApp.setState({ artifactTab: "plan", artifactOpen: true });
-    useSession.setState({ sessionId: null, timeline: [], artifacts: [], plan: [] });
+    useSession.setState({
+      sessionId: null,
+      timeline: [],
+      artifacts: [],
+      plan: [],
+      adapters: null,
+      capabilities: null,
+    } as never);
   });
 
   // Steps, Outputs and In use are always there, in that order, so they are
@@ -108,6 +115,9 @@ describe("ArtifactPanel", () => {
 
   it("gives a Work task its documents under In use, and no coding surfaces", async () => {
     useApp.setState({ artifactTab: "library" });
+    useSession.setState({
+      adapters: { llm: "ollama:m", search: "searxng", sandbox: "local", memory: "none" },
+    } as never);
     render(
       <ConfirmProvider>
         <ArtifactPanel workspace={workspace} mode="work" />
@@ -118,6 +128,17 @@ describe("ArtifactPanel", () => {
     expect(
       await within(screen.getByRole("tabpanel")).findByText(/Document library/i),
     ).toBeVisible();
+  });
+
+  it("puts no heading over the model and tools before the task has connected", () => {
+    useApp.setState({ artifactTab: "library" });
+    useSession.setState({ adapters: null, capabilities: null } as never);
+    render(
+      <ConfirmProvider>
+        <ArtifactPanel workspace={undefined} mode="work" />
+      </ConfirmProvider>,
+    );
+    expect(screen.queryByText("Model and tools")).toBeNull();
   });
 
   it("does not count a stop the user asked for as a problem", () => {

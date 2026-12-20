@@ -336,15 +336,19 @@ Deep (ceiling 600 s)      route ∥ library ─▶ model plan (4–6 sub-questio
   Local model (Ollama);
 - `components/Onboarding.tsx`: skippable two-provider setup (Ollama,
   OpenRouter);
-- `components/WorkflowLanding.tsx`: the launch screen (Work, Code, Research
-  a topic);
-- `components/ModeHome.tsx`: new tasks, recents, suggestions, and capability
-  status for one immutable mode;
+- `components/TaskListPage.tsx`: All tasks (`?view=tasks`), every task in a
+  mode with search and bulk delete;
+- `components/RuntimeRow.tsx`: the sidebar's foot, the model new tasks use,
+  where it runs and its last check;
+- `components/ComposerMenu.tsx`: the composer's ＋, attach files and the
+  choices for the next message (research, format, web search, thinking);
 - `components/ProviderSettings.tsx`: provider configuration/runtime controls;
 - `components/Workbench.tsx`: the shell;
 - `components/SessionSidebar.tsx` + `SessionList.tsx`: conversation history;
-- `components/TopBar.tsx`: run context and the workspace picker;
-- `components/ArtifactPanel.tsx`: every artifact surface, in one panel;
+- `components/TopBar.tsx`: the task's name and run context, the workspace
+  picker, and `PermissionPicker` (shown in Code's composer);
+- `components/ArtifactPanel.tsx`: the right rail, Steps, Outputs and In use,
+  plus Code's Changes, Files and Graph;
 - `components/RuntimePanel.tsx`: streamed command/test output and problems;
 - `components/tabKeyboard.ts`: shared roving-tab-stop, arrow, Home, and End
   keyboard behavior for artifact, workspace, and runtime tabs;
@@ -369,15 +373,20 @@ Deep (ceiling 600 s)      route ∥ library ─▶ model plan (4–6 sub-questio
 
 ### Navigation and shell layout
 
-Every launch opens the launch screen, which offers Work, Code and Research a
-topic, a Work task that researches. Work (`/work`) and
-Code (`/coding`) each have a mode home; a persisted workbench is opened only
-for an existing session or after the first prompt lazily creates a session. The
-2.x routes `/chat/*` and `/research/*` redirect to `/work`. Settings is
-represented by a query parameter and opens over the mounted current screen.
+There is no launch screen and no mode home (ADR-074). Every launch opens a new
+Work task: `/`, `/work` and `/audit` redirect to `/work/new` (the last with
+`?settings=audit`), and `/coding` to `/coding/new` (`homeRedirect` in
+`lib/modeMemory.ts`). A new task is the home: a greeting, the composer in the
+middle of the page and ideas under it. A persisted session is created lazily by
+the first prompt, and the route becomes `/<mode>/<id>`. The 2.x routes
+`/chat/*` and `/research/*` redirect to `/work`. Settings (`?settings=`), a
+project's page (`?project=`) and All tasks (`?view=tasks`) are query
+parameters and open over the mounted current task.
 
-The workbench keeps conversations on the left, the transcript in the middle,
-one contextual artifact panel on the right, and a resizable runtime panel below.
+The workbench keeps the sidebar on the left (the Work | Code switch, New task,
+search, All tasks, Extensions, projects and recents, the model at the foot),
+the transcript in the middle, the right rail (Steps, Outputs, In use) on the
+right, and, in Code, a resizable runtime panel below.
 
 ```text
 ┌──────────────┬────────────────────────────┬──────────────┐

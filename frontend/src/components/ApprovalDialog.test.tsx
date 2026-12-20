@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { reduce, useSession } from "../store/session";
-import { ApprovalDialog } from "./ApprovalDialog";
+import { ApprovalDialog, sessionScopeSentence } from "./ApprovalDialog";
 
 describe("ApprovalDialog", () => {
   const answerApproval = vi.fn();
@@ -268,5 +268,16 @@ describe("the run-scoped write grant expires", () => {
     };
 
     expect(reduce(settled, { type: "turn_end", stopped: false }).autoApproveWrites).toBe(false);
+  });
+});
+
+describe("sessionScopeSentence", () => {
+  it("says what allowing for the session covers, as one sentence", () => {
+    expect(sessionScopeSentence("write_file requests")).toBe(
+      "Allowing for this session covers write file requests, until the session closes.",
+    );
+    expect(sessionScopeSentence("This exact command and its arguments")).toBe(
+      "Allowing for this session covers this exact command and its arguments, until the session closes.",
+    );
   });
 });

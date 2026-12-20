@@ -92,10 +92,13 @@ const MAX_MENTION_CANDIDATES = 8;
 export function Composer({
   workspaceId,
   modelChip,
+  approval,
 }: {
   workspaceId?: string;
   /** The conversation's model, beside Send (Workbench supplies it). */
   modelChip?: React.ReactNode;
+  /** How the agent may act (Code's permission picker), before the model. */
+  approval?: React.ReactNode;
 }) {
   const text = useComposer((state) => state.draft);
   const setText = useComposer((state) => state.setDraft);
@@ -779,6 +782,7 @@ export function Composer({
             {mode === "research" && !busy && <ResearchOptions />}
           </div>
           <div className="composer-submit">
+            {approval && <div className="composer-approval">{approval}</div>}
             {modelChip && <div className="composer-model">{modelChip}</div>}
             {/* While a turn runs, Send becomes Stop: always reachable, never
                 behind a menu, so a runaway loop is one click from halting. */}

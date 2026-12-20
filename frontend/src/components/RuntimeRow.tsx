@@ -77,7 +77,7 @@ export function RuntimeRow({
         type="button"
         className="runtime-row-open"
         onClick={() => onOpenSettings("providers")}
-        aria-label={`Model: ${provider?.model || "none"}. ${detail}. Open model settings.`}
+        aria-label={`Default model ${provider?.model || "not set"}, ${detail}. Open model settings.`}
       >
         <i aria-hidden />
         <span>

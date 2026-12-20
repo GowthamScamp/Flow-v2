@@ -36,7 +36,7 @@ import { RuntimeRow } from "./RuntimeRow";
 import { SessionSidebar } from "./SessionSidebar";
 import { TaskCenter } from "./TaskCenter";
 import { TaskListPage } from "./TaskListPage";
-import { TopBar } from "./TopBar";
+import { PermissionPicker, TopBar } from "./TopBar";
 import { canSwitchThinking, useConversationModel } from "../store/conversationModel";
 import { useActivityToggle } from "../store/activity";
 import { useProjects } from "../store/projects";
@@ -671,6 +671,20 @@ export function Workbench({
     />
   );
   const conversationWorkspaceId = requestedMode === "coding" ? workspace?.id : undefined;
+  // How the agent may act, beside the model in a Code session's composer:
+  // what happens on Send is decided there.
+  const approval =
+    mode === "coding" ? (
+      <PermissionPicker
+        permission={
+          binding?.permission?.mode ??
+          workspace?.permission_mode ??
+          bootstrap.settings.default_permission_mode
+        }
+        onChange={(next) => void changePermission(next)}
+        disabled={!sessionId}
+      />
+    ) : undefined;
   // The side panel's share of the work area: about 360px beside a 1280px
   // window's sidebar, and wider in Code, whose six tabs need the room.
   const railSize = requestedMode === "coding" ? 40 : 34;
@@ -693,6 +707,7 @@ export function Workbench({
     <Conversation
       workspaceId={conversationWorkspaceId}
       modelChip={modelChip}
+      approval={approval}
       onOpenSettings={onOpenSettings}
       workingIn={
         requestedMode === "coding" ? (
@@ -731,7 +746,7 @@ export function Workbench({
         <>
           <button
             className="drawer-backdrop artifact-backdrop"
-            aria-label="Close artifact panel"
+            aria-label="Close the side panel"
             onClick={() => setArtifactOpen(false)}
           />
           {/* The sheet covers the composer at these widths, so it carries its
@@ -762,7 +777,13 @@ export function Workbench({
       )}
     </div>
   ) : (
-    <PanelGroup autoSaveId="flow:artifact-layout" className="work-area" direction="horizontal">
+    // Saved per mode: Code's panel is wider by default, and one shared
+    // record handed Work's narrower width to Code, where six tabs need room.
+    <PanelGroup
+      autoSaveId={`flow:artifact-layout:${requestedMode}`}
+      className="work-area"
+      direction="horizontal"
+    >
       {/* Complements the side panel's `railSize` when it is open. A group's
           sizes must total 100, so alone it takes the whole width. */}
       <Panel
@@ -791,7 +812,7 @@ export function Workbench({
   );
 
   const main = (
-    <div className="app-main">
+    <main className="app-main">
       <TopBar
         workspaces={bootstrap.workspaces}
         workspace={workspace}
@@ -800,14 +821,9 @@ export function Workbench({
         onManageWorkspaces={() => onOpenSettings("workspaces")}
         mode={mode}
         project={contextProject ? { id: contextProject.id, name: contextProject.name } : undefined}
-        conversationTitle={sessionId ? conversationTitle : null}
+        conversationTitle={sessionId ? (conversationTitle ?? "") : null}
         projectPageOpen={Boolean(projectViewId)}
         onOpenProject={(id) => goto(`${location.pathname}?project=${encodeURIComponent(id)}`)}
-        permission={
-          binding?.permission?.mode ??
-          workspace?.permission_mode ??
-          bootstrap.settings.default_permission_mode
-        }
         paletteShortcut={formatShortcut(shortcuts, "command_palette")}
         onOpenPalette={() => setPalette(true)}
         onToggleSidebar={toggleSidebarForLayout}
@@ -816,7 +832,6 @@ export function Workbench({
         onToggleArtifact={toggleArtifact}
         taskCenter={<TaskCenter sessions={bootstrap.sessions} variant="toolbar" />}
         onConversationSettings={sessionId ? () => setConversationSettingsOpen(true) : undefined}
-        onPermissionChange={mode === "coding" ? (next) => void changePermission(next) : undefined}
         onOpenCodeMap={openCodeMap}
       />
       {sessionId && conversationSettingsOpen && (
@@ -896,7 +911,7 @@ export function Workbench({
           )}
         </PanelGroup>
       )}
-    </div>
+    </main>
   );
 
   return (

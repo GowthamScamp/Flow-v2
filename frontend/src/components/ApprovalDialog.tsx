@@ -10,6 +10,17 @@ import { AppApprovalCard, isAppApproval } from "./AppApprovalCard";
 const DiffReview = lazy(() => import("./DiffReview"));
 
 /**
+ * What "Allow for this session" covers, as one sentence. The backend sends a
+ * phrase ("This exact change", "write_file requests"); shown bare before, it
+ * read as a fragment.
+ */
+export function sessionScopeSentence(scope: string): string {
+  const phrase = scope.replace(/_/g, " ").replace(/\.$/, "");
+  const covered = phrase.charAt(0).toLowerCase() + phrase.slice(1);
+  return `Allowing for this session covers ${covered}, until the session closes.`;
+}
+
+/**
  * The human-in-the-loop review gate.
  *
  * A file write/edit arrives with a unified diff and the full proposed content, so
@@ -160,12 +171,7 @@ export function ApprovalDialog() {
             <p className="approval-risk" id="approval-risk">
               {risk}
             </p>
-            {approval.scopeDescription && (
-              <p>
-                {approval.scopeDescription}. Session approvals expire when this session runtime
-                closes.
-              </p>
-            )}
+            {approval.scopeDescription && <p>{sessionScopeSentence(approval.scopeDescription)}</p>}
             {approval.expiresAt && (
               <p>
                 Automatically rejected at {new Date(approval.expiresAt * 1000).toLocaleTimeString()}

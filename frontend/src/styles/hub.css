@@ -7,6 +7,10 @@
 
 /* --- All tasks (`?view=tasks`) ------------------------------------------- */
 .task-list-page {
+  /* A flex item of the centre surface: without this it shrank to its rows'
+     width and sat at the left, not on the conversation's centred column. */
+  min-width: 0;
+  flex: 1;
   height: 100%;
   min-height: 0;
   overflow-y: auto;

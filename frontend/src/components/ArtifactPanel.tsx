@@ -342,6 +342,7 @@ function InUseTab({
   onOpenSettings?: (section: string) => void;
 }) {
   const adapters = useSession((state) => state.adapters);
+  const capabilities = useSession((state) => state.capabilities);
   return (
     <div className="rail-inuse">
       {workspace && (
@@ -356,22 +357,25 @@ function InUseTab({
           </p>
         </section>
       )}
-      <section>
-        <h3>Model and tools</h3>
-        <CapabilityChips onOpenSettings={onOpenSettings} />
-        {adapters && (
-          <dl className="run-status-list run-status-adapters">
-            <AdapterRow name="Model" value={adapters.llm} live={adapters.llm !== "mock"} />
-            <AdapterRow name="Search" value={adapters.search} live={adapters.search !== "mock"} />
-            <AdapterRow
-              name="Sandbox"
-              value={adapters.sandbox}
-              live={adapters.sandbox !== "local"}
-            />
-            <AdapterRow name="Memory" value={adapters.memory} live={adapters.memory !== "none"} />
-          </dl>
-        )}
-      </section>
+      {/* Known once the task has connected; no heading over nothing. */}
+      {(adapters || capabilities) && (
+        <section>
+          <h3>Model and tools</h3>
+          <CapabilityChips onOpenSettings={onOpenSettings} />
+          {adapters && (
+            <dl className="run-status-list run-status-adapters">
+              <AdapterRow name="Model" value={adapters.llm} live={adapters.llm !== "mock"} />
+              <AdapterRow name="Search" value={adapters.search} live={adapters.search !== "mock"} />
+              <AdapterRow
+                name="Sandbox"
+                value={adapters.sandbox}
+                live={adapters.sandbox !== "local"}
+              />
+              <AdapterRow name="Memory" value={adapters.memory} live={adapters.memory !== "none"} />
+            </dl>
+          )}
+        </section>
+      )}
       {/* The library carries its own heading. */}
       {readsLibrary && (
         <section>

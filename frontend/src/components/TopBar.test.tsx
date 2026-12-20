@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { TopBar } from "./TopBar";
+import { PermissionPicker, TopBar } from "./TopBar";
 
 /** The props every top bar needs; each test adds what it is about. */
 function bar(extra: Partial<Parameters<typeof TopBar>[0]> = {}) {
@@ -12,7 +12,6 @@ function bar(extra: Partial<Parameters<typeof TopBar>[0]> = {}) {
       onSelectWorkspace={vi.fn()}
       onManageWorkspaces={vi.fn()}
       mode="work"
-      permission="supervised"
       paletteShortcut="Ctrl K"
       onOpenPalette={vi.fn()}
       onToggleSidebar={vi.fn()}
@@ -63,9 +62,61 @@ describe("TopBar: where you are inside a project (B-198)", () => {
     expect(crumbs.querySelector("[aria-current='page']")).toHaveTextContent("kaggle");
   });
 
-  it("shows nothing outside a project", () => {
+  it("shows no breadcrumb outside a project, only the task's name", () => {
     render(bar({ conversationTitle: "Explain black holes" }));
 
     expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Explain black holes");
+  });
+});
+
+describe("TopBar: the task's name", () => {
+  it("calls an untitled task a new task, and an untitled Code session a new session", () => {
+    const { unmount } = render(bar({ conversationTitle: "" }));
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("New task");
+    unmount();
+
+    render(bar({ mode: "coding", conversationTitle: "" }));
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("New session");
+  });
+
+  it("leaves the page heading to the new-task screen's greeting", () => {
+    render(bar({ conversationTitle: null }));
+    expect(screen.queryByRole("heading")).toBeNull();
+  });
+
+  it("marks a task that researches, and badges no mode: the sidebar's switch says it", () => {
+    const { container } = render(bar({ mode: "research", conversationTitle: "Ocean heat" }));
+
+    expect(screen.getByLabelText("Research")).toBeInTheDocument();
+    expect(container.querySelector(".mode-badge")).toBeNull();
+  });
+});
+
+describe("PermissionPicker", () => {
+  it("offers the four ways to act, and Full auto only to a session already using it", () => {
+    const onChange = vi.fn();
+    const { unmount } = render(<PermissionPicker permission="supervised" onChange={onChange} />);
+    const picker = screen.getByLabelText("How the agent may act");
+
+    expect(picker).toHaveValue("supervised");
+    expect(
+      Array.from((picker as HTMLSelectElement).options).map((option) => option.textContent),
+    ).toEqual(["Ask", "Plan", "Edit", "Auto"]);
+    fireEvent.change(picker, { target: { value: "auto_edit" } });
+    expect(onChange).toHaveBeenCalledWith("auto_edit");
+    unmount();
+
+    render(<PermissionPicker permission="full" onChange={onChange} />);
+    expect(screen.getByLabelText("How the agent may act")).toHaveValue("full");
+  });
+
+  it("shows a new session's starting mode read only, and says when it can change", () => {
+    render(<PermissionPicker permission="supervised" onChange={vi.fn()} disabled />);
+    const picker = screen.getByLabelText("How the agent may act");
+
+    expect(picker).toBeDisabled();
+    expect(picker).toHaveValue("supervised");
+    expect(picker).toHaveAttribute("title", expect.stringContaining("after the first message"));
   });
 });

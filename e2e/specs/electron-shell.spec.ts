@@ -104,8 +104,11 @@ test("the desktop shell boots, onboards, chats, reports diagnostics, and stops i
   await win.getByText("Open a project folder").waitFor();
   await win.getByRole("button", { name: "Configure later" }).click();
   await win.getByRole("button", { name: "Open workbench" }).click();
-  await win.getByText("What would you like to work on?").waitFor();
-  await shot("02-landing");
+  // There is no opening page (ADR-074): Flow opens on a new task.
+  await win
+    .getByRole("heading", { level: 1, name: /What should we work on\?|Connect a model to begin/ })
+    .waitFor();
+  await shot("02-new-task");
 
   // The app draws its own title bar (ADR-056): a strip in its own colours that
   // moves the window, with the system's buttons drawn over its right end.
@@ -150,9 +153,12 @@ test("the desktop shell boots, onboards, chats, reports diagnostics, and stops i
   await expect(win.getByRole("region", { name: "License agreement" })).toContainText(
     "END USER LICENSE AGREEMENT",
   );
-  // The drawer starts below the strip, so its close button never sits under
-  // the window's own buttons.
-  expect(Math.round((await win.locator(".settings-drawer").boundingBox())?.y ?? -1)).toBe(36);
+  // Settings starts below the 36px strip (a centred window since ADR-074, with
+  // a margin above it), so its close button never sits under the window's own
+  // buttons.
+  expect(
+    Math.round((await win.locator(".settings-drawer").boundingBox())?.y ?? -1),
+  ).toBeGreaterThanOrEqual(36);
   await shot("02b-about");
   await win.getByRole("button", { name: "Open third-party notices" }).click();
   await expect
