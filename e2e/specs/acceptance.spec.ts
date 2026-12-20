@@ -548,7 +548,8 @@ test.describe("acceptance (scripted model)", () => {
       .getByRole("button", { name: "Work" })
       .click();
     await expect(page).toHaveURL(chat);
-    await expect(page.getByText("A chat to come back to.")).toBeVisible();
+    // The message itself, not the same words as the task's title in Recents.
+    await expect(page.locator(".user-message").getByText("A chat to come back to.")).toBeVisible();
 
     // Settings opens over the current view and closing it returns there.
     await page.getByRole("button", { name: "Settings" }).first().click();
