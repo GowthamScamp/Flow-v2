@@ -12,7 +12,9 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { backend } from "../api/client";
 import { ConfirmProvider } from "./ConfirmDialog";
+import type { RunRecord } from "../api/types";
 import { useProjects } from "../store/projects";
+import { useRuns } from "../store/runs";
 import { useToasts } from "../store/toasts";
 import { SessionList } from "./SessionList";
 
@@ -65,6 +67,26 @@ vi.mock("../api/client", () => ({
 }));
 
 const onSessionDeleted = vi.fn();
+
+function runRecord(
+  sessionId: string,
+  status: RunRecord["status"],
+  extra: Partial<RunRecord> = {},
+): RunRecord {
+  return {
+    id: `run-${sessionId}`,
+    session_id: sessionId,
+    turn_id: `turn-${sessionId}`,
+    status,
+    started_at: Math.floor(Date.now() / 1000),
+    completed_at: null,
+    outcome: null,
+    error_code: null,
+    usage: null,
+    snapshot: null,
+    ...extra,
+  };
+}
 
 function renderList() {
   return render(
@@ -173,6 +195,45 @@ describe("SessionList", () => {
       expect(screen.queryByRole("button", { name: /more of/ })).not.toBeInTheDocument();
     } finally {
       vi.mocked(backend.sessions).mockImplementation(async () => rows as never);
+    }
+  });
+
+  it("says when a task needs you, and puts it at the top of Today", async () => {
+    vi.mocked(backend.runs).mockResolvedValue([
+      runRecord("s2", "awaiting_approval"),
+      runRecord("s1", "completed"),
+    ] as never);
+    try {
+      const { container } = renderList();
+
+      expect(await screen.findByText("Needs you")).toBeInTheDocument();
+      // s1 came first from the server; the task waiting on you now leads.
+      const titles = [...container.querySelectorAll(".session-open strong span")].map(
+        (node) => node.textContent,
+      );
+      expect(titles).toEqual(["Some other conversation", "Open conversation"]);
+      // A finished task says nothing: "Done" on every row is noise.
+      expect(screen.queryByText("Done")).not.toBeInTheDocument();
+    } finally {
+      vi.mocked(backend.runs).mockResolvedValue([] as never);
+      useRuns.setState({ runs: [] });
+    }
+  });
+
+  it("says how a task's latest run ended when it did not finish", async () => {
+    vi.mocked(backend.runs).mockResolvedValue([
+      runRecord("s1", "failed"),
+      runRecord("s2", "failed", { outcome: "interrupted", error_code: "backend_restarted" }),
+    ] as never);
+    try {
+      renderList();
+
+      expect(await screen.findByText("Failed")).toBeInTheDocument();
+      // A restart cut it short: not the task's fault, so not "Failed".
+      expect(screen.getByText("Interrupted")).toBeInTheDocument();
+    } finally {
+      vi.mocked(backend.runs).mockResolvedValue([] as never);
+      useRuns.setState({ runs: [] });
     }
   });
 

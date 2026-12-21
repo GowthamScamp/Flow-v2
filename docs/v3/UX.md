@@ -82,20 +82,20 @@ Where this file still describes something not yet built, the text says **(later)
 - **Extensions:** opens Settings → Extensions (§9).
 - **Projects** as today (ADR-041/059). A project also holds **default folder grants** and **instructions** (§8.4).
 - **Recents.** Each row shows the title (research tasks carry a small flask mark) and keeps the row actions as today. The mode badges are gone: the switch already says which mode you are in.
-  - **As built,** a status shows only when the row needs attention: **Needs you**, **Working**, or **Rebind required**. A finished task shows no status.
-  - **(later)** The fuller status line from this table:
+  - **The status line** says what a task is doing, or how its latest run ended when it did not finish (`lib/runStatus.ts`; the Task Center uses the same words):
 
-  | Icon | Status line |
-  |---|---|
-  | ● (accent) | Needs you |
-  | ◐ | Working · step 3 |
-  | ◔ | Waiting for the model |
-  | ✓ | Done |
-  | ✕ | Failed |
-  | ■ | Stopped |
-  | ↻ | Interrupted |
+  | Mark | Status line | When |
+  |---|---|---|
+  | ● (accent) | Needs you | a run waits on an approval |
+  | ● (pulsing) | Working | a run is under way |
+  | ● (red) | Failed | the latest run failed |
+  | — | Stopped | the latest run was stopped |
+  | — | Interrupted | a restart cut the latest run short (`backend_restarted`), which is not the task's fault |
+  | — | Rebind required | a 2.x conversation with no current model |
 
-  - **(later)** **Needs you** rows sort to the top of Today.
+  - **A finished task shows no status.** "Done" on every row is noise; the list stays a list of titles.
+  - **Not shown:** "Working · step 3" and "Waiting for the model". A run record keeps no step number, and its planning state covers the whole time the model streams an answer, so either would be a guess.
+  - **Needs you** rows sort to the top of Today.
 - **(later) Outputs.** A library of every file made or changed and every report, across tasks, filterable by type.
 - **Footer:**
   - the **runtime row**: the default model, its state ("On this device · ready", "Not running", …) and **Test**; clicking the row opens Settings → Models;
@@ -108,7 +108,10 @@ Where this file still describes something not yet built, the text says **(later)
 - **Search** (the palette), the task's settings and export, and the **side panel** toggle ⊟.
 - **Code only:** the command reach badge (how far a command can reach; opens workspace settings) and the code map.
 - **Removed:** the back button (there is no mode home to go back to), the mode badge, and the permission picker, which moved into Code's composer (§4.2).
-- **(later)** the runs-on chip in the top bar (today the model chip in the composer and the runtime row say where a task runs), **Cost** (cloud only) and the Activity toggle ▤.
+- **Not in the top bar:**
+  - a runs-on chip: the model chip in the composer and the runtime row already say where a task runs;
+  - **Cost:** usage and cost left the conversation for **Settings → Usage** (2026-10-25), and the top bar keeps to that.
+- **(later)** the Activity toggle ▤.
 
 **Right rail** (replaces `ArtifactPanel`'s per-mode tabs; labelled "Task details"):
 - **Three tabs: Steps · Outputs · In use.** Code adds **Changes** (once there is a checkpoint), **Files** and **Graph** after them. The terminal stays as Code's bottom panel.
@@ -118,7 +121,7 @@ Where this file still describes something not yet built, the text says **(later)
 - **Opening and closing:**
   - It opens once, by itself, the first time a task produces a plan or an output. It never opens again by itself in that task, and never on a compact window.
   - Its width is remembered per mode, so Code's wider tab row does not inherit Work's width.
-  - Ctrl+Shift+I toggles it ("Toggle the side panel", configurable in Settings → Shortcuts). **(later)** Ctrl+. as in §10.
+  - **Ctrl+.** toggles it ("Toggle the side panel", configurable in Settings → Shortcuts), as in §10. It was Ctrl+Shift+I, which browsers use for their developer tools.
 - **Width:** 34% of the window in Work and 40% in Code by default; resizable.
 - **On narrow windows** (< 1100 px) it becomes an overlay sheet.
 
@@ -142,8 +145,14 @@ Where this file still describes something not yet built, the text says **(later)
 - **The greeting** follows the time of day. A research draft asks "What should we research?"; with no model ready it says "Connect a model to begin".
 - **Suggestions** are short, safe sample tasks, one set per mode. A research suggestion turns Research on and fills the box.
 - **Code** adds a **Working in** line above its suggestions: the folder and branch, with **Change folder** (or **Open a folder…** when none is chosen).
-- **Model not ready** replaces the suggestions with one card: "No model is ready yet" and **Set up a model**. The workbench's model banner shows only once a task exists. **(later)** the specific recovery actions of §7, e.g. "Ollama isn't running. [Start Ollama] [Use a cloud model]".
-- **(later)** Work's "Working in: Flow Workspace (Edit) · change" line.
+- **Model not ready** replaces the suggestions with one card (`ModelSetupCard`) that says why and offers the fix (§7):
+  - Ollama not answering: "Ollama isn't answering", **Start Ollama** (the check starts the server first when Settings allows it; otherwise **Check again**) and **Use a cloud model**;
+  - never checked: "Check qwen3.5:9b before the first task", **Check the model**;
+  - OpenRouter with no key: "OpenRouter needs an API key", **Add the key**;
+  - another provider that failed its check: **Check again**;
+  - nothing chosen: "No model is ready yet", **Set up a model**.
+  - A failed check puts its reason in the card. The workbench's model banner shows only once a task exists.
+- **(later)** Work's "Working in: Downloads (Edit) · change" line. A Work task has no folder of its own: it is granted folders one by one, through the approval card, while it runs. Choosing one before the task starts needs a backend way to grant a folder ahead of time.
 
 ### 4.2 Composer
 
@@ -155,7 +164,7 @@ Where this file still describes something not yet built, the text says **(later)
     - **Format** of the research report, in a research task;
     - **Web search:** Off / Ask / Auto (ADR-057);
     - **Thinking,** a switch, when the model supports it.
-    - **(later)** Add a folder…, Connectors ▸ (each connected account, on/off) and Skills ▸.
+    - **(later)** Add a folder… (it needs the same ahead-of-time folder grant as Work's "Working in" line, §4.1), Connectors ▸ (each connected account, on/off) and Skills ▸.
   - **Active chips** follow ＋, and only for settings that are not on their default. As built, a chip opens its own menu to change or turn the setting off, instead of an ×:
     - **Thinking**, when on;
     - **Web search**, when not Ask;
@@ -468,7 +477,8 @@ The palette lists every command with its shortcut. `shortcuts.spec.ts` checks ev
 | Approval card, grant card, batch card, notifications | 3 | the 2.1.3 "Review needed" dialog |
 | Steps / Outputs / In use rail, Activity | 3 (data), 4 (shell); rail built in the UI redesign (ADR-074) | `ArtifactPanel`, rewritten as the rail (`GROUP_OF` maps the old tab ids). Activity is **(later)** |
 | Completion, stopped and interrupted cards | 3 | — |
-| Top bar runs-on chip and cost | 4 | `TopBar` |
+| Top bar runs-on chip and cost | 4 | Not built: the composer's model chip says where a task runs, and cost is read in Settings → Usage (§3) |
+| Recents status line, model set-up card, Ctrl+. | UI redesign (ADR-074) | `lib/runStatus.ts`, `SessionList`, `TaskCenter`, `ModelSetupCard`, `hooks/useModelCheck.ts`, `lib/shortcuts.ts` |
 | Onboarding, What's new | 4 | `Onboarding.tsx` |
 | Extensions (connectors, skills) | 3 (skills), 5 (connectors) | Settings |
 | Computer use, browser, MCP servers, stop key and indicator | 4 | `AppApprovalCard`, `AppsSection`, `McpSection`, `ConnectorsList`, `StopKeyRow`, `desktop/electron/overlay.cjs` |

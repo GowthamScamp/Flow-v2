@@ -1,7 +1,7 @@
 /**
  * The workbench keyboard shortcuts.
  *
- * `Ctrl B`, `Ctrl J`, `Ctrl N`, and `Ctrl Shift I` are documented in readme.md and
+ * `Ctrl B`, `Ctrl J`, `Ctrl N`, and `Ctrl .` are documented in readme.md and
  * shipped broken in every build: the handler bailed out whenever
  * `document.querySelector('[role="dialog"]')` matched, and the Settings drawer was
  * `forceMount`ed on every screen, so it always matched. Only `Ctrl K` survived,
@@ -190,10 +190,17 @@ describe("Workbench keyboard shortcuts", () => {
     expect(useApp.getState().runtimeOpen).toBe(true);
   });
 
-  it("toggles the artifact panel on Ctrl Shift I", () => {
+  it("toggles the side panel on Ctrl .", () => {
+    renderWorkbench();
+    fireEvent.keyDown(window, { key: ".", ctrlKey: true });
+    expect(useApp.getState().artifactOpen).toBe(true);
+  });
+
+  it("leaves Ctrl Shift I to the browser's developer tools", () => {
+    // It toggled the side panel until UX.md §10's Ctrl . replaced it.
     renderWorkbench();
     fireEvent.keyDown(window, { key: "i", ctrlKey: true, shiftKey: true });
-    expect(useApp.getState().artifactOpen).toBe(true);
+    expect(useApp.getState().artifactOpen).toBe(false);
   });
 
   it("starts a conversation on Ctrl N", () => {
@@ -228,7 +235,7 @@ describe("Workbench keyboard shortcuts", () => {
 
     fireEvent.keyDown(window, { key: "b", ctrlKey: true });
     fireEvent.keyDown(window, { key: "j", ctrlKey: true });
-    fireEvent.keyDown(window, { key: "i", ctrlKey: true, shiftKey: true });
+    fireEvent.keyDown(window, { key: ".", ctrlKey: true });
     fireEvent.keyDown(window, { key: "n", ctrlKey: true });
 
     expect(useApp.getState().sidebarOpen).toBe(true);

@@ -351,6 +351,7 @@
 .home-setup {
   width: 100%;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--flow-space-4);
   border: 1px solid var(--line);
@@ -363,6 +364,14 @@
 .home-setup > span {
   min-width: 0;
   flex: 1;
+}
+
+/* Start Ollama beside Use a cloud model; under the words on a narrow window. */
+.home-setup > .home-setup-actions {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  gap: var(--flow-space-2);
 }
 
 .home-setup strong,

@@ -134,19 +134,19 @@ test.describe("keyboard shortcuts", () => {
       await page.keyboard.press("Control+B");
       await expect(sidebar).toBeVisible();
 
-      // Ctrl+Shift+I opens and closes the side panel.
+      // Ctrl+. opens and closes the side panel.
       const artifacts = page.getByRole("complementary", { name: "Task details" });
       const wasOpen = await artifacts.isVisible();
       await focusPage(page);
-      await page.keyboard.press("Control+Shift+I");
+      await page.keyboard.press("Control+.");
       await expect(artifacts).toBeVisible({ visible: !wasOpen });
-      await page.keyboard.press("Control+Shift+I");
+      await page.keyboard.press("Control+.");
       await expect(artifacts).toBeVisible({ visible: wasOpen });
 
       // Ctrl+J in Work shows tool output: Steps, What ran.
       await focusPage(page);
       if (wasOpen) {
-        await page.keyboard.press("Control+Shift+I");
+        await page.keyboard.press("Control+.");
         await expect(artifacts).toBeHidden();
       }
       await page.keyboard.press("Control+J");

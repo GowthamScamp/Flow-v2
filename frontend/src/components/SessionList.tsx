@@ -17,7 +17,8 @@ import { backend } from "../api/client";
 import { appModeOf, ITEM_NOUN, NEW_ITEM_LABEL, type AppMode } from "../lib/modeMemory";
 import { formatAbsolute, plural } from "../lib/time";
 import { useProjects } from "../store/projects";
-import { ACTIVE_RUN_STATUSES, useRunPolling, useRuns } from "../store/runs";
+import { useRunPolling, useRuns } from "../store/runs";
+import { TASK_STATE_LABEL, taskStates, type TaskState } from "../lib/runStatus";
 import { useSession } from "../store/session";
 import { toast } from "../store/toasts";
 import { useSessionActions } from "./useSessionActions";
@@ -93,20 +94,22 @@ export function SessionList({
   const runs = useRuns((state) => state.runs);
   const runRevision = useRuns((state) => state.revision);
   const pollRuns = useRuns((state) => state.pollNow);
-  const activeSessionIds = useMemo(
+  // Needs you, Working, or how the latest run ended (UX.md §3).
+  const states = useMemo(() => taskStates(runs), [runs]);
+  // The ids that sort to the top of Today, as a value that only changes when
+  // the set does, so a poll that changes nothing does not regroup the list.
+  const needsYouKey = useMemo(
     () =>
-      new Set(
-        runs.filter((run) => ACTIVE_RUN_STATUSES.has(run.status)).map((run) => run.session_id),
-      ),
-    [runs],
+      [...states]
+        .filter(([, state]) => state === "needs-you")
+        .map(([id]) => id)
+        .sort()
+        .join(" "),
+    [states],
   );
-  // A run waiting on an approval is the one state worth interrupting for.
-  const waitingSessionIds = useMemo(
-    () =>
-      new Set(
-        runs.filter((run) => run.status === "awaiting_approval").map((run) => run.session_id),
-      ),
-    [runs],
+  const needsYouIds = useMemo(
+    () => new Set(needsYouKey ? needsYouKey.split(" ") : []),
+    [needsYouKey],
   );
 
   async function refresh() {
@@ -183,8 +186,18 @@ export function SessionList({
       const bucket = sessionBucket(row.updated_at);
       result.set(bucket, [...(result.get(bucket) ?? []), row]);
     }
+    // A task waiting on you leads Today, so it is never below the fold of a
+    // busy day. The sort is stable: the rest keep their order.
+    const today = result.get("Today");
+    if (today) {
+      const rank = (row: SessionSummary) => (needsYouIds.has(row.id) ? 0 : 1);
+      result.set(
+        "Today",
+        [...today].sort((a, b) => rank(a) - rank(b)),
+      );
+    }
     return [...result.entries()];
-  }, [mode, query, rows, thisWorkspace, workspace]);
+  }, [mode, needsYouIds, query, rows, thisWorkspace, workspace]);
 
   useEffect(() => setLimit(PAGE_SIZE), [mode, query, thisWorkspace]);
   const total = groups.reduce((sum, [, sessions]) => sum + sessions.length, 0);
@@ -291,7 +304,7 @@ export function SessionList({
               {sessions.map((row) => (
                 <div
                   key={row.id}
-                  className={`session-row ${row.id === sessionId ? "active" : ""} ${activeSessionIds.has(row.id) ? "running" : ""}`}
+                  className={`session-row ${row.id === sessionId ? "active" : ""} ${states.get(row.id) === "working" || states.get(row.id) === "needs-you" ? "running" : ""}`}
                 >
                   {editing === row.id ? (
                     <form
@@ -352,8 +365,7 @@ export function SessionList({
                           <span>{row.title}</span>
                         </strong>
                         <RowStatus
-                          waiting={waitingSessionIds.has(row.id)}
-                          working={activeSessionIds.has(row.id)}
+                          state={states.get(row.id)}
                           rebind={Boolean(row.requires_rebind)}
                         />
                       </button>
@@ -422,34 +434,22 @@ const PAGE_SIZE = 100;
 
 /**
  * A row's second line, only when it says something: a quiet list of titles
- * reads faster than one where every row repeats "2 messages".
+ * reads faster than one where every row repeats "2 messages" or "Done". So a
+ * finished task shows nothing; one that did not finish says how it ended.
  */
-function RowStatus({
-  waiting,
-  working,
-  rebind,
-}: {
-  waiting: boolean;
-  working: boolean;
-  rebind: boolean;
-}) {
-  if (waiting) {
+function RowStatus({ state, rebind }: { state: TaskState | undefined; rebind: boolean }) {
+  if (state === "needs-you" || state === "working" || state === "failed") {
     return (
-      <small className="session-row-status needs-you">
+      <small className={`session-row-status ${state}`}>
         <i aria-hidden />
-        Needs you
-      </small>
-    );
-  }
-  if (working) {
-    return (
-      <small className="session-row-status working">
-        <i aria-hidden />
-        Working
+        {TASK_STATE_LABEL[state]}
       </small>
     );
   }
   if (rebind) return <small className="session-row-status">Rebind required</small>;
+  if (state === "stopped" || state === "interrupted") {
+    return <small className="session-row-status">{TASK_STATE_LABEL[state]}</small>;
+  }
   return null;
 }
 

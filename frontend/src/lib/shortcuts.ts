@@ -24,7 +24,9 @@ export const SHORTCUT_DEFINITIONS: readonly ShortcutDefinition[] = [
   { action: "toggle_sidebar", label: "Toggle sidebar", defaultValue: "Mod+B" },
   { action: "toggle_bottom", label: "Show tool output", defaultValue: "Mod+J" },
   { action: "new_session", label: "New task or session", defaultValue: "Mod+N" },
-  { action: "toggle_inspector", label: "Toggle the side panel", defaultValue: "Mod+Shift+I" },
+  // Ctrl+. as in UX.md §10. It was Ctrl+Shift+I, which a browser also uses to
+  // open its developer tools, and which §10 keeps for the model menu.
+  { action: "toggle_inspector", label: "Toggle the side panel", defaultValue: "Mod+." },
   {
     action: "toggle_activity",
     label: "Collapse or expand searching and thinking",

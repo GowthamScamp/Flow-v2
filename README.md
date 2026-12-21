@@ -467,7 +467,7 @@ Default keys:
 | Command palette | `Ctrl K` |
 | New conversation | `Ctrl N` |
 | Toggle sidebar | `Ctrl B` |
-| Toggle the side panel | `Ctrl Shift I` |
+| Toggle the side panel | `Ctrl .` |
 | Show tool output | `Ctrl J` |
 | Work / Code | `Ctrl 1` / `Ctrl 2` |
 | Stop everything Flow is doing (any window, while it works) | `Ctrl Alt Shift S` |

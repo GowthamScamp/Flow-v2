@@ -21,6 +21,7 @@ import { ActivityBlock } from "./ActivityBlock";
 import { ToolCallCard } from "./ToolCallCard";
 import { TurnReportCard } from "./TurnReportCard";
 import { VerificationCard } from "./VerificationCard";
+import { ModelSetupCard } from "./ModelSetupCard";
 import { Composer } from "./Composer";
 import { RESEARCH_ROW, ResearchActivity, ResearchResume } from "./research/ResearchActivity";
 import { ResearchReportCard } from "./research/ResearchReportCard";
@@ -631,17 +632,7 @@ function HomeSuggestions({
   if (!ready) {
     return (
       <div className="home-below">
-        <div className="home-setup" role="status">
-          <span>
-            <strong>No model is ready yet</strong>
-            <small>Run one on this computer with Ollama, or use OpenRouter with an API key.</small>
-          </span>
-          {onOpenSettings && (
-            <button className="primary-action" onClick={() => onOpenSettings("providers")}>
-              Set up a model
-            </button>
-          )}
-        </div>
+        <ModelSetupCard onOpenSettings={onOpenSettings} />
       </div>
     );
   }

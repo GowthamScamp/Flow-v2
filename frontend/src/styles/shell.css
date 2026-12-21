@@ -1050,6 +1050,17 @@
   animation: caret 1.2s ease-in-out infinite;
 }
 
+/* The latest run failed. Stopped and Interrupted stay in the plain row colour:
+   the user stopped one, and a restart cut the other short, so neither is a
+   fault to flag. */
+.session-row-status.failed {
+  color: color-mix(in srgb, var(--danger) 75%, var(--text));
+}
+
+.session-row-status.failed > i {
+  background: var(--danger);
+}
+
 .session-open small {
   display: flex;
   align-items: center;

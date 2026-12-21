@@ -1,10 +1,11 @@
 import * as Popover from "@radix-ui/react-popover";
-import { CheckCircle2, CircleStop, Clock3, Loader2, ListTodo, XCircle } from "lucide-react";
+import { CheckCircle2, CircleStop, Loader2, ListTodo, RotateCcw, XCircle } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "../app/navigation";
 import { backend } from "../api/client";
 import type { RunRecord, SessionSummary } from "../api/types";
 import { sessionRoute } from "../lib/modeMemory";
+import { runState, TASK_STATE_LABEL } from "../lib/runStatus";
 import { formatAbsolute, formatRelative } from "../lib/time";
 import {
   ACTIVE_RUN_STATUSES as ACTIVE,
@@ -150,11 +151,11 @@ export function TaskCenter({
                     className="task-open"
                     onClick={() => navigate(sessionRoute(session?.mode, run.session_id))}
                   >
-                    <RunIcon status={run.status} />
+                    <RunIcon run={run} />
                     <span>
                       <strong>{session?.title ?? "Agent task"}</strong>
                       <small title={formatAbsolute(run.started_at)}>
-                        {friendlyStatus(run.status)} · {formatRelative(run.started_at)}
+                        {TASK_STATE_LABEL[runState(run)]} · {formatRelative(run.started_at)}
                       </small>
                     </span>
                   </button>
@@ -185,14 +186,12 @@ export function TaskCenter({
   );
 }
 
-function RunIcon({ status }: { status: RunRecord["status"] }) {
-  if (status === "completed") return <CheckCircle2 className="task-ok" aria-hidden size={15} />;
-  if (status === "failed") return <XCircle className="task-error" aria-hidden size={15} />;
-  if (status === "cancelled") return <CircleStop aria-hidden size={15} />;
-  if (ACTIVE.has(status)) return <Loader2 className="task-running" aria-hidden size={15} />;
-  return <Clock3 aria-hidden size={15} />;
-}
-
-function friendlyStatus(status: string): string {
-  return status.replace(/_/g, " ");
+/** The same states, in the same words, as the sidebar's Recents (lib/runStatus). */
+function RunIcon({ run }: { run: RunRecord }) {
+  const state = runState(run);
+  if (state === "done") return <CheckCircle2 className="task-ok" aria-hidden size={15} />;
+  if (state === "failed") return <XCircle className="task-error" aria-hidden size={15} />;
+  if (state === "stopped") return <CircleStop aria-hidden size={15} />;
+  if (state === "interrupted") return <RotateCcw aria-hidden size={15} />;
+  return <Loader2 className="task-running" aria-hidden size={15} />;
 }

@@ -5,6 +5,7 @@ Helpers with no UI of their own.
 | File                                      | What it does                                                      |
 | ----------------------------------------- | ----------------------------------------------------------------- |
 | `shortcuts.ts`                            | The configurable keyboard shortcuts and their parsing             |
+| `runStatus.ts`                            | A task's state in words: Needs you, Working, Failed, Stopped…     |
 | `webSearch.ts`                            | The web search choice (Off, Ask, Auto) and its menu text per mode |
 | `researchCapability.ts`                   | How research search will behave, for the surfaces that show it    |
 | `permissionModes.ts`                      | The ways a coding agent may act                                   |
