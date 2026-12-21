@@ -319,9 +319,10 @@ Deep (ceiling 600 s)      route ∥ library ─▶ model plan (4–6 sub-questio
 - `api/`: authenticated client and generated OpenAPI contracts;
 - `app/navigation.tsx`: the minimal router — a browser provider and an in-memory
   one for tests — with navigation restricted to the application origin;
-- `App.tsx`: lazy-loads workflow, mode-home, workbench, onboarding, and
-  settings surfaces while resolving audit and legacy `/settings/:section`
-  redirects from the current path;
+- `App.tsx`: lazy-loads the workbench, onboarding, settings and shortcut help;
+  there is no opening page (ADR-074), so `/`, `/work` and `/coding` open a new
+  task, and audit, 2.x and legacy `/settings/:section` links are redirected
+  from the current path;
 - `store/app.ts`: bootstrap plus sidebar, artifact, and runtime-panel state;
 - `store/session.ts`: conversation transport and timeline;
 - `store/composer.ts`: the prompt draft, shared by the composer and the

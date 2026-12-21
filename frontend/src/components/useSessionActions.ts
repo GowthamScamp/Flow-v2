@@ -15,11 +15,10 @@ function itemsNoun(sessions: readonly SessionSummary[]): string {
 /**
  * Rename and delete for a conversation, shared by every surface that lists one.
  *
- * Conversations are listed in three places — the workbench sidebar, each mode
- * home, and the launch screen's recent work — and each used to carry its own
- * idea of what managing one meant. Two of them carried none at all, so a
- * conversation could only be renamed or deleted from the sidebar, which is only
- * reachable once you are already inside a conversation.
+ * Conversations are listed in more than one place — the sidebar's Recents and
+ * All tasks — and each used to carry its own idea of what managing one meant.
+ * Some carried none at all, so a conversation could only be renamed or deleted
+ * from one of them.
  *
  * Deleting takes stored messages, runs, artifacts and vector memory with it once
  * its undo window passes, so the undo offer lives here rather than at each call
@@ -118,7 +117,9 @@ export function useSessionActions(onChanged: () => void | Promise<void>) {
         sessions.length === 1
           ? `Delete “${sessions[0].title}”?`
           : `Delete ${sessions.length} ${itemsNoun(sessions)}?`,
-      body: "Their stored messages, runs, artifacts, and memory are removed. This cannot be undone.",
+      // Every delete here is undoable for a few minutes (`offerUndo` below), so
+      // the question must not say otherwise.
+      body: "Their messages, runs, outputs and memory go with them. You can undo this for the next few minutes.",
       confirmLabel: sessions.length === 1 ? "Delete" : `Delete ${sessions.length}`,
       tone: "danger",
     });
