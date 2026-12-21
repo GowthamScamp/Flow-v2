@@ -18,6 +18,7 @@ import {
 } from "../lib/modeMemory";
 import { rememberWorkspace } from "../lib/recentWorkspaces";
 import { formatShortcut, matchesShortcut, modalIsOpen } from "../lib/shortcuts";
+import { folderName, sameFolder } from "../lib/folderPath";
 import { useApp } from "../store/app";
 import { useCodeGraphLive } from "../store/codeGraphLive";
 import { isProblem, useSession } from "../store/session";
@@ -300,8 +301,13 @@ export function Workbench({
   // middle of reading). Below the compact width it would cover the
   // conversation, so there it waits to be asked for.
   const planCount = useSession((state) => state.plan.length);
+  // Only what Outputs shows: a canvas, or a research task's report. A task's
+  // history also holds file and turn checkpoints (Code's rollback points), and
+  // counting those opened the panel on an empty Outputs tab.
   const outputKind = useSession(
-    (state) => state.artifacts.find((item) => item.kind !== "file_checkpoint")?.kind ?? null,
+    (state) =>
+      state.artifacts.find((item) => item.kind === "canvas" || item.kind === "report")?.kind ??
+      null,
   );
   const autoOpened = useRef(new Set<string>());
   useEffect(() => {
@@ -468,20 +474,14 @@ export function Workbench({
     }
     const path = await choose();
     if (!path) return;
-    const normalise = (value: string) => value.replace(/[\\/]+$/, "").toLowerCase();
+    const platform = window.flowDesktop?.platform;
     try {
-      const existing = bootstrap.workspaces.find(
-        (item) => normalise(item.path) === normalise(path),
-      );
+      const existing = bootstrap.workspaces.find((item) => sameFolder(item.path, path, platform));
       const id =
         existing?.id ??
         (
           await backend.createWorkspace({
-            name:
-              path
-                .replace(/[\\/]+$/, "")
-                .split(/[\\/]/)
-                .pop() || "Project",
+            name: folderName(path) || "Project",
             path,
             permission_mode: "supervised",
             execution_profile: "no_exec",
@@ -719,7 +719,12 @@ export function Workbench({
                 {branch ? ` · ${branch}` : ""}
               </span>
             ) : (
-              <span>No folder chosen yet</span>
+              // Without a folder the server gives Code no file or command
+              // tools (ws.py, _build_for_mode), so say what that means.
+              <span>
+                No folder yet. Code can answer questions, but reads and changes files only in a
+                folder you open.
+              </span>
             )}
             <button type="button" onClick={() => void openFolder()}>
               {workspace ? "Change folder" : "Open a folder…"}
@@ -764,7 +769,7 @@ export function Workbench({
                 </button>
               )}
             </div>
-            <ErrorBoundary panel name="Artifacts">
+            <ErrorBoundary panel name="Task details">
               <ArtifactPanel
                 workspace={workspace}
                 mode={mode}
@@ -802,7 +807,7 @@ export function Workbench({
         <>
           <ResizeHandle />
           <Panel id="artifacts" order={2} defaultSize={railSize} minSize={24} maxSize={60}>
-            <ErrorBoundary panel name="Artifacts">
+            <ErrorBoundary panel name="Task details">
               <ArtifactPanel workspace={workspace} mode={mode} onOpenSettings={onOpenSettings} />
             </ErrorBoundary>
           </Panel>

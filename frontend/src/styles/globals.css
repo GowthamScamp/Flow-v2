@@ -99,8 +99,7 @@ kbd {
   font-size: var(--text-xs);
 }
 
-.eyebrow,
-.section-label {
+.eyebrow {
   margin: 0 0 var(--flow-space-2);
   color: var(--text-faint);
   font-size: var(--text-xs);

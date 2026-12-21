@@ -459,4 +459,31 @@ describe("Workbench side panel", () => {
 
     expect(useApp.getState().artifactOpen).toBe(false);
   });
+
+  it("opens on Outputs when a running task makes a canvas", () => {
+    renderWorkbench({ requestedSessionId: "s1", path: "/coding/s1" });
+
+    act(() => useSession.setState({ artifacts: [{ id: "c1", kind: "canvas" } as never] }));
+
+    expect(useApp.getState().artifactOpen).toBe(true);
+    expect(useApp.getState().artifactTab).toBe("canvas");
+  });
+
+  it("does not count Code's rollback points as something the task made", () => {
+    // A reopened Code task's history holds the turn and file checkpoints of
+    // its earlier runs. Counting them opened the panel on an empty Outputs
+    // tab as soon as the next run started.
+    renderWorkbench({ requestedSessionId: "s1", path: "/coding/s1" });
+
+    act(() =>
+      useSession.setState({
+        artifacts: [
+          { id: "turn-r1", kind: "turn_checkpoint" } as never,
+          { id: "f1", kind: "file_checkpoint" } as never,
+        ],
+      }),
+    );
+
+    expect(useApp.getState().artifactOpen).toBe(false);
+  });
 });

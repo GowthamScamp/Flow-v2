@@ -1,7 +1,8 @@
 import type { Bootstrap } from "../api/types";
 
 /**
- * How research search will actually behave, for the surfaces that advertise it.
+ * How research search will actually behave, for the surfaces that advertise it:
+ * today the research new-task screen, before a connection can say so itself.
  *
  * Three states, not two. The UI used to read `selected_search_profile_id`
  * alone and announce "Model knowledge only" whenever it was null -- but the
@@ -32,12 +33,16 @@ export function researchCapability(settings: Bootstrap["settings"]): ResearchCap
       title: "Built-in web search",
       detail:
         "No search service is configured, so research falls back to DuckDuckGo. " +
-        "It works, but it is best effort -- add Tavily, Exa or Brave for reliable results.",
+        "It works, but it is best effort: add Tavily, Exa or Brave for reliable results.",
     };
   }
+  // Not "model knowledge only": with no web search, a research run still reads
+  // key-free scholarly and reference sources (OpenAlex, arXiv), the way the
+  // run's own note says (research/ResearchActivity.tsx, NO_WEB_SEARCH).
   return {
     tone: "",
-    title: "Model knowledge only",
-    detail: "Research remains available; current facts will be marked as unverified.",
+    title: "No web search",
+    detail:
+      "No web search is set up, so research reads only key-free scholarly and reference sources.",
   };
 }

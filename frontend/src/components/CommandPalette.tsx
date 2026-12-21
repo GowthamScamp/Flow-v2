@@ -315,8 +315,9 @@ export function CommandPalette({
       actions: recent.map((row) => ({
         id: `session-${row.id}`,
         label: row.title,
-        detail: `${modeBadgeClass(row.mode)} · ${plural(row.message_count, "message")}`,
-        keywords: [modeBadgeClass(row.mode)],
+        // The mode's name, not its CSS class ("work", "code").
+        detail: `${modeName(row.mode)} · ${plural(row.message_count, "message")}`,
+        keywords: [modeBadgeClass(row.mode), modeName(row.mode)],
         icon: MessageSquare,
         run: () => onNavigate(sessionRoute(row.mode, row.id)),
       })),
@@ -370,4 +371,10 @@ export function CommandPalette({
       </Dialog.Portal>
     </Dialog.Root>
   );
+}
+
+/** What a task's row calls its mode: Code, Work, or Research for a Work task that researches. */
+function modeName(mode: string): string {
+  if (mode === "coding") return "Code";
+  return mode === "research" ? "Research" : "Work";
 }

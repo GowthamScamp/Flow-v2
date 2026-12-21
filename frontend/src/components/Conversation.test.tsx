@@ -1,5 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Bootstrap } from "../api/types";
+import { useApp } from "../store/app";
 import { reduce, useSession } from "../store/session";
 import { Conversation } from "./Conversation";
 
@@ -125,6 +127,66 @@ describe("Conversation", () => {
 
     expect(container.querySelector(".conversation-home")).toBeNull();
     expect(screen.queryByRole("button", { name: "Draft some writing" })).toBeNull();
+  });
+});
+
+/**
+ * A new research task is not connected until its first message, so the
+ * store's "no web search" there only meant "not told yet": the screen said
+ * "No web search is set up" with Tavily configured. It reads the settings now.
+ */
+describe("Conversation research note on a new task", () => {
+  function research(selected: string | null, fallback: boolean) {
+    useApp.setState({
+      bootstrap: {
+        settings: {
+          research: { selected_search_profile_id: selected, fallback_enabled: fallback },
+        },
+      } as unknown as Bootstrap,
+    });
+    useSession.setState({
+      sessionId: null,
+      connected: false,
+      transportEnabled: true,
+      timeline: [],
+      mode: "research",
+      researchWebAvailable: false,
+    });
+  }
+
+  afterEach(() => useApp.setState({ bootstrap: null }));
+
+  it("says nothing when a search service is set up", () => {
+    research("tavily", true);
+    render(<Conversation />);
+
+    expect(screen.queryByText(/No web search is set up/)).toBeNull();
+    expect(screen.queryByText(/DuckDuckGo/)).toBeNull();
+  });
+
+  it("names the built-in search when that is all there is", () => {
+    research(null, true);
+    render(<Conversation />);
+
+    expect(screen.getByText(/falls back to DuckDuckGo/)).toBeInTheDocument();
+  });
+
+  it("says what research reads with no web search at all", () => {
+    research(null, false);
+    render(<Conversation onOpenSettings={vi.fn()} />);
+
+    expect(
+      screen.getByText(/research reads only key-free scholarly and reference sources/),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Set up web search" })).toBeInTheDocument();
+  });
+
+  it("takes the server's word once the task is connected", () => {
+    research("tavily", true);
+    useSession.setState({ sessionId: "s1", connected: true, researchWebAvailable: false });
+    render(<Conversation />);
+
+    expect(screen.getByText(/No web search is set up/)).toBeInTheDocument();
   });
 });
 

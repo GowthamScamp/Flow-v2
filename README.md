@@ -67,15 +67,14 @@ ahead, and thinking by default.
 ## Core behavior
 
 - Onboarding can be completed with no provider and no workspace.
-- Every launch opens a Chat/Coding/Research workflow chooser.
-- Selecting a workflow opens its mode home instead of creating a blank session.
+- Every launch opens a new Work task; there is no opening page (ADR-074).
 - Sessions are created lazily only when the first prompt is sent.
 - The full workbench is available while disconnected.
 - General and educational questions are answered in any mode.
 - Research works with no configured search profile: it falls back to the
   built-in no-key DuckDuckGo adapter, and reports which provider answered.
 - Active runs continue while navigating and are visible in Task Center.
-- Settings opens as a drawer over the mounted current screen.
+- Settings opens as a window over the current screen, which stays mounted.
 - Coding tools remain workspace-bounded and approval-controlled.
 - Research sources are fetched, persisted, and citation-validated.
 - A reasoning model's chain of thought is shown in a collapsed card with a
@@ -194,7 +193,7 @@ and opens the Flow desktop window. After frontend source changes, run
 Leave the terminal running while you use the app; closing the
 terminal or pressing `Ctrl C` in it stops Flow.
 
-The first launch opens onboarding, then the Chat/Code/Research workflow chooser.
+The first launch opens onboarding, then a new task.
 No model provider is required to explore the app — see [Using
 Flow](#using-flow) below. To connect a real model, open **Settings →
 Providers & models** inside the app once it's running (OpenRouter needs only an API
@@ -239,29 +238,33 @@ dependencies changed (e.g. after `git pull`).
 
 ## Using Flow
 
-Every launch opens **What would you like to work on?**: **Work**, **Code**,
-or **Research a topic**, which is a Work task.
-Each opens a mode home with New task (New session in Code), recent tasks or sessions, background
-tasks, and the current provider/search capability. Opening a mode
-does not create a database session; Flow creates it only when the first prompt
-is sent. Conversations can be opened, renamed, and deleted from every list that
-shows them — the mode homes, the launch screen, and the workbench sidebar. The
-mode home lists every conversation and scrolls; tick the checkbox on any row (or
-Select all) to delete a batch after a single confirmation that names the count.
+Every launch opens a new task: a greeting, the message box in the middle of
+the page and a few suggestions. Type, or pick a suggestion to fill the box. A
+new task does not create a database session; Flow creates it only when the
+first message is sent. **Work | Code** at the top of the sidebar switches mode.
+
+The sidebar has **New task** (New session in Code), **Search**, **All tasks**,
+**Extensions**, your **Projects** and **Recents**. Each Recents row says when a
+task needs you, is working, or failed, stopped or was interrupted; a task that
+needs you leads Today. **All tasks** lists every task and scrolls; tick the
+checkbox on any row (or Select all) to delete a batch after a single
+confirmation that names the count, with Undo for a few minutes after. Tasks can
+be renamed and deleted from either list.
 
 Inside a task:
 
 ```text
-conversation sidebar | primary transcript | contextual artifacts
-                     | terminal/test/problems panel below
+sidebar | conversation             | side panel: Steps · Outputs · In use
+        |                          | (Code adds Changes, Files and Graph)
+        | terminal, tests and problems below (Code)
 ```
 
 **Modes (ADR-063).** A conversation is **Work** or **Code** (Ctrl+1 / Ctrl+2).
 Its mode is fixed when it is created, so the mode switcher starts a new
-conversation rather than converting the current one. Each mode home and sidebar
-lists only its own sessions. Chat and Research conversations from 2.x open in
-Work. Research is not a mode: it is the Research chip in Work's composer (Off,
-Standard or Deep).
+conversation rather than converting the current one. The sidebar and All tasks
+list only the current mode's tasks. Chat and Research conversations from 2.x
+open in Work. Research is not a mode: it is in the ＋ menu of Work's message box
+(Off, Standard or Deep), and a research suggestion starts one.
 
 **Work** answers, drafts and researches, and does tasks where you let it:
 
@@ -301,10 +304,12 @@ what came after stays as another version. After a turn that changed files, a rep
 really changed and offers **Undo**. It can run a dev server or long test in the background and
 stops them when you leave the conversation. See [docs/CODING_AGENT.md](docs/CODING_AGENT.md).
 
-**Context and runtime.** One contextual panel shows what applies to the
-conversation: Plan, Files, Changes, Graph, and Trace in Code; Plan, Sources,
-Report, and Trace when Work researches; Library (and Trace, once retrieval runs)
-in other Work tasks. Approved commands, tests, and Problems use the resizable
+**Context and runtime.** The side panel (`Ctrl .`) has three tabs in every
+task: **Steps** (the plan as a checklist, then what ran), **Outputs** (a canvas,
+or a research task's report and sources) and **In use** (the folder, the model
+and tools, and in Work the document library). Code adds **Changes**, **Files**
+and **Graph**. It opens by itself once per task, the first time a run makes a
+plan or an output. Approved commands, tests, and Problems use the resizable
 runtime panel, which Work does not have. Both become drawers on narrow windows.
 
 **Document library (Work).** Turn on semantic memory in Settings > Vector
@@ -450,11 +455,10 @@ asks first and says what goes; deleting a folder takes its contents. Every one
 of these is a direct action by you, recorded in the audit log — they are not
 agent tools and do not change what the agent may do without approval.
 
-**Settings and tasks.** Settings opens as a right-side drawer over the screen
-you were on, which stays mounted — so streaming, transcript scroll, and composer
-text survive opening and closing it. Task Center shows runs that remain active
-while navigating between screens; inside a conversation it is in the top bar,
-elsewhere in the bottom corner.
+**Settings and tasks.** Settings opens as a centred window over the screen you
+were on, which stays mounted — so streaming, transcript scroll, and composer
+text survive opening and closing it. Task Center, in the top bar, shows runs
+that remain active while you move between tasks.
 
 **Getting around.** The command palette (`Ctrl K` by default) searches
 conversations, workspaces, artifact surfaces, runtime output, and Settings.

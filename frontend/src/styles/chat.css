@@ -494,24 +494,6 @@
   color: var(--danger);
 }
 
-.load-older {
-  align-self: center;
-  display: flex;
-  align-items: center;
-  gap: var(--flow-space-2);
-  border: 1px solid var(--line);
-  border-radius: 99px;
-  padding: var(--flow-space-2) var(--flow-space-3);
-  background: var(--surface);
-  color: var(--text-soft);
-  font-size: var(--text-sm);
-}
-
-.load-older small {
-  color: var(--text-faint);
-  font-size: var(--text-xs);
-}
-
 .jump-latest-anchor {
   position: relative;
   z-index: var(--z-transcript-overlay);
@@ -540,15 +522,6 @@
 
 .jump-latest:hover {
   color: var(--text);
-}
-
-.transcript-trim {
-  border: 1px dashed var(--line);
-  border-radius: var(--flow-radius-sm);
-  padding: 7px var(--flow-space-2);
-  color: var(--text-faint);
-  text-align: center;
-  font-size: var(--text-xs);
 }
 
 /* Markdown rendering. */
@@ -2890,6 +2863,15 @@
 
 .research-empty p {
   margin: 0;
+}
+
+/* The mark leads the sentence. Tailwind's preflight makes every svg a block,
+   which put it on a line of its own above the text. */
+.research-empty p > svg {
+  display: inline-block;
+  margin-right: 4px;
+  color: var(--mode-research);
+  vertical-align: -2px;
 }
 
 .research-empty-setup {

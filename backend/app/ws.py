@@ -3129,6 +3129,11 @@ class _Connection:
             title = _title_from_prompt(text)
             if session is not None and not session.title and title:
                 await self._store.set_title(self._session_id, title)
+                # Say so to the open window too. Only a model-written title
+                # was announced, so with those off (or the model giving none)
+                # the top bar read "New task" through the first run while the
+                # sidebar, which reloads from the store, had the title.
+                await self.send("session_title", {"title": title})
         except Exception:
             # Cosmetic; the end-of-turn write retries it.
             logging.getLogger(__name__).warning(

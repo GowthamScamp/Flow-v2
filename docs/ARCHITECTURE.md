@@ -390,36 +390,51 @@ the transcript in the middle, the right rail (Steps, Outputs, In use) on the
 right, and, in Code, a resizable runtime panel below.
 
 ```text
-┌──────────────┬────────────────────────────┬──────────────┐
-│ session      │ topbar                     │ artifact     │
-│ sidebar      ├────────────────────────────┤ panel        │
-│              │ transcript                 │ (on demand)  │
-│ settings ·   ├────────────────────────────┤              │
-│ audit        │ composer                   │              │
-└──────────────┴────────────────────────────┴──────────────┘
+┌──────────────┬────────────────────────────┬──────────────────┐
+│ sidebar      │ top bar                    │ side panel       │
+│ Work | Code  ├────────────────────────────┤ Steps · Outputs  │
+│ new · search │ transcript                 │ · In use         │
+│ projects ·   ├────────────────────────────┤ (Code: Changes,  │
+│ recents      │ composer                   │ Files, Graph)    │
+│ model · audit├────────────────────────────┤                  │
+│ · settings   │ runtime panel (Code)       │                  │
+└──────────────┴────────────────────────────┴──────────────────┘
 ```
 
-The artifact panel shows only the tabs that apply to the conversation. A Work
-task has **Library**; a Code session has **Plan**, and **Files** and **Graph**
-once it has a workspace, and **Changes** once it changed a file; a research
-task has **Plan**, **Sources** and **Report**. Any of them gains **Canvas**
-when it has a canvas and **Trace** once a tool has run. The bottom runtime panel carries terminal/test output
-and Problems. Contextual panels remain collapsed until requested or relevant
-runtime output arrives.
+The side panel (`ArtifactPanel`, labelled "Task details") has the same three
+tabs in every task: **Steps** (the plan as a checklist, then the tool trace),
+**Outputs** (the canvas, or a research task's report and sources) and **In
+use** (the folder, the model and tools, and in Work the document library). A
+Code session adds **Files** and **Graph** once it has a folder and **Changes**
+once it changed a file. `GROUP_OF` maps the older tab ids the rest of the app
+asks for (`plan`, `report`, `library`, …) onto these tabs. The panel opens by
+itself once per task, the first time a run makes a plan or an output; it is
+otherwise opened with Ctrl+. or the top bar. The bottom runtime panel carries
+terminal and test output and Problems, in Code only.
 
-Settings is a resizable drawer, and Audit is one of its sections, so opening
-either leaves the screen behind it mounted. `/audit` remains routable as a
-deep link and resolves to the same drawer. The command palette is
-the fast path to conversations, workspaces, artifacts, runtime output, and
+Settings is a centred window, and Audit is one of its sections, so opening
+either leaves the task behind it mounted. `/audit` remains routable as a deep
+link and redirects to a new task with Audit open. The command palette is the
+fast path to tasks, workspaces, the side panel's tabs, runtime output, and
 settings.
 
 ### Conversation mode
 
 Work or Code belongs to the *conversation* (a research task is a Work task that
-researches). It is chosen once, in the empty state or when starting a new
-conversation, and is read-only afterwards — shown as a badge in the topbar and
-against each row in the session list. Chat and Research conversations from 2.x
-open in Work.
+researches). It is chosen with the sidebar's Work | Code switch (Ctrl+1 /
+Ctrl+2) before the first message, and is fixed afterwards. There are no mode
+badges: the switch says which mode is on screen, and the sidebar and All tasks
+list only that mode's tasks. Chat and Research conversations from 2.x open in
+Work.
+
+The two modes differ on the server, not only in the UI. Work (`mode=work`, run
+as `chat`) gets the general profile: memory and the document library, Office
+files in folders granted through the approval card, skills, web, MCP apps, the
+browser and computer use. Code gets the coding profile in the session's folder:
+files, commands, git, the plan and web, with the folder held against other Code
+runs (`_folder_held_by_run`) and checkpoints for rollback. A Code session with
+no folder runs the general loop without tools, which the new-session screen
+says before the first message.
 `session.startConversation()` is the only action that clears a transcript;
 choosing a mode never discards one.
 

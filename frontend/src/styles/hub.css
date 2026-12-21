@@ -79,6 +79,10 @@
 
 .task-list-rows {
   display: grid;
+  /* A grid column is as wide as its widest unbreakable content unless told
+     otherwise, and a title does not wrap: one long title widened the list
+     past a phone's edge and took every row's buttons with it. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 1px;
   border: 1px solid var(--line);
   border-radius: var(--flow-radius-md);
@@ -100,9 +104,13 @@
   font-size: var(--text-xs);
 }
 
+/* Sits in the row's subtitle line ("⚗ Research · 2 messages"). Tailwind's
+   preflight makes every svg a block, which put the mark on a line of its own. */
 .task-list-mark {
-  flex: 0 0 auto;
+  display: inline-block;
+  margin-right: 3px;
   color: var(--mode-research);
+  vertical-align: -1px;
 }
 
 .task-list-page .bulk-bar {

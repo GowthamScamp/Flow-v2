@@ -46,7 +46,3 @@ export const FULL_AUTO: PermissionModeInfo = {
 };
 
 export const ALL_PERMISSION_MODES: readonly PermissionModeInfo[] = [...PERMISSION_MODES, FULL_AUTO];
-
-export function permissionLabel(mode: string | null | undefined): string {
-  return ALL_PERMISSION_MODES.find((item) => item.id === mode)?.label ?? "Edit";
-}

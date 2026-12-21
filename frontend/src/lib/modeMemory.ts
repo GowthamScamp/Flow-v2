@@ -202,13 +202,6 @@ export function homeRedirect(pathname: string, search = ""): string | null {
   return `${target}${suffix ? `?${suffix}` : ""}`;
 }
 
-/** The mode a route shows; a 2.x route names Work while it redirects. */
-export function modeFromPath(pathname: string): AppMode | null {
-  const first = pathname.split("/")[1] ?? "";
-  if (LEGACY_WORK_SEGMENTS.has(first)) return "work";
-  return isAppMode(first) ? first : null;
-}
-
 /** Called on every scroll event; written to storage at most once per second. */
 export function rememberScroll(sessionId: string, memory: ScrollMemory): void {
   pendingScroll.set(sessionId, memory);

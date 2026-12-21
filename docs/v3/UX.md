@@ -428,16 +428,19 @@ Settings → Extensions → **Apps & connectors** has one switch for all of it (
 | Ctrl+K | Command palette |
 | Enter / Alt+Enter / Shift+Enter | Send or steer / Queue follow-up / New line |
 | Esc | Stop |
-| Ctrl+. | Right rail |
-| Ctrl+Shift+A | Activity |
-| Ctrl+Shift+R | Research: cycle Off → Standard → Deep |
-| Ctrl+Shift+M | Approval mode |
-| Ctrl+Shift+I | Model menu |
+| Ctrl+B | Sidebar |
+| Ctrl+. | Side panel |
+| Ctrl+J | Tool output (the side panel's Steps) |
+| Ctrl+Shift+E | Collapse or expand searching and thinking |
 | Alt+A / Alt+D | Allow / Deny the focused approval |
 | Ctrl+/ | Shortcut sheet |
 | Ctrl+Alt+Shift+S (configurable) | **Stop key:** stops every run, the desktop driver and the browser, from anywhere in Windows. Registered only while a run is active |
+| **(later)** Ctrl+Shift+A | Activity |
+| **(later)** Ctrl+Shift+R | Research: cycle Off → Standard → Deep |
+| **(later)** Ctrl+Shift+M | Approval mode |
+| **(later)** Ctrl+Shift+I | Model menu |
 
-The palette lists every command with its shortcut. `shortcuts.spec.ts` checks every key.
+The palette lists every command with its shortcut. Ctrl+B, Ctrl+K, Ctrl+N, Ctrl+., Ctrl+J and Ctrl+Shift+E are configurable in Settings → Shortcuts; `shortcuts.spec.ts` checks the keys that are built.
 
 ## 11. Look and trade dress
 

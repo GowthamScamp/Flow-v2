@@ -841,70 +841,6 @@
   animation: spin 1s linear infinite;
 }
 
-.sidebar-list {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: var(--flow-space-1) 0;
-}
-
-.sidebar-list > button {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--flow-space-2);
-  width: 100%;
-  border: 0;
-  border-radius: var(--flow-radius-sm);
-  padding: var(--flow-space-2);
-  background: transparent;
-  text-align: left;
-}
-
-.sidebar-list > button:hover {
-  background: var(--surface-subtle);
-}
-
-.sidebar-list > button.active {
-  background: var(--accent-soft);
-  box-shadow: inset 2px 0 var(--accent);
-}
-
-.sidebar-list strong,
-.sidebar-list small {
-  display: block;
-}
-
-.sidebar-list strong {
-  font-size: var(--text-base);
-}
-
-.sidebar-list small {
-  margin-top: 2px;
-  overflow: hidden;
-  color: var(--text-faint);
-  font-family: var(--flow-font-code);
-  font-size: var(--text-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.list-icon {
-  flex: 0 0 auto;
-  margin-top: 2px;
-  color: var(--accent);
-}
-
-.sidebar-section {
-  padding: var(--flow-space-3) var(--flow-space-1);
-}
-
-.sidebar-copy {
-  padding: var(--flow-space-4);
-  color: var(--text-soft);
-  font-size: var(--text-base);
-  line-height: var(--leading-normal);
-}
-
 /* ---------- Session list ---------- */
 
 .session-list {
@@ -2577,13 +2513,11 @@ button.topbar-crumb-project:hover {
 }
 
 /* Output lists. */
-.terminal-streams,
 .panel-output-list {
   display: grid;
   gap: var(--flow-space-2);
 }
 
-.terminal-streams section,
 .panel-output-list section {
   overflow: hidden;
   border: 1px solid var(--line);
@@ -2591,7 +2525,6 @@ button.topbar-crumb-project:hover {
   background: var(--ground);
 }
 
-.terminal-streams header,
 .panel-output-list header {
   min-height: var(--row-xs);
   display: flex;
@@ -2603,7 +2536,6 @@ button.topbar-crumb-project:hover {
   font-size: var(--text-sm);
 }
 
-.terminal-streams header strong,
 .panel-output-list header code {
   overflow: hidden;
   font-family: var(--flow-font-code);
@@ -2611,12 +2543,10 @@ button.topbar-crumb-project:hover {
   white-space: nowrap;
 }
 
-.terminal-streams header .tool-state,
 .panel-output-list header .tool-state {
   margin-left: auto;
 }
 
-.terminal-streams pre,
 .panel-output-list pre {
   max-height: 16rem;
   margin: 0;
@@ -3187,10 +3117,6 @@ button.topbar-crumb-project:hover {
   display: inline-flex;
   align-items: center;
   gap: var(--flow-space-2);
-}
-
-.ui-button-icon {
-  display: inline-flex;
 }
 
 .ui-skeleton {

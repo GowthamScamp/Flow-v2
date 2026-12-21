@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FileText, Loader2, Plus, RefreshCw, RotateCw, Trash2 } from "lucide-react";
+import { Loader2, Plus, RefreshCw, RotateCw, Trash2 } from "lucide-react";
 import { toBase64 } from "../api/base64";
 import { backend } from "../api/client";
 import type { LibraryDocument } from "../api/types";
@@ -132,8 +132,8 @@ export function LibraryPanel({
 
   return (
     <div className="library-panel">
+      {/* The side panel's section heading, like "Model and tools" above it. */}
       <div className="library-header">
-        <FileText size={16} aria-hidden />
         <h3>Document library</h3>
         <button
           type="button"
@@ -151,7 +151,7 @@ export function LibraryPanel({
         <div className="library-disabled" role="status">
           <p>
             The library needs semantic memory, which is switched off. Once it is on, documents you
-            add are searchable from any chat.
+            add are searchable from any task.
           </p>
           {onOpenSettings && (
             <button type="button" onClick={() => onOpenSettings("memory")}>

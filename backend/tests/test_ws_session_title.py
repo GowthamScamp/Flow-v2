@@ -60,10 +60,16 @@ class _HoldingLoop:
         pass
 
 
-async def _run_until_started(store: SessionStore, session_id: str, *, retain: bool):
+async def _run_until_started(
+    store: SessionStore,
+    session_id: str,
+    *,
+    retain: bool,
+    socket: _Socket | None = None,
+):
     loop = _HoldingLoop()
     connection = _Connection(
-        _Socket(),
+        socket or _Socket(),
         cast(AgentLoop, loop),
         store=store,
         session_id=session_id,
@@ -91,6 +97,47 @@ async def test_a_new_conversation_is_titled_while_its_first_run_is_still_going(
     finally:
         loop.release.set()
         await task
+
+
+def _titles(socket: _Socket) -> list[str]:
+    return [
+        event["payload"]["title"]
+        for event in socket.events
+        if event.get("type") == "session_title"
+    ]
+
+
+@pytest.mark.asyncio
+async def test_the_open_window_hears_the_title_as_soon_as_it_is_written(tmp_path):
+    # Only a model-written title used to be announced, so with those off the
+    # top bar read "New task" through the whole first run while the sidebar,
+    # which reloads from the store, already had the title.
+    store = SessionStore(tmp_path / "announced.db")
+    session_id = await store.create_session("chat")
+    socket = _Socket()
+
+    loop, task = await _run_until_started(store, session_id, retain=True, socket=socket)
+    try:
+        assert _titles(socket) == ["Fix the overdraft bug"]
+    finally:
+        loop.release.set()
+        await task
+
+
+@pytest.mark.asyncio
+async def test_a_titled_conversation_is_not_renamed_or_announced_again(tmp_path):
+    store = SessionStore(tmp_path / "renamed.db")
+    session_id = await store.create_session("chat")
+    await store.set_title(session_id, "My own name")
+    socket = _Socket()
+
+    loop, task = await _run_until_started(store, session_id, retain=True, socket=socket)
+    loop.release.set()
+    await task
+
+    session = await store.get_session(session_id)
+    assert session is not None and session.title == "My own name"
+    assert _titles(socket) == []
 
 
 @pytest.mark.asyncio

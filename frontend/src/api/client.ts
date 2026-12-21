@@ -59,6 +59,7 @@ import type {
   ProjectSummary,
   SearchResult,
 } from "./types";
+import { readableTitle } from "../lib/sessionTitle";
 import type { components } from "./generated";
 import type { AttachmentInfo } from "../ws/events";
 
@@ -189,7 +190,10 @@ export const backend = {
       method: "POST",
       body: JSON.stringify(report),
     }),
-  bootstrap: () => api<Bootstrap>("/bootstrap"),
+  bootstrap: async () => {
+    const value = await api<Bootstrap>("/bootstrap");
+    return { ...value, sessions: value.sessions.map(readableTitle) };
+  },
   saveSettings: (settings: AppSettings) =>
     api<AppSettings>("/settings", { method: "PUT", body: JSON.stringify(settings) }),
   permissionSettings: () => api<PermissionSettings>("/settings/permissions"),
@@ -440,8 +444,10 @@ export const backend = {
     api<{ instructions: { path: string; content: string }[] }>(
       `/workspaces/${encodeURIComponent(id)}/instructions`,
     ),
-  createSession: (value: Record<string, unknown>) =>
-    api<SessionSummary>("/sessions", { method: "POST", body: JSON.stringify(value) }),
+  createSession: async (value: Record<string, unknown>) =>
+    readableTitle(
+      await api<SessionSummary>("/sessions", { method: "POST", body: JSON.stringify(value) }),
+    ),
   /** `inProject: false` leaves out conversations that live in a project. */
   sessions: async (options: { inProject?: boolean } = {}) =>
     (
@@ -450,8 +456,9 @@ export const backend = {
           ? "/sessions"
           : `/sessions?in_project=${options.inProject}&limit=200`,
       )
-    ).sessions,
-  session: (id: string) => api<SessionSummary>(`/sessions/${encodeURIComponent(id)}`),
+    ).sessions.map(readableTitle),
+  session: async (id: string) =>
+    readableTitle(await api<SessionSummary>(`/sessions/${encodeURIComponent(id)}`)),
   runs: async (status?: string) =>
     (
       await api<{ runs: RunRecord[] }>(
@@ -473,7 +480,7 @@ export const backend = {
       `/runs/${encodeURIComponent(runId)}/cancel`,
       { method: "POST" },
     ),
-  updateSession: (
+  updateSession: async (
     id: string,
     value: {
       title?: string;
@@ -486,10 +493,12 @@ export const backend = {
       settings?: ConversationSettings | null;
     },
   ) =>
-    api<SessionSummary>(`/sessions/${encodeURIComponent(id)}`, {
-      method: "PATCH",
-      body: JSON.stringify(value),
-    }),
+    readableTitle(
+      await api<SessionSummary>(`/sessions/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body: JSON.stringify(value),
+      }),
+    ),
   /** `undoable` hides the conversation for a short window instead of erasing it. */
   deleteSession: (id: string, options: { undoable?: boolean } = {}) =>
     api<{ status: string; restorable_until?: number }>(
@@ -503,7 +512,7 @@ export const backend = {
       await api<{ results: SearchResult[] }>(
         `/search?q=${encodeURIComponent(query)}${mode ? `&mode=${encodeURIComponent(mode)}` : ""}`,
       )
-    ).results,
+    ).results.map(readableTitle),
   exportSessionJson: (id: string) =>
     api<Record<string, unknown>>(`/sessions/${encodeURIComponent(id)}/export?format=json`),
   exportSessionMarkdown: async (id: string) => {
@@ -588,7 +597,7 @@ export const backend = {
       await api<{ sessions: SessionSummary[] }>(
         `/sessions?project_id=${encodeURIComponent(id)}&limit=200`,
       )
-    ).sessions,
+    ).sessions.map(readableTitle),
   uploadAttachment: (value: {
     filename: string;
     media_type: string;

@@ -99,6 +99,8 @@ describe("TaskListPage", () => {
 
     expect(screen.getByRole("heading", { name: "All tasks" })).toBeInTheDocument();
     expect(screen.getByText("Not this one")).toBeInTheDocument();
+    // Said on the row's second line, so its title lines up with the others.
+    expect(screen.getByText(/^Research ·/)).toBeInTheDocument();
     expect(screen.queryByText("Refactor the parser")).not.toBeInTheDocument();
   });
 

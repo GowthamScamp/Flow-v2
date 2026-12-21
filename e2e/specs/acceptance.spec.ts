@@ -614,7 +614,7 @@ test.describe("acceptance (scripted model)", () => {
     await map.getByRole("tab", { name: "Map" }).click();
     // ...and the map comes back as it was left, the connection still open.
     await expect(connection.getByText("from hello import greet")).toBeVisible();
-    await expect(page.getByText("Artifacts could not be displayed")).toHaveCount(0);
+    await expect(page.getByText("Task details could not be displayed")).toHaveCount(0);
 
     // Jumping to a symbol from search draws it. The camera once went NaN on
     // this path and the canvas stayed blank until "Fit the whole map".

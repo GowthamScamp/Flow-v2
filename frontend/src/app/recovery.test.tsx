@@ -22,7 +22,7 @@ test("a panel failure preserves its sibling and can be retried", () => {
   render(
     <>
       <p>Conversation remains available</p>
-      <ErrorBoundary panel name="Artifacts">
+      <ErrorBoundary panel name="Task details">
         <Panel />
       </ErrorBoundary>
     </>,
@@ -30,7 +30,7 @@ test("a panel failure preserves its sibling and can be retried", () => {
   expect(screen.getByText("Conversation remains available")).toBeVisible();
   expect(screen.queryByText("private renderer detail")).not.toBeInTheDocument();
   failing = false;
-  fireEvent.click(screen.getByRole("button", { name: "Retry Artifacts" }));
+  fireEvent.click(screen.getByRole("button", { name: "Retry Task details" }));
   expect(screen.getByText("Panel recovered")).toBeVisible();
   dispose();
 });

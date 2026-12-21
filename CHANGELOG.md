@@ -75,6 +75,29 @@ ADR-062 to ADR-073 and the [threat model](docs/v3/THREAT_MODEL.md).
 - The 2.x overhaul's working files moved from the repository root to `docs/history/overhaul/`, and
   README's 2.1.3 verification tables to `docs/history/2.1-verification.md` (B-217).
 
+### Fixed (final verification of the new look, 2026-12-21)
+
+- A new research task said "No web search is set up" even with Tavily or the built-in DuckDuckGo
+  search ready: it asked a connection that does not exist before the first message. It now reads the
+  settings, and with no web search at all says what research does read (key-free scholarly and
+  reference sources) instead of "model knowledge".
+- The side panel no longer opens by itself on an empty Outputs tab when a reopened Code task runs
+  again: Code's rollback points were counted as something the task made.
+- Choosing a folder for a Code session no longer matches a registered folder whose name differs only
+  in case on Linux, where those are two folders.
+- A side panel that fails to draw says "Task details could not be displayed", not "Artifacts".
+- A new task's title reaches the top bar as soon as its first message is accepted. It read "New task"
+  through the whole first run unless a model-written title replaced it.
+- A task with no title yet reads "Untitled task" (or "Untitled session"), not "(untitled)".
+- On a phone, All tasks shortens a long title instead of pushing every row's Open, Rename and Delete
+  off the screen; a research task says so on its second line, so every title starts at one edge.
+- The research mark in All tasks and in a new research task's note sits in its line of text, not on a
+  line of its own above it. The responsive check now fails on any icon that breaks its line of text.
+- On a narrow window, a setting's checkbox stays beside its label instead of on a line of its own.
+- A Code session with no folder says, before its first message, that Code reads and changes files only
+  in a folder you open.
+- The command palette names a task's mode (Work, Code, Research), not its style class ("work").
+
 ### Security
 
 - Text reaches a field on screen only by naming it, and never a password field, after the Work eval found

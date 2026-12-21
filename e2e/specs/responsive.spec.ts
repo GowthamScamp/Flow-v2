@@ -11,7 +11,13 @@ import { ensureSeeded, openApp, sendPrompt, waitForRunToFinish } from "../suppor
 
 const WIDTHS = [360, 600, 820, 1024, 1280, 1920];
 const HEIGHTS = [600, 800, 1080];
-const SCREENS = ["/work/new", "/work/new?research=1", "/coding/new", "/?settings=appearance"];
+const SCREENS = [
+  "/work/new",
+  "/work/new?research=1",
+  "/coding/new",
+  "/?settings=appearance",
+  "/work/new?view=tasks",
+];
 
 test.describe("fits any window", () => {
   test.beforeEach(async ({ request }) => {
@@ -40,7 +46,10 @@ test.describe("fits any window", () => {
       const titled = page.url();
       for (const screen of [...SCREENS, titled]) {
         await page.goto(screen);
-        await page.locator("textarea.composer-input, .settings-drawer").first().waitFor();
+        await page
+          .locator("textarea.composer-input, .settings-drawer, .task-list-page")
+          .first()
+          .waitFor();
         for (const width of WIDTHS) {
           for (const height of HEIGHTS) {
             await page.setViewportSize({ width, height });
@@ -65,6 +74,43 @@ test.describe("fits any window", () => {
                 if (box.left < -1 || box.right > window.innerWidth + 1) {
                   out.push(`"${name}" spans ${Math.round(box.left)}-${Math.round(box.right)}`);
                 }
+              }
+              // A task row's buttons sit inside a scrolling list, which the
+              // general check below skips: on a phone one long title once
+              // pushed every row's Open, Rename and Delete past the edge.
+              for (const control of Array.from(
+                document.querySelectorAll<HTMLElement>(
+                  ".session-entry-open, .session-entry .session-actions button",
+                ),
+              )) {
+                if (control.offsetParent === null) continue;
+                const box = control.getBoundingClientRect();
+                if (box.right > window.innerWidth + 1) {
+                  const name = control.getAttribute("aria-label") || "Open task";
+                  out.push(
+                    `task row "${name}" spans ${Math.round(box.left)}-${Math.round(box.right)}`,
+                  );
+                  break;
+                }
+              }
+              // An icon set in a line of text. Tailwind's preflight makes every
+              // svg a block, so one placed in a plain paragraph sat on a line
+              // of its own above its words: the research mark in All tasks
+              // ("Research · 2 messages") and in the research note here.
+              for (const icon of Array.from(document.querySelectorAll<SVGSVGElement>("svg"))) {
+                const parent = icon.parentElement;
+                if (!parent || parent instanceof SVGElement) continue;
+                if (getComputedStyle(icon).display !== "block") continue;
+                if (/(flex|grid)/.test(getComputedStyle(parent).display)) continue;
+                if (icon.getBoundingClientRect().width === 0) continue;
+                const words = Array.from(parent.childNodes).some(
+                  (node) => node !== icon && (node.textContent ?? "").trim() !== "",
+                );
+                if (!words) continue;
+                out.push(
+                  `icon in "${(parent.textContent ?? "").trim().slice(0, 30)}" sits on a line of its own`,
+                );
+                break;
               }
               const composer = document.querySelector<HTMLElement>(".composer");
               if (composer && composer.offsetParent !== null) {

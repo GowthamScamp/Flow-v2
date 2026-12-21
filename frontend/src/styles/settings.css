@@ -413,23 +413,6 @@
   margin: 0;
 }
 
-.runtime-log {
-  grid-column: 1 / -1;
-  max-height: 12rem;
-  margin: 0;
-  overflow: auto;
-  border: 1px solid var(--line);
-  border-radius: var(--flow-radius-sm);
-  padding: 10px;
-  background: var(--surface-subtle);
-  color: var(--text-soft);
-  font-family: var(--flow-font-code);
-  font-size: var(--text-code);
-  line-height: var(--leading-snug);
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
 .setting-row,
 .toggle-row {
   min-height: var(--row-lg);
@@ -783,26 +766,6 @@
 .settings-hint code {
   font-family: var(--flow-font-code);
   font-size: var(--text-code);
-}
-
-.settings-field {
-  display: grid;
-  gap: var(--flow-space-1);
-  color: var(--text-soft);
-  font-size: var(--text-sm);
-}
-
-.settings-field textarea {
-  width: 100%;
-  padding: var(--flow-space-2);
-  border: 1px solid var(--line);
-  border-radius: var(--flow-radius-xs);
-  background: var(--surface);
-  color: var(--text);
-  font-family: inherit;
-  font-size: var(--text-base);
-  line-height: var(--leading-snug);
-  resize: vertical;
 }
 
 /* --- Chat settings (4.6) -------------------------------------------------- */
@@ -1403,14 +1366,16 @@
     align-items: flex-start;
   }
 
-  .setting-row,
-  .toggle-row {
+  .setting-row {
     grid-template-columns: 1fr;
     gap: 5px;
   }
 
-  .toggle-row input {
-    justify-self: start;
+  /* A checkbox needs no column of its own: it stays at the end of its label's
+     row. Stacked, it sat alone on a line under the label. */
+  .toggle-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--flow-space-3);
   }
 }
 

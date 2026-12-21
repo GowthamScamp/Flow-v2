@@ -15,6 +15,8 @@ import { useSession, type TimelineItem } from "../store/session";
 import { draftFor, useComposer } from "../store/composer";
 import { ACTIVITY_PREFIX, transcriptRowKeys } from "../store/activity";
 import { useProjects } from "../store/projects";
+import { useApp } from "../store/app";
+import { researchCapability } from "../lib/researchCapability";
 import { useNavigate } from "../app/navigation";
 import { AnswerControls, AttachmentList, PromptControls } from "./MessageControls";
 import { ActivityBlock } from "./ActivityBlock";
@@ -561,7 +563,15 @@ function EmptyState({
   onOpenSettings?: (section?: string) => void;
 }) {
   const mode = useSession((state) => state.mode);
+  const sessionId = useSession((state) => state.sessionId);
   const researchWebAvailable = useSession((state) => state.researchWebAvailable);
+  const settings = useApp((state) => state.bootstrap?.settings);
+  // A connected task hears from the server whether it can search the web. A new
+  // one is not connected until its first message, and the store's "false" there
+  // only means "not told yet": it showed "No web search is set up" with Tavily
+  // configured. Before the first message the settings answer instead.
+  const capability = !sessionId && settings ? researchCapability(settings) : null;
+  const webSearch = capability ? capability.tone : researchWebAvailable ? "verified" : "";
   const inProject = useProjects((state) =>
     state.draftProjectId
       ? state.projects?.find((project) => project.id === state.draftProjectId)
@@ -596,9 +606,11 @@ function EmptyState({
             <strong>Deep</strong> plans the question, reads sources in full and writes a cited
             report.
           </p>
-          {!researchWebAvailable && (
+          {webSearch !== "verified" && (
             <p className="research-empty-setup">
-              No web search is set up, so answers come from model knowledge, labelled as such.
+              {webSearch === "fallback" && capability
+                ? capability.detail
+                : "No web search is set up, so research reads only key-free scholarly and reference sources."}
               {onOpenSettings && (
                 <button type="button" onClick={() => onOpenSettings("research")}>
                   Set up web search

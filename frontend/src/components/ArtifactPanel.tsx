@@ -441,8 +441,8 @@ function OutputTab() {
       <div className="panel-empty">
         <strong>Nothing has run yet</strong>
         <span>
-          Each step the agent takes -- files read, searches, commands and their output -- is
-          recorded here as it happens.
+          Each step the agent takes (files read, searches, commands and their output) is recorded
+          here as it happens.
         </span>
       </div>
     );

@@ -7,7 +7,6 @@ import {
   homeRedirect,
   lastModeSession,
   legacyModeRedirect,
-  modeFromPath,
   modeRoute,
   rememberModeSession,
   rememberScroll,
@@ -54,15 +53,6 @@ describe("mode memory", () => {
     flushScroll();
 
     expect(savedScroll("s2")).toEqual({ top: 120, atBottom: false });
-  });
-
-  it("reads the mode from a route; a 2.x route names Work", () => {
-    expect(modeFromPath("/work/abc")).toBe("work");
-    expect(modeFromPath("/coding/abc")).toBe("coding");
-    expect(modeFromPath("/research/abc")).toBe("work");
-    expect(modeFromPath("/chat")).toBe("work");
-    expect(modeFromPath("/settings/providers")).toBeNull();
-    expect(modeFromPath("/")).toBeNull();
   });
 });
 

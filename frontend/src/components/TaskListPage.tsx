@@ -184,13 +184,16 @@ export function TaskListPage({
             <SessionEntry
               key={session.id}
               session={session}
-              leading={
-                session.mode === "research" ? (
-                  <FlaskConical aria-label="Research" className="task-list-mark" size={14} />
-                ) : undefined
-              }
               subtitle={
                 <>
+                  {/* Said here, not as a mark before the title, so every
+                      title starts at the same edge. */}
+                  {session.mode === "research" && (
+                    <>
+                      <FlaskConical aria-hidden className="task-list-mark" size={11} />
+                      Research ·{" "}
+                    </>
+                  )}
                   {plural(session.message_count, "message")} ·{" "}
                   <time title={formatAbsolute(session.updated_at)}>
                     {formatRelative(session.updated_at)}

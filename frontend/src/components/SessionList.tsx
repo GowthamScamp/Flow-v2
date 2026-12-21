@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import type { SearchResult, SessionSummary } from "../api/types";
 import { backend } from "../api/client";
+import { isPlaceholderTitle } from "../lib/sessionTitle";
 import { appModeOf, ITEM_NOUN, NEW_ITEM_LABEL, type AppMode } from "../lib/modeMemory";
 import { formatAbsolute, plural } from "../lib/time";
 import { useProjects } from "../store/projects";
@@ -214,7 +215,7 @@ export function SessionList({
 
   function beginRename(row: SessionSummary) {
     setEditing(row.id);
-    setTitle(row.title === "(untitled)" ? "" : row.title);
+    setTitle(isPlaceholderTitle(row.title) ? "" : row.title);
   }
 
   async function saveRename(row: SessionSummary) {

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { completedMentions, removeMention } from "../components/mentions";
 import { byRecentUse, rememberWorkspace } from "./recentWorkspaces";
-import { permissionLabel, PERMISSION_MODES } from "./permissionModes";
+import { ALL_PERMISSION_MODES, PERMISSION_MODES } from "./permissionModes";
 import { reduce, useSession, type SessionState } from "../store/session";
 
 describe("mention chips", () => {
@@ -40,12 +40,15 @@ describe("permission modes", () => {
       "supervised",
       "auto_edit",
     ]);
-    expect(permissionLabel("ask_only")).toBe("Ask");
-    expect(permissionLabel("strict")).toBe("Plan");
-    expect(permissionLabel("supervised")).toBe("Edit");
-    expect(permissionLabel("auto_edit")).toBe("Auto");
-    expect(permissionLabel("full")).toBe("Full auto");
-    expect(permissionLabel(undefined)).toBe("Edit");
+    // The words the approval picker shows for each mode.
+    const label = Object.fromEntries(ALL_PERMISSION_MODES.map((item) => [item.id, item.label]));
+    expect(label).toEqual({
+      ask_only: "Ask",
+      strict: "Plan",
+      supervised: "Edit",
+      auto_edit: "Auto",
+      full: "Full auto",
+    });
   });
 });
 

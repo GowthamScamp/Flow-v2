@@ -33,11 +33,13 @@ describe("researchCapability", () => {
     expect(state.detail).toMatch(/DuckDuckGo/);
   });
 
-  it("reports model knowledge only once the fallback is switched off", () => {
+  it("reports no web search once the fallback is switched off", () => {
     const state = researchCapability(settings({ fallback_enabled: false }));
 
     expect(state.tone).toBe("");
-    expect(state.title).toBe("Model knowledge only");
+    expect(state.title).toBe("No web search");
+    // Research still reads key-free sources then; it is not model knowledge only.
+    expect(state.detail).toMatch(/key-free scholarly and reference sources/);
   });
 
   it("prefers an explicit profile over the fallback", () => {

@@ -93,10 +93,6 @@
   margin-bottom: 18px;
 }
 
-.choice-grid.three-provider-grid {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
 .choice-card {
   min-height: 78px;
   border: 1px solid var(--line);
@@ -245,8 +241,7 @@
 }
 
 @media (max-width: 820px) {
-  .choice-grid,
-  .choice-grid.three-provider-grid {
+  .choice-grid {
     grid-template-columns: 1fr;
   }
 

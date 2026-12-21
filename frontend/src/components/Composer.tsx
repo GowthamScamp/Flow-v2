@@ -768,7 +768,7 @@ export function Composer({
           }
         />
         {/* One toolbar inside the box: tools on the left, the send control on
-            the right, the way Claude's composer reads. Every state of every
+            the right, so the eye ends on Send. Every state of every
             control keeps the same box, so nothing moves as they change. */}
         <div className="composer-actions">
           {/* ＋ holds attaching and every choice about how the next message

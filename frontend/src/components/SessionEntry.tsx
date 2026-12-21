@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { isPlaceholderTitle } from "../lib/sessionTitle";
 import { ArrowRight, Check, Pencil, Trash2, X } from "lucide-react";
 import type { SessionSummary } from "../api/types";
 import { useSessionActions } from "./useSessionActions";
@@ -15,7 +16,6 @@ import { useFocusOnMount } from "../hooks/useFocusOnMount";
  */
 export function SessionEntry({
   session,
-  leading,
   subtitle,
   onOpen,
   onChanged,
@@ -23,8 +23,6 @@ export function SessionEntry({
   onToggleSelected,
 }: {
   session: SessionSummary;
-  /** Optional badge shown ahead of the title, e.g. the conversation's mode. */
-  leading?: React.ReactNode;
   subtitle: React.ReactNode;
   onOpen: () => void;
   onChanged: () => void | Promise<void>;
@@ -38,7 +36,7 @@ export function SessionEntry({
   const focusRename = useFocusOnMount<HTMLInputElement>();
 
   function beginRename() {
-    setTitle(session.title === "(untitled)" ? "" : session.title);
+    setTitle(isPlaceholderTitle(session.title) ? "" : session.title);
     setEditing(true);
   }
 
@@ -93,7 +91,6 @@ export function SessionEntry({
             : session.title
         }
       >
-        {leading}
         <span className="session-entry-text">
           <strong>{session.title}</strong>
           <small>{subtitle}</small>
