@@ -1327,10 +1327,13 @@ button.topbar-crumb-project:hover {
   font-weight: 600;
 }
 
+/* The controls keep their size: a long title shortens before any of them moves
+   (Search and the side panel toggle stay on screen at 360px). */
 .topbar-meta {
   margin-left: auto;
   display: flex;
   min-width: 0;
+  flex-shrink: 0;
   align-items: center;
   gap: var(--flow-space-2);
 }
@@ -3044,6 +3047,13 @@ button.topbar-crumb-project:hover {
 
   .topbar > * {
     flex-shrink: 0;
+  }
+
+  /* Except the task's name, which shortens with an ellipsis instead of
+     pushing the controls past the edge. */
+  .topbar > .topbar-title,
+  .topbar > .topbar-crumbs {
+    flex-shrink: 1;
   }
 
   .topbar-meta {

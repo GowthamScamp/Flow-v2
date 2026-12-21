@@ -1,6 +1,6 @@
 import path from "node:path";
 import { expect, test } from "@playwright/test";
-import { ensureSeeded, openApp } from "../support/app";
+import { ensureSeeded, openApp, sendPrompt, waitForRunToFinish } from "../support/app";
 
 /**
  * Fits any window (the owner's review, 2026-11-08: "dynamic UI, not static"):
@@ -29,7 +29,16 @@ test.describe("fits any window", () => {
     );
     const failures: string[] = [];
     try {
-      for (const screen of SCREENS) {
+      // A task with a long name: the name shortens in the top bar, and Search
+      // and the side panel toggle stay on screen at every width.
+      await page.goto("/work/new");
+      await sendPrompt(
+        page,
+        "Give me a structured overview of why a long task name must shorten in the top bar.",
+      );
+      await waitForRunToFinish(page);
+      const titled = page.url();
+      for (const screen of [...SCREENS, titled]) {
         await page.goto(screen);
         await page.locator("textarea.composer-input, .settings-drawer").first().waitFor();
         for (const width of WIDTHS) {
@@ -44,6 +53,18 @@ test.describe("fits any window", () => {
               const root = document.documentElement;
               if (root.scrollWidth > window.innerWidth + 1) {
                 out.push(`page is ${root.scrollWidth}px wide`);
+              }
+              // The top bar scrolls sideways below 820px, so the general check
+              // below skips it; its own controls must still be in view.
+              for (const name of ["Open command palette", "Toggle the side panel"]) {
+                const control = document.querySelector<HTMLElement>(
+                  `.topbar [aria-label="${name}"]`,
+                );
+                if (!control || control.offsetParent === null) continue;
+                const box = control.getBoundingClientRect();
+                if (box.left < -1 || box.right > window.innerWidth + 1) {
+                  out.push(`"${name}" spans ${Math.round(box.left)}-${Math.round(box.right)}`);
+                }
               }
               const composer = document.querySelector<HTMLElement>(".composer");
               if (composer && composer.offsetParent !== null) {
