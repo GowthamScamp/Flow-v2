@@ -1,7 +1,7 @@
 """Every provider failure the backend can report must be actionable in the UI.
 
-`ProviderSettings.tsx` carries a `TEST_FAILURE_HINTS` map whose own comment
-explains why it exists: "daemon not running", "model not pulled" and "key
+`providerHints.ts` carries the map of hints whose own comment explains why it
+exists: "daemon not running", "model not pulled" and "key
 rejected" used to arrive as prose the UI had to substring-match, so it matched
 none of them and showed raw text for every failure. The mechanism was built and
 the codes were then never wired to it.
@@ -29,9 +29,10 @@ import pytest
 
 BACKEND = Path(__file__).resolve().parents[1]
 LLM = BACKEND / "app" / "llm"
-PROVIDER_SETTINGS = (
-    BACKEND.parent / "frontend" / "src" / "components" / "ProviderSettings.tsx"
-)
+FRONTEND = BACKEND.parent / "frontend" / "src"
+PROVIDER_HINTS = FRONTEND / "lib" / "providerHints.ts"
+#: The screens that show a failed connection test: Settings and first-run setup.
+HINT_SCREENS = ("ProviderSettings.tsx", "Onboarding.tsx")
 
 # Codes that genuinely cannot reach the connection-test surface, each with the
 # reason it is exempt. Anything else must be actionable.
@@ -58,18 +59,18 @@ def _emitted_codes() -> set[str]:
 
 
 def _ui_hint_codes() -> set[str]:
-    source = PROVIDER_SETTINGS.read_text(encoding="utf-8")
+    source = PROVIDER_HINTS.read_text(encoding="utf-8")
     block = re.search(
-        r"const TEST_FAILURE_HINTS: Record<string, string> = \{(.*?)\n\};",
+        r"const HINTS: Record<string, string> = \{(.*?)\n\};",
         source,
         re.DOTALL,
     )
-    assert block is not None, "TEST_FAILURE_HINTS is gone from ProviderSettings.tsx"
+    assert block is not None, "HINTS is gone from providerHints.ts"
     return set(re.findall(r"^\s{2}([a-z_]+):", block.group(1), re.MULTILINE))
 
 
 needs_frontend = pytest.mark.skipif(
-    not PROVIDER_SETTINGS.exists(), reason="frontend sources not present"
+    not FRONTEND.exists(), reason="frontend sources not present"
 )
 
 
@@ -83,6 +84,13 @@ def test_the_scan_finds_both_sides_so_this_is_not_vacuous():
     assert "provider_authentication_failed" in emitted
     assert len(emitted) >= 12, sorted(emitted)
     assert len(hints) >= 6, sorted(hints)
+
+
+@needs_frontend
+@pytest.mark.parametrize("screen", HINT_SCREENS)
+def test_every_screen_that_tests_a_provider_shows_the_hint(screen: str):
+    source = (FRONTEND / "components" / screen).read_text(encoding="utf-8")
+    assert "providerHint(result.code)" in source
 
 
 @needs_frontend
@@ -102,6 +110,6 @@ def test_the_ui_hints_no_failure_can_produce():
     dead = sorted(_ui_hint_codes() - _emitted_codes())
 
     assert not dead, (
-        "ProviderSettings.tsx offers remediation for codes no adapter emits, so "
+        "providerHints.ts offers remediation for codes no adapter emits, so "
         "the real failure shows raw prose instead: " + ", ".join(dead)
     )

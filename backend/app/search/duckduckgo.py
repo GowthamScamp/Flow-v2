@@ -17,7 +17,7 @@ import asyncio
 import time
 from html.parser import HTMLParser
 from typing import Protocol
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 
@@ -92,8 +92,9 @@ def _unwrap_redirect(href: str) -> str:
         and parsed.hostname.endswith("duckduckgo.com")
         and parsed.path.startswith("/l/")
     ):
-        target = parse_qs(parsed.query).get("uddg", [""])[0]
-        return unquote(target)
+        # ``parse_qs`` has decoded it: decoding again would turn a %20 or %26
+        # that belongs to the address into a space or an ampersand.
+        return parse_qs(parsed.query).get("uddg", [""])[0]
     return candidate
 
 

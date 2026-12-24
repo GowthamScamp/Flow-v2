@@ -12,6 +12,7 @@ OpenRouter with one API key. Everything above this package sees one provider-neu
 | `ollama_runtime.py`                         | Keeps the local model ready: starts Ollama, loads and unloads the model (ADR-036) |
 | `openrouter_client.py`                      | The OpenRouter adapter                                                            |
 | `openai_compatible_client.py`               | Chat Completions over the OpenAI wire protocol, which OpenRouter speaks           |
+| `locality.py`                               | Whether a model runs on this device: the one answer for what may be sent to it    |
 | `provider_service.py`                       | Model discovery and health checks for the settings API                            |
 | `registry.py`                               | The adapter registry and the built-in profile presets                             |
 | `model_controls.py`, `controls.py`          | Model defaults, limits and reasoning controls, applied before any request         |

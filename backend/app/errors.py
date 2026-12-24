@@ -40,6 +40,7 @@ class ErrorCode(StrEnum):
     FILE_UNAVAILABLE = "file_unavailable"
     GRACEFUL_SHUTDOWN_UNAVAILABLE = "graceful_shutdown_unavailable"
     GRAPH_BUILDING = "graph_building"
+    GRAPH_FAILED = "graph_failed"
     GRAPH_NODE_NOT_FOUND = "graph_node_not_found"
     INTERNAL_ERROR = "internal_error"
     INVALID_ARTIFACT_UPDATE = "invalid_artifact_update"
@@ -143,7 +144,46 @@ _MESSAGES: dict[ErrorCode, tuple[str, str]] = {
     ),
     ErrorCode.PROVIDER_REFUSED: (
         "The model declined this request.",
-        "Rephrase the request, or choose another model for this conversation.",
+        "Rephrase the request, or choose another model.",
+    ),
+    ErrorCode.PROVIDER_CONNECTION_ERROR: (
+        "Flow could not reach the model provider.",
+        "Check your internet connection, or that Ollama is running, then send the "
+        "message again.",
+    ),
+    ErrorCode.PROVIDER_TIMEOUT: (
+        "The model provider did not answer in time.",
+        "Send the message again. If it repeats, choose a smaller or faster model.",
+    ),
+    ErrorCode.PROVIDER_CONTEXT_LENGTH: (
+        "This is longer than the model can read at once.",
+        "Start a new task, attach less, or choose a model with a larger context "
+        "window in Settings.",
+    ),
+    ErrorCode.PROVIDER_OVERLOADED: (
+        "The model provider is overloaded.",
+        "Wait a moment and send the message again, or choose another model.",
+    ),
+    ErrorCode.PROVIDER_SERVER_ERROR: (
+        "The model provider had a problem of its own.",
+        "Wait a moment and send the message again, or choose another model.",
+    ),
+    ErrorCode.PROVIDER_SECRET_MISSING: (
+        "No API key is saved for this provider.",
+        "Add the key in Settings, then test the connection.",
+    ),
+    ErrorCode.PROVIDER_DISABLED: (
+        "This provider is turned off.",
+        "Turn it on in Settings, or choose another provider.",
+    ),
+    ErrorCode.MODEL_MISSING: (
+        "The selected model is not available.",
+        "Choose an installed model in Settings, or download it there first.",
+    ),
+    ErrorCode.OLLAMA_UNAVAILABLE: (
+        "Ollama is not running.",
+        "Start Ollama, then try again. Flow can start an installed Ollama itself: "
+        "see Settings.",
     ),
     ErrorCode.PROVIDER_ENDPOINT_OR_MODEL_MISSING: (
         "The provider endpoint or model was not found.",
@@ -158,7 +198,7 @@ _MESSAGES: dict[ErrorCode, tuple[str, str]] = {
         "Review the marked fields and try again.",
     ),
     ErrorCode.PERSISTENCE_ERROR: (
-        "The conversation could not be saved.",
+        "Your messages could not be saved.",
         "Check disk space and access to the application data directory.",
     ),
     ErrorCode.PATH_OUTSIDE_WORKSPACE: (
@@ -237,13 +277,33 @@ ERROR_DEFINITIONS: Mapping[ErrorCode, ErrorDefinition] = MappingProxyType(
 )
 
 
+#: Codes the app raises that are not in the public catalog, and the public code
+#: each is reported as. Without this they reached the user as internal_error,
+#: with advice to collect diagnostics for a file of the wrong type.
+_REPORTED_AS: Mapping[str, ErrorCode] = MappingProxyType(
+    {
+        "attachment_invalid": ErrorCode.DOCUMENT_UNREADABLE,
+        "branch_invalid": ErrorCode.NOT_FOUND,
+        "checkpoint_workspace_changed": ErrorCode.CHECKPOINT_CONFLICT,
+        "import_invalid": ErrorCode.DOCUMENT_UNREADABLE,
+        "message_not_found": ErrorCode.NOT_FOUND,
+        "ollama_not_installed": ErrorCode.OLLAMA_UNAVAILABLE,
+        "ollama_start_failed": ErrorCode.OLLAMA_UNAVAILABLE,
+        "preview_failed": ErrorCode.CHECKPOINT_REVERT_FAILED,
+        "rewind_failed": ErrorCode.CHECKPOINT_REVERT_FAILED,
+        "rollback_failed": ErrorCode.CHECKPOINT_REVERT_FAILED,
+    }
+)
+
+
 def resolve_error_code(
     value: object, *, fallback: ErrorCode = ErrorCode.INTERNAL_ERROR
 ) -> ErrorCode:
+    name = str(value)
     try:
-        return ErrorCode(str(value))
+        return ErrorCode(name)
     except ValueError:
-        return fallback
+        return _REPORTED_AS.get(name, fallback)
 
 
 class ErrorResponse(BaseModel):

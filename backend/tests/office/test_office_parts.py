@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import io
+import os
 import zipfile
 from pathlib import Path
 
 import pytest
 
-from app.tools.code.diff import WriteConflictError
+from app.tools.code.diff import WriteConflictError, atomic_write_text, read_snapshot
 from app.tools.office import files
 from app.tools.office.files import (
     OfficeFileError,
@@ -101,3 +102,48 @@ def test_empty_content_and_formulas_that_reach_out_are_refused() -> None:
     ):
         with pytest.raises(ContentError, match="outside the workbook"):
             _cell(formula)
+
+
+@pytest.mark.parametrize("kind", ["office", "text"])
+def test_a_file_held_for_a_moment_is_still_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """A virus scanner or an indexer opens a new file for an instant, and Windows
+    refuses to replace it meanwhile. The user was told to close it in Office."""
+
+    target = tmp_path / "plan.docx"
+    target.write_bytes(b"before")
+    real, refused = os.replace, []
+
+    def held(source: str, to: str) -> None:
+        if len(refused) < 2:
+            refused.append(to)
+            raise PermissionError(13, "in use")
+        real(source, to)
+
+    monkeypatch.setattr(os, "replace", held)
+    if kind == "office":
+        atomic_write_bytes(target, b"after", expected=snapshot(target), root=tmp_path)
+    else:
+        before = read_snapshot(target)
+        atomic_write_text(
+            target, "after", expected_exists=True, expected_sha256=before.sha256
+        )
+    assert target.read_bytes() == b"after"
+    assert [item.name for item in tmp_path.iterdir()] == ["plan.docx"]
+
+
+def test_what_was_saved_while_waiting_is_not_written_over(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "plan.docx"
+    target.write_bytes(b"before")
+
+    def saved_meanwhile(source: str, to: str) -> None:
+        target.write_bytes(b"the user's own")
+        raise PermissionError(13, "in use")
+
+    monkeypatch.setattr(os, "replace", saved_meanwhile)
+    with pytest.raises(WriteConflictError):
+        atomic_write_bytes(target, b"after", expected=snapshot(target), root=tmp_path)
+    assert target.read_bytes() == b"the user's own"

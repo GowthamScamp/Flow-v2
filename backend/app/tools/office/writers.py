@@ -21,10 +21,11 @@ import re
 from typing import TYPE_CHECKING, Any
 
 from .formats import OfficeKind, office_module
-from .markdown import ContentError, Line, parse_lines, plain
+from .markdown import ContentError, Line, clean, parse_lines, plain
 
 if TYPE_CHECKING:
     from docx.document import Document as DocxDocument
+    from docx.table import Table
     from docx.text.paragraph import Paragraph
 
 #: Formula functions that reach outside the workbook, and DDE's ``cmd|'...'``.
@@ -88,6 +89,91 @@ def _list_style(base: str, depth: int) -> str:
     return base if depth <= 0 else f"{base} {min(depth + 1, 3)}"
 
 
+#: Points a heading's text is, by level, in a document without heading styles.
+_HEADING_POINTS = {1: 16, 2: 14, 3: 12}
+
+
+def _has_style(document: DocxDocument, name: str) -> bool:
+    try:
+        document.styles[name]
+    except KeyError:
+        return False
+    return True
+
+
+def _heading(document: DocxDocument, line: Line) -> None:
+    """A heading. A document Word made names only the styles it has used, so one
+    without this one gets it, and it still shows in Word's outline."""
+
+    level = min(max(line.level, 1), 9)
+    name = f"Heading {level}"
+    if not _has_style(document, name):
+        from docx.enum.style import WD_STYLE_TYPE
+        from docx.oxml import OxmlElement
+        from docx.oxml.ns import qn
+        from docx.shared import Pt
+
+        style = document.styles.add_style(name, WD_STYLE_TYPE.PARAGRAPH, builtin=True)
+        style.font.bold = True
+        style.font.size = Pt(_HEADING_POINTS.get(level, 11))
+        style.paragraph_format.space_before = Pt(12)
+        style.paragraph_format.keep_with_next = True
+        outline = OxmlElement("w:outlineLvl")
+        outline.set(qn("w:val"), str(level - 1))
+        style.element.get_or_add_pPr().append(outline)
+    _add_runs(document.add_paragraph(style=name), line.text)
+
+
+def _list_item(document: DocxDocument, line: Line, number: int) -> None:
+    """A list item, by the document's own list style or, without one, by hand."""
+
+    base = "List Bullet" if line.kind == "bullet" else "List Number"
+    for name in (_list_style(base, line.level), base):
+        if _has_style(document, name):
+            _add_runs(document.add_paragraph(style=name), line.text)
+            return
+    from docx.shared import Pt
+
+    paragraph = document.add_paragraph()
+    paragraph.paragraph_format.left_indent = Pt(18 * (line.level + 1))
+    paragraph.paragraph_format.first_line_indent = Pt(-18)
+    paragraph.add_run("•\t" if line.kind == "bullet" else f"{number}.\t")
+    _add_runs(paragraph, line.text)
+
+
+def _quote(document: DocxDocument, line: Line) -> None:
+    if _has_style(document, "Quote"):
+        _add_runs(document.add_paragraph(style="Quote"), line.text)
+        return
+    from docx.shared import Pt
+
+    paragraph = document.add_paragraph()
+    paragraph.paragraph_format.left_indent = Pt(24)
+    _add_runs(paragraph, line.text)
+    for run in paragraph.runs:
+        run.italic = True
+
+
+def _rule_table(document: DocxDocument, table: Table) -> None:
+    """Lines around the cells, by style or, without it, on the table itself."""
+
+    if _has_style(document, "Table Grid"):
+        table.style = "Table Grid"
+        return
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
+    borders = OxmlElement("w:tblBorders")
+    for edge in ("top", "left", "bottom", "right", "insideH", "insideV"):
+        line = OxmlElement(f"w:{edge}")
+        for key, value in (("val", "single"), ("sz", "4"), ("color", "auto")):
+            line.set(qn(f"w:{key}"), value)
+        borders.append(line)
+    # Where the format has it: Word can call a table in another order damaged.
+    after = ("w:shd", "w:tblLayout", "w:tblCellMar", "w:tblLook")
+    table._tbl.tblPr.insert_element_before(borders, *after)
+
+
 def add_lines(document: DocxDocument, lines: list[Line]) -> None:
     """Add ``lines`` to the end of ``document``."""
 
@@ -100,7 +186,7 @@ def add_lines(document: DocxDocument, lines: list[Line]) -> None:
             return
         width = max(len(row) for row in rows)
         table = document.add_table(rows=0, cols=width)
-        table.style = "Table Grid"
+        _rule_table(document, table)
         for index, row in enumerate(rows):
             cells = table.add_row().cells
             for column, value in enumerate(row):
@@ -112,7 +198,9 @@ def add_lines(document: DocxDocument, lines: list[Line]) -> None:
         rows.clear()
         header = False
 
+    number = 0
     for line in lines:
+        number = number + 1 if line.kind == "number" else 0
         if line.kind == "rule":
             header = header or len(rows) == 1
             continue
@@ -121,21 +209,11 @@ def add_lines(document: DocxDocument, lines: list[Line]) -> None:
             continue
         flush()
         if line.kind == "heading":
-            _add_runs(
-                document.add_heading("", level=min(max(line.level, 1), 9)), line.text
-            )
-        elif line.kind == "bullet":
-            paragraph = document.add_paragraph(
-                style=_list_style("List Bullet", line.level)
-            )
-            _add_runs(paragraph, line.text)
-        elif line.kind == "number":
-            paragraph = document.add_paragraph(
-                style=_list_style("List Number", line.level)
-            )
-            _add_runs(paragraph, line.text)
+            _heading(document, line)
+        elif line.kind in ("bullet", "number"):
+            _list_item(document, line, number)
         elif line.kind == "quote":
-            _add_runs(document.add_paragraph(style="Quote"), line.text)
+            _quote(document, line)
         elif line.kind == "text":
             _add_runs(document.add_paragraph(), line.text)
     flush()
@@ -145,37 +223,83 @@ def _paragraphs(document: DocxDocument) -> list[Paragraph]:
     found = list(document.paragraphs)
     # A merged cell appears once per column it spans; its XML element is the
     # same each time (held here, so lxml keeps one proxy for it).
-    seen: list[object] = []
+    seen: dict[int, object] = {}
     for table in document.tables:
         for row in table.rows:
             for cell in row.cells:
                 element = cell._tc
-                if any(element is other for other in seen):
+                if id(element) in seen:
                     continue
-                seen.append(element)
+                seen[id(element)] = element
                 found += cell.paragraphs
     return found
 
 
-def _replace_in(paragraph: Paragraph, find: str, new: str) -> None:
-    from docx.text.hyperlink import Hyperlink
+#: What of a piece of Word text is text: letters, tabs and line ends. The rest of
+#: it (a picture, a page break, a footnote's mark) has none.
+_TEXT_PARTS = "w:br | w:cr | w:noBreakHyphen | w:ptab | w:t | w:tab"
 
-    for run in paragraph.runs:
-        if find in run.text:
-            run.text = run.text.replace(find, new)
-    if find not in paragraph.text:
-        return
-    # The text runs across differently formatted pieces: the paragraph keeps
-    # its first piece's formatting for the whole.
-    if any(isinstance(item, Hyperlink) for item in paragraph.iter_inner_content()):
-        raise ContentError(
-            "the text runs across a link in the document; replace a shorter "
-            "piece that does not include the link."
-        )
-    runs = paragraph.runs
-    runs[0].text = paragraph.text.replace(find, new)
-    for run in runs[1:]:
-        run.text = ""
+
+def _put_text(part: Any, text: str, paragraph: Paragraph) -> None:
+    """Put ``text`` where ``part`` was, and leave all beside it in its run."""
+
+    from docx.oxml import OxmlElement
+    from docx.text.run import Run
+
+    holder: Any = OxmlElement("w:r")
+    Run(holder, paragraph).text = text
+    for made in list(holder):
+        part.addprevious(made)
+    part.getparent().remove(part)
+
+
+def _replace_in(paragraph: Paragraph, find: str, new: str) -> None:
+    """Replace every ``find`` in the paragraph as it is now, once each.
+
+    Word cuts a sentence into pieces wherever it was edited or formatted, so a
+    match often lies across several. The first piece it touches takes the new
+    text, the others lose their part of the old, and nothing else changes: a
+    picture or a page break beside the text stays where it is.
+    """
+
+    from docx.text.run import Run
+
+    # Each piece, its new text, and where its old text starts in the paragraph.
+    # None for the text of a link, which is not a piece of its own here.
+    pieces: list[tuple[Any | None, str, int]] = []
+    whole = ""
+    for item in paragraph.iter_inner_content():
+        parts: list[tuple[Any | None, str]] = [(None, item.text)]
+        if isinstance(item, Run):
+            parts = [(part, str(part)) for part in item._r.xpath(_TEXT_PARTS)]
+        for part, text in parts:
+            pieces.append((part, text, len(whole)))
+            whole += text
+    texts = [text for _, text, _ in pieces]
+    found: list[int] = []
+    at = whole.find(find)
+    while at >= 0:
+        found.append(at)
+        at = whole.find(find, at + len(find))
+    # Last first, so that the places still to do have not moved.
+    for start in reversed(found):
+        end, given = start + len(find), False
+        for index, (part, old, begins) in enumerate(pieces):
+            if begins >= end or begins + len(old) <= start:
+                continue
+            if part is None:
+                raise ContentError(
+                    "the text runs across a link in the document; replace a shorter "
+                    "piece that does not include the link."
+                )
+            first, last = max(start - begins, 0), min(end - begins, len(old))
+            texts[index] = (
+                texts[index][:first] + ("" if given else new) + texts[index][last:]
+            )
+            given = True
+    for (part, old, _), text in zip(pieces, texts, strict=True):
+        if part is not None and text != old:
+            _put_text(part, text, paragraph)
 
 
 def edit_docx(
@@ -203,14 +327,15 @@ def edit_docx(
         if count == 0:
             raise ContentError(
                 "the text to replace was not found. Read the file with "
-                "office_read and copy the text exactly, within one paragraph."
+                "office_read and copy the text exactly, within one paragraph. Text "
+                "in a form field, or added as a tracked change, cannot be replaced."
             )
         if count > 1 and not replace_all:
             raise ContentError(
                 f"the text appears {count} times. Give more of the text around "
                 "it so it is found once, or set all to true."
             )
-        new = plain(replace or "") if wanted != find else (replace or "")
+        new = clean(plain(replace or "") if wanted != find else (replace or ""))
         for paragraph in paragraphs:
             if wanted in paragraph.text:
                 _replace_in(paragraph, wanted, new)
@@ -247,10 +372,23 @@ def _cell(text: str) -> Any:
                 "does not write."
             )
         return value
-    if _NUMBER.fullmatch(value):
+    if _NUMBER.fullmatch(value) and not _reads_as_code(value):
         number = value.replace(",", "")
         return float(number) if "." in number else int(number)
     return value
+
+
+def _reads_as_code(value: str) -> bool:
+    """Digits that name something: 02134, +15551234567, a card's 16 digits. As a
+    number Excel would drop the zero and the plus, and round after 15 digits."""
+
+    digits = value.lstrip("+-").replace(",", "")
+    whole = digits.split(".")[0]
+    return (
+        value.startswith("+")
+        or (len(whole) > 1 and whole.startswith("0"))
+        or len(whole) > 15
+    )
 
 
 def xlsx_bytes(lines: list[Line]) -> bytes:

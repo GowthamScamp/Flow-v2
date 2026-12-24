@@ -46,6 +46,8 @@ logger = logging.getLogger(__name__)
 REQUEST_TIMEOUT_S = 30.0
 #: How long one tool call may take unless its caller says otherwise.
 CALL_TIMEOUT_S = 120.0
+#: How long telling a server something (a cancellation, an answer) may take.
+_NOTICE_TIMEOUT_S = 5.0
 
 
 class Transport(Protocol):
@@ -54,7 +56,9 @@ class Transport(Protocol):
 
     async def start(self) -> None: ...
 
-    async def send(self, message: Message) -> None: ...
+    async def send(
+        self, message: Message, *, timeout_s: float | None = None
+    ) -> None: ...
 
     def messages(self) -> AsyncIterator[Message]: ...
 
@@ -152,10 +156,19 @@ class ClientSession:
         instructions = result.get("instructions")
         if isinstance(instructions, str):
             self._instructions = instructions[:2_000]
-        await self._transport.send(notification("notifications/initialized"))
+        try:
+            await self._transport.send(
+                notification("notifications/initialized"), timeout_s=self._timeout
+            )
+        except TimeoutError:
+            raise McpTimeout(
+                f"{self._name} did not take initialized in {self._timeout:g} s."
+            ) from None
         self._open = True
 
     async def list_tools(self) -> list[McpTool]:
+        # Before asking: a change the server reports while it answers counts.
+        self.tools_changed = False
         tools: list[McpTool] = []
         cursor: str | None = None
         for _ in range(50):
@@ -172,7 +185,6 @@ class ClientSession:
             if not isinstance(following, str) or not following:
                 break
             cursor = following
-        self.tools_changed = False
         return tools
 
     async def call_tool(
@@ -211,7 +223,9 @@ class ClientSession:
         )
         self._pending[request_id] = future
         try:
-            await self._transport.send(request(request_id, method, params))
+            await self._transport.send(
+                request(request_id, method, params), timeout_s=timeout_s
+            )
             async with asyncio.timeout(timeout_s):
                 return await future
         except TimeoutError:
@@ -232,12 +246,14 @@ class ClientSession:
     async def _cancel(self, request_id: int, reason: str) -> None:
         if not self._transport.alive:
             return
+        # TimeoutError is an OSError: a server that hangs is not waited on again.
         with contextlib.suppress(McpError, OSError):
             await self._transport.send(
                 notification(
                     "notifications/cancelled",
                     {"requestId": request_id, "reason": reason},
-                )
+                ),
+                timeout_s=_NOTICE_TIMEOUT_S,
             )
 
     async def _read(self) -> None:
@@ -287,7 +303,7 @@ class ClientSession:
                 request_id, METHOD_NOT_FOUND, f"Flow does not offer {method[:80]}."
             )
         with contextlib.suppress(McpError, OSError):
-            await self._transport.send(reply)
+            await self._transport.send(reply, timeout_s=_NOTICE_TIMEOUT_S)
 
     def _fail_pending(self, error: McpError) -> None:
         for future in self._pending.values():

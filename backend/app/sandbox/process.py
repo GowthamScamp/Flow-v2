@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import codecs
 import contextlib
 import os
 import re
@@ -37,11 +38,20 @@ _PIPES_CLOSE_S = 2.0
 # variables a subprocess may legitimately need -- SESSION_KEY and SESSION_TOKEN
 # are already covered by `key` and `token`. `pwd` would strip PWD, the POSIX
 # working directory, while `passwd` already covers the credential spelling.
+#
+# The last line names what the pattern cannot reach: PGPASSWORD and SSHPASS have no
+# separator, MYSQL_PWD is the `pwd` spelling, and a JWT is a credential itself.
 _SECRET_NAME = re.compile(
-    r"(?:^|_)(?:key|api_?key|access_?key|private_?key|token|pat|secret|password|passwd"
-    r"|passphrase|credentials?|auth|cookie)(?:_|$)"
-    r"|^(?:database_url|redis_url|mongodb_uri|connection_string|dsn)$",
+    r"(?:^|_)(?:key|api_?key|access_?key|private_?key|(?:auth)?token|pat|secret"
+    r"|password|passwd|passphrase|credential|auth|cookie)s?(?:_|$)"
+    r"|^(?:database_url|redis_url|mongodb_uri|dsn)$|(?:^|_)connection_string$"
+    r"|^(?:pgpassword|sshpass|mysql_pwd|jwt)$|_jwt$",
     re.IGNORECASE,
+)
+#: A password written into an address: ``postgres://user:password@host/db``.
+#: The scheme is bounded and the name holds no colon, so a long value stays quick.
+_URL_PASSWORD = re.compile(
+    r"\b[a-z][a-z0-9+.-]{0,30}://[^\s/?#@:]*:[^\s/?#@]+@", re.IGNORECASE
 )
 
 
@@ -89,7 +99,9 @@ def scrubbed_environment(source: dict[str, str] | None = None) -> dict[str, str]
     return {
         key: value
         for key, value in env.items()
-        if not _SECRET_NAME.search(key) and not _credentialed_proxy(key, value)
+        if not _SECRET_NAME.search(key)
+        and not _URL_PASSWORD.search(value)
+        and not _credentialed_proxy(key, value)
     }
 
 
@@ -213,14 +225,17 @@ async def stream_process(
     done = object()
 
     async def drain(reader: asyncio.StreamReader, label: str) -> None:
+        # Kept between reads: one may end in the middle of a character, and each
+        # half on its own is unreadable.
+        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         try:
             while True:
                 chunk = await reader.read(8192)
+                text = decoder.decode(chunk, final=not chunk)
+                if text:
+                    await queue.put(OutputChunk(stream=label, text=text))
                 if not chunk:
                     return
-                await queue.put(
-                    OutputChunk(stream=label, text=chunk.decode(errors="replace"))
-                )
         finally:
             await queue.put(done)
 

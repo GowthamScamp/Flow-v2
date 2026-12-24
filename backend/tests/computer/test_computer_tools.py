@@ -305,6 +305,8 @@ async def test_risk_grant_and_taint_decide_each_step(
     if verdict == "deny":
         assert not result.ok and desktop.acts == []
         assert approvals.requests == []
+        # Refused by the rules, not by something else on the way.
+        assert ctx.current_decision == "denied"
     elif verdict == "ask":
         assert len(approvals.requests) == 1 and result.ok
         assert set(tags) <= set(approvals.requests[0].risk_tags)
@@ -401,16 +403,89 @@ async def test_an_app_with_several_windows_needs_the_id() -> None:
     assert "notepad has 2 windows: 10, 11" in (result.error or "")
 
 
+async def test_a_window_taken_over_by_another_program_is_not_used(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Windows reuses window handles: the one listed for this app may by now
+    # belong to another process, and the grant was not for that.
+    desktop = FakeDesktop()
+    ctx = _ctx(desktop, act=[10], look=[10])
+    _, look, act = _tools()
+    state = await _looked(ctx, look)
+    monkeypatch.setitem(APPS, 10, _app(999, APPS[10].exe_path))
+
+    looked = await look.execute({"window": "10"}, ctx)
+    acted = await act.execute(
+        {"window": "10", "state_id": state, "action": "click", "element": 1}, ctx
+    )
+
+    for result in (looked, acted):
+        assert not result.ok and "belongs to another app" in (result.error or "")
+    assert desktop.looks == 1 and desktop.acts == []
+
+
+async def test_only_the_grants_on_offer_can_be_given() -> None:
+    desktop = FakeDesktop()
+    approvals = Approvals(ApprovalDecision(approved=True, grant="act_forever"))
+    ctx = _ctx(desktop, approvals)
+    _, look, _ = _tools()
+
+    result = await look.execute({"window": "10"}, ctx)
+
+    assert result.ok
+    assert ctx.grants is not None and ctx.grants.app_level(APPS[10]) is None
+
+
+@pytest.mark.parametrize(
+    ("step", "says"),
+    [
+        ({"action": "paste"}, "action must be one of"),
+        ({"action": "type", "element": 3, "text": "x" * 5_001}, "longer than 5000"),
+        ({"action": "type", "element": 3}, "type needs text"),
+        ({"action": "click"}, "click needs an element"),
+        ({"action": "click", "element": 99}, "no element [99]"),
+        ({"action": "key"}, "key needs keys"),
+    ],
+)
+async def test_a_step_that_cannot_be_done_says_what_is_missing(
+    step: dict[str, Any], says: str
+) -> None:
+    desktop = FakeDesktop()
+    ctx = _ctx(desktop, act=[10], look=[10])
+    _, look, act = _tools()
+    await _looked(ctx, look)
+
+    result = await act.execute({"window": "10", **step}, ctx)
+
+    assert not result.ok and says in (result.error or "")
+    assert desktop.acts == []
+
+
+async def test_a_step_the_app_did_not_take_is_not_reported_as_done() -> None:
+    desktop = FakeDesktop()
+    desktop.results = [ActResult(False, "The button is greyed out.")]
+    ctx = _ctx(desktop, act=[10], look=[10])
+    _, look, act = _tools()
+    await _looked(ctx, look)
+
+    result = await act.execute({"window": "10", "action": "click", "element": 1}, ctx)
+
+    assert not result.ok and result.ran
+    assert "The button is greyed out." in (result.error or "")
+
+
 async def test_a_permission_mode_that_denies_computer_use_refuses_all() -> None:
     desktop = FakeDesktop()
     ctx = _ctx(desktop, act=[10], look=[10])
     ctx.permission_policy = {"computer_use": "deny"}
-    apps, look, _ = _tools()
+    apps, look, act = _tools()
 
     listed = await apps.execute({}, ctx)
     looked = await look.execute({"window": "10"}, ctx)
+    opened = await act.execute({"action": "open_app", "text": "Calculator"}, ctx)
 
     assert not listed.ok and not looked.ok and desktop.looks == 0
+    assert not opened.ok and desktop.acts == []
 
 
 async def test_without_the_indicator_flow_does_not_act() -> None:
@@ -426,6 +501,18 @@ async def test_without_the_indicator_flow_does_not_act() -> None:
 
     assert not result.ok and "indicator" in (result.error or "")
     assert desktop.acts == [] and activity_snapshot().using_app is None
+
+
+async def test_without_the_indicator_flow_does_not_look_either() -> None:
+    desktop = FakeDesktop()
+    ctx = _ctx(desktop, look=[10])
+    _, look, _ = _tools()
+    stop_all.set_indicator_visible(False)
+
+    result = await look.execute({"window": "10"}, ctx)
+
+    assert not result.ok and "indicator" in (result.error or "")
+    assert desktop.looks == 0
 
 
 async def test_the_app_in_use_is_set_while_acting_and_cleared_after() -> None:
@@ -604,6 +691,27 @@ async def test_keys_in_a_window_without_a_password_field_need_no_known_focus(
     assert [a.get("keys") for a in desktop.acts] == ["enter"]
 
 
+@pytest.mark.parametrize("keys", ["win+r", "ctrl+alt+delete", "ctrl+shift+esc"])
+async def test_system_keys_are_refused_where_no_password_field_is(
+    keys: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # In ELEMENTS as it is, the password field alone would refuse any key.
+    monkeypatch.setitem(
+        globals(), "ELEMENTS", tuple(e for e in ELEMENTS if not e.is_password)
+    )
+    desktop = FakeDesktop()
+    approvals = Approvals()
+    ctx = _ctx(desktop, approvals, act=[10], look=[10])
+    _, look, act = _tools()
+    await _looked(ctx, look)
+
+    result = await act.execute({"window": "10", "action": "key", "keys": keys}, ctx)
+
+    assert not result.ok and "password" not in (result.error or "")
+    assert ctx.current_decision == "denied"
+    assert desktop.acts == [] and approvals.requests == []
+
+
 async def test_the_budget_and_a_window_that_never_changes_stop_the_run() -> None:
     desktop = FakeDesktop()
     ctx = _ctx(desktop, act=[10], look=[10])
@@ -656,6 +764,66 @@ async def test_a_step_that_needs_the_window_in_front_asks_for_that() -> None:
     assert [a.get("foreground", False) for a in desktop.acts] == [False, True]
 
 
+async def test_a_window_the_user_keeps_in_the_background_stays_there() -> None:
+    desktop = FakeDesktop()
+    desktop.results = [ActResult(False, "Chromium drops posted input.", True)]
+    ctx = _ctx(
+        desktop, Approvals(ApprovalDecision(approved=False)), act=[10], look=[10]
+    )
+    _, look, act = _tools()
+    await _looked(ctx, look)
+
+    result = await act.execute({"window": "10", "action": "click", "element": 1}, ctx)
+
+    assert not result.ok and "did not allow this step" in (result.error or "")
+    assert [a.get("foreground", False) for a in desktop.acts] == [False]
+
+
+@pytest.mark.parametrize(
+    ("answer", "decision"),
+    [
+        (ApprovalDecision(approved=False), "rejected"),
+        (ApprovalDecision(approved=False, timed_out=True), "timed_out"),
+    ],
+)
+async def test_open_app_opens_nothing_without_a_yes(
+    answer: ApprovalDecision, decision: str
+) -> None:
+    desktop = FakeDesktop()
+    ctx = _ctx(desktop, Approvals(answer))
+    _, _, act = _tools()
+
+    result = await act.execute({"action": "open_app", "text": "Calculator"}, ctx)
+
+    assert not result.ok and "did not allow opening" in (result.error or "")
+    assert ctx.current_decision == decision and desktop.acts == []
+
+
+async def test_open_app_over_the_driver_gives_the_first_real_window(
+    tmp_path: Path,
+) -> None:
+    rig = DriverRig(tmp_path)
+    windows = [{"window_id": 0}, {"window_id": 321, "title": "Calculator"}]
+    rig.scenario["results"] = {
+        "launch_app": {"pid": 77, "name": "Calculator", "windows": windows}
+    }
+    rig.save()
+    ctx = _ctx(rig.desktop)
+    _, _, act = _tools()
+    step = {"action": "open_app", "text": "calc"}
+    try:
+        opened = await act.execute(step, ctx)
+        rig.scenario["results"]["launch_app"]["windows"] = []
+        rig.save()
+        not_yet = await act.execute(step, ctx)
+    finally:
+        await rig.desktop.aclose()
+
+    assert opened.ok and "Opened Calculator: window 321" in (opened.output or "")
+    assert not_yet.ok and "no window of it showed yet" in (not_yet.output or "")
+    assert rig.calls() == [("launch_app", {"name": "calc"})] * 2
+
+
 async def test_open_app_asks_then_opens() -> None:
     desktop = FakeDesktop()
     approvals = Approvals()
@@ -674,15 +842,12 @@ async def test_open_app_asks_then_opens() -> None:
     reason="the real driver names windows by HWND, on Windows only; Work offers "
     "computer use there alone (ws.py)",
 )
-async def test_the_stop_key_kills_the_driver_mid_step(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_the_stop_key_kills_the_driver_mid_step(tmp_path: Path) -> None:
     rig = DriverRig(tmp_path)
     rig.scenario["windows"] = [window(10, 100, "Notepad", "notes.txt - Notepad")]
     rig.scenario["elements"] = {"10": [element(1, "Button", "OK")]}
     rig.scenario["hang"] = ["click"]
     rig.save()
-    monkeypatch.setattr(sys, "platform", sys.platform)
     unregister = stop_all.register_stop_hook(rig.desktop.stop, name="test driver")
     ctx = _ctx(rig.desktop, act=[10], look=[10])
     _, look, act = _tools()
@@ -738,3 +903,156 @@ def test_importing_the_tools_loads_neither_the_driver_nor_windows_calls() -> Non
     )
 
     assert json.loads(result.stdout.strip().splitlines()[-1]) == []
+
+
+@pytest.mark.parametrize("worked", [True, False])
+async def test_a_step_that_closes_its_window_is_not_reported_as_not_done(
+    worked: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # OK on a dialog, or ctrl+w: told the step failed, the model did it again.
+    from app.computer.driver import DriverError
+
+    desktop = FakeDesktop()
+    ctx = _ctx(desktop, act=[10])
+    _, look, act = _tools()
+    state = await _looked(ctx, look)
+    desktop.results = [ActResult(worked, "click sent")]
+
+    async def gone(*_args: Any, **_kwargs: Any) -> WindowState:
+        raise DriverError("no window with that id")
+
+    monkeypatch.setattr(desktop, "window_state", gone)
+    step = {"window": "10", "action": "click", "element": 1, "state_id": state}
+    result = await act.execute(step, ctx)
+
+    assert result.ok is worked and (worked or result.ran)
+    assert "Do not repeat this step" in (result.output or result.error or "")
+    # And nothing seen before is acted on again.
+    again = await act.execute(step, ctx)
+    assert not again.ok and "Look first" in (again.error or "")
+    assert len(desktop.acts) == 1
+
+
+async def test_opening_an_app_waits_its_turn_and_needs_the_indicator(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.access.limits import SCREEN
+
+    desktop = FakeDesktop()
+    ctx = _ctx(desktop)
+    ctx.session_id = "task-2"
+    _, _, act = _tools()
+    step = {"action": "open_app", "text": "Calculator"}
+
+    # Another task is in the middle of a step.
+    async with SCREEN.hold("task-1"):
+        opening = asyncio.create_task(act.execute(step, ctx))
+        await asyncio.sleep(0.1)
+        assert desktop.acts == [] and not opening.done()
+    assert (await asyncio.wait_for(opening, 5)).ok
+
+    stop_all.set_indicator_visible(False)
+    monkeypatch.setattr("app.tools.computer.tools.INDICATOR_WAIT_S", 0.1)
+    refused = await act.execute(step, ctx)
+    assert not refused.ok and "indicator" in (refused.error or "")
+    assert len(desktop.acts) == 1
+
+
+async def test_a_look_another_task_made_out_of_date_is_not_acted_on() -> None:
+    # Two tasks in one window: each has its own look, and only the latest one
+    # of the window may be acted on.
+    desktop = FakeDesktop()
+    first, second = _ctx(desktop, act=[10]), _ctx(desktop, act=[10])
+    first.session_id, second.session_id = "task-1", "task-2"
+    (_, look_1, act_1), (_, look_2, act_2) = _tools(), _tools()
+    old = await _looked(first, look_1)
+    new = await _looked(second, look_2)
+
+    step = {"window": "10", "action": "click", "element": 1}
+    late = await act_1.execute({**step, "state_id": old}, first)
+    fine = await act_2.execute({**step, "state_id": new}, second)
+
+    assert not late.ok and "stale" in (late.error or "")
+    assert fine.ok and len(desktop.acts) == 1
+
+
+async def test_waiting_for_an_answer_does_not_keep_the_screen_from_others() -> None:
+    # The app only takes the step in front, which the user is asked about: that
+    # can take minutes, and another task had to wait for all of them.
+    from app.access.limits import SCREEN
+
+    desktop = FakeDesktop()
+    asked, answer = asyncio.Event(), asyncio.Event()
+
+    class Slow(Approvals):
+        async def __call__(self, request: ApprovalRequest) -> ApprovalDecision:
+            asked.set()
+            await answer.wait()
+            return await super().__call__(request)
+
+    approvals = Slow()
+    first, second = _ctx(desktop, approvals, act=[10]), _ctx(desktop, look=[10])
+    first.session_id, second.session_id = "task-1", "task-2"
+    (_, look, act), (_, other_look, _) = _tools(), _tools()
+    state = await _looked(first, look)
+    desktop.results = [ActResult(False, "in front only", background_unavailable=True)]
+    step = {"window": "10", "action": "click", "element": 1, "state_id": state}
+
+    pending = asyncio.create_task(act.execute(step, first))
+    await asyncio.wait_for(asked.wait(), 5)
+    assert SCREEN.holder is None
+    await asyncio.wait_for(_looked(second, other_look), 5)
+    answer.set()
+    result = await asyncio.wait_for(pending, 5)
+
+    # The other task used this window meanwhile, so what the first one saw is
+    # out of date: it looks again rather than act on it.
+    assert "to the front" in approvals.requests[0].summary
+    assert not result.ok and "stale" in (result.error or "")
+    assert SCREEN.holder is None
+
+
+async def test_where_the_keys_go_is_forgotten_when_another_task_used_the_window() -> (
+    None
+):
+    # The window has a password field. While the first task was away the second
+    # may have moved the focus into it.
+    desktop = FakeDesktop()
+    first, second = _ctx(desktop, act=[10]), _ctx(desktop, act=[10])
+    first.session_id, second.session_id = "task-1", "task-2"
+    (_, look_1, act_1), (_, look_2, act_2) = _tools(), _tools()
+    enter = {"window": "10", "action": "key", "keys": "tab"}
+    click = {"window": "10", "action": "click"}
+    await _looked(first, look_1)
+    assert (await act_1.execute({**click, "element": 3}, first)).ok
+
+    await _looked(second, look_2)
+    assert (await act_2.execute({**click, "element": 1}, second)).ok
+    await _looked(first, look_1)
+    refused = await act_1.execute(enter, first)
+
+    assert not refused.ok and "password" in (refused.error or "").lower()
+    # Its own click again, and it knows once more.
+    assert (await act_1.execute({**click, "element": 3}, first)).ok
+    assert (await act_1.execute(enter, first)).ok
+
+
+async def test_a_step_the_app_takes_only_in_front_asks_then_finishes_there() -> None:
+    desktop = FakeDesktop()
+    approvals = Approvals()
+    ctx = _ctx(desktop, approvals, act=[10])
+    _, look, act = _tools()
+    state = await _looked(ctx, look)
+    desktop.results = [
+        ActResult(False, "in front only", background_unavailable=True),
+        ActResult(True, "clicked"),
+    ]
+    step = {"window": "10", "action": "click", "element": 1, "state_id": state}
+
+    result = await act.execute(step, ctx)
+
+    assert result.ok and "clicked" in (result.output or "")
+    assert [request.summary for request in approvals.requests] == [
+        "Bring notepad to the front to finish this step"
+    ]
+    assert [done["foreground"] for done in desktop.acts] == [False, True]

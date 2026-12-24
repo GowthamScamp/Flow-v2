@@ -8,6 +8,8 @@ available, new values are held in process memory only and disappear at shutdown.
 
 from __future__ import annotations
 
+import base64
+import contextlib
 import logging
 import os
 import re
@@ -21,6 +23,12 @@ from ..audit import register_secret
 _log = logging.getLogger(__name__)
 
 _ENV_NAME = re.compile(r"^[A-Z][A-Z0-9_]{0,127}$")
+
+#: One Windows credential holds 1,280 characters. A longer secret (the sign-in
+#: tokens of many MCP servers, a service account's key) is kept as several,
+#: and the credential named by the reference says which.
+_PIECE_CHARS = 1_200
+_PIECES = re.compile(r"^flow-pieces:1:([0-9a-f]{32}):([1-9][0-9]{0,2})$")
 
 
 class SecretStoreError(RuntimeError):
@@ -355,6 +363,15 @@ class _WindowsCredentialApi:
         ) from error
 
 
+def _piece_accounts(account: str, kept: str | None) -> list[str]:
+    """The accounts of a secret kept in pieces; none for a short one."""
+
+    found = _PIECES.fullmatch(kept or "")
+    if found is None:
+        return []
+    return [f"{account}.{found[1]}.{index}" for index in range(int(found[2]))]
+
+
 class WindowsCredentialSecretStore:
     """Durable native Windows Credential Manager implementation.
 
@@ -404,7 +421,10 @@ class WindowsCredentialSecretStore:
         )
         account = ref.removeprefix("keyring:")
         try:
-            self._api.write(self._target(account), account, secret)
+            previous = _piece_accounts(account, self._api.read(self._target(account)))
+            self._write(account, secret)
+            for piece in previous:
+                self._api.delete(self._target(piece))
         except SecretStoreError:
             raise
         except Exception as exc:
@@ -413,12 +433,58 @@ class WindowsCredentialSecretStore:
             ) from exc
         return ref
 
+    def _write(self, account: str, secret: str) -> None:
+        if len(secret.encode("utf-16-le")) <= 2 * _PIECE_CHARS and not (
+            _PIECES.fullmatch(secret)
+        ):
+            self._api.write(self._target(account), account, secret)
+            return
+        # Base64, so a piece never begins or ends inside a character. The
+        # pieces get names of their own and are written first: until the named
+        # credential changes, the old secret is still whole.
+        text = base64.b64encode(secret.encode("utf-8")).decode("ascii")
+        pieces = [
+            text[start : start + _PIECE_CHARS]
+            for start in range(0, len(text), _PIECE_CHARS)
+        ]
+        batch = uuid.uuid4().hex
+        written: list[str] = []
+        try:
+            for index, piece in enumerate(pieces):
+                name = f"{account}.{batch}.{index}"
+                self._api.write(self._target(name), name, piece)
+                written.append(name)
+            self._api.write(
+                self._target(account), account, f"flow-pieces:1:{batch}:{len(pieces)}"
+            )
+        except Exception:
+            # Nothing names these pieces, so nothing would ever delete them.
+            for name in written:
+                with contextlib.suppress(Exception):
+                    self._api.delete(self._target(name))
+            raise
+
+    def _read(self, account: str) -> str | None:
+        kept = self._api.read(self._target(account))
+        while names := _piece_accounts(account, kept):
+            pieces = [self._api.read(self._target(name)) for name in names]
+            if all(piece is not None for piece in pieces):
+                text = "".join(piece or "" for piece in pieces)
+                return base64.b64decode(text).decode("utf-8")
+            # Replaced while it was being read: the name says where the new
+            # pieces are. The same name again means one is really missing.
+            now = self._api.read(self._target(account))
+            if now == kept:
+                return None
+            kept = now
+        return kept
+
     def get(self, reference: str) -> str | None:
         if not reference.startswith("keyring:"):
             return None
         account = reference.removeprefix("keyring:")
         try:
-            value = self._api.read(self._target(account))
+            value = self._read(account)
             register_secret(value)
             return value
         except SecretStoreError:
@@ -433,7 +499,10 @@ class WindowsCredentialSecretStore:
             return
         account = reference.removeprefix("keyring:")
         try:
+            pieces = _piece_accounts(account, self._api.read(self._target(account)))
             self._api.delete(self._target(account))
+            for piece in pieces:
+                self._api.delete(self._target(piece))
         except SecretStoreError:
             raise
         except Exception as exc:

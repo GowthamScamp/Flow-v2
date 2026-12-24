@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 import re
 import threading
 import time
@@ -387,9 +388,23 @@ class AuditLog:
             yield json.dumps(record, ensure_ascii=False) + "\n"
 
     def _prune_older_than_sync(self, cutoff: float) -> dict[str, int]:
-        """Atomically retain only records at or after a Unix timestamp."""
+        """Atomically retain only records at or after a Unix timestamp.
+
+        Everything kept is rewritten into one file and the rotated ones are
+        removed, so a file that cannot be read now would lose its records.
+        Then nothing is changed, and the next pass tries again.
+        """
 
         self.close()
+        for path in self._paths_oldest_first():
+            try:
+                with path.open("rb") as handle:
+                    handle.read(1)
+            except OSError:
+                logging.getLogger(__name__).warning(
+                    "Audit retention waits: %s cannot be read", path.name
+                )
+                return {"kept": 0, "removed": 0}
         temp = self._path.with_name(f".{self._path.name}.retention.tmp")
         kept = 0
         removed = 0

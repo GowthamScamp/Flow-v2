@@ -57,7 +57,7 @@ def discover_commands(root: Path) -> list[CustomCommand]:
             # Each step of the way: a linked folder could be anywhere on the machine.
             if (
                 any(
-                    part.is_symlink()
+                    part.is_symlink() or part.is_junction()
                     for part in (root / folder.split("/")[0], directory)
                 )
                 or not directory.is_dir()
@@ -73,10 +73,12 @@ def discover_commands(root: Path) -> list[CustomCommand]:
             try:
                 if path.is_symlink() or not path.is_file():
                     continue
-                text = path.read_text(encoding="utf-8", errors="replace")
+                # "utf-8-sig": Notepad's byte order mark hid the front matter.
+                with path.open(encoding="utf-8-sig", errors="replace") as file:
+                    text = file.read(_MAX_FILE_CHARS)
             except OSError:
                 continue
-            description, body = _parsed(text[:_MAX_FILE_CHARS])
+            description, body = _parsed(text)
             if body:
                 found[name] = CustomCommand(name, description, body)
     return [found[name] for name in sorted(found)][:MAX_COMMANDS]

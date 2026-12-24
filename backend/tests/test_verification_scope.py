@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -331,19 +332,37 @@ async def test_a_command_does_not_run_the_checks_first(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("first_takes", "ran"), [(60.0, 2), (100.0, 1)])
 async def test_the_time_limit_is_for_all_the_checks_together(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first_takes: float, ran: int
 ) -> None:
     (tmp_path / "pyproject.toml").write_text(
         "[tool.ruff]\n[tool.mypy]\n", encoding="utf-8"
     )
-    sandbox = _Scripted(tmp_path, [PASSED, PASSED])
-    monkeypatch.setattr("app.agent.coding_run.BASELINE_TIMEOUT_S", 0)
+    loop = asyncio.get_running_loop()
+    real_time = loop.time
+    spent = [0.0]
+    monkeypatch.setattr(loop, "time", lambda: real_time() + spent[0])
+    limits: list[int] = []
+
+    class _Timed(_Scripted):
+        async def run(
+            self, command: str, *, timeout_s: int = 60, network: bool = False
+        ):
+            limits.append(timeout_s)
+            spent[0] += first_takes
+            return await super().run(command, timeout_s=timeout_s, network=network)
+
+    sandbox = _Timed(tmp_path, [PASSED, PASSED])
+    monkeypatch.setattr("app.agent.coding_run.BASELINE_TIMEOUT_S", 100)
     run = _run(tmp_path, sandbox)
 
     await run.before_change("a.py")
 
-    assert sandbox.commands == []
+    # The second check gets what the first left, or does not run at all.
+    assert len(sandbox.commands) == ran
+    assert 90 <= limits[0] <= 100
+    assert all(30 <= limit <= 40 for limit in limits[1:])
 
 
 @pytest.mark.asyncio

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import codecs
 import contextlib
 import io
 import json
@@ -10,6 +11,7 @@ import logging
 import math
 import multiprocessing
 import os
+import re
 import sys
 import time
 from collections.abc import Callable
@@ -333,6 +335,10 @@ class FetchPageTool(Tool):
         about_line = f"({about})\n" if about else ""
         if ctx.web_budget is not None:
             ctx.web_budget.pages += 1
+        if ctx.taint is not None:
+            # Work: what a page says is not the user's word (access/taint.py),
+            # however the page was read.
+            ctx.taint.mark("page", fetched.url)
         # Explicit data boundaries make prompt-injection text visibly and
         # semantically separate from agent instructions.
         return ToolResult.success(
@@ -356,6 +362,7 @@ async def _fetch_network(
         if stored is not None:
             fetched = _Fetched(stored.final_url, stored.body, stored.content_type)
             _FETCH_CACHE[initial_url] = (time.monotonic(), fetched)
+            _trim_fetch_cache()
             return fetched
     total_timeout = max(1.0, min(float(timeout_s), 120.0))
     try:
@@ -456,13 +463,55 @@ async def _fetch_network_once(
                 return _Fetched(current, body_bytes, content_type)
             if _is_unsupported_binary(content_type):
                 return _Fetched(current, b"", content_type)
-            encoding = getattr(response, "encoding", None) or "utf-8"
-            try:
-                body = body_bytes.decode(encoding, errors="replace")
-            except LookupError:
-                body = body_bytes.decode("utf-8", errors="replace")
-            return _Fetched(current, body, content_type)
+            encoding = (
+                None if "charset" in content_type else _declared_encoding(body_bytes)
+            ) or (getattr(response, "encoding", None) or "utf-8")
+            return _Fetched(current, _page_text(body_bytes, encoding), content_type)
     raise UrlError("redirect loop")
+
+
+#: Python codecs that are no page's encoding. A page can name them all the same:
+#: some raise whatever the bytes are, and punycode takes minutes on a large page.
+_NOT_FOR_PAGES = frozenset(
+    {"idna", "punycode", "raw-unicode-escape", "undefined", "unicode-escape"}
+)
+
+
+def _page_text(body: bytes, encoding: str) -> str:
+    try:
+        if codecs.lookup(encoding).name.replace("_", "-") in _NOT_FOR_PAGES:
+            encoding = "utf-8"
+        return body.decode(encoding, errors="replace")
+    except (LookupError, UnicodeError):
+        return body.decode("utf-8", errors="replace")
+
+
+_META_CHARSET = re.compile(
+    rb"<meta[^>]{0,200}?charset\s*=\s*[\"']?\s*([A-Za-z0-9_:.-]{2,40})", re.IGNORECASE
+)
+_MARKS = (
+    (b"\xef\xbb\xbf", "utf-8-sig"),
+    (b"\xff\xfe", "utf-16"),
+    (b"\xfe\xff", "utf-16"),
+)
+
+
+def _declared_encoding(body: bytes) -> str | None:
+    """The encoding a page names in itself, for a server that names none.
+
+    Many Japanese, Chinese and Russian sites say it only in a ``<meta>`` tag, and
+    read as UTF-8 their pages were nothing but replacement characters.
+    """
+
+    for mark, encoding in _MARKS:
+        if body.startswith(mark):
+            return encoding
+    found = _META_CHARSET.search(body[:4_096])
+    if found is None:
+        return None
+    name = found[1].decode("ascii").lower()
+    # A tag that could be read cannot be UTF-16, whatever it says.
+    return None if name.startswith(("utf-16", "utf-8", "utf8")) else name
 
 
 @dataclass(frozen=True)

@@ -61,11 +61,12 @@ async def test_read_rejects_oversized_files_without_loading_them(tmp_path):
 @pytest.mark.asyncio
 async def test_list_dir(tmp_path):
     (tmp_path / "sub").mkdir()
-    (tmp_path / "z.txt").write_text("x")
+    (tmp_path / "a.txt").write_text("x")
     r = await ListDirTool().execute({}, _ctx(tmp_path))
     assert r.ok
     # directories first, marked with a trailing slash
-    assert "sub/" in r.output and "z.txt" in r.output
+    assert "sub/" in r.output and "a.txt" in r.output
+    assert r.output.index("sub/") < r.output.index("a.txt")
 
 
 @pytest.mark.asyncio

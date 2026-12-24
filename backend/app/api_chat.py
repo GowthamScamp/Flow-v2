@@ -12,8 +12,10 @@ import binascii
 import re
 import uuid
 from typing import Any, Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from pydantic import ValidationError
 
 from . import config as config_module
 from .api.schemas import (
@@ -37,6 +39,7 @@ from .conversation_io import (
 from .memory.catalog import MARK_END, MARK_START, ProjectRow
 from .memory.db import SOFT_DELETE_GRACE_SECONDS, ArtifactRow, SessionStore
 from .session_binding import session_snapshots
+from .settings.models import ConversationSettings
 
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_http_auth)])
 
@@ -67,7 +70,8 @@ def _segments(snippet: str) -> list[dict[str, Any]]:
     """Split a marked snippet into plain/highlighted runs for safe rendering."""
 
     segments: list[dict[str, Any]] = []
-    for piece in re.split(f"({MARK_START}.*?{MARK_END})", snippet):
+    # DOTALL: a phrase can match across a line break.
+    for piece in re.split(f"({MARK_START}.*?{MARK_END})", snippet, flags=re.DOTALL):
         if not piece:
             continue
         if piece.startswith(MARK_START) and piece.endswith(MARK_END):
@@ -141,6 +145,21 @@ async def export_session(
     return Response(content=markdown, media_type="text/markdown; charset=utf-8")
 
 
+def _imported_settings(saved: dict[str, Any] | None) -> dict[str, Any] | None:
+    """What an exported task had set for itself and that still means something
+    here. Its model does not: it names one of the provider it came from, and
+    the task is bound to the provider selected now, which answered every
+    message with "model not found"."""
+
+    if not saved:
+        return None
+    try:
+        settings = ConversationSettings.model_validate(saved)
+    except ValidationError:
+        return None
+    return settings.model_dump(mode="json", exclude_none=True, exclude={"model"})
+
+
 @router.post("/sessions/import", status_code=201)
 async def import_session(request: SessionImport) -> dict[str, Any]:
     try:
@@ -151,7 +170,9 @@ async def import_session(request: SessionImport) -> dict[str, Any]:
             detail={"code": "import_invalid", "message": str(exc)},
         ) from exc
     store = _store()
-    title = parsed.session.title or "Imported conversation"
+    title = parsed.session.title or (
+        "Imported session" if parsed.session.mode == "coding" else "Imported task"
+    )
     # Bound to the current selection like a new conversation. Unbound, it
     # could be listed and read but never reopened: the client only connects a
     # conversation whose provider it can resolve.
@@ -165,10 +186,9 @@ async def import_session(request: SessionImport) -> dict[str, Any]:
     session_id = await store.create_session(parsed.session.mode, title, **snapshots)
     try:
         await store.import_tree(session_id, import_entries(parsed), parsed.active_leaf)
-        if parsed.session.settings:
-            await store.update_session(
-                session_id, settings_json=parsed.session.settings
-            )
+        overrides = _imported_settings(parsed.session.settings)
+        if overrides:
+            await store.update_session(session_id, settings_json=overrides)
     except Exception:
         # Never leave half a conversation behind.
         await store.delete(session_id)
@@ -359,7 +379,10 @@ async def attachment_content(attachment_id: str) -> Response:
     row = await store.attachment(attachment_id)
     if row is None:
         raise _not_found("attachment_not_found")
-    data = await attachment_service(store).read(row)
+    try:
+        data = await attachment_service(store).read(row)
+    except FileNotFoundError as exc:
+        raise _not_found("attachment_not_found") from exc
     # Images render inline as thumbnails; everything else downloads. The type
     # is the sniffed one, never the browser's claim, and nosniff is global.
     disposition = "inline" if row.kind == "image" else "attachment"
@@ -368,7 +391,9 @@ async def attachment_content(attachment_id: str) -> Response:
         content=data,
         media_type=row.media_type,
         headers={
-            "Content-Disposition": f'{disposition}; filename="{safe_name}"',
+            # The plain name for old clients, then the real one in any script.
+            "Content-Disposition": f'{disposition}; filename="{safe_name}"; '
+            f"filename*=UTF-8''{quote(row.filename, safe='')}",
             "Cache-Control": "private, max-age=3600",
         },
     )

@@ -11,13 +11,21 @@ eval's scoring.
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
+
+from .text import OTHER_SENTENCE_ENDS, words
+
+if TYPE_CHECKING:
+    from ..tools.research.notes import Note
 
 Verdict = Literal["supported", "partial", "unsupported"]
 
 _CITATION = re.compile(r"\[(\d{1,3})\]")
-_SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'(])")
+_SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'(])|" + OTHER_SENTENCE_ENDS)
+#: Where the engine's list of sources starts: what follows cites nothing.
+_SOURCE_LIST = re.compile(r"^##\s+Sources\s*$", re.MULTILINE)
 _WORD = re.compile(r"[A-Za-z][A-Za-z\-]{3,}")
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)*%?")
 _STOP = frozenset(
@@ -168,16 +176,46 @@ def lexical_support(claim: str, excerpts: list[str]) -> float:
     for number in _NUMBER.findall(claim.replace(",", "")):
         if number.rstrip("%") not in evidence:
             return 0.0
-    words = {word.lower() for word in _WORD.findall(claim) if word.lower() not in _STOP}
-    if not words:
-        return 0.0
-    present = sum(1 for word in words if word[:6] in evidence)
-    return present / len(words)
+    if claim.isascii():
+        wanted = {
+            word.lower() for word in _WORD.findall(claim) if word.lower() not in _STOP
+        }
+        present = sum(1 for word in wanted if word[:6] in evidence)
+    else:
+        # A curly apostrophe or a dash brings an English claim here too, so its
+        # words still match by how they begin ("improved", "improving").
+        wanted = {word for word in words(claim) if word not in _STOP}
+        found = words(evidence)
+        known, text = set(found), " ".join(found)
+        present = sum(
+            1
+            for word in wanted
+            if word in known or (word.isascii() and len(word) > 3 and word[:6] in text)
+        )
+    return present / len(wanted) if wanted else 0.0
+
+
+def supporting_note(claim: str, notes: Sequence[Note]) -> Note | None:
+    """The note a cited sentence rests on: the one whose text supports it most.
+
+    The first when none stands out, so a citation always opens something its
+    source really says.
+    """
+
+    return max(
+        notes,
+        key=lambda note: lexical_support(claim, [note.text, note.excerpt or ""]),
+        default=None,
+    )
 
 
 def citation_pairs(markdown: str) -> list[tuple[int, str]]:
-    """``(number, claim)`` for every citation occurrence, in order."""
+    """``(number, claim)`` for every citation occurrence, in order. The list
+    of sources at the end is not a claim about each source."""
 
+    headings = list(_SOURCE_LIST.finditer(markdown))
+    if headings:
+        markdown = markdown[: headings[-1].start()]
     pairs = []
     for claim in split_claims(markdown):
         for number in claim.citations:

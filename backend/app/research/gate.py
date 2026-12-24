@@ -19,7 +19,14 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Literal, Protocol
 
-from .quality import classify, host_of, normalize_url, parse_date, recency_score
+from .quality import (
+    classify,
+    host_of,
+    normalize_url,
+    parse_date,
+    plain_url,
+    recency_score,
+)
 from .quality import relevance_score as lexical_relevance
 
 _log = logging.getLogger(__name__)
@@ -102,7 +109,8 @@ class Reranker(Protocol):
     async def scores(self, query: str, documents: list[str]) -> list[float] | None: ...
 
 
-_FINGERPRINT = re.compile(r"[a-z0-9]+")
+#: Letters of any script: two Chinese pages that share only a year are two pages.
+_FINGERPRINT = re.compile(r"[^\W_]+")
 
 
 def _fingerprint(text: str) -> str:
@@ -160,7 +168,8 @@ async def gate(
         seen_urls.add(key)
         if stamp:
             seen_text.add(stamp)
-        item.url = key
+        if item.origin != "user":
+            item.url = plain_url(item.url)
         item.tier = tier_of(key)
         if _too_old(item.published, freshness_days, moment):
             stale.append(item)

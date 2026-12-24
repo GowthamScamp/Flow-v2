@@ -70,7 +70,25 @@ def test_rank_prefers_authoritative_recent_sources_and_dedupes():
         ],
         now=now,
     )
-    assert len(ranked) == 2
+    assert [item.url for item in ranked] == [
+        "https://reddit.com/r/rust/1",
+        "https://blog.rust-lang.org/2015/05/15/Rust-1.0.html",
+    ], "the same thread twice is one result, and the engine's order counts"
+
+    def order(*rows: tuple[str, str | None]) -> list[str]:
+        found = [(url, "rust release date", "rust", date) for url, date in rows]
+        return [item.url for item in quality.rank("rust release date", found, now=now)]
+
+    # Official documentation passes the forum thread the engine listed first.
+    thread, docs = "https://reddit.com/r/rust/1", "https://docs.python.org/3/"
+    assert order((thread, None), (docs, None)) == [docs, thread]
+    # Of two unknown sites side by side, the recent one passes the old one.
+    first, old, new = (f"https://{name}.example/" for name in ("first", "old", "new"))
+    assert order((first, "2025-12-01"), (old, "2005-01-01"), (new, "2025-12-01")) == [
+        first,
+        new,
+        old,
+    ]
     assert quality.parse_date("2015-05-15T10:00:00Z") == datetime(
         2015, 5, 15, 10, tzinfo=UTC
     )

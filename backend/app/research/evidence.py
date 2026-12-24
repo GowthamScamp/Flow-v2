@@ -15,14 +15,19 @@ from dataclasses import dataclass, field
 from . import prompts
 from .gate import Candidate
 from .quality import relevance_score
+from .text import OTHER_SENTENCE_ENDS, SENTENCE_MARKS, comparable, reading_length
 
 #: Sentences are cut at a full stop, question or exclamation mark followed by
 #: space and a capital or digit, at a line break, or at a heading mark inside
 #: a line (a page's menu, title and heading joined into one).
-_SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[\"'(\[]?[A-Z0-9])|\n+|\s+#{1,6}\s+")
+_SENTENCE_END = re.compile(
+    r"(?<=[.!?])\s+(?=[\"'(\[]?[A-Z0-9])|\n+|\s+#{1,6}\s+|" + OTHER_SENTENCE_ENDS
+)
 #: A sentence ends in a full stop, question or exclamation mark, perhaps
 #: inside a closing quote or bracket; a title, a menu or a table cell does not.
-_PROSE_END = re.compile(r"[.!?][\"'\u201d\u2019)\]]*$")
+_PROSE_END = re.compile(
+    rf"[{SENTENCE_MARKS}][\"'\u201d\u2019)\]\u00bb\u300d\u300f\uff09]*$"
+)
 _NUMBER = re.compile(
     r"(?<![\w.])[-+]?\d[\d,]*(?:\.\d+)?(?:\s?%|\s?(?:km|kg|m|s|K|°C|°F))?"
 )
@@ -63,7 +68,13 @@ class Sentences:
 #: a line's start, table bars, emphasis and link brackets.
 _LEADING_MARKS = re.compile(r"^(?:[#>*+\-|]+\s*|\d+[.)]\s+)+")
 _INLINE_MARKS = re.compile(r"\*\*|__|`|\s\|\s|^\||\|$")
-_LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
+_LINK = re.compile(r"!?\[([^\[\]]*)\]\((?:[^()]++|\([^()]*\))*+\)")
+#: A gap in a page, however long, is one space or one line break. The patterns
+#: here look for what follows a gap: over thousands of spaces (a table in a text
+#: file, a page's empty lines) their time grew with the square of the length,
+#: with everything else in Flow waiting.
+_SPACES = re.compile(r"[^\S\n]+")
+_BREAKS = re.compile(r" ?\n[ \n]*")
 
 
 def _plain_text(piece: str) -> str:
@@ -97,8 +108,11 @@ def split_sentences(text: str, question: str = "") -> Sentences:
     """At most 60 sentences: the first ones, or for a long text (a whole page
     or the user's file), the ones that best fit the question, in order."""
 
+    text = _BREAKS.sub("\n", _SPACES.sub(" ", text))
     pieces = [_plain_text(part) for part in _SENTENCE_END.split(text)]
-    kept = [piece[:_MAX_SENTENCE_CHARS] for piece in pieces if len(piece) >= 25]
+    kept = [
+        piece[:_MAX_SENTENCE_CHARS] for piece in pieces if reading_length(piece) >= 25
+    ]
     if len(kept) > _MAX_SENTENCES and question:
         scores = [_fit(question, piece) for piece in kept]
         kept = [kept[i] for i in _best_in_order(scores, _MAX_SENTENCES)]
@@ -150,7 +164,7 @@ def _entry(
     by: str,
 ) -> Evidence | None:
     quote = sentences.pick(ids)
-    if len(quote) < 20:
+    if reading_length(quote) < 20:
         return None
     return Evidence(
         id=len(ledger) + 1,
@@ -175,7 +189,9 @@ def floor_evidence(
     per_source: int = 2,
 ) -> list[Evidence]:
     """Each source's best sentences, by fit to the question, numbers first
-    among equals. Takes a few milliseconds and needs no model."""
+    among equals. Takes a few milliseconds and needs no model. A page in
+    another script than the question shares no word with it whatever it says;
+    its sentences count then, on the search engine's word that it fits."""
 
     ledger: list[Evidence] = []
     for index, source in enumerate(sources, start=1):
@@ -188,7 +204,10 @@ def floor_evidence(
             reverse=True,
         )
         for sentence_id in scored[:per_source]:
-            if relevance_score(question, sentences.items[sentence_id - 1]) <= 0.0:
+            sentence = sentences.items[sentence_id - 1]
+            if relevance_score(question, sentence) <= 0.0 and comparable(
+                question, sentence
+            ):
                 continue
             item = _entry(ledger, index, source, sentences, [sentence_id], "", "floor")
             if item is not None:

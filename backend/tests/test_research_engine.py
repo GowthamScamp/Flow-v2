@@ -549,8 +549,9 @@ async def test_deep_writes_a_report_with_a_summary_and_methodology():
 
 
 async def test_deep_on_a_local_model_writes_in_one_pass():
+    model = RoleModel()
     pipeline, _, _ = _pipeline(
-        RoleModel(),
+        model,
         FakeSearch(),
         _scaled(PRESETS["deep"], 0.015),
         style="detailed",
@@ -562,6 +563,9 @@ async def test_deep_on_a_local_model_writes_in_one_pass():
     report = pipeline.last_report
     assert report is not None and "Roy Kerr in 1963 [1]" in report.markdown
     assert events[-1].type == "turn_end"
+    # One call writes the report: no outline, and no call per section.
+    assert sum("write a research answer" in system for system in model.systems) == 1
+    assert not [s for s in model.systems if "outline a research report" in s]
 
 
 # -- the parts -------------------------------------------------------------------------
@@ -650,7 +654,9 @@ async def test_the_gate_dedupes_tiers_and_keeps_two_per_domain():
 
     urls = [item.url for item in result.kept]
     assert (
-        "https://example.org/a" in urls
+        # Told apart by its plain form, but listed at the address it was found at:
+        # a site may exist only at www.
+        "https://www.example.org/a" in urls
         and len([u for u in urls if "example.org" in u]) == 2
     )
     assert (

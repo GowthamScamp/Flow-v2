@@ -9,7 +9,7 @@ what the user could see first. The send-like names are what
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from ..mcp.inprocess import InProcessServer
@@ -19,6 +19,7 @@ from .base import (
     LIST_CHARS,
     BadArguments,
     addresses_arg,
+    clip,
     get,
     id_arg,
     int_arg,
@@ -173,11 +174,24 @@ async def read_message(s: ApiSession, args: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n\n" + _body(message)
 
 
+def _days(start: datetime | None, end: datetime | None) -> str:
+    """The days of an all-day event. Graph gives them as midnights without a
+    place, so they are not moved to the user's zone: that made a holiday on
+    the 30th the 29th for everyone west of Greenwich."""
+
+    if start is None:
+        return when(None)
+    first = start.strftime("%a %d %b %Y")
+    if end is None or end - start <= timedelta(days=1):
+        return first
+    return f"{first} to {(end - timedelta(days=1)).strftime('%a %d %b %Y')}"
+
+
 def _event(event: dict[str, Any]) -> str:
     start = parse_time(get(event, "start", "dateTime"))
     end = parse_time(get(event, "end", "dateTime"))
     if event.get("isAllDay") is True:
-        span = f"{when(start, with_time=False)} (all day)"
+        span = f"{_days(start, end)} (all day)"
     else:
         span = f"{when(start)} to {when(end).rsplit(' ', 1)[-1]}"
         if start and end and end - start >= timedelta(days=1):
@@ -260,22 +274,74 @@ async def draft_message(s: ApiSession, args: dict[str, Any]) -> str:
     return _draft_text("Drafted a message", draft)
 
 
-async def send_draft(s: ApiSession, args: dict[str, Any]) -> str:
-    draft_id = id_arg(args)
-    url = f"{GRAPH}/me/messages/{path_part(draft_id)}"
+def _everyone(values: object) -> str:
+    """Every address, none counted away: this is who a message goes to."""
+
+    return (
+        ", ".join(_person(item) for item in values) if isinstance(values, list) else ""
+    )
+
+
+async def _draft(s: ApiSession, args: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    """The draft an argument names: its address and what it holds now."""
+
+    url = f"{GRAPH}/me/messages/{path_part(id_arg(args))}"
     draft = await s.get(
-        url, params={"$select": "id,subject,toRecipients,ccRecipients,isDraft"}
+        url,
+        params={
+            "$select": "id,subject,toRecipients,ccRecipients,bccRecipients,"
+            "isDraft,hasAttachments,changeKey,body"
+        },
     )
     if not isinstance(draft, dict) or draft.get("isDraft") is not True:
         raise BadArguments(
             "That message is not a draft. Flow sends only drafts it can show first."
         )
-    to = _people(draft.get("toRecipients"))
-    if not to:
+    if not any(draft.get(kind) for _, kind in _RECIPIENTS):
         raise BadArguments("That draft has no recipients yet.")
+    return url, draft
+
+
+_RECIPIENTS = (("To", "toRecipients"), ("Cc", "ccRecipients"), ("Bcc", "bccRecipients"))
+
+
+async def show_draft(s: ApiSession, args: dict[str, Any]) -> str:
+    """What sending the draft means, for the user to agree to: everyone it goes
+    to, hidden copies too, and what it says."""
+
+    _url, draft = await _draft(s, args)
+    lines = []
+    for label, kind in _RECIPIENTS:
+        people = _everyone(draft.get(kind))
+        if people:
+            lines.append(f"{label}: {people}")
+    lines.append(f"Subject: {_subject(draft)}")
+    if draft.get("hasAttachments") is True:
+        lines.append("It has attachments.")
+    s.shown[id_arg(args)] = str(draft.get("changeKey") or "")
+    return "\n".join(lines) + "\n\n" + clip(_body(draft), 1_500)
+
+
+async def send_draft(s: ApiSession, args: dict[str, Any]) -> str:
+    url, draft = await _draft(s, args)
+    shown = s.shown.pop(id_arg(args), None)
+    if shown is not None and shown != str(draft.get("changeKey") or ""):
+        raise BadArguments(
+            "That draft was changed after the user agreed to it, so it was not "
+            "sent. Ask again: they will be shown it as it is now."
+        )
     await s.post(f"{url}/send")
-    cc = _people(draft.get("ccRecipients"))
-    return f"Sent {_subject(draft)!r} to {to}" + (f", cc {cc}." if cc else ".")
+    to, cc, bcc = (_everyone(draft.get(kind)) for _, kind in _RECIPIENTS)
+    said = "; ".join(
+        text
+        for text in (
+            f"to {to}" if to else "",
+            f"cc {cc}" if cc else "",
+            f"bcc {bcc}" if bcc else "",
+        )
+        if text
+    )
+    return f"Sent {_subject(draft)!r} {said}."
 
 
 def build(api: Api) -> InProcessServer:
@@ -366,6 +432,7 @@ def build(api: Api) -> InProcessServer:
                 {"id": {"type": "string", "description": "The draft's id."}},
                 required=["id"],
                 read_only=False,
+                preview=show_draft,
             ),
         ],
     )
@@ -384,4 +451,5 @@ __all__ = [
     "read_message",
     "search_mail",
     "send_draft",
+    "show_draft",
 ]

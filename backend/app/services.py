@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from . import config as config_module
 from .llm.provider_service import ProviderRuntimeService
+from .logging_security import reported_failure
 from .operations.manager import OperationManager
 from .settings import SettingsService, SettingsStore, build_secret_store
 
@@ -81,9 +82,12 @@ async def shutdown_services() -> None:
     """
 
     if _operation_manager is not None:
-        await _operation_manager.aclose()
+        # Reported, so a failure here never leaves Ollama running below.
+        with reported_failure("stopping background operations"):
+            await _operation_manager.aclose()
     if _provider_runtime is not None:
-        await _provider_runtime.aclose()
+        with reported_failure("stopping the local model"):
+            await _provider_runtime.aclose()
     from .memory.vector import reset_vector_store_cache
 
     reset_vector_store_cache()

@@ -14,6 +14,7 @@ the file that has to change with it.
 from __future__ import annotations
 
 import asyncio
+import re
 from pathlib import Path
 
 from app.memory.vector import (
@@ -22,8 +23,21 @@ from app.memory.vector import (
     UnavailableQdrantVectorStore,
 )
 
-#: Must equal the `adapter` union in frontend/src/api/types.ts.
-EXPECTED_ADAPTER_NAMES = {"disabled", "qdrant", "qdrant-local", "qdrant-degraded"}
+_TYPES_TS = (
+    Path(__file__).resolve().parents[2] / "frontend" / "src" / "api" / "types.ts"
+)
+
+
+def _declared_names() -> set[str]:
+    """The names in ``MemoryHealth.adapter``'s union, read from the file itself:
+    a copy kept here agreed with the stores and with nothing else."""
+
+    source = _TYPES_TS.read_text(encoding="utf-8")
+    health = re.search(r"interface MemoryHealth \{(.*?)\n\}", source, re.DOTALL)
+    assert health is not None, "MemoryHealth is gone from types.ts"
+    union = re.search(r"\badapter:(.*?);", health.group(1), re.DOTALL)
+    assert union is not None, "MemoryHealth.adapter is gone from types.ts"
+    return set(re.findall(r'"([^"]+)"', union.group(1)))
 
 
 def _health(store) -> dict:
@@ -85,7 +99,7 @@ def test_every_reported_name_is_one_the_frontend_declares(tmp_path: Path):
             # The server variant's name, without opening a connection.
             "qdrant",
         }
-        assert reported == EXPECTED_ADAPTER_NAMES, (
+        assert reported == _declared_names(), (
             "a vector store's name changed; update the MemoryHealth.adapter "
             "union in frontend/src/api/types.ts to match"
         )

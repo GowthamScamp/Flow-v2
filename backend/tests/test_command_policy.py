@@ -8,6 +8,7 @@ Full auto, where it is the question nobody can answer usefully.
 
 from __future__ import annotations
 
+import time
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -28,6 +29,7 @@ from app.tools.code.policy import (
     DEFAULT_SAFE_COMMANDS,
     Verdict,
     command_allowlisted,
+    command_requests_network,
     evaluate_command,
 )
 from app.tools.code.run_command import RunCommandTool
@@ -567,3 +569,75 @@ async def test_unlisted_checks_still_ask(tmp_path: Path) -> None:
     )
     assert await run.verification(1) is None
     assert [request.kind for request in answers.seen] == ["verify"]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'git "push" origin main',
+        "'git' push",
+        'git reset "--hard"',
+        '"rm" -r src',
+        "cd web && 'git' clean -fd",
+        "git restore --staged --worktree src/app.py",
+        "git restore -SW src/app.py",
+        "git switch --discard-changes main",
+        "git switch -f main",
+        "git checkout HEAD src/app.py",
+        "git --config-env a=B push",
+        "git --attr-source HEAD push",
+        '"C:/Program Files/Git/cmd/git.exe" push',
+        "/usr/bin/git push",
+        "git worktree remove -f old",
+        "git worktree remove old --force",
+        "git update-ref -d refs/heads/old",
+        "git reflog expire --expire=now --all",
+        "git filter-branch --all",
+        "pip3 uninstall requests",
+    ],
+)
+def test_quotes_and_other_spellings_do_not_hide_a_loss(
+    command: str, tmp_path: Path
+) -> None:
+    result = evaluate_command(command, workspace=tmp_path)
+    assert result.verdict is Verdict.NEEDS_APPROVAL, result
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git checkout main",
+        "git checkout main 2>&1",
+        "git checkout -b fix origin/main",
+        "git checkout main && npm test",
+        "git switch -c fix",
+        "git restore --staged src/app.py",
+        'grep -rn "rm" src',
+        'git log --grep "push"',
+        "npm --prefix web run ci",
+    ],
+)
+def test_what_loses_nothing_is_not_asked_about(command: str, tmp_path: Path) -> None:
+    assert evaluate_command(command, workspace=tmp_path).verdict is Verdict.ALLOW
+    assert not command_requests_network(command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "npm --prefix web ci",
+        "npm --prefix web install",
+        "pnpm -C web add left-pad",
+        "yarn --cwd web add left-pad",
+        '"npm" install',
+        'git "fetch"',
+    ],
+)
+def test_fetching_is_seen_however_it_is_written(command: str) -> None:
+    assert command_requests_network(command)
+
+
+def test_a_long_command_is_judged_quickly() -> None:
+    began = time.perf_counter()
+    evaluate_command("pip " * 8_000)
+    assert time.perf_counter() - began < 1.5

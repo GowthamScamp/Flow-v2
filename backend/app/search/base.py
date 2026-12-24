@@ -111,23 +111,18 @@ class PageExtractor(Protocol):
 
 
 def extractor_of(provider: object | None) -> PageExtractor | None:
-    """The extract-capable provider behind ``provider``'s wrappers, if any."""
+    """The extract-capable provider behind ``provider``'s wrappers, if any:
+    as the app builds it, a fallback chain around the observed profile."""
 
-    seen = 0
     current = provider
-    while current is not None and seen < 4:
-        if isinstance(current, PageExtractor):
+    for _ in range(4):
+        if current is None or isinstance(current, PageExtractor):
             return current
-        inner = getattr(current, "inner", None)
-        if inner is None:
-            providers = getattr(current, "_providers", None)
-            if isinstance(providers, list):
-                return next(
-                    (item for item in providers if isinstance(item, PageExtractor)),
-                    None,
-                )
-        current = inner
-        seen += 1
+        providers = getattr(current, "_providers", None)
+        if isinstance(providers, list):
+            found = (extractor_of(item) for item in providers)
+            return next((item for item in found if item is not None), None)
+        current = getattr(current, "inner", None)
     return None
 
 

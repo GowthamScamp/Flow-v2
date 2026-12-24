@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from app.skills.frontmatter import FrontMatterError, parse_front_matter
@@ -63,6 +65,16 @@ def test_a_header_must_open_and_close() -> None:
         parse_front_matter("name: x\n")
     with pytest.raises(FrontMatterError):
         parse_front_matter("---\nname: x\n")
+
+
+def test_a_long_line_of_spaces_is_read_at_once() -> None:
+    """A folder anyone may have written once held everything up for minutes."""
+
+    started = time.perf_counter()
+    parsed = parse_front_matter(f"---\nname: a{' ' * 60_000}b\n---\n")
+
+    assert parsed.fields["name"] == f"a{' ' * 60_000}b"
+    assert time.perf_counter() - started < 2
 
 
 def test_an_unknown_key_it_cannot_read_is_left_out() -> None:

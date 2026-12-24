@@ -20,6 +20,8 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import math
+import re
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -28,6 +30,7 @@ from pathlib import Path
 from typing import Literal
 
 from .agent.content import (
+    TOOL_IMAGE_NOT_SENT,
     TOOL_IMAGE_NOTE,
     ContentPart,
     DocumentPart,
@@ -38,7 +41,7 @@ from .agent.events import ChatMessage
 from .file_security import ensure_private_directory, ensure_private_file
 from .memory.catalog import AttachmentRow
 from .memory.db import SessionStore
-from .rag.ingest import IngestError
+from .rag.ingest import IngestError, decode_text
 from .tools.research.fetch_page import PdfLimits, pdf_extract_isolated
 
 AttachmentKind = Literal["image", "pdf", "text"]
@@ -99,20 +102,31 @@ def sniff(data: bytes) -> tuple[AttachmentKind, str]:
         return "image", "image/webp"
     if data.startswith(b"%PDF-"):
         return "pdf", "application/pdf"
-    if b"\x00" in data[:8_192]:
+    if decode_text(data) is None:
         raise AttachmentError(
             "attachment_unsupported_type",
             "This file type can't be attached. Attach images (PNG, JPEG, GIF, "
-            "WebP), PDFs, or text and code files.",
+            "WebP), PDFs, or text and code files."
+            if b"\x00" in data[:8_192]
+            else "This file is not UTF-8 text, an image or a PDF, so it can't be "
+            "attached. If it is text, save it as UTF-8 and attach it again.",
         )
-    try:
-        data.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise AttachmentError(
-            "attachment_unsupported_type",
-            "This file is not UTF-8 text, an image or a PDF, so it can't be attached.",
-        ) from exc
     return "text", "text/plain"
+
+
+def _fenced(text: str) -> str:
+    """``text`` between backticks it does not itself contain, so a Markdown
+    file with code samples stays one block."""
+
+    longest = max((len(run) for run in re.findall(r"`{3,}", text)), default=2)
+    fence = "`" * (longest + 1)
+    return f"{fence}\n{text}\n{fence}"
+
+
+#: When each file's bytes were last stored, or infinity while they are: a file
+#: is written before the row that refers to it, and clearing out unreferenced
+#: files in between (the user removed another attachment) deleted it.
+_stored_at: dict[str, float] = {}
 
 
 def _check_size(kind: AttachmentKind, size: int) -> None:
@@ -160,11 +174,40 @@ class AttachmentService:
         if session_id is None and project_id is None:
             raise AttachmentError(
                 "attachment_unowned",
-                "An attachment belongs to a conversation or project.",
+                "An attachment belongs to a task, a session or a project.",
             )
         kind, media_type = sniff(data)
         _check_size(kind, len(data))
+        if kind == "text":
+            # Kept as plain UTF-8, whatever it came as: everything that reads
+            # it later reads UTF-8.
+            data = (decode_text(data) or "").encode("utf-8")
         sha256 = hashlib.sha256(data).hexdigest()
+        _stored_at[sha256] = math.inf
+        try:
+            return await self._add(
+                filename=filename,
+                data=data,
+                sha256=sha256,
+                kind=kind,
+                media_type=media_type,
+                session_id=session_id,
+                project_id=project_id,
+            )
+        finally:
+            _stored_at[sha256] = time.monotonic()
+
+    async def _add(
+        self,
+        *,
+        filename: str,
+        data: bytes,
+        sha256: str,
+        kind: AttachmentKind,
+        media_type: str,
+        session_id: str | None,
+        project_id: str | None,
+    ) -> AttachmentRow:
         meta: dict[str, object] = {}
         if kind == "pdf":
             try:
@@ -230,7 +273,10 @@ class AttachmentService:
         extracted text, or nothing for an image or a PDF without text."""
 
         if row.kind == "text":
-            return (await self.read(row)).decode("utf-8", errors="replace")
+            try:
+                return (await self.read(row)).decode("utf-8", errors="replace")
+            except FileNotFoundError:
+                return ""
         if row.kind != "pdf":
             return ""
         sidecar = self._text_sidecar(row.sha256)
@@ -274,12 +320,29 @@ class AttachmentService:
                 parts.append(TextPart(text=f"{reference}\n{row.filename}"))
         return parts
 
-    def resolver(self, *, vision: bool | None, pdf: bool | None) -> ResolveMessages:
-        """Turn references into request content for a model with these abilities."""
+    def resolver(
+        self,
+        *,
+        vision: bool | None,
+        pdf: bool | None,
+        may_send_screens: Callable[[], Awaitable[bool]],
+    ) -> ResolveMessages:
+        """Turn references into request content for a model with these abilities.
+
+        ``may_send_screens`` is asked for every request that would carry a
+        picture a tool took, new or from an older turn, so an answer that
+        changes mid-task holds from the next request on.
+        """
 
         cache: dict[tuple[str, bool], list[ContentPart]] = {}
 
-        async def resolve_part(part: ContentPart, *, tool: bool) -> list[ContentPart]:
+        async def resolve_part(
+            part: ContentPart, *, tool: bool, screens: bool
+        ) -> list[ContentPart]:
+            if tool and isinstance(part, ImagePart) and not screens:
+                # Before the cache, which may hold it from when it was allowed.
+                note = TOOL_IMAGE_NOTE if vision is False else TOOL_IMAGE_NOT_SENT
+                return [TextPart(text=note)]
             reference = _reference(part)
             if reference is None:
                 return [part]
@@ -300,16 +363,20 @@ class AttachmentService:
 
         async def resolve(messages: list[ChatMessage]) -> list[ChatMessage]:
             out: list[ChatMessage] = []
+            screens = not any(map(_has_screen, messages)) or await may_send_screens()
             for message in messages:
-                if not isinstance(message.content, list) or not any(
-                    _reference(part) for part in message.content
+                if not isinstance(message.content, list) or not (
+                    _has_screen(message)
+                    or any(_reference(part) for part in message.content)
                 ):
                     out.append(message)
                     continue
                 content: list[ContentPart] = []
                 for part in message.content:
                     content.extend(
-                        await resolve_part(part, tool=message.role == "tool")
+                        await resolve_part(
+                            part, tool=message.role == "tool", screens=screens
+                        )
                     )
                 out.append(replace(message, content=content))
             return out
@@ -324,6 +391,8 @@ class AttachmentService:
 
         if vision is False:
             return [TextPart(text=TOOL_IMAGE_NOTE)]
+        if not await asyncio.to_thread(self._blob(row.sha256).is_file):
+            return [TextPart(text="[This picture is no longer on this computer.]")]
         data = base64.b64encode(await self.read(row)).decode("ascii")
         return [ImagePart(data=data, media_type=_image_type(row.media_type))]
 
@@ -331,6 +400,9 @@ class AttachmentService:
         self, row: AttachmentRow, *, vision: bool | None, pdf: bool | None
     ) -> list[ContentPart]:
         label = f"Attached file: {row.filename}"
+        if not await asyncio.to_thread(self._blob(row.sha256).is_file):
+            # Said to the model: raised, it ended every later turn of the task.
+            return [TextPart(text=f"[{label} is no longer on this computer.]")]
         if row.kind == "image":
             if vision is False:
                 return [
@@ -372,9 +444,8 @@ class AttachmentService:
             return [
                 TextPart(text=f"{label} (text extracted from PDF):\n{clipped}{note}")
             ]
-        content = (await self.read(row)).decode("utf-8", errors="replace")
-        fence = "````" if "```" in content else "```"
-        return [TextPart(text=f"{label}\n{fence}\n{content}\n{fence}")]
+        content = await self.text_of(row)
+        return [TextPart(text=f"{label}\n{_fenced(content)}")]
 
     async def project_context(
         self, project_id: str, *, max_chars: int = MAX_PROJECT_CONTEXT_CHARS
@@ -393,15 +464,7 @@ class AttachmentService:
             if row.kind == "image":
                 skipped.append(row.filename)
                 continue
-            if row.kind == "pdf":
-                sidecar = self._text_sidecar(row.sha256)
-                text = (
-                    await asyncio.to_thread(sidecar.read_text, encoding="utf-8")
-                    if sidecar.exists()
-                    else ""
-                )
-            else:
-                text = (await self.read(row)).decode("utf-8", errors="replace")
+            text = await self.text_of(row)
             if not text.strip():
                 skipped.append(row.filename)
                 continue
@@ -411,7 +474,7 @@ class AttachmentService:
             clipped = text[:remaining]
             remaining -= len(clipped)
             note = "" if len(clipped) == len(text) else "\n[Truncated.]"
-            sections.append(f"Project file: {row.filename}\n```\n{clipped}\n```{note}")
+            sections.append(f"Project file: {row.filename}\n{_fenced(clipped)}{note}")
         if skipped:
             sections.append(
                 "Other project files (not included above): " + ", ".join(skipped)
@@ -421,6 +484,7 @@ class AttachmentService:
     async def purge_unreferenced(self) -> int:
         """Delete stored files no attachment row refers to any more."""
 
+        started = time.monotonic()
         referenced = await self._store.referenced_attachment_hashes()
 
         def sweep() -> int:
@@ -429,12 +493,24 @@ class AttachmentService:
                 return 0
             for path in self._root.glob("*/*"):
                 sha = path.name.split(".", 1)[0]
+                if _stored_at.get(sha, -math.inf) >= started:
+                    continue
                 if sha not in referenced and path.is_file():
                     path.unlink(missing_ok=True)
                     removed += 1
             return removed
 
         return await asyncio.to_thread(sweep)
+
+
+def _has_screen(message: ChatMessage) -> bool:
+    """Whether a tool's result holds a picture it took."""
+
+    return (
+        message.role == "tool"
+        and isinstance(message.content, list)
+        and any(isinstance(part, ImagePart) for part in message.content)
+    )
 
 
 def _reference(part: ContentPart) -> str | None:

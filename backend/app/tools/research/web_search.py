@@ -53,7 +53,7 @@ class WebSearchTool(Tool):
         query = str(args["query"]).strip()
         if not query:
             return ToolResult.failure("query must not be empty.")
-        max_results = _int(args.get("max_results"), 5)
+        max_results = max(1, min(_int(args.get("max_results"), 5), 10))
         key = " ".join(query.lower().split())
         if key in self._searched:
             # A small local model ran the same search five times and read none
@@ -106,6 +106,9 @@ class WebSearchTool(Tool):
             results,
             preferred=policy.preferred if policy is not None else None,
         )
+        if ctx.taint is not None:
+            # Work: titles and snippets are the pages' own words.
+            ctx.taint.mark("page", f"search results for {query}")
         return ToolResult.success("\n".join(lines) + outside)
 
 

@@ -38,7 +38,7 @@ from .api.schemas import (
     WorkspaceEntryCreate,
     WorkspaceEntryRename,
 )
-from .api_chat import deleted_payload
+from .api_chat import attachment_service, deleted_payload
 from .audit import get_audit_log, redact_sensitive
 from .auth import auth_required, require_http_auth
 from .custom_commands import discover_commands
@@ -62,12 +62,14 @@ from .reports import (
     render_ris,
 )
 from .run_registry import (
+    active_session_run_id,
     begin_workspace_mutation,
     cancel_session_run,
     canonical_workspace_key,
     end_workspace_mutation,
     session_run_active,
 )
+from .sandbox.git_reading import IGNORE_SUBMODULE_CONTENT, reading_environment
 from .sandbox.jail import JailError, resolve_in_jail
 from .sandbox.process import scrubbed_environment
 from .sandbox.select import workspace_sandbox
@@ -79,7 +81,7 @@ from .services import (
     get_provider_runtime,
     get_settings_service,
 )
-from .session_binding import session_snapshots
+from .session_binding import item_noun, session_snapshots
 from .settings import (
     AppSettings,
     MemorySecretUpdate,
@@ -183,6 +185,26 @@ def _store() -> SessionStore:
     return SessionStore(config_module.config.db_path)
 
 
+async def _forget_files(store: SessionStore, removed: object) -> None:
+    """Delete what was kept on disk for tasks just removed for good.
+
+    Their rows go with the task, but the attached files and the full output of
+    their tools stayed: only deleting an attachment or a project by hand ever
+    swept the files, and the output waited for its own time limit.
+    """
+
+    if removed:
+        with reported_failure(
+            "removing attached files", expected=(OSError, sqlite3.Error)
+        ):
+            await attachment_service(store).purge_unreferenced()
+        with reported_failure(
+            "removing tool output", expected=(OSError, sqlite3.Error)
+        ):
+            outputs = ToolOutputStore(config_module.config.data_dir)
+            await asyncio.to_thread(outputs.forget_runs, await store.run_ids())
+
+
 async def _record_audit(
     event: str, session_id: str | None = None, **fields: Any
 ) -> None:
@@ -277,7 +299,10 @@ async def bootstrap() -> dict[str, Any]:
         session_cutoff = now - settings.privacy.history_retention_days * 86_400
         audit_cutoff = now - settings.privacy.audit_retention_days * 86_400
         maintenance_store = _store()
-        await maintenance_store.prune_older_than(session_cutoff)
+        expired = await maintenance_store.prune_older_than(session_cutoff)
+        await _forget_files(maintenance_store, expired)
+        with reported_failure("trimming finished runs", expected=(sqlite3.Error,)):
+            await maintenance_store.prune_run_events()
         if settings.memory.enabled:
             cleanup = await flush_vector_deletions(maintenance_store, limit=100)
             if cleanup["error"]:
@@ -788,12 +813,18 @@ async def workspace_commands(workspace_id: str) -> dict[str, list[dict[str, str]
     }
 
 
+#: Entries one listing of a project's files holds.
+_TREE_LIMIT = 2_000
+
+
 @router.get("/workspaces/{workspace_id}/tree")
 async def workspace_tree(
     workspace_id: str,
     path: str = Query(default="", max_length=2_000),
-    depth: int = Query(default=3, ge=1, le=6),
+    depth: int = Query(default=3, ge=1, le=64),
 ) -> dict[str, Any]:
+    """The project's files and folders, up to 2,000 of them, nearest first."""
+
     root = await asyncio.to_thread(_workspace_root, workspace_id)
     try:
         start = resolve_in_jail(root, path or ".")
@@ -811,10 +842,8 @@ async def workspace_tree(
         "graphify-out",
     }
 
-    def scan(
-        directory: Path, remaining: int, counter: list[int]
-    ) -> list[dict[str, Any]]:
-        output: list[dict[str, Any]] = []
+    def scan(directory: Path, room: int) -> list[tuple[dict[str, Any], Path]]:
+        output: list[tuple[dict[str, Any], Path]] = []
         try:
             entries = sorted(
                 os.scandir(directory),
@@ -829,7 +858,7 @@ async def workspace_tree(
             # A Windows junction is not a symlink to Python, but it is a link:
             # listed, it would be shown under the path of what it points at.
             if (
-                counter[0] >= 2_000
+                len(output) >= room
                 or entry.name in skip
                 or entry.is_symlink()
                 or entry.is_junction()
@@ -843,22 +872,35 @@ async def workspace_tree(
             relative = candidate.relative_to(root).as_posix()
             if os.path.normcase(relative) != os.path.normcase(listed):
                 continue
-            is_dir = entry.is_dir(follow_symlinks=False)
             node: dict[str, Any] = {
                 "name": entry.name,
                 "path": relative,
-                "kind": "directory" if is_dir else "file",
+                "kind": "directory" if entry.is_dir(follow_symlinks=False) else "file",
             }
-            counter[0] += 1
-            if is_dir and remaining > 1:
-                node["children"] = scan(candidate, remaining - 1, counter)
-            output.append(node)
+            output.append((node, candidate))
         return output
 
-    return {
-        "root": str(root),
-        "entries": await asyncio.to_thread(scan, start, depth, [0]),
-    }
+    def by_level() -> list[dict[str, Any]]:
+        # A level at a time. Depth first, one large folder early in the alphabet
+        # used up the whole allowance, and every folder after it, and the
+        # project's own top-level files, were missing without a word.
+        room = _TREE_LIMIT
+        top: list[dict[str, Any]] = []
+        waiting: deque[tuple[list[dict[str, Any]], Path, int]] = deque(
+            [(top, start, depth)]
+        )
+        while waiting and room > 0:
+            nodes, directory, remaining = waiting.popleft()
+            for node, inside in scan(directory, room):
+                room -= 1
+                nodes.append(node)
+                if node["kind"] == "directory" and remaining > 1:
+                    children: list[dict[str, Any]] = []
+                    node["children"] = children
+                    waiting.append((children, inside, remaining - 1))
+        return top
+
+    return {"root": str(root), "entries": await asyncio.to_thread(by_level)}
 
 
 @router.get("/workspaces/{workspace_id}/file")
@@ -1231,6 +1273,32 @@ async def search_workspace(
     return {"query": q, "matches": await asyncio.to_thread(search)}
 
 
+def _line_ending_option(root: Path) -> list[str]:
+    """The user's ``core.autocrlf``, as an option for the status command.
+
+    That runs without the user's own Git settings, since those can name programs
+    to run. But Git for Windows turns this one on for everybody, and without it
+    a file that was only checked out can be listed as changed.
+    """
+
+    try:
+        found = subprocess.run(
+            ["git", "-C", str(root), "config", "--get", "core.autocrlf"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=5,
+            env={**scrubbed_environment(), "GIT_TERMINAL_PROMPT": "0"},
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    value = found.stdout.strip().lower()
+    return ["-c", f"core.autocrlf={value}"] if value in {"true", "input"} else []
+
+
 def _bounded_git_status(root: Path) -> dict[str, Any]:
     """Read a bounded Git status without buffering an entire large repository."""
 
@@ -1249,17 +1317,23 @@ def _bounded_git_status(root: Path) -> dict[str, Any]:
         "core.fsmonitor=false",
         "-c",
         "core.untrackedCache=false",
+        # Names as they are: quoted and escaped, one with an accent named no file.
+        "-c",
+        "core.quotePath=false",
+        *_line_ending_option(root),
         "-C",
         str(root),
         "status",
         "--short",
         "--branch",
+        IGNORE_SUBMODULE_CONTENT,
     ]
     process: subprocess.Popen[str] | None = None
     timed_out = threading.Event()
     truncated = False
     lines: list[str] = []
     try:
+        env = reading_environment("git", root, env)
         process = subprocess.Popen(
             command,
             stdout=subprocess.PIPE,
@@ -1290,6 +1364,7 @@ def _bounded_git_status(root: Path) -> dict[str, Any]:
             process.wait(timeout=3)
         finally:
             timer.cancel()
+            process.stdout.close()
     except (OSError, subprocess.SubprocessError) as exc:
         if process is not None and process.poll() is None:
             process.kill()
@@ -1609,30 +1684,40 @@ async def sessions(
     limit: int = Query(default=50, ge=1, le=200),
     mode: Literal["coding", "research", "chat", "work", "skeleton"] | None = None,
     cursor: float | None = Query(default=None, gt=0),
+    cursor_id: str | None = Query(default=None, max_length=64),
     status: Literal["active", "idle"] | None = None,
     project_id: str | None = Query(default=None, max_length=64),
     in_project: bool | None = None,
 ) -> dict[str, Any]:
     """Conversations, newest first. ``in_project=false`` leaves out those that
-    belong to a project, which the sidebar lists under the project instead."""
+    belong to a project, which the sidebar lists under the project instead.
 
-    rows = await _store().sessions(1_000, project_id=project_id, in_project=in_project)
-    if mode == "work":
-        # Work holds what was Chat and Research (3.0).
-        rows = [row for row in rows if row.mode in ("chat", "research")]
-    elif mode is not None:
-        rows = [row for row in rows if row.mode == mode]
-    if cursor is not None:
-        rows = [row for row in rows if row.updated_at < cursor]
+    ``next_cursor`` and ``next_cursor_id`` name the last row shown; passing them
+    back as ``cursor`` and ``cursor_id`` continues from there, however long the
+    history is."""
+
+    # Work holds what was Chat and Research (3.0).
+    modes = (
+        None if mode is None else ("chat", "research") if mode == "work" else (mode,)
+    )
+    rows = await _store().sessions(
+        # One more than asked for says whether another page follows. Whether a
+        # run is active is known only in memory, so that filter looks further.
+        limit + 1 if status is None else 1_000,
+        project_id=project_id,
+        in_project=in_project,
+        modes=modes,
+        before=None if cursor is None else (cursor, cursor_id),
+    )
     if status is not None:
         active = status == "active"
         rows = [row for row in rows if session_run_active(row.id) == active]
-    page = rows[: limit + 1]
-    has_more = len(page) > limit
-    page = page[:limit]
+    page = rows[:limit]
+    last = page[-1] if len(rows) > limit else None
     return {
         "sessions": [_session_wire(row) for row in page],
-        "next_cursor": page[-1].updated_at if has_more and page else None,
+        "next_cursor": last.updated_at if last else None,
+        "next_cursor_id": last.id if last else None,
     }
 
 
@@ -1648,7 +1733,7 @@ async def create_session(request: SessionCreate) -> dict[str, Any]:
             and not snapshots["provider_profile_id"]
         ):
             raise SettingsValidationError(
-                "select a provider before starting an agent session"
+                "Choose a model in Settings > Providers & models first."
             )
         if request.mode == "coding":
             # The same check the session socket makes, made before anything is
@@ -1688,12 +1773,19 @@ async def create_session(request: SessionCreate) -> dict[str, Any]:
 
 
 @router.get("/sessions/{session_id}")
-async def get_session(session_id: str) -> dict[str, Any]:
+async def get_session(
+    session_id: str,
+    history: bool = Query(
+        default=True, description="Also send the messages of the shown branch."
+    ),
+) -> dict[str, Any]:
     store = _store()
     row = await store.get_session(session_id)
     if row is None:
         raise HTTPException(status_code=404, detail={"code": "session_not_found"})
     result = _session_wire(row)
+    if not history:
+        return result
     attachments = {
         item.id: item for item in await store.attachments(session_id=session_id)
     }
@@ -1720,7 +1812,8 @@ async def patch_session(session_id: str, request: SessionPatch) -> dict[str, Any
             status_code=409,
             detail={
                 "code": "session_busy",
-                "message": "Cancel the active run before changing its runtime binding.",
+                "message": f"Stop this {item_noun(current.mode)} first, then change "
+                "its model, folder or permissions.",
             },
         )
     try:
@@ -1855,7 +1948,8 @@ async def delete_session(
     ),
 ) -> dict[str, Any]:
     store = _store()
-    if await store.get_session(session_id) is None:
+    current = await store.get_session(session_id)
+    if current is None:
         raise HTTPException(status_code=404, detail={"code": "session_not_found"})
     # A background run owns both the durable event stream and any pending
     # approval for this session. Deleting those rows underneath it leaves the
@@ -1866,13 +1960,14 @@ async def delete_session(
             status_code=409,
             detail={
                 "code": "session_busy",
-                "message": "Cancel the active run before deleting this conversation.",
+                "message": f"This {item_noun(current.mode)} is still working. Stop "
+                "it first, then delete it.",
             },
         )
     if undoable:
         # Hidden now, purged once the undo window has passed (and at startup).
         await store.soft_delete(session_id)
-        await store.purge_deleted()
+        await _forget_files(store, await store.purge_deleted())
         return deleted_payload(session_id, time.time())
     try:
         vector_memory_enabled = (
@@ -1885,6 +1980,7 @@ async def delete_session(
         )
         vector_memory_enabled = None
     await store.delete(session_id)
+    await _forget_files(store, True)
     cleanup = {"pending": 1, "error": None}
     if vector_memory_enabled:
         cleanup = await flush_vector_deletions(store, limit=100)
@@ -1935,11 +2031,7 @@ async def runs(
         status=None if status == "active" else status, limit=limit
     )
     if status == "active":
-        rows = [
-            row
-            for row in rows
-            if row.status in {"planning", "executing", "awaiting_approval", "running"}
-        ]
+        rows = [row for row in rows if row.completed_at is None]
     return {"runs": [row.__dict__ for row in rows]}
 
 
@@ -2070,7 +2162,11 @@ async def cancel_run(run_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail={"code": "run_not_found"})
     if row.completed_at is not None:
         return {"accepted": False, "status": row.status, "run_id": run_id}
-    accepted = cancel_session_run(row.session_id)
+    # Only this run: a row whose ending was never written must not take the
+    # task's current run down with it.
+    accepted = active_session_run_id(row.session_id) == run_id and cancel_session_run(
+        row.session_id
+    )
     return {
         "accepted": accepted,
         "status": "cancelling" if accepted else row.status,
@@ -2153,7 +2249,8 @@ async def revert_file_checkpoint(
                 status_code=409,
                 detail={
                     "code": "checkpoint_invalid",
-                    "message": "Checkpoint metadata is incomplete.",
+                    "message": "What was kept of this change is incomplete, so "
+                    "nothing was restored.",
                 },
             )
         assert isinstance(root, str)
@@ -2170,7 +2267,8 @@ async def revert_file_checkpoint(
                 detail={
                     "code": "checkpoint_workspace_mismatch",
                     "message": (
-                        "This checkpoint belongs to a different workspace binding."
+                        "This change was made in a different folder, so it cannot "
+                        "be undone from here."
                     ),
                 },
             )
@@ -2184,7 +2282,8 @@ async def revert_file_checkpoint(
                     status_code=409,
                     detail={
                         "code": "checkpoint_invalid",
-                        "message": "Checkpoint preimage failed integrity validation.",
+                        "message": "The kept copy of this file is damaged, so "
+                        "nothing was restored.",
                     },
                 )
         elif before_sha256 is not None or checkpoint.content:
@@ -2192,7 +2291,8 @@ async def revert_file_checkpoint(
                 status_code=409,
                 detail={
                     "code": "checkpoint_invalid",
-                    "message": "New-file checkpoint has an invalid preimage.",
+                    "message": "What was kept of this change is damaged, so "
+                    "nothing was restored.",
                 },
             )
 
@@ -2205,7 +2305,8 @@ async def revert_file_checkpoint(
                 status_code=409,
                 detail={
                     "code": "workspace_busy",
-                    "message": "Cancel active workspace runs before reverting a file.",
+                    "message": "A session is working in this folder. Stop it, or "
+                    "wait for it to finish, then undo the change.",
                 },
             )
         try:
@@ -2217,7 +2318,7 @@ async def revert_file_checkpoint(
             if not already_applied:
                 if not current.exists or current.sha256 != after_sha256:
                     raise WriteConflictError(
-                        "file changed after this checkpoint was created"
+                        "This file has changed since, so it was left as it is."
                     )
                 pending_metadata = {
                     **checkpoint.metadata,

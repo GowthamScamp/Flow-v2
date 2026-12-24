@@ -6,6 +6,7 @@ from app.agent.events import ChatMessage
 from app.agent.factory import build_loop
 from app.memory.db import SessionStore
 from app.memory.research_adapter import ResearchPersistence
+from app.research.pipeline import ReportSource, ResearchReport
 from app.tools.research.notes import NotesStore
 from app.ws import _Connection
 
@@ -172,3 +173,68 @@ async def test_report_persistence_failure_still_emits_one_terminal(
     assert terminals[0]["payload"]["status"] == "failed"
     assert terminals[0]["payload"]["error_code"] == "artifact_persistence_failed"
     assert (await store.runs(session_id))[0].status == "failed"
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("scripted_headless")
+@pytest.mark.parametrize("path", ["synthesize", "pipeline"])
+async def test_each_citation_opens_the_passage_behind_its_own_sentence(tmp_path, path):
+    """Every [1] opened the page's first excerpt, whatever its sentence said."""
+
+    first = "The bridge opened to traffic in 1932."
+    second = "Its main span measures 503 metres."
+    report = (
+        f"# Findings\n\n- {first[:-1]} [1].\n- {second[:-1]} [1]."
+        "\n\n## Sources\n[1] https://example.com/bridge"
+    )
+    store = SessionStore(tmp_path / "passages.db")
+    session_id = await store.create_session("research")
+    await store.create_run(session_id, "run-1", "turn-1", {})
+    loop = build_loop()
+    loop.history.append(ChatMessage(role="assistant", content=report))
+    notes = NotesStore()
+    persistence = ResearchPersistence(store, session_id)
+    persistence.begin_run("run-1", "Tell me about the bridge")
+    notes.begin_run()
+    source = notes.register_source("https://example.com/bridge", f"{first} {second}")
+    await persistence.persist_source(source, "text/plain")
+    kept = [
+        await persistence.persist_note(notes.add(text, source.url, excerpt=text))
+        for text in (first, second)
+    ]
+    connection = _Connection(
+        _RecordingSocket(),
+        loop,
+        store=store,
+        session_id=session_id,
+        mode="research",
+        research_notes=notes,
+        research_persistence=persistence,
+    )
+    connection._identity.run_id = "run-1"
+    connection._identity.turn_id = "turn-1"
+    connection._synthesis_used = True
+    connection._message_text = [report]
+
+    if path == "pipeline":
+        await connection._persist_pipeline_report(
+            ResearchReport(
+                markdown=report,
+                sources=[ReportSource(1, source.url, "The bridge", source.id)],
+                verification={},
+                grounded=True,
+                limited_sources=False,
+                basis="externally_verified",
+            )
+        )
+    else:
+        await connection._complete_run(
+            status="completed", outcome="success", stopped=False
+        )
+
+    artifact = (await store.artifacts(session_id))[0]
+    citations = await store.citations(artifact.id)
+    # Matched by sentence: the store does not keep the order they were cited in.
+    assert len(citations) == 2
+    opened = {("1932" in (item.claim_text or "")): item.note_id for item in citations}
+    assert opened == {True: kept[0].id, False: kept[1].id}

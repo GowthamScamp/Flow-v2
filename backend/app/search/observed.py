@@ -11,6 +11,7 @@ not an outcome and is not reported.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Awaitable, Callable
 
 from .base import SearchFilters, SearchProvider, SearchResult, search_with
@@ -18,6 +19,8 @@ from .base import SearchFilters, SearchProvider, SearchResult, search_with
 #: Called with ``(healthy, error)`` after each query the wrapped adapter served
 #: or failed.
 HealthObserver = Callable[[bool, str | None], Awaitable[None]]
+
+_log = logging.getLogger(__name__)
 
 
 class ObservedSearchProvider:
@@ -41,10 +44,18 @@ class ObservedSearchProvider:
                 self.inner, query, max_results=max_results, filters=filters
             )
         except Exception as exc:
-            await self._observer(False, str(exc))
+            await self._report(False, str(exc))
             raise
-        await self._observer(True, None)
+        await self._report(True, None)
         return results
+
+    async def _report(self, healthy: bool, error: str | None) -> None:
+        """A note about the profile: failing to keep it is not a failed search."""
+
+        try:
+            await self._observer(healthy, error)
+        except Exception:
+            _log.warning("Could not record search health", exc_info=True)
 
 
 def observe_search_health(

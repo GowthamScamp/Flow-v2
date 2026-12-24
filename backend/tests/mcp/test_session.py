@@ -62,7 +62,7 @@ class ScriptedTransport:
     async def start(self) -> None:
         self._alive = True
 
-    async def send(self, message: Message) -> None:
+    async def send(self, message: Message, *, timeout_s: float | None = None) -> None:
         if not self._alive:
             raise McpClosed("closed")
         self.sent.append(message)

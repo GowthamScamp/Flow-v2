@@ -25,8 +25,14 @@ import os
 import secrets
 import socket
 import sys
+import time
 
 READY_PREFIX = "FLOW_READY"
+#: What uvicorn's own command line exits with when start-up fails.
+STARTUP_FAILURE = 3
+#: How long a chosen port may stay held by the connections of a server that was
+#: just killed. Windows releases them a moment after the process is gone.
+_REBIND_SECONDS = 2.0
 
 
 def _loopback_socket_family(host: str) -> socket.AddressFamily:
@@ -40,11 +46,41 @@ def _loopback_socket_family(host: str) -> socket.AddressFamily:
     return socket.AF_INET6 if address.version == 6 else socket.AF_INET
 
 
+def _claim_address(listener: socket.socket) -> None:
+    """Have the port to ourselves, and be able to take it again after a restart.
+
+    The option that does this differs by system. On POSIX, SO_REUSEADDR only
+    skips the wait for closed connections. On Windows it lets a second program
+    listen on the same port at the same time, and either of them may then get
+    the window's requests, launch token included; SO_EXCLUSIVEADDRUSE refuses
+    that, and needs no wait of its own.
+    """
+
+    exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+    if exclusive is not None:
+        listener.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+    else:
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+
+
 def _bind_loopback_listener(host: str, port: int) -> socket.socket:
+    """Listen on ``port``, waiting briefly for one a killed server still holds."""
+
+    deadline = time.monotonic() + _REBIND_SECONDS
+    while True:
+        try:
+            return _listen(host, port)
+        except OSError:
+            if port == 0 or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.05)
+
+
+def _listen(host: str, port: int) -> socket.socket:
     family = _loopback_socket_family(host)
     listener = socket.socket(family, socket.SOCK_STREAM)
     try:
-        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        _claim_address(listener)
         listener.bind((host, port))
         listener.listen(2048)
     except BaseException:
@@ -134,7 +170,9 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         detach_runtime_server(app, server)
         listener.close()
-    return 0
+    # uvicorn returns normally when start-up fails (a database it cannot open):
+    # exit code 0 would then report a server that never ran as a clean stop.
+    return 0 if server.started else STARTUP_FAILURE
 
 
 if __name__ == "__main__":

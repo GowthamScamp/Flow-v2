@@ -16,6 +16,9 @@ from typing import Literal, Protocol
 
 BrowserAction = Literal["click", "type", "select", "press", "scroll", "back"]
 
+#: Whose page a call without a task works on.
+SHARED_TASK = "flow"
+
 #: How many elements a snapshot holds unless the caller asks for fewer.
 MAX_NODES = 120
 
@@ -74,11 +77,16 @@ class BrowserActResult:
 class BrowserSession(Protocol):
     """Flow's browser for one Flow process: started on first use.
 
+    ``task`` says whose page a call works on. Each task has a tab of its own
+    and reaches no other: with no page of its own, a look or an act fails.
+
     ``downloads_to`` is a folder the user granted Edit for, or None: with
     None the browser refuses every download.
     """
 
-    async def open(self, url: str, *, downloads_to: str | None = None) -> PageSnapshot:
+    async def open(
+        self, url: str, *, downloads_to: str | None = None, task: str = SHARED_TASK
+    ) -> PageSnapshot:
         """Load ``url`` (public http and https only) and look at it."""
         ...
 
@@ -88,9 +96,12 @@ class BrowserSession(Protocol):
         find: str | None = None,
         screenshot: bool = False,
         max_nodes: int = MAX_NODES,
+        task: str = SHARED_TASK,
     ) -> PageSnapshot: ...
 
-    async def describe(self, ref: str | None) -> ElementInfo:
+    async def describe(
+        self, ref: str | None, *, task: str = SHARED_TASK
+    ) -> ElementInfo:
         """The element ``ref`` names as it is now, or the focused one for None."""
         ...
 
@@ -101,7 +112,12 @@ class BrowserSession(Protocol):
         *,
         text: str | None = None,
         downloads_to: str | None = None,
+        task: str = SHARED_TASK,
     ) -> BrowserActResult: ...
+
+    async def show(self, *, task: str = SHARED_TASK) -> None:
+        """Bring the task's page to the front, for the user to go on in it."""
+        ...
 
     def stop(self) -> None:
         """The stop key: interrupt whatever the browser is doing, now."""
@@ -143,6 +159,7 @@ async def shutdown_browser() -> None:
 
 __all__ = [
     "MAX_NODES",
+    "SHARED_TASK",
     "BrowserActResult",
     "BrowserAction",
     "BrowserSession",

@@ -21,7 +21,7 @@ import contextlib
 import hashlib
 import re
 import sys
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -51,6 +51,7 @@ from .http_security import (
     unexpected_error,
 )
 from .llm.select import active_backend_name
+from .logging_security import reported_failure
 from .logging_setup import configure_logging, install_loop_exception_handler
 from .memory.db import SessionStore
 from .memory.vector import active_vector_name
@@ -81,6 +82,57 @@ ERROR_DESCRIPTIONS: dict[int, str] = {
     502: "Bad Gateway",
     503: "Service Unavailable",
 }
+
+
+async def _stop_connected_apps() -> None:
+    """Stop the MCP servers, Flow's browser and the computer-use driver (3.0).
+
+    Each is imported only once used, so one never used is not loaded to be told
+    to stop.
+    """
+
+    if "app.mcp.runtime" in sys.modules:
+        from .mcp.runtime import shutdown_mcp
+
+        with reported_failure("stopping MCP servers"):
+            await shutdown_mcp()
+    if "app.browser.session" in sys.modules:
+        from .browser.session import shutdown_browser
+
+        with reported_failure("stopping Flow's browser"):
+            await shutdown_browser()
+    if "app.computer.desktop" in sys.modules:
+        from .computer.desktop import shutdown_desktop
+
+        with reported_failure("stopping the computer-use driver"):
+            await shutdown_desktop()
+
+
+async def _shut_down(preload: asyncio.Task[None]) -> None:
+    """Stop everything this process started, in order.
+
+    A step that fails is logged and the next still runs. Without that, one
+    failure here left the rest alive after Flow closed: a browser, an MCP
+    server, or an Ollama holding a model in memory.
+    """
+
+    async def stop_preload() -> None:
+        preload.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await preload
+
+    steps: tuple[tuple[str, Callable[[], Awaitable[None]]], ...] = (
+        ("stopping the model preload", stop_preload),
+        # Reap process-owned work before closing its diagnostic handlers.
+        ("stopping running tasks", shutdown_session_runs),
+        ("stopping connected apps", _stop_connected_apps),
+        ("stopping services", shutdown_services),
+        ("stopping the code graph", shutdown_codegraph),
+    )
+    install_policy(None)
+    for operation, step in steps:
+        with reported_failure(operation):
+            await step()
 
 
 @asynccontextmanager
@@ -114,29 +166,7 @@ async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
         try:
             yield
         finally:
-            preload.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await preload
-            # Reap process-owned work before closing its diagnostic handlers.
-            install_policy(None)
-            await shutdown_session_runs()
-            # MCP servers run only once used; stop them if any were (3.0).
-            if "app.mcp.runtime" in sys.modules:
-                from .mcp.runtime import shutdown_mcp
-
-                await shutdown_mcp()
-            # Flow's browser likewise (3.0).
-            if "app.browser.session" in sys.modules:
-                from .browser.session import shutdown_browser
-
-                await shutdown_browser()
-            # And the computer-use driver (3.0).
-            if "app.computer.desktop" in sys.modules:
-                from .computer.desktop import shutdown_desktop
-
-                await shutdown_desktop()
-            await shutdown_services()
-            await shutdown_codegraph()
+            await _shut_down(preload)
     finally:
         watchdog.stop()
         restore_loop()
@@ -210,7 +240,8 @@ async def health() -> dict[str, object]:
             "search": active_search_name(),
             "memory": active_vector_name(),
         },
-        "sandbox": active_sandbox_name(),
+        # Asks Docker, which can take seconds to answer: not on the event loop.
+        "sandbox": await asyncio.to_thread(active_sandbox_name),
     }
 
 
@@ -357,11 +388,16 @@ if _FRONTEND is not None:
             )
         frontend = _FRONTEND
         assert frontend is not None
+        # The names here stay the same from version to version, unlike the hashed
+        # files under /assets, and the desktop app keeps its address between
+        # launches. Without `no-cache` the window could show the page of the
+        # version before an update, which asks for assets that are gone.
+        headers = {**_SPA_HEADERS, "Cache-Control": "no-cache"}
         candidate = (frontend / full_path).resolve()
         # Keep the traversal guard: only serve files genuinely inside the bundle.
         if full_path and candidate.is_file() and candidate.is_relative_to(frontend):
-            return FileResponse(candidate, headers=_SPA_HEADERS)
-        return FileResponse(frontend / "index.html", headers=_SPA_HEADERS)
+            return FileResponse(candidate, headers=headers)
+        return FileResponse(frontend / "index.html", headers=headers)
 
 
 def frontend_is_bundled() -> bool:

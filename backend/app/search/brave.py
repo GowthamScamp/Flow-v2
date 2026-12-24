@@ -7,6 +7,7 @@ recorded responses; not run live (no key in this environment).
 from __future__ import annotations
 
 import asyncio
+import html
 import re
 
 import httpx
@@ -28,6 +29,13 @@ _MAX_RESPONSE_BYTES = 3_000_000
 _TAGS = re.compile(r"<[^>]+>")
 
 
+def _text(value: object) -> str:
+    """Words from Brave's HTML: its <strong> marks go, and ``&#x27;`` is an
+    apostrophe."""
+
+    return html.unescape(_TAGS.sub("", str(value or "")))
+
+
 def parse_brave(data: object, limit: int) -> list[SearchResult]:
     if not isinstance(data, dict):
         raise SearchError("Brave returned an invalid response object.")
@@ -39,16 +47,14 @@ def parse_brave(data: object, limit: int) -> list[SearchResult]:
     for item in items[:limit]:
         if not isinstance(item, dict) or not item.get("url"):
             continue
-        snippet = _TAGS.sub("", str(item.get("description") or ""))
+        snippet = _text(item.get("description"))
         extra = item.get("extra_snippets")
         if isinstance(extra, list) and extra:
-            snippet += " … " + " … ".join(
-                _TAGS.sub("", str(part)) for part in extra[:2]
-            )
+            snippet += " … " + " … ".join(_text(part) for part in extra[:2])
         published = item.get("page_age") or item.get("age")
         results.append(
             SearchResult(
-                title=_TAGS.sub("", str(item.get("title") or item["url"]))[:500],
+                title=_text(item.get("title") or item["url"])[:500],
                 url=str(item["url"])[:4_000],
                 snippet=" ".join(snippet.split())[:2_000],
                 published=str(published)[:40] if published else None,

@@ -532,6 +532,9 @@ class ConnectorAuth:
                     f"Sign in to {self.name} in Settings → Apps & connectors."
                 ) from None
             raise ApiError(str(exc)) from None
+        if self._vault.load() is None:
+            # Signed out while the refresh was under way: it stays signed out.
+            raise self.not_signed_in()
         self._vault.save(fresh)
         return fresh
 

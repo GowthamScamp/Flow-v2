@@ -89,7 +89,9 @@ def test_search_node_path_impact(client):
     assert missing.status_code == 404
 
 
-def test_views_respect_level_hide_and_limit(client):
+def test_views_respect_level_hide_and_limit(client, tmp_path):
+    for number in range(5):
+        (tmp_path / "ws" / f"extra_{number}.py").write_text("X = 1\n", encoding="utf-8")
     _ready(client)
     files = client.get(
         f"{_BASE}/view", params={"level": "files"}, headers=_HEADERS
@@ -107,6 +109,12 @@ def test_views_respect_level_hide_and_limit(client):
         headers=_HEADERS,
     ).json()
     assert any(node["id"] == "sym:pkg/core.py#helper" for node in focused["nodes"])
+    limited = client.get(
+        f"{_BASE}/view", params={"level": "files", "limit": 10}, headers=_HEADERS
+    ).json()
+    assert len(files["nodes"]) > 10 and not files["truncated"]
+    assert len(limited["nodes"]) == 10 and limited["truncated"]
+
     bad = client.get(f"{_BASE}/view", params={"hide": "everything"}, headers=_HEADERS)
     assert bad.status_code == 422
 

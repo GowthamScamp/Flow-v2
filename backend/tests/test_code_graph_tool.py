@@ -100,6 +100,9 @@ def test_find_symbol(answers):
 def test_callers_and_callees(answers):
     callers = answers(action="callers", name="helper")
     assert callers.ok and "App.start" in callers.output and "Base.run" in callers.output
+    callees = answers(action="callees", name="App.start")
+    assert callees.ok and "helper" in callees.output
+    assert "Base.run" not in callees.output
 
 
 def test_impact_lists_tests_to_run(answers):
@@ -203,3 +206,31 @@ def test_the_repository_map_says_what_it_leaves_out(tmp_path: Path):
     small = services.repo_map(built.graph, budget=360)
     assert len(small) <= 360
     assert "more via graph_query or glob" in small.splitlines()[-1]
+
+
+async def test_a_build_that_failed_is_not_called_still_being_built(
+    tmp_path, monkeypatch
+):
+    """The model waited 20 seconds each time and was told to try again, for a
+    graph that was not coming."""
+
+    root = _workspace(tmp_path / "w")
+    runtime = CodeGraphRuntime(tmp_path / "data", watch_enabled=lambda: False)
+    monkeypatch.setattr(runtime_module, "_runtime", runtime)
+
+    def broken(self, progress=None):
+        raise OSError("the disk is full")
+
+    monkeypatch.setattr(runtime_module.WorkspaceIndex, "build", broken)
+    ctx = ToolContext(workspace_dir=str(root))
+    try:
+        async with asyncio.timeout(5):
+            first = await GraphQueryTool().execute({"action": "overview"}, ctx)
+            again = await GraphQueryTool().execute({"action": "overview"}, ctx)
+    finally:
+        await runtime.shutdown()
+    for result in (first, again):
+        assert not result.ok
+        assert "could not be built: the disk is full" in result.error
+        assert "still being built" not in result.error
+        assert "grep" in result.error

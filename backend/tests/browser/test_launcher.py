@@ -179,6 +179,16 @@ async def test_launch_uses_flows_profile_and_reads_where_the_browser_listens(
     assert not browser.alive()
 
 
+def test_a_window_behind_another_keeps_drawing_and_running() -> None:
+    # Tasks have a window each. Without these, Edge pauses the ones behind, and
+    # a click or a screenshot in them can wait for a frame that never comes.
+    assert {
+        "--disable-backgrounding-occluded-windows",
+        "--disable-renderer-backgrounding",
+        "--disable-background-timer-throttling",
+    } <= set(BROWSER_FLAGS)
+
+
 @pytest.mark.asyncio
 async def test_a_browser_that_exits_at_once_is_a_launch_error(tmp_path: Path) -> None:
     script = tmp_path / "fake_browser.py"

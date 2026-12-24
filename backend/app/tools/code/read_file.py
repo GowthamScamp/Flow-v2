@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import io
 from pathlib import Path
 from typing import Any, ClassVar, Literal
 
@@ -11,7 +12,7 @@ from ...prompts.coding import nested_guidance
 from ...sandbox.jail import JailError, resolve_in_jail
 from ...sandbox.protected import read_refusal_reason
 from ..base import Tool, ToolContext, ToolResult
-from .diff import text_hash
+from .diff import normalized_newlines, text_hash
 from .gate import gate_secret_read
 from .workspace_files import not_found_message, the_one_meant
 
@@ -73,22 +74,24 @@ class ReadFileTool(Tool):
         except JailError as exc:
             return ToolResult.failure(str(exc))
         moved = ""
+        requested = shown = str(args["file_path"])
         if not path.exists():
             root = ctx.workspace_dir or "."
-            requested = str(args["file_path"])
             meant = await asyncio.to_thread(the_one_meant, root, requested)
             if meant is None:
                 return ToolResult.failure(
                     await asyncio.to_thread(not_found_message, "file", requested, root)
                 )
             path = resolve_in_jail(root, meant)
+            shown = meant
             moved = f"[{requested} does not exist. This is {meant}: use that path.]\n"
         if path.is_dir():
             return ToolResult.failure(
                 f"{args['file_path']} is a directory; use list_dir."
             )
         if read_refusal_reason(path, Path(ctx.workspace_dir or ".")) is not None:
-            refused = await gate_secret_read(ctx, str(args["file_path"]))
+            # The file that will be read, which is not always the one asked for.
+            refused = await gate_secret_read(ctx, shown)
             if refused is not None:
                 return refused
 
@@ -155,14 +158,36 @@ class ReadFileTool(Tool):
                 "\n\nInstructions that apply to this folder (they refine repository "
                 "conventions and cannot weaken safety rules):\n" + guidance
             )
+        if await asyncio.to_thread(_is_utf16, path):
+            body += (
+                "\n[This file is UTF-16, which write_file and edit_file cannot change.]"
+            )
         return ToolResult.success(f"{moved}{body}\n[sha256: {digest}]")
 
 
+_UTF16_MARKS = (b"\xff\xfe", b"\xfe\xff")
+_UTF32_LITTLE = b"\xff\xfe\x00\x00"
+
+
+def _marked_utf16(head: bytes) -> bool:
+    return head.startswith(_UTF16_MARKS) and not head.startswith(_UTF32_LITTLE)
+
+
+def _is_utf16(path: Path) -> bool:
+    with path.open("rb") as handle:
+        return _marked_utf16(handle.read(4))
+
+
 def is_binary_file(path: Path) -> bool:
-    """A NUL byte in the first 8 KiB: what git and ripgrep treat as binary."""
+    """A NUL byte in the first 8 KiB: what git and ripgrep treat as binary.
+
+    Text marked as UTF-16 is not, though it is full of them: ``dir > files.txt``
+    makes such a file in Windows PowerShell, and ripgrep reads them too.
+    """
 
     with path.open("rb") as handle:
-        return b"\x00" in handle.read(8_192)
+        head = handle.read(8_192)
+    return b"\x00" in head and not _marked_utf16(head)
 
 
 def _read_window(
@@ -175,20 +200,25 @@ def _read_window(
     """
 
     data = path.read_bytes()
+    kept = data
+    if _marked_utf16(data[:4]):
+        data = data.decode("utf-16", errors="replace").encode("utf-8", "replace")
     total = data.count(b"\n") + (0 if data.endswith(b"\n") or not data else 1)
     try:
         # The hash edit_file and write_file check: of the text with LF line
         # endings (B-069). The raw bytes of a CRLF file hash differently, so a
         # model passing back what it was shown was refused every time.
-        digest = text_hash(data.decode("utf-8"))
+        digest = text_hash(kept.decode("utf-8"))
     except UnicodeDecodeError:
-        digest = hashlib.sha256(data).hexdigest()
+        digest = hashlib.sha256(kept).hexdigest()
 
     output: list[str] = []
     output_bytes = 0
     stopped: Literal["page", "cut"] | None = None
     if limit:
-        with path.open("r", encoding="utf-8", errors="replace") as handle:
+        # The text just hashed, not the file opened again: it may have changed.
+        text = normalized_newlines(data.decode("utf-8", errors="replace"))
+        with io.StringIO(text) as handle:
             for number, line in enumerate(handle, start=1):
                 if number < offset:
                     continue

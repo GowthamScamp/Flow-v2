@@ -62,6 +62,15 @@ _parts_adapter = TypeAdapter(list[ContentPart])
 #: What a model that cannot see images reads where a tool's screenshot was.
 TOOL_IMAGE_NOTE = "[A screenshot was taken here; this model cannot see images.]"
 
+#: What a model that runs elsewhere reads there until the user agrees to send
+#: them (Settings \u2192 Apps, ``apps.cloud_screenshots``).
+TOOL_IMAGE_NOT_SENT = (
+    "[A screenshot was taken here but not sent: this model does not run on the "
+    "user's device, and sending screenshots to a cloud model is off. Work from the "
+    "text above. If the picture is needed, tell the user they can allow it in "
+    "Settings \u2192 Apps.]"
+)
+
 
 def content_text(content: MessageContent) -> str:
     """Display/summary projection, excluding binary bytes and local paths."""

@@ -38,13 +38,23 @@ _HEADING = re.compile(r"(#{1,6})\s+(.*)")
 _BULLET = re.compile(r"[-*+]\s+(.*)")
 _NUMBER = re.compile(r"\d{1,9}[.)]\s+(.*)")
 _RULE_CELL = re.compile(r":?-{1,}:?")
+#: Characters no Office file can hold: control codes a terminal or a page left in
+#: the text, and halves of an emoji. One of them used to fail the whole file.
+_NOT_TEXT = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
+
+
+def clean(text: str) -> str:
+    """``text`` without what a file's XML cannot hold."""
+
+    return _NOT_TEXT.sub("", text)
 
 
 def parse_lines(content: str) -> list[Line]:
     """Every line of ``content`` as what it is."""
 
     lines: list[Line] = []
-    for raw in content.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+    whole = clean(content.replace("\r\n", "\n").replace("\r", "\n"))
+    for raw in whole.split("\n"):
         expanded = raw.expandtabs(4) if raw.startswith("\t") else raw
         stripped = expanded.strip()
         if not stripped:
@@ -134,6 +144,7 @@ __all__ = [
     "ContentError",
     "Line",
     "LineKind",
+    "clean",
     "one_line",
     "parse_lines",
     "plain",

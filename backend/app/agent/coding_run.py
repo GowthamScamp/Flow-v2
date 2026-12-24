@@ -128,6 +128,17 @@ class CodingRun:
             for command in commands
         )
 
+    async def _checks_for(
+        self, setup: VerifySetup, changed: tuple[str, ...]
+    ) -> list[Check]:
+        return await asyncio.to_thread(
+            detect_checks,
+            Path(setup.workspace),
+            setup.overrides,
+            changed,
+            own_python=setup.sandbox.name == "local",
+        )
+
     async def before_change(self, path: str | None) -> None:
         """Note how the checks stand before the first change to a project this turn.
 
@@ -147,9 +158,7 @@ class CodingRun:
             or setup.decision == "deny"
         ):
             return
-        checks = await asyncio.to_thread(
-            detect_checks, Path(setup.workspace), setup.overrides, (path,)
-        )
+        checks = await self._checks_for(setup, (path,))
         pending = [check for check in checks if check not in self._before]
         if not pending:
             return
@@ -181,12 +190,7 @@ class CodingRun:
         setup = self._verify
         if setup is None:
             return None
-        checks = await asyncio.to_thread(
-            detect_checks,
-            Path(setup.workspace),
-            setup.overrides,
-            tuple(self._changed_paths),
-        )
+        checks = await self._checks_for(setup, tuple(self._changed_paths))
         if not checks:
             return None
         commands = [check.command for check in checks]

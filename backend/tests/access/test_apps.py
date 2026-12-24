@@ -253,6 +253,18 @@ def test_flows_window_is_refused_by_its_app_id() -> None:
     assert verdict_for(app).level == "refuse"
 
 
+@pytest.mark.parametrize("exe", ["ConEmu64.exe", "Tabby.exe", "MobaXterm_Personal.exe"])
+def test_other_terminals_are_refused_too(exe: str) -> None:
+    assert verdict_for(_app(exe)).level == "refuse"
+
+
+@pytest.mark.parametrize(
+    "exe", ["Code - Insiders.exe", "goland64.exe", "librewolf.exe"]
+)
+def test_other_editors_and_browsers_ask_first(exe: str) -> None:
+    assert verdict_for(_app(exe)).level == "ask"
+
+
 def test_every_rule_says_why_in_a_sentence() -> None:
     for rule in APP_RULES:
         assert rule.reason.endswith(".")

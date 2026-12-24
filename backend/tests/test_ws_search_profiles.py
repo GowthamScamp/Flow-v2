@@ -12,11 +12,16 @@ from app import config as config_module
 from app import services
 from app.llm.mock_client import MockLLMClient, MockTurn
 from app.memory.db import SessionStore
+from app.search.base import ExtractedPage, SearchFilters, SearchResult
+from app.search.duckduckgo import DuckDuckGoSearchProvider
+from app.search.tavily import TavilySearchProvider
 from app.settings import (
     MemorySecretStore,
     ProviderProfileCreate,
     SearchProfileCreate,
 )
+from app.tools.research import fetch_page as fetch_page_module
+from app.tools.research.extract import UrlError
 
 
 @pytest.fixture
@@ -72,8 +77,42 @@ def _create_research_session(service, cfg) -> str:
     )
 
 
-def test_v1_research_ready_and_run_snapshot_use_selected_profile(v1_runtime):
+def test_v1_research_ready_and_run_snapshot_use_selected_profile(
+    v1_runtime, monkeypatch
+):
     _, service, cfg = v1_runtime
+    # The run really searches, so the engines are stand-ins: this test used to
+    # ask api.tavily.com, then DuckDuckGo, each time it ran.
+    searched: list[str] = []
+
+    async def search(
+        self: object,
+        query: str,
+        *,
+        max_results: int = 5,
+        filters: SearchFilters | None = None,
+    ) -> list[SearchResult]:
+        searched.append(type(self).__name__)
+        return [
+            SearchResult(
+                title="Evidence",
+                url="https://evidence.example/page",
+                snippet="The evidence was investigated and it holds.",
+            )
+        ]
+
+    async def extract(
+        self: object, urls: list[str], **_options: object
+    ) -> list[ExtractedPage]:
+        return []
+
+    async def unreachable(url: str, **_options: object) -> None:
+        raise UrlError(f"no network in this test: {url}")
+
+    monkeypatch.setattr(TavilySearchProvider, "search", search)
+    monkeypatch.setattr(TavilySearchProvider, "extract", extract)
+    monkeypatch.setattr(DuckDuckGoSearchProvider, "search", search)
+    monkeypatch.setattr(fetch_page_module, "_fetch_network", unreachable)
     secret = "tvly-super-secret"
     _select_search(
         service,
@@ -118,6 +157,7 @@ def test_v1_research_ready_and_run_snapshot_use_selected_profile(v1_runtime):
                 assert event["payload"]["status"] == "completed"
                 break
 
+    assert searched and set(searched) == {"TavilySearchProvider"}
     runs = asyncio.run(SessionStore(cfg.db_path).runs(session_id))
     assert len(runs) == 1
     snapshot = runs[0].snapshot

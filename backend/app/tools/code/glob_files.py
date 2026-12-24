@@ -10,7 +10,7 @@ import pathspec
 
 from ...sandbox.jail import JailError, resolve_in_jail
 from ..base import Tool, ToolContext, ToolResult
-from .workspace_files import iter_workspace_files
+from .workspace_files import expand_braces, iter_workspace_files
 
 _MAX_RESULTS = 500
 
@@ -42,7 +42,7 @@ class GlobTool(Tool):
         pattern = str(args["pattern"]).strip()
         folder = str(args.get("path") or ".")
         try:
-            spec = pathspec.PathSpec.from_lines("gitignore", [pattern])
+            spec = pathspec.PathSpec.from_lines("gitignore", expand_braces(pattern))
         except ValueError as exc:
             return ToolResult.failure(f"invalid glob pattern: {exc}")
 

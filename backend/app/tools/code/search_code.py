@@ -14,6 +14,8 @@ import threading
 from pathlib import Path
 from typing import Any, ClassVar
 
+import pathspec
+
 from ...logging_security import reported_failure
 from ...sandbox.jail import JailError, resolve_in_jail
 from ...sandbox.process import scrubbed_environment
@@ -21,6 +23,7 @@ from ...sandbox.protected import is_secret_path
 from ..base import Tool, ToolContext, ToolResult
 from .workspace_files import (
     SKIP_DIRS,
+    expand_braces,
     is_binary,
     iter_workspace_files,
     ripgrep_binary,
@@ -115,6 +118,8 @@ def _ripgrep(
         return None
     cmd = [
         rg,
+        # The user's own ripgrep settings could change what comes back.
+        "--no-config",
         "--line-number",
         "--no-heading",
         # With one file to search ripgrep leaves its name out, and the filter
@@ -133,12 +138,12 @@ def _ripgrep(
         "-e",
         pattern,
     ]
-    if glob:
-        cmd += ["--glob", str(glob)]
+    for item in _globs(glob, target):
+        cmd += ["--glob", item]
     # Later globs win, so the folders nobody searches stay excluded.
     for name in sorted(SKIP_DIRS):
         cmd += ["--glob", f"!{name}/"]
-    cmd.append(target)
+    cmd += ["--", target]
     try:
         proc = subprocess.Popen(
             cmd,
@@ -191,21 +196,31 @@ def _ripgrep(
         return None  # fall through to the Python search
     if timed_out.is_set():
         return ToolResult.failure("code search timed out after 20 seconds")
-    if proc.returncode not in (0, 1):  # 1 == no matches (not an error)
-        if len(lines) > _MAX_MATCHES:
-            return ToolResult.success(
-                "\n".join(lines[:_MAX_MATCHES]) + "\n[truncated at 200 matches]"
-            )
-        return None
-    if not lines:
-        return ToolResult.success("(no matches)")
-    capped = lines[:_MAX_MATCHES]
-    suffix = (
-        ""
-        if len(lines) <= _MAX_MATCHES
-        else f"\n[{len(lines) - _MAX_MATCHES} more matches]"
-    )
-    return ToolResult.success("\n".join(capped) + suffix)
+    if len(lines) > _MAX_MATCHES:
+        # Stopped here, so nobody knows how many more there are.
+        return ToolResult.success(
+            "\n".join(lines[:_MAX_MATCHES]) + "\n[truncated at 200 matches]"
+        )
+    if lines:
+        # Also when it could not open some file: what it found is still found.
+        return ToolResult.success("\n".join(lines))
+    # 1 is "no matches"; anything else, such as a pattern it cannot read, is not.
+    return ToolResult.success("(no matches)") if proc.returncode == 1 else None
+
+
+def _globs(glob: Any, target: str) -> list[str]:
+    """The filter as ripgrep reads it: from the workspace, where it is run.
+
+    A model that names a folder writes the glob from that folder, so ``app/*.py``
+    under ``src`` is tried as ``src/app/*.py`` too.
+    """
+
+    if not glob:
+        return []
+    text = str(glob)
+    if target == "." or "/" not in text or text.startswith(("!", "/", "**/")):
+        return [text]
+    return [text, f"{target}/{text}"]
 
 
 def _python_search(pattern: str, root: Path, workspace: Path, glob: Any) -> ToolResult:
@@ -220,13 +235,26 @@ def _python_search(pattern: str, root: Path, workspace: Path, glob: Any) -> Tool
     except re.error as exc:
         return ToolResult.failure(f"invalid regular expression: {exc}")
 
-    import fnmatch
+    wanted: pathspec.PathSpec[pathspec.Pattern] | None = None
+    if glob:
+        target = root.relative_to(workspace).as_posix()
+        lines = [
+            plain for item in _globs(glob, target) for plain in expand_braces(item)
+        ]
+        # A glob that only leaves files out is about every other file.
+        if all(line.startswith("!") for line in lines):
+            lines.insert(0, "**")
+        try:
+            wanted = pathspec.PathSpec.from_lines("gitignore", lines)
+        except ValueError as exc:
+            return ToolResult.failure(f"invalid glob: {exc}")
 
     matches: list[str] = []
     for file in iter_workspace_files(root, workspace):
-        if glob and not fnmatch.fnmatch(file.name, str(glob)):
+        rel = file.relative_to(workspace).as_posix()
+        if wanted is not None and not wanted.match_file(rel):
             continue
-        if is_secret_path(file.relative_to(workspace).as_posix()):
+        if is_secret_path(rel):
             continue
         try:
             resolved = file.resolve(strict=True)
@@ -236,8 +264,10 @@ def _python_search(pattern: str, root: Path, workspace: Path, glob: Any) -> Tool
             text = resolved.read_text(encoding="utf-8", errors="ignore")
         except (OSError, ValueError):
             continue
-        rel = file.relative_to(workspace).as_posix()
-        for i, line in enumerate(text.splitlines(), start=1):
+        # Numbered as read_file numbers them: a form feed ends no line, and there is
+        # none after the last line break.
+        numbered = text.removesuffix("\n").split("\n") if text else []
+        for i, line in enumerate(numbered, start=1):
             if rx.search(line):
                 matches.append(f"{rel}:{i}:{line[:_MAX_MATCH_LINE_CHARS]}")
                 if len(matches) >= _MAX_MATCHES:

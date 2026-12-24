@@ -58,7 +58,9 @@ async def _reserve_turn(
             status_code=409,
             detail={
                 "code": "checkpoint_workspace_changed",
-                "message": "This conversation now uses a different workspace.",
+                "message": "This session now works in a different folder, so this "
+                "turn's changes cannot be undone here. Move it back to that folder "
+                "first.",
             },
         )
     if session_run_active(session_id):
@@ -72,7 +74,8 @@ async def _reserve_turn(
             status_code=409,
             detail={
                 "code": "workspace_busy",
-                "message": "Another run is changing this workspace.",
+                "message": "Another run is changing files in this folder. Wait for "
+                "it to finish, or stop it, then try again.",
             },
         )
     return checkpoint, commit, root, key
@@ -82,7 +85,7 @@ async def _reserve_turn(
 async def turns(
     session_id: str = ApiPath(min_length=1, max_length=64),
 ) -> dict[str, Any]:
-    """Every turn in this conversation that can be rolled back, newest first."""
+    """Every turn in this session that can be rolled back, newest first."""
 
     store = _store()
     if await store.get_session(session_id) is None:

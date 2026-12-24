@@ -100,8 +100,10 @@ async def test_fetch_page_reads_from_corpus_offline():
 
 @pytest.mark.asyncio
 async def test_corpus_search_returns_no_hits_for_unknown_query():
-    corpus = ResearchCorpus()
-    provider = CorpusSearchProvider(corpus)
+    assert await CorpusSearchProvider(ResearchCorpus()).search("Mona Lisa") == []
+    # Nor from a corpus that has pages, just none for this question.
+    provider = CorpusSearchProvider(mona_lisa_corpus())
+    assert await provider.search("Who painted the Mona Lisa?")
     assert await provider.search("something entirely unrelated") == []
 
 

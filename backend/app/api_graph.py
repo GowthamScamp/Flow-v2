@@ -41,8 +41,21 @@ async def _root(workspace_id: str) -> Path:
 
 
 async def _graph(workspace_id: str) -> CodeGraph:
-    graph = await get_codegraph_runtime().graph(await _root(workspace_id), wait=1.0)
+    runtime = get_codegraph_runtime()
+    root = await _root(workspace_id)
+    graph = await runtime.graph(root, wait=1.0)
     if graph is None:
+        status = await runtime.status(root)
+        if status["state"] == "error":
+            # "Try again shortly" would never come true: say what went wrong.
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "graph_failed",
+                    "message": "The code graph could not be built: "
+                    f"{status['error']} Build it again from the Graph panel.",
+                },
+            )
         raise HTTPException(
             status_code=409,
             detail={
@@ -77,8 +90,9 @@ async def graph_status(workspace_id: str) -> CodeGraphStatus:
 @router.post("/workspaces/{workspace_id}/codegraph/build")
 async def graph_build(workspace_id: str) -> CodeGraphStatus:
     runtime = get_codegraph_runtime()
-    entry = await runtime.rebuild(await _root(workspace_id))
-    return CodeGraphStatus.model_validate(runtime.status_of(entry))
+    root = await _root(workspace_id)
+    await runtime.rebuild(root)
+    return CodeGraphStatus.model_validate(await runtime.status(root))
 
 
 @router.get("/workspaces/{workspace_id}/codegraph/search")
@@ -114,15 +128,26 @@ async def graph_view(
     resolved = focus
     if focus and not focus.startswith(("community:", "file:", "sym:", "dir:", "pkg:")):
         resolved = _node(graph, focus)
-    projection = await asyncio.to_thread(
-        services.view,
-        graph,
-        level=level,
-        focus=resolved,
-        depth=depth,
-        hide=hide or [],
-        limit=limit,
-    )
+    try:
+        projection = await asyncio.to_thread(
+            services.view,
+            graph,
+            level=level,
+            focus=resolved,
+            depth=depth,
+            hide=hide or [],
+            limit=limit,
+        )
+    except KeyError as exc:
+        # A file deleted or renamed since the map was drawn.
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "graph_node_not_found",
+                "message": "That is no longer in the code graph. Go back to the "
+                "whole map.",
+            },
+        ) from exc
     return CodeGraphView.model_validate(projection)
 
 

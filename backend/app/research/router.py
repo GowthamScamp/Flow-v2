@@ -13,6 +13,7 @@ from typing import Literal
 
 from ..search.base import Recency, SearchDepth, Topic
 from . import prompts
+from .text import WORD_MARKS
 
 Intent = Literal["factual", "news", "scholarly", "comparison", "howto", "opinion"]
 Freshness = Literal["day", "week", "month", "year", "any"]
@@ -167,7 +168,7 @@ _STOP = frozenset(
         "between",
     ]
 )
-_WORD = re.compile(r"[\w][\w'+.-]*", re.UNICODE)
+_WORD = re.compile(rf"[\w{WORD_MARKS}][\w{WORD_MARKS}'+.-]*")
 _NEWS = re.compile(
     r"\b(today|latest|breaking|this week|news|announced|just released|right now|"
     r"currently|this month|recent(ly)?)\b",

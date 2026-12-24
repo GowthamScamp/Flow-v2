@@ -90,6 +90,8 @@ def resolve_in_jail(workspace_root: str | os.PathLike[str], requested: str) -> P
     root = Path(workspace_root).resolve()
     resolved_root = _real(root)
     text = str(requested).replace("\\", "/")
+    if "\0" in text:
+        raise JailError("A path cannot hold a null character.")
 
     if _WINDOWS and re.match(r"^[A-Za-z]:", text):
         _check_components(requested, text[2:].lstrip("/"))

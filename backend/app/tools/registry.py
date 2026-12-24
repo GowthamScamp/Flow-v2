@@ -240,7 +240,13 @@ class ToolRegistry:
                     else "tool"
                 )
                 key = (ctx.session_id or "", name, request.kind, scope)
-                if ctx.session_id and key in self._remembered:
+                # A step in an app, a page or a connected app is judged one by
+                # one, and lasts longer only through the grant its card offers.
+                # Kept by tool name, one "yes" would answer for every later one.
+                one_by_one = bool(
+                    request.target_app or request.risk_tags or request.offers
+                )
+                if ctx.session_id and not one_by_one and key in self._remembered:
                     ctx.current_decision, ctx.current_decided_by = (
                         "approved_session",
                         "session",
@@ -272,6 +278,7 @@ class ToolRegistry:
                     and answer.remember_session
                     and answer.edited_content is None
                     and ctx.session_id
+                    and not one_by_one
                 ):
                     self._remembered.add(key)
                 if not answer.approved and answer.note:
@@ -454,9 +461,9 @@ class ToolRegistry:
         if choice == "off":
             ctx.current_decision = "denied"
             return ToolResult.failure(
-                f"{name} refused: Web search is off for this conversation. Answer "
-                "without the web, and say the user can turn web search on with "
-                "the globe in the chat box."
+                f"{name} refused: Web search is off for this task. Answer "
+                "without the web, and say the user can turn it on under Web in "
+                "the + menu of the message box."
             )
         # Mutating/executing tools perform their contextual approval in the
         # shared gates, where diffs and command details are available. Reads and
@@ -545,7 +552,10 @@ class _Parsed:
 
 
 _FENCE = re.compile(r"^```[a-zA-Z]*\s*\n?(.*?)\n?```$", re.DOTALL)
-_TRAILING_COMMA = re.compile(r",\s*([}\]])")
+#: A whole string, or a comma with nothing after it. Strings are matched so they
+#: can be left alone: the code in a write_file call has trailing commas of its own.
+#: One that was cut off runs to the end, or each quote in it would start over.
+_TRAILING_COMMA = re.compile(r'"(?:[^"\\]|\\.)*"?|,\s*([}\]])', re.DOTALL)
 
 
 def _parse_arguments(raw: str) -> _Parsed:
@@ -568,7 +578,9 @@ def _parse_arguments(raw: str) -> _Parsed:
         value = json.loads(text)
     except (json.JSONDecodeError, RecursionError) as exc:
         try:
-            value = json.loads(_TRAILING_COMMA.sub(r"\1", text))
+            value = json.loads(
+                _TRAILING_COMMA.sub(lambda found: found[1] or found[0], text)
+            )
         except (json.JSONDecodeError, RecursionError):
             return _Parsed(
                 False,

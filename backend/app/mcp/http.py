@@ -18,12 +18,14 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 
 import httpx
 
+from ..settings.models import https_or_loopback
 from .protocol import (
     MAX_MESSAGE_BYTES,
     PROTOCOL_VERSION,
     McpClosed,
     McpError,
     Message,
+    SessionEnded,
     decode,
 )
 
@@ -53,11 +55,12 @@ class HttpTransport:
         client: httpx.AsyncClient | None = None,
         name: str = "server",
     ) -> None:
-        if not url.startswith(("https://", "http://127.0.0.1", "http://localhost")):
+        if not https_or_loopback(url):
             raise McpError("A remote MCP server must be reached over https.")
         self._url = url
         self._authorize = authorize
         self._name = name
+        self._timeout_s = timeout_s
         self._own_client = client is None
         self._client = client or httpx.AsyncClient(
             timeout=httpx.Timeout(timeout_s, connect=15.0), follow_redirects=False
@@ -67,6 +70,7 @@ class HttpTransport:
         self._token: str | None = None
         self._inbox: asyncio.Queue[Message | None] = asyncio.Queue()
         self._closed = False
+        self._released = False
 
     @property
     def alive(self) -> bool:
@@ -79,35 +83,76 @@ class HttpTransport:
         if self._authorize is not None:
             self._token = await self._authorize(None)
 
-    async def send(self, message: Message) -> None:
+    async def send(self, message: Message, *, timeout_s: float | None = None) -> None:
+        """Send one message and read what the server answers to it.
+
+        ``timeout_s`` bounds each try, from connecting to the end of the
+        reply, however the server dribbles it; a sign-in in between has a time
+        limit of its own. Raises ``TimeoutError`` when it runs out.
+        """
+
         if self._closed:
             raise McpClosed(f"{self._name} is closed.")
-        for attempt in range(2):
-            async with self._client.stream(
-                "POST", self._url, json=message, headers=self._headers()
-            ) as reply:
-                if reply.status_code == 401 and attempt == 0 and self._authorize:
-                    challenge = reply.headers.get("www-authenticate", "")
-                    token = await self._authorize(challenge)
-                    if token is None:
-                        raise AuthorizationRequired(challenge)
-                    self._token = token
-                    continue
+        limit = self._timeout_s if timeout_s is None else timeout_s
+        used = self._token
+        challenge = await self._post(message, limit)
+        if challenge is None:
+            return
+        token = await self._new_token(used, challenge)
+        if token is None:
+            raise AuthorizationRequired(challenge)
+        self._token = token
+        challenge = await self._post(message, limit)
+        if challenge is not None:
+            raise AuthorizationRequired(challenge)
+
+    async def _new_token(self, refused: str | None, challenge: str) -> str | None:
+        """A token to try after ``refused``: one kept meanwhile (another request
+        refreshed it, or the user signed in again), else a new one."""
+
+        if self._authorize is None:
+            return None
+        if refused is not None:
+            kept = await self._authorize(None)
+            if kept is not None and kept != refused:
+                return kept
+        return await self._authorize(challenge)
+
+    async def _post(self, message: Message, limit: float) -> str | None:
+        """One POST and its reply. Returns the challenge of a 401, else None."""
+
+        try:
+            async with (
+                asyncio.timeout(limit),
+                self._client.stream(
+                    "POST",
+                    self._url,
+                    json=message,
+                    headers=self._headers(),
+                    timeout=httpx.Timeout(limit, connect=min(limit, 15.0)),
+                ) as reply,
+            ):
                 if reply.status_code == 401:
-                    raise AuthorizationRequired(
-                        reply.headers.get("www-authenticate", "")
-                    )
+                    return str(reply.headers.get("www-authenticate", ""))
                 if reply.status_code == 404 and self._session_id is not None:
-                    # The server forgot the session: the connection is over.
+                    # The server forgot the session: this connection is over,
+                    # and the next call starts another.
                     self._session_id = None
-                    raise McpClosed(f"{self._name} ended the session.")
+                    self._closed = True
+                    raise SessionEnded(f"{self._name} ended the session.")
                 if reply.status_code >= 400:
                     raise McpError(f"{self._name} answered HTTP {reply.status_code}.")
                 session = reply.headers.get(_SESSION_HEADER)
                 if session:
                     self._session_id = session[:256]
-                await self._read_reply(reply)
-                return
+                await self._read_reply(reply, message.get("id"))
+                return None
+        except (httpx.ReadTimeout, httpx.WriteTimeout) as exc:
+            raise TimeoutError from exc
+        except httpx.HTTPError as exc:
+            raise McpError(
+                f"Flow could not reach {self._name}: {str(exc) or type(exc).__name__}"
+            ) from exc
 
     async def messages(self) -> AsyncIterator[Message]:
         while True:
@@ -117,10 +162,11 @@ class HttpTransport:
             yield message
 
     async def close(self) -> None:
-        if self._closed:
+        if self._released:
             return
-        self._closed = True
-        if self._session_id is not None:
+        self._released = True
+        ended, self._closed = self._closed, True
+        if self._session_id is not None and not ended:
             with contextlib.suppress(httpx.HTTPError):
                 await self._client.delete(self._url, headers=self._headers(), timeout=5)
         await self._inbox.put(None)
@@ -142,7 +188,10 @@ class HttpTransport:
             headers["Authorization"] = f"Bearer {self._token}"
         return headers
 
-    async def _read_reply(self, reply: httpx.Response) -> None:
+    async def _read_reply(self, reply: httpx.Response, wanted: object) -> None:
+        """Hand on every message of a reply; an event stream is left once the
+        answer to ``wanted`` has come, though the server may keep it open."""
+
         kind = reply.headers.get("content-type", "").split(";")[0].strip().lower()
         if reply.status_code == 202 or not kind:
             await reply.aread()
@@ -154,8 +203,16 @@ class HttpTransport:
             return
         if kind == "text/event-stream":
             async for data in _events(reply):
+                answered = False
                 for message in decode(data):
                     await self._inbox.put(message)
+                    answered = answered or (
+                        wanted is not None
+                        and "method" not in message
+                        and message.get("id") == wanted
+                    )
+                if answered:
+                    return
             return
         raise McpError(f"{self._name} answered with {kind[:60]}, not JSON.")
 

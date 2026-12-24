@@ -52,7 +52,10 @@ STRICT_KEYS = frozenset({"name", "description", "license", "allowed-tools", "met
 #: 1,024 characters, so a header longer than this is not a skill header.
 MAX_FRONT_MATTER_CHARS = 64 * 1024
 
-_KEY = re.compile(r"([A-Za-z0-9_][A-Za-z0-9_.-]*)[ \t]*:(?:[ \t]+(.*?))?[ \t]*$")
+#: The value is taken as it stands and trimmed afterwards. Trimming it in the
+#: pattern made one long line of spaces, in a folder anyone may have written, take
+#: minutes to read, with everything else in Flow waiting.
+_KEY = re.compile(r"([A-Za-z0-9_][A-Za-z0-9_.-]*)[ \t]*:(?:[ \t](.*))?$")
 _BLOCK_HEADER = re.compile(r"([|>])([+-]?)")
 #: Characters YAML does not let a plain value start with, other than the ones
 #: handled on their own (quotes, ``[``, ``|``, ``>``, ``#``).
@@ -76,6 +79,10 @@ _ESCAPES = {
 }
 _HEX_ESCAPES = {"x": 2, "u": 4, "U": 8}
 _HEX = re.compile(r"[0-9A-Fa-f]+")
+
+
+def _raw_value(match: re.Match[str]) -> str:
+    return (match.group(2) or "").strip(" \t")
 
 
 class FrontMatterError(ValueError):
@@ -148,7 +155,7 @@ def _parse_lines(lines: list[str]) -> dict[str, FrontValue]:
         match = _KEY.match(line)
         if match is None:
             raise FrontMatterError(f"line {number}: expected 'key: value'")
-        key, raw = match.group(1), _strip_comment(match.group(2) or "")
+        key, raw = match.group(1), _strip_comment(_raw_value(match))
         if key in fields or (key in STRICT_KEYS and key in _seen(lines, i)):
             raise FrontMatterError(f"line {number}: '{key}' is given twice")
         end = i + 1
@@ -451,7 +458,7 @@ def _block_map(block: list[str], number: int) -> dict[str, str]:
                 f"line {number + offset}: expected 'key: value' at the map's "
                 "indentation (nesting deeper than one level is not supported)"
             )
-        key, raw = match.group(1), match.group(2) or ""
+        key, raw = match.group(1), _raw_value(match)
         if key in values:
             raise FrontMatterError(f"line {number + offset}: '{key}' is given twice")
         if _strip_comment(raw) == "":

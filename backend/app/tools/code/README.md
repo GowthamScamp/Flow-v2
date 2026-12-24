@@ -16,6 +16,7 @@ workspace always asks.
 | `diff.py`            | Diffs, and atomic file replacement                                     |
 | `run_command.py`     | `run_command`: a shell command in the sandbox                          |
 | `run_tests.py`       | `run_tests`: the project's test command                                |
+| `project_python.py`  | The project's own Python, for its tests and checks                     |
 | `command_status.py`  | `command_status`: check on or stop a background command                |
 | `execution.py`       | Command execution with live output                                     |
 | `policy.py`          | The command policy every shell-running tool shares                     |

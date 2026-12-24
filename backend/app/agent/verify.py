@@ -17,6 +17,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ..sandbox.base import Sandbox
+from ..tools.code.project_python import project_python
 from .cancel import CancelToken, until_cancelled
 
 #: Seconds one check may run.
@@ -97,7 +98,13 @@ def _package_checks(root: Path) -> list[Check]:
     return checks
 
 
-def _python_checks(root: Path) -> list[Check]:
+def _python_checks(root: Path, workspace: Path | None) -> list[Check]:
+    """``workspace``: use the project's own Python, if it has one in there."""
+
+    def run(module: str, rest: str = "") -> Check:
+        python = project_python(root, workspace, module) if workspace else "python"
+        return Check(module, f"{python} -m {module}{rest}")
+
     pyproject = root / "pyproject.toml"
     tool: dict[str, object] = {}
     if pyproject.is_file():
@@ -109,15 +116,15 @@ def _python_checks(root: Path) -> list[Check]:
         tool = raw_tool if isinstance(raw_tool, dict) else {}
     checks: list[Check] = []
     if "ruff" in tool:
-        checks.append(Check("ruff", "python -m ruff check ."))
+        checks.append(run("ruff", " check ."))
     if "mypy" in tool:
-        checks.append(Check("mypy", "python -m mypy"))
+        checks.append(run("mypy"))
     has_tests = (root / "tests").is_dir() or (root / "test").is_dir()
     if "pytest" in tool or (
         has_tests and (pyproject.is_file() or (root / "setup.py").is_file())
     ):
         # Not -x: stopping at a failure that was already there would hide a new one.
-        checks.append(Check("pytest", "python -m pytest -q"))
+        checks.append(run("pytest", " -q"))
     return checks
 
 
@@ -135,8 +142,8 @@ def _make_checks(root: Path) -> list[Check]:
     ][:1]
 
 
-def _folder_checks(folder: Path) -> list[Check]:
-    checks = _package_checks(folder) + _python_checks(folder)
+def _folder_checks(folder: Path, workspace: Path | None) -> list[Check]:
+    checks = _package_checks(folder) + _python_checks(folder, workspace)
     if not checks:
         checks = _make_checks(folder)
     if not checks and (folder / "Cargo.toml").is_file():
@@ -163,12 +170,17 @@ def detect_checks(
     workspace: Path,
     overrides: list[str] | None = None,
     changed: Iterable[str] = (),
+    *,
+    own_python: bool = False,
 ) -> list[Check]:
     """The checks to run: the user's own list, or those of what actually changed.
 
     A repository with ``backend/`` and ``frontend/`` declares nothing at its root, and
     used to get no checks at all. Each changed file now counts for the nearest project
     above it, and with no file named, the workspace itself is that project.
+
+    ``own_python`` runs Python's checks with the project's own environment, which only
+    commands that run on this computer can use.
     """
 
     if overrides:
@@ -186,7 +198,10 @@ def detect_checks(
         folders = [""]
     checks: list[Check] = []
     for folder in folders:
-        for check in _folder_checks(workspace / folder if folder else workspace):
+        for check in _folder_checks(
+            workspace / folder if folder else workspace,
+            workspace if own_python else None,
+        ):
             checks.append(
                 replace(check, name=f"{folder}: {check.name}", folder=folder)
                 if folder

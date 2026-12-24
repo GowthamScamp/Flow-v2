@@ -21,7 +21,7 @@ from .process import (
     stream_process,
     subprocess_group_options,
 )
-from .pty_process import PtyProcess, pty_available, strip_terminal_codes
+from .pty_process import PtyProcess, TerminalText, pty_available
 from .shell import host_platform, host_shell
 
 
@@ -116,24 +116,29 @@ class LocalSandbox(Sandbox):
             env=command_environment(),
         )
         job = contain(session.pid)
+        plain = TerminalText()
         loop = asyncio.get_running_loop()
         deadline = loop.time() + max(0.001, float(timeout_s))
         try:
             while True:
                 remaining = deadline - loop.time()
-                if remaining <= 0:
-                    self._last_timed_out = True
-                    yield OutputChunk(stream="_timeout", text="")
-                    return
-                try:
-                    chunk = await asyncio.wait_for(session.read(), timeout=remaining)
-                except TimeoutError:
+                timed_out = remaining <= 0
+                if not timed_out:
+                    try:
+                        chunk = await asyncio.wait_for(
+                            session.read(), timeout=remaining
+                        )
+                    except TimeoutError:
+                        timed_out = True
+                if (timed_out or chunk is None) and (text := plain.rest()):
+                    yield OutputChunk(stream="stdout", text=text)
+                if timed_out:
                     self._last_timed_out = True
                     yield OutputChunk(stream="_timeout", text="")
                     return
                 if chunk is None:
                     break
-                text = strip_terminal_codes(chunk)
+                text = plain.feed(chunk)
                 if text:
                     yield OutputChunk(stream="stdout", text=text)
         finally:

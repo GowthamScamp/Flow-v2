@@ -8,8 +8,11 @@ import difflib
 import hashlib
 import logging
 import os
+import stat
 import tempfile
+import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -20,6 +23,18 @@ if TYPE_CHECKING:
     from ..base import FileWritten, ToolContext
 
 _MAX_DIFF_LINES = 400
+_BYTE_ORDER_MARK = "\ufeff"
+
+
+def _new_file_mode() -> int:
+    mask = os.umask(0o022)
+    os.umask(mask)
+    return 0o666 & ~mask
+
+
+#: What a new file may be, as the user's own programs make them. Read once, at
+#: import: asking for the mask changes it for a moment.
+_NEW_FILE_MODE = _new_file_mode()
 
 
 class WriteConflictError(Exception):
@@ -59,6 +74,75 @@ def text_hash(raw: str) -> str:
     """The hash the file tools report and check, whatever the line endings."""
 
     return content_hash(normalized_newlines(raw))
+
+
+def keep_byte_order_mark(before: str, after: str) -> str:
+    """``after`` with the byte order mark ``before`` starts with.
+
+    The mark is invisible to the model, so it writes the file back without one,
+    and Windows PowerShell then reads every accented letter in it wrongly.
+    """
+
+    if (
+        after
+        and before.startswith(_BYTE_ORDER_MARK)
+        and not after.startswith(_BYTE_ORDER_MARK)
+    ):
+        return _BYTE_ORDER_MARK + after
+    return after
+
+
+def settle_mode(temporary: Path, target: Path) -> None:
+    """Give a temporary file the permissions the file it becomes should have.
+
+    ``mkstemp`` makes one only its owner can read, which is right for a temporary
+    file and wrong for a project's.
+    """
+
+    with contextlib.suppress(OSError):
+        mode = (
+            stat.S_IMODE(target.stat().st_mode) if target.exists() else _NEW_FILE_MODE
+        )
+        os.chmod(temporary, mode)
+
+
+def discard_temporary(temporary: Path) -> None:
+    """Remove a temporary file that was not needed, a read-only one too: Windows
+    refuses to delete one until it can be written."""
+
+    try:
+        temporary.unlink(missing_ok=True)
+    except PermissionError:
+        with contextlib.suppress(OSError):
+            os.chmod(temporary, stat.S_IREAD | stat.S_IWRITE)
+            temporary.unlink(missing_ok=True)
+    except OSError:
+        logging.getLogger(__name__).debug("Could not remove %s", temporary.name)
+
+
+#: How long to wait before trying again to replace a file something has open.
+_HELD_WAITS = (0.05, 0.1, 0.2)
+
+
+def replace_checked(
+    temporary: Path, target: Path, still_right: Callable[[], None]
+) -> None:
+    """Put ``temporary`` in the place of ``target``, if ``still_right`` agrees.
+
+    Windows refuses while any program has the file open, and a virus scanner or an
+    indexer opens a new one for an instant. So it is tried a few times, asking
+    ``still_right`` (which raises) before each: the program may have been saving.
+    """
+
+    for wait in (*_HELD_WAITS, None):
+        try:
+            still_right()
+            os.replace(temporary, target)
+            return
+        except PermissionError:
+            if wait is None or (target.exists() and not os.access(target, os.W_OK)):
+                raise
+            time.sleep(wait)
 
 
 def _line_ending(raw: str) -> str:
@@ -119,22 +203,21 @@ def atomic_write_text(
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-        if path.exists():
-            with contextlib.suppress(OSError):
-                os.chmod(temp_path, path.stat().st_mode)
+        settle_mode(temp_path, path)
 
-        # Re-check immediately before replace. This catches changes made while
-        # an approval dialog was open and prevents stale diffs from landing.
-        current = read_snapshot(path)
-        if current.exists != expected_exists or current.sha256 != expected_sha256:
-            raise WriteConflictError("file changed after the edit was prepared")
-        if jail_root is not None:
-            ensure_still_in_jail(jail_root, path)
-        os.replace(temp_path, path)
+        def still_right() -> None:
+            # Re-check immediately before replace. This catches changes made while
+            # an approval dialog was open and prevents stale diffs from landing.
+            now = read_snapshot(path)
+            if now.exists != expected_exists or now.sha256 != expected_sha256:
+                raise WriteConflictError("file changed after the edit was prepared")
+            if jail_root is not None:
+                ensure_still_in_jail(jail_root, path)
+
+        replace_checked(temp_path, path, still_right)
         return text_hash(content)
     finally:
-        with contextlib.suppress(OSError):
-            temp_path.unlink(missing_ok=True)
+        discard_temporary(temp_path)
 
 
 def atomic_delete_text(path: Path, *, expected_sha256: str) -> None:
@@ -213,23 +296,29 @@ async def record_file_checkpoint(
 ) -> str | None:
     """Best-effort checkpoint reporting after a successful atomic mutation."""
 
-    if ctx.record_file_change is None:
+    record = ctx.record_file_change
+    if record is None:
         return None
-    try:
-        checkpoint_task = asyncio.ensure_future(
-            ctx.record_file_change(
-                {
-                    "tool_call_id": ctx.current_tool_call_id,
-                    "path": path,
-                    "before_exists": before.exists,
-                    "before_content": before.content,
-                    "before_sha256": before.sha256,
-                    "after_content": after_content,
-                    "after_sha256": after_sha256,
-                    "diff": unified_diff(path, before.content, after_content),
-                }
-            )
+    tool_call_id = ctx.current_tool_call_id
+
+    async def keep() -> None:
+        await record(
+            {
+                "tool_call_id": tool_call_id,
+                "path": path,
+                "before_exists": before.exists,
+                "before_content": before.content,
+                "before_sha256": before.sha256,
+                "after_content": after_content,
+                "after_sha256": after_sha256,
+                "diff": await asyncio.to_thread(
+                    unified_diff, path, before.content, after_content
+                ),
+            }
         )
+
+    try:
+        checkpoint_task = asyncio.ensure_future(keep())
         try:
             await asyncio.shield(checkpoint_task)
         except asyncio.CancelledError:

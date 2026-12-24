@@ -1,8 +1,11 @@
-"""A fake Edge for EdgeBrowser: one tab whose pages a test writes, over FakeCdp.
+"""A fake Edge for EdgeBrowser: tabs whose pages a test writes, over FakeCdp.
 
 It answers the DevTools commands edge.py sends the way Edge does, from a small
 model of the page: elements with backend ids, roles, names, a form, and
-whether a click at their centre would hit them. No browser, no network.
+whether a click at their centre would hit them. It starts with one tab
+(``Rig.page``); ``Target.createTarget`` makes more (``FakePage.others``), whose
+elements number from the same backend ids, as two sites' do. No browser, no
+network.
 """
 
 from __future__ import annotations
@@ -19,7 +22,7 @@ from PIL import Image
 
 from app.browser.edge import EdgeBrowser
 
-from .fake_cdp import FakeCdp, Fault
+from .fake_cdp import FakeCdp, Fault, Handler
 
 SESSION = "S1"
 TARGET = "T1"
@@ -64,12 +67,28 @@ def png_bytes(width: int = 64, height: int = 40) -> bytes:
     return out.getvalue()
 
 
-class FakePage:
-    """The tab: its sites by URL, what is loaded, and what was done to it."""
+#: Commands that go to one tab's session, not to the browser.
+_PER_TAB = ("Page.", "DOM.", "Runtime.", "Accessibility.", "Input.", "Fetch.")
 
-    def __init__(self, cdp: FakeCdp) -> None:
+
+class FakePage:
+    """A tab: its sites by URL, what is loaded, and what was done to it."""
+
+    def __init__(
+        self,
+        cdp: FakeCdp,
+        *,
+        target: str = TARGET,
+        session: str = SESSION,
+        sites: dict[str, Site] | None = None,
+    ) -> None:
         self.cdp = cdp
-        self.sites: dict[str, Site] = {}
+        self.target, self.session = target, session
+        self.open = True
+        #: The tabs made after this one, by session (the first tab only).
+        self.others: dict[str, FakePage] = {}
+        self.to_front = 0
+        self.sites: dict[str, Site] = {} if sites is None else sites
         self.url = "about:blank"
         self.site = Site()
         self.history: list[str] = ["about:blank"]
@@ -78,7 +97,42 @@ class FakePage:
         self.inserted: list[str] = []
         self.js_clicks: list[int] = []
         self.selected: list[str] = []
+        self.handlers: dict[str, Handler] = {}
         self._install()
+        if target == TARGET:
+            cdp.handlers.update(self.handlers)
+
+    # ---- several tabs --------------------------------------------------------
+
+    def _all(self) -> list[FakePage]:
+        return [page for page in (self, *self.others.values()) if page.open]
+
+    def _create(self, params: dict[str, Any], s: str | None) -> dict[str, Any]:
+        number = len(self.others) + 2
+        page = FakePage(
+            self.cdp, target=f"T{number}", session=f"S{number}", sites=self.sites
+        )
+        self.others[page.session] = page
+        for method, own in page.handlers.items():
+            if method.startswith(_PER_TAB):
+                self.cdp.handlers[method] = _routed(
+                    page.session, own, self.cdp.handlers.get(method, own)
+                )
+        return {"targetId": page.target}
+
+    def _attach(self, params: dict[str, Any], s: str | None) -> dict[str, Any]:
+        page = next(p for p in self._all() if p.target == params["targetId"])
+        return {"sessionId": page.session}
+
+    def _close_target(self, params: dict[str, Any], s: str | None) -> dict[str, Any]:
+        for page in self._all():
+            if page.target == params["targetId"]:
+                page.open = False
+        return {"success": True}
+
+    def _show(self, params: dict[str, Any], s: str | None) -> dict[str, Any]:
+        self.to_front += 1
+        return {}
 
     @property
     def elements(self) -> dict[int, El]:
@@ -91,12 +145,14 @@ class FakePage:
 
     async def _loaded(self) -> None:
         await self.cdp.emit(
-            "Page.frameNavigated", {"frame": {"id": TARGET, "url": self.url}}, SESSION
+            "Page.frameNavigated",
+            {"frame": {"id": self.target, "url": self.url}},
+            self.session,
         )
-        await self.cdp.emit("Page.loadEventFired", {"timestamp": 1.0}, SESSION)
+        await self.cdp.emit("Page.loadEventFired", {"timestamp": 1.0}, self.session)
 
     def _install(self) -> None:
-        h = self.cdp.handlers
+        h = self.handlers
         for method in (
             "Target.setDiscoverTargets",
             "Browser.setDownloadBehavior",
@@ -112,13 +168,18 @@ class FakePage:
         ):
             h[method] = lambda p, s: {}
         h["Target.getTargets"] = lambda p, s: {
-            "targetInfos": [{"targetId": TARGET, "type": "page", "url": self.url}]
+            "targetInfos": [
+                {"targetId": page.target, "type": "page", "url": page.url}
+                for page in self._all()
+            ]
         }
-        h["Target.attachToTarget"] = lambda p, s: {"sessionId": SESSION}
-        h["Target.closeTarget"] = lambda p, s: {"success": True}
+        h["Target.createTarget"] = self._create
+        h["Target.attachToTarget"] = self._attach
+        h["Target.closeTarget"] = self._close_target
+        h["Page.bringToFront"] = self._show
         h["Page.navigate"] = self._navigate
         h["Page.getFrameTree"] = lambda p, s: {
-            "frameTree": {"frame": {"id": TARGET, "url": self.url}}
+            "frameTree": {"frame": {"id": self.target, "url": self.url}}
         }
         h["Page.createIsolatedWorld"] = lambda p, s: {"executionContextId": 7}
         h["Runtime.evaluate"] = self._evaluate
@@ -156,11 +217,11 @@ class FakePage:
     async def _navigate(self, params: dict[str, Any], s: str | None) -> dict[str, Any]:
         url = str(params["url"])
         if url in self.navigate_errors:
-            return {"frameId": TARGET, "errorText": self.navigate_errors[url]}
+            return {"frameId": self.target, "errorText": self.navigate_errors[url]}
         self.load(url)
         self.history.append(url)
         await self._loaded()
-        return {"frameId": TARGET, "loaderId": f"L{len(self.history)}"}
+        return {"frameId": self.target, "loaderId": f"L{len(self.history)}"}
 
     async def _history_entry(
         self, params: dict[str, Any], s: str | None
@@ -262,6 +323,12 @@ class FakePage:
                     self.selected.append(match)
                     value = {"ok": True, "label": match}
         return {"result": {"type": "object", "value": value}}
+
+
+def _routed(session: str, own: Handler, rest: Handler) -> Handler:
+    """``own`` for that session's commands, and ``rest`` for every other's."""
+
+    return lambda params, s: own(params, s) if s == session else rest(params, s)
 
 
 class FakeProcess:

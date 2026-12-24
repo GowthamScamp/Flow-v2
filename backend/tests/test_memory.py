@@ -471,6 +471,7 @@ async def test_restored_history_keeps_the_pairing_invariant(store):
     )
 
     restored = await store.messages(sid)
+    assert [m.role for m in restored] == ["user", "assistant", "tool"]
     for i, m in enumerate(restored):
         if m.role == "tool":
             prev = restored[i - 1]
@@ -989,6 +990,13 @@ def _stamp_version(path, version: int) -> None:
         )
 
 
+def _stamped_version(path) -> str:
+    with closing(sqlite3.connect(path)) as conn:
+        return conn.execute(
+            "SELECT value FROM schema_meta WHERE key = 'schema_version'"
+        ).fetchone()[0]
+
+
 def test_refuses_a_database_written_by_a_newer_build(tmp_path):
     path = tmp_path / "from-the-future.db"
     SessionStore(path)
@@ -1016,12 +1024,14 @@ def test_still_opens_its_own_and_older_databases(tmp_path):
     SessionStore(older)
     _stamp_version(older, 1)
     SessionStore(older)
+    assert _stamped_version(older) == str(_SCHEMA_VERSION)
 
     unstamped = tmp_path / "unstamped.db"
     SessionStore(unstamped)
     with closing(sqlite3.connect(unstamped)) as conn, conn:
         conn.execute("DELETE FROM schema_meta WHERE key = 'schema_version'")
     SessionStore(unstamped)
+    assert _stamped_version(unstamped) == str(_SCHEMA_VERSION)
 
 
 def test_v5_run_schema_migrates_with_retention_enabled(tmp_path):
@@ -1095,3 +1105,4 @@ def test_a_corrupt_version_stamp_does_not_wedge_the_app(tmp_path):
         )
 
     SessionStore(path)
+    assert _stamped_version(path) == str(_SCHEMA_VERSION)

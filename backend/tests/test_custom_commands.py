@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from app.custom_commands import MAX_COMMANDS, discover_commands
+from tests.links import directory_link
 
 
 def _write(root: Path, relative: str, text: str) -> None:
@@ -88,10 +89,7 @@ def test_a_linked_folder_is_not_followed(tmp_path: Path) -> None:
     (outside / "x.md").write_text("from elsewhere", encoding="utf-8")
     project = tmp_path / "project"
     (project / ".codechat").mkdir(parents=True)
-    try:
-        os.symlink(
-            outside, project / ".codechat" / "commands", target_is_directory=True
-        )
-    except OSError:
-        pytest.skip("this machine cannot make symlinks without elevation")
+    # A junction on Windows, which anyone may make: a symlink there needs
+    # elevation, and the test was skipped on every ordinary machine.
+    directory_link(outside, project / ".codechat" / "commands")
     assert discover_commands(project) == []

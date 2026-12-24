@@ -20,7 +20,7 @@ import logging
 import sqlite3
 import time
 from collections.abc import Awaitable, Callable
-from contextlib import closing
+from contextlib import closing, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from urllib import robotparser
@@ -133,6 +133,22 @@ class PageCache:
         ensure_private_directory(path.parent)
         self._path = path
         self._ttl = ttl_s
+        try:
+            self._create()
+        except sqlite3.DatabaseError:
+            # Damaged by a crash or a full disk. It only saves re-reading pages,
+            # so it starts again empty; it must never keep the app from starting.
+            _log.warning("Research page cache is unreadable; starting a new one")
+            for suffix in ("", "-wal", "-shm"):
+                with suppress(OSError):
+                    Path(f"{path}{suffix}").unlink(missing_ok=True)
+            try:
+                self._create()
+            except sqlite3.Error:
+                # Reads and writes report their own failure and fetch instead.
+                _log.warning("Research page cache unavailable", exc_info=True)
+
+    def _create(self) -> None:
         with closing(sqlite3.connect(self._path)) as conn, conn:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.execute(

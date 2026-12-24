@@ -543,6 +543,61 @@ def test_removing_a_server_forgets_its_secret(apps_api, fake_server):
     assert client.post(f"{url}/discover").status_code == 404
 
 
+@pytest.fixture
+def running(monkeypatch):
+    """A manager with every server's connection "open": what Settings ends."""
+
+    from app.mcp import runtime
+
+    ended: list[str] = []
+    forgotten: list[int] = []
+
+    class Manager:
+        async def stop(self, server_id: str) -> None:
+            ended.append(server_id)
+
+    class Configs:
+        def forget(self) -> None:
+            forgotten.append(1)
+
+    monkeypatch.setattr(runtime, "_MANAGER", Manager())
+    monkeypatch.setattr(runtime, "_CONFIGS", Configs(), raising=False)
+    yield ended, forgotten
+    monkeypatch.setattr(runtime, "_MANAGER", None)
+    monkeypatch.setattr(runtime, "_CONFIGS", None, raising=False)
+
+
+def test_a_change_in_settings_reaches_a_running_server_at_once(
+    apps_api, fake_server, running
+):
+    client, _ = apps_api
+    ended, forgotten = running
+    server = _add(client, _stdio_body(fake_server))
+    url = f"/api/v1/apps/mcp/servers/{server['id']}"
+
+    # Renamed: it runs on, and the next call reads the new settings.
+    assert client.put(url, json={"name": "Post"}).status_code == 200
+    assert ended == [] and len(forgotten) == 1
+    # Turned off or removed: its process ends now, not when idle.
+    client.put(url, json={"enabled": False})
+    assert ended == [server["id"]]
+    client.delete(url)
+    assert ended == [server["id"]] * 2
+
+
+def test_a_connectors_new_app_id_starts_it_again(apps_api, monkeypatch, running):
+    client, _ = apps_api
+    ended, _ = running
+    monkeypatch.delenv("FLOW_MS_CLIENT_ID", raising=False)
+    url = "/api/v1/apps/connectors/outlook"
+
+    client.put(url, json={"enabled": True})
+    assert ended == []
+    client.put(url, json={"client_id": "new-app-id"})
+    client.put(url, json={"enabled": False})
+    assert ended == ["outlook", "outlook"]
+
+
 # ---- a remote server ---------------------------------------------------------------
 
 

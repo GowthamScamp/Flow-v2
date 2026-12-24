@@ -27,6 +27,7 @@ import os
 import re
 import secrets
 import sys
+import weakref
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any, ClassVar, cast
@@ -40,7 +41,13 @@ if TYPE_CHECKING:
     from ...access.policy import Decision
     from ...access.risk import Target
     from ...access.taint import Taint
-    from ...computer.desktop import ActionName, Desktop, WindowRef, WindowState
+    from ...computer.desktop import (
+        ActionName,
+        ActResult,
+        Desktop,
+        WindowRef,
+        WindowState,
+    )
 
 CAPABILITY = "computer_use"
 SOURCE = "screen"
@@ -146,6 +153,11 @@ _MARKER = re.compile(r"([<>])(?=\1)")
 MAX_TEXT = 5_000
 
 
+#: Whose step was the last one in each window: only that task knows where its
+#: focus is.
+_LAST_ACTOR: weakref.WeakValueDictionary[str, Memory] = weakref.WeakValueDictionary()
+
+
 class Memory:
     """What one conversation's computer tools saw: each window's latest state,
     and the screenshot attachment of it, for the approval card's preview."""
@@ -224,8 +236,8 @@ def _budget(ctx: ToolContext) -> ActionBudget:
 def _desktop(ctx: ToolContext) -> Desktop | ToolResult:
     if ctx.desktop is None:
         return ToolResult.failure(
-            "Computer use is not available here. Turn it on in Settings → Apps & "
-            "connectors."
+            "Computer use is not available here. The user can turn it on in "
+            "Settings → Apps."
         )
     return ctx.desktop
 
@@ -689,10 +701,15 @@ class ComputerActTool(Tool):
             await _budget(ctx).admit()
         except LimitReached as exc:
             return _failure(exc)
-        try:
-            window = await desktop.open_app(name.strip())
-        except DriverError as exc:
-            return _failure(exc)
+        # Opening an app brings a window up: like every other step it waits its
+        # turn on the screen, and is done only with the indicator showing.
+        async with _on_screen(ctx, name.strip()[:80]) as blocked:
+            if blocked is not None:
+                return ToolResult.failure(blocked)
+            try:
+                window = await desktop.open_app(name.strip())
+            except DriverError as exc:
+                return _failure(exc)
         if window is None:
             return ToolResult.success(
                 "The app was started, but no window of it showed yet. Call "
@@ -773,7 +790,8 @@ class ComputerActTool(Tool):
         if target is None and action == "key":
             # Keys go to the focused element. Known, it is judged as named; not
             # known, in a window with a password field, it may be that field.
-            target = self._memory.focus.get(window.window_id)
+            if _LAST_ACTOR.get(window.window_id) is self._memory:
+                target = self._memory.focus.get(window.window_id)
             if target is None and any(e.is_password for e in latest.elements):
                 target = Target(name="the focused element", is_password=True)
         kind = action
@@ -805,40 +823,13 @@ class ComputerActTool(Tool):
         except LimitReached as exc:
             return _failure(exc)
         name = cast("ActionName", action)
-        async with _on_screen(ctx, app.label) as blocked:
-            if blocked is not None:
-                return ToolResult.failure(blocked)
-            try:
-                result = await desktop.act(
-                    window,
-                    name,
-                    state_id=state_id,
-                    element=element,
-                    text=text,
-                    keys=keys,
-                    direction=cast("Any", direction),
-                )
-                if result.background_unavailable:
-                    front = _decide(
-                        ctx,
-                        kind,
-                        app,
-                        target=target,
-                        text=text,
-                        keys=keys,
-                        foreground=True,
-                    )
-                    refused = await _gate(
-                        ctx,
-                        self.name,
-                        front,
-                        app,
-                        f"Bring {app.label} to the front to finish this step",
-                        result.message,
-                        self._memory.shots.get(window.window_id),
-                    )
-                    if refused is not None:
-                        return refused
+        foreground = False
+        while True:
+            async with _on_screen(ctx, app.label) as blocked:
+                if blocked is not None:
+                    return ToolResult.failure(blocked)
+                _LAST_ACTOR[window.window_id] = self._memory
+                try:
                     result = await desktop.act(
                         window,
                         name,
@@ -847,14 +838,43 @@ class ComputerActTool(Tool):
                         text=text,
                         keys=keys,
                         direction=cast("Any", direction),
-                        foreground=True,
+                        foreground=foreground,
                     )
+                except DriverError as exc:
+                    return _failure(exc)
                 if result.stale:
                     self._memory.states.pop(window.window_id, None)
                     return ToolResult.failure(result.message)
-                fresh = await desktop.window_state(window)
-            except DriverError as exc:
-                return _failure(exc)
+                if foreground or not result.background_unavailable:
+                    try:
+                        fresh = await desktop.window_state(window)
+                    except DriverError as exc:
+                        return self._done_unseen(ctx, window, app, result, exc)
+                    break
+            # Asked with the screen let go: the user may take minutes to answer,
+            # and another task need not wait for that. If one uses this window
+            # meanwhile, the state is out of date and the step is refused.
+            front = _decide(
+                ctx,
+                kind,
+                app,
+                target=target,
+                text=text,
+                keys=keys,
+                foreground=True,
+            )
+            refused = await _gate(
+                ctx,
+                self.name,
+                front,
+                app,
+                f"Bring {app.label} to the front to finish this step",
+                result.message,
+                self._memory.shots.get(window.window_id),
+            )
+            if refused is not None:
+                return refused
+            foreground = True
         self._memory.states[window.window_id] = fresh
         self._memory.shots.pop(window.window_id, None)
         if found is not None and action in _FOCUSING:
@@ -876,6 +896,30 @@ class ComputerActTool(Tool):
             output=output,
             details={"window": window.window_id, "app": app.label, "action": action},
         )
+
+    def _done_unseen(
+        self,
+        ctx: ToolContext,
+        window: WindowRef,
+        app: AppIdentity,
+        result: ActResult,
+        cause: Exception,
+    ) -> ToolResult:
+        """The step was done and the window could not be read after it, often
+        because the step closed it (OK, Save, ctrl+w). Told it failed, the model
+        would do it again, in whatever is there now."""
+
+        for seen in (self._memory.states, self._memory.shots, self._memory.focus):
+            seen.pop(window.window_id, None)
+        _taint(ctx).mark("screen", app.label)
+        output = (
+            f"{result.message}\nThe window could not be read afterwards ({cause}). "
+            "It may have closed. Do not repeat this step: call computer_apps to "
+            "see what is open."
+        )
+        if result.ok:
+            return ToolResult.success(output)
+        return ToolResult(ok=False, error=output, ran=True)
 
 
 def computer_tools() -> list[Tool]:

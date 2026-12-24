@@ -123,9 +123,23 @@ def test_ws_usage_event_is_serialized_with_nested_usage():
 
 
 @pytest.mark.usefixtures("scripted_headless")
-def test_ws_history_persists_across_prompts():
+def test_ws_history_persists_across_prompts(monkeypatch):
     """Same socket == same conversation: the loop keeps its history, so a second
     prompt sees the first (the mock holds on its last scripted turn)."""
+    from app.agent.content import content_text
+    from app.llm.mock_client import MockLLMClient
+
+    asked: list[list[str]] = []
+    scripted = MockLLMClient.stream
+
+    async def recording(self, request):
+        asked.append(
+            [content_text(m.content) for m in request.messages if m.role == "user"]
+        )
+        async for event in scripted(self, request):
+            yield event
+
+    monkeypatch.setattr(MockLLMClient, "stream", recording)
     client = TestClient(app)
     session_id = _session(client)
     with client.websocket_connect(f"/api/v2/ws?session_id={session_id}") as ws:
@@ -139,6 +153,9 @@ def test_ws_history_persists_across_prompts():
     # distinct run from the first.
     assert second[-1]["type"] == "run_completed"
     assert first[-1]["run_id"] != second[-1]["run_id"]
+    # What the model was sent for the second prompt still holds the first.
+    assert asked[0] == ["first"]
+    assert asked[-1] == ["first", "second"]
 
 
 @pytest.mark.asyncio

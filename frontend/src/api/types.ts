@@ -18,7 +18,8 @@ export type PermissionCapability =
   | "browser_automation"
   | "mcp_servers"
   | "external_apis"
-  | "local_models";
+  | "local_models"
+  | "computer_use";
 export type PermissionMap = Record<PermissionCapability, PermissionDecision>;
 export type ToolPermissionMap = Record<string, PermissionDecision>;
 /** USD per million tokens. Decimal strings preserve the backend price snapshot. */

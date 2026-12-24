@@ -26,6 +26,13 @@ from tree_sitter import Language, Node, Parser
 MAX_PARSE_BYTES = 1_500_000
 #: Lines kept per relationship: enough to show where it happens, bounded.
 MAX_REFERENCE_LINES = 20
+#: Definitions and calls nested deeper than this are not read. Each level costs a
+#: few Python frames, and running out of them ended the whole workspace's index.
+_MAX_NESTING = 150
+#: A callee longer than this (a call on a whole wrapped script, a chain of
+#: hundreds) is named by its last part alone: reading it all, at every level of
+#: the chain, took minutes for one generated file.
+_MAX_CALLEE_BYTES = 2_000
 _SIGNATURE_CHARS = 240
 _DOC_CHARS = 400
 
@@ -144,7 +151,8 @@ def _first_line(node: Node) -> str:
 
 
 def _clean_string(raw: str) -> str:
-    stripped = raw.strip()
+    # The prefix first: with it in front, ``r"""..."""`` kept its quotes.
+    stripped = re.sub(r"^[rbufRBUF]+(?=[\"'])", "", raw.strip())
     for quote in ('"""', "'''", '"', "'", "`"):
         if (
             stripped.startswith(quote)
@@ -153,7 +161,6 @@ def _clean_string(raw: str) -> str:
         ):
             stripped = stripped[len(quote) : -len(quote)]
             break
-    stripped = re.sub(r"^[rbuf]+(?=[\"'])", "", stripped)
     return " ".join(stripped.split())[:_DOC_CHARS]
 
 
@@ -203,6 +210,10 @@ class _Walker:
         self.language = language
         self.outline = outline
         self.scope: list[str] = []
+        #: The kind of symbol each ``nested`` scope belongs to.
+        self.kinds: list[str] = []
+        self._handlers = _HANDLERS.get(language, {})
+        self._depth = 0
 
     def qual(self, name: str) -> str:
         return ".".join([*self.scope, name])
@@ -257,11 +268,28 @@ class _Walker:
             )
 
     def children(self, node: Node) -> None:
-        for child in node.named_children:
-            self.visit(child)
+        """Handle everything of interest under ``node``, in source order.
+
+        Only what has a handler recurses: a list of a thousand strings joined
+        with ``+`` is a tree a thousand levels deep, with nothing in it to read.
+        """
+
+        waiting = list(reversed(node.named_children))
+        while waiting:
+            child = waiting.pop()
+            handler = self._handlers.get(child.type)
+            if handler is None:
+                waiting.extend(reversed(child.named_children))
+            elif self._depth < _MAX_NESTING:
+                self._depth += 1
+                try:
+                    handler(self, child)
+                finally:
+                    self._depth -= 1
 
     def nested(self, node: Node, qualname: str, body: Node | None) -> None:
         self.scope.append(qualname.rsplit(".", 1)[-1])
+        self.kinds.append(self.outline.symbols[-1].kind)
         try:
             if body is not None:
                 self.children(body)
@@ -269,13 +297,7 @@ class _Walker:
                 self.children(node)
         finally:
             self.scope.pop()
-
-    def visit(self, node: Node) -> None:
-        handler = _HANDLERS.get(self.language, {}).get(node.type)
-        if handler is not None:
-            handler(self, node)
-        else:
-            self.children(node)
+            self.kinds.pop()
 
 
 def _base(w: _Walker, kind: str, owner: str, node: Node) -> None:
@@ -289,9 +311,23 @@ def _base(w: _Walker, kind: str, owner: str, node: Node) -> None:
         w.scope.pop()
 
 
+def _callee(callee: Node | None) -> tuple[str, str]:
+    """A callee's own name, and what it is reached through."""
+
+    if callee is None:
+        return "", ""
+    if callee.end_byte - callee.start_byte <= _MAX_CALLEE_BYTES:
+        text = _text(callee)
+        return _last_name(text), _receiver(text)
+    last = callee.named_children[-1] if callee.named_children else None
+    if last is None or last.end_byte - last.start_byte > _MAX_CALLEE_BYTES:
+        return "", ""
+    return _last_name(_text(last)), ""
+
+
 def _call(w: _Walker, node: Node, callee: Node | None) -> None:
-    text = _text(callee)
-    w.ref("call", _last_name(text), node, receiver=_receiver(text))
+    name, receiver = _callee(callee)
+    w.ref("call", name, node, receiver=receiver)
 
 
 # -- Python ------------------------------------------------------------------
@@ -312,7 +348,7 @@ def _py_doc(body: Node | None) -> str:
 def _py_function(w: _Walker, node: Node) -> None:
     name = _text(node.child_by_field_name("name"))
     body = node.child_by_field_name("body")
-    kind = "method" if w.scope and w.scope[-1][:1].isupper() else "function"
+    kind = "method" if w.kinds[-1:] == ["class"] else "function"
     qualname = w.add_symbol(
         node, kind, name, doc=_py_doc(body), exported=not name.startswith("_")
     )
@@ -547,7 +583,7 @@ def _require_bindings(call: Node) -> list[Binding]:
 
 def _js_call(w: _Walker, node: Node) -> None:
     function = node.child_by_field_name("function")
-    name = _last_name(_text(function))
+    name, receiver = _callee(function)
     arguments = node.child_by_field_name("arguments")
     if name in {"require", "import"} and arguments is not None:
         for argument in arguments.named_children:
@@ -559,7 +595,7 @@ def _js_call(w: _Walker, node: Node) -> None:
                     names=_require_bindings(node),
                 )
     else:
-        _call(w, node, function)
+        w.ref("call", name, node, receiver=receiver)
     w.children(node)
 
 

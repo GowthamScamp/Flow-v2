@@ -8,11 +8,19 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 PATTERNS = {
-    "private key": re.compile(rb"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
+    "private key": re.compile(
+        rb"-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----"
+    ),
     "OpenRouter key": re.compile(rb"\bsk-or-v1-[A-Za-z0-9_-]{32,}\b"),
     "Tavily key": re.compile(rb"\btvly-[A-Za-z0-9_-]{24,}\b"),
     "AWS access key": re.compile(rb"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"),
-    "GitHub token": re.compile(rb"\bgh[oprsu]_[A-Za-z0-9]{36,}\b"),
+    "GitHub token": re.compile(
+        rb"\b(?:gh[oprsu]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{60,})\b"
+    ),
+    "Anthropic key": re.compile(rb"\bsk-ant-[A-Za-z0-9_-]{32,}\b"),
+    "OpenAI key": re.compile(rb"\bsk-(?:proj|svcacct)-[A-Za-z0-9_-]{32,}\b"),
+    "Slack token": re.compile(rb"\bxox[abeprs]-[A-Za-z0-9-]{24,}\b"),
+    "Google API key": re.compile(rb"\bAIza[A-Za-z0-9_-]{35}\b"),
 }
 MAX_FILE_BYTES = 5_000_000
 

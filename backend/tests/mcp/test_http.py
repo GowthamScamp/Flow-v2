@@ -3,7 +3,9 @@ on ``httpx.MockTransport``: no network."""
 
 from __future__ import annotations
 
+import asyncio
 import json
+from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 import httpx
@@ -11,7 +13,14 @@ import pytest
 
 from app.mcp import http as http_module
 from app.mcp.http import AuthorizationRequired, HttpTransport
-from app.mcp.protocol import PROTOCOL_VERSION, McpClosed, McpError, request
+from app.mcp.protocol import (
+    PROTOCOL_VERSION,
+    McpClosed,
+    McpError,
+    McpTimeout,
+    SessionEnded,
+    request,
+)
 from app.mcp.session import ClientSession
 from tests.mcp.helpers import guarded
 
@@ -246,7 +255,17 @@ async def test_a_reply_over_the_size_limit_is_refused(
 
 
 @pytest.mark.parametrize(
-    "url", ["http://mcp.example.com/mcp", "ftp://x", "file:///c:/x"]
+    "url",
+    [
+        "http://mcp.example.com/mcp",
+        "ftp://x",
+        "file:///c:/x",
+        # Begins like this computer's address, and is another's.
+        "http://localhost.example.com/mcp",
+        "http://127.0.0.1.example.com/mcp",
+        "http://localhost@example.com/mcp",
+        "https://",
+    ],
 )
 def test_a_remote_server_must_use_https(url: str) -> None:
     with pytest.raises(McpError, match="https"):
@@ -255,7 +274,11 @@ def test_a_remote_server_must_use_https(url: str) -> None:
 
 @pytest.mark.asyncio
 async def test_a_local_server_may_use_plain_http() -> None:
-    for url in ("http://127.0.0.1:8123/mcp", "http://localhost:8123/mcp"):
+    for url in (
+        "http://127.0.0.1:8123/mcp",
+        "http://localhost:8123/mcp",
+        "http://[::1]:8123/mcp",
+    ):
         transport = HttpTransport(url)
         await transport.close()
 
@@ -272,3 +295,122 @@ async def test_a_closed_or_killed_transport_sends_nothing() -> None:
         await transport.send(request(1, "initialize", {}))
     assert [message async for message in transport.messages()] == []
     assert server.seen == []
+
+
+class _Stream(httpx.AsyncByteStream):
+    """An event stream that sends its events, then stays open for ever, with a
+    comment now and then as real servers do."""
+
+    def __init__(self, *events: dict[str, Any]) -> None:
+        self.events = events
+        self.closed = False
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        for event in self.events:
+            yield f"data: {json.dumps(event)}\n\n".encode()
+        while True:
+            await asyncio.sleep(0.01)
+            yield b": keepalive\n\n"
+
+    async def aclose(self) -> None:
+        self.closed = True
+
+
+def _streaming(stream: _Stream) -> Callable[[httpx.Request], httpx.Response]:
+    """``_Server``, but ``tools/call`` is answered by ``stream``."""
+
+    server = _Server()
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.method == "POST" and json.loads(req.content)["method"] == "tools/call":
+            return httpx.Response(
+                200, stream=stream, headers={"content-type": "text/event-stream"}
+            )
+        return server(req)
+
+    return handler
+
+
+async def _open(handler: Any, **options: Any) -> ClientSession:
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    session = ClientSession(
+        HttpTransport(URL, client=client, name="remote", **options), name="remote"
+    )
+    await session.open()
+    return session
+
+
+@pytest.mark.asyncio
+@guarded(5)
+async def test_an_answer_is_used_though_the_server_keeps_the_stream_open() -> None:
+    # tools/call is the second request, so its id is 2.
+    stream = _Stream(
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "result": {"content": [{"type": "text", "text": "done"}]},
+        }
+    )
+    session = await _open(_streaming(stream))
+    try:
+        result = await session.call_tool("lookup", {}, timeout_s=60)
+        assert result.text == "done"
+        assert stream.closed
+    finally:
+        await session.close()
+
+
+@pytest.mark.asyncio
+@guarded(5)
+async def test_a_stream_that_never_answers_ends_at_the_calls_time_limit() -> None:
+    session = await _open(_streaming(_Stream()))
+    try:
+        with pytest.raises(McpTimeout, match=r"tools/call in 0.2 s"):
+            await session.call_tool("lookup", {}, timeout_s=0.2)
+    finally:
+        await session.close()
+
+
+@pytest.mark.asyncio
+@guarded()
+async def test_a_network_failure_is_an_mcp_error_the_tools_can_report() -> None:
+    def down(req: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("no route", request=req)
+
+    with pytest.raises(McpError, match="could not reach remote: no route"):
+        await _open(down)
+
+
+@pytest.mark.asyncio
+@guarded()
+async def test_a_forgotten_session_is_not_alive_so_a_new_one_is_made() -> None:
+    server = _Server()
+    session = await _open(server)
+    server.session_alive = False
+    try:
+        with pytest.raises(SessionEnded):
+            await session.call_tool("lookup", {})
+        assert not session.alive
+    finally:
+        await session.close()
+
+
+@pytest.mark.asyncio
+@guarded()
+async def test_a_token_kept_meanwhile_is_tried_before_signing_in_again() -> None:
+    server = _Server(token="first")
+    kept = ["first"]
+    asked: list[str | None] = []
+
+    async def authorize(challenge: str | None) -> str | None:
+        asked.append(challenge)
+        return kept[0] if challenge is None else "from-the-browser"
+
+    session = await _open(server, authorize=authorize)
+    try:
+        # The user signed in again in Settings while this connection was open.
+        server.token = kept[0] = "second"
+        assert [tool.name for tool in await session.list_tools()] == ["lookup"]
+    finally:
+        await session.close()
+    assert asked == [None, None]

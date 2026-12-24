@@ -77,7 +77,7 @@ async def test_adding_a_document_indexes_its_chunks(service):
 
 
 @pytest.mark.asyncio
-async def test_a_document_that_cannot_be_read_is_recorded_as_failed(service):
+async def test_a_document_that_cannot_be_read_leaves_nothing_behind(service):
     library, store, _vectors = service
 
     with pytest.raises(IngestError):

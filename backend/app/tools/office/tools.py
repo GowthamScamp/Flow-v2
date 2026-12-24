@@ -12,12 +12,14 @@ Reads need a Read grant on the file's folder and writes an Edit grant
 (places.py); without one the user is asked, with an offer to grant the
 folder. Excel and PowerPoint need openpyxl and python-pptx, imported on first
 use: without them a call says plainly that the library is missing, before
-anything is asked. Writes are atomic and refuse a file that changed meanwhile.
+anything is asked. Writes are atomic and refuse a file that changed meanwhile. A
+document that is written over is copied first (previous.py).
 """
 
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -42,6 +44,7 @@ from .formats import (
 from .markdown import ContentError
 from .paging import DEFAULT_LINES, MAX_LINES, int_arg, page_lines, page_room, wrap_long
 from .places import Place, PlaceRefused, confirm_place, place_for
+from .previous import KEEP_DAYS, keep_previous
 
 #: The most Markdown one write or edit takes.
 MAX_CONTENT_CHARS = 1_000_000
@@ -67,11 +70,27 @@ def _written(place: Place, sha256: str) -> FileWritten:
     return FileWritten(key=folder_key(place.path), path=place.shown, sha256=sha256)
 
 
+@dataclass(frozen=True)
+class Landed:
+    """A document that was written: its SHA-256, and where the one before is."""
+
+    sha256: str
+    previous: Path | None = None
+
+    @property
+    def note(self) -> str:
+        """What to say of the version before, or nothing for a new file."""
+
+        if self.previous is None:
+            return ""
+        return f" The version before is kept for {KEEP_DAYS} days: {self.previous}"
+
+
 async def _land(
     ctx: ToolContext, place: Place, data: bytes, expected: Snapshot
-) -> ToolResult | str:
-    """Write ``data`` over ``place`` if it is still as ``expected``: the new
-    SHA-256, or the failure to return."""
+) -> ToolResult | Landed:
+    """Write ``data`` over ``place`` if it is still as ``expected``, keeping a copy
+    of what was there; or the failure to return."""
 
     try:
         confirm_place(ctx, place, "edit")
@@ -79,15 +98,28 @@ async def _land(
         return _refused(ctx, exc)
     if ctx.before_change is not None:
         await ctx.before_change(str(place.path))
+    kept: Path | None = None
+    if expected.exists:
+        # The user's own document is about to be written over, and nothing else
+        # here can bring it back: no copy, no change.
+        try:
+            copy, held = await asyncio.to_thread(keep_previous, place.path)
+        except OSError as exc:
+            return ToolResult.failure(
+                f"{place.shown} was not changed: Flow could not first keep a copy of "
+                f"it as it is ({exc.strerror or exc}). It may be open in Office, or "
+                "the disk may be full."
+            )
+        if held != expected.sha256:
+            await asyncio.to_thread(copy.unlink, missing_ok=True)
+            return _changed_meanwhile(place)
+        kept = copy
     try:
-        return await asyncio.to_thread(
+        landed = await asyncio.to_thread(
             atomic_write_bytes, place.path, data, expected=expected, root=place.root
         )
     except WriteConflictError:
-        return ToolResult.failure(
-            f"{place.shown} changed while Flow was writing it (perhaps it was "
-            "saved in Office), so it was not written. Read it again and retry."
-        )
+        return _changed_meanwhile(place)
     except PermissionError:
         return ToolResult.failure(
             f"{place.shown} could not be written: it may be open in Office. Ask "
@@ -95,6 +127,14 @@ async def _land(
         )
     except OSError as exc:
         return ToolResult.failure(f"{place.shown} could not be written: {exc}.")
+    return Landed(landed, kept)
+
+
+def _changed_meanwhile(place: Place) -> ToolResult:
+    return ToolResult.failure(
+        f"{place.shown} changed while Flow was writing it (perhaps it was "
+        "saved in Office), so it was not written. Read it again and retry."
+    )
 
 
 class OfficeReadTool(Tool):
@@ -220,8 +260,9 @@ class OfficeWriteTool(Tool):
         verb = "Replaced" if before.exists else "Made"
         return ToolResult(
             ok=True,
-            output=f"{verb} {place.shown} ({LABELS[kind]}, {len(data):,} bytes).",
-            wrote=(_written(place, landed),),
+            output=f"{verb} {place.shown} ({LABELS[kind]}, {len(data):,} bytes)."
+            f"{landed.note}",
+            wrote=(_written(place, landed.sha256),),
             details={"path": place.shown, "kind": kind, "bytes": len(data)},
         )
 
@@ -257,7 +298,9 @@ class OfficeEditTool(Tool):
             return ToolResult.failure(
                 f"office_edit changes Word (.docx) files. To change this "
                 f"{LABELS[kind]}, read it with office_read and write it again with "
-                "office_write, replace set to true."
+                "office_write, replace set to true. That makes the file anew from "
+                "its text: formulas, formatting, charts and pictures are lost, so "
+                "ask the user first, or write to a new file name."
             )
         if find is None and append is None:
             return ToolResult.failure("Give find and replace, or append, or both.")
@@ -314,8 +357,9 @@ class OfficeEditTool(Tool):
             done.append(f"added {appended} line{'s' if appended != 1 else ''}")
         return ToolResult(
             ok=True,
-            output=f"Changed {place.shown}: {' and '.join(done) or 'no change'}.",
-            wrote=(_written(place, landed),),
+            output=f"Changed {place.shown}: {' and '.join(done) or 'no change'}."
+            f"{landed.note}",
+            wrote=(_written(place, landed.sha256),),
             details={"path": place.shown, "replaced": count, "appended": appended},
         )
 

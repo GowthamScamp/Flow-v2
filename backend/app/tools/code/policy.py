@@ -38,6 +38,34 @@ class PolicyResult:
 # same case-insensitive rules. DOTALL prevents a newline from hiding a payload.
 _I = re.IGNORECASE | re.DOTALL
 
+#: ``git`` with whatever comes before its subcommand: ``git.exe -C web push`` and
+#: ``git -c user.name=x reset`` are a push and a reset. Each option is matched one
+#: way only, and only so many of them, so a long line cannot make this slow.
+_VALUE = r"(?:[^\s\"']|\"[^\"]*\"|'[^']*')+"
+_GIT = (
+    r"\bgit(?:\.exe)?(?:\s+(?:-c\s+"
+    + _VALUE
+    + r"|--(?:git-dir|work-tree|namespace|config-env|attr-source)\s+(?!-)"
+    + _VALUE
+    + r"|--[a-z][\w-]*(?:=\S*)?|-p)){0,8}\s+"
+)
+#: Switches between a program and what it is told to do: ``npm --prefix web ci``.
+_SWITCHES = (
+    r"(?:\s+(?:(?:--(?:prefix|cwd|dir|filter|workspace)|-[cw])\s+(?!-)"
+    + _VALUE
+    + r"|-[\w-]+(?:=\S+)?)){0,8}"
+)
+#: Package managers fetching something, however it is said.
+_FETCHES_PACKAGES = (
+    r"\b(?:pip3?|npm|pnpm|yarn|bun|cargo|go)" + _SWITCHES + r"\s+"
+    r"(?:install|add|download|get|ci|i|update|upgrade|exec|dlx|create)\b"
+    r"|\buv\s+(?:add|sync|lock|tool\s+install|pip\s+(?:install|sync|download))\b"
+    r"|\b(?:poetry|pdm|pipenv|pipx|gem|composer|conda|mamba|brew|apt|apt-get|dnf|yum"
+    r"|apk)" + _SWITCHES + r"\s+(?:add|install|sync|lock|update|upgrade|require)\b"
+    r"|\bdotnet\s+(?:add|restore|tool\s+install)\b"
+    r"|\b(?:npx|bunx|uvx|winget|choco)\b"
+)
+
 _DENY_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (
         re.compile(r"\brm\s+(-[a-z]*\s+)*(-rf|-fr|-r\s+-f)\s+/(\s|$)", _I),
@@ -122,6 +150,15 @@ _DENY_PATTERNS: list[tuple[re.Pattern[str], str]] = [
         "running a download directly in a shell",
     ),
     (
+        re.compile(
+            r"\b(?:iex|invoke-expression)\b[^\r\n]{0,300}(?:\.download(?:string|data)\b"
+            r"|\b(?:invoke-webrequest|iwr|invoke-restmethod|irm|curl|wget)\b)"
+            r"|\b(?:sh|bash|zsh|python3?)\s+(?:-c\s+)?[\"']?(?:<\(|\$\()\s*(?:curl|wget)\b",
+            _I,
+        ),
+        "running a download directly in a shell",
+    ),
+    (
         # Recursive deletes that climb out of the workspace or start at home.
         re.compile(
             r"\brm\s+(?:-[a-z]*\s+)*-[a-z]*r[a-z]*\s+(?:[^\r\n]*\s)?(?:\.\.(?:[\\/]|\s|$)|~)",
@@ -147,12 +184,34 @@ _DESTRUCTIVE_PATTERNS: list[tuple[re.Pattern[str], str]] = [
         "deletes Windows files/content",
     ),
     (re.compile(r"\b(move-item|rename-item)\b", _I), "moves/renames Windows files"),
-    (re.compile(r"\bgit\s+push\b", _I), "pushes to a remote"),
-    (re.compile(r"\bgit\s+reset\s+--hard\b", _I), "discards local changes"),
-    (re.compile(r"\bgit\s+clean\b", _I), "deletes untracked files"),
+    (re.compile(_GIT + r"push\b", _I), "pushes to a remote"),
     (
-        re.compile(r"\bgit\s+(?:checkout|restore)\s+--\s", _I),
+        re.compile(_GIT + r"reset\b[^\r\n;&|]{0,200}\s--hard\b", _I),
+        "discards local changes",
+    ),
+    (re.compile(_GIT + r"clean\b", _I), "deletes untracked files"),
+    (
+        re.compile(
+            _GIT + r"(?:checkout\b[^\r\n;&|]{0,200}\s(?:--\s|\.(?:\s|$)|-f\b|--force\b)"
+            # A commit and then a file: ``git checkout HEAD src/app.py``.
+            r"|checkout[ \t]+[^\s;&|<>-][^\s;&|<>]*[ \t]+(?!\d?>)[^\s;&|<>#-]"
+            r"|switch\b[^\r\n;&|]{0,200}\s(?:-f\b|--force\b|--discard-changes\b)"
+            # Taking a file back out of the index loses nothing by itself.
+            r"|restore\b(?:(?![^\r\n;&|]{0,200}\s--staged\b)"
+            r"|[^\r\n;&|]{0,200}\s(?:--worktree|-[a-z]*w[a-z]*)\b))",
+            _I,
+        ),
         "discards changes to files",
+    ),
+    (
+        re.compile(
+            _GIT + r"(?:stash\s+(?:drop|clear)\b|branch\s+(?:-d|--delete)\b"
+            r"|worktree\s+remove\b[^\r\n;&|]{0,200}\s(?:-f|--force)\b"
+            r"|update-ref\b[^\r\n;&|]{0,200}\s(?:-d|--stdin)\b"
+            r"|reflog\s+(?:expire|delete)\b|filter-branch\b)",
+            _I,
+        ),
+        "deletes stashed work, a branch or history",
     ),
     (re.compile(r"\bdd\b", _I), "raw disk write"),
     (
@@ -163,7 +222,7 @@ _DESTRUCTIVE_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\bmv\b", _I), "moves/overwrites files"),
     (re.compile(r"\b(npm|pnpm|yarn)\s+publish\b", _I), "publishes a package"),
     (
-        re.compile(r"\b(?:pip|python\s+-m\s+pip)\s+.*\buninstall\b", _I),
+        re.compile(r"\b(?:pip3?|python\s+-m\s+pip)\s+[^;&|]{0,200}\buninstall\b", _I),
         "uninstalls packages",
     ),
     (re.compile(r"\b(sudo|runas)\b", _I), "runs with elevated privileges"),
@@ -179,24 +238,26 @@ _DESTRUCTIVE_PATTERNS: list[tuple[re.Pattern[str], str]] = [
 
 _NETWORK_PATTERNS: list[re.Pattern[str]] = [
     re.compile(r"\b(curl|wget|invoke-webrequest|iwr|invoke-restmethod|irm)\b", _I),
-    re.compile(r"\b(git\s+(clone|fetch|pull|ls-remote)|ssh|scp|sftp|ftp|telnet)\b", _I),
+    re.compile(r"\b(ssh|scp|sftp|ftp|telnet)\b", _I),
     re.compile(
-        r"\b(pip|pip3|npm|pnpm|yarn|cargo|go)\s+(install|add|download|get)\b", _I
+        _GIT + r"(?:clone|fetch|pull|ls-remote|submodule\s+(?:add|update))\b", _I
     ),
-    re.compile(r"\bpython\s+-m\s+pip\s+(install|download)\b", _I),
-    re.compile(r"\b(npx|docker\s+(pull|login|push)|winget|choco)\b", _I),
+    re.compile(_FETCHES_PACKAGES, _I),
+    re.compile(r"\bdocker\s+(pull|login|push)\b", _I),
+    re.compile(
+        r"\b(?:bitsadmin|start-bitstransfer)\b|\bcertutil\b[^\r\n]*-urlcache\b"
+        r"|\.download(?:string|file|data)\b",
+        _I,
+    ),
 ]
 
-_PACKAGE_INSTALL_PATTERN = re.compile(
-    r"\b(?:pip|pip3|npm|pnpm|yarn|cargo|go)\s+(?:install|add|get)\b"
-    r"|\bpython\s+-m\s+pip\s+install\b"
-    r"|\b(?:npx|winget|choco)\b",
-    _I,
+_PACKAGE_INSTALL_PATTERN = re.compile(_FETCHES_PACKAGES, _I)
+_GIT_REMOTE_PATTERN = re.compile(
+    _GIT + r"(?:clone|fetch|pull|push|ls-remote|submodule\s+(?:add|update))\b", _I
 )
-_GIT_REMOTE_PATTERN = re.compile(r"\bgit\s+(?:clone|fetch|pull|push|ls-remote)\b", _I)
 _GIT_WRITE_PATTERN = re.compile(
-    r"\bgit\s+(?:add|commit|checkout|switch|reset|clean|merge|rebase|"
-    r"cherry-pick|revert|tag|stash|rm|mv)\b",
+    _GIT + r"(?:add|commit|checkout|switch|reset|clean|merge|rebase|"
+    r"cherry-pick|revert|restore|tag|stash|rm|mv)\b",
     _I,
 )
 _FILESYSTEM_DELETE_PATTERN = re.compile(
@@ -305,6 +366,9 @@ _NOWHERE = frozenset(
     {"/dev/null", "/dev/stderr", "/dev/stdin", "/dev/stdout", "nul", "$null"}
 )
 _DRIVE = re.compile(r"^[a-z]:(?:/|$)", re.IGNORECASE)
+#: ``C:..\\notes.txt`` is a path from the folder the command runs in, for all its
+#: drive letter.
+_FROM_HERE_ON_DRIVE = re.compile(r"^[a-z]:(?=\.\.?(?:/|$))", re.IGNORECASE)
 _GIT_BASH_DRIVE = re.compile(r"^/([a-z])(/.*)?$", re.IGNORECASE)
 _WRITES = frozenset({">", ">>", ">|", "&>", "&>>"})
 _VCS_PARTS = frozenset({".git", ".hg", ".svn"})
@@ -332,6 +396,7 @@ def _escapes(word: str, *, depth: int = 0, workspace: Path | None = None) -> boo
         return True
     if text.startswith("/") or _DRIVE.match(text):
         return not _inside_workspace(text, workspace)
+    text = _FROM_HERE_ON_DRIVE.sub("", text)
     for part in text.split("/"):
         if part == "..":
             depth -= 1
@@ -361,6 +426,30 @@ def _paths_in(words: Sequence[str]) -> Iterator[str]:
             yield word
         elif "=" in word:
             yield word.split("=", 1)[1]
+
+
+def _spelled_out(parsed: ParsedCommand) -> list[str]:
+    """Each command from its program on, as the shell starts it, quotes gone and
+    without the folder the program is in: ``"git" push``, ``git "push"`` and
+    ``"C:/Program Files/Git/cmd/git.exe" push`` are all a push."""
+
+    lines: list[str] = []
+    for item in parsed.commands:
+        words = list(item.words)
+        while words and _ASSIGNMENT.match(words[0]):
+            words.pop(0)
+        if words:
+            words[0] = re.split(r"[\\/]", words[0])[-1]
+        lines.append(" ".join(words))
+    return lines
+
+
+def _found(pattern: re.Pattern[str], text: str, lines: Sequence[str]) -> bool:
+    """Whether a rule is about this command: anywhere in it as written, or as one
+    of the programs it starts. Not anywhere in ``lines``: ``grep "rm" src`` only
+    looks for the word."""
+
+    return pattern.search(text) is not None or any(map(pattern.match, lines))
 
 
 def _parts(path: str) -> set[str]:
@@ -498,10 +587,11 @@ def evaluate_command(
     text = command.strip()
     if not text:
         return PolicyResult(Verdict.DENY, "empty command")
-    for pattern, why in _DENY_PATTERNS:
-        if pattern.search(text):
-            return PolicyResult(Verdict.DENY, f"blocked: {why}")
     parsed = parse_command(text)
+    lines = _spelled_out(parsed)
+    for pattern, why in _DENY_PATTERNS:
+        if _found(pattern, text, lines):
+            return PolicyResult(Verdict.DENY, f"blocked: {why}")
     refused = _refused_redirect(parsed, workspace)
     if refused:
         return PolicyResult(Verdict.DENY, f"blocked: {refused}")
@@ -525,7 +615,7 @@ def evaluate_command(
             always_ask=True,
         )
     for pattern, why in _DESTRUCTIVE_PATTERNS:
-        if pattern.search(text):
+        if _found(pattern, text, lines):
             return PolicyResult(Verdict.NEEDS_APPROVAL, f"destructive: {why}")
     if allowlist and not command_allowlisted(text, allowlist, workspace=workspace):
         return PolicyResult(
@@ -763,21 +853,23 @@ def command_requests_network(command: str) -> bool:
     as an isolation boundary.
     """
     text = command.strip()
-    return any(pattern.search(text) is not None for pattern in _NETWORK_PATTERNS)
+    lines = _spelled_out(parse_command(text))
+    return any(_found(pattern, text, lines) for pattern in _NETWORK_PATTERNS)
 
 
 def command_capabilities(command: str) -> tuple[str, ...]:
     """Return extra granular capabilities required by a shell command."""
     text = command.strip()
+    lines = _spelled_out(parse_command(text))
     capabilities: list[str] = []
-    if _PACKAGE_INSTALL_PATTERN.search(text):
+    if _found(_PACKAGE_INSTALL_PATTERN, text, lines):
         capabilities.append("package_installation")
-    if _GIT_REMOTE_PATTERN.search(text):
+    if _found(_GIT_REMOTE_PATTERN, text, lines):
         capabilities.append("git_remote")
-    elif _GIT_WRITE_PATTERN.search(text):
+    elif _found(_GIT_WRITE_PATTERN, text, lines):
         capabilities.append("git_write")
     elif re.search(r"\bgit\b", text, _I):
         capabilities.append("git_read")
-    if _FILESYSTEM_DELETE_PATTERN.search(text):
+    if _found(_FILESYSTEM_DELETE_PATTERN, text, lines):
         capabilities.append("filesystem_delete")
     return tuple(capabilities)

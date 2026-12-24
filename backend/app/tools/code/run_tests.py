@@ -30,6 +30,7 @@ from .policy import (
     review_detail,
     suggest_allow_prefix,
 )
+from .project_python import with_project_python
 
 DEFAULT_TIMEOUT_S = 300
 
@@ -127,6 +128,13 @@ class RunTestsTool(Tool):
             )
 
         workspace = Path(ctx.workspace_dir) if ctx.workspace_dir else None
+        # This computer's environment is of no use inside a container.
+        if (
+            workspace is not None
+            and ctx.sandbox.name == "local"
+            and looks_like_test_command(command)
+        ):
+            command = await asyncio.to_thread(with_project_python, command, workspace)
         policy = evaluate_command(command, workspace=workspace)
         if policy.verdict == Verdict.DENY:
             ctx.current_decision = "denied"
@@ -223,8 +231,8 @@ class RunTestsTool(Tool):
         if result.timed_out:
             return ToolResult.failure(f"tests timed out after {timeout_s}s\n{body}")
         header = f"tests exited with code {result.exit_code}"
-        if detected:
-            header += f" (ran {detected})"
+        if detected or command != raw:
+            header += f" (ran {command})"
         text = f"{header}\n{body}" if body else f"{header}\n(no output)"
         return (
             ToolResult.success(text)
@@ -242,9 +250,11 @@ def _int(value: Any, fallback: int) -> int:
         return fallback
 
 
+#: Python by its name, or as the project's own environment has it.
+_PYTHON = r"(?:(?:\./)?\.?venv[\\/](?:scripts|bin)[\\/])?python(?:\.exe)?"
 _TEST_COMMANDS = (
-    r"^(?:python(?:\.exe)?\s+-m\s+)?pytest(?:\s|$)",
-    r"^python(?:\.exe)?\s+run_tests\.py(?:\s|$)",
+    rf"^(?:{_PYTHON}\s+-m\s+)?pytest(?:\s|$)",
+    rf"^{_PYTHON}\s+run_tests\.py(?:\s|$)",
     r"^(?:npm|pnpm|yarn)\s+(?:run\s+)?test(?:\s|$)",
     r"^npx\s+(?:jest|vitest)(?:\s|$)",
     r"^go\s+test(?:\s|$)",

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from contextlib import closing
+from pathlib import Path
 
 import pytest
 
@@ -117,3 +118,24 @@ async def test_audit_prune_compacts_rotations_keeps_boundary_and_can_append(tmp_
     await log.record("after")
     assert [entry["event"] for entry in log.tail()] == ["boundary", "new", "after"]
     log.close()
+
+
+@pytest.mark.asyncio
+async def test_a_pinned_task_outlives_the_history_limit(tmp_path: Path) -> None:
+    """Pinned to be kept, then deleted after 90 quiet days with everything else."""
+
+    path = tmp_path / "pinned.db"
+    store = SessionStore(path)
+    pinned = await store.create_session("work", "keep this one")
+    plain = await store.create_session("work", "not this one")
+    assert await store.update_session(pinned, pinned_at=5.0)
+    with closing(sqlite3.connect(path)) as connection, connection:
+        connection.execute("UPDATE sessions SET updated_at=10")
+
+    assert await store.prune_older_than(1_000.0) == [plain]
+    assert await store.get_session(pinned) is not None
+
+    assert await store.update_session(pinned, pinned_at=None)
+    with closing(sqlite3.connect(path)) as connection, connection:
+        connection.execute("UPDATE sessions SET updated_at=10")
+    assert await store.prune_older_than(1_000.0) == [pinned]

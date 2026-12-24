@@ -970,6 +970,24 @@ class AccessGrantRecord(StrictModel):
         return self
 
 
+def https_or_loopback(url: str) -> bool:
+    """Whether ``url`` is encrypted, or never leaves this computer.
+
+    The host is compared, not the start of the address:
+    ``http://localhost.example.com`` and ``http://localhost@example.com`` begin
+    like this computer's and are not.
+    """
+
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+    except ValueError:
+        return False
+    if parts.scheme == "https":
+        return bool(host)
+    return parts.scheme == "http" and host in {"127.0.0.1", "localhost", "::1"}
+
+
 McpPermission = Literal["always", "ask", "block"]
 
 
@@ -1017,9 +1035,7 @@ class McpServerRecord(StrictModel):
     def reachable(self) -> McpServerRecord:
         if self.transport == "stdio" and not self.command.strip():
             raise ValueError("a stdio server needs a command")
-        if self.transport == "http" and not self.url.startswith(
-            ("https://", "http://127.0.0.1", "http://localhost")
-        ):
+        if self.transport == "http" and not https_or_loopback(self.url):
             raise ValueError("a remote server must be reached over https")
         if len(self.env) + len(self.secret_env) > 64:
             raise ValueError("at most 64 environment values")

@@ -52,6 +52,11 @@ class McpClosed(McpError):
     """The connection ended: the server exited or the network went away."""
 
 
+class SessionEnded(McpClosed):
+    """A remote server no longer knows the session (it restarted, or the
+    session ran out). It did nothing with the request: a new one may be tried."""
+
+
 def request(request_id: int, method: str, params: dict[str, Any] | None) -> Message:
     message: Message = {"jsonrpc": "2.0", "id": request_id, "method": method}
     if params is not None:
@@ -288,6 +293,7 @@ __all__ = [
     "McpTimeout",
     "McpTool",
     "Message",
+    "SessionEnded",
     "TextContent",
     "ToolHints",
     "decode",

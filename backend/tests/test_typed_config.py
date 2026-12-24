@@ -99,7 +99,9 @@ def test_server_rejects_bad_configuration_before_ready(tmp_path):
         capture_output=True,
         text=True,
         encoding="utf-8",
-        timeout=15,
+        # Generous: a cold start on a busy computer is slow, and only a server
+        # that wrongly keeps running would reach it.
+        timeout=60,
     )
     assert result.returncode == 2
     assert "LLM_TEMPERATURE" in result.stderr

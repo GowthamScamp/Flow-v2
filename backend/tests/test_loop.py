@@ -68,7 +68,8 @@ async def test_streaming_deltas_reconstruct_the_answer():
 
     streamed = "".join(e.delta for e in events if e.type == "text_delta")
     assert streamed  # the final answer streamed as deltas
-    assert streamed in (loop.history[-1].content or "")
+    said = "".join(m.content or "" for m in loop.history if m.role == "assistant")
+    assert streamed == said, "part of an answer was streamed and not kept, or kept only"
 
 
 @pytest.mark.asyncio
@@ -117,6 +118,7 @@ async def test_tool_messages_are_paired_with_their_assistant():
     await _collect(loop, "please echo")
 
     hist = loop.history
+    assert any(m.role == "tool" for m in hist), "nothing to pair"
     for i, m in enumerate(hist):
         if m.role != "tool":
             continue

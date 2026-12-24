@@ -1,6 +1,6 @@
 # backend/tests
 
-The backend's pytest suite, about 3,100 tests. It runs offline: models are scripted
+The backend's pytest suite, about 3,500 tests. It runs offline: models are scripted
 (`ollama_fakes.py`, `research_fakes.py`, recordings in `fixtures/llm/`), search is mocked, and
 `test_data_isolation.py` makes sure no test can touch real user data.
 

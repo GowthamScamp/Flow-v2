@@ -11,12 +11,18 @@ from __future__ import annotations
 
 import html
 import io
+import os
 import re
+import threading
 from dataclasses import dataclass, field
-from typing import Literal
+from pathlib import Path
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:
+    from docx.document import Document as DocxDocument
 
 BlockKind = Literal[
-    "heading", "paragraph", "bullet", "number", "quote", "code", "table"
+    "heading", "paragraph", "bullet", "number", "quote", "code", "table", "rule"
 ]
 
 
@@ -24,26 +30,38 @@ BlockKind = Literal[
 class Block:
     kind: BlockKind
     text: str = ""
+    #: A heading's level, or the number a numbered item was written with.
     level: int = 0
     rows: list[list[str]] = field(default_factory=list)
 
 
 _TABLE_RULE = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$")
-_NUMBERED = re.compile(r"^\s*\d+[.)]\s+")
+_NUMBERED = re.compile(r"^\s*(\d{1,9})[.)]\s+")
+_FENCE = re.compile(r"^(`{3,}|~{3,})")
+_RULE = re.compile(r"^(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$")
+#: Control characters a fetched page's text can carry. They print nothing, and
+#: a Word file may not hold one: a single one made the whole export fail.
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\ufffe\uffff]")
+_CELL_EDGE = re.compile(r"(?<!\\)\|")
 
 
 def _cells(line: str) -> list[str]:
     stripped = line.strip()
     if stripped.startswith("|"):
         stripped = stripped[1:]
-    if stripped.endswith("|"):
+    if stripped.endswith("|") and not stripped.endswith("\\|"):
         stripped = stripped[:-1]
-    return [cell.strip() for cell in stripped.split("|")]
+    # "\|" is a bar inside a cell, not the end of one.
+    return [cell.strip().replace("\\|", "|") for cell in _CELL_EDGE.split(stripped)]
+
+
+def _printable(text: str) -> str:
+    return _CONTROL.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))
 
 
 def parse_blocks(markdown: str) -> list[Block]:
     blocks: list[Block] = []
-    lines = markdown.splitlines()
+    lines = _printable(markdown).split("\n")
     index = 0
     paragraph: list[str] = []
 
@@ -57,11 +75,16 @@ def parse_blocks(markdown: str) -> list[Block]:
     while index < len(lines):
         raw = lines[index]
         stripped = raw.strip()
-        if stripped.startswith("```"):
+        fence = _FENCE.match(stripped)
+        if fence:
             flush()
             code: list[str] = []
             index += 1
-            while index < len(lines) and not lines[index].strip().startswith("```"):
+            # A longer fence holds shorter ones: a code sample in Markdown.
+            while index < len(lines) and not (
+                lines[index].strip().startswith(fence.group(1))
+                and not lines[index].strip().strip(fence.group(1)[0])
+            ):
                 code.append(lines[index])
                 index += 1
             blocks.append(Block("code", "\n".join(code)))
@@ -89,17 +112,32 @@ def parse_blocks(markdown: str) -> list[Block]:
             blocks.append(
                 Block("heading", heading.group(2).strip(), len(heading.group(1)))
             )
+        elif _RULE.match(stripped):
+            flush()
+            blocks.append(Block("rule"))
         elif stripped.startswith(("- ", "* ", "+ ")):
             flush()
             blocks.append(Block("bullet", stripped[2:].strip()))
-        elif _NUMBERED.match(stripped):
+        elif numbered := _NUMBERED.match(stripped):
             flush()
-            blocks.append(Block("number", _NUMBERED.sub("", stripped, count=1)))
+            blocks.append(
+                Block("number", stripped[numbered.end() :], int(numbered.group(1)))
+            )
         elif stripped.startswith(">"):
             flush()
             blocks.append(Block("quote", stripped.lstrip("> ").strip()))
         elif not stripped:
             flush()
+        elif (
+            raw[:1] in " \t"
+            and not paragraph
+            and index
+            and lines[index - 1].strip()
+            and blocks
+            and blocks[-1].kind in {"bullet", "number"}
+        ):
+            # The rest of a list item, wrapped onto its own indented line.
+            blocks[-1].text += f" {stripped}"
         else:
             paragraph.append(stripped)
         index += 1
@@ -116,14 +154,23 @@ class Span:
     link: str | None = None
 
 
-_LINK = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
+#: An address may hold one pair of brackets: .../wiki/Mercury_(planet).
+_ADDRESS = r"https?://(?:[^\s()]|\([^\s()]*\))+"
+_LINK = re.compile(rf"!?\[([^\]]+)\]\(({_ADDRESS})\)")
+#: Emphasis touches its words, so "5 * 3 and 4 * 2" is arithmetic, not italics.
 _INLINE = re.compile(
     r"(`[^`]+`)"
-    r"|(\*\*[^*]+\*\*)"
-    r"|(\*[^*]+\*)"
-    r"|(\[[^\]]+\]\(https?://[^)\s]+\))"
+    r"|((?<!\\)\*\*(?!\s)[^*]+(?<!\s)\*\*)"
+    r"|((?<![\\*\w])\*(?![\s*])[^*]+(?<!\s)\*(?![*\w]))"
+    rf"|(!?\[[^\]]+\]\({_ADDRESS}\))"
     r"|(<https?://[^>\s]+>)"
 )
+#: Characters Markdown needs escaped in plain text; the mark is not for reading.
+_ESCAPED = re.compile(r"\\([*_#$~<>`|])")
+
+
+def _unescaped(text: str) -> str:
+    return _ESCAPED.sub(r"\1", text)
 
 
 def parse_inline(text: str) -> list[Span]:
@@ -131,15 +178,15 @@ def parse_inline(text: str) -> list[Span]:
     position = 0
     for match in _INLINE.finditer(text):
         if match.start() > position:
-            spans.append(Span(text[position : match.start()]))
+            spans.append(Span(_unescaped(text[position : match.start()])))
         token = match.group(0)
         if token.startswith("`"):
             spans.append(Span(token[1:-1], code=True))
         elif token.startswith("**"):
-            spans.append(Span(token[2:-2], bold=True))
+            spans.append(Span(_unescaped(token[2:-2]), bold=True))
         elif token.startswith("*"):
-            spans.append(Span(token[1:-1], italic=True))
-        elif token.startswith("["):
+            spans.append(Span(_unescaped(token[1:-1]), italic=True))
+        elif token.startswith(("[", "![")):
             link = _LINK.match(token)
             spans.append(
                 Span(link.group(1), link=link.group(2)) if link else Span(token)
@@ -149,7 +196,7 @@ def parse_inline(text: str) -> list[Span]:
             spans.append(Span(url, link=url))
         position = match.end()
     if position < len(text):
-        spans.append(Span(text[position:]))
+        spans.append(Span(_unescaped(text[position:])))
     return spans
 
 
@@ -181,7 +228,9 @@ def markdown_to_html(title: str, markdown: str) -> str:
             out.append(f"</{open_list}>")
             open_list = None
         if wanted and open_list != wanted:
-            out.append(f"<{wanted}>")
+            # A list that goes on after a paragraph or a sub-list keeps count.
+            start = f' start="{block.level}"' if block.level > 1 else ""
+            out.append(f"<{wanted}{start}>")
             open_list = wanted
         if block.kind == "heading":
             level = min(block.level, 4)
@@ -192,6 +241,8 @@ def markdown_to_html(title: str, markdown: str) -> str:
             out.append(f"<li>{_inline_html(block.text)}</li>")
         elif block.kind == "quote":
             out.append(f"<blockquote>{_inline_html(block.text)}</blockquote>")
+        elif block.kind == "rule":
+            out.append("<hr>")
         elif block.kind == "code":
             out.append(f"<pre><code>{html.escape(block.text)}</code></pre>")
         elif block.kind == "table":
@@ -215,6 +266,8 @@ def markdown_to_html(title: str, markdown: str) -> str:
         f"{html.escape(title)}</title>\n"
         "<style>body{max-width:860px;margin:48px auto;padding:0 28px;"
         "color:#202124;font:16px/1.65 system-ui,sans-serif}"
+        # Arabic and Hebrew read from the right without the page saying so.
+        "h1,h2,h3,h4,p,li,td,th,blockquote{unicode-bidi:plaintext;text-align:start}"
         "h1,h2,h3,h4{line-height:1.25;margin-top:1.7em}h1{font-size:2.1em}"
         "h2{border-bottom:1px solid #ddd;padding-bottom:.25em}"
         "pre{overflow:auto;border-radius:8px;padding:16px;"
@@ -232,16 +285,146 @@ def markdown_to_html(title: str, markdown: str) -> str:
 # -- PDF -------------------------------------------------------------------------
 
 
+#: The PDF's own fonts (Helvetica, Courier) hold Western European letters. The
+#: rest is drawn with a font of this computer that has it, embedded in the
+#: file; only then with words or a "?". A report's "p \u2264 0.05" used to become
+#: "p ? 0.05", and one in Hindi or Russian was all question marks.
+_FONT_FILES = (
+    "arial.ttf",
+    "seguisym.ttf",
+    "Nirmala.ttc",
+    "Nirmala.ttf",
+    "LeelawUI.ttf",
+    "malgun.ttf",
+    "msyh.ttc",
+    "simsun.ttc",
+    "msgothic.ttc",
+    "ebrima.ttf",
+    "truetype/dejavu/DejaVuSans.ttf",
+    "truetype/noto/NotoSans-Regular.ttf",
+    "truetype/noto/NotoSansDevanagari-Regular.ttf",
+    "truetype/noto/NotoSansTamil-Regular.ttf",
+    "truetype/noto/NotoSansArabic-Regular.ttf",
+    "truetype/droid/DroidSansFallbackFull.ttf",
+    "truetype/wqy/wqy-zenhei.ttc",
+)
+#: The same character in the built-in fonts.
+_SAME = str.maketrans(
+    {
+        "\u2010": "-",
+        "\u2011": "-",
+        "\u03bc": "\u00b5",
+        "\u202f": "\u00a0",
+        "\u2007": "\u00a0",
+        **dict.fromkeys("\u2002\u2003\u2004\u2005\u2006\u2008\u2009\u200a", " "),
+        **dict.fromkeys("\u200b\u2060\ufeff\u200e\u200f"),
+    }
+)
+#: In words, where no font here draws it.
+_SPELLED = {
+    "\u2212": "-",
+    "\u2264": "<=",
+    "\u2265": ">=",
+    "\u2260": "!=",
+    "\u2248": "~",
+    "\u2192": "->",
+    "\u2190": "<-",
+    "\u21d2": "=>",
+    "\u221e": "infinity",
+    "\u221a": "sqrt",
+    "\u2032": "'",
+    "\u2033": '"',
+    "\u03b1": "alpha",
+    "\u03b2": "beta",
+    "\u03b3": "gamma",
+    "\u03b4": "delta",
+    "\u03bb": "lambda",
+    "\u03c0": "pi",
+    "\u03c3": "sigma",
+    "\u0394": "Delta",
+    "\u03a9": "Ohm",
+}
+_font_lock = threading.Lock()
+#: Each font file tried so far: its registered name and glyphs, or None.
+_fonts: dict[str, tuple[str, frozenset[int]] | None] = {}
+
+
+def _font_folder() -> Path:
+    if os.name == "nt":
+        return Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
+    return Path("/usr/share/fonts")
+
+
+def _load_font(file: str) -> tuple[str, frozenset[int]] | None:
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFError, TTFont
+
+    path = _font_folder() / file
+    if not path.is_file():
+        return None
+    name = "Flow" + re.sub(r"\W", "", path.stem)
+    try:
+        font = TTFont(name, str(path))
+    except (TTFError, OSError, ValueError, KeyError):
+        return None
+    pdfmetrics.registerFont(font)
+    # Bold and italic text in these scripts is drawn upright.
+    pdfmetrics.registerFontFamily(name, name, name, name, name)
+    return name, frozenset(font.face.charToGlyph)
+
+
+def _font_with(char: str) -> str | None:
+    """The registered font of this computer that can draw ``char``."""
+
+    for file in _FONT_FILES:
+        with _font_lock:
+            if file not in _fonts:
+                _fonts[file] = _load_font(file)
+            font = _fonts[file]
+        if font is not None and ord(char) in font[1]:
+            return font[0]
+    return None
+
+
+def _built_in(char: str) -> bool:
+    try:
+        char.encode("cp1252")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def _pdf_text(value: str) -> str:
-    # Built-in Helvetica/Courier are deterministic in packaged builds. Replace
-    # unsupported glyphs instead of rendering black boxes.
-    return value.replace("\u2011", "-").encode("cp1252", "replace").decode("cp1252")
+    """``value`` as markup for a PDF paragraph, each run in a font that has it."""
+
+    parts: list[str] = []
+    run: list[str] = []
+    current: str | None = None
+
+    def flush() -> None:
+        if run:
+            text = html.escape("".join(run))
+            parts.append(
+                f'<font face="{current}">{text}</font>' if current is not None else text
+            )
+            run.clear()
+
+    for char in _printable(value).translate(_SAME):
+        font = None if _built_in(char) else _font_with(char)
+        if font is None and not _built_in(char):
+            char = _SPELLED.get(char, "?")
+        if font != current:
+            flush()
+            current = font
+        run.append(char)
+    flush()
+    return "".join(parts)
 
 
 def _inline_pdf(text: str) -> str:
     parts = []
     for span in parse_inline(text):
-        value = html.escape(_pdf_text(span.text))
+        value = _pdf_text(span.text)
         if span.code:
             value = f'<font face="Courier">{value}</font>'
         if span.bold:
@@ -255,6 +438,18 @@ def _inline_pdf(text: str) -> str:
     return "".join(parts)
 
 
+#: Scripts whose letters join, stack or run from the right. reportlab draws
+#: letters one after the other, so they come out separated or out of order.
+_NEEDS_SHAPING = re.compile("[\u0590-\u08ff\u0900-\u0dff\ufb1d-\ufefc]")
+_SHAPING_NOTE = (
+    "A PDF from Flow cannot join or order the letters of Arabic, Hebrew and "
+    "Indian scripts. To read those parts as written, export the report to Word "
+    "or HTML."
+)
+#: Characters of the code font that fit between the margins.
+_CODE_COLUMNS = 94
+
+
 def render_pdf(title: str, markdown: str) -> bytes:
     """Render a paginated PDF report with safe built-in fonts."""
     from reportlab.lib import colors
@@ -265,12 +460,13 @@ def render_pdf(title: str, markdown: str) -> bytes:
     from reportlab.platypus import (
         BaseDocTemplate,
         Flowable,
+        HRFlowable,
         Paragraph,
-        Preformatted,
         SimpleDocTemplate,
         Spacer,
         Table,
         TableStyle,
+        XPreformatted,
     )
 
     output = io.BytesIO()
@@ -281,7 +477,7 @@ def render_pdf(title: str, markdown: str) -> bytes:
         leftMargin=20 * mm,
         topMargin=20 * mm,
         bottomMargin=18 * mm,
-        title=title,
+        title=_printable(title),
         author="Flow",
     )
     styles = getSampleStyleSheet()
@@ -328,15 +524,21 @@ def render_pdf(title: str, markdown: str) -> bytes:
     )
     headings = {1: styles["Heading1"], 2: styles["Heading2"], 3: styles["Heading3"]}
     story: list[Flowable] = [
-        Paragraph(html.escape(_pdf_text(title)), title_style),
+        Paragraph(_pdf_text(title), title_style),
         Spacer(1, 3 * mm),
     ]
+    if _NEEDS_SHAPING.search(f"{title}\n{markdown}"):
+        story.append(Paragraph(f"<i>{_SHAPING_NOTE}</i>", quote))
     width = A4[0] - 40 * mm
     number = 0
     for block in parse_blocks(markdown):
         if block.kind != "number":
             number = 0
-        if block.kind == "heading":
+        if block.kind == "rule":
+            story.append(
+                HRFlowable(width="100%", color=colors.HexColor("#d8d8de"), spaceAfter=7)
+            )
+        elif block.kind == "heading":
             story.append(
                 Paragraph(
                     _inline_pdf(block.text),
@@ -348,19 +550,33 @@ def render_pdf(title: str, markdown: str) -> bytes:
         elif block.kind == "bullet":
             story.append(Paragraph("• " + _inline_pdf(block.text), body))
         elif block.kind == "number":
-            number += 1
+            # A list that goes on after a paragraph or a sub-list keeps count.
+            number = number + 1 if number else block.level
             story.append(Paragraph(f"{number}. " + _inline_pdf(block.text), body))
         elif block.kind == "quote":
             story.append(Paragraph(_inline_pdf(block.text), quote))
         elif block.kind == "code":
-            story.append(Preformatted(_pdf_text(block.text), code_style))
+            # Long lines wrap: past the margin they were cut off the page.
+            wrapped = "\n".join(
+                line[at : at + _CODE_COLUMNS]
+                for line in block.text.expandtabs(4).split("\n")
+                for at in range(0, max(1, len(line)), _CODE_COLUMNS)
+            )
+            story.append(XPreformatted(_pdf_text(wrapped), code_style))
         elif block.kind == "table":
             columns = max(len(row) for row in block.rows)
             data = [
                 [Paragraph(_inline_pdf(value), cell) for value in row]
                 for row in block.rows
             ]
-            table = Table(data, colWidths=[width / columns] * columns, repeatRows=1)
+            table = Table(
+                data,
+                colWidths=[width / columns] * columns,
+                repeatRows=1,
+                # A row taller than a page goes on to the next one; without
+                # this the whole export failed.
+                splitInRow=1,
+            )
             table.setStyle(
                 TableStyle(
                     [
@@ -394,9 +610,13 @@ def render_docx(title: str, markdown: str) -> bytes:
     """A Word document with real headings, lists and tables."""
 
     from docx import Document
-    from docx.shared import Pt
+    from docx.opc.constants import RELATIONSHIP_TYPE
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    from docx.shared import Pt, RGBColor
     from docx.text.paragraph import Paragraph as DocxParagraph
 
+    title = _printable(title)
     document = Document()
     document.core_properties.title = title[:255]
     document.core_properties.author = "Flow"
@@ -412,16 +632,39 @@ def render_docx(title: str, markdown: str) -> bytes:
                 run.font.size = Pt(9)
             if span.link:
                 run.underline = True
+                run.font.color.rgb = RGBColor(0x4F, 0x46, 0xB8)
+                # A real link: underlined words alone lost the address.
+                link = OxmlElement("w:hyperlink")
+                link.set(
+                    qn("r:id"),
+                    paragraph.part.relate_to(
+                        span.link, RELATIONSHIP_TYPE.HYPERLINK, is_external=True
+                    ),
+                )
+                run._r.addprevious(link)
+                link.append(run._r)
 
+    previous = ""
+    numbering: int | None = None
     for block in parse_blocks(markdown):
+        if block.kind == "number" and previous != "number":
+            numbering = _numbered_list(document, block.level)
+        previous = block.kind
         if block.kind == "heading":
-            document.add_heading(block.text, level=min(max(block.level, 1), 4))
+            add_runs(
+                document.add_heading("", level=min(max(block.level, 1), 4)), block.text
+            )
         elif block.kind == "paragraph":
             add_runs(document.add_paragraph(), block.text)
         elif block.kind == "bullet":
             add_runs(document.add_paragraph(style="List Bullet"), block.text)
         elif block.kind == "number":
-            add_runs(document.add_paragraph(style="List Number"), block.text)
+            item = document.add_paragraph(style="List Number")
+            if numbering is not None:
+                properties = item._p.get_or_add_pPr().get_or_add_numPr()
+                properties.get_or_add_ilvl().val = 0
+                properties.get_or_add_numId().val = numbering
+            add_runs(item, block.text)
         elif block.kind == "quote":
             add_runs(document.add_paragraph(style="Quote"), block.text)
         elif block.kind == "code":
@@ -444,6 +687,26 @@ def render_docx(title: str, markdown: str) -> bytes:
     output = io.BytesIO()
     document.save(output)
     return output.getvalue()
+
+
+def _numbered_list(document: DocxDocument, start: int) -> int | None:
+    """A numbering of its own for one list, from ``start``. Word counts every
+    "List Number" paragraph of a document as one list, so a second list went
+    on from where the first had ended."""
+
+    style = document.styles["List Number"].element
+    properties = style.pPr.numPr if style.pPr is not None else None
+    if properties is None or properties.numId is None:
+        return None
+    numbering = document.part.numbering_part.element
+    shared = next(
+        (item for item in numbering.num_lst if item.numId == properties.numId.val), None
+    )
+    if shared is None:
+        return None
+    own = numbering.add_num(shared.abstractNumId.val)
+    own.add_lvlOverride(ilvl=0).add_startOverride(start)
+    return int(own.numId)
 
 
 # -- citations, for reference managers (Zotero, EndNote, Mendeley...) -----------
@@ -487,9 +750,11 @@ def listed_sources(markdown: str) -> list[CitedSource]:
     """The sources a report lists under its "## Sources" heading, as the
     pipeline writes them: ``[n] Title — details. <url>``."""
 
-    match = _SOURCES_HEADING.search(markdown)
-    if match is None:
+    # The last one: a small model sometimes writes a list of its own first.
+    headings = list(_SOURCES_HEADING.finditer(markdown))
+    if not headings:
         return []
+    match = headings[-1]
     sources: list[CitedSource] = []
     for line in markdown[match.end() :].splitlines():
         if line.startswith("#"):

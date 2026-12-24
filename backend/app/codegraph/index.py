@@ -19,7 +19,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
+import posixpath
 import re
 import sqlite3
 import subprocess
@@ -35,8 +37,13 @@ from typing import Any, TypeAlias
 import networkx as nx
 
 from ..file_security import ensure_private_directory
+from ..sandbox.git_reading import reading_environment
 from ..sandbox.process import scrubbed_environment
-from ..tools.code.workspace_files import iter_workspace_files
+from ..tools.code.workspace_files import (
+    SKIP_DIRS,
+    _ignore_spec,
+    iter_workspace_files,
+)
 from .extract import (
     MAX_REFERENCE_LINES,
     FileOutline,
@@ -48,13 +55,24 @@ from .extract import (
 )
 from .project import ProjectConfig, is_project_config
 
+_log = logging.getLogger(__name__)
+
 #: The workspace graph: node ids are strings, attributes are plain data.
 CodeGraph: TypeAlias = "nx.DiGraph[str]"
 
 #: Bump whenever extraction output changes: stored outlines are then re-parsed.
-INDEX_VERSION = 3
+INDEX_VERSION = 4
 MAX_INDEX_FILES = 40_000
 MAX_FILE_BYTES = 1_500_000
+#: Outlines are kept as they are read, this many at a time, so a first index
+#: stopped partway (Flow closed) carries on from there the next time.
+_SAVE_EVERY = 500
+#: With more files than this changed at once (a branch switch), or this share of
+#: the workspace, the whole graph is linked again: it is quicker than one by one.
+_RELINK_ABOVE = 100
+_RELINK_SHARE = 0.1
+#: SQLite's primary codes for a file that is damaged, or not a database at all.
+_DAMAGED = frozenset({sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB})
 
 _TEST_FILE = re.compile(
     r"(^|/)([\w-]+[_-])?(tests?|specs?)/"
@@ -101,6 +119,18 @@ def symbol_id(path: str, qualname: str) -> str:
 
 def dir_id(path: str) -> str:
     return f"dir:{path or '.'}"
+
+
+def _nearest_root(path: str) -> tuple[int, str]:
+    return path.count("/"), path
+
+
+class BuildStopped(Exception):
+    """The build was told to stop (Flow is closing, the workspace was let go)."""
+
+
+def _damaged(error: sqlite3.Error) -> bool:
+    return (getattr(error, "sqlite_errorcode", 0) & 0xFF) in _DAMAGED
 
 
 def is_test_path(path: str) -> bool:
@@ -153,7 +183,11 @@ def _display_names(
 
 
 class WorkspaceIndex:
-    """One workspace's outlines and graph. Thread-safe for one writer."""
+    """One workspace's outlines and graph.
+
+    Thread-safe: ``build`` and ``update_files`` take turns, so an edit seen while
+    a build runs is applied after it rather than overwritten by what it read.
+    """
 
     def __init__(self, root: Path, data_dir: Path) -> None:
         self.root = root.resolve()
@@ -161,6 +195,8 @@ class WorkspaceIndex:
         ensure_private_directory(data_dir)
         self._db_path = data_dir / "index.db"
         self._lock = threading.RLock()
+        self._writer = threading.Lock()
+        self._stop_build = threading.Event()
         self.outlines: dict[str, FileOutline] = {}
         self.graph: CodeGraph = nx.DiGraph()
         self.version = 0
@@ -173,18 +209,47 @@ class WorkspaceIndex:
         self._files_by_suffix: dict[str, set[str]] = defaultdict(set)
         self._code_dirs: set[str] = set()
         self._imports: dict[str, _Imports] = {}
+        #: Each file's own nodes, so taking one out does not search them all.
+        self._nodes_of: dict[str, list[str]] = {}
         self._snapshot: CodeGraph | None = None
         self._snapshot_version = -1
+        self._stats: dict[str, Any] | None = None
+        self._stats_version = -1
         self._init_db()
 
     # -- persistence ----------------------------------------------------------
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self._db_path, timeout=10.0)
-        conn.execute("PRAGMA journal_mode=WAL")
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+        except sqlite3.Error:
+            # Left open, a damaged file could not be removed on Windows.
+            conn.close()
+            raise
         return conn
 
     def _init_db(self) -> None:
+        """Open the stored index, starting it again when it is damaged.
+
+        It is only a cache of the workspace's own files. A damaged one (a power
+        cut, a full disk) used to leave the workspace without a graph for good.
+        """
+
+        try:
+            self._create_tables()
+        except sqlite3.DatabaseError as exc:
+            if not _damaged(exc):
+                raise
+            self._start_again(exc)
+
+    def _start_again(self, cause: sqlite3.Error) -> None:
+        _log.warning("The stored code graph was damaged and is built again: %s", cause)
+        for suffix in ("", "-wal", "-shm"):
+            Path(f"{self._db_path}{suffix}").unlink(missing_ok=True)
+        self._create_tables()
+
+    def _create_tables(self) -> None:
         with closing(self._connect()) as conn, conn:
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)"
@@ -204,16 +269,45 @@ class WorkspaceIndex:
 
     def _load_stored(self) -> dict[str, tuple[str, float, int, FileOutline]]:
         stored: dict[str, tuple[str, float, int, FileOutline]] = {}
-        with closing(self._connect()) as conn:
-            for path, sha, mtime, size, payload in conn.execute(
-                "SELECT path, sha, mtime, size, outline FROM files"
-            ):
-                try:
-                    outline = outline_from_json(json.loads(payload))
-                except (KeyError, TypeError, ValueError):
-                    continue
-                stored[path] = (sha, float(mtime), int(size), outline)
+        try:
+            with closing(self._connect()) as conn:
+                for path, sha, mtime, size, payload in conn.execute(
+                    "SELECT path, sha, mtime, size, outline FROM files"
+                ):
+                    try:
+                        outline = outline_from_json(json.loads(payload))
+                    except (KeyError, TypeError, ValueError):
+                        continue
+                    stored[path] = (sha, float(mtime), int(size), outline)
+        except sqlite3.DatabaseError as exc:
+            if not _damaged(exc):
+                raise
+            self._start_again(exc)
+            return {}
         return stored
+
+    def _save(
+        self,
+        writes: list[tuple[str, str, float, int, str]],
+        deletes: Iterable[str] = (),
+    ) -> None:
+        """Store outlines for the next start. One that cannot be stored (a full
+        disk) is read again then; the graph in memory does not depend on it."""
+
+        try:
+            with closing(self._connect()) as conn, conn:
+                conn.executemany(
+                    "INSERT OR REPLACE INTO files(path, sha, mtime, size, outline) "
+                    "VALUES (?,?,?,?,?)",
+                    writes,
+                )
+                conn.executemany(
+                    "DELETE FROM files WHERE path=?", [(path,) for path in deletes]
+                )
+        except sqlite3.Error as exc:
+            _log.warning("Could not store the code graph: %s", exc)
+            if _damaged(exc):
+                self._start_again(exc)
 
     @staticmethod
     def _payload(outline: FileOutline) -> str:
@@ -240,9 +334,23 @@ class WorkspaceIndex:
                 break
         return files, configs
 
-    def build(self, progress: ProgressCallback | None = None) -> None:
-        """Index everything, reusing stored outlines whose files did not change."""
+    def stop_build(self) -> None:
+        """Have a running build end soon; what it has read so far is kept."""
 
+        self._stop_build.set()
+
+    def build(self, progress: ProgressCallback | None = None) -> None:
+        """Index everything, reusing stored outlines whose files did not change.
+
+        Raises ``BuildStopped`` when ``stop_build`` was called meanwhile.
+        """
+
+        # Before its turn comes: told to stop while it waits, it must not start.
+        stop = self._stop_build = threading.Event()
+        with self._writer:
+            self._build(progress, stop)
+
+    def _build(self, progress: ProgressCallback | None, stop: threading.Event) -> None:
         started = time.perf_counter()
         files, configs = self._scan()
         stored = self._load_stored()
@@ -250,6 +358,9 @@ class WorkspaceIndex:
         writes: list[tuple[str, str, float, int, str]] = []
         total = len(files)
         for done, path in enumerate(files, start=1):
+            if stop.is_set():
+                self._save(writes)
+                raise BuildStopped
             relative = self._relative(path)
             try:
                 stat = path.stat()
@@ -272,16 +383,12 @@ class WorkspaceIndex:
                 writes.append(
                     (relative, sha, stat.st_mtime, stat.st_size, self._payload(outline))
                 )
+            if len(writes) >= _SAVE_EVERY:
+                self._save(writes)
+                writes = []
             if progress and (done % 200 == 0 or done == total):
                 progress(BuildProgress("parsing", done, total))
-        with closing(self._connect()) as conn, conn:
-            conn.executemany(
-                "INSERT OR REPLACE INTO files(path, sha, mtime, size, outline) "
-                "VALUES (?,?,?,?,?)",
-                writes,
-            )
-            removed = set(stored) - set(outlines)
-            conn.executemany("DELETE FROM files WHERE path=?", [(p,) for p in removed])
+        self._save(writes, set(stored) - set(outlines))
         churn = self._git_churn()
         project = ProjectConfig.load(self.root, configs)
         if progress:
@@ -304,14 +411,28 @@ class WorkspaceIndex:
             return {}
         try:
             done = subprocess.run(
-                ["git", "log", "-n", "1000", "--name-only", "--format="],
+                [
+                    "git",
+                    # Names as they are: quoted, one with an accent matched no file.
+                    "-c",
+                    "core.quotePath=false",
+                    "log",
+                    "-n",
+                    "1000",
+                    "--name-only",
+                    # Looking for renames reads the files themselves, which a
+                    # partial clone does not have.
+                    "--no-renames",
+                    "--format=",
+                ],
                 cwd=self.root,
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
                 timeout=30,
-                env=scrubbed_environment(),
+                # Reading history must run nothing the repository names.
+                env=reading_environment("git", self.root, scrubbed_environment()),
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 check=False,
             )
@@ -325,9 +446,65 @@ class WorkspaceIndex:
 
     # -- incremental ----------------------------------------------------------
 
-    def update_files(self, paths: Iterable[Path]) -> set[str]:
-        """Re-index changed or deleted files; returns the relative paths touched."""
+    def has_folder(self, relative: str) -> bool:
+        """Whether the graph holds files under this folder."""
 
+        return self.graph.has_node(dir_id(relative))
+
+    def _left_out(
+        self, relative: str, specs: dict[str, Any], *, folder: bool = False
+    ) -> bool:
+        """Whether a full scan would pass this path over: a dependency or build
+        folder, or something ``.gitignore`` names."""
+
+        parts = PurePosixPath(relative).parts
+        if any(part in SKIP_DIRS for part in (parts if folder else parts[:-1])):
+            return True
+        for depth in range(len(parts)):
+            above = "/".join(parts[:depth])
+            if above not in specs:
+                specs[above] = _ignore_spec(self.root / above)
+            spec = specs[above]
+            inside = "/".join(parts[depth:]) + ("/" if folder else "")
+            if spec is not None and spec.match_file(inside):
+                return True
+        return False
+
+    def _files_meant(self, paths: Iterable[Path]) -> list[Path]:
+        """The files a set of changed paths stands for.
+
+        Renaming, moving or deleting a folder is reported as the folder alone, so
+        it stands for the files now in it and the ones the graph had there. What a
+        full scan leaves out stays out.
+        """
+
+        found: dict[Path, None] = {}
+        specs: dict[str, Any] = {}
+        for path in paths:
+            try:
+                relative = self._relative(path.resolve())
+            except (OSError, ValueError):
+                continue
+            if language_of(path.name) is not None or is_project_config(path.name):
+                if relative in self.outlines or not self._left_out(relative, specs):
+                    found[path] = None
+                continue
+            prefix = f"{relative}/"
+            for known in [p for p in list(self.outlines) if p.startswith(prefix)]:
+                found[self.root / known] = None
+            if path.is_dir() and not self._left_out(relative, specs, folder=True):
+                for inside in iter_workspace_files(path, self.root):
+                    found[inside] = None
+        return list(found)
+
+    def update_files(self, paths: Iterable[Path]) -> set[str]:
+        """Re-index changed or deleted files and folders; returns the relative
+        paths of the files touched."""
+
+        with self._writer:
+            return self._update_files(self._files_meant(paths))
+
+    def _update_files(self, paths: list[Path]) -> set[str]:
         touched: set[str] = set()
         writes: list[tuple[str, str, float, int, str]] = []
         deletes: list[str] = []
@@ -370,15 +547,7 @@ class WorkspaceIndex:
         if not touched:
             return touched
         if writes or deletes:
-            with closing(self._connect()) as conn, conn:
-                conn.executemany(
-                    "INSERT OR REPLACE INTO files(path, sha, mtime, size, outline) "
-                    "VALUES (?,?,?,?,?)",
-                    writes,
-                )
-                conn.executemany(
-                    "DELETE FROM files WHERE path=?", [(p,) for p in deletes]
-                )
+            self._save(writes, deletes)
         with self._lock:
             names: set[str] = set()
             for relative, fresh in new_outlines.items():
@@ -393,6 +562,10 @@ class WorkspaceIndex:
             if configs_changed:
                 # What every bare import means may have changed: relink it all.
                 self.project = ProjectConfig.load(self.root, sorted(self._config_files))
+                self._rebuild_graph()
+            elif len(new_outlines) > max(
+                _RELINK_ABOVE, len(self.outlines) * _RELINK_SHARE
+            ):
                 self._rebuild_graph()
             else:
                 self._apply_incremental(set(new_outlines), names)
@@ -417,7 +590,12 @@ class WorkspaceIndex:
                 module = module[: -len(".__init__")]
             parts = module.split(".")
             for start in range(len(parts)):
-                self._python_modules.setdefault(".".join(parts[start:]), path)
+                name = ".".join(parts[start:])
+                held = self._python_modules.get(name)
+                # Two files may answer to one name. Which one is taken must not
+                # depend on the order they were read in.
+                if held is None or _nearest_root(path) < _nearest_root(held):
+                    self._python_modules[name] = path
         parts = path.split("/")
         for start in range(len(parts)):
             self._files_by_suffix["/".join(parts[start:])].add(path)
@@ -443,8 +621,10 @@ class WorkspaceIndex:
             generated=is_generated_path(path),
         )
         g.add_edge(dir_id(directory), file_id(path), kind="contains")
+        own = self._nodes_of[path] = [file_id(path)]
         for symbol in outline.symbols:
             sid = symbol_id(path, symbol.qualname)
+            own.append(sid)
             g.add_node(
                 sid,
                 kind=symbol.kind,
@@ -564,7 +744,7 @@ class WorkspaceIndex:
             )
             return f"pkg:{name}" if name else None
         if language in {"c", "cpp"}:
-            local = str(directory / target).removeprefix("./")
+            local = posixpath.normpath(str(directory / target))
             if local in self.outlines:
                 return file_id(local)
             matches = self._files_by_suffix.get(target)
@@ -738,7 +918,35 @@ class WorkspaceIndex:
                         return [found]
                 if module.startswith("pkg:"):
                     return []
+        if receiver in {"", "self", "this", "cls"}:
+            near = self._in_scope(path, reference.source, name, of_self=bool(receiver))
+            if near is not None:
+                return [near]
         return self._resolve_name(path, name, imported, method=bool(receiver))
+
+    def _in_scope(
+        self, path: str, source: str, name: str, *, of_self: bool
+    ) -> str | None:
+        """What ``name`` means where it is written: for ``self.name`` the method of
+        the class around it, for a bare name the nearest definition outwards.
+
+        Two classes in a file may each have a ``run``. Taking any one of them drew
+        calls between classes that never call each other.
+        """
+
+        outline = self.outlines.get(path)
+        python = outline is not None and outline.language == "python"
+        around = source.split(".") if source else []
+        for depth in range(len(around), -1, -1):
+            node = symbol_id(path, ".".join([*around[:depth], name]))
+            if not self.graph.has_node(node):
+                continue
+            holder = self.graph.nodes.get(symbol_id(path, ".".join(around[:depth])), {})
+            in_class = holder.get("kind") in {"class", "interface", "type"}
+            # In Python a bare name inside a class does not reach its methods.
+            if in_class if of_self else not (python and in_class):
+                return node
+        return None
 
     def _resolve_name(
         self, path: str, name: str, imported: set[str], *, method: bool = False
@@ -754,9 +962,11 @@ class WorkspaceIndex:
         code, into a test.
         """
 
-        candidates = self._symbols_by_name.get(name)
-        if not candidates:
+        named = self._symbols_by_name.get(name)
+        if not named:
             return []
+        # In a fixed order: a set's own differs from one start to the next.
+        candidates = sorted(named)
         same_file = [c for c in candidates if c.startswith(f"sym:{path}#")]
         if same_file:
             return same_file[:1]
@@ -855,6 +1065,7 @@ class WorkspaceIndex:
     def _rebuild_graph(self) -> None:
         self.graph = nx.DiGraph()
         self._imports = {}
+        self._nodes_of = {}
         self._register_lookups()
         for path, outline in self.outlines.items():
             self._add_file_nodes(path, outline)
@@ -862,25 +1073,38 @@ class WorkspaceIndex:
             self._link_file(path)
         self.version += 1
 
-    def _remove_file_nodes(self, path: str) -> None:
+    def _packages_of(self, path: str) -> set[str]:
+        """The external packages a file's edges point at."""
+
         g = self.graph
-        prefix = f"sym:{path}#"
-        doomed = [
-            node
-            for node in g.nodes
-            if node == file_id(path) or str(node).startswith(prefix)
-        ]
-        g.remove_nodes_from(doomed)
+        return {
+            target
+            for node in self._nodes_of.get(path, ())
+            if g.has_node(node)
+            for target in g.successors(node)
+            if target.startswith("pkg:")
+        }
+
+    def _remove_file_nodes(self, path: str) -> None:
+        self.graph.remove_nodes_from(self._nodes_of.pop(path, ()))
+
+    def _drop_empty_folders(self, path: str) -> None:
+        """Take out the folders above a file that hold nothing any more."""
+
+        g = self.graph
+        for folder in PurePosixPath(path).parents:
+            node = dir_id("" if str(folder) == "." else str(folder))
+            if node == dir_id("") or not g.has_node(node) or g.out_degree(node):
+                return
+            g.remove_node(node)
 
     def _outgoing_name_edges(self, path: str) -> None:
         """Drop a file's resolved import/call edges so they can be re-resolved."""
 
         g = self.graph
-        prefix = f"sym:{path}#"
-        nodes = [file_id(path), *(n for n in g.nodes if str(n).startswith(prefix))]
         doomed = [
             (u, v)
-            for node in nodes
+            for node in self._nodes_of.get(path, ())
             if g.has_node(node)
             for u, v, data in g.out_edges(node, data=True)
             if data.get("kind") != "contains"
@@ -924,25 +1148,32 @@ class WorkspaceIndex:
                 ):
                     affected.add(path)
                     break
+        packages = {p for path in changed | affected for p in self._packages_of(path)}
         for path in changed:
-            old_nodes_prefix = f"sym:{path}#"
-            for node in [
-                n for n in self.graph.nodes if str(n).startswith(old_nodes_prefix)
-            ]:
+            for node in self._nodes_of.get(path, ()):
                 data = self.graph.nodes[node]
                 self._symbols_by_name.get(str(data.get("label", "")), set()).discard(
                     node
                 )
             self._remove_file_nodes(path)
-            for key in [k for k, v in self._python_modules.items() if v == path]:
-                del self._python_modules[key]
             parts = path.split("/")
             for start in range(len(parts)):
                 self._files_by_suffix["/".join(parts[start:])].discard(path)
+            for key in [k for k, v in self._python_modules.items() if v == path]:
+                del self._python_modules[key]
+                # Another file may answer to the same name (two utils.py).
+                stem = key.replace(".", "/")
+                others = self._files_by_suffix.get(
+                    f"{stem}.py", set()
+                ) | self._files_by_suffix.get(f"{stem}/__init__.py", set())
+                if others:
+                    self._python_modules[key] = min(others, key=_nearest_root)
             current = self.outlines.get(path)
             if current is not None:
                 self._register_file_lookups(path, current)
                 self._add_file_nodes(path, current)
+            else:
+                self._drop_empty_folders(path)
         self._code_dirs = {
             ""
             if str(PurePosixPath(path).parent) == "."
@@ -954,16 +1185,21 @@ class WorkspaceIndex:
         for path in changed | affected:
             if path in self.outlines:
                 self._link_file(path)
+        # A package nothing imports any more goes with its last import.
+        self.graph.remove_nodes_from([p for p in packages if not self.graph.degree(p)])
         self.version += 1
 
     # -- views ----------------------------------------------------------------
 
     def stats(self) -> dict[str, Any]:
         with self._lock:
+            if self._stats is not None and self._stats_version == self.version:
+                return {**self._stats, "built_at": self.built_at}
             kinds = Counter(
                 str(data.get("kind")) for _, data in self.graph.nodes(data=True)
             )
-            return {
+            self._stats_version = self.version
+            self._stats = {
                 "files": kinds.get("file", 0),
                 "symbols": sum(
                     count
@@ -976,6 +1212,7 @@ class WorkspaceIndex:
                 "version": self.version,
                 "built_at": self.built_at,
             }
+            return dict(self._stats)
 
     def snapshot(self) -> CodeGraph:
         """A read-only copy to analyse without holding the lock.

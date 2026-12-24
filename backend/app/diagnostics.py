@@ -11,11 +11,12 @@ import sqlite3
 import zipfile
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
+from typing import Any
 
 from . import config as config_module
 from .audit import redact_sensitive
 from .memory.db import SessionStore
-from .settings import SettingsService
+from .settings import AppSettings, SettingsService
 
 MAX_LOG_FILE_BYTES = 2 * 1024 * 1024
 MAX_BUNDLE_BYTES = 20 * 1024 * 1024
@@ -119,6 +120,21 @@ def _archive(
     return output.getvalue()
 
 
+def _settings_for_support(settings: AppSettings) -> dict[str, object]:
+    """The settings without what the user wrote about themself or their work.
+
+    A bundle is sent to other people. Custom instructions and presets are the
+    user's own prose, like a transcript, so only their length is reported.
+    """
+
+    document: dict[str, Any] = settings.model_dump(mode="json")
+    chat = document["chat"]
+    chat["custom_instructions"] = f"[{len(chat['custom_instructions'])} characters]"
+    for preset in chat["presets"]:
+        preset["system_prompt"] = f"[{len(preset['system_prompt'] or '')} characters]"
+    return document
+
+
 async def export_diagnostics(
     data_dir: Path, service: SettingsService, store: SessionStore
 ) -> bytes:
@@ -132,7 +148,7 @@ async def export_diagnostics(
     # redaction of legacy logs before any file is read. No secrets are serialized.
     documents: dict[str, object] = {
         "versions.json": _versions(),
-        "settings.json": settings.model_dump(mode="json"),
+        "settings.json": _settings_for_support(settings),
         "health.json": {
             "providers": [profile.model_dump(mode="json") for profile in providers],
             "search_profiles": [

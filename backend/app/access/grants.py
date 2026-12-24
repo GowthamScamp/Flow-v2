@@ -79,7 +79,8 @@ def app_key(app: AppIdentity) -> str:
 
 
 def _inside(path_key: str, folder: str) -> bool:
-    return path_key == folder or path_key.startswith(folder + os.sep)
+    # A drive or file-system root ends in the separator already.
+    return path_key == folder or path_key.startswith(folder.rstrip(os.sep) + os.sep)
 
 
 class Grants:

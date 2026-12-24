@@ -27,7 +27,7 @@ import logging
 import sqlite3
 import time
 import uuid
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -813,7 +813,7 @@ class SessionStore:
             return
         if found > _SCHEMA_VERSION:
             raise SessionStoreError(
-                f"This conversation database was written by a newer version of "
+                f"Your tasks and sessions were saved by a newer version of "
                 f"Flow (schema {found}); this build supports schema "
                 f"{_SCHEMA_VERSION}. Update Flow to open it. Nothing has "
                 f"been modified."
@@ -1081,29 +1081,51 @@ class SessionStore:
         )
 
     def _sessions_sync(
-        self, limit: int, project_id: str | None = None, in_project: bool | None = None
+        self,
+        limit: int,
+        project_id: str | None = None,
+        in_project: bool | None = None,
+        modes: Sequence[str] | None = None,
+        before: tuple[float, str | None] | None = None,
     ) -> list[SessionRow]:
-        project_clause = " AND s.project_id = ?" if project_id is not None else ""
-        project_args: tuple[str, ...] = (project_id,) if project_id is not None else ()
-        if in_project is not None and project_id is None:
-            project_clause = (
-                " AND s.project_id IS NOT NULL"
-                if in_project
-                else " AND s.project_id IS NULL"
-            )
+        clauses = ["s.deleted_at IS NULL"]
+        args: list[object] = []
+        if project_id is not None:
+            clauses.append("s.project_id = ?")
+            args.append(project_id)
+        elif in_project is not None:
+            clauses.append(f"s.project_id IS {'NOT ' if in_project else ''}NULL")
+        if modes is not None:
+            clauses.append(f"s.mode IN ({', '.join('?' for _ in modes)})")
+            args.extend(modes)
+        if before is not None:
+            updated_at, last_id = before
+            # The clock is coarse enough on Windows for two rows to share a
+            # time, so the id settles which of them a page has already shown.
+            if last_id is None:
+                clauses.append("s.updated_at < ?")
+                args.append(updated_at)
+            else:
+                clauses.append("(s.updated_at < ? OR (s.updated_at = ? AND s.id < ?))")
+                args.extend((updated_at, updated_at, last_id))
         with self._connect() as conn:
             rows = conn.execute(
-                f"{self._SESSION_SELECT} WHERE s.deleted_at IS NULL{project_clause} "
-                "ORDER BY s.updated_at DESC LIMIT ?",
-                (*project_args, limit),
+                f"{self._SESSION_SELECT} WHERE {' AND '.join(clauses)} "
+                "ORDER BY s.updated_at DESC, s.id DESC LIMIT ?",
+                (*args, limit),
             ).fetchall()
         return [self._to_session_row(r) for r in rows]
 
-    def _set_title_sync(self, session_id: str, title: str) -> None:
+    def _set_title_sync(
+        self, session_id: str, title: str, replacing: str | None
+    ) -> bool:
         with self._connect() as conn:
-            conn.execute(
-                "UPDATE sessions SET title = ? WHERE id = ?", (title, session_id)
+            changed = conn.execute(
+                "UPDATE sessions SET title = ?1 "
+                "WHERE id = ?2 AND (?3 IS NULL OR title = ?3)",
+                (title, session_id, replacing),
             )
+        return changed.rowcount > 0
 
     def _get_session_sync(
         self, session_id: str, include_deleted: bool = False
@@ -1161,6 +1183,8 @@ class SessionStore:
     def _prune_older_than_sync(self, cutoff: float) -> list[str]:
         """Delete sessions whose last activity is older than ``cutoff``.
 
+        A pinned one stays: pinning is how the user says to keep it.
+
         Foreign-key cascades remove runs, plans, approvals, artifacts, and
         research provenance in the same transaction. Returned IDs let the
         vector store remove the corresponding semantic memories.
@@ -1168,7 +1192,8 @@ class SessionStore:
 
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT id FROM sessions WHERE updated_at < ? ORDER BY updated_at",
+                "SELECT id FROM sessions WHERE updated_at < ? AND pinned_at IS NULL "
+                "ORDER BY updated_at",
                 (float(cutoff),),
             ).fetchall()
             session_ids = [str(row["id"]) for row in rows]
@@ -1234,9 +1259,9 @@ class SessionStore:
             values[key] = value
         if not values:
             return False
-        # Pinning or filing a conversation is not activity in it; leave its
-        # place in the recency order alone.
-        if set(values) - {"pinned_at", "project_id", "requires_rebind"}:
+        # Naming, pinning or filing a conversation is not activity in it; leave
+        # its place in the recency order alone.
+        if set(values) - {"title", "pinned_at", "project_id", "requires_rebind"}:
             values["updated_at"] = time.time()
         assignments = ", ".join(f"{key} = ?" for key in values)
         with self._connect() as conn:
@@ -1271,6 +1296,16 @@ class SessionStore:
                     json.dumps(snapshot) if snapshot is not None else None,
                     int(retain_history),
                 ),
+            )
+            # A finished run's frames are only ever replayed to a window that
+            # comes back to it, and that is the newest one. Kept for good, every
+            # streamed word of every answer stayed in the database twice over.
+            # The last one stays: another window may still be reading its end.
+            conn.execute(
+                "DELETE FROM run_events WHERE run_id IN ("
+                "SELECT id FROM runs WHERE session_id=? AND completed_at IS NOT NULL "
+                "ORDER BY started_at DESC LIMIT -1 OFFSET 1)",
+                (session_id,),
             )
             # Starting/resuming a run is session activity even when transcript
             # retention is disabled. Without this touch, lazy retention could
@@ -1535,6 +1570,33 @@ class SessionStore:
                 )
             )
         return events
+
+    def _prune_run_events_sync(self, limit: int) -> int:
+        """Drop the frames of runs that nothing can replay any more, for what
+        was written before starting a run did it (``_create_run_sync``).
+
+        At most ``limit`` runs' worth: the window waits for this at launch, and
+        a long history would take longer than it waits. The next call goes on.
+        """
+
+        with self._connect() as conn:
+            stale = [
+                str(row["id"])
+                for row in conn.execute(
+                    "SELECT id FROM (SELECT id, ROW_NUMBER() OVER ("
+                    "PARTITION BY session_id ORDER BY started_at DESC) AS place "
+                    "FROM runs WHERE completed_at IS NOT NULL) AS r "
+                    "WHERE place > 1 AND EXISTS ("
+                    "SELECT 1 FROM run_events WHERE run_id = r.id) LIMIT ?",
+                    (limit,),
+                )
+            ]
+        for run_id in stale:
+            # One at a time: a large backlog must not hold the database for as
+            # long as another write is willing to wait.
+            with self._connect() as conn:
+                conn.execute("DELETE FROM run_events WHERE run_id=?", (run_id,))
+        return len(stale)
 
     def _has_run_event_sync(self, run_id: str, event_type: str) -> bool:
         with self._connect() as conn:
@@ -2188,12 +2250,15 @@ class SessionStore:
         *,
         project_id: str | None = None,
         in_project: bool | None = None,
+        modes: Sequence[str] | None = None,
+        before: tuple[float, str | None] | None = None,
     ) -> list[SessionRow]:
         """Conversations, newest first: those of one project, or (``in_project``)
-        only those inside a project, or only those outside every project."""
+        only those inside a project, or only those outside every project.
+        ``before`` continues after a page's last row, by its time and id."""
 
         return await asyncio.to_thread(
-            self._sessions_sync, limit, project_id, in_project
+            self._sessions_sync, limit, project_id, in_project, modes, before
         )
 
     async def get_session(
@@ -2505,8 +2570,16 @@ class SessionStore:
             self._usage_summary_sync, period, since, dict(kinds)
         )
 
-    async def set_title(self, session_id: str, title: str) -> None:
-        await asyncio.to_thread(self._set_title_sync, session_id, title)
+    async def set_title(
+        self, session_id: str, title: str, *, replacing: str | None = None
+    ) -> bool:
+        """Name a session, and say whether it took the name. With ``replacing``,
+        only while that is still its title: a name Flow made up takes seconds to
+        come, and must not land on one the user has typed since."""
+
+        return await asyncio.to_thread(
+            self._set_title_sync, session_id, title, replacing
+        )
 
     async def delete(self, session_id: str) -> None:
         await asyncio.to_thread(self._delete_sync, session_id)
@@ -2573,6 +2646,16 @@ class SessionStore:
             self._prune_empty_sessions_sync, older_than_seconds
         )
 
+    async def run_ids(self) -> set[str]:
+        """Every run whose task still exists, a deleted one that can be undone
+        included: whatever is kept beside the database belongs to one of these."""
+
+        return await asyncio.to_thread(self._run_ids_sync)
+
+    def _run_ids_sync(self) -> set[str]:
+        with self._connect() as conn:
+            return {str(row["id"]) for row in conn.execute("SELECT id FROM runs")}
+
     async def runs(self, session_id: str, limit: int = 100) -> list[RunRow]:
         return await asyncio.to_thread(self._runs_sync, session_id, limit)
 
@@ -2610,6 +2693,9 @@ class SessionStore:
         return await asyncio.to_thread(
             self._run_events_sync, run_id, after_sequence, limit
         )
+
+    async def prune_run_events(self, *, limit: int = 100) -> int:
+        return await asyncio.to_thread(self._prune_run_events_sync, limit)
 
     async def has_run_event(self, run_id: str, event_type: str) -> bool:
         return await asyncio.to_thread(self._has_run_event_sync, run_id, event_type)

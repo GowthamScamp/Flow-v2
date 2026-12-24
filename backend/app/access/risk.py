@@ -9,8 +9,9 @@ or refuse.
 - **R1 act:** click, scroll, focus. Allowed with "Look and act", else asks.
 - **R2 type:** typing text. Asks, showing the text, when the chat is tainted
   and the user did not write it.
-- **R3 consequential:** Send, Submit, Delete, Pay, Install, Sign in; Enter in a
-  messaging app; bringing a window to the front. Always asks.
+- **R3 consequential:** Send, Submit, Delete, Pay, Install, Sign in, clicked or
+  pressed with Enter or Space or by typing at them; Enter in a messaging app;
+  bringing a window to the front. Always asks.
 - **R4 never:** refused apps, password fields, system key chords. Refused.
 
 A class only ever goes up: the checks below look for reasons to be more
@@ -104,7 +105,14 @@ _KEY_ALIASES = {
     "escape": "esc",
     "return": "enter",
     "option": "alt",
+    "lwin": "win",
+    "rwin": "win",
+    "spacebar": "space",
 }
+#: Keys that press the button they are sent to, as a click would.
+_PRESSES = frozenset({"enter", "space"})
+#: What is pressed and takes no text, so that text typed at it presses it.
+_PRESSED_ROLES = re.compile(r"button|menu ?item|link|check ?box", re.IGNORECASE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,11 +198,20 @@ def classify(action: Action, flow_pids: frozenset[int] = frozenset()) -> Risk:
             "Flow's rules.",
         )
 
-    if (
-        target is not None
-        and action.kind in ("click", "double_click")
-        and _CONSEQUENTIAL_WORDS.search(target.name)
-    ):
+    presses = (
+        action.kind in ("click", "double_click")
+        or (
+            action.kind == "key"
+            and action.keys is not None
+            and bool(_PRESSES & key_chord(action.keys))
+        )
+        or (
+            action.kind == "type"
+            and target is not None
+            and _PRESSED_ROLES.search(target.role) is not None
+        )
+    )
+    if target is not None and presses and _CONSEQUENTIAL_WORDS.search(target.name):
         risk = _raise(
             risk,
             "consequential",
@@ -203,7 +220,9 @@ def classify(action: Action, flow_pids: frozenset[int] = frozenset()) -> Risk:
         )
     if is_messaging(action.app) and (
         (action.keys is not None and "enter" in key_chord(action.keys))
-        or (action.text is not None and action.text.endswith(("\n", "\r")))
+        # Anywhere in the text: each line break is an Enter, so everything before
+        # the first one is sent.
+        or (action.text is not None and re.search(r"[\r\n]", action.text))
     ):
         risk = _raise(
             risk,

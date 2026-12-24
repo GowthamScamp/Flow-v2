@@ -47,7 +47,11 @@ def load_local_auth() -> LocalAuthConfig:
 
 
 def _matches(expected: str, supplied: str | None) -> bool:
-    return bool(supplied) and hmac.compare_digest(expected, supplied or "")
+    # As bytes: compare_digest raises on a str with non-ASCII characters, which
+    # turned a wrong token into a server error instead of a refusal.
+    return bool(supplied) and hmac.compare_digest(
+        expected.encode("utf-8"), (supplied or "").encode("utf-8")
+    )
 
 
 def _bearer(authorization: str | None) -> str | None:

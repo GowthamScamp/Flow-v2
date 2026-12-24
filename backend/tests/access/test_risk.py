@@ -80,6 +80,37 @@ def test_enter_in_a_messaging_app_sends_and_is_r3() -> None:
     assert classify(Action("key", NOTEPAD, keys="Enter")).level == "act"
 
 
+def test_a_line_break_anywhere_sends_in_a_messaging_app() -> None:
+    risk = classify(Action("type", TEAMS, text="first line\nsecond line"))
+
+    assert risk.level == "consequential"
+    assert SENDS_MESSAGE in risk.tags
+
+
+@pytest.mark.parametrize("keys", ["enter", "Return", "space", "ctrl+enter"])
+def test_pressing_a_consequential_button_is_r3_like_clicking_it(keys: str) -> None:
+    risk = classify(Action("key", NOTEPAD, Target("button", "Delete"), keys=keys))
+
+    assert risk.level == "consequential"
+    assert CONSEQUENTIAL_CONTROL in risk.tags
+    # Another key does not press it.
+    tab = Action("key", NOTEPAD, Target("button", "Delete"), keys="tab")
+    assert classify(tab).level == "act"
+
+
+@pytest.mark.parametrize("text", [" ", "\n", "ok"])
+def test_typing_at_a_consequential_button_is_r3_like_pressing_it(text: str) -> None:
+    """A button takes no text: a space or a line end typed at it presses it."""
+
+    for role in ("button", "Button", "menu item", "MenuItem"):
+        risk = classify(Action("type", NOTEPAD, Target(role, "Delete"), text=text))
+        assert risk.level == "consequential"
+        assert CONSEQUENTIAL_CONTROL in risk.tags
+    # Writing in a field with such a name is only writing.
+    field = Action("type", NOTEPAD, Target("edit", "Share your view"), text="a b")
+    assert classify(field).level == "type"
+
+
 def test_bringing_a_window_forward_is_r3() -> None:
     risk = classify(Action("click", NOTEPAD, Target("button", "Bold"), foreground=True))
 
@@ -110,7 +141,15 @@ def test_typing_into_a_password_field_is_r4() -> None:
 
 
 @pytest.mark.parametrize(
-    "keys", ["Win+R", "win + r", "Ctrl+Alt+Del", "control-alt-delete", "Ctrl+Shift+Esc"]
+    "keys",
+    [
+        "Win+R",
+        "win + r",
+        "LWin+R",
+        "Ctrl+Alt+Del",
+        "control-alt-delete",
+        "Ctrl+Shift+Esc",
+    ],
 )
 def test_system_key_chords_are_r4(keys: str) -> None:
     risk = classify(Action("key", NOTEPAD, keys=keys))

@@ -13,6 +13,7 @@ from .diff import (
     WriteConflictError,
     atomic_write_text,
     file_written,
+    keep_byte_order_mark,
     read_snapshot,
     record_file_checkpoint,
     unified_diff,
@@ -20,7 +21,12 @@ from .diff import (
 from .edits import apply_edits
 from .gate import gate_write
 from .match import Found, locate, region_after, several_places
-from .workspace_files import not_found_message, the_one_meant
+from .workspace_files import (
+    cannot_replace,
+    not_found_message,
+    not_utf8,
+    the_one_meant,
+)
 
 _PROPERTIES: dict[str, object] = {
     "file_path": {"type": "string", "description": "Workspace-relative path."},
@@ -93,7 +99,9 @@ class EditFileTool(Tool):
             )
         try:
             snapshot = read_snapshot(path)
-        except (OSError, UnicodeError) as exc:
+        except UnicodeError:
+            return ToolResult.failure(not_utf8(rel))
+        except OSError as exc:
             return ToolResult.failure(f"could not read file: {exc}")
 
         expected = str(args.get("expected_sha256") or "").strip() or None
@@ -183,17 +191,23 @@ class EditFileTool(Tool):
                     "provide old_string, or valid integer "
                     "start_line and end_line values."
                 )
-            lines = content.splitlines(keepends=True)
+            lines = _numbered_lines(content)
             if start < 1 or end < start or end > len(lines):
                 return ToolResult.failure(
                     f"invalid line hunk {start}-{end}; {rel} has {len(lines)} lines."
                 )
             before = "".join(lines[: start - 1])
+            if new and not new.endswith(("\n", "\r")) and lines[end - 1].endswith("\n"):
+                # Whole lines were asked for, so the last of the new ones ends
+                # too. Left as given, it ran on into the line after the hunk.
+                new += "\n"
             updated = before + new + "".join(lines[end:])
             where = f"lines {start}-{end}"
             changed = [(len(before), len(new))]
 
-        diff = unified_diff(rel, content, updated)
+        updated = keep_byte_order_mark(content, updated)
+        # Off the event loop: comparing two large files can take seconds.
+        diff = await asyncio.to_thread(unified_diff, rel, content, updated)
         gate = await gate_write(
             ctx,
             summary=f"edit {rel}",
@@ -206,7 +220,7 @@ class EditFileTool(Tool):
             return gate
         if isinstance(gate, str):
             # The person's own version: what the agent asked for no longer locates it.
-            updated = gate
+            updated = keep_byte_order_mark(content, gate)
             changed = None
 
         if ctx.before_change is not None:
@@ -226,6 +240,8 @@ class EditFileTool(Tool):
                 f"edit conflict for {rel}: {exc}. Re-read the file and "
                 f"prepare a new diff."
             )
+        except PermissionError:
+            return ToolResult.failure(cannot_replace(rel))
         except OSError as exc:
             return ToolResult.failure(f"could not write file: {exc}")
         ctx.saw(path, new_hash)
@@ -251,6 +267,16 @@ class EditFileTool(Tool):
             output=f"{summary}{suffix}{region}",
             wrote=(file_written(path, rel, new_hash),),
         )
+
+
+def _numbered_lines(content: str) -> list[str]:
+    """The lines as read_file and grep number them: a line ends at its line break
+    and nowhere else. ``splitlines`` also ends one at a form feed, so a hunk in a
+    file that has any landed on other lines than the ones named."""
+
+    pieces = content.split("\n")
+    lines = [f"{piece}\n" for piece in pieces[:-1]]
+    return [*lines, pieces[-1]] if pieces[-1] else lines
 
 
 class MultiEditFileTool(EditFileTool):

@@ -75,11 +75,13 @@ def test_max_results_respected(monkeypatch):
     assert len(results) == 1
 
 
-def test_rate_limit_statuses_are_actionable(monkeypatch):
-    for status in (202, 403, 429):
-        _patch_client(monkeypatch, lambda request, s=status: httpx.Response(s, text=""))
-        with pytest.raises(SearchError, match="rate-limiting"):
-            asyncio.run(DuckDuckGoSearchProvider().search("q"))
+# One status a test: patched twice in one test, the client kept the first answer,
+# so a loop over the three only ever saw 202.
+@pytest.mark.parametrize("status", [202, 403, 429])
+def test_rate_limit_statuses_are_actionable(monkeypatch, status):
+    _patch_client(monkeypatch, lambda request: httpx.Response(status, text=""))
+    with pytest.raises(SearchError, match="rate-limiting"):
+        asyncio.run(DuckDuckGoSearchProvider().search("q"))
 
 
 def test_bot_wall_marker_is_actionable(monkeypatch):

@@ -122,7 +122,7 @@ async def place_for(
     if ctx.permission(capability) == "deny":
         raise PlaceRefused(
             f"{tool_name} refused: the '{capability}' capability is denied for "
-            "this conversation."
+            "this task."
         )
     grants = _grants(ctx)
     level = grants.folder_level(path)

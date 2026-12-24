@@ -10,12 +10,14 @@ import base64
 import hashlib
 import json
 from collections.abc import Callable
+from dataclasses import asdict
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx
 import pytest
 
+from app.audit import redact_sensitive
 from app.mcp import oauth as oauth_module
 from app.mcp.oauth import OAuthClient, SignInError, Tokens, authorizer, pkce_pair
 from app.settings import MemorySecretStore
@@ -47,6 +49,9 @@ class _SignInServers:
         self.registered: list[dict[str, Any]] = []
         self.token_forms: list[dict[str, str]] = []
         self.issued = 0
+        self.offline = False
+        #: Runs while a token request is under way.
+        self.meanwhile: Callable[[], None] = lambda: None
 
     def __call__(self, req: httpx.Request) -> httpx.Response:
         url = str(req.url)
@@ -67,6 +72,9 @@ class _SignInServers:
         if url == f"{AUTH}/token":
             form = {k: v[0] for k, v in parse_qs(req.content.decode()).items()}
             self.token_forms.append(form)
+            if self.offline:
+                raise httpx.ConnectError("no network", request=req)
+            self.meanwhile()
             if self.token_status != 200:
                 return httpx.Response(self.token_status)
             self.issued += 1
@@ -374,3 +382,110 @@ async def test_the_listener_answers_only_its_callback_path() -> None:
         assert await listener.wait(1) == {"code": "x", "state": "s"}
     finally:
         await listener.close()
+
+
+@pytest.mark.asyncio
+@guarded()
+@pytest.mark.parametrize("how", ["offline", "down"])
+async def test_a_refresh_that_could_not_be_made_keeps_the_sign_in(how: str) -> None:
+    # A laptop that wakes without a network used to lose every sign-in.
+    servers = _SignInServers()
+    browser = _Browser()
+    now = [1_000.0]
+    client, _ = _client(servers, browser, now=now)
+    await client.token(CHALLENGE)
+    now[0] += 7200
+    servers.offline = how == "offline"
+    servers.token_status = 503
+
+    for challenge in (None, CHALLENGE):
+        with pytest.raises(SignInError, match=r"could not be reached|refused \(503\)"):
+            await client.token(challenge)
+    assert client.kept() is not None and len(browser.opened) == 1
+
+    servers.offline, servers.token_status = False, 200
+    assert await client.token(None) == "access-2"
+
+
+@pytest.mark.asyncio
+@guarded()
+async def test_two_connections_that_refresh_at_once_keep_the_one_that_worked() -> None:
+    # A refresh token often works once: the second to use it is refused, and
+    # used to delete what the first had just been given.
+    servers = _SignInServers()
+    now = [1_000.0]
+    client, store = _client(servers, now=now)
+    await client.token(CHALLENGE)
+    now[0] += 7200
+    winner = Tokens(
+        "winner", "refresh-w", now[0] + 3600, "flow-client", f"{AUTH}/token"
+    )
+    servers.token_status = 400
+    servers.meanwhile = lambda: (
+        store.put(json.dumps(asdict(winner)), reference=REFERENCE),
+        None,
+    )[1]
+
+    assert await client.token(None) == "winner"
+    assert client.kept() == winner
+
+
+@pytest.mark.asyncio
+@guarded()
+async def test_removing_a_server_during_a_refresh_does_not_bring_its_tokens_back() -> (
+    None
+):
+    servers = _SignInServers()
+    now = [1_000.0]
+    client, store = _client(servers, now=now)
+    await client.token(CHALLENGE)
+    now[0] += 7200
+    servers.meanwhile = lambda: store.delete(REFERENCE)
+
+    with pytest.raises(SignInError, match="removed"):
+        await client.token(None)
+    assert store.get(REFERENCE) is None
+
+
+@pytest.mark.asyncio
+@guarded()
+async def test_a_refusal_does_not_tell_the_user_they_are_signed_in() -> None:
+    browser = _Browser(lambda q: {"error": "access_denied", "state": q["state"]})
+    client, _ = _client(_SignInServers(), browser)
+
+    with pytest.raises(SignInError, match="access_denied"):
+        await client.token(CHALLENGE)
+    await browser.finished()
+    assert b"You are signed in" not in browser.replies[0]
+    assert b"did not finish" in browser.replies[0]
+
+
+@pytest.mark.asyncio
+@guarded()
+async def test_a_browser_that_does_not_open_is_said_at_once() -> None:
+    client = OAuthClient(
+        SERVER,
+        secrets_store=MemorySecretStore(),
+        reference=REFERENCE,
+        open_browser=lambda url: False,
+        http=httpx.AsyncClient(transport=httpx.MockTransport(_SignInServers())),
+    )
+
+    with pytest.raises(SignInError, match="could not open your browser"):
+        await client.token(CHALLENGE)
+
+
+@pytest.mark.asyncio
+@guarded()
+async def test_kept_tokens_are_taken_out_of_logs() -> None:
+    client, store = _client(_SignInServers())
+    store.put(
+        json.dumps(
+            asdict(Tokens("kept-access-token-1", "kept-refresh-1", None, "c", "t"))
+        ),
+        reference=REFERENCE,
+    )
+
+    assert await client.token(None) == "kept-access-token-1"
+    shown = str(redact_sensitive("sent kept-access-token-1 and kept-refresh-1"))
+    assert "kept-access" not in shown and "kept-refresh" not in shown

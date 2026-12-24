@@ -38,6 +38,7 @@ import binascii
 import json
 import logging
 import os
+import re
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -85,6 +86,8 @@ WRAPPED_TOOLS: tuple[str, ...] = (
 )
 _MODIFIERS = frozenset({"ctrl", "control", "shift", "alt", "win", "cmd", "meta"})
 _KEY_NAMES = {"enter": "return", "esc": "escape", "del": "delete", "control": "ctrl"}
+#: ``page-down`` and ``arrow left`` are one key, not two.
+_TWO_WORD_KEY = re.compile(r"\b(page|arrow)[-_ ](up|down|left|right)\b")
 
 
 class DriverError(RuntimeError):
@@ -180,8 +183,15 @@ def _text(value: object, limit: int = 200) -> str:
 
 
 def _key_parts(keys: str) -> list[str]:
-    parts = [part.strip().lower() for part in keys.replace("-", "+").split("+")]
-    return [_KEY_NAMES.get(part, part) for part in parts if part]
+    """``"Ctrl-S"`` -> ``["ctrl", "s"]``. A ``+`` or ``-`` that ends the text
+    after another one, or stands alone, is that key: ``"ctrl++"``, ``"ctrl+-"``."""
+
+    text = _TWO_WORD_KEY.sub(r"\1\2", keys.strip().lower())
+    last: list[str] = []
+    if text[-1:] in ("+", "-") and (len(text) == 1 or text[-2] in "+-"):
+        text, last = text[:-1], [text[-1]]
+    parts = [part.strip() for part in text.replace("-", "+").split("+")]
+    return [_KEY_NAMES.get(part, part) for part in parts if part] + last
 
 
 class CuaDesktop:
@@ -204,6 +214,9 @@ class CuaDesktop:
         self._idle_s = idle_s
         self._call_timeout_s = call_timeout_s
         self._session: ClientSession | None = None
+        #: The driver being started, which the stop key ends as well.
+        self._starting: ClientSession | None = None
+        self._stops = 0
         self._lock = asyncio.Lock()
         self._idle: asyncio.TimerHandle | None = None
         self._busy = 0
@@ -371,6 +384,9 @@ class CuaDesktop:
         session, self._session = self._session, None
         self._latest.clear()
         self._cancel_idle()
+        self._stops += 1
+        if self._starting is not None:
+            self._starting.kill()
         if session is not None:
             self._retire(session)
             logger.info("Cua Driver was stopped")
@@ -381,8 +397,10 @@ class CuaDesktop:
         self._latest.clear()
         if session is not None:
             await session.close()
-        if self._tasks:
-            await asyncio.wait(set(self._tasks), timeout=5.0)
+        # Not itself: closing when idle is one of these tasks.
+        others = {task for task in self._tasks if task is not asyncio.current_task()}
+        if others:
+            await asyncio.wait(others, timeout=5.0)
 
     def _retire(self, session: ClientSession) -> None:
         """Kill a session's driver now; reap its process in the background."""
@@ -446,14 +464,27 @@ class CuaDesktop:
                 command[0], command[1:], env=env, cwd=str(home), name="Cua Driver"
             )
             fresh = ClientSession(transport, name="Cua Driver")
+            self._starting = fresh
+            stops = self._stops
             try:
                 await fresh.open()
+            except asyncio.CancelledError:
+                # The run was stopped while the driver started: without this
+                # it ran on, with nothing left that knew of it.
+                self._retire(fresh)
+                raise
             except McpError as exc:
                 tail = " ".join(transport.stderr_tail(3))[:300]
                 await fresh.close()
                 raise DriverError(
                     f"Cua Driver did not start: {exc}" + (f" ({tail})" if tail else "")
                 ) from None
+            finally:
+                self._starting = None
+            if self._stops != stops:
+                # Stop was pressed before there was a process to end.
+                self._retire(fresh)
+                raise DriverError("Stopped: the user pressed Stop.")
             self._session = fresh
             logger.info("Cua Driver started (%s mode)", mode)
             return fresh
@@ -541,6 +572,11 @@ class CuaDesktop:
             if not parts:
                 raise DriverError("Say which key to press, e.g. ctrl+s or enter.")
             mods = [part for part in parts if part in _MODIFIERS]
+            if len(parts) - len(mods) > 1:
+                raise DriverError(
+                    f"'{(keys or '')[:40]}' names more than one key. Press one key "
+                    "or one shortcut at a time, and use type for text."
+                )
             if mods and len(parts) > len(mods):
                 return "hotkey", {**here, **token, "keys": parts}
             return "press_key", {**here, **token, "key": parts[-1]}

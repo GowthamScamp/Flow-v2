@@ -55,9 +55,13 @@ async def test_python_fallback_rejects_catastrophic_regex(tmp_path, monkeypatch)
 async def test_python_fallback_skips_oversized_files(tmp_path, monkeypatch):
     import app.tools.code.search_code as module
 
-    path = tmp_path / "large.txt"
-    with path.open("wb") as handle:
-        handle.truncate(2 * 1024 * 1024 + 1)
+    # Real text holding the word, so only its size can keep it out; the same
+    # line in a small file is found.
+    line = "the target is here\n"
+    (tmp_path / "large.txt").write_text(
+        line * (2 * 1024 * 1024 // len(line) + 1), encoding="utf-8"
+    )
+    (tmp_path / "small.txt").write_text(line, encoding="utf-8")
     monkeypatch.setattr(module, "ripgrep_binary", lambda: None)
 
     result = await SearchCodeTool().execute(
@@ -65,7 +69,8 @@ async def test_python_fallback_skips_oversized_files(tmp_path, monkeypatch):
     )
 
     assert result.ok
-    assert "no matches" in result.output.lower()
+    assert "small.txt:1:the target is here" in result.output
+    assert "large.txt" not in result.output
 
 
 def test_ripgrep_subprocess_does_not_inherit_credentials(tmp_path, monkeypatch):
@@ -106,3 +111,14 @@ def test_ripgrep_subprocess_does_not_inherit_credentials(tmp_path, monkeypatch):
     assert "OPENROUTER_API_KEY" not in environment
     assert "HTTPS_PROXY" not in environment
     assert environment["FLOW_SAFE_SETTING"] == "kept"
+
+
+def test_the_python_fallback_finds_no_line_after_the_last(tmp_path):
+    from app.tools.code.search_code import _python_search
+
+    (tmp_path / "a.txt").write_text("one\n\ntwo\n", encoding="utf-8")
+    (tmp_path / "b.txt").write_text("", encoding="utf-8")
+
+    found = _python_search("^$", tmp_path, tmp_path, None)
+
+    assert found.output == "a.txt:2:"

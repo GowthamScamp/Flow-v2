@@ -149,12 +149,19 @@ def find_ollama() -> str | None:
     return None
 
 
+def same_model_name(names: set[str], model: str) -> bool:
+    """Whether Ollama's names for a model include ``model``.
+
+    Ollama reports the full tag; a profile may name the default one bare.
+    """
+
+    return model in names or (":" not in model and f"{model}:latest" in names)
+
+
 def _same_model(entry: dict[str, Any], model: str) -> bool:
-    names = {str(entry.get("name") or ""), str(entry.get("model") or "")}
-    if model in names:
-        return True
-    # `/api/ps` reports the full tag; a profile may name the default one bare.
-    return ":" not in model and f"{model}:latest" in names
+    return same_model_name(
+        {str(entry.get("name") or ""), str(entry.get("model") or "")}, model
+    )
 
 
 def _as_int(value: Any) -> int | None:
@@ -601,4 +608,5 @@ __all__ = [
     "find_ollama",
     "is_loopback",
     "local_options",
+    "same_model_name",
 ]

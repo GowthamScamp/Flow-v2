@@ -19,7 +19,8 @@ version, session/run/turn ids, a monotonic sequence, and a timestamp around a ty
 payload, so reconnects can resume from a cursor and audits can be correlated.
 Internal agent events are mapped to their public names by
 :func:`canonical_event_payloads`; the connection additionally emits ``ready``,
-``prompt_ack``, ``capabilities_updated``, ``artifact_upserted``, ``approval_request``,
+``prompt_ack``, ``capabilities_updated``, ``artifact_upserted``,
+``approval_required`` and, however it ended, ``approval_resolved``,
 ``research_source_added`` (a research source persisted mid-run, streamed so the UI
 can render sources as they land), ``document_citation_added`` (a library document
 the chat-mode retrieval tool drew a passage from; unlike a research source it is
@@ -69,7 +70,7 @@ if TYPE_CHECKING:
     from .mcp.manager import McpManager
     from .skills.library import SkillLibrary
 from .agent.budget import Budget
-from .agent.cancel import CancelToken
+from .agent.cancel import CancelToken, until_cancelled
 from .agent.coding_run import CodingRun, VerifySetup, repository_map_hook
 from .agent.content import ContentPart, content_text
 from .agent.events import AgentEvent, ChatMessage, ToolResultEvent
@@ -93,6 +94,7 @@ from .llm.controls import ReasoningOptions
 from .llm.errors import ProviderError
 from .llm.factory import build_provider_client, client_options
 from .llm.http_utils import ProviderProtocolError
+from .llm.locality import runs_on_this_device
 from .llm.ollama_client import OllamaClient
 from .llm.ollama_runtime import RuntimeState
 from .llm.provider_service import ProviderRuntimeService
@@ -144,7 +146,7 @@ from .research.pipeline import (
     output_format,
 )
 from .research.presets import resolve as resolve_preset
-from .research.verify import citation_pairs
+from .research.verify import citation_pairs, supporting_note
 from .rewind import checkpoint_to_restore, restore_checkpoint
 from .run_registry import (
     SHORT_RESERVATION_WAIT_S,
@@ -153,12 +155,15 @@ from .run_registry import (
     active_session_task,
     cancel_session_run,
     canonical_workspace_key,
+    folder_conflict,
+    keep_until_closed,
     register_session_run,
     resolve_session_approval,
     session_run_active,
+    steer_session_run,
     subscribe_activity,
     unsubscribe_activity,
-    workspace_mutation_active,
+    write_now_session_run,
 )
 from .sandbox.base import Sandbox
 from .sandbox.select import active_sandbox_name, workspace_sandbox
@@ -174,6 +179,7 @@ from .services import (
     get_provider_runtime,
     get_settings_service,
 )
+from .session_binding import item_noun
 from .settings import (
     AppSettings,
     ConversationSettings,
@@ -238,6 +244,10 @@ _TEXT_FLUSH_INTERVAL_S = 0.016
 # Bound handoff above the store's five-second busy timeout so a wedged replay
 # cannot indefinitely block the receive loop or a user's next prompt.
 _RELAY_HANDOFF_TIMEOUT_S = 10.0
+
+#: What keeping a run's bookkeeping may fail with. None of it is worth failing
+#: an answer the model already gave (B-075).
+_STORAGE_ERRORS = (OSError, sqlite3.Error, SessionStoreError)
 
 # The events that constitute the accountable record. Everything else (state,
 # usage, plan, text) is conversation noise the audit log deliberately omits.
@@ -780,6 +790,29 @@ def _conversation_settings(row: SessionRow | None) -> ConversationSettings | Non
         return None
 
 
+def _screen_consent(
+    service: SettingsService | None, profile: ProviderProfile | None
+) -> Callable[[], Awaitable[bool]]:
+    """Whether a picture a tool took may go to this conversation's model.
+
+    Screenshots show whatever is on the user's screen. A model on this device
+    may see them; any other only after the user agreed (Settings > Apps).
+    """
+
+    async def may_send() -> bool:
+        if service is not None:
+            try:
+                settings = await asyncio.to_thread(service.get_settings)
+            except Exception:
+                _log.warning("The screenshot setting could not be read", exc_info=True)
+            else:
+                if settings.apps.cloud_screenshots:
+                    return True
+        return await runs_on_this_device(profile)
+
+    return may_send
+
+
 def research_library(store: SessionStore) -> LibraryLookup:
     """Pages research read before, still fresh, for a new run to reuse."""
 
@@ -822,6 +855,21 @@ def research_file_loader(store: SessionStore, session_id: str) -> UserFileLoader
 
 #: Files named in a turn's report. It counts them all, and this many is plenty to read.
 MAX_REPORTED_FILES = 40
+
+#: How long a closed connection keeps its model client for a title on its way.
+TITLE_WAIT_S = 60.0
+
+#: The window and the stored task could not be brought into step.
+NOT_IN_STEP = (
+    "The last answer could not be read back from this computer, so this was not "
+    "sent. Open the task again, then send it."
+)
+
+#: Nothing here can be branched or rewound: history is off, or storage failed.
+NOT_STORED = (
+    "Nothing here is saved to go back to. Turn on history in Settings > Privacy & "
+    "retention."
+)
 
 
 def _summarizer_for(client: LLMClient | None, *, demo: bool) -> LLMClient | None:
@@ -984,6 +1032,15 @@ class _Connection:
         #: written: a reserved ID has none until the turn records it (B-117).
         self._run_recorded = False
         self._history_refresh_run_id: str | None = None
+        #: The run of another connection this window has seen end.
+        self._seen_end_of: str | None = None
+        #: The newest message this connection's model has read, once it is known.
+        #: Another window of the same task may add more behind its back.
+        self._leaf_known = False
+        self._leaf_id: int | None = None
+        self._title_task: asyncio.Task[Any] | None = None
+        #: The run the title is for: the next one may start before it is written.
+        self._title_run_id: str | None = None
         self._message_text: list[str] = []
         self._last_usage: dict[str, object] | None = None
         self._model_calls: list[ModelCallRecord] = []
@@ -1091,6 +1148,7 @@ class _Connection:
         local = self._local_model
         if local is None:
             return
+        cancel = self._cancel
 
         async def report(state: RuntimeState, message: str) -> None:
             await self.send(
@@ -1099,8 +1157,13 @@ class _Connection:
             )
 
         try:
-            await local.service.ensure_model(
-                local.profile, reason="turn", on_status=report
+            # Stop need not wait for it: a large model takes a minute to load, and
+            # goes on loading for the next message.
+            await until_cancelled(
+                local.service.ensure_model(
+                    local.profile, reason="turn", on_status=report
+                ),
+                cancel,
             )
         except ProviderError as exc:
             # The model call that follows fails the turn with the real reason.
@@ -1124,8 +1187,18 @@ class _Connection:
 
     async def _prepare(self, local: _LocalModel) -> None:
         await asyncio.sleep(PREPARE_DELAY_S)
-        if self.busy:
-            return
+        # A local server answers one request at a time and keeps one prompt
+        # cache: reading this task in while another one works would make that
+        # one wait, and then read itself in again from the start.
+        activity = subscribe_activity()
+        try:
+            # A closed one (Flow is shutting down) answers at once, every time.
+            while not self.busy and not activity.closed and activity.latest.runs:
+                await activity.next(timeout_s=30)
+            if self.busy or activity.closed:
+                return
+        finally:
+            unsubscribe_activity(activity)
         try:
             if not await local.service.ensure_model(local.profile, reason="prepare"):
                 return
@@ -1189,6 +1262,13 @@ class _Connection:
             return False
         await self.send("steer_accepted", {"text": text})
         return True
+
+    async def take_typed(self, text: str) -> bool:
+        """Something typed while this run works, from whichever window is open."""
+
+        if self.research_running:
+            return self.steer_research(text)
+        return self.busy and await self.accept_steering(text)
 
     def steer_research(self, text: str) -> bool:
         if not self.research_running:
@@ -1282,12 +1362,12 @@ class _Connection:
         """Continue an interrupted research run; an error message if it cannot."""
 
         if self._research_pipeline is None or self._store is None:
-            return "This conversation cannot resume research."
+            return "This task cannot resume research. Ask the question again instead."
         row = await self._store.research_run(run_id)
         if row is None or row.session_id != self._session_id:
-            return "That research run was not found in this conversation."
+            return "That research run is no longer here. Ask the question again."
         if row.stage == "delivered":
-            return "That research run already delivered its report."
+            return "That research run already delivered its report. See Outputs."
         notes: list[Note] = []
         if self._research_persistence is not None and self._research_notes is not None:
             persistent = {
@@ -1405,7 +1485,8 @@ class _Connection:
                 {
                     "level": "info",
                     "title": "Still running in the background",
-                    "message": f"{shown}. It stops when you leave this conversation.",
+                    "message": f"{shown}. It stops when you leave this "
+                    f"{item_noun(self._mode)}.",
                 },
             )
 
@@ -1531,18 +1612,50 @@ class _Connection:
         their in-memory model context is not copied into a replacement loop.
         """
 
+        if self._store is None or self._session_id is None:
+            return False
         run_id = self._history_refresh_run_id
-        if run_id is None or self._store is None or self._session_id is None:
-            return False
-        run = await self._store.get_run(run_id)
-        if run is None or run.session_id != self._session_id or not run.retain_history:
-            self._history_refresh_run_id = None
-            return False
-        restored = await self._store.messages(self._session_id)
-        self._loop.restore_history(restored)
-        self._persisted = len(self._loop.history)
+        if run_id is None:
+            # No run was attached, but another window of this task may have
+            # added to it since this one last read it.
+            if not self._leaf_known:
+                return False
+            session = await self._store.get_session(self._session_id)
+            if session is None or session.active_leaf_id == self._leaf_id:
+                return False
+        else:
+            run = await self._store.get_run(run_id)
+            if (
+                run is None
+                or run.session_id != self._session_id
+                or not run.retain_history
+            ):
+                self._history_refresh_run_id = None
+                return False
+        self._show(await self._store.path(self._session_id))
         self._history_refresh_run_id = None
         return True
+
+    def note_leaf(self, path: list[PathEntry]) -> None:
+        """The model behind this connection has read the task up to here."""
+
+        self._leaf_known = True
+        self._leaf_id = path[-1].id if path else None
+
+    def _show(self, path: list[PathEntry]) -> None:
+        """Make ``path`` what the model sees and what is already stored."""
+
+        self._loop.restore_history(_path_messages(path))
+        self._persisted = len(self._loop.history)
+        self.note_leaf(path)
+
+    def has_ended(self, run_id: str | None) -> bool:
+        """Whether this window has been told that ``run_id`` is over."""
+
+        return run_id is not None and (
+            run_id == self._seen_end_of
+            or (self._terminal_sent and run_id == self._identity.run_id)
+        )
 
     async def send(self, event_type: str, payload: dict[str, Any]) -> None:
         """Send one event in the stable v2 envelope, persisting it first."""
@@ -1610,13 +1723,13 @@ class _Connection:
         await self.send("ready", payload)
 
     async def record_model_call(self, record: ModelCallRecord) -> None:
-        if self._identity.run_id is None or self._session_id is None:
+        run_id = (
+            self._title_run_id if record.purpose == "title" else self._identity.run_id
+        )
+        if run_id is None or self._session_id is None:
             return
         async with self._usage_lock:
-            record.run_id, record.session_id = self._identity.run_id, self._session_id
-            self._model_calls.append(record)
-            totals = usage_totals(self._model_calls)
-            self._last_usage = totals.model_dump()
+            record.run_id, record.session_id = run_id, self._session_id
             if self._store is not None:
                 # Accounting follows an answer the model already gave: a
                 # locked or full database must not fail the turn (B-075).
@@ -1625,6 +1738,11 @@ class _Connection:
                     expected=(OSError, sqlite3.Error, SessionStoreError),
                 ):
                     await self._store.record_model_call(record)
+            if run_id != self._identity.run_id:
+                return
+            self._model_calls.append(record)
+            totals = usage_totals(self._model_calls)
+            self._last_usage = totals.model_dump()
             await self.send(
                 "usage_cumulative",
                 {"call_id": record.id, "totals": totals.model_dump(mode="json")},
@@ -1801,9 +1919,23 @@ class _Connection:
             "error",
             {
                 "code": "workspace_busy" if reason else "session_busy",
-                "message": reason or "This session already has an active run.",
+                "message": reason
+                or f"This {item_noun(self._mode)} is already working. Wait for it to "
+                "finish, or stop it, then send this again.",
                 "retryable": True,
             },
+        )
+
+    async def refuse(self, code: str, message: str) -> None:
+        """Say why a message was not acted on, and that nothing is running for it.
+
+        The window shows a prompt as under way the moment it is sent. No run
+        follows a refused one, so ``retryable: False`` is what ends the wait.
+        """
+
+        await self.send(
+            "error",
+            {"code": code, "message": message, "fatal": False, "retryable": False},
         )
 
     async def approve(self, req: ApprovalRequest) -> ApprovalDecision:
@@ -1815,8 +1947,12 @@ class _Connection:
         """
         req_id = uuid.uuid4().hex
         approval_started = time.monotonic()
+        settled = False
         fut: asyncio.Future[ApprovalDecision] = asyncio.get_event_loop().create_future()
         self._pending[req_id] = fut
+        # Also the run's row: the task lists say "Needs you" from it, for a
+        # task that is not on screen.
+        await self.send("run_state", {"state": "awaiting_approval"})
         await self.send(
             "approval_required",
             {
@@ -1846,8 +1982,14 @@ class _Connection:
                 decision = ApprovalDecision(approved=False, timed_out=True)
                 await self.send(
                     "approval_expired",
-                    {"id": req_id, "message": "Approval timed out and was rejected."},
+                    {
+                        "id": req_id,
+                        "message": "This request expired; the step was skipped.",
+                    },
                 )
+            await self.send("approval_resolved", {"id": req_id})
+            settled = True
+            await self.send("run_state", {"state": "running_tool"})
             # The accountability record: what was proposed, and what the human said.
             if self._audit_enabled:
                 always = (
@@ -1905,6 +2047,10 @@ class _Connection:
             return decision
         finally:
             self._pending.pop(req_id, None)
+            if not settled:
+                # Stopped while it waited. A window that comes back replays the
+                # run from its start, and must not find this still open.
+                await asyncio.shield(self.send("approval_resolved", {"id": req_id}))
 
     def resolve_approval(
         self,
@@ -1980,6 +2126,9 @@ class _Connection:
         async with self._send_lock:
             try:
                 await self._ws.send_json(frame)
+                if frame.get("type") == "run_completed":
+                    run_id = frame.get("run_id")
+                    self._seen_end_of = run_id if isinstance(run_id, str) else None
                 return True
             except (WebSocketDisconnect, RuntimeError):
                 self._transport_attached = False
@@ -2021,19 +2170,16 @@ class _Connection:
         """
 
         if self._store is None or self._session_id is None:
-            raise BranchError("this conversation is not stored")
-        path = await self._store.begin_branch(self._session_id, seq)
-        self._loop.restore_history(_path_messages(path))
-        self._persisted = len(self._loop.history)
+            raise BranchError(NOT_STORED)
+        self._show(await self._store.begin_branch(self._session_id, seq))
 
     async def select_branch(self, seq: int) -> None:
         """Switch to the branch through message ``seq`` and redraw the transcript."""
 
         if self._store is None or self._session_id is None:
-            raise BranchError("this conversation is not stored")
+            raise BranchError(NOT_STORED)
         path = await self._store.select_branch(self._session_id, seq)
-        self._loop.restore_history(_path_messages(path))
-        self._persisted = len(self._loop.history)
+        self._show(path)
         attachments = {
             row.id: row
             for row in await self._store.attachments(session_id=self._session_id)
@@ -2044,7 +2190,7 @@ class _Connection:
         """Go back to prompt ``seq``. Files go first: if they cannot, nothing moves."""
 
         if self._store is None or self._session_id is None:
-            raise BranchError("this conversation is not stored")
+            raise BranchError(NOT_STORED)
         checkpoint = await checkpoint_to_restore(self._store, self._session_id, seq)
         said: list[str] = []
         if code and checkpoint is not None:
@@ -2065,8 +2211,7 @@ class _Connection:
             said.append("No file changed since that message.")
         if conversation:
             path = await self._store.begin_branch(self._session_id, seq)
-            self._loop.restore_history(_path_messages(path))
-            self._persisted = len(self._loop.history)
+            self._show(path)
             self._loop.forget_tool_views()
             attachments = {
                 row.id: row
@@ -2077,7 +2222,7 @@ class _Connection:
             )
             said.append(
                 "Send a message to continue from here. What came after stays as "
-                "another version of the conversation."
+                f"another version of this {item_noun(self._mode)}."
             )
         await self.send(
             "rewound",
@@ -2111,8 +2256,9 @@ class _Connection:
                 return
             answer = "".join(self._message_text)
             title = await self._loop.suggest_title(prompt, answer)
-            if title:
-                await self._store.set_title(self._session_id, title)
+            if title and await self._store.set_title(
+                self._session_id, title, replacing=session.title
+            ):
                 await self.send("session_title", {"title": title})
 
     async def run_prompt(
@@ -2148,6 +2294,10 @@ class _Connection:
             self._message_text = []
             self._last_usage = None
             self._model_calls.clear()
+            # Output of a command that was stopped has no result to go with.
+            self._output_buffers.clear()
+            self._output_sizes.clear()
+            self._output_truncated.clear()
             self._synthesis_used = False
             self._research_degraded_sent = False
             self._research_failure_count = 0
@@ -2206,12 +2356,18 @@ class _Connection:
                     await self._title_untitled_session(text)
                 if self._vectors is not None:
                     try:
-                        recalled = await self._vectors.recall(
-                            text,
-                            limit=3,
-                            session_id=self._session_id,
+                        # Its first use downloads the embedding model.
+                        recalled = await until_cancelled(
+                            self._vectors.recall(
+                                text,
+                                limit=3,
+                                session_id=self._session_id,
+                            ),
+                            self._cancel,
                         )
-                        self._loop.set_recollections([item.text for item in recalled])
+                        self._loop.set_recollections(
+                            [item.text for item in recalled or []]
+                        )
                     except Exception as exc:
                         self._loop.set_recollections([])
                         await self._report_memory_degraded("recall", exc)
@@ -2349,23 +2505,29 @@ class _Connection:
                         and self._store is not None
                         and self._session_id is not None
                     ):
-                        await self._store.update_session(
-                            self._session_id, context_summary=event.summary
-                        )
+                        with reported_failure(
+                            "keeping the shortened context", expected=_STORAGE_ERRORS
+                        ):
+                            await self._store.update_session(
+                                self._session_id, context_summary=event.summary
+                            )
                     if (
                         event.type == "plan"
                         and self._retain_history
                         and self._store is not None
                         and self._session_id is not None
                     ):
-                        await self._store.save_plan(
-                            self._session_id,
-                            self._identity.run_id,
-                            [
-                                {"text": step.text, "status": step.status}
-                                for step in event.steps
-                            ],
-                        )
+                        with reported_failure(
+                            "keeping the plan", expected=_STORAGE_ERRORS
+                        ):
+                            await self._store.save_plan(
+                                self._session_id,
+                                self._identity.run_id,
+                                [
+                                    {"text": step.text, "status": step.status}
+                                    for step in event.steps
+                                ],
+                            )
                     elif (
                         event.type == "tool_result"
                         and event.name == "synthesize"
@@ -2481,7 +2643,8 @@ class _Connection:
                 if first_turn and not stopped and not turn_error:
                     # After the terminal event: naming never delays the answer
                     # or the next prompt.
-                    _spawn_background(
+                    self._title_run_id = self._identity.run_id
+                    self._title_task = _spawn_background(
                         self.suggest_title(text), label="conversation title"
                     )
             except asyncio.CancelledError:
@@ -2515,17 +2678,14 @@ class _Connection:
         if self._retain_history and self._research_persistence is not None:
             persistence = self._research_persistence
             notes = self._research_notes.run_notes() if self._research_notes else []
-            targets: dict[int, tuple[str, str | None]] = {}
+            targets: dict[int, tuple[str, list[Note]]] = {}
             for source in report.sources:
                 persistent_source = persistence.source_id(source.local_id)
                 if persistent_source is None:
                     continue
-                first_note = next(
-                    (note for note in notes if note.source_id == source.local_id), None
-                )
                 targets[source.number] = (
                     persistent_source,
-                    persistence.note_id(first_note.id) if first_note else None,
+                    [note for note in notes if note.source_id == source.local_id],
                 )
                 citation_sources.append(
                     {"number": source.number, "source_id": persistent_source}
@@ -2533,7 +2693,11 @@ class _Connection:
             for occurrence, (number, claim) in enumerate(pairs, start=1):
                 if number not in targets:
                     continue
-                source_id, note_id = targets[number]
+                source_id, about = targets[number]
+                # The passage behind this sentence, not the first one taken
+                # from the page: opening [3] showed an unrelated excerpt.
+                behind = supporting_note(claim, about)
+                note_id = persistence.note_id(behind.id) if behind else None
                 citation_rows.append(
                     {
                         "id": uuid.uuid4().hex,
@@ -2714,7 +2878,7 @@ class _Connection:
                     run_sources = self._research_notes.run_unique_sources()
                     run_notes = self._research_notes.run_notes()
                     try:
-                        targets: dict[int, tuple[str, str | None]] = {}
+                        targets: dict[int, tuple[str, list[Note]]] = {}
                         for number, source_url in enumerate(run_sources, start=1):
                             local_source = self._research_notes.source_for(source_url)
                             persistent_source_id = (
@@ -2726,20 +2890,14 @@ class _Connection:
                                 raise ValueError(
                                     "a cited source was not durably registered"
                                 )
-                            local_note = next(
-                                (
+                            targets[number] = (
+                                persistent_source_id,
+                                [
                                     note
                                     for note in run_notes
                                     if note.source == source_url
-                                ),
-                                None,
+                                ],
                             )
-                            persistent_note_id = (
-                                self._research_persistence.note_id(local_note.id)
-                                if local_note is not None
-                                else None
-                            )
-                            targets[number] = (persistent_source_id, persistent_note_id)
                             citation_sources.append(
                                 {
                                     "number": number,
@@ -2749,7 +2907,13 @@ class _Connection:
                         for occurrence, (number, claim) in enumerate(
                             claim_citations, start=1
                         ):
-                            source_id, note_id = targets[number]
+                            source_id, about = targets[number]
+                            behind = supporting_note(claim, about)
+                            note_id = (
+                                self._research_persistence.note_id(behind.id)
+                                if behind is not None
+                                else None
+                            )
                             citation_rows.append(
                                 {
                                     "id": uuid.uuid4().hex,
@@ -2993,6 +3157,17 @@ class _Connection:
         if task is not None and task is not current and not task.done():
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+        title, self._title_task = self._title_task, None
+        if title is not None and not title.done():
+            # The first answer is in and the task is being named: leaving now
+            # must not close the client under that request.
+            _spawn_background(self._close_clients(title), label="closing clients")
+            return
+        await self._close_clients()
+
+    async def _close_clients(self, after: asyncio.Task[Any] | None = None) -> None:
+        if after is not None:
+            await asyncio.wait({after}, timeout=TITLE_WAIT_S)
         for client in (*self._loop.model_clients, *self._extra_clients):
             closer = getattr(client, "aclose", None)
             if closer is not None:
@@ -3077,10 +3252,12 @@ class _Connection:
                 self._session_id, tail, run_id=self._identity.run_id
             )
             self._persisted = len(history)
+            path = await self._store.path(self._session_id)
+            self.note_leaf(path)
             if any(message.role == "user" for message in tail):
                 # Give the live prompt its stored seq, so it can be edited or
                 # regenerated without reloading the conversation.
-                landed = last_prompt_wire(await self._store.path(self._session_id))
+                landed = last_prompt_wire(path)
                 if landed is not None:
                     await self.send("turn_persisted", landed)
             if self._loop.context_summary:
@@ -3098,6 +3275,7 @@ class _Connection:
                     await self._store.set_title(
                         self._session_id,
                         _title_from_prompt(content_text(first_user.content)),
+                        replacing="",
                     )
 
         except Exception:
@@ -3127,8 +3305,12 @@ class _Connection:
         try:
             session = await self._store.get_session(self._session_id)
             title = _title_from_prompt(text)
-            if session is not None and not session.title and title:
-                await self._store.set_title(self._session_id, title)
+            if (
+                session is not None
+                and not session.title
+                and title
+                and await self._store.set_title(self._session_id, title, replacing="")
+            ):
                 # Say so to the open window too. Only a model-written title
                 # was announced, so with those off (or the model giving none)
                 # the top bar read "New task" through the first run while the
@@ -3199,8 +3381,8 @@ class _Connection:
                 {
                     "code": "persistence_error",
                     "message": (
-                        "Could not save this conversation. "
-                        "Check available disk space and try again."
+                        "The latest messages could not "
+                        "be saved. Check the free space on this computer's disk."
                     ),
                     "fatal": False,
                 },
@@ -3275,7 +3457,11 @@ async def chat_socket(ws: WebSocket) -> None:
                 await ws.send_json(
                     identity.envelope(
                         "error",
-                        {"code": "session_not_found", "message": "No such session."},
+                        {
+                            "code": "session_not_found",
+                            "message": "This is no longer here. It may have been "
+                            "deleted.",
+                        },
                     )
                 )
                 await ws.close(code=4404)
@@ -3345,7 +3531,7 @@ async def chat_socket(ws: WebSocket) -> None:
                     {
                         "code": "memory_unavailable",
                         "message": (
-                            "Local conversation storage could not be opened. "
+                            "Your tasks and sessions could not be opened. "
                             "Restart Flow; Settings > Diagnostics has the logs."
                         ),
                     },
@@ -3373,14 +3559,15 @@ async def chat_socket(ws: WebSocket) -> None:
     # branch below replaces this with whichever provider actually answered.
     search_name = active_search_name() if mode == "research" else "unused"
     selected_sandbox = None
-    sandbox_name = active_sandbox_name()
+    # Asks Docker, which can take seconds to answer: not on the event loop.
+    sandbox_name = await asyncio.to_thread(active_sandbox_name)
     research_persistence: ResearchPersistence | None = None
     research_notes: NotesStore | None = None
     try:
         if session_row is not None:
             if session_row.requires_rebind:
                 raise ValueError(
-                    "legacy session requires an explicit provider/workspace rebind"
+                    "the model it used is no longer set up. Choose one to carry on"
                 )
             if session_row.provider_profile_id:
                 settings_service = settings_service or get_settings_service()
@@ -3389,9 +3576,8 @@ async def chat_socket(ws: WebSocket) -> None:
                 )
                 if not current_profile.enabled:
                     raise ValueError(
-                        f"provider profile '{current_profile.name}' is disabled; "
-                        "enable it or bind a different provider "
-                        "before running this session"
+                        f"'{current_profile.name}' is turned off. Turn it on in "
+                        "Settings > Providers & models, or use another model"
                     )
                 public_snapshot = (
                     dict(session_row.provider_snapshot)
@@ -3419,7 +3605,8 @@ async def chat_socket(ws: WebSocket) -> None:
                 )
             elif mode in {"coding", "research", "chat"}:
                 raise ValueError(
-                    "this session has no provider snapshot; rebind it in settings"
+                    "no model is set up for it. Choose one in Settings > Providers "
+                    "& models"
                 )
             if mode == "coding" and workspace:
                 # Probes Docker with subprocesses; keep them off the event loop.
@@ -3637,11 +3824,11 @@ async def chat_socket(ws: WebSocket) -> None:
     ) as exc:  # bad workspace, etc. — tell the client, don't 500 silently
         _log.exception("Session startup failed")
         startup_message = (
-            str(redact_sensitive(f"could not start {mode} mode: {exc}"))
+            str(redact_sensitive(f"This {item_noun(mode)} could not start: {exc}"))
             if isinstance(exc, (ValueError, ProviderError))
             else (
-                f"Could not start {mode} mode. "
-                "Check your provider and workspace in Settings and try again."
+                f"This {item_noun(mode)} could not start. Check its model and folder "
+                "in Settings, then try again. Settings > Diagnostics has the log."
             )
         )
         # The provider client is built well before the loop that owns it, and
@@ -3712,6 +3899,7 @@ async def chat_socket(ws: WebSocket) -> None:
         research_web_available=selected_search_provider is not None,
         search_provider=selected_search_provider,
     )
+    conn.note_leaf(restored_path)
     loop.set_tool_output_callback(conn.send_tool_output)
     if mode == "chat" and not demo:
         conn.watch_using_app()
@@ -3790,6 +3978,7 @@ async def chat_socket(ws: WebSocket) -> None:
             attachment_service(store).resolver(
                 vision=capabilities.vision if capabilities else None,
                 pdf=capabilities.pdf if capabilities else None,
+                may_send_screens=_screen_consent(settings_service, selected_profile),
             )
         )
         loop.set_image_store(attachment_service(store).image_store(session_id))
@@ -4088,49 +4277,53 @@ async def chat_socket(ws: WebSocket) -> None:
                 if isinstance(message, PromptMessage):
                     supplied = message.text
                     if len(supplied.encode("utf-8")) > 64 * 1024:
-                        await conn.send(
-                            "error",
-                            {
-                                "code": "prompt_too_large",
-                                "message": "Prompt limit is 64 KiB.",
-                            },
+                        await conn.refuse(
+                            "prompt_too_large",
+                            "This message is over 64 KB. Attach the long part as a "
+                            "file instead.",
                         )
                         continue
                     text = supplied.strip()
                     if not text:
-                        await conn.send(
-                            "error",
-                            {
-                                "code": "empty_prompt",
-                                "message": "Prompt text must not be empty.",
-                            },
-                        )
+                        await conn.refuse("empty_prompt", "Type a message first.")
                         continue
                     # Run the turn concurrently so approval replies (which arrive on
                     # this same receive loop) aren't blocked behind the turn.
                     active = active_session_task(session_id)
-                    if active is not None and conn.terminal_sent:
+                    if active is not None and conn.has_ended(
+                        active_session_run_id(session_id)
+                    ):
                         # `run_completed` promises that a new prompt is safe. Give
                         # the just-finished task one scheduling turn to return and
                         # release its registry entry rather than replying busy.
                         await asyncio.gather(active, return_exceptions=True)
                         active = active_session_task(session_id)
-                    if conn.research_running and conn.steer_research(text):
-                        # Research keeps the composer open: a message during a run
-                        # steers it ("focus more on X") instead of being refused.
+                    if active is not None and not conn.busy:
+                        # A run this window did not start, and may not be showing
+                        # yet: another window's. Follow it from its beginning.
+                        followed = active_session_run_id(session_id)
+                        if followed is not None and (
+                            relay_task is None or relay_task.done()
+                        ):
+                            conn.refresh_history_after(followed)
+                            relay_task = asyncio.create_task(
+                                _relay_active_run(
+                                    conn, store, session_id, followed, -1
+                                ),
+                                name=f"flow-run-relay-{session_id}",
+                            )
+                    if active is not None and await steer_session_run(session_id, text):
+                        # The composer stays open during a run: research takes the
+                        # message as direction ("focus more on X"), and a chat or
+                        # coding run reads it at its next step.
                         continue
-                    if conn.busy and await conn.accept_steering(text):
-                        # So does a chat or coding run, at its next step.
-                        continue
-                    if (
-                        conn.busy
-                        or active is not None
-                        or (
-                            workspace is not None
-                            and workspace_mutation_active(workspace)
-                        )
-                    ):
+                    if conn.busy or active is not None:
                         await conn.send_busy()
+                        continue
+                    conflict = folder_conflict(_folder_held_by_run(mode, workspace))
+                    if conflict is not None:
+                        # Before anything below moves the task to a new branch.
+                        await conn.send_busy(conflict)
                         continue
                     if relay_task is not None:
                         try:
@@ -4139,31 +4332,16 @@ async def chat_socket(ws: WebSocket) -> None:
                                 timeout=_RELAY_HANDOFF_TIMEOUT_S,
                             )
                         except TimeoutError:
-                            await conn.send(
-                                "error",
-                                {
-                                    "code": "session_sync_pending",
-                                    "message": (
-                                        "The previous run is still synchronizing. "
-                                        "Try the prompt again in a moment."
-                                    ),
-                                    "retryable": True,
-                                },
+                            await conn.refuse(
+                                "session_sync_pending",
+                                "The last answer is still being saved. Send this "
+                                "again in a moment.",
                             )
                             continue
                         except Exception:
-                            await conn.send(
-                                "error",
-                                {
-                                    "code": "session_sync_failed",
-                                    "message": (
-                                        "The previous run could not be restored "
-                                        "safely. Reconnect before sending another "
-                                        "prompt."
-                                    ),
-                                    "retryable": True,
-                                },
-                            )
+                            _log.exception("The attached run could not be relayed")
+                            await conn.refuse("session_sync_failed", NOT_IN_STEP)
+                            relay_task = None
                             continue
                         relay_task = None
                     # The registry can change while the final relay is awaited.
@@ -4174,36 +4352,24 @@ async def chat_socket(ws: WebSocket) -> None:
                     try:
                         await conn.refresh_history_if_needed()
                     except Exception:
-                        await conn.send(
-                            "error",
-                            {
-                                "code": "session_sync_failed",
-                                "message": (
-                                    "The previous run could not be restored safely. "
-                                    "Reconnect before sending another prompt."
-                                ),
-                                "retryable": True,
-                            },
-                        )
+                        _log.exception("The stored messages could not be read again")
+                        await conn.refuse("session_sync_failed", NOT_IN_STEP)
                         continue
                     prompt_content: list[ContentPart] | None = None
                     try:
-                        if message.branch_from is not None:
-                            await conn.begin_branch(message.branch_from)
+                        # The files first: a missing one refuses the message, and
+                        # by then the task must not have moved to a new branch.
                         if message.attachments and store is not None and session_id:
                             prompt_content = await attachment_service(
                                 store
                             ).prompt_parts(
                                 text, list(message.attachments), session_id=session_id
                             )
+                        if message.branch_from is not None:
+                            await conn.begin_branch(message.branch_from)
                     except (BranchError, AttachmentError) as exc:
-                        await conn.send(
-                            "error",
-                            {
-                                "code": getattr(exc, "code", "branch_invalid"),
-                                "message": str(exc),
-                                "fatal": False,
-                            },
+                        await conn.refuse(
+                            getattr(exc, "code", "branch_invalid"), str(exc)
                         )
                         continue
                     if message.thinking is not None:
@@ -4227,6 +4393,8 @@ async def chat_socket(ws: WebSocket) -> None:
                                 cancel=conn.stop,
                                 approval=conn.resolve_approval,
                                 run_id=run_id,
+                                steer=conn.take_typed,
+                                write_now=conn.write_now_research,
                             )
                         except RuntimeError as exc:
                             task.cancel()
@@ -4239,7 +4407,9 @@ async def chat_socket(ws: WebSocket) -> None:
                     conn.attach_task(task)
                 elif isinstance(message, ResearchControlMessage):
                     if message.action == "steer":
-                        if not conn.steer_research(message.text or ""):
+                        # Through the run, not this socket: the one that started
+                        # it is gone after a reload or a switch to another task.
+                        if not await steer_session_run(session_id, message.text or ""):
                             await conn.send(
                                 "error",
                                 {
@@ -4251,7 +4421,7 @@ async def chat_socket(ws: WebSocket) -> None:
                                 },
                             )
                     elif message.action == "write_now":
-                        if not conn.write_now_research():
+                        if not write_now_session_run(session_id):
                             await conn.send(
                                 "error",
                                 {
@@ -4299,6 +4469,8 @@ async def chat_socket(ws: WebSocket) -> None:
                                     cancel=conn.stop,
                                     approval=conn.resolve_approval,
                                     run_id=run_id,
+                                    steer=conn.take_typed,
+                                    write_now=conn.write_now_research,
                                 )
                             except RuntimeError as exc:
                                 task.cancel()
@@ -4378,6 +4550,8 @@ async def chat_socket(ws: WebSocket) -> None:
                         message.remember_session,
                         message.always_allow,
                         message.message,
+                        message.grant,
+                        message.take_over,
                     ):
                         conn.resolve_approval(
                             message.id,
@@ -4417,7 +4591,7 @@ async def chat_socket(ws: WebSocket) -> None:
                             "error",
                             {
                                 "code": "artifact_not_found",
-                                "message": "No such session artifact.",
+                                "message": "This report is no longer here.",
                             },
                         )
                         continue
@@ -4426,7 +4600,7 @@ async def chat_socket(ws: WebSocket) -> None:
                             "error",
                             {
                                 "code": "artifact_read_only",
-                                "message": "Only report artifacts can be edited.",
+                                "message": "Only a research report can be edited here.",
                             },
                         )
                         continue
@@ -4448,11 +4622,11 @@ async def chat_socket(ws: WebSocket) -> None:
                     ]
                     if (source_count and not edited_numbers) or invalid_numbers:
                         message_text = (
-                            "Grounded reports must retain at least one citation."
+                            "Not saved: keep at least one citation, such as [1], so "
+                            "the report still says where it comes from."
                             if not edited_numbers
                             else (
-                                "The edit cites source numbers that are "
-                                "not linked to this report: "
+                                "Not saved: this report has no source with the number "
                             )
                             + ", ".join(str(number) for number in invalid_numbers)
                             + "."
@@ -4536,19 +4710,24 @@ async def chat_socket(ws: WebSocket) -> None:
                 # closed the socket with 1011 and the user was told
                 # nothing (B-074). Report it and keep the session.
                 _log.exception("Could not handle a %s message", type(message).__name__)
-                await conn.send(
-                    "error",
-                    {
-                        "code": "internal_error",
-                        "message": (
-                            "That request could not be completed. Try it "
-                            "again; if it keeps failing, Settings > "
-                            "Diagnostics has the log."
-                        ),
-                        "fatal": False,
-                        "retryable": True,
-                    },
+                failed = (
+                    "That request could not be completed. Try it again; if it keeps "
+                    "failing, Settings > Diagnostics has the log."
                 )
+                if isinstance(message, PromptMessage | ResearchControlMessage) and (
+                    active_session_task(session_id) is None
+                ):
+                    await conn.refuse("internal_error", failed)
+                else:
+                    await conn.send(
+                        "error",
+                        {
+                            "code": "internal_error",
+                            "message": failed,
+                            "fatal": False,
+                            "retryable": True,
+                        },
+                    )
     except WebSocketDisconnect:
         logging.getLogger(__name__).debug(
             "Handled failure in chat_socket", exc_info=True
@@ -4587,19 +4766,36 @@ async def _guarded_run(
             raise
         except Exception as exc:
             _log.exception("Unexpected turn failure")
-            with reported_failure("_guarded_run"):
-                if isinstance(exc, ProviderError):
-                    await conn.fail_run(
-                        str(redact_sensitive(str(exc))),
-                        code=resolve_error_code(
-                            exc.code, fallback=ErrorCode.PROVIDER_ERROR
-                        ),
-                    )
-                else:
-                    await conn.fail_run("The turn could not finish. Please try again.")
+            await _fail(conn, exc, "The turn could not finish. Please try again.")
         finally:
-            if conn.detached:
-                await conn.close()
+            _release(conn)
+
+
+async def _fail(conn: _Connection, exc: Exception, message: str) -> None:
+    """End a run that broke, with the provider's own reason when it has one."""
+
+    with reported_failure("ending a run that broke"):
+        if isinstance(exc, ProviderError):
+            await conn.fail_run(
+                str(redact_sensitive(str(exc))),
+                code=resolve_error_code(exc.code, fallback=ErrorCode.PROVIDER_ERROR),
+            )
+        else:
+            await conn.fail_run(message)
+
+
+def _release(conn: _Connection) -> None:
+    """Close a connection whose window left while its run went on.
+
+    Beside the run, not at its end: stopping what it left running can take a
+    while, and until the run's own task is over the task would still count as
+    working -- and refuse the next message.
+    """
+
+    if conn.detached:
+        keep_until_closed(
+            _spawn_background(conn.close(), label="closing a detached connection")
+        )
 
 
 async def _restored_research(store: SessionStore, session_id: str) -> dict[str, Any]:
@@ -4632,20 +4828,20 @@ async def _guarded_resume(conn: _Connection, run_id: str) -> None:
 
     try:
         problem = await conn.resume_research(run_id)
+        if problem is not None:
+            with reported_failure("_guarded_resume"):
+                await conn.refuse("research_resume_failed", problem)
     except WebSocketDisconnect:
         _log.debug("Socket closed during research resume", exc_info=True)
-        return
     except asyncio.CancelledError:
         raise
-    except Exception:
+    except Exception as exc:
         _log.exception("Research resume failed")
-        problem = "The research run could not be resumed."
-    if problem is not None:
-        with reported_failure("_guarded_resume"):
-            await conn.send(
-                "error",
-                {"code": "research_resume_failed", "message": problem, "fatal": False},
-            )
+        await _fail(
+            conn, exc, "The research run could not be resumed. Ask the question again."
+        )
+    finally:
+        _release(conn)
 
 
 async def _replay_persisted_run(

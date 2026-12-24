@@ -27,17 +27,26 @@ RULES: list[tuple[str, re.Pattern[str]]] = [
     ("os.system", _pattern(r"\bos\.", r"(system|popen)\s*\(")),
     ("unsafe yaml.load", _pattern(r"\byaml\.", r"load\s*\((?![^)]*SafeLoader)")),
     ("dynamic import", _pattern(r"__import", r"__\s*\(")),
+    ("asyncio shell", _pattern(r"create_subprocess_", r"shell\s*\(")),
 ]
+
+#: The one place a command line is handed to a shell: Windows runs a .cmd or
+#: .bat only through cmd.exe, and ``batch_command_line`` quotes it for that.
+ALLOWED = {("app/mcp/stdio.py", "asyncio shell"): 1}
 
 
 def _violations(files: list[Path]) -> list[str]:
     found: list[str] = []
+    allowed = dict(ALLOWED)
     for path in files:
-        where = path.relative_to(APP.parent)
+        where = path.relative_to(APP.parent).as_posix()
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             code = line.split("#", 1)[0]
             for name, pattern in RULES:
                 if pattern.search(code):
+                    if allowed.get((where, name), 0) > 0:
+                        allowed[(where, name)] -= 1
+                        continue
                     found.append(f"{where}:{number} {name}: {line.strip()}")
     return found
 
@@ -56,7 +65,9 @@ def test_each_rule_recognises_what_it_forbids() -> None:
         "os.system": "os." + "system(cmd)",
         "unsafe yaml.load": "yaml." + "load(text)",
         "dynamic import": "__import" + "__(name)",
+        "asyncio shell": "await asyncio.create_subprocess_" + "shell(line)",
     }
+    assert set(samples) == {name for name, _ in RULES}
     for name, sample in samples.items():
         pattern = dict(RULES)[name]
         assert pattern.search(sample), name

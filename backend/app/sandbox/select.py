@@ -22,6 +22,7 @@ from .docker_sandbox import (
     DockerSandbox,
     docker_available,
     docker_image_available,
+    look_again_if_down,
     project_runtime_image,
 )
 from .local_sandbox import LocalSandbox
@@ -70,6 +71,7 @@ def workspace_sandbox(
             "trusted-host",
         )
     if execution_profile == "docker":
+        look_again_if_down()
         if not docker_available():
             raise ValueError(
                 "Docker is selected for this workspace, but Docker is not running. "

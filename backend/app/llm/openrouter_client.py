@@ -139,6 +139,17 @@ class OpenRouterClient(OpenAICompatibleClient):
             "require_parameters": bool(request.tools),
         }
 
+    def _error_code(
+        self, details: ProviderErrorDetails, status_code: int | None
+    ) -> str:
+        if status_code == 403 and not _is_key_failure(details, status_code):
+            # OpenRouter answers 403, with the key accepted, when moderation
+            # stops the input or the key's own spending limit is used up.
+            if "limit" in details.message.lower():
+                return "provider_payment_required"
+            return "provider_refused"
+        return super()._error_code(details, status_code)
+
     def _format_provider_error(
         self, details: ProviderErrorDetails, status_code: int | None
     ) -> str:
@@ -154,10 +165,16 @@ class OpenRouterClient(OpenAICompatibleClient):
             "internal server error",
         }
 
-        if status_code in {401, 403} or category in {
-            "authentication",
-            "invalid_api_key",
-        }:
+        if details.provider_code == "context_length_exceeded":
+            return (
+                f"This is longer than '{self._model}' can read at once "
+                f"({http_label}). Start a new task, attach less, or choose a model "
+                "with a larger context window."
+                + ("" if generic else f" Provider message: {raw}")
+            )
+        if status_code == 403 and not _is_key_failure(details, status_code):
+            return f"OpenRouter refused this request ({http_label}): {raw}"
+        if _is_key_failure(details, status_code):
             return (
                 f"OpenRouter rejected the API "
                 f"key ({http_label}){label}. Re-enter the key in "
@@ -209,6 +226,18 @@ class OpenRouterClient(OpenAICompatibleClient):
                 "retry or select 'openrouter/free' for broader model fallback."
             )
         return f"OpenRouter request failed ({http_label}){label}: {raw}"
+
+
+def _is_key_failure(details: ProviderErrorDetails, status_code: int | None) -> bool:
+    """Whether the key itself was refused, not what was asked with it."""
+
+    labels = {details.error_type or "", details.provider_code or ""}
+    if status_code == 401 or labels & {"authentication", "invalid_api_key"}:
+        return True
+    text = details.message.lower()
+    return status_code == 403 and not any(
+        word in text for word in ("moderation", "flagged", "limit")
+    )
 
 
 __all__ = ["OpenRouterClient"]

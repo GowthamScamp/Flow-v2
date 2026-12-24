@@ -18,17 +18,18 @@ PLANTED_KEY = "sk-ant-" + "redaction-fixture-123456789"
 
 
 @pytest.mark.parametrize(
-    "message",
+    ("message", "secret"),
     [
-        "Authorization: Basic dXNlcjpwbGFudGVk",
-        '{"api_key": "unprefixed-private-value"}',
-        "Cookie: session=private-cookie-value",
+        ("Authorization: Basic dXNlcjpwbGFudGVk", "dXNlcjpwbGFudGVk"),
+        ('{"api_key": "unprefixed-private-value"}', "unprefixed-private-value"),
+        ("Cookie: session=private-cookie-value", "private-cookie-value"),
     ],
 )
-def test_header_and_json_string_credentials_are_redacted(message):
+def test_header_and_json_string_credentials_are_redacted(message, secret):
     output = redact_sensitive(message)
     assert "[REDACTED]" in output
-    assert message.split(":", 1)[1].strip() not in output
+    # The secret itself, not the whole value: "Basic" alone gone is no help.
+    assert secret not in output
 
 
 def test_backend_log_arguments_and_tracebacks_are_redacted():

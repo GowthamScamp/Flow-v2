@@ -8,6 +8,7 @@ import these modules.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import subprocess
 import sys
@@ -25,6 +26,12 @@ LAZY = (
     "app.browser",
     "app.mcp",
 )
+
+
+def test_every_module_named_here_exists() -> None:
+    """Renamed, one would never be loaded, and the check below never fail."""
+
+    assert [name for name in LAZY if importlib.util.find_spec(name) is None] == []
 
 
 def test_starting_the_server_loads_none_of_works_app_modules() -> None:

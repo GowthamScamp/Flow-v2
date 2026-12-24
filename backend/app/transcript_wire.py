@@ -18,8 +18,20 @@ from typing import Any
 from .agent.content import content_text
 from .agent.events import ChatMessage
 from .attachments import attachment_wire, display_text, references_in
+from .harness.core import RAN_HINT
 from .memory.catalog import AttachmentRow
 from .memory.tree import PathEntry
+
+
+def _failed(result: str) -> bool:
+    """Whether a stored tool result was a failure, as the live card showed it.
+
+    The row keeps what the model read, which says so in one of two ways: a call
+    that did not work starts with ``ERROR:``, and one that ran and reported a
+    failure (a failing test) ends with what to do about that.
+    """
+
+    return result.startswith("ERROR: ") or result.endswith(RAN_HINT)
 
 
 def message_wire(
@@ -50,6 +62,9 @@ def message_wire(
             for call in message.tool_calls
         ],
     }
+    if message.role == "tool" and _failed(text or ""):
+        # Only when it failed: a card restored without this reads as done.
+        wire["ok"] = False
     if seq is not None:
         wire["seq"] = seq
     if branch_count > 1:

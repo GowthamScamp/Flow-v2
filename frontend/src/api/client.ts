@@ -26,7 +26,6 @@ import type {
   SessionSummary,
   WorkspaceProfile,
   PermissionMap,
-  PermissionSettings,
   PermissionMode,
   ToolPermissionMap,
   ArtifactRecord,
@@ -61,7 +60,7 @@ import type {
 } from "./types";
 import { readableTitle } from "../lib/sessionTitle";
 import type { components } from "./generated";
-import type { AttachmentInfo } from "../ws/events";
+import type { AttachmentInfo, RestoredMessage } from "../ws/events";
 
 export class ApiError extends Error {
   constructor(
@@ -80,7 +79,13 @@ let tokenPromise: Promise<string | null> | null = null;
 
 export function authToken(): Promise<string | null> {
   if (!tokenPromise) {
-    tokenPromise = window.flowDesktop?.getAuthToken?.().catch(() => null) ?? Promise.resolve(null);
+    tokenPromise =
+      window.flowDesktop?.getAuthToken?.().catch(() => {
+        // Asked again next time: kept, one failed call left every later
+        // request without its token until the window was reloaded.
+        tokenPromise = null;
+        return null;
+      }) ?? Promise.resolve(null);
   }
   return tokenPromise;
 }
@@ -118,6 +123,22 @@ function boundedSignal(source: AbortSignal | null | undefined, timeoutMs: number
       source?.removeEventListener("abort", onAbort);
     },
   };
+}
+
+/** What went wrong, in the server's own words where it gave any. */
+function apiError(status: number, body: unknown, fallback: string): ApiError {
+  const record = body && typeof body === "object" ? (body as Record<string, unknown>) : null;
+  const detail = record?.detail;
+  const detailMessage =
+    detail && typeof detail === "object" ? (detail as Record<string, unknown>).message : undefined;
+  const message = record?.message ?? detailMessage ?? detail ?? `${fallback} (${status})`;
+  return new ApiError(
+    typeof message === "string" ? message : JSON.stringify(message),
+    status,
+    typeof record?.code === "string" ? (record.code as components["schemas"]["ErrorCode"]) : null,
+    typeof record?.hint === "string" ? record.hint : null,
+    typeof record?.request_id === "string" ? record.request_id : null,
+  );
 }
 
 export async function api<T>(
@@ -160,24 +181,24 @@ export async function api<T>(
   } finally {
     bounded.cleanup();
   }
-  if (!response.ok) {
-    const record = body && typeof body === "object" ? (body as Record<string, unknown>) : null;
-    const detail = record?.detail;
-    const detailMessage =
-      detail && typeof detail === "object"
-        ? (detail as Record<string, unknown>).message
-        : undefined;
-    const message =
-      record?.message ?? detailMessage ?? detail ?? `Request failed (${response.status})`;
-    throw new ApiError(
-      typeof message === "string" ? message : JSON.stringify(message),
-      response.status,
-      typeof record?.code === "string" ? (record.code as components["schemas"]["ErrorCode"]) : null,
-      typeof record?.hint === "string" ? record.hint : null,
-      typeof record?.request_id === "string" ? record.request_id : null,
-    );
-  }
+  if (!response.ok) throw apiError(response.status, body, "Request failed");
   return body as T;
+}
+
+/** Every row of a task list, page after page, newest first. */
+async function everySession(filter: string): Promise<SessionSummary[]> {
+  const rows: SessionSummary[] = [];
+  let after = "";
+  for (;;) {
+    const page = await api<{
+      sessions: SessionSummary[];
+      next_cursor?: number | null;
+      next_cursor_id?: string | null;
+    }>(`/sessions?${filter}&limit=200${after}`);
+    rows.push(...page.sessions.map(readableTitle));
+    if (page.next_cursor == null || page.next_cursor_id == null) return rows;
+    after = `&cursor=${page.next_cursor}&cursor_id=${encodeURIComponent(page.next_cursor_id)}`;
+  }
 }
 
 export const backend = {
@@ -194,17 +215,10 @@ export const backend = {
     const value = await api<Bootstrap>("/bootstrap");
     return { ...value, sessions: value.sessions.map(readableTitle) };
   },
+  settings: () => api<AppSettings>("/settings"),
+  /** Saves them whole. Outside Settings, use `changeSettings` (store/app.ts). */
   saveSettings: (settings: AppSettings) =>
     api<AppSettings>("/settings", { method: "PUT", body: JSON.stringify(settings) }),
-  permissionSettings: () => api<PermissionSettings>("/settings/permissions"),
-  savePermissionSettings: (
-    defaults: PermissionMap,
-    options: Omit<PermissionSettings, "defaults"> = {},
-  ) =>
-    api<PermissionSettings>("/settings/permissions", {
-      method: "PUT",
-      body: JSON.stringify({ ...options, defaults }),
-    }),
   saveMemorySecret: (apiKey: string, clearApiKey = false) =>
     api<AppSettings>("/settings/memory-secret", {
       method: "PUT",
@@ -324,7 +338,7 @@ export const backend = {
     ),
   workspaceTree: (id: string) =>
     api<{ root: string; entries: WorkspaceTreeNode[] }>(
-      `/workspaces/${encodeURIComponent(id)}/tree?depth=4`,
+      `/workspaces/${encodeURIComponent(id)}/tree?depth=32`,
     ),
   readFile: (id: string, path: string) =>
     api<{ path: string; content: string; sha256: string; language: string }>(
@@ -448,17 +462,25 @@ export const backend = {
     readableTitle(
       await api<SessionSummary>("/sessions", { method: "POST", body: JSON.stringify(value) }),
     ),
-  /** `inProject: false` leaves out conversations that live in a project. */
+  /** The newest 200. `inProject: false` leaves out those that live in a project. */
   sessions: async (options: { inProject?: boolean } = {}) =>
     (
       await api<{ sessions: SessionSummary[] }>(
-        options.inProject === undefined
-          ? "/sessions"
-          : `/sessions?in_project=${options.inProject}&limit=200`,
+        `/sessions?limit=200${options.inProject === undefined ? "" : `&in_project=${options.inProject}`}`,
       )
     ).sessions.map(readableTitle),
+  /** Every task of a mode, however long the history. */
+  allSessions: (mode: "work" | "coding") => everySession(`mode=${mode}`),
+  /** One task's row, without its messages. */
   session: async (id: string) =>
-    readableTitle(await api<SessionSummary>(`/sessions/${encodeURIComponent(id)}`)),
+    readableTitle(await api<SessionSummary>(`/sessions/${encodeURIComponent(id)}?history=false`)),
+  /** One task with the messages of the branch it shows, to read without a connection. */
+  transcript: async (id: string) =>
+    readableTitle(
+      await api<SessionSummary & { history: RestoredMessage[] }>(
+        `/sessions/${encodeURIComponent(id)}`,
+      ),
+    ),
   runs: async (status?: string) =>
     (
       await api<{ runs: RunRecord[] }>(
@@ -524,7 +546,9 @@ export const backend = {
       },
       cache: "no-store",
     });
-    if (!response.ok) throw new Error(`Export failed (${response.status})`);
+    if (!response.ok) {
+      throw apiError(response.status, await response.json().catch(() => null), "Export failed");
+    }
     return response.text();
   },
   importSession: (document: Record<string, unknown>) =>
@@ -592,12 +616,7 @@ export const backend = {
     }),
   deleteProject: (id: string) =>
     api<null>(`/projects/${encodeURIComponent(id)}`, { method: "DELETE" }),
-  projectSessions: async (id: string) =>
-    (
-      await api<{ sessions: SessionSummary[] }>(
-        `/sessions?project_id=${encodeURIComponent(id)}&limit=200`,
-      )
-    ).sessions.map(readableTitle),
+  projectSessions: (id: string) => everySession(`project_id=${encodeURIComponent(id)}`),
   uploadAttachment: (value: {
     filename: string;
     media_type: string;
@@ -728,7 +747,10 @@ export const backend = {
         cache: "no-store",
         signal: bounded.signal,
       });
-      if (!response.ok) throw new Error(`Report export failed (${response.status})`);
+      if (!response.ok) {
+        const body: unknown = await response.json().catch(() => null);
+        throw apiError(response.status, body, "Report export failed");
+      }
       payload = await response.blob();
     } catch (error) {
       if (bounded.signal.aborted) throw new Error("Report export timed out", { cause: error });

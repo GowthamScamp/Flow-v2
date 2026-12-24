@@ -564,12 +564,17 @@ class OpenAICompatibleClient:
                 effective_status, details.error_type, details.provider_code
             ),
             provider_message=self._safe_error(details.message),
-            code=_status_code(effective_status),
+            code=self._error_code(details, effective_status),
             retryable=retryable_response(
                 effective_status, details.error_type, details.provider_code
             ),
             retry_after_s=retry_after_s,
         )
+
+    def _error_code(
+        self, details: ProviderErrorDetails, status_code: int | None
+    ) -> str:
+        return _status_code(status_code)
 
     def _format_provider_error(
         self, details: ProviderErrorDetails, status_code: int | None
@@ -581,8 +586,16 @@ class OpenAICompatibleClient:
             return self._safe_error(str(exc))
         if isinstance(exc, (TimeoutError, httpx.TimeoutException)):
             return f"{self._provider_name} timed out at {self._base_url}."
+        if isinstance(exc, httpx.ConnectError):
+            return (
+                f"{self._provider_name} is not reachable at {self._base_url}. Check "
+                "your internet connection, then try again."
+            )
         if isinstance(exc, httpx.TransportError):
-            return f"{self._provider_name} is not reachable at {self._base_url}: {exc}"
+            return (
+                f"The connection to {self._provider_name} dropped before it finished. "
+                "Check your internet connection, then try again."
+            )
         return self._safe_error(
             f"{self._provider_name} request failed: {str(exc)[:1_500]}"
         )

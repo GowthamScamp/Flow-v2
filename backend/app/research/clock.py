@@ -13,7 +13,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Literal, TypeVar
 
@@ -50,13 +51,29 @@ class RunClock:
     #: Seconds the run jumped ahead when the user chose Write now.
     skew: float = 0.0
     _wake: asyncio.Event | None = field(default=None, repr=False)
+    #: When the clock was stopped to wait for the user, while it is.
+    _paused_at: float | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if not self.started:
             self.started = self.clock()
 
     def elapsed(self) -> float:
-        return self.clock() - self.started + self.skew
+        now = self.clock() if self._paused_at is None else self._paused_at
+        return now - self.started + self.skew
+
+    @contextmanager
+    def paused(self) -> Iterator[None]:
+        """Stand still while the user answers a question. The run's stages are
+        seconds on this clock, so an approval given after a minute used to find
+        the search's time already gone, and the run searched nothing."""
+
+        self._paused_at = self.clock()
+        try:
+            yield
+        finally:
+            self.started += self.clock() - self._paused_at
+            self._paused_at = None
 
     def woken(self) -> asyncio.Event:
         """Set when the clock jumps ahead; a stage waiting on it re-checks

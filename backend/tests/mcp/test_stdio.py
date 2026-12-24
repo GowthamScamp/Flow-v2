@@ -473,3 +473,78 @@ async def test_the_environment_has_no_credentials_but_those_given(
         "FLOW_FAKE_PLAIN": "plain",
         "FLOW_FAKE_GIVEN_TOKEN": "given",
     }
+
+
+# ---- a launcher that is a batch file, as npx is on Windows ----------------------
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="cmd.exe reads batch files")
+@guarded()
+async def test_a_batch_file_gets_its_arguments_whole(tmp_path: Path) -> None:
+    folder = tmp_path / "a folder"
+    folder.mkdir()
+    server = folder / "server.py"
+    server.write_text(
+        "import json, sys\n"
+        "for line in sys.stdin:\n"
+        "    message = json.loads(line)\n"
+        "    if 'id' in message:\n"
+        "        result = {'protocolVersion': '2025-06-18',\n"
+        "                  'instructions': json.dumps(sys.argv[1:])}\n"
+        "        reply = {'jsonrpc': '2.0', 'id': message['id'], 'result': result}\n"
+        "        print(json.dumps(reply), flush=True)\n",
+        encoding="utf-8",
+    )
+    launcher = folder / "launch.cmd"
+    launcher.write_text(
+        f'@echo off\r\n"{sys.executable}" "{server}" %*\r\n', encoding="utf-8"
+    )
+    arguments = [
+        "https://host/sse?a=1&b=2",
+        "C:\\My Docs\\",
+        "x|y",
+        "p^q",
+        "100%",
+        "%PATH%",
+        'say "hi" & go',
+        "plain",
+        "",
+    ]
+    session = ClientSession(StdioTransport(str(launcher), arguments), name="batch")
+    try:
+        await session.open()
+        assert json.loads(session.instructions) == arguments
+    finally:
+        await session.close()
+
+
+def test_only_a_batch_file_with_such_an_argument_goes_through_the_shell() -> None:
+    line = stdio_module.batch_command_line
+
+    assert line(r"C:\node\npx.cmd", ["-y", "a package", r"C:\My Docs"]) is None
+    assert line(r"C:\python.exe", ["a&b"]) is None
+    assert line(r"C:\node\npx.CMD", ["a&b"]) == r'"C:\node\npx.CMD" "a&b"'
+    with pytest.raises(McpError, match="line break"):
+        line("x.bat", ["a\nb"])
+
+
+@guarded(15)
+async def test_a_server_that_stops_reading_ends_the_call_at_its_time_limit() -> None:
+    # It answers initialize, then never reads its stdin again.
+    code = (
+        "import json, sys, time\n"
+        "message = json.loads(sys.stdin.readline())\n"
+        "result = {'protocolVersion': '2025-06-18'}\n"
+        "reply = {'jsonrpc': '2.0', 'id': message['id'], 'result': result}\n"
+        "print(json.dumps(reply), flush=True)\n"
+        "time.sleep(60)\n"
+    )
+    session = ClientSession(
+        StdioTransport(sys.executable, ["-u", "-c", code]), name="deaf"
+    )
+    try:
+        await session.open()
+        with pytest.raises(McpTimeout):
+            await session.call_tool("echo", {"text": "x" * 4_000_000}, timeout_s=0.3)
+    finally:
+        await session.close()

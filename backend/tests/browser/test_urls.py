@@ -41,6 +41,23 @@ async def _public(host: str) -> list[str]:
         "http://169.254.169.254/latest/meta-data/",
         "http://100.64.0.1/",
         "http://0.0.0.0/",
+        "http://224.0.0.251/",
+        "http://[ff02::1]/",
+        "http://[2002:7f00:1::]/",
+        # 10.0.0.1 and this computer, inside IPv6 addresses.
+        "http://[64:ff9b::a00:1]/",
+        "http://[64:ff9b::127.0.0.1]/",
+        "http://[64:ff9b:1::a00:1]/",
+        "http://[2001:0:4136:e378:8000:63bf:f5ff:fffe]/",
+        "http://[::10.0.0.1]/",
+        "http://[::ffff:0:10.0.0.1]/",
+        # IPv6's old private range, and ranges the public internet does not route.
+        "http://[fec0::1]/",
+        "http://[64:ff9b:1::808:808]/",
+        "http://[2002:808:808::1]/",
+        "http://[2001:0:4136:e378:8000:63bf:f7f7:f7f7]/",
+        "http://localhost./",
+        pytest.param("https://example.com/" + "a" * 9_000, id="too long"),
         "http://metadata.google.internal/",
         "https://user:pass@example.com/",
         "",
@@ -87,3 +104,25 @@ async def test_an_allowed_origin_is_the_only_way_to_a_local_page() -> None:
 def test_host_of() -> None:
     assert host_of("https://WWW.Example.com./x") == "www.example.com"
     assert host_of("not a url") == ""
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://[64:ff9b::808:808]/",
+        "http://[2606:4700:4700::1111]/",
+        "http://[::ffff:8.8.8.8]/",
+    ],
+)
+def test_a_public_ipv6_address_is_opened(url: str) -> None:
+    # The first is 8.8.8.8 as a network with no IPv4 of its own reaches it.
+    assert check_url_syntax(url) == url
+
+
+@pytest.mark.asyncio
+async def test_a_name_that_leads_inside_through_nat64_is_refused() -> None:
+    async def resolver(host: str) -> list[str]:
+        return ["64:ff9b::c0a8:101"]
+
+    with pytest.raises(BlockedUrlError, match="not a public address"):
+        await check_url("https://example.com/", resolver=resolver)

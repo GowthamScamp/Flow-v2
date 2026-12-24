@@ -10,6 +10,7 @@ resets its counter. All-providers-failed raises one aggregated ``SearchError``
 
 from __future__ import annotations
 
+import asyncio
 import time
 from dataclasses import dataclass
 
@@ -20,6 +21,11 @@ from .base import (
     SearchResult,
     search_with,
 )
+
+#: A search given up on by its caller after this long counts as a failure: a
+#: provider that hangs would otherwise take every query's time, and the
+#: fallback behind it would never be asked.
+_HUNG_AFTER_S = 5.0
 
 
 @dataclass
@@ -91,10 +97,15 @@ class FallbackSearchProvider:
         else:
             skipped = [p for p in self._providers if p not in candidates]
         for provider in candidates + skipped:
+            started = time.monotonic()
             try:
                 results = await search_with(
                     provider, query, max_results=max_results, filters=filters
                 )
+            except asyncio.CancelledError:
+                if time.monotonic() - started >= _HUNG_AFTER_S:
+                    self._record_failure(provider, time.monotonic())
+                raise
             except Exception as exc:
                 # Deliberately broader than SearchError. Every provider shipped
                 # today funnels its failures into one, but the whole point of

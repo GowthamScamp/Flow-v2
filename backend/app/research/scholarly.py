@@ -114,6 +114,15 @@ async def _get(url: str, params: dict[str, Any], label: str) -> bytes:
     return response.body
 
 
+def _rows(data: Any, key: str) -> list[dict[str, Any]]:
+    """The records under ``key``; none when the reply has another shape."""
+
+    rows = data.get(key) if isinstance(data, dict) else None
+    return (
+        [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+    )
+
+
 def _clean(text: str | None, limit: int = 4_000) -> str:
     return " ".join((text or "").split())[:limit]
 
@@ -182,9 +191,7 @@ def _inverted_abstract(index: Any) -> str:
 
 def parse_openalex(data: Any) -> list[Paper]:
     papers = []
-    for work in (data or {}).get("results") or []:
-        if not isinstance(work, dict):
-            continue
+    for work in _rows(data, "results"):
         doi = work.get("doi")
         location = work.get("primary_location") or {}
         landing = (
@@ -241,9 +248,7 @@ async def search_openalex(
 
 def parse_semantic_scholar(data: Any) -> list[Paper]:
     papers = []
-    for item in (data or {}).get("data") or []:
-        if not isinstance(item, dict):
-            continue
+    for item in _rows(data, "data"):
         external = item.get("externalIds") or {}
         doi = external.get("DOI") if isinstance(external, dict) else None
         url = f"https://doi.org/{doi}" if doi else str(item.get("url") or "")
@@ -295,8 +300,8 @@ _TAGS = re.compile(r"<[^>]+>")
 
 def parse_wikipedia_search(data: Any) -> list[Article]:
     articles = []
-    for page in (data or {}).get("pages") or []:
-        if not isinstance(page, dict) or not page.get("key"):
+    for page in _rows(data, "pages"):
+        if not page.get("key"):
             continue
         key = str(page["key"])
         articles.append(

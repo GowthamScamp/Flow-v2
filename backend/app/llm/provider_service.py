@@ -28,6 +28,7 @@ from .ollama_runtime import (
     OllamaRuntime,
     StatusCallback,
     local_options,
+    same_model_name,
 )
 
 _log = logging.getLogger(__name__)
@@ -160,13 +161,12 @@ class ProviderRuntimeService:
             if (
                 profile.kind is ProviderKind.OLLAMA
                 and profile.model
-                and any(profile.model in {item.id, item.name} for item in models)
+                and any(_is_model(item, profile) for item in models)
                 and isinstance(client, ModelInspectionClient)
             ):
                 inspected = await client.show_model(profile.model)
                 models = [
-                    inspected if profile.model in {item.id, item.name} else item
-                    for item in models
+                    inspected if _is_model(item, profile) else item for item in models
                 ]
             self.settings.record_model_metadata(
                 provider_id, profile.base_url or "", models
@@ -216,11 +216,7 @@ class ProviderRuntimeService:
             tools_verified = False
             if profile.model:
                 selected = next(
-                    (
-                        model
-                        for model in models
-                        if profile.model in {model.id, model.name}
-                    ),
+                    (model for model in models if _is_model(model, profile)),
                     None,
                 )
                 if profile.kind is ProviderKind.OLLAMA and selected is None:
@@ -347,6 +343,20 @@ class ProviderRuntimeService:
             "until_close"
         )
         await self.ollama.shutdown(unload=unload)
+
+
+def _is_model(item: ModelInfo, profile: ProviderProfile) -> bool:
+    """Whether a listed model is the profile's.
+
+    Ollama lists `llama3.2:latest` for what is written, and runs, as `llama3.2`;
+    compared as text, the test said an installed model was not installed.
+    """
+
+    if profile.model in {item.id, item.name}:
+        return True
+    return profile.kind is ProviderKind.OLLAMA and same_model_name(
+        {item.id, item.name}, profile.model
+    )
 
 
 async def _close(client: LLMClient) -> None:

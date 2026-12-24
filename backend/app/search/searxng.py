@@ -134,6 +134,9 @@ class SearXNGSearchProvider(SearchProvider):
                     snippet=str(item.get("content") or item.get("snippet") or "")[
                         :_MAX_SNIPPET_CHARS
                     ],
+                    published=str(item["publishedDate"])[:40]
+                    if item.get("publishedDate")
+                    else None,
                 )
             )
             if len(output) >= limit:

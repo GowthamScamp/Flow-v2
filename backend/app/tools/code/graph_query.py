@@ -144,6 +144,12 @@ class GraphQueryTool(Tool):
         graph = await runtime.graph(ctx.workspace_dir, wait=20.0)
         if graph is None:
             status = await runtime.status(ctx.workspace_dir)
+            if status["state"] == "error":
+                return ToolResult.failure(
+                    f"The code graph could not be built: {status['error']}. Use grep "
+                    "and glob instead. The user can build it again from the Graph "
+                    "panel."
+                )
             progress = status.get("progress") or {}
             return ToolResult.failure(
                 "The code graph is still being built "

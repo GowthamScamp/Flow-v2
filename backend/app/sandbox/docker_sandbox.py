@@ -10,6 +10,7 @@ import subprocess
 import time
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import aclosing
 from pathlib import Path
 
 from .base import DEFAULT_TIMEOUT_S, BoundedText, ExecResult, OutputChunk, Sandbox
@@ -23,6 +24,8 @@ RUNTIME_IMAGES = {
     "python": DEFAULT_IMAGE,
 }
 _PROBE_TTL_S = 60.0
+#: For a workspace that needs Docker, "not running" is believed only this long.
+_DOWN_FOR_S = 5.0
 _probe_cache: tuple[float, bool] | None = None
 
 
@@ -50,6 +53,22 @@ def docker_available() -> bool:
     result = _probe_docker()
     _probe_cache = (now, result)
     return result
+
+
+def look_again_if_down() -> None:
+    """Ask Docker again if it was not running a moment ago.
+
+    The message about that asks the user to start it, and doing so did not help
+    for another minute.
+    """
+
+    global _probe_cache
+    if (
+        _probe_cache is not None
+        and not _probe_cache[1]
+        and time.monotonic() - _probe_cache[0] >= _DOWN_FOR_S
+    ):
+        _probe_cache = None
 
 
 def project_runtime_image(workspace_dir: str | os.PathLike[str]) -> str:
@@ -149,10 +168,13 @@ class DockerSandbox(Sandbox):
         self._last_proc = proc
         self._last_timed_out = False
         try:
-            async for chunk in stream_process(proc, timeout_s):
-                if chunk.stream == "_timeout":
-                    self._last_timed_out = True
-                yield chunk
+            # Closed here, as LocalSandbox does: stopped early, its readers would
+            # otherwise go on reading a process that is being ended.
+            async with aclosing(stream_process(proc, timeout_s)) as chunks:
+                async for chunk in chunks:
+                    if chunk.stream == "_timeout":
+                        self._last_timed_out = True
+                    yield chunk
         finally:
             if proc.returncode is None:
                 # Killing the Docker CLI alone can leave a detached daemon-side

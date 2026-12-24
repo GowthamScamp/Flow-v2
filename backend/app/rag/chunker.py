@@ -30,7 +30,9 @@ DEFAULT_OVERLAP = 150
 #: Boundaries in the order we would rather split on.
 _HEADING = re.compile(r"\n(?=#{1,6}\s)")
 _PARAGRAPH = re.compile(r"\n\s*\n")
-_SENTENCE = re.compile(r"(?<=[.!?])\s")
+#: English full stops before a space, and the full stops of Chinese, Japanese
+#: and the Indian scripts.
+_SENTENCE = re.compile(r"(?<=[.!?\u0964])\s|(?<=[\u3002\uff01\uff1f])")
 
 #: Never back up past this fraction of the window, or a boundary near the start
 #: produces a sliver of a chunk and the real content is pushed into the next one.

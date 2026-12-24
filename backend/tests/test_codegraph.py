@@ -185,8 +185,15 @@ def test_the_index_lives_outside_the_workspace(tmp_path: Path, index: WorkspaceI
     assert "graphify-out" not in workspace_files
 
 
-def test_a_warm_build_reuses_stored_outlines(tmp_path: Path, index: WorkspaceIndex):
+def test_a_warm_build_reuses_stored_outlines(
+    tmp_path: Path, index: WorkspaceIndex, monkeypatch: pytest.MonkeyPatch
+):
     stats = index.stats()
+
+    def parsed_again(path: str, _data: bytes):
+        raise AssertionError(f"{path} was parsed again")
+
+    monkeypatch.setattr("app.codegraph.index.extract", parsed_again)
     again = WorkspaceIndex(tmp_path / "ws", tmp_path / "data")
     again.build()
     assert again.stats()["files"] == stats["files"]

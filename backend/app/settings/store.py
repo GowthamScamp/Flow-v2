@@ -8,9 +8,11 @@ import sqlite3
 import threading
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Literal
+
+from pydantic import ValidationError
 
 from ..file_security import ensure_private_directory, ensure_private_file
 from ..migrations import backup_before_upgrade, execute_statements
@@ -161,6 +163,70 @@ def _switch_off_saved_repo_map(conn: sqlite3.Connection) -> None:
             "UPDATE app_settings SET payload_json = ? WHERE singleton_id = 1",
             (json.dumps(payload),),
         )
+
+
+def _later_than(previous: str | None) -> datetime:
+    """Now, or just after ``previous`` when the clock does not say so.
+
+    The time of the last save is also the settings' revision: the window and
+    ``SettingsService`` compare it to tell a current copy from an old one. Two
+    saves in one tick of a coarse clock, or a clock set back, must not look
+    like one revision or run backwards.
+    """
+
+    now = utc_now()
+    try:
+        last = datetime.fromisoformat(previous) if previous else None
+    except ValueError:
+        return now
+    if last is None or last.tzinfo is None or last < now:
+        return now
+    return last + timedelta(microseconds=1)
+
+
+def _without_invalid_fields(raw: str) -> AppSettings | None:
+    """The settings with each field that no longer validates at its default.
+
+    A setting written by a later beta, or a value a newer version narrowed,
+    made the whole payload invalid. Every start then failed at the first
+    request, with no screen to fix it from. None when nothing can be kept.
+    """
+
+    try:
+        payload = json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    for _ in range(200):
+        try:
+            return AppSettings.model_validate(payload)
+        except ValidationError as error:
+            if not _drop_first_invalid(
+                payload, error.errors(include_input=False, include_url=False)[0]["loc"]
+            ):
+                return None
+    return None
+
+
+def _drop_first_invalid(
+    payload: dict[str, object], path: tuple[int | str, ...]
+) -> bool:
+    """Remove the deepest part of ``path`` that exists. False when none does."""
+
+    holder: object = payload
+    found: tuple[dict[object, object], object] | None = None
+    for step in path:
+        # Anything but a named field (an item of a list, a union's branch) is
+        # judged with the field it is in.
+        if not isinstance(holder, dict) or step not in holder:
+            break
+        found = (holder, step)
+        holder = holder[step]
+    if found is None:
+        return False
+    del found[0][found[1]]
+    return True
 
 
 class SettingsStoreError(RuntimeError):
@@ -800,12 +866,47 @@ class SettingsStore:
         try:
             return AppSettings.model_validate_json(row["payload_json"])
         except Exception as exc:
-            raise SettingsStoreError("stored application settings are invalid") from exc
+            repaired = self._repair_settings(row["payload_json"], exc)
+            if repaired is None:
+                raise SettingsStoreError(
+                    "stored application settings are invalid"
+                ) from exc
+            return repaired
+
+    def _repair_settings(self, raw: str, error: Exception) -> AppSettings | None:
+        """Save the settings that are still valid, after a copy of all of them."""
+
+        repaired = _without_invalid_fields(raw)
+        if repaired is None:
+            return None
+        directory = ensure_private_directory(self.path.parent / "backups")
+        stamp = utc_now().strftime("%Y%m%dT%H%M%S%fZ")
+        copy = directory / f"{self.path.stem}-invalid-{stamp}.json"
+        copy.write_text(raw, encoding="utf-8", newline="\n")
+        ensure_private_file(copy)
+        problems = (
+            ", ".join(
+                ".".join(str(part) for part in item["loc"])
+                for item in error.errors(include_input=False, include_url=False)[:20]
+            )
+            if isinstance(error, ValidationError)
+            else type(error).__name__
+        )
+        logging.getLogger(__name__).warning(
+            "Some saved settings were not valid and are back at their defaults (%s). "
+            "The previous settings are in %s",
+            problems,
+            copy,
+        )
+        return self.save_settings(repaired)
 
     def save_settings(self, settings: AppSettings) -> AppSettings:
         saved = AppSettings.model_validate(settings.model_dump())
-        saved.updated_at = utc_now()
         with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT updated_at FROM app_settings WHERE singleton_id = 1"
+            ).fetchone()
+            saved.updated_at = _later_than(row["updated_at"] if row else None)
             conn.execute(
                 (
                     "UPDATE app_settings SET payload_json = "

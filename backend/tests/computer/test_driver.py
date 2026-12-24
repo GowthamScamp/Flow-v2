@@ -350,3 +350,93 @@ async def test_get_desktop_is_one_driver_with_a_stop_hook(
     assert during["hooks"] == before["hooks"] + 1
     assert after["hooks"] == before["hooks"]
     assert stopped == ["stop"]
+
+
+@pytest.mark.parametrize(
+    ("keys", "name", "sent"),
+    [
+        ("ctrl+s", "hotkey", {"keys": ["ctrl", "s"]}),
+        ("Ctrl-S", "hotkey", {"keys": ["ctrl", "s"]}),
+        ("ctrl+-", "hotkey", {"keys": ["ctrl", "-"]}),
+        ("ctrl++", "hotkey", {"keys": ["ctrl", "+"]}),
+        ("-", "press_key", {"key": "-"}),
+        ("page-down", "press_key", {"key": "pagedown"}),
+        ("Enter", "press_key", {"key": "return"}),
+    ],
+)
+def test_keys_are_the_ones_asked_for(
+    keys: str, name: str, sent: dict[str, Any]
+) -> None:
+    # "ctrl+-" pressed ctrl alone, and "page-down" the down arrow.
+    called, args = CuaDesktop()._action(_ref(), "key", "s1", None, None, keys, None)
+
+    assert called == name
+    assert {key: args[key] for key in sent} == sent
+
+
+def test_two_keys_at_once_are_refused_not_half_pressed() -> None:
+    with pytest.raises(DriverError, match="more than one key"):
+        CuaDesktop()._action(_ref(), "key", "s1", None, None, "a+b", None)
+
+
+async def test_a_run_stopped_while_the_driver_starts_leaves_no_driver(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.mcp.stdio import StdioTransport
+
+    made: list[StdioTransport] = []
+    begun = asyncio.Event()
+    start = StdioTransport.start
+
+    async def noted(self: StdioTransport) -> None:
+        await start(self)
+        made.append(self)
+        begun.set()
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(StdioTransport, "start", noted)
+    rig = _rig(tmp_path)
+    look = asyncio.create_task(rig.desktop.list_windows())
+    await asyncio.wait_for(begun.wait(), 10)
+    process = made[0]._process
+    assert process is not None and process.returncode is None
+
+    look.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await look
+    await asyncio.wait_for(process.wait(), 10)
+
+    await rig.desktop.aclose()
+    assert made[0].pid is None and not rig.desktop.running
+
+
+async def test_stop_pressed_while_the_driver_starts_ends_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.mcp.stdio import StdioTransport
+
+    rig = _rig(tmp_path)
+    start = StdioTransport.start
+
+    async def stopped_first(self: StdioTransport) -> None:
+        # Before there is a process to kill.
+        rig.desktop.stop()
+        await start(self)
+
+    monkeypatch.setattr(StdioTransport, "start", stopped_first)
+    with pytest.raises(DriverError, match="Stopped"):
+        await rig.desktop.list_windows()
+    await rig.desktop.aclose()
+
+    assert not rig.desktop.running and rig.calls() == []
+
+
+async def test_closing_when_idle_does_not_wait_for_itself(tmp_path: Path) -> None:
+    rig = _rig(tmp_path, idle_s=0.05)
+    await rig.desktop.list_windows()
+    for _ in range(100):
+        if not rig.desktop.running:
+            break
+        await asyncio.sleep(0.02)
+    # Closing is one of the tasks it waits for: it used to take those 5 s.
+    await asyncio.wait_for(asyncio.gather(*rig.desktop._tasks), 4)

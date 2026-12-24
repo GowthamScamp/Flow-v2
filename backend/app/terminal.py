@@ -35,13 +35,21 @@ _log = logging.getLogger(__name__)
 _MAX_INPUT_CHARS = 64 * 1024
 
 
-def _terminal_allowed(workspace: Any, default_mode: Any) -> bool:
-    policy = {
-        **permission_preset(workspace.permission_mode or default_mode),
-        **workspace.permission_overrides,
-    }
-    decision = policy.get(PermissionCapability.TERMINAL_ACCESS)
-    return getattr(decision, "value", decision) != "deny"
+def _terminal_allowed(workspace: Any, default_mode: Any, general: Any = None) -> bool:
+    """The folder's own rule; without one, the general default, then the mode's.
+
+    ``general`` is Settings > Permissions' defaults. A "deny" there was read by
+    nothing: only a rule set on the folder itself ever closed the terminal.
+    """
+
+    capability = PermissionCapability.TERMINAL_ACCESS
+    decision = workspace.permission_overrides.get(capability)
+    if decision is None and (general or {}).get(capability) == "deny":
+        return False
+    if decision is None:
+        preset = permission_preset(workspace.permission_mode or default_mode)
+        decision = preset.get(capability)
+    return bool(getattr(decision, "value", decision) != "deny")
 
 
 async def terminal_socket(ws: WebSocket) -> None:
@@ -67,10 +75,12 @@ async def terminal_socket(ws: WebSocket) -> None:
     except SettingsNotFoundError:
         await fail("This workspace is not registered.", 4404)
         return
-    if not _terminal_allowed(workspace, settings.default_permission_mode):
+    if not _terminal_allowed(
+        workspace, settings.default_permission_mode, settings.permissions.defaults
+    ):
         await fail(
-            "Terminal access is denied for this workspace. Change it in "
-            "Settings > Permissions.",
+            "Your settings do not allow a terminal here. Change it in Settings > "
+            "Permissions & sandbox.",
             4403,
         )
         return

@@ -18,13 +18,19 @@ import logging
 import math
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from email.utils import parsedate_to_datetime
 from typing import Any
 
 import httpx
 
-from ..mcp.inprocess import InProcessServer, ServerTool, text_result, tool
+from ..mcp.inprocess import (
+    Handler,
+    InProcessServer,
+    ServerTool,
+    text_result,
+    tool,
+)
 from ..mcp.protocol import CallResult
 from .base import ApiError, ConnectorError, clip, get, one_line
 from .oauth import ConnectorAuth
@@ -152,6 +158,10 @@ class ApiSession:
     def auth(self) -> ConnectorAuth:
         return self._api.auth
 
+    @property
+    def shown(self) -> dict[str, str]:
+        return self._api.shown
+
     async def get(
         self,
         url: str,
@@ -200,13 +210,24 @@ class ApiSession:
                     },
                     timeout=api.timeout_s,
                 )
-            except httpx.TimeoutException:
-                raise ApiError(
-                    f"{service} did not answer in {api.timeout_s:g} s. Try again."
-                ) from None
-            except httpx.HTTPError as exc:
+            except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout) as exc:
                 raise ApiError(
                     f"Flow could not reach {service} ({type(exc).__name__})."
+                ) from None
+            except httpx.HTTPError as exc:
+                late = isinstance(exc, httpx.TimeoutException)
+                failed = (
+                    f"{service} did not answer in {api.timeout_s:g} s."
+                    if late
+                    else f"Flow lost {service} meanwhile ({type(exc).__name__})."
+                )
+                if method == "GET":
+                    raise ApiError(f"{failed} Try again.") from None
+                # A send may have gone through all the same: told to try again,
+                # the model would send it twice.
+                raise ApiError(
+                    f"{failed} It may have been done all the same: check in "
+                    f"{service} before doing it again."
                 ) from None
             expired = reply.status_code == 401 or (
                 api.expired is not None and api.expired(reply)
@@ -257,6 +278,9 @@ class Api:
         self.sleep = sleep
         self.timeout_s = timeout_s
         self.expired = expired
+        #: Item id -> the version of it the user was last shown, so what is
+        #: sent is what they saw.
+        self.shown: dict[str, str] = {}
         self._client = client
 
     @contextlib.asynccontextmanager
@@ -284,38 +308,48 @@ class Api:
         required: Sequence[str] = (),
         read_only: bool,
         destructive: bool = False,
+        preview: ToolFn | None = None,
     ) -> ServerTool:
-        """A tool of this connector's server, answered by ``fn``.
+        """A tool of this connector's server, answered by ``fn``. ``preview``
+        gives what the user must see before they allow it.
 
         ``fn`` returns the result's text; a ``ConnectorError`` it raises
         becomes an error result in its own words. Anything else is a bug, or
         a reply unlike the service's documentation: it is named, not raised.
         """
 
-        async def handler(args: dict[str, Any]) -> CallResult:
-            try:
-                async with self.session() as session:
-                    text = await fn(session, args if isinstance(args, dict) else {})
-            except ConnectorError as exc:
-                return text_result(str(exc), is_error=True)
-            except Exception as exc:
-                logger.warning(
-                    "%s %s failed: %s", self.service, name, type(exc).__name__
-                )
-                return text_result(
-                    f"{self.service} {name} failed in Flow ({type(exc).__name__}).",
-                    is_error=True,
-                )
-            return text_result(clip(text, 30_000))
+        def answered_by(work: ToolFn) -> Handler:
+            async def handler(args: dict[str, Any]) -> CallResult:
+                try:
+                    async with self.session() as session:
+                        text = await work(
+                            session, args if isinstance(args, dict) else {}
+                        )
+                except ConnectorError as exc:
+                    return text_result(str(exc), is_error=True)
+                except Exception as exc:
+                    logger.warning(
+                        "%s %s failed: %s", self.service, name, type(exc).__name__
+                    )
+                    return text_result(
+                        f"{self.service} {name} failed in Flow ({type(exc).__name__}).",
+                        is_error=True,
+                    )
+                return text_result(clip(text, 30_000))
 
-        return tool(
+            return handler
+
+        made = tool(
             name,
             description,
             properties,
             required=required,
             read_only=read_only,
             destructive=destructive,
-        )(handler)
+        )(answered_by(fn))
+        if preview is None:
+            return made
+        return replace(made, preview=answered_by(preview))
 
 
 @dataclass(frozen=True)

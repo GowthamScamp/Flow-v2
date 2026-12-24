@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 from pathlib import Path
 
 from app import api_v1
@@ -7,7 +8,7 @@ from app import api_v1
 
 class _FakeGitProcess:
     def __init__(self, lines: list[str]) -> None:
-        self.stdout = lines
+        self.stdout = io.StringIO("".join(lines))
         self.returncode: int | None = None
         self.killed = False
 
@@ -37,6 +38,9 @@ def test_git_status_is_streamed_capped_and_secret_scrubbed(tmp_path, monkeypatch
     monkeypatch.setenv("OPENROUTER_API_KEY", "provider-secret")
     monkeypatch.setenv("HTTPS_PROXY", "http://user:proxy-secret@proxy.example")
     monkeypatch.setattr(api_v1.subprocess, "Popen", fake_popen)
+    # Questions of their own, asked with subprocess.run (which uses Popen).
+    monkeypatch.setattr(api_v1, "_line_ending_option", lambda _root: [])
+    monkeypatch.setattr(api_v1, "reading_environment", lambda _git, _root, env: env)
 
     result = api_v1._bounded_git_status(Path(tmp_path))
 
@@ -59,6 +63,9 @@ def test_git_status_returns_bounded_failure_text(tmp_path, monkeypatch):
         return process
 
     monkeypatch.setattr(api_v1.subprocess, "Popen", fake_popen)
+    # Questions of their own, asked with subprocess.run (which uses Popen).
+    monkeypatch.setattr(api_v1, "_line_ending_option", lambda _root: [])
+    monkeypatch.setattr(api_v1, "reading_environment", lambda _git, _root, env: env)
 
     result = api_v1._bounded_git_status(Path(tmp_path))
 

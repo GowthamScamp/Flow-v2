@@ -207,6 +207,7 @@ def test_provider_fallback_is_reported_once_per_run(runtime, monkeypatch):
     ws_module, service, cfg = runtime
     session_id = _session(service, cfg)
 
+    monkeypatch.setattr(fetch_page_module, "_fetch_network", _fetched_page)
     events = _drive(
         ws_module,
         monkeypatch,

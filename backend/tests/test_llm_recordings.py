@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from app.agent.content import content_text
-from app.agent.events import ChatMessage, ToolCall, Usage
+from app.agent.events import ChatMessage, ToolCall, ToolResultEvent, Usage
 from app.agent.loop import AgentLoop
 from app.llm.base import (
     CompletionRequest,
@@ -74,6 +75,14 @@ async def test_record_replay_preserves_reasoning_retry_usage_and_unknown(tmp_pat
         await anext(replay.stream(request()))
 
 
+def untimed(event: object) -> object:
+    """An event without how long its tool took: that is measured, not recorded."""
+
+    if isinstance(event, ToolResultEvent):
+        return replace(event, duration_ms=0)
+    return event
+
+
 @pytest.mark.asyncio
 async def test_recorded_tool_loop_runs_offline_and_keeps_pairing(tmp_path):
     calls = [
@@ -97,9 +106,10 @@ async def test_recorded_tool_loop_runs_offline_and_keeps_pairing(tmp_path):
         EventClient(calls), path, provider="fixture", origin="scripted"
     )
     original = AgentLoop(recorder, registry, "Use echo.")
-    expected = [event async for event in original.run_turn("echo hello")]
+    expected = [untimed(event) async for event in original.run_turn("echo hello")]
     replay = AgentLoop(ReplayLLMClient(path), registry, "Use echo.")
-    assert [event async for event in replay.run_turn("echo hello")] == expected
+    replayed = [untimed(event) async for event in replay.run_turn("echo hello")]
+    assert replayed == expected
     assert replay.history == original.history
 
 

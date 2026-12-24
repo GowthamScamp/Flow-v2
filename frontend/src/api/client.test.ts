@@ -149,6 +149,46 @@ describe("authentication", () => {
   });
 });
 
+describe("a token the shell could not give at first", () => {
+  it("is asked for again with the next request", async () => {
+    const getAuthToken = vi
+      .fn<() => Promise<string | null>>()
+      .mockRejectedValueOnce(new Error("IPC busy"))
+      .mockResolvedValue("shell-token");
+    const { api } = await freshClient({ getAuthToken });
+    fetchMock.mockResolvedValue(jsonResponse({ ok: true }));
+
+    await api("/bootstrap");
+    expect(lastHeaders().has("authorization")).toBe(false);
+    await api("/bootstrap");
+
+    expect(lastHeaders().get("authorization")).toBe("Bearer shell-token");
+  });
+});
+
+describe("a long history", () => {
+  it("is read page after page, each from where the last one ended", async () => {
+    const { backend } = await freshClient();
+    const task = (id: string) => ({ id, mode: "chat", title: "(untitled)" });
+    fetchMock
+      .mockResolvedValueOnce(
+        jsonResponse({ sessions: [task("a")], next_cursor: 12.5, next_cursor_id: "a/1" }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ sessions: [task("b")], next_cursor: null, next_cursor_id: null }),
+      );
+
+    const rows = await backend.allSessions("work");
+
+    expect(rows.map((row) => row.id)).toEqual(["a", "b"]);
+    expect(rows[1].title).toBe("Untitled task");
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      "/api/v1/sessions?mode=work&limit=200",
+      "/api/v1/sessions?mode=work&limit=200&cursor=12.5&cursor_id=a%2F1",
+    ]);
+  });
+});
+
 describe("request shaping", () => {
   it("declares a JSON content type only when it actually sends a body", async () => {
     const { api } = await freshClient();
@@ -282,6 +322,17 @@ describe("error reporting", () => {
     );
 
     await expect(api("/providers/x/test")).rejects.toThrow("provider profile is disabled");
+  });
+
+  it("says why a report could not be exported, not only that it failed", async () => {
+    const { backend } = await freshClient();
+    fetchMock.mockResolvedValue(
+      jsonResponse({ detail: { message: "This report has no sources to export." } }, 409),
+    );
+
+    await expect(backend.exportReport("r1", "bibtex")).rejects.toThrow(
+      "This report has no sources to export.",
+    );
   });
 
   it("surfaces a plain string detail", async () => {

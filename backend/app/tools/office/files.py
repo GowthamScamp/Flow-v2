@@ -9,7 +9,6 @@ write was prepared (tools/code/diff.py does the same for text).
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import io
 import os
@@ -19,13 +18,21 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ...sandbox.jail import ensure_still_in_jail
-from ..code.diff import WriteConflictError
+from ..code.diff import (
+    WriteConflictError,
+    discard_temporary,
+    replace_checked,
+    settle_mode,
+)
 
 #: The largest Office or PDF file the tools open.
 MAX_FILE_BYTES = 64 * 1024 * 1024
 #: What an Office file's parts may inflate to, and how many there may be.
 MAX_INFLATED_BYTES = 256 * 1024 * 1024
 MAX_PARTS = 10_000
+#: How a file starts that is not a zip but Office's older container: what Word and
+#: Excel wrap a password-protected document in, whatever its name ends with.
+_OLD_CONTAINER = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 
 
 class OfficeFileError(Exception):
@@ -64,6 +71,11 @@ def read_bounded(path: Path, limit: int = MAX_FILE_BYTES) -> bytes:
 def check_package(data: bytes) -> None:
     """Refuse a zip that is not one, or that would inflate past the bounds."""
 
+    if data.startswith(_OLD_CONTAINER):
+        raise OfficeFileError(
+            "it is protected with a password, or saved in an older Office format. "
+            "The user can save a copy without the password, in the newer format"
+        )
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             parts = archive.infolist()
@@ -114,16 +126,21 @@ def atomic_write_bytes(
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-        # Again just before the rename: the user may have saved the file in
-        # Office while the approval was open.
-        if snapshot(path) != expected:
-            raise WriteConflictError("the file changed after the write was prepared")
-        ensure_still_in_jail(root, path)
-        os.replace(temp_path, path)
+        settle_mode(temp_path, path)
+
+        def still_right() -> None:
+            # Again just before the rename: the user may have saved the file in
+            # Office while the approval was open.
+            if snapshot(path) != expected:
+                raise WriteConflictError(
+                    "the file changed after the write was prepared"
+                )
+            ensure_still_in_jail(root, path)
+
+        replace_checked(temp_path, path, still_right)
         return sha256_bytes(data)
     finally:
-        with contextlib.suppress(OSError):
-            temp_path.unlink(missing_ok=True)
+        discard_temporary(temp_path)
 
 
 __all__ = [

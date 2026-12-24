@@ -34,6 +34,9 @@ class ServerTool:
 
     tool: McpTool
     handler: Handler
+    #: What the user must see before they allow the call, when its arguments do
+    #: not say it (an id is not who a mail goes to). An error result refuses it.
+    preview: Handler | None = None
 
 
 def text_result(text: str, *, is_error: bool = False) -> CallResult:
@@ -117,7 +120,23 @@ class InProcessConnection:
         found = self._server.find(name)
         if found is None:
             raise McpError(f"{self._server.name} has no tool {name[:80]}.")
-        task = asyncio.ensure_future(found.handler(arguments))
+        return await self._run(found.handler, name, arguments, timeout_s)
+
+    async def preview(
+        self, name: str, arguments: dict[str, Any], *, timeout_s: float = CALL_TIMEOUT_S
+    ) -> CallResult | None:
+        """What to show the user before this call, or None when its arguments
+        say it all."""
+
+        found = self._server.find(name)
+        if not self._open or found is None or found.preview is None:
+            return None
+        return await self._run(found.preview, name, arguments, timeout_s)
+
+    async def _run(
+        self, handler: Handler, name: str, arguments: dict[str, Any], timeout_s: float
+    ) -> CallResult:
+        task = asyncio.ensure_future(handler(arguments))
         self._calls.add(task)
         try:
             async with asyncio.timeout(timeout_s):

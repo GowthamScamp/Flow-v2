@@ -109,6 +109,9 @@ async def test_stop_leaves_history_wire_valid(tmp_path):
             cancel.cancel()
 
     history = loop.history
+    asked = [call.id for message in history for call in message.tool_calls]
+    answered = [message.tool_call_id for message in history if message.role == "tool"]
+    assert asked == answered == ["c0"], "each call that was made has its answer"
     for i, msg in enumerate(history):
         if msg.role == "tool":
             prev = history[i - 1]

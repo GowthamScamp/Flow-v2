@@ -383,7 +383,9 @@ async def test_editing_replaces_text_and_keeps_its_formatting(tmp_path: Path) ->
     )
 
     assert result.ok, result.error
-    assert result.output == f"Changed {_real(path)}: replaced 1 match."
+    changed, _, kept = result.output.partition(" The version before is kept for ")
+    assert changed == f"Changed {_real(path)}: replaced 1 match."
+    assert kept.startswith("30 days: ")
     from docx import Document
 
     paragraph = Document(str(path)).paragraphs[1]

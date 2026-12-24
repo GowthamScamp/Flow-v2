@@ -203,6 +203,18 @@ async def test_a_message_over_the_size_limit_closes_the_connection(
 
 
 @pytest.mark.asyncio
+async def test_messages_that_make_no_sense_are_passed_over(fake: FakeCdp) -> None:
+    fake.handlers["Ping.ping"] = lambda p, s: {"pong": True}
+    client = await _client(fake)
+    try:
+        for raw in ("not json", "[1, 2]", '{"id": 999, "result": {}}', '{"method": 5}'):
+            await fake.send_raw(raw)
+        assert await client.send("Ping.ping", timeout_s=2) == {"pong": True}
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
 async def test_close_is_clean_and_idempotent(fake: FakeCdp) -> None:
     client = await _client(fake)
     await client.close()

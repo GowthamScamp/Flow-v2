@@ -16,6 +16,7 @@ runs, so starting Flow stays light.
 
 from __future__ import annotations
 
+import contextlib
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from ..base import ApprovalMode, ApprovalRequest, Tool, ToolContext, ToolResult
@@ -47,14 +48,31 @@ AFTER_ACT_NODES = 60
 def _browser(ctx: ToolContext) -> BrowserSession | ToolResult:
     if ctx.browser is None:
         return ToolResult.failure(
-            "Flow's browser is not available here. Turn it on in Settings → Apps "
-            "& connectors, or use web_search and fetch_page."
+            "Flow's browser is not available here. The user can turn it on in "
+            "Settings → Browser. Or use web_search and fetch_page."
         )
     if ctx.permission(CAPABILITY) == "deny":
         return ToolResult.failure(
-            "Flow's browser is turned off for this conversation's permissions."
+            "Flow's browser is turned off by this task's permissions."
         )
     return ctx.browser
+
+
+def _task(ctx: ToolContext) -> str:
+    """Whose page the tools work on: the task's own, never another task's."""
+
+    return ctx.session_id or "flow"
+
+
+async def _hand_over(ctx: ToolContext) -> None:
+    """The user takes over: this task's page comes to the front, since another
+    task may have one open too. What fails here does not stop the user."""
+
+    from ...browser.errors import BrowserError
+
+    if ctx.browser is not None:
+        with contextlib.suppress(BrowserError):
+            await ctx.browser.show(task=_task(ctx))
 
 
 def _taint(ctx: ToolContext) -> Taint:
@@ -190,7 +208,9 @@ class BrowserOpenTool(Tool):
         from ...browser.errors import BrowserError
 
         try:
-            snapshot = await browser.open(url, downloads_to=download_folder(ctx))
+            snapshot = await browser.open(
+                url, downloads_to=download_folder(ctx), task=_task(ctx)
+            )
         except BrowserError as exc:
             return _failure(exc)
         _taint(ctx).mark("page", snapshot.url)
@@ -227,7 +247,9 @@ class BrowserLookTool(Tool):
         from ...browser.errors import BrowserError
 
         try:
-            snapshot = await browser.snapshot(find=find, screenshot=screenshot)
+            snapshot = await browser.snapshot(
+                find=find, screenshot=screenshot, task=_task(ctx)
+            )
         except BrowserError as exc:
             return _failure(exc)
         _taint(ctx).mark("page", snapshot.url)
@@ -290,7 +312,7 @@ class BrowserActTool(Tool):
             # The element as it is now (press without a ref: the focused one),
             # so the rules judge what will really be acted on.
             if action != "back" and (ref is not None or action == "press"):
-                info = await browser.describe(ref)
+                info = await browser.describe(ref, task=_task(ctx))
             node = info.node if info is not None else None
             taint = _taint(ctx)
             ruling = rule(
@@ -304,7 +326,11 @@ class BrowserActTool(Tool):
             if blocked is not None:
                 return blocked
             result = await browser.act(
-                ref, action, text=text, downloads_to=download_folder(ctx)
+                ref,
+                action,
+                text=text,
+                downloads_to=download_folder(ctx),
+                task=_task(ctx),
             )
         except PasswordFieldError:
             return await self._password(ctx, info.url if info else "")
@@ -314,7 +340,7 @@ class BrowserActTool(Tool):
         lines = [result.message or ("Done." if result.ok else "That did not work.")]
         lines += [f"Note: {note}" for note in result.notes]
         try:
-            snapshot = await browser.snapshot()
+            snapshot = await browser.snapshot(task=_task(ctx))
         except BrowserError as exc:
             lines.append(f"(Could not look at the page afterwards: {exc})")
             if result.ok:
@@ -375,6 +401,7 @@ class BrowserActTool(Tool):
         )
         if answer.take_over or answer.grant == "take_over":
             _decided(ctx, approved=False)
+            await _hand_over(ctx)
             return _took_over("do this step")
         _decided(ctx, answer.approved, answer.timed_out)
         if answer.approved:
@@ -410,6 +437,7 @@ class BrowserActTool(Tool):
         )
         if answer.take_over or answer.grant == "take_over":
             _decided(ctx, approved=False)
+            await _hand_over(ctx)
             return _took_over(f"sign in to {where}")
         ctx.current_decision = "denied"
         return ToolResult.failure(

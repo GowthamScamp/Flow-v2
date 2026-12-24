@@ -115,7 +115,7 @@ async def test_workspace_mutation_reservation_excludes_agent_runs():
 @pytest.mark.asyncio
 async def test_reconnected_controls_reach_the_registered_run():
     release = asyncio.Event()
-    approvals: list[tuple[str, bool, str | None]] = []
+    answers: list[tuple[object, ...]] = []
     cancelled = False
 
     async def run():
@@ -131,15 +131,13 @@ async def test_reconnected_controls_reach_the_registered_run():
         "reattach-session",
         task,
         cancel=cancel,
-        approval=lambda approval_id, approved, edited, remember, _always, _note: (
-            approvals.append((approval_id, approved, edited, remember))
-        ),
+        approval=lambda *answer: answers.append(answer),
         run_id="reserved-run",
     )
 
     assert active_session_run_id("reattach-session") == "reserved-run"
     assert resolve_session_approval("reattach-session", "approval-1", True, "edited")
-    assert approvals == [("approval-1", True, "edited", False)]
+    assert answers == [("approval-1", True, "edited", False, False, None, None, False)]
     assert cancel_session_run("reattach-session")
     await task
     assert cancelled

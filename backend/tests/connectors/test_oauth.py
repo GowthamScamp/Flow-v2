@@ -485,3 +485,76 @@ def test_a_store_without_a_credential_manager_keeps_them_in_memory(
     assert TokenVault(kept, "flow.connector.outlook").load() == tokens()
     TokenVault(kept, "flow.connector.outlook").clear()
     assert vault.load() is None
+
+
+@pytest.mark.asyncio
+async def test_signing_out_during_a_refresh_stays_signed_out() -> None:
+    keeper = Keeper()
+    vault = TokenVault(keeper, "flow.connector.outlook")
+    vault.save(tokens(expires_at=NOW - 1))
+
+    def refreshed(request: httpx.Request) -> httpx.Response:
+        vault.clear()  # The user chose Sign out while this was under way.
+        return reply({"access_token": NEW_TOKEN, "refresh_token": REFRESH})
+
+    async with Service(refreshed).client() as client:
+        auth = _auth("outlook", keeper, client, Browser(_approve))
+        with pytest.raises(NotSignedIn):
+            await auth.access_token()
+
+    assert keeper.values == {}
+
+
+@pytest.mark.asyncio
+async def test_only_a_get_can_answer_a_sign_in() -> None:
+    listener = LoopbackListener()
+    redirect = await listener.start("good-state")
+    answer = {"code": "c", "state": "good-state"}
+    try:
+        async with httpx.AsyncClient(timeout=5) as client:
+            posted = await client.post(redirect, params=answer)
+            with pytest.raises(SignInFailed, match="took too long"):
+                await listener.wait(0.05)
+    finally:
+        await listener.close()
+
+    assert posted.status_code == 405
+
+
+@pytest.mark.asyncio
+async def test_a_browser_that_does_not_open_is_said_at_once() -> None:
+    keeper = Keeper()
+    async with Service().client() as client:
+        auth = _auth("outlook", keeper, client, lambda url: False)
+        with pytest.raises(SignInFailed, match="could not open your browser"):
+            await asyncio.wait_for(auth.sign_in(), 5)
+
+    assert keeper.values == {}
+
+
+@pytest.mark.asyncio
+async def test_an_answer_without_a_code_keeps_nothing_and_says_so() -> None:
+    keeper = Keeper()
+    browser = Browser(lambda q: {"state": q["state"]})
+    service = Service()
+    async with service.client() as client:
+        auth = _auth("outlook", keeper, client, browser)
+        with pytest.raises(SignInFailed, match="no sign-in code"):
+            await auth.sign_in()
+    [page] = await browser.pages()
+
+    assert "did not finish" in page.text
+    assert keeper.values == {} and service.requests == []
+
+
+def test_a_sign_in_with_a_piece_missing_is_signed_out_not_half_read() -> None:
+    keeper = Keeper()
+    vault = TokenVault(keeper, "flow.connector.outlook")
+    vault.save(tokens(access_token="a" * 3_000))
+    del keeper.values["keyring:flow.connector.outlook.1"]
+
+    assert vault.load() is None
+    assert status("outlook", keeper, client_id=CLIENT_ID).state == "signed_out"
+    # Signing in again replaces what is left of it.
+    vault.save(tokens())
+    assert vault.load() == tokens() and len(keeper.values) == 2

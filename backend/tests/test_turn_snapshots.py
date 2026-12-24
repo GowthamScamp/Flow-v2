@@ -46,7 +46,7 @@ async def test_a_second_run_in_the_same_folder_is_refused(tmp_path: Path) -> Non
     nowhere = asyncio.create_task(_idle())
     try:
         register_session_run("one", first, workspace_root=tmp_path)
-        with pytest.raises(WorkspaceBusyError, match="Another conversation"):
+        with pytest.raises(WorkspaceBusyError, match="Another session"):
             register_session_run("two", second, workspace_root=tmp_path)
         # A different spelling of the same folder is the same folder.
         with pytest.raises(WorkspaceBusyError):

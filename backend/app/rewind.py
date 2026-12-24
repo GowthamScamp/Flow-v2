@@ -28,9 +28,9 @@ async def checkpoint_to_restore(
     path = await store.path(session_id)
     index = next((i for i, entry in enumerate(path) if entry.seq == seq), None)
     if index is None:
-        raise BranchError(f"message {seq} is not on the branch being shown")
+        raise BranchError("That message is not in the version being shown.")
     if path[index].message.role != "user":
-        raise BranchError("only a prompt can be rewound to")
+        raise BranchError("Choose one of your own messages to go back to.")
     seen: set[str] = set()
     for entry in path[index:]:
         if entry.run_id is None or entry.run_id in seen:
@@ -61,10 +61,16 @@ async def restore_checkpoint(
     root = checkpoint.metadata.get("workspace")
     current = (session.workspace_snapshot or {}).get("path") if session else None
     if not isinstance(commit, str) or not isinstance(root, str) or root != current:
-        raise CheckpointError("This conversation now uses a different workspace.")
+        raise CheckpointError(
+            "This session now works in a different folder, so its files were left "
+            "as they are."
+        )
     key = await reserve_workspace(root, wait_s=wait_s)
     if key is None:
-        raise CheckpointError("Another run is changing this workspace.")
+        raise CheckpointError(
+            "Another session is working in this folder. Wait for it to finish, or "
+            "stop it, then try again."
+        )
     try:
         result = await TurnCheckpoints(data_dir).rollback(root, commit)
     finally:

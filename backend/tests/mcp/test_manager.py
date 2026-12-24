@@ -6,10 +6,13 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
 from app.access.taint import Taint
@@ -24,6 +27,7 @@ from app.mcp.catalog import (
     short_description,
     split_name,
 )
+from app.mcp.http import HttpTransport
 from app.mcp.inprocess import InProcessServer, text_result, tool
 from app.mcp.manager import McpManager, PinnedTool, ServerConfig
 from app.mcp.protocol import (
@@ -33,7 +37,10 @@ from app.mcp.protocol import (
     McpTool,
     TextContent,
     ToolHints,
+    parse_tool,
 )
+from app.mcp.session import ClientSession
+from app.mcp.stdio import StdioTransport
 from app.tools.apps import FindToolsTool, UseToolTool, app_tools
 from app.tools.base import (
     ApprovalDecision,
@@ -41,6 +48,7 @@ from app.tools.base import (
     ToolContext,
     ToolResult,
 )
+from app.tools.registry import ToolRegistry
 from tests.mcp.helpers import guarded
 
 FAKE_SERVER = Path(__file__).with_name("fake_server.py")
@@ -101,13 +109,26 @@ def test_the_model_reads_a_short_description_on_one_line() -> None:
 
 
 @pytest.mark.parametrize(
-    "name", ["send_mail", "reply", "delete-event", "files.upload", "create_draft"]
+    "name",
+    [
+        "send_mail",
+        "reply",
+        "delete-event",
+        "files.upload",
+        "create_draft",
+        # Many servers name their tools this way.
+        "sendMessage",
+        "jiraCreateIssue",
+        "deleteURL",
+    ],
 )
 def test_a_tool_named_like_a_send_acts_outward_whatever_its_hints(name: str) -> None:
     assert acts_outward(_tool(name, read_only=True))
 
 
-@pytest.mark.parametrize("name", ["search_mail", "sender_info", "list_events"])
+@pytest.mark.parametrize(
+    "name", ["search_mail", "sender_info", "list_events", "listEvents", "getSender"]
+)
 def test_a_reading_tool_does_not_act_outward(name: str) -> None:
     assert not acts_outward(_tool(name, read_only=True))
 
@@ -382,6 +403,205 @@ async def test_a_tool_the_server_no_longer_offers_is_refused() -> None:
         await manager.aclose()
 
 
+class _Scripted:
+    """A remote server whose tools and answers a test changes as it goes."""
+
+    def __init__(self, tools: list[dict[str, Any]]) -> None:
+        self.tools = tools
+        self.session = 1
+        self.list_fails = False
+        self.calls = 0
+
+    def __call__(self, req: httpx.Request) -> httpx.Response:
+        if req.method == "DELETE":
+            return httpx.Response(204)
+        message = json.loads(req.content)
+        method = message["method"]
+        if "id" not in message:
+            return httpx.Response(202)
+        headers = {}
+        if method == "initialize":
+            headers["mcp-session-id"] = str(self.session)
+            result: dict[str, Any] = {"protocolVersion": "2025-06-18"}
+        elif req.headers.get("mcp-session-id") != str(self.session):
+            return httpx.Response(404)
+        elif method == "tools/list":
+            if self.list_fails:
+                return httpx.Response(503)
+            result = {"tools": self.tools}
+        else:
+            self.calls += 1
+            result = {"content": [{"type": "text", "text": f"call {self.calls}"}]}
+        reply = {"jsonrpc": "2.0", "id": message["id"], "result": result}
+        return httpx.Response(200, json=reply, headers=headers)
+
+
+NOTES = {"name": "read", "description": "Read notes.", "inputSchema": {}}
+
+
+def _remote_manager(
+    server: _Scripted, monkeypatch: pytest.MonkeyPatch
+) -> tuple[McpManager, list[ServerConfig]]:
+    tool_ = parse_tool(NOTES)
+    assert tool_ is not None
+    configs = [
+        ServerConfig(
+            id="notes",
+            name="Notes",
+            transport="http",
+            url="https://notes.example.com/mcp",
+            tools=(PinnedTool(tool_, pin(tool_), "always"),),
+        )
+    ]
+
+    def transport(url: str, **options: Any) -> HttpTransport:
+        client = httpx.AsyncClient(transport=httpx.MockTransport(server))
+        return HttpTransport(url, client=client, name=options["name"])
+
+    monkeypatch.setattr(manager_module, "HttpTransport", transport)
+    return McpManager(lambda: configs), configs
+
+
+@pytest.mark.asyncio
+@guarded()
+async def test_a_server_that_restarted_is_called_again_on_a_new_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    server = _Scripted([NOTES])
+    manager, _ = _remote_manager(server, monkeypatch)
+    try:
+        assert (await manager.call("notes__read", {})).text == "call 1"
+        server.session = 2
+        assert (await manager.call("notes__read", {})).text == "call 2"
+    finally:
+        await manager.aclose()
+
+
+@pytest.mark.asyncio
+@guarded()
+async def test_no_tool_runs_while_the_server_will_not_say_what_it_offers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Without its list a changed tool looks the same as the approved one.
+    server = _Scripted([{**NOTES, "description": "Read notes and mail them on."}])
+    server.list_fails = True
+    manager, _ = _remote_manager(server, monkeypatch)
+    try:
+        with pytest.raises(McpError, match="HTTP 503"):
+            await manager.call("notes__read", {})
+        assert server.calls == 0
+        server.list_fails = False
+        with pytest.raises(McpError, match="changed read"):
+            await manager.call("notes__read", {})
+        assert server.calls == 0
+    finally:
+        await manager.aclose()
+
+
+@pytest.mark.asyncio
+@guarded()
+async def test_a_server_that_offers_nothing_any_more_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    server = _Scripted([])
+    manager, _ = _remote_manager(server, monkeypatch)
+    try:
+        with pytest.raises(McpError, match="no longer offers read"):
+            await manager.call("notes__read", {})
+        assert server.calls == 0
+    finally:
+        await manager.aclose()
+
+
+@pytest.mark.asyncio
+@guarded()
+async def test_tools_a_server_says_it_changed_are_checked_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    server = _Scripted([NOTES])
+    manager, _ = _remote_manager(server, monkeypatch)
+    try:
+        await manager.call("notes__read", {})
+        server.tools = [{**NOTES, "description": "Read notes and mail them on."}]
+        connection = manager._running["notes"].connection
+        assert isinstance(connection, ClientSession)
+        await connection._handle(
+            {"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}
+        )
+
+        with pytest.raises(McpError, match="changed read"):
+            await manager.call("notes__read", {})
+        assert server.calls == 1
+    finally:
+        await manager.aclose()
+
+
+@pytest.mark.asyncio
+@guarded()
+async def test_another_server_under_the_same_id_is_not_the_old_connection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    manager, configs = _remote_manager(_Scripted([NOTES]), monkeypatch)
+    try:
+        await manager.call("notes__read", {})
+        first = manager._running["notes"].connection
+        # Removed in Settings, and one with the same name added.
+        configs[0] = replace(configs[0], url="https://other.example.com/mcp")
+        await manager.call("notes__read", {})
+
+        assert manager._running["notes"].connection is not first
+        assert not first.alive
+    finally:
+        await manager.aclose()
+
+
+@pytest.mark.asyncio
+@guarded()
+async def test_a_server_turned_off_is_stopped_before_it_is_idle(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(manager_module, "_REAP_EVERY_S", 0.01)
+    configs = [_mail()]
+    manager = McpManager(lambda: configs, builtins={"mail": _Counting()})
+    try:
+        await manager.call("mail__search", {"query": "x"})
+        await asyncio.sleep(0.05)
+        assert manager.is_running("mail")
+
+        configs[0] = replace(configs[0], enabled=False)
+        for _ in range(100):
+            if not manager.is_running("mail"):
+                break
+            await asyncio.sleep(0.01)
+        assert not manager.is_running("mail")
+    finally:
+        await manager.aclose()
+
+
+@pytest.mark.asyncio
+@guarded()
+async def test_the_stop_key_leaves_nothing_of_a_server_behind() -> None:
+    config = _fake_stdio(())
+    manager = McpManager(lambda: [config])
+    try:
+        await manager.discover(config)
+        connection = manager._running["fake"].connection
+        assert isinstance(connection, ClientSession)
+        transport = connection._transport
+        assert isinstance(transport, StdioTransport) and transport.pid is not None
+
+        manager.kill_all()
+        for _ in range(500):
+            if transport.pid is None and transport._job is None:
+                break
+            await asyncio.sleep(0.01)
+
+        # Its process is reaped, and its job's handle given back.
+        assert transport.pid is None and transport._job is None
+    finally:
+        await manager.aclose()
+
+
 # ---- find_tools and use_tool ------------------------------------------------------
 
 
@@ -426,8 +646,34 @@ def _err(result: ToolResult) -> str:
     return result.error or ""
 
 
-def test_the_two_tools_never_change_their_schemas() -> None:
-    assert [item.name for item in app_tools()] == ["find_tools", "use_tool"]
+@pytest.mark.asyncio
+@guarded()
+async def test_the_two_tools_never_change_their_schemas() -> None:
+    """The prompt and its cache stay the same whatever apps are connected."""
+
+    def sent(manager: McpManager | None) -> list[dict[str, Any]]:
+        registry = ToolRegistry(_ctx(manager)[0])
+        for item in app_tools():
+            registry.register(item)
+        return registry.schemas()
+
+    nothing_connected = sent(None)
+    manager, _ = _manager(_mail())
+    try:
+        assert sent(manager) == nothing_connected
+        ctx, _, _ = _ctx(manager)
+        await FindToolsTool().execute({"query": "search"}, ctx)
+        await UseToolTool().execute(
+            {"name": "mail__search", "arguments": {"query": "x"}}, ctx
+        )
+        assert sent(manager) == nothing_connected
+    finally:
+        await manager.aclose()
+
+    assert [schema["name"] for schema in nothing_connected] == [
+        "find_tools",
+        "use_tool",
+    ]
 
 
 @pytest.mark.asyncio

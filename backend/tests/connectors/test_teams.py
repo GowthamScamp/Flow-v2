@@ -190,3 +190,29 @@ async def test_sending_needs_text_and_a_real_id() -> None:
     assert empty.is_error and "text is required" in empty.text
     assert path.is_error and "not an id" in path.text
     assert r.requests == []
+
+
+async def test_nothing_there_is_said_in_words() -> None:
+    nothing = {"value": []}
+    team = {"value": [{"id": "team-1", "displayName": "Design"}]}
+    joined = {"value": [{"messageType": "systemEventMessage", "id": "1"}]}
+    ids = {"team_id": "team-1", "channel_id": "19:ux@thread.tacv2"}
+    async with rig(
+        "teams",
+        *(reply(body) for body in (nothing, joined, nothing, nothing, team, nothing)),
+    ) as r:
+        chats = await r.call("list_chats")
+        # Only joins and renames: nothing anyone wrote.
+        chat = await r.call("read_chat", chat_id="19:a@thread.v2")
+        posts = await r.call("read_channel", **ids)
+        teams = await r.call("list_channels")
+        channels = await r.call("list_channels")
+
+    assert chats.text == "No Teams chats."
+    assert chat.text == "No messages in that chat."
+    assert posts.text == "No messages in that channel."
+    assert teams.text == "You are not in any Teams teams."
+    assert channels.text == (
+        "Team Design (team id: team-1)\n  (no channels Flow can see)"
+    )
+    assert not any(r.is_error for r in (chats, chat, posts, teams, channels))

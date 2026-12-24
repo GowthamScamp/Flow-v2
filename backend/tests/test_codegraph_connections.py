@@ -21,6 +21,7 @@ from app.codegraph.project import ProjectConfig, strip_jsonc
 from app.codegraph.source import read_lines
 from tests.links import directory_link
 from tests.test_codegraph import _workspace
+from tests.test_codegraph_areas import _graph as _areas_graph
 
 
 def _write(root: Path, files: dict[str, str]) -> Path:
@@ -399,11 +400,23 @@ def test_edge_details_between_folders_and_areas_list_file_pairs(graph):
         {"source": pair["source"], "target": pair["target"]}
         for pair in folders["files"]
     ]
-    areas = services.view(graph, level="clusters")
-    if len(areas["nodes"]) > 1 and areas["edges"]:
-        first = areas["edges"][0]
-        found = services.edge_details(graph, first["source"], first["target"])
-        assert found["total"] > 0
+    # Two groups joined by one import: this workspace always has the link.
+    pairs = [(a, b) for a in "xyz" for b in "xyz" if a < b]
+    two = _areas_graph(
+        [*(f"web/{n}.py" for n in "xyz"), *(f"db/{n}.py" for n in "xyz")],
+        [
+            *((f"web/{a}.py", f"web/{b}.py") for a, b in pairs),
+            *((f"db/{a}.py", f"db/{b}.py") for a, b in pairs),
+            ("web/x.py", "db/x.py"),
+        ],
+    )
+    areas = services.view(two, level="clusters")
+    assert len(areas["nodes"]) == 2
+    [link] = areas["edges"]
+    found = services.edge_details(two, link["source"], link["target"])
+    assert [(pair["source"], pair["target"]) for pair in found["files"]] == [
+        ("web/x.py", "db/x.py")
+    ]
     with pytest.raises(KeyError):
         services.edge_details(graph, "file:nope.py", "file:pkg/core.py")
 

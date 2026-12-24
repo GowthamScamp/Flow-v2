@@ -10,7 +10,6 @@ updates.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import hashlib
 import logging
 import os
@@ -24,10 +23,15 @@ from watchfiles import Change, awatch
 
 from ..tools.code.workspace_files import SKIP_DIRS
 from .extract import language_of
-from .index import BuildProgress, CodeGraph, WorkspaceIndex
+from .index import BuildProgress, BuildStopped, CodeGraph, WorkspaceIndex
+from .project import is_project_config
 
 _log = logging.getLogger(__name__)
 MAX_WORKSPACES = 6
+#: How long after a failure before a build or a watcher is started again by
+#: itself. The panel asks for the status every few seconds, and each time used to
+#: start the same failing build over.
+RETRY_AFTER_S = 30.0
 
 Listener = Callable[[dict[str, Any]], Awaitable[None]]
 
@@ -50,8 +54,34 @@ class _Entry:
     listeners: set[Listener] = field(default_factory=set)
     last_used: float = field(default_factory=time.monotonic)
     ready: asyncio.Event = field(default_factory=asyncio.Event)
+    #: When the last build, and the watcher, failed (``time.monotonic``).
+    build_failed: float | None = None
+    watch_failed: float | None = None
     #: The loop that owns this entry's tasks and events.
     loop: asyncio.AbstractEventLoop | None = None
+
+
+def concerns_graph(
+    root: Path, change: Change, path: str, has_folder: Callable[[str], bool]
+) -> bool:
+    """Whether a change on disk can change the graph.
+
+    Judged below the workspace, not by the whole path: a project kept in a folder
+    named ``build`` is a project all the same. A folder renamed, moved or deleted
+    in one step is reported as itself, with nothing said about its files.
+    """
+
+    try:
+        inside = Path(path).relative_to(root)
+    except ValueError:
+        return False
+    if any(part in SKIP_DIRS for part in inside.parts):
+        return False
+    if language_of(path) is not None or is_project_config(inside.name):
+        return True
+    if change is Change.added:
+        return os.path.isdir(path)
+    return change is Change.deleted and has_folder(inside.as_posix())
 
 
 def _running_loop() -> asyncio.AbstractEventLoop | None:
@@ -102,10 +132,16 @@ class CodeGraphRuntime:
         if owner is None or owner is _running_loop():
             self._close(entry)
         elif not owner.is_closed():
-            owner.call_soon_threadsafe(self._close, entry)
+            # Its index goes on to the entry replacing it, whose build may have
+            # started by the time this runs: leave that one alone.
+            owner.call_soon_threadsafe(self._close, entry, False)
 
-    def _close(self, entry: _Entry) -> None:
+    def _close(self, entry: _Entry, stop_build: bool = True) -> None:
         entry.stop.set()
+        if stop_build:
+            # Cancelling the task does not stop the thread it waits for, and closing
+            # Flow would then wait for a large repository to be read to the end.
+            entry.index.stop_build()
         for task in (entry.build, entry.watcher):
             if task is not None and not task.done():
                 task.cancel()
@@ -123,13 +159,19 @@ class CodeGraphRuntime:
         """Start building (once) and watching this workspace; returns at once."""
 
         entry = self._entry(Path(root))
-        if entry.build is None or (entry.state == "error" and entry.build.done()):
-            entry.build = asyncio.create_task(
-                self._build(entry), name="codegraph-build"
-            )
+        if entry.build is None or (
+            entry.state == "error"
+            and entry.build.done()
+            and _long_ago(entry.build_failed)
+        ):
+            self._start_build(entry)
         watching = entry.watcher is not None and not entry.watcher.done()
         if self._watch_enabled():
-            if not watching:
+            if not watching and _long_ago(entry.watch_failed):
+                if entry.state == "ready":
+                    # Nothing was watching until now (updating by itself was off),
+                    # so look once for what changed meanwhile.
+                    self._start_build(entry)
                 entry.stop = asyncio.Event()
                 entry.watcher = asyncio.create_task(
                     self._watch(entry), name="codegraph-watch"
@@ -140,15 +182,21 @@ class CodeGraphRuntime:
 
     async def rebuild(self, root: str | Path) -> _Entry:
         entry = self._entry(Path(root))
-        if entry.build is not None and not entry.build.done():
-            return entry
-        entry.build = asyncio.create_task(self._build(entry), name="codegraph-build")
+        # By its state: a build that has ended may still be telling its listeners.
+        if entry.state != "building":
+            self._start_build(entry)
         return entry
+
+    def _start_build(self, entry: _Entry) -> None:
+        # Said now, not when the task first runs: the answer to "build it again"
+        # was "ready", with the old numbers.
+        entry.state = "building"
+        entry.error = None
+        entry.progress = {}
+        entry.build = asyncio.create_task(self._build(entry), name="codegraph-build")
 
     async def _build(self, entry: _Entry) -> None:
         loop = asyncio.get_running_loop()
-        entry.state = "building"
-        entry.error = None
         last_sent = 0.0
 
         def progress(update: BuildProgress) -> None:
@@ -168,22 +216,25 @@ class CodeGraphRuntime:
 
         try:
             await asyncio.to_thread(entry.index.build, progress)
+        except BuildStopped:
+            return
         except Exception as exc:
             entry.state = "error"
-            entry.error = str(exc)[:500]
+            entry.error = str(exc)[:500] or type(exc).__name__
+            entry.build_failed = time.monotonic()
             _log.warning("Code graph build failed for %s", entry.root, exc_info=True)
-            await self._emit(entry, {"type": "graph_status", **self.status_of(entry)})
+            await self._emit(
+                entry, {"type": "graph_status", **await self._status(entry)}
+            )
             return
         entry.state = "ready"
+        entry.build_failed = None
         entry.ready.set()
-        await self._emit(entry, {"type": "graph_status", **self.status_of(entry)})
+        await self._emit(entry, {"type": "graph_status", **await self._status(entry)})
 
     async def _watch(self, entry: _Entry) -> None:
         def accept(change: Change, path: str) -> bool:
-            parts = Path(path).parts
-            return language_of(path) is not None and not any(
-                part in SKIP_DIRS for part in parts
-            )
+            return concerns_graph(entry.root, change, path, entry.index.has_folder)
 
         try:
             async for changes in awatch(
@@ -210,6 +261,7 @@ class CodeGraphRuntime:
             raise
         except Exception:
             # A watcher failure leaves the graph usable, just not live.
+            entry.watch_failed = time.monotonic()
             _log.warning("Code graph watcher stopped for %s", entry.root, exc_info=True)
 
     async def touch(self, root: str | Path, paths: list[Path]) -> None:
@@ -237,16 +289,23 @@ class CodeGraphRuntime:
             **(entry.index.stats() if entry.state == "ready" else {}),
         }
 
+    async def _status(self, entry: _Entry) -> dict[str, Any]:
+        # On a thread: counting a large graph takes a while, and so does waiting
+        # for an update that is being linked.
+        return await asyncio.to_thread(self.status_of, entry)
+
     async def status(self, root: str | Path) -> dict[str, Any]:
-        return self.status_of(await self.ensure(root))
+        return await self._status(await self.ensure(root))
 
     async def graph(self, root: str | Path, *, wait: float = 0.0) -> CodeGraph | None:
-        """A snapshot of the graph, or None while it is still being built."""
+        """A snapshot of the graph, or None while it is still being built, or
+        when it could not be (``status`` says which)."""
 
         entry = await self.ensure(root)
-        if entry.state != "ready" and wait > 0:
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(entry.ready.wait(), timeout=wait)
+        if entry.state == "building" and entry.build is not None and wait > 0:
+            # For the build to end, not for it to succeed: one that fails, or has
+            # failed, was waited for to the last second.
+            await asyncio.wait({entry.build}, timeout=wait)
         if entry.state != "ready":
             return None
         return await asyncio.to_thread(entry.index.snapshot)
@@ -268,6 +327,10 @@ class CodeGraphRuntime:
         ]
         await asyncio.gather(*tasks, return_exceptions=True)
         self._entries.clear()
+
+
+def _long_ago(failed: float | None) -> bool:
+    return failed is None or time.monotonic() - failed >= RETRY_AFTER_S
 
 
 _runtime: CodeGraphRuntime | None = None

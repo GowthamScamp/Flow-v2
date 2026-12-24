@@ -6,11 +6,13 @@ No real browser and no network: fake_page.py answers what edge.py sends.
 from __future__ import annotations
 
 import asyncio
+import inspect
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from app.browser import edge as edge_module
 from app.browser.edge import EdgeBrowser, download_folder, key_events, page_text
 from app.browser.errors import (
     BlockedUrlError,
@@ -21,8 +23,9 @@ from app.browser.errors import (
     PasswordFieldError,
     StaleReferenceError,
 )
+from app.browser.session import PageSnapshot
 
-from .fake_cdp import NO_REPLY, FakeCdp
+from .fake_cdp import NO_REPLY, FakeCdp, Fault
 from .fake_page import (
     SESSION,
     TARGET,
@@ -173,16 +176,20 @@ async def test_a_ref_not_seen_or_gone_is_stale(rig: Rig) -> None:
     with pytest.raises(StaleReferenceError, match="no longer"):
         await rig.browser.act("e15", "click")
 
-    # A navigation makes every ref of the old page stale.
+    # A navigation makes every ref of the old page stale, even where the new
+    # page has an element the browser gives the same number.
     rig.page.sites["https://example.com/"] = shop_site()
-    await rig.browser.open("https://example.com/")
-    await rig.browser.act("e11", "click")
+    seen = await rig.browser.open("https://example.com/")
+    with pytest.raises(StaleReferenceError):
+        await rig.browser.act("e11", "click")
+    fresh = {node.name: node.ref for node in seen.nodes}["More information"]
+    await rig.browser.act(fresh, "click")
     await rig.page.cdp.emit(
         "Page.frameNavigated", {"frame": {"id": TARGET, "url": "x"}}, SESSION
     )
     await asyncio.sleep(0.05)
     with pytest.raises(StaleReferenceError):
-        await rig.browser.act("e11", "click")
+        await rig.browser.act(fresh, "click")
 
 
 async def test_a_click_lands_on_the_element_or_is_sent_to_it(rig: Rig) -> None:
@@ -376,3 +383,389 @@ async def test_get_browser_is_one_browser_with_a_stop_hook(
     assert during["hooks"] == before["hooks"] + 1
     assert after["hooks"] == before["hooks"]
     assert stopped == ["stop", "stop"]  # the stop key, then the shutdown's own
+
+
+async def test_a_look_never_shows_one_page_under_anothers_name(rig: Rig) -> None:
+    # A page that sends the tab on as soon as it has loaded, as sign-ins do.
+    final = Site(title="Final", elements=[El(90, "button", "Arrived")])
+    rig.page.sites["https://example.com/final"] = final
+    tree = rig.cdp.handlers["Accessibility.getFullAXTree"]
+    moved: list[int] = []
+
+    async def moves_on(params: dict[str, Any], session: str | None) -> Any:
+        answer = tree(params, session)
+        if not moved:
+            moved.append(1)
+            rig.page.load("https://example.com/final")
+            await rig.page._loaded()
+        return answer
+
+    rig.cdp.handlers["Accessibility.getFullAXTree"] = moves_on
+    rig.page.sites[SHOP] = shop_site()
+
+    seen = await rig.browser.open(SHOP)
+
+    assert seen.title == "Final"
+    assert [node.name for node in seen.nodes] == ["Arrived"]
+    # Its elements can be acted on, and the page before's cannot.
+    assert (await rig.browser.act("e90", "click")).ok
+    with pytest.raises(StaleReferenceError):
+        await rig.browser.act("e11", "click")
+
+
+async def test_a_read_the_next_page_broke_is_tried_again(rig: Rig) -> None:
+    await _open_shop(rig)
+    evaluate = rig.cdp.handlers["Runtime.evaluate"]
+    broken: list[int] = []
+
+    async def context_gone(params: dict[str, Any], session: str | None) -> Any:
+        if not broken:
+            broken.append(1)
+            rig.page.load("https://example.com/next")
+            await rig.page._loaded()
+            raise Fault("Cannot find context with specified id")
+        return evaluate(params, session)
+
+    rig.cdp.handlers["Runtime.evaluate"] = context_gone
+
+    assert (await rig.browser.snapshot()).url == "https://example.com/next"
+
+
+async def test_a_page_that_never_settles_is_an_error_not_a_loop(rig: Rig) -> None:
+    await _open_shop(rig)
+    tree = rig.cdp.handlers["Accessibility.getFullAXTree"]
+
+    async def restless(params: dict[str, Any], session: str | None) -> Any:
+        await rig.page._loaded()
+        return tree(params, session)
+
+    rig.cdp.handlers["Accessibility.getFullAXTree"] = restless
+
+    with pytest.raises(NavigationError, match="keeps moving"):
+        await rig.browser.snapshot()
+
+
+async def test_an_element_whose_page_went_is_stale_not_a_protocol_error(
+    rig: Rig,
+) -> None:
+    await _open_shop(rig)
+
+    def gone(params: dict[str, Any], session: str | None) -> dict[str, Any]:
+        raise Fault("Cannot find context with specified id")
+
+    rig.cdp.handlers["Runtime.callFunctionOn"] = gone
+
+    with pytest.raises(StaleReferenceError, match="browser_look"):
+        await rig.browser.act("e11", "click")
+
+
+async def test_a_link_to_a_new_window_gives_its_address(rig: Rig) -> None:
+    # Edge names a new window before it has an address (seen with a real one).
+    await _open_shop(rig)
+    await rig.cdp.emit(
+        "Page.windowOpen", {"url": "https://example.com/terms?x=1"}, SESSION
+    )
+    await rig.cdp.emit(
+        "Target.targetCreated",
+        {
+            "targetInfo": {
+                "targetId": "T2",
+                "type": "page",
+                "url": "",
+                "openerId": TARGET,
+            }
+        },
+    )
+    await rig.until("Target.closeTarget")
+
+    [note] = (await rig.browser.snapshot()).notes
+    assert "https://example.com/terms?x=1" in note and "browser_open" in note
+
+
+async def test_an_address_that_is_a_download_is_not_a_failed_page(
+    rig: Rig, tmp_path: Path
+) -> None:
+    await _open_shop(rig)
+    url = "https://example.com/report.pdf"
+    rig.page.navigate_errors[url] = "net::ERR_ABORTED"
+    navigate = rig.cdp.handlers["Page.navigate"]
+
+    async def begins(params: dict[str, Any], session: str | None) -> Any:
+        await rig.cdp.emit(
+            "Browser.downloadWillBegin", {"suggestedFilename": "report.pdf"}
+        )
+        answer = navigate(params, session)
+        return await answer if inspect.isawaitable(answer) else answer
+
+    rig.cdp.handlers["Page.navigate"] = begins
+
+    seen = await rig.browser.open(url, downloads_to=str(tmp_path))
+    assert seen.url == SHOP
+    assert any("Downloading report.pdf" in note for note in seen.notes)
+    refused = await rig.browser.open(url)
+    assert any("Flow refused it" in note for note in refused.notes)
+
+    # Aborted for any other reason, it is still a page that did not load.
+    rig.cdp.handlers["Page.navigate"] = navigate
+    with pytest.raises(NavigationError, match="ERR_ABORTED"):
+        await rig.browser.open(url)
+
+
+# ---- several tasks at once --------------------------------------------------------
+
+BANK = "https://example.com/bank"
+
+
+def _bank() -> Site:
+    """Another site, whose elements the browser numbers just as the shop's."""
+
+    return Site(title="Bank", elements=[El(11, "button", "Pay everything")])
+
+
+async def _two_tasks(rig: Rig) -> tuple[PageSnapshot, PageSnapshot]:
+    rig.page.sites[SHOP] = shop_site()
+    rig.page.sites[BANK] = _bank()
+    shop = await rig.browser.open(SHOP, task="a")
+    return shop, await rig.browser.open(BANK, task="b")
+
+
+def _ref_of(snap: PageSnapshot, name: str) -> str:
+    return {node.name: node.ref for node in snap.nodes}[name]
+
+
+async def test_two_tasks_each_have_their_own_page(rig: Rig) -> None:
+    shop, bank = await _two_tasks(rig)
+    other = rig.page.others["S2"]
+
+    looked = await asyncio.gather(
+        *(rig.browser.snapshot(task=task) for task in ("a", "b", "a", "b"))
+    )
+    assert [snap.title for snap in looked] == ["Example shop", "Bank"] * 2
+    # What one task does lands in its own page only.
+    await rig.browser.act(_ref_of(shop, "Email"), "type", text="mine", task="a")
+    await rig.browser.act(_ref_of(bank, "Pay everything"), "press", text="x", task="b")
+    assert rig.page.inserted == ["mine"] and other.inserted == []
+    assert rig.page.url == SHOP and other.url == BANK
+    keys = rig.cdp.sent("Input.dispatchKeyEvent")
+    assert {call.session_id for call in keys} == {"S2"}
+    # Its new page is a window of its own, not one of the first task's tabs.
+    [made] = rig.cdp.sent("Target.createTarget")
+    assert made.params["newWindow"] is True
+
+
+async def test_a_ref_of_another_tasks_page_is_refused(rig: Rig) -> None:
+    shop, bank = await _two_tasks(rig)
+
+    # Both sites number an element 11: a link here, a payment there.
+    assert not {n.ref for n in shop.nodes} & {n.ref for n in bank.nodes}
+    for ref, task in (
+        (_ref_of(shop, "More information"), "b"),
+        (_ref_of(bank, "Pay everything"), "a"),
+    ):
+        with pytest.raises(StaleReferenceError):
+            await rig.browser.act(ref, "click", task=task)
+        with pytest.raises(StaleReferenceError):
+            await rig.browser.describe(ref, task=task)
+    assert rig.cdp.sent("Input.dispatchMouseEvent") == []
+
+
+async def test_a_ref_never_comes_to_mean_another_pages_element(rig: Rig) -> None:
+    rig.page.sites[SHOP] = shop_site()
+    rig.page.sites[BANK] = _bank()
+    before = _ref_of(await rig.browser.open(SHOP), "More information")
+    bank = await rig.browser.open(BANK)
+
+    # The same tab, another page: the old look's ref does not press "Pay".
+    with pytest.raises(StaleReferenceError):
+        await rig.browser.act(before, "click")
+    # Looking again at a page that is still there gives the same refs.
+    assert (await rig.browser.snapshot()).nodes == bank.nodes
+
+
+async def test_a_task_without_a_page_is_not_given_anothers(rig: Rig) -> None:
+    await _open_shop(rig)
+
+    for call in (
+        rig.browser.snapshot(task="b"),
+        rig.browser.describe(None, task="b"),
+        rig.browser.act(None, "press", text="Enter", task="b"),
+        rig.browser.show(task="b"),
+    ):
+        with pytest.raises(BrowserClosedError, match="browser_open"):
+            await call
+
+
+async def test_stop_and_errors_leave_the_other_tasks_page_usable(rig: Rig) -> None:
+    await _two_tasks(rig)
+    tree = rig.cdp.handlers["Accessibility.getFullAXTree"]
+
+    def hangs(params: dict[str, Any], session: str | None) -> Any:
+        return NO_REPLY if session == SESSION else tree(params, session)
+
+    # A run stopped in the middle of a step lets go of the browser at once.
+    rig.cdp.handlers["Accessibility.getFullAXTree"] = hangs
+    look = asyncio.create_task(rig.browser.snapshot(task="a"))
+    await asyncio.sleep(0.05)
+    waiting = asyncio.create_task(rig.browser.snapshot(task="b"))
+    look.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await look
+    assert (await asyncio.wait_for(waiting, 1)).title == "Bank"
+
+    # So does the stop key, and a step that fails.
+    look = asyncio.create_task(rig.browser.snapshot(task="a"))
+    await asyncio.sleep(0.05)
+    rig.browser.stop()
+    with pytest.raises(BrowserStoppedError):
+        await look
+    with pytest.raises(StaleReferenceError):
+        await rig.browser.act("e999", "click", task="a")
+    assert (await rig.browser.snapshot(task="b")).title == "Bank"
+    # The stopped task finds its own page where it left it.
+    rig.cdp.handlers["Accessibility.getFullAXTree"] = tree
+    assert (await rig.browser.snapshot(task="a")).title == "Example shop"
+
+
+async def test_a_tab_the_user_closes_is_only_its_own_tasks_loss(rig: Rig) -> None:
+    await _two_tasks(rig)
+    rig.page.others["S2"].open = False
+    await rig.cdp.emit("Target.targetDestroyed", {"targetId": "T2"})
+    await asyncio.sleep(0.05)
+
+    assert (await rig.browser.snapshot(task="a")).title == "Example shop"
+    again = await rig.browser.snapshot(task="b")
+    assert any("tab was closed" in note for note in again.notes)
+    assert again.url != SHOP
+
+
+async def test_a_page_the_user_opened_is_never_taken(rig: Rig) -> None:
+    # A tab the user made in Flow's Edge, with something of theirs in it.
+    rig.page.url = "https://mail.example.com/inbox"
+    rig.page.sites[SHOP] = shop_site()
+
+    await rig.browser.open(SHOP)
+
+    assert rig.page.url == "https://mail.example.com/inbox"
+    assert rig.page.others["S2"].url == SHOP
+
+
+async def test_a_download_goes_only_to_the_folder_of_the_task_that_has_it(
+    rig: Rig, tmp_path: Path
+) -> None:
+    await _two_tasks(rig)
+    # b was granted a folder; a's page starts a download on its own meanwhile.
+    await rig.browser.act(None, "scroll", downloads_to=str(tmp_path), task="b")
+    for guid, frame in (("g1", TARGET), ("g2", "T2"), ("g3", "a frame of either")):
+        await rig.cdp.emit(
+            "Browser.downloadWillBegin",
+            {"guid": guid, "frameId": frame, "suggestedFilename": f"{guid}.exe"},
+        )
+        await rig.cdp.emit(
+            "Browser.downloadProgress", {"guid": guid, "state": "completed"}
+        )
+    await rig.until("Browser.cancelDownload", count=2)
+
+    cancelled = [c.params["guid"] for c in rig.cdp.sent("Browser.cancelDownload")]
+    assert cancelled == ["g1", "g3"]
+    a, b = [(await rig.browser.snapshot(task=task)).notes for task in ("a", "b")]
+    assert any("g1.exe" in note and "refused" in note for note in a)
+    assert any("Downloading g2.exe" in note for note in b)
+    assert any("download finished" in note for note in b)
+    assert not any("finished" in note for note in a)
+
+
+async def test_the_page_unused_longest_makes_room(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(edge_module, "MAX_TABS", 2)
+    await _two_tasks(rig)
+    await rig.browser.snapshot(task="a")
+
+    await rig.browser.open(SHOP, task="c")
+
+    assert [c.params["targetId"] for c in rig.cdp.sent("Target.closeTarget")] == ["T2"]
+    assert (await rig.browser.snapshot(task="a")).title == "Example shop"
+    with pytest.raises(BrowserClosedError, match="browser_open"):
+        await rig.browser.snapshot(task="b")
+
+
+# ---- tabs that do not say who opened them ------------------------------------------
+
+CTRL_LINK = "https://example.com/linked"
+
+
+async def _new_tab(rig: Rig, url: str, **info: Any) -> None:
+    await rig.cdp.emit(
+        "Target.targetCreated",
+        {"targetInfo": {"targetId": "T9", "type": "page", "url": url, **info}},
+    )
+    await asyncio.sleep(0.05)
+
+
+async def _asks_for_tab(rig: Rig, url: str, disposition: str = "newTab") -> None:
+    """What Edge says when a link is opened with Ctrl, by a key or by a page's
+    script: no windowOpen, and a tab without an opener (seen in a real one)."""
+
+    await rig.cdp.emit(
+        "Page.frameRequestedNavigation",
+        {"frameId": TARGET, "url": url, "disposition": disposition},
+        SESSION,
+    )
+
+
+async def test_a_tab_opened_as_ctrl_click_does_is_closed_too(rig: Rig) -> None:
+    await _open_shop(rig)
+    keys = rig.cdp.handlers["Input.dispatchKeyEvent"]
+    asked: list[int] = []
+
+    async def opens_a_tab(params: dict[str, Any], session: str | None) -> Any:
+        if not asked:
+            asked.append(1)
+            await _asks_for_tab(rig, CTRL_LINK)
+            await _new_tab(rig, CTRL_LINK)
+        return keys(params, session)
+
+    rig.cdp.handlers["Input.dispatchKeyEvent"] = opens_a_tab
+
+    result = await rig.browser.act("e11", "press", text="Ctrl+Enter")
+    await rig.until("Target.closeTarget")
+
+    assert rig.cdp.sent("Target.closeTarget")[0].params == {"targetId": "T9"}
+    notes = (*result.notes, *(await rig.browser.snapshot()).notes)
+    assert any(CTRL_LINK in note and "browser_open" in note for note in notes)
+
+
+async def test_a_tab_the_user_opens_by_hand_is_left_alone(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _open_shop(rig)
+    await rig.browser.act("e18", "click")
+
+    # Ctrl+T, just after Flow did something.
+    await _new_tab(rig, "edge://newtab/")
+    # A page asked for a tab, and the user opened another one.
+    await _asks_for_tab(rig, CTRL_LINK)
+    await _new_tab(rig, "https://mail.example.com/")
+    # Asked for in the tab itself: no new tab is to be expected.
+    await _asks_for_tab(rig, "https://example.com/here", "currentTab")
+    await _new_tab(rig, "https://example.com/here")
+    # Ctrl+click by the user, when Flow has done nothing for a while.
+    monkeypatch.setattr(edge_module, "ACTIVATION_S", 0.0)
+    await _asks_for_tab(rig, "https://example.com/mine")
+    await _new_tab(rig, "https://example.com/mine")
+
+    assert rig.cdp.sent("Target.closeTarget") == []
+
+
+async def test_a_sign_in_window_stays_while_the_user_has_taken_over(rig: Rig) -> None:
+    await _open_shop(rig)
+    popup = "https://login.example.com/"
+
+    await rig.browser.show()
+    await _new_tab(rig, popup, openerId=TARGET)
+    assert rig.cdp.sent("Target.closeTarget") == []
+
+    # The user is done and the task goes on: the rule holds again.
+    await rig.browser.snapshot()
+    await _new_tab(rig, popup, openerId=TARGET)
+    await rig.until("Target.closeTarget")

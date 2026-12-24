@@ -157,7 +157,17 @@ class UseToolTool(Tool):
         if verdict == "deny":
             ctx.current_decision = "denied"
             return ToolResult.failure(reason)
+        from ..mcp.protocol import McpError
+
         if verdict == "ask":
+            try:
+                about = await manager.preview(entry.name, arguments)
+            except McpError as exc:
+                return ToolResult.failure(f"{entry.server_name}: {exc}")
+            if about is not None and about.is_error:
+                # What the call would do could not be shown, so it is not asked
+                # about: nobody can agree to what they have not seen.
+                return ToolResult.failure(f"{entry.server_name}: {about.text}")
             shown = json.dumps(arguments, ensure_ascii=False, indent=1)[:4_000]
             label = entry.tool.title or entry.tool.name
             answer = await ctx.approve(
@@ -165,7 +175,8 @@ class UseToolTool(Tool):
                     kind="mcp_servers",
                     summary=f"Use {entry.server_name}: {label}",
                     detail=(
-                        f"{entry.tool.description[:600]}\n\nArguments:\n{shown}"
+                        (f"{about.text[:4_000]}\n\n" if about is not None else "")
+                        + f"{entry.tool.description[:600]}\n\nArguments:\n{shown}"
                     ).strip(),
                     tool_call_id=ctx.current_tool_call_id,
                     tool_name=self.name,
@@ -180,8 +191,6 @@ class UseToolTool(Tool):
                 return ToolResult.failure(f"{entry.name} was not approved.{note}")
             ctx.current_decision = "approved"
             ctx.current_decided_by = "user"
-
-        from ..mcp.protocol import McpError
 
         try:
             result = await manager.call(entry.name, arguments)

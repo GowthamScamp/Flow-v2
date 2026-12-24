@@ -70,6 +70,12 @@ BROWSER_FLAGS: tuple[str, ...] = (
     "--no-pings",
     "--hide-crash-restore-bubble",
     "--disable-session-crashed-bubble",
+    # Each task has a window of its own, and most are behind another one. Edge
+    # stops drawing and slows the timers of a page nobody sees, and then clicks
+    # and screenshots wait for a frame that does not come.
+    "--disable-backgrounding-occluded-windows",
+    "--disable-renderer-backgrounding",
+    "--disable-background-timer-throttling",
     "--disable-features=msEdgeSidebarV2,msUndersideButton,msShoppingTrigger",
     "--window-size=1280,900",
 )

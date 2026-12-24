@@ -39,6 +39,8 @@ _OUTWARD = re.compile(
     r"approve|accept|decline|cancel|schedule|book|draft|submit)([_\-.]|$)",
     re.IGNORECASE,
 )
+#: Where a camelCase name's words meet: ``sendMessage``, ``listHTMLPages``.
+_WORD_START = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 
 
 def _slug(text: str, limit: int) -> str:
@@ -96,9 +98,10 @@ def acts_outward(tool: McpTool) -> bool:
 
     Judged from the name and the hints together: a tool named like a send is
     one, whatever it claims, and a tool that says it is destructive is one.
+    ``sendMessage`` is named like one as much as ``send_message`` is.
     """
 
-    return bool(_OUTWARD.search(tool.name)) or (
+    return bool(_OUTWARD.search(_WORD_START.sub("_", tool.name))) or (
         tool.hints.destructive and not tool.hints.read_only
     )
 

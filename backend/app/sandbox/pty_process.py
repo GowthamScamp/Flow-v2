@@ -12,6 +12,7 @@ Reads and waits run on worker threads, never on the event loop.
 from __future__ import annotations
 
 import asyncio
+import codecs
 import contextlib
 import os
 import re
@@ -36,6 +37,44 @@ def strip_terminal_codes(text: str) -> str:
     cleaned = _ANSI.sub("", text).replace("\r\n", "\n")
     # A bare carriage return redraws the line (progress bars); keep the last draw.
     return "\n".join(line.rsplit("\r", 1)[-1] for line in cleaned.split("\n"))
+
+
+#: The start of a control sequence whose end has not arrived yet.
+_UNFINISHED = re.compile(r"\x1b(?:\[[0-?]*[ -/]*|\][^\x07\x1b]*\x1b?)?\Z")
+#: More than this waiting for its end is not a control sequence.
+_MOST_HELD_BACK = 4_096
+
+
+class TerminalText:
+    """``strip_terminal_codes`` for output that arrives in pieces.
+
+    A piece can end between ``\\r`` and ``\\n``, or inside a colour code. Read on
+    its own, the first lost the whole line (a line's last redraw was then the
+    nothing after ``\\r``) and the second left ``[31m`` in the text. So the end of
+    a piece waits for the next one when it is not known yet what it is.
+    """
+
+    def __init__(self) -> None:
+        self._held = ""
+
+    def feed(self, piece: str) -> str:
+        text = self._held + piece
+        self._held = ""
+        unfinished = _UNFINISHED.search(text)
+        if unfinished is not None and len(text) - unfinished.start() <= _MOST_HELD_BACK:
+            self._held, text = text[unfinished.start() :], text[: unfinished.start()]
+        if text.endswith("\r"):
+            # The line so far may still be redrawn, or may just be ending.
+            start = text.rfind("\n") + 1
+            if len(text) - start <= _MOST_HELD_BACK:
+                self._held, text = text[start:] + self._held, text[:start]
+        return strip_terminal_codes(text)
+
+    def rest(self) -> str:
+        """What was still waiting when the output ended."""
+
+        text, self._held = self._held, ""
+        return strip_terminal_codes(text.removesuffix("\r"))
 
 
 def pty_available() -> bool:
@@ -206,6 +245,7 @@ else:
                 close_fds=True,
             )
             os.close(slave)
+            self._decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
             super().__init__(self._proc.pid)
 
         @staticmethod
@@ -213,11 +253,16 @@ else:
             fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
 
         def _read_blocking(self) -> str | None:
-            try:
-                data = os.read(self._master, _READ_SIZE)
-            except OSError:
-                return None
-            return data.decode("utf-8", errors="replace") if data else None
+            # A read may end in the middle of a character: wait for the rest of it.
+            while True:
+                try:
+                    data = os.read(self._master, _READ_SIZE)
+                except OSError:
+                    return None
+                if not data:
+                    return None
+                if text := self._decoder.decode(data):
+                    return text
 
         async def read(self) -> str | None:
             chunk = await asyncio.to_thread(self._read_blocking)

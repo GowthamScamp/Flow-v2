@@ -17,14 +17,30 @@ import logging
 import os
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 
 logger = logging.getLogger(__name__)
 
-#: (id, approved, edited content, for this session, always allow, note to the agent)
-ApprovalAnswer = Callable[[str, bool, str | None, bool, bool, str | None], None]
+
+class ApprovalAnswer(Protocol):
+    """Takes the user's answer to one request, whole."""
+
+    def __call__(
+        self,
+        approval_id: str,
+        approved: bool,
+        edited: str | None,
+        remember_session: bool,
+        always_allow: bool,
+        note: str | None,
+        grant: str | None,
+        take_over: bool,
+        /,
+    ) -> None: ...
+
 
 #: How long something the user just asked for outlasts a short reservation.
 SHORT_RESERVATION_WAIT_S = 10.0
@@ -37,13 +53,20 @@ class ActiveRun:
     cancel: Callable[[], None] | None = None
     approval: ApprovalAnswer | None = None
     run_id: str | None = None
+    #: Hands the run something typed while it works; False once it is too late.
+    steer: Callable[[str], Awaitable[bool]] | None = None
+    #: Asks a research run to write from what it has; False when it cannot.
+    write_now: Callable[[], bool] | None = None
 
 
 class WorkspaceBusyError(RuntimeError):
-    """Another conversation's run is working in this folder."""
+    """This folder is taken: by another session's run, or by a restore."""
 
 
 _SESSION_RUNS: dict[str, ActiveRun] = {}
+#: Tidying up after runs whose window had left. Shutdown waits for it, because it
+#: is what stops the commands such a run left going.
+_CLOSING: set[asyncio.Task[object]] = set()
 _MUTATING_WORKSPACES: set[str] = set()
 
 #: Longest app name the activity model carries; the indicator shows one line.
@@ -288,6 +311,26 @@ def workspace_mutation_active(root: str | os.PathLike[str]) -> bool:
     return canonical_workspace_key(root) in _MUTATING_WORKSPACES
 
 
+def folder_conflict(root: str | os.PathLike[str] | None) -> str | None:
+    """Why a run may not start in this folder now, in words for the user."""
+
+    if root is None:
+        return None
+    if workspace_mutation_active(root):
+        return (
+            "Files in this workspace are being restored. Wait a moment, then send "
+            "this again."
+        )
+    # Two agents in one folder overwrite each other's edits and test each other's
+    # half-finished work.
+    if workspace_run_active(root):
+        return (
+            "Another session is working in this folder. Wait for it to finish, or "
+            "stop it, then send this again."
+        )
+    return None
+
+
 def register_session_run(
     session_id: str,
     task: asyncio.Task[None],
@@ -296,22 +339,20 @@ def register_session_run(
     cancel: Callable[[], None] | None = None,
     approval: ApprovalAnswer | None = None,
     run_id: str | None = None,
+    steer: Callable[[str], Awaitable[bool]] | None = None,
+    write_now: Callable[[], bool] | None = None,
 ) -> None:
     if session_run_active(session_id):
         raise RuntimeError("session already has an active run")
+    conflict = folder_conflict(workspace_root)
+    if conflict is not None:
+        raise WorkspaceBusyError(conflict)
     workspace_key = (
         canonical_workspace_key(workspace_root) if workspace_root is not None else None
     )
-    if workspace_key is not None and workspace_key in _MUTATING_WORKSPACES:
-        raise RuntimeError("workspace has an active file mutation")
-    # Two agents in one folder overwrite each other's edits and test each other's
-    # half-finished work.
-    if workspace_root is not None and workspace_run_active(workspace_root):
-        raise WorkspaceBusyError(
-            "Another conversation is working in this folder. Wait for it to finish, or "
-            "stop it, then send this again."
-        )
-    _SESSION_RUNS[session_id] = ActiveRun(task, workspace_key, cancel, approval, run_id)
+    _SESSION_RUNS[session_id] = ActiveRun(
+        task, workspace_key, cancel, approval, run_id, steer, write_now
+    )
 
     def release(done: asyncio.Task[None], sid: str = session_id) -> None:
         entry = _SESSION_RUNS.get(sid)
@@ -373,6 +414,8 @@ def resolve_session_approval(
     remember_session: bool = False,
     always_allow: bool = False,
     note: str | None = None,
+    grant: str | None = None,
+    take_over: bool = False,
 ) -> bool:
     """Deliver an approval to the active run, including after renderer reconnect."""
 
@@ -381,8 +424,49 @@ def resolve_session_approval(
         if entry is not None and entry.task.done():
             _SESSION_RUNS.pop(session_id, None)
         return False
-    entry.approval(approval_id, approved, edited, remember_session, always_allow, note)
+    entry.approval(
+        approval_id,
+        approved,
+        edited,
+        remember_session,
+        always_allow,
+        note,
+        grant,
+        take_over,
+    )
     return True
+
+
+def _live_run(session_id: str) -> ActiveRun | None:
+    entry = _SESSION_RUNS.get(session_id)
+    return None if entry is None or entry.task.done() else entry
+
+
+async def steer_session_run(session_id: str, text: str) -> bool:
+    """Hand the active run something the user typed, whichever window it came from.
+
+    The socket that started a run is gone once the user has switched away and
+    back, so the message goes to the run itself.
+    """
+
+    entry = _live_run(session_id)
+    if entry is None or entry.steer is None:
+        return False
+    return await entry.steer(text)
+
+
+def write_now_session_run(session_id: str) -> bool:
+    """Ask the active research run to stop searching and write."""
+
+    entry = _live_run(session_id)
+    return entry is not None and entry.write_now is not None and entry.write_now()
+
+
+def keep_until_closed(task: asyncio.Task[object]) -> None:
+    """Have shutdown wait for ``task``, the end of a run whose window left."""
+
+    _CLOSING.add(task)
+    task.add_done_callback(_CLOSING.discard)
 
 
 async def shutdown_session_runs(grace_seconds: float = 15.0) -> None:
@@ -392,6 +476,7 @@ async def shutdown_session_runs(grace_seconds: float = 15.0) -> None:
     stop; whatever is still running after that is cancelled outright.
     """
 
+    deadline = time.monotonic() + grace_seconds
     entries = [entry for entry in _SESSION_RUNS.values() if not entry.task.done()]
     for entry in entries:
         if entry.cancel is not None:
@@ -405,6 +490,8 @@ async def shutdown_session_runs(grace_seconds: float = 15.0) -> None:
             task.cancel()
         if pending:
             await asyncio.gather(*pending, return_exceptions=True)
+    if _CLOSING:
+        await asyncio.wait(set(_CLOSING), timeout=max(1.0, deadline - time.monotonic()))
     _SESSION_RUNS.clear()
     _publish_activity()
 
@@ -457,14 +544,18 @@ __all__ = [
     "canonical_workspace_key",
     "close_activity_subscriptions",
     "end_workspace_mutation",
+    "folder_conflict",
+    "keep_until_closed",
     "register_session_run",
     "reserve_workspace",
     "resolve_session_approval",
     "session_run_active",
     "set_using_app",
     "shutdown_session_runs",
+    "steer_session_run",
     "subscribe_activity",
     "unsubscribe_activity",
     "workspace_mutation_active",
     "workspace_run_active",
+    "write_now_session_run",
 ]

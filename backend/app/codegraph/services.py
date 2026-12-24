@@ -10,6 +10,7 @@ question about it.
 from __future__ import annotations
 
 import math
+import re
 import threading
 from collections import Counter, deque
 from collections.abc import Callable, Iterable
@@ -41,6 +42,9 @@ _MIN_AREA_FILES = 3
 _MAX_AREAS = 24
 #: The area holding the groups too small to stand alone.
 FOLDED_AREA_NAME = "Smaller groups"
+
+#: A node's own id, as against a name to look for (``ns::f`` is a name).
+_NODE_ID = re.compile(r"(?:file|sym|dir|pkg|community):(?!:)")
 
 _T = TypeVar("_T")
 _cache_lock = threading.Lock()
@@ -300,6 +304,10 @@ def resolve(graph: CodeGraph, reference: str) -> str | None:
         return reference
     if graph.has_node(f"file:{reference}"):
         return f"file:{reference}"
+    if _NODE_ID.match(reference):
+        # The id of something gone. The closest name is something else, and was
+        # shown under this one's.
+        return None
     found = find_symbol(graph, reference, limit=1)
     return str(found[0]["id"]) if found else None
 
@@ -371,14 +379,14 @@ def _impact(
 ) -> dict[str, Any]:
     code = _code_graph(graph)
     seeds = set(starts)
-    for start in starts:
-        if graph.nodes[start].get("kind") == "file":
-            # A file's impact includes what depends on its symbols.
-            seeds.update(
-                child
-                for _, child, d in graph.out_edges(start, data=True)
-                if d.get("kind") == "contains"
-            )
+    # A file's impact includes what depends on its symbols, and a class's what
+    # depends on its methods: everything they contain, however deep.
+    inner = [n for n in starts if graph.nodes[n].get("kind") != "directory"]
+    while inner:
+        for _, child, d in graph.out_edges(inner.pop(), data=True):
+            if d.get("kind") == "contains" and child not in seeds:
+                seeds.add(child)
+                inner.append(child)
     distance = dict.fromkeys(seeds, 0)
     frontier = deque(seeds)
     while frontier:
@@ -1258,6 +1266,12 @@ def view(
     limit = max(1, min(limit, MAX_VIEW_NODES))
     if level == "folders":
         return _folder_view(graph, focus, hide_set, limit)
+    if focus and (
+        _community(graph, focus) is None
+        if focus.startswith("community:")
+        else not graph.has_node(focus)
+    ):
+        raise KeyError(focus)
     ranks = pagerank(graph)
     comms = communities(graph)
     community_of: dict[str, int] = {}

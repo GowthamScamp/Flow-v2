@@ -29,7 +29,7 @@ MAX_IMPORT_MESSAGES = 20_000
 
 
 class ConversationImportError(ValueError):
-    """The document is not a conversation this app can import."""
+    """The document is not a task or session this app can import."""
 
 
 class _Strict(BaseModel):
@@ -145,7 +145,8 @@ def export_markdown(
     path: list[PathEntry],
     attachments: dict[str, AttachmentRow],
 ) -> str:
-    lines = [f"# {session.title or 'Conversation'}", ""]
+    untitled = "Session" if session.mode == "coding" else "Task"
+    lines = [f"# {session.title or untitled}", ""]
     for entry in path:
         message = entry.message
         if message.role == "user":
@@ -177,7 +178,7 @@ def parse_import(document: dict[str, Any]) -> ExportedConversation:
         parsed = ExportedConversation.model_validate(document)
     except ValidationError as exc:
         raise ConversationImportError(
-            "This file is not a conversation exported by Flow "
+            "This file is not a task or session exported by Flow as JSON "
             f"({exc.error_count()} problems found)."
         ) from exc
     seen: set[int] = set()

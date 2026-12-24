@@ -56,6 +56,7 @@ async def test_a_plan_update_leaves_everything_before_it_as_it_was(
         pass
 
     # Each request starts with exactly what the one before it sent.
+    assert len(llm.requests) == 3
     for earlier, later in zip(llm.requests, llm.requests[1:], strict=False):
         sent_before = [(m.role, str(m.content)) for m in earlier.messages]
         sent_after = [(m.role, str(m.content)) for m in later.messages]

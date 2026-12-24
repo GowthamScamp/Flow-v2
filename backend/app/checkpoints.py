@@ -33,6 +33,10 @@ from .tools.code.workspace_files import SKIP_DIRS
 
 _TIMEOUT_S = 120.0
 _EXCLUDES = [*(f"/{name}/" for name in sorted(SKIP_DIRS)), "*.pyc", ".DS_Store"]
+#: Files go in and come back byte for byte. These win over the project's own
+#: ``.gitattributes``: with its ``* text=auto``, rolling back a turn on Windows
+#: gave every restored file CRLF line endings.
+_ATTRIBUTES = "* -text -ident -filter -working-tree-encoding\n"
 #: A database dump or a model file would make every snapshot slow and the shadow
 #: repository huge, for something that is rarely what a turn changed.
 MAX_SNAPSHOT_FILE_BYTES = 50 * 1024 * 1024
@@ -170,9 +174,36 @@ class TurnCheckpoints:
         ):
             self._run(workspace, "config", key, value)
         (git_dir / "info").mkdir(exist_ok=True)
+        (git_dir / "info" / "attributes").write_text(_ATTRIBUTES, encoding="utf-8")
         (git_dir / "info" / "exclude").write_text(
             "\n".join(_EXCLUDES) + "\n", encoding="utf-8"
         )
+
+    def _clear_stale_lock(self, workspace: Path) -> None:
+        """Remove the lock a git stopped halfway left on the shadow index.
+
+        A computer switched off, or a snapshot that ran out of time, leaves
+        ``index.lock`` behind, and git then refuses that repository for good:
+        no turn could be rolled back again until the file was found and deleted
+        by hand. Only Flow uses this repository, one operation at a time.
+        """
+
+        lock = self._git_dir(workspace) / "index.lock"
+        try:
+            age = time.time() - lock.stat().st_mtime
+        except OSError:
+            return
+        busy = CheckpointError(
+            "an earlier snapshot of this folder has not finished; try again shortly"
+        )
+        # Windows refuses to delete a file its writer still holds. Elsewhere it
+        # would not, so a writer gets as long as it is ever given.
+        if os.name != "nt" and age < _TIMEOUT_S:
+            raise busy
+        try:
+            lock.unlink(missing_ok=True)
+        except OSError as exc:
+            raise busy from exc
 
     def _too_large(self, workspace: Path) -> list[str]:
         """New or changed files over the limit, as paths relative to the workspace."""
@@ -193,14 +224,43 @@ class TurnCheckpoints:
                 continue
         return large
 
+    def _nested_projects(self, workspace: Path) -> list[str]:
+        """Repositories inside this one, which a snapshot leaves alone.
+
+        It records only that one is there: what is in it was never part of a
+        snapshot. But Git looked into it each time, to see whether it had
+        changed, with that project's own settings, which can name programs to
+        run. One whose folder has gone is dropped here, as Git no longer will.
+        """
+
+        listed = self._run(workspace, "ls-files", "--stage", "-z")
+        there: list[str] = []
+        gone: list[str] = []
+        for entry in listed.split("\0"):
+            if entry.startswith("160000 "):
+                path = entry.partition("\t")[2]
+                (there if os.path.lexists(workspace / path) else gone).append(path)
+        if gone:
+            self._run(
+                workspace,
+                "update-index",
+                "--force-remove",
+                "-z",
+                "--stdin",
+                stdin_text="\0".join(gone),
+            )
+        return there
+
     def _stage(self, workspace: Path) -> str:
         """The workspace as it is now, as a tree in the shadow repository."""
 
         self._ensure_repo(workspace)
+        self._clear_stale_lock(workspace)
         self.skipped_large = self._too_large(workspace)
+        left_out = [*self.skipped_large, *self._nested_projects(workspace)]
         # A file another program holds locked is skipped, not fatal: the rest
         # of the workspace is still worth having.
-        if self.skipped_large:
+        if left_out:
             self._run(
                 workspace,
                 "add",
@@ -210,7 +270,7 @@ class TurnCheckpoints:
                 "--pathspec-file-nul",
                 check=False,
                 stdin_text="\0".join(
-                    [".", *(f":(exclude,literal){p}" for p in self.skipped_large)]
+                    [".", *(f":(exclude,literal){path}" for path in left_out)]
                 ),
             )
         else:

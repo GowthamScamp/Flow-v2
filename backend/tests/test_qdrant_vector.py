@@ -161,9 +161,7 @@ async def test_recall_can_be_restricted_to_one_kind_of_memory():
     turns = await store.recall("python", limit=5, source_type="conversation_turn")
 
     assert [item.metadata.get("document_id") for item in documents] == ["d1"]
-    assert all(
-        item.metadata.get("source_type") == "conversation_turn" for item in turns
-    )
+    assert [item.text for item in turns] == ["Python is a language."]
 
 
 @pytest.mark.asyncio

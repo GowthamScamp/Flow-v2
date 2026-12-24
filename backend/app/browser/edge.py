@@ -7,17 +7,21 @@ ten idle minutes.
 - **Only its own Edge.** It connects to the endpoint that the Edge it started
   wrote into Flow's own profile folder (launcher.py), never to a browser that
   was already running.
-- **One tab.** It drives one page target. A window the page opens is closed
-  and noted, so the model never acts in a tab it did not choose.
+- **One tab for each task.** Every call names its task and reaches only that
+  task's page, so two tasks that browse at once never see or act on each
+  other's. A window a page opens is closed and noted, so the model never acts
+  in a tab it did not choose. A task's page stays when its run ends, so the
+  user can take over in it and the task can go on.
 - **Every page load is checked.** ``Fetch`` pauses each document request (a
   link, a redirect, a frame) and lets it go on only to a public http or https
   address (urls.py).
 - **Downloads are refused** unless the tool names a folder the user granted;
   then they go there and nowhere else.
 - **Dialogs** a page shows are dismissed and noted.
-- **Refs** are ``e<backendDOMNodeId>`` (snapshot.py). An act names one from a
-  look since the page last navigated; the element is found again in the DOM
-  each time, so a ref to something that has gone is refused, not guessed.
+- **Refs** (``e12``) belong to one page of one task and are never given out
+  twice. An act names one from a look since the page last navigated; the
+  element is found again in the DOM each time, so a ref to something that has
+  gone, or that is another task's, is refused, not guessed.
 - Page scripts run in an isolated world, so a page cannot change what Flow's
   own reads and checks see.
 - ``stop()`` (the stop key) fails every command in flight at once.
@@ -51,6 +55,7 @@ from .errors import (
 )
 from .session import (
     MAX_NODES,
+    SHARED_TASK,
     BrowserAction,
     BrowserActResult,
     ElementInfo,
@@ -80,6 +85,19 @@ TEXT_CHARS = 4_000
 NAVIGATION_TIMEOUT_S = 30.0
 #: How long an action waits to see whether it started a page load.
 SETTLE_S = 0.6
+#: How often a page that moves on while Flow reads it is read again.
+READ_TRIES = 3
+#: How many tasks may have a page open; the one unused longest makes room.
+MAX_TABS = 8
+#: Pages nobody has gone anywhere with: what a new window shows.
+_EMPTY_PAGES = frozenset(
+    {"", "about:blank", "edge://newtab/", "chrome://newtab/", "chrome://new-tab-page/"}
+)
+_NO_PAGE = "No page is open in Flow's browser. Open one with browser_open."
+#: How long after a click a page may still open a window because of it.
+ACTIVATION_S = 5.0
+#: How soon a new tab follows the page's asking for it.
+ASKED_FOR_S = 2.0
 #: The most notes kept between looks.
 MAX_NOTES = 10
 #: Who the approval cards say acts.
@@ -313,6 +331,65 @@ def page_text(raw: object, limit: int = TEXT_CHARS) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
+class _Tab:
+    """One task's page: where it is, and what Flow has seen of it."""
+
+    def __init__(self, task: str) -> None:
+        self.task = task
+        self.target_id: str | None = None
+        self.session_id: str | None = None
+        #: The refs of the page as last seen -> its DOM nodes, and back. Empty
+        #: once the page has gone, so a ref from it names nothing.
+        self.refs: dict[str, int] = {}
+        self.ref_of: dict[int, str] = {}
+        #: Counts the pages the tab has shown, so a read can tell that the
+        #: page changed under it.
+        self.page_no = 0
+        self.notes: list[str] = []
+        self.last_refusal: str | None = None
+        #: The address of the window the page is about to open: the new target
+        #: itself has none yet.
+        self.opening: str | None = None
+        #: The address of a new tab the page asked for as Ctrl+click does, and
+        #: when. Such a tab does not say who opened it.
+        self.asked_for: tuple[str, float] | None = None
+        #: When Flow last did something in the page: infinity while it does.
+        self.acted_at = float("-inf")
+        #: The user has taken over, until the task's next call.
+        self.with_user = False
+        self.download_began = False
+        self.used_at = 0.0
+        self.offs: list[Callable[[], None]] = []
+
+    @property
+    def session(self) -> str:
+        """Its DevTools session. Never None in a command: without a session a
+        command would go to the browser itself."""
+
+        if self.session_id is None:
+            raise BrowserClosedError("The tab was closed. Look again, or open a page.")
+        return self.session_id
+
+    def forget_page(self) -> None:
+        self.refs.clear()
+        self.ref_of.clear()
+
+    def lost(self) -> None:
+        self.target_id = self.session_id = None
+        self.forget_page()
+        offs, self.offs = self.offs, []
+        for off in offs:
+            off()
+
+    def note(self, text: str) -> None:
+        self.notes.append(clean(text, 300))
+        del self.notes[:-MAX_NOTES]
+
+    def take_notes(self) -> tuple[str, ...]:
+        notes, self.notes = tuple(self.notes), []
+        return notes
+
+
 class EdgeBrowser:
     """See the module docstring."""
 
@@ -338,32 +415,36 @@ class EdgeBrowser:
         self._command_timeout = command_timeout_s
         self._process: BrowserProcess | None = None
         self._client: CdpClient | None = None
-        self._target_id: str | None = None
-        self._session_id: str | None = None
-        self._attaching = False
+        #: Each task's own tab. A task is never given another's.
+        self._tabs: dict[str, _Tab] = {}
+        #: Refs only count up, over every tab and page: one that has been given
+        #: out never comes to mean anything else.
+        self._highest_ref = 0
         self._start_lock = asyncio.Lock()
         self._op_lock = asyncio.Lock()
         self._busy = 0
         self._idle: asyncio.TimerHandle | None = None
-        self._notes: list[str] = []
-        self._known_refs: set[str] = set()
         self._downloads_set = False
         self._downloads_to: str | None = None
+        #: The tab ``_downloads_to`` was granted for: no other may use it.
+        self._downloads_for: _Tab | None = None
+        self._downloading: dict[str, tuple[_Tab, str]] = {}
         self._offs: list[Callable[[], None]] = []
         self._tasks: set[asyncio.Task[None]] = set()
-        self._last_refusal: str | None = None
 
     # -- The contract (session.BrowserSession) ---------------------------------
 
-    async def open(self, url: str, *, downloads_to: str | None = None) -> PageSnapshot:
+    async def open(
+        self, url: str, *, downloads_to: str | None = None, task: str = SHARED_TASK
+    ) -> PageSnapshot:
         async with self._operation():
             normalized = await check_url(
                 url, resolver=self._resolver, allowed_origins=self._allowed
             )
-            client, session = await self._ensure(start=True)
-            await self._set_downloads(client, downloads_to)
-            await self._navigate(client, session, normalized)
-            return await self._snapshot(client, session)
+            client, tab = await self._ensure(task, start=True)
+            await self._set_downloads(client, tab, downloads_to)
+            await self._navigate(client, tab, normalized)
+            return await self._snapshot(client, tab)
 
     async def snapshot(
         self,
@@ -371,27 +452,28 @@ class EdgeBrowser:
         find: str | None = None,
         screenshot: bool = False,
         max_nodes: int = MAX_NODES,
+        task: str = SHARED_TASK,
     ) -> PageSnapshot:
         async with self._operation():
-            client, session = await self._ensure()
+            client, tab = await self._ensure(task)
             return await self._snapshot(
-                client, session, find=find, screenshot=screenshot, max_nodes=max_nodes
+                client, tab, find=find, screenshot=screenshot, max_nodes=max_nodes
             )
 
-    async def describe(self, ref: str | None) -> ElementInfo:
+    async def describe(
+        self, ref: str | None, *, task: str = SHARED_TASK
+    ) -> ElementInfo:
         async with self._operation():
-            client, session = await self._ensure()
-            url = await self._current_url(client, session)
+            client, tab = await self._ensure(task)
+            url = await self._current_url(client, tab)
             if ref is None:
-                focused = await self._focused(client, session)
+                focused = await self._focused(client, tab)
                 if focused is None:
                     return ElementInfo(url, None)
-                ref = ref_for(focused)
-                self._known_refs.add(ref)
-            backend, object_id = await self._resolve(client, session, ref)
-            return ElementInfo(
-                url, await self._node(client, session, backend, object_id)
-            )
+                ref = self._ref(tab, focused)
+            backend, object_id = await self._resolve(client, tab, ref)
+            node = await self._node(client, tab, backend, object_id)
+            return ElementInfo(url, replace(node, ref=ref.strip()))
 
     async def act(
         self,
@@ -400,30 +482,41 @@ class EdgeBrowser:
         *,
         text: str | None = None,
         downloads_to: str | None = None,
+        task: str = SHARED_TASK,
     ) -> BrowserActResult:
         async with self._operation():
-            client, session = await self._ensure()
-            await self._set_downloads(client, downloads_to)
-            before = await self._current_url(client, session)
+            client, tab = await self._ensure(task)
+            await self._set_downloads(client, tab, downloads_to)
+            before = await self._current_url(client, tab)
             if action == "back":
-                return await self._back(client, session, before)
+                return await self._back(client, tab, before)
             started = client.expect(
                 "Page.frameStartedLoading",
-                session_id=session,
-                predicate=lambda p: p.get("frameId") == self._target_id,
+                session_id=tab.session,
+                predicate=lambda p: p.get("frameId") == tab.target_id,
             )
-            loaded = client.expect("Page.loadEventFired", session_id=session)
+            loaded = client.expect("Page.loadEventFired", session_id=tab.session)
+            tab.acted_at = float("inf")
             try:
-                message = await self._do(client, session, ref, action, text)
+                message = await self._do(client, tab, ref, action, text)
                 await self._settle(started, loaded)
             finally:
+                tab.acted_at = asyncio.get_running_loop().time()
                 started.cancel()
                 loaded.cancel()
-            after = await self._current_url(client, session)
+            after = await self._current_url(client, tab)
             navigated = after if after != before else None
             if navigated is not None:
                 message += f" The page is now {after[:300]}."
-            return BrowserActResult(True, message, navigated, self._take_notes())
+            return BrowserActResult(True, message, navigated, tab.take_notes())
+
+    async def show(self, *, task: str = SHARED_TASK) -> None:
+        """Bring the task's page to the front, for the user to go on in it."""
+
+        async with self._operation():
+            client, tab = await self._ensure(task)
+            await client.send("Page.bringToFront", session_id=tab.session)
+            tab.with_user = True
 
     def stop(self) -> None:
         """Fail every command in flight now; the browser stays open."""
@@ -456,22 +549,21 @@ class EdgeBrowser:
 
         return await launch(self._profile_dir)
 
-    async def _ensure(self, *, start: bool = False) -> tuple[CdpClient, str]:
-        """The connection and the tab's session, starting Edge when ``start``.
+    async def _ensure(
+        self, task: str, *, start: bool = False
+    ) -> tuple[CdpClient, _Tab]:
+        """The connection and the task's own tab, starting Edge when ``start``.
 
-        Without ``start`` a browser that is not running is an error: a look
-        or an act needs a page, and a new Edge has none.
+        Without ``start`` a task with no page is an error, whatever pages other
+        tasks have open: a look or an act needs a page of its own.
         """
 
         async with self._start_lock:
             client = self._client
             if client is None or client.closed or not self.running:
-                if not start:
-                    await self._shutdown()
-                    raise BrowserClosedError(
-                        "No page is open in Flow's browser. Open one with browser_open."
-                    )
                 await self._shutdown()
+                if not start:
+                    raise BrowserClosedError(_NO_PAGE)
                 process = await self._start()
                 self._process = process
                 try:
@@ -481,68 +573,97 @@ class EdgeBrowser:
                     self._client = client
                     self._subscribe_browser(client)
                     await client.send("Target.setDiscoverTargets", {"discover": True})
-                    await self._set_downloads(client, None)
+                    await self._set_downloads(client, None, None)
                 except BaseException:
                     await self._shutdown()
                     raise
-            if self._session_id is None:
-                await self._attach(client)
-            if self._session_id is None:
-                raise BrowserClosedError("Flow's browser has no tab.")
-            return client, self._session_id
+            tab = self._tabs.get(task)
+            if tab is None:
+                if not start:
+                    raise BrowserClosedError(_NO_PAGE)
+                await self._make_room(client)
+                tab = self._tabs[task] = _Tab(task)
+            tab.used_at = asyncio.get_running_loop().time()
+            tab.with_user = False
+            if tab.session_id is None:
+                await self._attach(client, tab)
+            return client, tab
 
-    async def _attach(self, client: CdpClient) -> None:
-        self._attaching = True
-        try:
-            targets = await client.send("Target.getTargets")
-            pages = [
-                info
+    async def _make_room(self, client: CdpClient) -> None:
+        """Close the tabs of tasks that have not used them for as long as the
+        browser itself stays open unused, and the oldest when there are many."""
+
+        now = asyncio.get_running_loop().time()
+        by_age = sorted(self._tabs.values(), key=lambda tab: tab.used_at)
+        spare = len(by_age) - MAX_TABS + 1
+        for index, tab in enumerate(by_age):
+            if index >= spare and now - tab.used_at < self._idle_close_s:
+                break
+            del self._tabs[tab.task]
+            target = tab.target_id
+            tab.lost()
+            if target is not None:
+                await self._close_target(client, target)
+
+    async def _attach(self, client: CdpClient, tab: _Tab) -> None:
+        """Give the task a tab: the empty one Edge started with, else a new one
+        in a window of its own. Never a page of another task or of the user."""
+
+        targets = await client.send("Target.getTargets")
+        taken = {other.target_id for other in self._tabs.values()}
+        target_id = next(
+            (
+                str(info.get("targetId"))
                 for info in targets.get("targetInfos") or []
-                if isinstance(info, dict) and info.get("type") == "page"
-            ]
-            if pages:
-                target_id = str(pages[0].get("targetId"))
-            else:
-                created = await client.send(
-                    "Target.createTarget", {"url": "about:blank"}
-                )
-                target_id = str(created.get("targetId"))
-            attached = await client.send(
-                "Target.attachToTarget", {"targetId": target_id, "flatten": True}
+                if isinstance(info, dict)
+                and info.get("type") == "page"
+                and info.get("targetId") not in taken
+                and str(info.get("url") or "") in _EMPTY_PAGES
+            ),
+            None,
+        )
+        if target_id is None:
+            created = await client.send(
+                "Target.createTarget",
+                {"url": "about:blank", "newWindow": True, "background": True},
             )
-            session = attached.get("sessionId")
-            if not isinstance(session, str):
-                raise BrowserClosedError("Flow's browser did not open its tab.")
-            self._subscribe_tab(client, session)
-            await client.send("Page.enable", session_id=session)
-            await client.send("DOM.enable", session_id=session)
-            await client.send(
-                "Fetch.enable",
-                {
-                    "patterns": [
-                        {
-                            "urlPattern": "*",
-                            "resourceType": "Document",
-                            "requestStage": "Request",
-                        }
-                    ]
-                },
-                session_id=session,
-            )
-            self._target_id, self._session_id = target_id, session
-            self._known_refs.clear()
-        finally:
-            self._attaching = False
+            target_id = str(created.get("targetId"))
+        attached = await client.send(
+            "Target.attachToTarget", {"targetId": target_id, "flatten": True}
+        )
+        session = attached.get("sessionId")
+        if not isinstance(session, str):
+            raise BrowserClosedError("Flow's browser did not open its tab.")
+        self._subscribe_tab(client, tab, session)
+        await client.send("Page.enable", session_id=session)
+        await client.send("DOM.enable", session_id=session)
+        await client.send(
+            "Fetch.enable",
+            {
+                "patterns": [
+                    {
+                        "urlPattern": "*",
+                        "resourceType": "Document",
+                        "requestStage": "Request",
+                    }
+                ]
+            },
+            session_id=session,
+        )
+        tab.forget_page()
+        tab.target_id, tab.session_id = target_id, session
 
     async def _shutdown(self) -> None:
         """Close the connection and the browser, if they are open."""
 
         client, self._client = self._client, None
         process, self._process = self._process, None
-        self._target_id = self._session_id = None
-        self._known_refs.clear()
+        tabs, self._tabs = self._tabs, {}
+        for tab in tabs.values():
+            tab.lost()
         self._downloads_set = False
-        self._downloads_to = None
+        self._downloads_to = self._downloads_for = None
+        self._downloading.clear()
         offs, self._offs = self._offs, []
         for off in offs:
             off()
@@ -616,53 +737,95 @@ class EdgeBrowser:
 
     # -- Events ----------------------------------------------------------------
 
-    def _note(self, text: str) -> None:
-        self._notes.append(clean(text, 300))
-        del self._notes[:-MAX_NOTES]
+    def _tab_with(
+        self, *, target: object = None, session: object = None
+    ) -> _Tab | None:
+        for tab in self._tabs.values():
+            if (target is not None and tab.target_id == target) or (
+                session is not None and tab.session_id == session
+            ):
+                return tab
+        return None
 
-    def _take_notes(self) -> tuple[str, ...]:
-        notes, self._notes = tuple(self._notes), []
-        return notes
+    def _tab_that_asked(self, url: str) -> _Tab | None:
+        """The tab whose page has just asked for a new one at ``url``.
+
+        Ctrl+Enter on a link opens a tab that names no opener, and a page can
+        fake it when Flow clicks. One the user opens by hand is not matched.
+        """
+
+        now = asyncio.get_running_loop().time()
+        for tab in self._tabs.values():
+            if (
+                url
+                and tab.asked_for is not None
+                and tab.asked_for[0] == url
+                and now - tab.asked_for[1] < ASKED_FOR_S
+            ):
+                tab.asked_for = None
+                return tab
+        return None
 
     def _subscribe_browser(self, client: CdpClient) -> None:
         def created(params: dict[str, Any]) -> None:
             info = params.get("targetInfo") or {}
-            if (
-                info.get("type") == "page"
-                and self._target_id is not None
-                and not self._attaching
-                and info.get("targetId") != self._target_id
-                and info.get("openerId") == self._target_id
-            ):
-                target = str(info.get("targetId"))
-                self._note(
-                    "The page tried to open a new window "
-                    f"({clean(info.get('url'), 200) or 'no address'}); Flow closed "
-                    "it. Open the address with browser_open if it is needed."
-                )
-                self._spawn(self._close_target(client, target))
+            if info.get("type") != "page":
+                return
+            tab = self._tab_with(target=info.get("openerId"))
+            if tab is None and not info.get("openerId"):
+                tab = self._tab_that_asked(str(info.get("url") or ""))
+            if tab is None or tab.with_user:
+                # The user's own window, or one of the sign-in they do now.
+                return
+            opening, tab.opening = tab.opening, None
+            address = clean(opening or info.get("url"), 1_000)
+            tab.note(
+                f"The page tried to open a new window ({address or 'no address'}); "
+                "Flow closed it. Open the address with browser_open if it is needed."
+            )
+            self._spawn(self._close_target(client, str(info.get("targetId"))))
 
         def destroyed(params: dict[str, Any]) -> None:
-            if params.get("targetId") == self._target_id:
-                self._tab_lost("The tab was closed.")
+            self._tab_lost(
+                self._tab_with(target=params.get("targetId")), "The tab was closed."
+            )
 
         def detached(params: dict[str, Any]) -> None:
-            if params.get("sessionId") == self._session_id:
-                self._tab_lost("Flow lost the tab.")
+            self._tab_lost(
+                self._tab_with(session=params.get("sessionId")), "Flow lost the tab."
+            )
 
         def download(params: dict[str, Any]) -> None:
+            tab = self._tab_with(target=params.get("frameId"))
+            if tab is None and len(self._tabs) == 1:
+                # A frame inside the page, of the only page there is.
+                tab = next(iter(self._tabs.values()))
             name = clean(params.get("suggestedFilename"), 120) or "a file"
-            if self._downloads_to is None:
-                self._note(
+            guid = str(params.get("guid") or "")
+            folder = self._downloads_to
+            if tab is not None:
+                tab.download_began = True
+            if folder is not None and tab is not None and tab is self._downloads_for:
+                self._downloading[guid] = (tab, folder)
+                tab.note(f"Downloading {name} to {folder}.")
+                return
+            if folder is not None and guid:
+                # Another task's page, or one that cannot be told: the folder
+                # was not granted for it.
+                self._spawn(self._cancel_download(client, guid))
+            if tab is not None:
+                tab.note(
                     f"The page started a download of {name}; Flow refused it: "
                     "downloads go only to a folder the user granted."
                 )
-            else:
-                self._note(f"Downloading {name} to {self._downloads_to}.")
 
         def progress(params: dict[str, Any]) -> None:
-            if params.get("state") == "completed" and self._downloads_to is not None:
-                self._note(f"A download finished in {self._downloads_to}.")
+            state = params.get("state")
+            if state not in ("completed", "canceled"):
+                return
+            known = self._downloading.pop(str(params.get("guid") or ""), None)
+            if known is not None and state == "completed":
+                known[0].note(f"A download finished in {known[1]}.")
 
         self._offs += [
             client.on("Target.targetCreated", created),
@@ -672,36 +835,54 @@ class EdgeBrowser:
             client.on("Browser.downloadProgress", progress),
         ]
 
-    def _subscribe_tab(self, client: CdpClient, session: str) -> None:
+    def _subscribe_tab(self, client: CdpClient, tab: _Tab, session: str) -> None:
         def dialog(params: dict[str, Any]) -> None:
             kind = str(params.get("type") or "alert")
             message = clean(params.get("message"), 200)
             # Leaving a page is allowed; anything a page asks to confirm is not.
             accept = kind in ("alert", "beforeunload")
-            self._note(
+            tab.note(
                 f'The page showed a {kind} dialog: "{message}". Flow '
                 + ("closed it." if accept else "cancelled it.")
             )
             self._spawn(self._answer_dialog(client, session, accept))
 
         def paused(params: dict[str, Any]) -> None:
-            self._spawn(self._check_request(client, session, params))
+            self._spawn(self._check_request(client, tab, session, params))
 
         def navigated(params: dict[str, Any]) -> None:
             frame = params.get("frame") or {}
             if not frame.get("parentId"):
-                self._known_refs.clear()
+                tab.page_no += 1
+                tab.forget_page()
 
-        self._offs += [
+        def opening(params: dict[str, Any]) -> None:
+            tab.opening = str(params.get("url") or "") or None
+
+        def requested(params: dict[str, Any]) -> None:
+            now = asyncio.get_running_loop().time()
+            if (
+                params.get("disposition") in ("newTab", "newWindow")
+                and now - tab.acted_at < ACTIVATION_S
+            ):
+                tab.asked_for = (str(params.get("url") or ""), now)
+
+        tab.offs += [
+            client.on("Page.windowOpen", opening, session_id=session),
+            client.on("Page.frameRequestedNavigation", requested, session_id=session),
             client.on("Page.javascriptDialogOpening", dialog, session_id=session),
             client.on("Fetch.requestPaused", paused, session_id=session),
             client.on("Page.frameNavigated", navigated, session_id=session),
         ]
 
-    def _tab_lost(self, why: str) -> None:
-        self._target_id = self._session_id = None
-        self._known_refs.clear()
-        self._note(why + " The next call opens a new one.")
+    def _tab_lost(self, tab: _Tab | None, why: str) -> None:
+        if tab is not None:
+            tab.lost()
+            tab.note(why + " The next call opens a new one.")
+
+    async def _cancel_download(self, client: CdpClient, guid: str) -> None:
+        with contextlib.suppress(BrowserError):
+            await client.send("Browser.cancelDownload", {"guid": guid})
 
     async def _close_target(self, client: CdpClient, target: str) -> None:
         with contextlib.suppress(BrowserError):
@@ -716,7 +897,7 @@ class EdgeBrowser:
             )
 
     async def _check_request(
-        self, client: CdpClient, session: str, params: dict[str, Any]
+        self, client: CdpClient, tab: _Tab, session: str, params: dict[str, Any]
     ) -> None:
         """Let a paused page load go on only to a public address."""
 
@@ -727,8 +908,8 @@ class EdgeBrowser:
         try:
             await check_url(url, resolver=self._resolver, allowed_origins=self._allowed)
         except BlockedUrlError as exc:
-            self._last_refusal = f"Flow's browser refused to load {url[:200]}: {exc}"
-            self._note(self._last_refusal)
+            tab.last_refusal = f"Flow's browser refused to load {url[:200]}: {exc}"
+            tab.note(tab.last_refusal)
             with contextlib.suppress(BrowserError):
                 await client.send(
                     "Fetch.failRequest",
@@ -747,10 +928,17 @@ class EdgeBrowser:
 
     # -- Downloads -------------------------------------------------------------
 
-    async def _set_downloads(self, client: CdpClient, folder: str | None) -> None:
-        """Refuse downloads, or send them to ``folder`` (a granted folder)."""
+    async def _set_downloads(
+        self, client: CdpClient, tab: _Tab | None, folder: str | None
+    ) -> None:
+        """Refuse downloads, or send ``tab``'s to ``folder`` (a granted folder).
+
+        The browser has one such setting for every tab, so whose it is is kept
+        beside it, and another tab's download is cancelled as it begins.
+        """
 
         folder = download_folder(folder)
+        self._downloads_for = tab
         if self._downloads_set and folder == self._downloads_to:
             return
         params: dict[str, Any] = {"behavior": "deny", "eventsEnabled": True}
@@ -765,20 +953,39 @@ class EdgeBrowser:
 
     # -- Reading the page ------------------------------------------------------
 
-    async def _navigate(self, client: CdpClient, session: str, url: str) -> None:
-        self._last_refusal = None
-        loaded = client.expect("Page.loadEventFired", session_id=session)
+    def _ref(self, tab: _Tab, backend: int) -> str:
+        """The ref of one element of the tab's page: the same for as long as
+        the page is there, and never one that was given out before."""
+
+        known = tab.ref_of.get(backend)
+        if known is not None:
+            return known
+        # The browser numbers each site's elements from 1, so two pages have
+        # an "e12" each; here only the first of them gets that name.
+        self._highest_ref = max(self._highest_ref + 1, backend)
+        ref = ref_for(self._highest_ref)
+        tab.refs[ref], tab.ref_of[backend] = backend, ref
+        return ref
+
+    async def _navigate(self, client: CdpClient, tab: _Tab, url: str) -> None:
+        tab.last_refusal = None
+        tab.download_began = False
+        loaded = client.expect("Page.loadEventFired", session_id=tab.session)
         try:
             result = await client.send(
                 "Page.navigate",
                 {"url": url},
-                session_id=session,
+                session_id=tab.session,
                 timeout_s=self._nav_timeout,
             )
             error = result.get("errorText")
             if error:
-                if "BLOCKED_BY_CLIENT" in str(error) and self._last_refusal:
-                    raise BlockedUrlError(self._last_refusal)
+                if "BLOCKED_BY_CLIENT" in str(error) and tab.last_refusal:
+                    raise BlockedUrlError(tab.last_refusal)
+                if "ERR_ABORTED" in str(error) and await self._is_download(tab):
+                    # The address is a file: the tab stays on the page it had,
+                    # and the notes say where the file went or why not.
+                    return
                 raise NavigationError(f"{url[:300]} did not load ({error}).")
             if result.get("loaderId"):
                 with contextlib.suppress(TimeoutError):
@@ -786,57 +993,117 @@ class EdgeBrowser:
                         await loaded
         finally:
             loaded.cancel()
-        self._known_refs.clear()
+        tab.forget_page()
+
+    async def _is_download(self, tab: _Tab) -> bool:
+        """Whether the page load that just ended was a download starting."""
+
+        for _ in range(10):
+            if tab.download_began:
+                return True
+            await asyncio.sleep(self._settle_s / 10)
+        return tab.download_began
 
     async def _snapshot(
         self,
         client: CdpClient,
-        session: str,
+        tab: _Tab,
         *,
         find: str | None = None,
         screenshot: bool = False,
         max_nodes: int = MAX_NODES,
     ) -> PageSnapshot:
+        """Look at the page: one page, whole.
+
+        Many pages send the tab on the moment they have loaded (a sign-in, a
+        consent page). A look that spans that would show one page's elements
+        under another's title, so it is taken again.
+        """
+
+        for left in range(READ_TRIES - 1, -1, -1):
+            page_no = tab.page_no
+            try:
+                seen = await self._read_page(
+                    client,
+                    tab,
+                    find=find,
+                    screenshot=screenshot,
+                    max_nodes=max_nodes,
+                )
+            except (CdpError, BrowserClosedError):
+                if client.closed or not left:
+                    raise
+                # The page's end can be told after the error it caused.
+                await asyncio.sleep(self._settle_s / 4)
+                if page_no == tab.page_no:
+                    raise
+            else:
+                if page_no == tab.page_no:
+                    # Refs are given out here, for a page that is still there.
+                    nodes = tuple(
+                        replace(node, ref=self._ref(tab, backend_id(node.ref) or 0))
+                        for node in seen.nodes
+                    )
+                    return replace(seen, nodes=nodes, notes=tab.take_notes())
+            with contextlib.suppress(TimeoutError):
+                await client.wait_for(
+                    "Page.loadEventFired",
+                    session_id=tab.session,
+                    timeout_s=self._settle_s,
+                )
+        raise NavigationError(
+            "The page keeps moving on to another one. Call browser_look in a moment."
+        )
+
+    async def _read_page(
+        self,
+        client: CdpClient,
+        tab: _Tab,
+        *,
+        find: str | None,
+        screenshot: bool,
+        max_nodes: int,
+    ) -> PageSnapshot:
         limit = max(1, min(max_nodes, MAX_NODES_CAP))
-        tree = await client.send("Accessibility.getFullAXTree", session_id=session)
+        tree = await client.send("Accessibility.getFullAXTree", session_id=tab.session)
         parsed = parse_ax_tree(tree.get("nodes") or [], find=find, max_nodes=limit)
-        secret = await self._password_fields(client, session, parsed.text_fields)
+        secret = await self._password_fields(client, tab, parsed.text_fields)
         nodes = tuple(
             replace(node, is_password=True, value="")
             if backend_id(node.ref) in secret
             else node
             for node in parsed.nodes
         )
-        self._known_refs.update(node.ref for node in nodes)
-        page = await self._evaluate(client, session, _JS_PAGE_TEXT)
+        page = await self._evaluate(client, tab, _JS_PAGE_TEXT)
         if not isinstance(page, dict):
             page = {}
         png: bytes | None = None
         if screenshot:
             shot = await client.send(
-                "Page.captureScreenshot", {"format": "png"}, session_id=session
+                "Page.captureScreenshot", {"format": "png"}, session_id=tab.session
             )
             try:
                 png = base64.b64decode(str(shot.get("data") or ""), validate=True)
             except (binascii.Error, ValueError):
                 png = None
         return PageSnapshot(
-            url=str(page.get("url") or await self._current_url(client, session)),
+            url=str(page.get("url") or await self._current_url(client, tab)),
             title=clean(page.get("title"), 200),
             nodes=nodes,
             text_excerpt=page_text(page.get("text")),
             screenshot_png=png or None,
             truncated=parsed.truncated,
-            notes=self._take_notes(),
         )
 
     async def _password_fields(
-        self, client: CdpClient, session: str, backends: tuple[int, ...]
+        self, client: CdpClient, tab: _Tab, backends: tuple[int, ...]
     ) -> set[int]:
         async def check(backend: int) -> bool:
             try:
                 described = await client.send(
-                    "DOM.describeNode", {"backendNodeId": backend}, session_id=session
+                    "DOM.describeNode",
+                    {"backendNodeId": backend},
+                    session_id=tab.session,
                 )
             except CdpError:
                 return False
@@ -845,21 +1112,21 @@ class EdgeBrowser:
         answers = await asyncio.gather(*(check(backend) for backend in backends))
         return {backend for backend, yes in zip(backends, answers, strict=True) if yes}
 
-    async def _current_url(self, client: CdpClient, session: str) -> str:
-        tree = await client.send("Page.getFrameTree", session_id=session)
+    async def _current_url(self, client: CdpClient, tab: _Tab) -> str:
+        tree = await client.send("Page.getFrameTree", session_id=tab.session)
         frame = (tree.get("frameTree") or {}).get("frame") or {}
         return str(frame.get("url") or "")
 
-    async def _world(self, client: CdpClient, session: str) -> int:
+    async def _world(self, client: CdpClient, tab: _Tab) -> int:
         """An isolated world in the tab's main frame: the page's own scripts
         cannot change what runs there."""
 
-        tree = await client.send("Page.getFrameTree", session_id=session)
+        tree = await client.send("Page.getFrameTree", session_id=tab.session)
         frame = (tree.get("frameTree") or {}).get("frame") or {}
         world = await client.send(
             "Page.createIsolatedWorld",
-            {"frameId": frame.get("id") or self._target_id, "worldName": _WORLD},
-            session_id=session,
+            {"frameId": frame.get("id") or tab.target_id, "worldName": _WORLD},
+            session_id=tab.session,
         )
         context = world.get("executionContextId")
         if not isinstance(context, int):
@@ -867,9 +1134,9 @@ class EdgeBrowser:
         return context
 
     async def _evaluate(
-        self, client: CdpClient, session: str, expression: str, *, by_value: bool = True
+        self, client: CdpClient, tab: _Tab, expression: str, *, by_value: bool = True
     ) -> Any:
-        context = await self._world(client, session)
+        context = await self._world(client, tab)
         answer = await client.send(
             "Runtime.evaluate",
             {
@@ -877,21 +1144,21 @@ class EdgeBrowser:
                 "contextId": context,
                 "returnByValue": by_value,
             },
-            session_id=session,
+            session_id=tab.session,
         )
         if answer.get("exceptionDetails"):
             return None
         result = answer.get("result") or {}
         return result.get("value") if by_value else result
 
-    async def _focused(self, client: CdpClient, session: str) -> int | None:
-        result = await self._evaluate(client, session, _JS_FOCUSED, by_value=False)
+    async def _focused(self, client: CdpClient, tab: _Tab) -> int | None:
+        result = await self._evaluate(client, tab, _JS_FOCUSED, by_value=False)
         object_id = result.get("objectId") if isinstance(result, dict) else None
         if not isinstance(object_id, str):
             return None
         try:
             described = await client.send(
-                "DOM.describeNode", {"objectId": object_id}, session_id=session
+                "DOM.describeNode", {"objectId": object_id}, session_id=tab.session
             )
         except CdpError:
             return None
@@ -901,31 +1168,32 @@ class EdgeBrowser:
         backend = node.get("backendNodeId")
         return backend if isinstance(backend, int) and backend > 0 else None
 
-    async def _resolve(
-        self, client: CdpClient, session: str, ref: str
-    ) -> tuple[int, str]:
+    async def _resolve(self, client: CdpClient, tab: _Tab, ref: str) -> tuple[int, str]:
         """The DOM node a ref names, as it is now, and a handle to it."""
 
-        backend = backend_id(ref)
-        if backend is None:
+        name = ref.strip()
+        if backend_id(name) is None:
             raise StaleReferenceError(
                 f"'{ref[:40]}' is not a ref. Refs come from browser_look and look "
                 "like e12."
             )
-        if ref.strip() not in self._known_refs:
+        backend = tab.refs.get(name)
+        if backend is None:
+            # Of a page that has gone, or of another task's.
             raise StaleReferenceError(
-                f"{ref.strip()} is not on the page as Flow last saw it. Call "
+                f"{name} is not on the page as Flow last saw it. Call "
                 "browser_look for fresh refs."
             )
-        context = await self._world(client, session)
+        context = await self._world(client, tab)
         try:
             resolved = await client.send(
                 "DOM.resolveNode",
                 {"backendNodeId": backend, "executionContextId": context},
-                session_id=session,
+                session_id=tab.session,
             )
         except CdpError as exc:
-            self._known_refs.discard(ref.strip())
+            tab.refs.pop(name, None)
+            tab.ref_of.pop(backend, None)
             raise StaleReferenceError(
                 f"{ref.strip()} is no longer on the page. Call browser_look for "
                 "fresh refs."
@@ -940,21 +1208,27 @@ class EdgeBrowser:
     async def _call(
         self,
         client: CdpClient,
-        session: str,
+        tab: _Tab,
         object_id: str,
         declaration: str,
         *args: object,
     ) -> Any:
-        answer = await client.send(
-            "Runtime.callFunctionOn",
-            {
-                "objectId": object_id,
-                "functionDeclaration": declaration,
-                "arguments": [{"value": arg} for arg in args],
-                "returnByValue": True,
-            },
-            session_id=session,
-        )
+        try:
+            answer = await client.send(
+                "Runtime.callFunctionOn",
+                {
+                    "objectId": object_id,
+                    "functionDeclaration": declaration,
+                    "arguments": [{"value": arg} for arg in args],
+                    "returnByValue": True,
+                },
+                session_id=tab.session,
+            )
+        except CdpError as exc:
+            raise StaleReferenceError(
+                "The page changed before Flow could do that. Call browser_look "
+                "for fresh refs."
+            ) from exc
         details = answer.get("exceptionDetails")
         if details:
             text = clean((details.get("exception") or {}).get("description"), 160)
@@ -964,12 +1238,12 @@ class EdgeBrowser:
         return (answer.get("result") or {}).get("value")
 
     async def _node(
-        self, client: CdpClient, session: str, backend: int, object_id: str
+        self, client: CdpClient, tab: _Tab, backend: int, object_id: str
     ) -> PageNode:
         """One element as the policy needs it: role, name, password, its form."""
 
         described = await client.send(
-            "DOM.describeNode", {"backendNodeId": backend}, session_id=session
+            "DOM.describeNode", {"backendNodeId": backend}, session_id=tab.session
         )
         password = is_password_input(described)
         base: PageNode | None = None
@@ -977,7 +1251,7 @@ class EdgeBrowser:
             partial = await client.send(
                 "Accessibility.getPartialAXTree",
                 {"backendNodeId": backend, "fetchRelatives": False},
-                session_id=session,
+                session_id=tab.session,
             )
             for ax in partial.get("nodes") or []:
                 if isinstance(ax, dict) and ax.get("backendDOMNodeId") == backend:
@@ -986,7 +1260,7 @@ class EdgeBrowser:
         if base is None:
             tag = str((described.get("node") or {}).get("nodeName", "")).lower()
             base = PageNode(ref_for(backend), tag, "", "", password)
-        form = await self._call(client, session, object_id, _JS_FORM)
+        form = await self._call(client, tab, object_id, _JS_FORM)
         if not isinstance(form, dict):
             form = {}
         return replace(
@@ -1002,33 +1276,33 @@ class EdgeBrowser:
     async def _do(
         self,
         client: CdpClient,
-        session: str,
+        tab: _Tab,
         ref: str | None,
         action: BrowserAction,
         text: str | None,
     ) -> str:
         if action == "scroll":
-            return await self._scroll(client, session, ref, text)
+            return await self._scroll(client, tab, ref, text)
         if action == "press":
-            return await self._press(client, session, ref, text)
+            return await self._press(client, tab, ref, text)
         if ref is None:
             raise BrowserActionError(f"{action} needs a ref from browser_look.")
-        backend, object_id = await self._resolve(client, session, ref)
+        backend, object_id = await self._resolve(client, tab, ref)
         name = ref.strip()
         if action in ("type", "select"):
-            await self._refuse_password(client, session, backend, object_id)
+            await self._refuse_password(client, tab, backend, object_id)
         if action == "click":
-            return await self._click(client, session, object_id, name)
+            return await self._click(client, tab, object_id, name)
         if action == "type":
-            return await self._type(client, session, object_id, name, text or "")
+            return await self._type(client, tab, object_id, name, text or "")
         if action == "select":
-            return await self._select(client, session, object_id, name, text or "")
+            return await self._select(client, tab, object_id, name, text or "")
         raise BrowserActionError(f"Flow's browser cannot {action}.")
 
     async def _refuse_password(
-        self, client: CdpClient, session: str, backend: int, object_id: str
+        self, client: CdpClient, tab: _Tab, backend: int, object_id: str
     ) -> None:
-        node = await self._node(client, session, backend, object_id)
+        node = await self._node(client, tab, backend, object_id)
         if node.is_password or (
             node.role in ("textbox", "") and secret_label(node.name)
         ):
@@ -1038,9 +1312,9 @@ class EdgeBrowser:
             )
 
     async def _click(
-        self, client: CdpClient, session: str, object_id: str, name: str
+        self, client: CdpClient, tab: _Tab, object_id: str, name: str
     ) -> str:
-        box = await self._call(client, session, object_id, _JS_RECT)
+        box = await self._call(client, tab, object_id, _JS_RECT)
         if (
             isinstance(box, dict)
             and box.get("hit")
@@ -1057,33 +1331,35 @@ class EdgeBrowser:
                         "clickCount": 1,
                     }
                 await client.send(
-                    "Input.dispatchMouseEvent", params, session_id=session
+                    "Input.dispatchMouseEvent", params, session_id=tab.session
                 )
         else:
             # Hidden or covered by something else: click the element itself, so
             # the click lands on what was asked for and not on what lies on top.
-            await self._call(client, session, object_id, _JS_CLICK)
+            await self._call(client, tab, object_id, _JS_CLICK)
         return f"Clicked {name}."
 
     async def _type(
-        self, client: CdpClient, session: str, object_id: str, name: str, text: str
+        self, client: CdpClient, tab: _Tab, object_id: str, name: str, text: str
     ) -> str:
-        kind = await self._call(client, session, object_id, _JS_FOCUS_AND_SELECT)
+        kind = await self._call(client, tab, object_id, _JS_FOCUS_AND_SELECT)
         if kind not in ("field", "editable"):
             raise BrowserActionError(f"{name} is not a field Flow can type into.")
         if text:
-            await client.send("Input.insertText", {"text": text}, session_id=session)
+            await client.send(
+                "Input.insertText", {"text": text}, session_id=tab.session
+            )
             return f"Typed {len(text)} character(s) into {name}."
         for event in key_events("Delete"):
-            await client.send("Input.dispatchKeyEvent", event, session_id=session)
+            await client.send("Input.dispatchKeyEvent", event, session_id=tab.session)
         return f"Cleared {name}."
 
     async def _select(
-        self, client: CdpClient, session: str, object_id: str, name: str, text: str
+        self, client: CdpClient, tab: _Tab, object_id: str, name: str, text: str
     ) -> str:
         if not text.strip():
             raise BrowserActionError("Say which option to choose, in text.")
-        answer = await self._call(client, session, object_id, _JS_SELECT_OPTION, text)
+        answer = await self._call(client, tab, object_id, _JS_SELECT_OPTION, text)
         if not isinstance(answer, dict):
             raise BrowserActionError(f"{name} did not take the choice.")
         if answer.get("ok"):
@@ -1102,40 +1378,38 @@ class EdgeBrowser:
         )
 
     async def _press(
-        self, client: CdpClient, session: str, ref: str | None, text: str | None
+        self, client: CdpClient, tab: _Tab, ref: str | None, text: str | None
     ) -> str:
         events = key_events(text or "")
         target = "the page"
         if ref is not None:
-            backend, object_id = await self._resolve(client, session, ref)
-            await self._refuse_password(client, session, backend, object_id)
-            if not await self._call(client, session, object_id, _JS_FOCUS):
+            backend, object_id = await self._resolve(client, tab, ref)
+            await self._refuse_password(client, tab, backend, object_id)
+            if not await self._call(client, tab, object_id, _JS_FOCUS):
                 raise BrowserActionError(f"{ref.strip()} cannot take the keyboard.")
             target = ref.strip()
         else:
-            focused = await self._focused(client, session)
+            focused = await self._focused(client, tab)
             if focused is not None:
-                found = ref_for(focused)
-                self._known_refs.add(found)
-                _backend, object_id = await self._resolve(client, session, found)
-                await self._refuse_password(client, session, focused, object_id)
+                _backend, object_id = await self._resolve(
+                    client, tab, self._ref(tab, focused)
+                )
+                await self._refuse_password(client, tab, focused, object_id)
         for event in events:
-            await client.send("Input.dispatchKeyEvent", event, session_id=session)
+            await client.send("Input.dispatchKeyEvent", event, session_id=tab.session)
         return f"Pressed {text} in {target}."
 
     async def _scroll(
-        self, client: CdpClient, session: str, ref: str | None, text: str | None
+        self, client: CdpClient, tab: _Tab, ref: str | None, text: str | None
     ) -> str:
         direction = (text or "down").strip().lower()
         if direction not in ("up", "down", "top", "bottom"):
             raise BrowserActionError("Scroll up, down, top or bottom.")
         if ref is not None:
-            _backend, object_id = await self._resolve(client, session, ref)
-            await self._call(client, session, object_id, _JS_SCROLL_INTO_VIEW)
+            _backend, object_id = await self._resolve(client, tab, ref)
+            await self._call(client, tab, object_id, _JS_SCROLL_INTO_VIEW)
             return f"Scrolled {ref.strip()} into view."
-        where = await self._evaluate(
-            client, session, f"({_JS_SCROLL_PAGE})({direction!r})"
-        )
+        where = await self._evaluate(client, tab, f"({_JS_SCROLL_PAGE})({direction!r})")
         if isinstance(where, dict) and where.get("max"):
             share = round(100 * float(where.get("y") or 0) / float(where["max"]))
             return (
@@ -1144,9 +1418,9 @@ class EdgeBrowser:
         return f"Scrolled {direction}."
 
     async def _back(
-        self, client: CdpClient, session: str, before: str
+        self, client: CdpClient, tab: _Tab, before: str
     ) -> BrowserActResult:
-        history = await client.send("Page.getNavigationHistory", session_id=session)
+        history = await client.send("Page.getNavigationHistory", session_id=tab.session)
         index = history.get("currentIndex")
         entries = history.get("entries") or []
         if not isinstance(index, int) or index <= 0 or index > len(entries) - 1:
@@ -1154,28 +1428,28 @@ class EdgeBrowser:
                 False,
                 "There is no earlier page to go back to.",
                 None,
-                self._take_notes(),
+                tab.take_notes(),
             )
         entry = entries[index - 1]
-        loaded = client.expect("Page.loadEventFired", session_id=session)
+        loaded = client.expect("Page.loadEventFired", session_id=tab.session)
         try:
             await client.send(
                 "Page.navigateToHistoryEntry",
                 {"entryId": entry.get("id")},
-                session_id=session,
+                session_id=tab.session,
             )
             with contextlib.suppress(TimeoutError):
                 async with asyncio.timeout(self._nav_timeout):
                     await loaded
         finally:
             loaded.cancel()
-        self._known_refs.clear()
-        after = await self._current_url(client, session)
+        tab.forget_page()
+        after = await self._current_url(client, tab)
         return BrowserActResult(
             True,
             f"Went back to {after[:300]}.",
             after if after != before else None,
-            self._take_notes(),
+            tab.take_notes(),
         )
 
     async def _settle(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -12,11 +13,13 @@ from .diff import (
     WriteConflictError,
     atomic_write_text,
     file_written,
+    keep_byte_order_mark,
     read_snapshot,
     record_file_checkpoint,
     unified_diff,
 )
 from .gate import gate_write
+from .workspace_files import cannot_replace, not_utf8
 
 
 class WriteFileTool(Tool):
@@ -50,7 +53,9 @@ class WriteFileTool(Tool):
             snapshot = read_snapshot(path)
         except JailError as exc:
             return ToolResult.failure(str(exc))
-        except (OSError, UnicodeError) as exc:
+        except UnicodeError:
+            return ToolResult.failure(not_utf8(rel))
+        except OSError as exc:
             return ToolResult.failure(f"could not read existing file: {exc}")
 
         expected = str(args.get("expected_sha256") or "").strip() or None
@@ -73,7 +78,9 @@ class WriteFileTool(Tool):
             if stale:
                 return ToolResult.failure(stale)
 
-        diff = unified_diff(rel, snapshot.content, content)
+        content = keep_byte_order_mark(snapshot.content, content)
+        # Off the event loop: comparing two large files can take seconds.
+        diff = await asyncio.to_thread(unified_diff, rel, snapshot.content, content)
         gate = await gate_write(
             ctx,
             summary=f"write {rel}",
@@ -85,7 +92,7 @@ class WriteFileTool(Tool):
         if isinstance(gate, ToolResult):
             return gate
         if isinstance(gate, str):
-            content = gate
+            content = keep_byte_order_mark(snapshot.content, gate)
 
         if ctx.before_change is not None:
             await ctx.before_change(rel)
@@ -104,6 +111,8 @@ class WriteFileTool(Tool):
                 f"write conflict for {rel}: {exc}. Re-read the file and "
                 f"prepare a new diff."
             )
+        except PermissionError:
+            return ToolResult.failure(cannot_replace(rel))
         except OSError as exc:
             return ToolResult.failure(f"could not write file: {exc}")
 

@@ -14,6 +14,7 @@ import pytest
 from app.agent.events import ChatMessage, TurnEndEvent
 from app.agent.loop import AgentLoop
 from app.memory.db import SessionStore
+from app.settings import MemorySecretStore, SettingsService, SettingsStore
 from app.ws import _Connection, _title_from_prompt
 
 
@@ -138,6 +139,40 @@ async def test_a_titled_conversation_is_not_renamed_or_announced_again(tmp_path)
     session = await store.get_session(session_id)
     assert session is not None and session.title == "My own name"
     assert _titles(socket) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("renamed", [True, False])
+async def test_a_name_typed_while_the_model_thinks_of_one_stays(tmp_path, renamed):
+    # The model takes seconds to suggest a title, just when people name a new
+    # task. The suggestion was then saved over the name they had typed.
+    store = SessionStore(tmp_path / "typed.db")
+    session_id = await store.create_session("chat", title="Fix the overdraft bug")
+    socket = _Socket()
+
+    class _Suggesting:
+        async def suggest_title(self, prompt: str, answer: str) -> str:
+            if renamed:
+                await store.set_title(session_id, "Bank work")
+            return "Overdraft bug fix"
+
+    settings = SettingsService(
+        SettingsStore(tmp_path / "settings.db"), MemorySecretStore()
+    )
+    connection = _Connection(
+        socket,
+        cast(AgentLoop, _Suggesting()),
+        store=store,
+        session_id=session_id,
+        settings_service=settings,
+        audit_enabled=False,
+    )
+    await connection.suggest_title("Fix the overdraft bug")
+
+    session = await store.get_session(session_id)
+    assert session is not None
+    assert session.title == ("Bank work" if renamed else "Overdraft bug fix")
+    assert _titles(socket) == ([] if renamed else ["Overdraft bug fix"])
 
 
 @pytest.mark.asyncio

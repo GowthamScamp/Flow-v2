@@ -15,10 +15,12 @@ library is exactly as untrusted as a page fetched off the open web.
 from __future__ import annotations
 
 import asyncio
+import codecs
 import io
 import os
 import zipfile
 
+from ..tools.research.extract import extract_readable
 from ..tools.research.fetch_page import PdfLimits
 
 #: Generous for prose, far below the point where chunking becomes the problem.
@@ -66,6 +68,7 @@ _TEXT_TYPES: dict[str, str] = {
     ".cfg": "text/plain",
     ".log": "text/plain",
     ".html": "text/html",
+    ".htm": "text/html",
     ".css": "text/css",
     ".py": "text/x-python",
     ".js": "text/javascript",
@@ -112,6 +115,37 @@ def guess_media_type(filename: str) -> str:
     return _TEXT_TYPES.get(extension, "text/plain")
 
 
+#: Longest first: UTF-32's mark starts with UTF-16's.
+_BYTE_ORDER_MARKS = (
+    (codecs.BOM_UTF32_LE, "utf-32"),
+    (codecs.BOM_UTF32_BE, "utf-32"),
+    (codecs.BOM_UTF16_LE, "utf-16"),
+    (codecs.BOM_UTF16_BE, "utf-16"),
+)
+
+
+def decode_text(data: bytes) -> str | None:
+    """The text of a file, or None when it is not text.
+
+    UTF-8, or UTF-16 with its byte order mark: what Windows PowerShell's ``>``
+    and Notepad's "Unicode" write. Read as UTF-8, such a file came out as
+    letters with a NUL between each two, which no search could ever match.
+    """
+
+    for mark, codec in _BYTE_ORDER_MARKS:
+        if data.startswith(mark):
+            try:
+                return data.decode(codec)
+            except UnicodeDecodeError:
+                return None
+    if b"\x00" in data[:8_192]:
+        return None
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return None
+
+
 def docx_text(data: bytes) -> str:
     """Paragraphs and tables of a Word document, in reading order."""
 
@@ -123,35 +157,50 @@ def docx_text(data: bytes) -> str:
     if inflated > _MAX_DOCX_INFLATED_BYTES:
         raise IngestError("this Word document expands to more than 200 MB of content.")
     from docx import Document
+    from docx.table import Table
 
     try:
         document = Document(io.BytesIO(data))
     except Exception as exc:
         raise IngestError(f"this Word document could not be read: {exc}") from exc
     parts: list[str] = []
-    for paragraph in document.paragraphs:
-        text = paragraph.text.strip()
+    # In the document's own order, so a table stays under the heading and the
+    # sentence that say what it shows.
+    for block in document.iter_inner_content():
+        if isinstance(block, Table):
+            for row in block.rows:
+                # A merged cell is given once for every column it spans.
+                cells = list(
+                    {cell._tc: cell.text.strip() for cell in row.cells}.values()
+                )
+                if any(cells):
+                    parts.append(" | ".join(cells))
+            continue
+        text = block.text.strip()
         if not text:
             continue
-        style = (paragraph.style.name if paragraph.style is not None else "") or ""
+        style = (block.style.name if block.style is not None else "") or ""
         if style.lower().startswith("heading"):
-            level = "".join(ch for ch in style if ch.isdigit()) or "2"
-            text = "#" * min(int(level), 6) + " " + text
+            level = "".join(ch for ch in style if ch in "0123456789") or "2"
+            text = "#" * max(1, min(int(level), 6)) + " " + text
         parts.append(text)
-    for table in document.tables:
-        for row in table.rows:
-            cells = [cell.text.strip() for cell in row.cells]
-            if any(cells):
-                parts.append(" | ".join(cells))
     return "\n\n".join(parts)
 
 
 def _decode(data: bytes) -> str:
+    known = decode_text(data)
+    if known is not None:
+        return known
+    if b"\x00" in data[:8_192]:
+        raise IngestError(
+            "this file does not look like text. Text, Markdown, source code, Word "
+            "and PDF can be added to the library."
+        )
     text = data.decode("utf-8", errors="replace")
     if text and text.count("�") / len(text) > _MAX_REPLACEMENT_RATIO:
         raise IngestError(
-            "this file does not look like text. Text, Markdown, source code and "
-            "PDF can be added to the library."
+            "this file does not look like text. Text, Markdown, source code, Word "
+            "and PDF can be added to the library. If it is text, save it as UTF-8."
         )
     return text
 
@@ -188,6 +237,10 @@ async def extract_text(
             raise IngestError(f"this PDF could not be read: {exc}") from exc
     else:
         text = _decode(data)
+        if resolved == "text/html":
+            # The words of a saved page, not its markup.
+            readable = await asyncio.to_thread(extract_readable, text)
+            text = readable.text if readable.text.strip() else text
 
     if len(text) > MAX_DOCUMENT_CHARS:
         raise IngestError(
@@ -211,6 +264,7 @@ __all__ = [
     "MAX_DOCUMENT_BYTES",
     "MAX_DOCUMENT_CHARS",
     "IngestError",
+    "decode_text",
     "docx_text",
     "extract_text",
     "guess_media_type",

@@ -140,7 +140,7 @@ def _message_id(conn: sqlite3.Connection, session_id: str, seq: int) -> sqlite3.
         (session_id, seq),
     ).fetchone()
     if row is None:
-        raise BranchError(f"message {seq} is not part of this conversation")
+        raise BranchError("That message is no longer here. Open the task again.")
     return row
 
 
@@ -154,7 +154,7 @@ def begin_branch(conn: sqlite3.Connection, session_id: str, seq: int) -> None:
 
     row = _message_id(conn, session_id, seq)
     if row["role"] != "user":
-        raise BranchError("only a prompt can start a new branch")
+        raise BranchError("Only one of your own messages can be edited or sent again.")
     parent = row["parent_id"]
     set_active_leaf(conn, session_id, None if parent is None else int(parent))
 

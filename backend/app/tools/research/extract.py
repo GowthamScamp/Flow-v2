@@ -53,7 +53,11 @@ def _assert_public_ip(value: str) -> None:
         address = ipaddress.ip_address(value.split("%", 1)[0])
     except ValueError as exc:
         raise UrlError(f"URL resolved to an invalid IP address: {value}") from exc
-    if not address.is_global:
+    # Here, not at the top: this module is read when Flow starts, the browser's
+    # package only when it is used (tests/test_light_startup.py).
+    from ...browser.urls import is_public
+
+    if not is_public(address):
         raise UrlError(f"URL targets a non-public address ({address}) and was blocked.")
 
 

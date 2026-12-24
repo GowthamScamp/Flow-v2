@@ -89,7 +89,15 @@ class OperationManager:
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
-        return self.settings.store.get_operation(operation_id)
+        operation = self.settings.store.get_operation(operation_id)
+        if operation.status not in TERMINAL_OPERATION_STATUSES:
+            # Cancelled before it began, so it never ran to say so itself. Left
+            # waiting, it would also stand in for every later pull of the model.
+            operation.status = OperationStatus.CANCELLED
+            operation.message = f"Cancelled pull for {operation.target}"
+            operation.finished_at = utc_now()
+            operation = self.settings.store.save_operation(operation)
+        return operation
 
     def get(self, operation_id: str) -> OperationRecord:
         return self.settings.store.get_operation(operation_id)

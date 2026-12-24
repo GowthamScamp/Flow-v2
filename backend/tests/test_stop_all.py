@@ -131,7 +131,7 @@ async def test_an_unregistered_hook_is_not_run() -> None:
     assert ran == [] and summary["hooks"] == 0
 
 
-def test_computer_use_waits_for_the_indicator() -> None:
+def test_the_indicator_counts_as_hidden_until_the_shell_shows_it() -> None:
     assert indicator_visible() is False
     set_indicator_visible(True)
     assert indicator_visible() is True

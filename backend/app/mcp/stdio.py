@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import re
 import subprocess
 import sys
 from collections import deque
@@ -25,6 +26,34 @@ logger = logging.getLogger(__name__)
 
 #: Lines of the server's stderr kept for its status.
 STDERR_LINES = 200
+
+#: Characters cmd.exe reads as its own, not as part of an argument.
+_CMD_SPECIAL = re.compile(r'[&|<>^()%!"\r\n]')
+
+
+def batch_command_line(command: str, args: Sequence[str]) -> str | None:
+    """The command line that gives a ``.cmd`` or ``.bat`` its arguments whole.
+
+    ``npx`` and most other launchers are batch files on Windows, and cmd.exe
+    reads their arguments again: ``https://host/?a=1&b=2`` ended at the ``&``
+    and what followed ran as a command of its own. None when no argument needs
+    this, or for a program that is not a batch file.
+    """
+
+    if not command.lower().endswith((".cmd", ".bat")):
+        return None
+    if not any(_CMD_SPECIAL.search(arg) for arg in args):
+        return None
+    line = f'"{command}"'
+    for arg in args:
+        if "\r" in arg or "\n" in arg:
+            raise McpError("An argument of a .cmd server cannot hold a line break.")
+        # Backslashes before a quote are doubled, so the quote still ends the
+        # argument; "%%cd:~,%" stands for a "%" that names no variable.
+        quoted = re.sub(r'(\\*)"', r'\1\1""', arg)
+        quoted = re.sub(r"(\\+)$", r"\1\1", quoted)
+        line += ' "' + quoted.replace("%", "%%cd:~,%") + '"'
+    return line
 
 
 class StdioTransport:
@@ -69,28 +98,49 @@ class StdioTransport:
         flags = (
             getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
         )
+        env = {**scrubbed_environment(), **self._env}
+        batch = (
+            batch_command_line(self._command, self._args)
+            if sys.platform == "win32"
+            else None
+        )
         try:
-            self._process = await asyncio.create_subprocess_exec(
-                self._command,
-                *self._args,
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                env={**scrubbed_environment(), **self._env},
-                cwd=self._cwd,
-                limit=MAX_MESSAGE_BYTES,
-                creationflags=flags,
-            )
+            if batch is not None:
+                self._process = await asyncio.create_subprocess_shell(
+                    batch,
+                    stdin=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    env=env,
+                    cwd=self._cwd,
+                    limit=MAX_MESSAGE_BYTES,
+                    creationflags=flags,
+                )
+            else:
+                self._process = await asyncio.create_subprocess_exec(
+                    self._command,
+                    *self._args,
+                    stdin=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    env=env,
+                    cwd=self._cwd,
+                    limit=MAX_MESSAGE_BYTES,
+                    creationflags=flags,
+                )
         except OSError as exc:
             raise McpError(f"{self._name} could not be started: {exc}") from exc
         self._job = contain(self._process.pid)
         self._stderr_task = asyncio.create_task(self._drain_stderr())
 
-    async def send(self, message: Message) -> None:
+    async def send(self, message: Message, *, timeout_s: float | None = None) -> None:
+        """Write one message. A server that does not read its stdin holds the
+        write up: ``timeout_s`` ends the wait with ``TimeoutError``."""
+
         process = self._process
         if process is None or process.stdin is None or process.returncode is not None:
             raise McpClosed(f"{self._name} is not running.")
-        async with self._write_lock:
+        async with asyncio.timeout(timeout_s), self._write_lock:
             try:
                 process.stdin.write(encode(message))
                 await process.stdin.drain()
@@ -165,4 +215,4 @@ class StdioTransport:
             self._stderr.append(cleaned)
 
 
-__all__ = ["STDERR_LINES", "StdioTransport"]
+__all__ = ["STDERR_LINES", "StdioTransport", "batch_command_line"]

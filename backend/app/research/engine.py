@@ -30,10 +30,12 @@ import time
 from collections import Counter
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any, Literal, Protocol
 
 from ..agent.cancel import CancelToken
 from ..search.base import (
+    PageExtractor,
     SearchError,
     SearchFilters,
     SearchProvider,
@@ -46,6 +48,7 @@ from .clock import RunClock, RunStopped, bounded, run_stage
 from .evidence import (
     EVIDENCE_SYSTEM,
     Evidence,
+    Sentences,
     evidence_prompt,
     floor_evidence,
     merge,
@@ -55,7 +58,7 @@ from .evidence import (
 )
 from .gate import TIER_LABEL, Candidate, GateResult, Rejected, Reranker, gate, tier_of
 from .presets import Preset
-from .quality import host_of, relevance_score
+from .quality import host_of, normalize_url, relevance_score
 from .router import (
     FRESHNESS_DAYS,
     PLAN_SYSTEM,
@@ -68,6 +71,7 @@ from .router import (
     parse_plan,
     parse_route,
 )
+from .text import words as words_of
 from .writer import (
     OUTLINE_SYSTEM,
     REPORT_FORMATS,
@@ -80,6 +84,7 @@ from .writer import (
     check_note,
     cite,
     ledger_text,
+    mark,
     report_shape,
     shape,
     source_numbers,
@@ -93,6 +98,14 @@ Role = Literal["worker", "reasoner"]
 _CREDITS = {"ultra-fast": 1, "fast": 1, "basic": 1, "advanced": 2}
 #: Output tokens per second assumed before any call has been timed.
 _DEFAULT_TPS = {"local": 20.0, "api": 50.0}
+#: Passages of one page or file the reader chooses from: a found page's first
+#: 36,000 characters or so, and all of a document the user supplied.
+_PAGE_CHUNKS = 40
+_USER_CHUNKS = 600
+#: How much of one source's chosen passages is read for evidence: the user's
+#: own document may be all there is to read, for every part of the question.
+_PAGE_READ_CHARS = 6_000
+_USER_READ_CHARS = 24_000
 
 
 class Hooks(Protocol):
@@ -217,6 +230,8 @@ class Engine:
         self._user: list[Candidate] = []
         #: The user's sources that could not be read, as "name (why)".
         self._unread: list[str] = []
+        #: The sources the text on screen cites, listed if the run is stopped.
+        self._citing: str = ""
 
     # -- plumbing -------------------------------------------------------------
 
@@ -230,6 +245,13 @@ class Engine:
     @property
     def credits(self) -> int:
         return self._credits
+
+    def so_far(self) -> str:
+        """What a run stopped while it was writing had put on screen, with the
+        sources its numbers name; empty when nothing was written yet."""
+
+        text = "".join(self._written).strip()
+        return f"{text}\n\n{self._citing}".strip() if text else ""
 
     def write_now(self) -> bool:
         """Stop gathering and write from what has been found (ADR-058)."""
@@ -296,7 +318,11 @@ class Engine:
         return self._credits + credits <= self._preset.tavily_credits
 
     def _over_spend(self) -> bool:
-        return self._hooks.spent_usd() >= self._preset.max_cost_usd
+        """At the user's spending cap. A cap of 0 means "spend nothing": a run
+        on a local or free model has spent nothing and carries on."""
+
+        spent = self._hooks.spent_usd()
+        return spent > 0 and spent >= self._preset.max_cost_usd
 
     async def _may_search(self, label: str, queries: list[str]) -> bool:
         """Whether this round of searches may run: always, unless web search is
@@ -308,7 +334,8 @@ class Engine:
         if self._approve_round is None:
             return True
         shown = list(dict.fromkeys(query.strip() for query in queries if query.strip()))
-        allowed = await self._approve_round(label, shown[:12])
+        with self._clock.paused():
+            allowed = await self._approve_round(label, shown[:12])
         self._read_web = allowed
         if not allowed:
             self._declined = True
@@ -379,6 +406,11 @@ class Engine:
         except SearchError as exc:
             self._hooks.update("search_error", {"query": query, "error": str(exc)})
             return []
+        if results is None and timeout_s > 0:
+            self._hooks.update(
+                "search_error",
+                {"query": query, "error": "The search did not answer in time."},
+            )
         return [
             Candidate(
                 url=item.url,
@@ -404,6 +436,7 @@ class Engine:
                 )
             except scholarly.SourceUnavailable:
                 continue
+            papers = [paper for paper in papers or [] if paper.abstract]
             if papers:
                 self._queries.append(f"{source}: {query}")
                 return [
@@ -417,7 +450,6 @@ class Engine:
                         engine_rank=index,
                     )
                     for index, paper in enumerate(papers)
-                    if paper.abstract
                 ]
         return []
 
@@ -431,33 +463,23 @@ class Engine:
             return 0
         extractor = extractor_of(self._search)
         read = 0
-        if extractor is not None:
-            credits = math.ceil(len(targets) / 5)
-            if self._afford(credits):
-                self._credits += credits
-                self._extracts += 1
-                try:
-                    pages = await bounded(
-                        extractor.extract(
-                            [item.url for item in targets],
-                            query=query,
-                            chunks_per_source=chunks,
-                            timeout_seconds=max(1.0, timeout_s - 1.0),
-                        ),
-                        timeout_s,
-                    )
-                except SearchError as exc:
-                    self._hooks.update(
-                        "search_error", {"query": query, "error": str(exc)}
-                    )
-                    pages = None
-                by_url = {page.url: page.content for page in pages or []}
+        started = time.monotonic()
+        if extractor is not None and self._afford(math.ceil(len(targets) / 5)):
+            pages = await self._extracted_by(
+                extractor, targets, query, chunks=chunks, timeout_s=timeout_s
+            )
+            if pages is not None:
                 for item in targets:
-                    content = by_url.get(item.url)
+                    content = pages.get(item.url)
                     if content and len(content) > len(item.text):
                         item.extracted = content
                         read += 1
                 return read
+            # The service refused (no credits left, a bad key, rate limited):
+            # read the pages here instead, in the time that is left.
+            timeout_s -= time.monotonic() - started
+            if timeout_s <= 0.5:
+                return 0
 
         async def local(item: Candidate) -> None:
             nonlocal read
@@ -469,6 +491,50 @@ class Engine:
         await asyncio.gather(*(local(item) for item in targets[:3]))
         return read
 
+    async def _extracted_by(
+        self,
+        extractor: PageExtractor,
+        targets: list[Candidate],
+        query: str,
+        *,
+        chunks: int,
+        timeout_s: float,
+    ) -> dict[str, str] | None:
+        """Each page's text from the search service, or None when it failed."""
+
+        self._credits += math.ceil(len(targets) / 5)
+        self._extracts += 1
+        try:
+            pages = await bounded(
+                extractor.extract(
+                    [item.url for item in targets],
+                    query=query,
+                    chunks_per_source=chunks,
+                    timeout_seconds=max(1.0, timeout_s - 1.0),
+                ),
+                timeout_s,
+            )
+        except SearchError as exc:
+            self._hooks.update("search_error", {"query": query, "error": str(exc)})
+            return None
+        return None if pages is None else {page.url: page.content for page in pages}
+
+    async def _split(
+        self, question: str, sources: list[Candidate]
+    ) -> dict[int, Sentences]:
+        """Each source's sentences, by its number. On a thread: a long file of
+        the user's takes most of a second, and every other task would wait."""
+
+        texts = [item.best_text for item in sources]
+
+        def split() -> dict[int, Sentences]:
+            return {
+                index: split_sentences(text, question)
+                for index, text in enumerate(texts, start=1)
+            }
+
+        return await asyncio.to_thread(split)
+
     async def _evidence(
         self,
         question: str,
@@ -477,10 +543,7 @@ class Engine:
         *,
         per_source: int = 2,
     ) -> list[Evidence]:
-        split = {
-            index: split_sentences(item.best_text, question)
-            for index, item in enumerate(sources, start=1)
-        }
+        split = await self._split(question, sources)
         floor = floor_evidence(question, sources, split, per_source=per_source)
         if self._local:
             # A local model reads the sources' sentences slower than the stage
@@ -626,11 +689,15 @@ class Engine:
         what it reads), so it is not stored, or announced, twice."""
 
         existing = self._notes.source_for(candidate.url)
+        text = candidate.best_text
         if (
             existing is not None
-            and candidate.extracted
+            and text
             and self._notes.source_fetched_this_run(existing)
-            and existing.content[:2_000] == candidate.extracted[:2_000]
+            # A file or an earlier page is held here in full; the candidate may
+            # carry only its beginning, and must not replace it.
+            and len(existing.content) >= len(text)
+            and existing.content[:2_000] == text[:2_000]
         ):
             return existing
         return None
@@ -642,7 +709,8 @@ class Engine:
         lines = ["## Sources", ""]
         for number, url in enumerate(order, start=1):
             item = by_url.get(url)
-            title = (item.title if item else "") or host_of(url)
+            # On one line: a line break in a page's title would split its entry.
+            title = " ".join((item.title if item else "").split()) or host_of(url)
             if url.startswith("attachment:"):
                 lines.extend([f"[{number}] {title} — your file.", ""])
                 continue
@@ -738,6 +806,9 @@ class Engine:
             return await bounded(asyncio.shield(task), wait) or []
         except asyncio.CancelledError:
             return []
+        except Exception:
+            _log.warning("The question's own search failed", exc_info=True)
+            return []
 
     async def _library_results(self) -> list[Candidate]:
         task = self._library_task
@@ -746,6 +817,10 @@ class Engine:
         try:
             return await bounded(asyncio.shield(task), 0.5) or []
         except asyncio.CancelledError:
+            return []
+        except Exception:
+            # Earlier pages are a bonus; the run does not depend on them.
+            _log.warning("Looking up earlier pages failed", exc_info=True)
             return []
 
     async def answer_from(
@@ -851,17 +926,8 @@ class Engine:
                     6.0, self._clock.until(self._between("evidence", "write", 0.2))
                 ),
             )
-            ledger = merge(
-                floor_evidence(
-                    question,
-                    sources,
-                    {
-                        index: split_sentences(item.best_text, question)
-                        for index, item in enumerate(sources, start=1)
-                    },
-                ),
-                [],
-            )
+            split = await self._split(question, sources)
+            ledger = merge(floor_evidence(question, sources, split), [])
         self._hooks.update(
             "evidence",
             {"count": len(ledger), "domains": len({host_of(e.url) for e in ledger})},
@@ -875,6 +941,7 @@ class Engine:
         if not ledger:
             return await self._no_evidence(route)
         numbers, order = source_numbers(ledger)
+        self._citing = self._sources_section(ledger, order, sources)
         report = self._output in REPORT_FORMATS
         words = 450 if report else 300
         self._stage("write", "Writing the answer")
@@ -988,7 +1055,8 @@ class Engine:
             # written now from the best of the first wave's evidence; the
             # report reads all of it. Gaps filled later only append to the
             # ledger, so the summary's citation numbers stay right.
-            numbers, _ = source_numbers(ledger)
+            numbers, order = source_numbers(ledger)
+            self._citing = self._sources_section(ledger, order, sources)
             summary = await self._summary(
                 _best(question, ledger, 8), numbers, self._ends("read")
             )
@@ -1054,12 +1122,13 @@ class Engine:
 
     async def _wave_one(self, route: Route, plan: list[SubPlan]) -> list[Candidate]:
         window = self._clock.until(self._ends("search"))
-        calls: list[Awaitable[list[Candidate]]] = []
+        calls: list[Callable[[], Awaitable[list[Candidate]]]] = []
         for sub in plan:
             for index, query in enumerate(sub.queries[:2]):
                 depth = sub.depth if index == 0 else "fast"
                 calls.append(
-                    self._one_search(
+                    partial(
+                        self._one_search,
                         query,
                         filters=SearchFilters(
                             depth=depth,
@@ -1072,8 +1141,10 @@ class Engine:
                     )
                 )
             if sub.vertical == "scholarly" or route.scholarly:
-                calls.append(self._papers(sub.question, min(6.0, window)))
-        found = await _gather_until(self._clock, self._ends("search"), calls[:14])
+                calls.append(partial(self._papers, sub.question, min(6.0, window)))
+        found = await _gather_until(
+            self._clock, self._ends("search"), [call() for call in calls[:14]]
+        )
         return [item for batch in found for item in batch]
 
     async def _triage(self, sources: list[Candidate]) -> list[Candidate]:
@@ -1165,7 +1236,12 @@ class Engine:
         and evidence from them."""
 
         chunks = [
-            _Chunk(item, piece) for item in sources for piece in _chunks(item.best_text)
+            _Chunk(item, piece)
+            for item in sources
+            for piece in _chunks(
+                item.best_text,
+                most=_USER_CHUNKS if item.origin == "user" else _PAGE_CHUNKS,
+            )
         ]
         index = _BM25([chunk.text for chunk in chunks])
         picked: dict[str, Candidate] = {}
@@ -1191,18 +1267,25 @@ class Engine:
                 text = (
                     chunk.text if current is None else f"{current.text}\n{chunk.text}"
                 )
+                most = (
+                    _USER_READ_CHARS
+                    if chunk.candidate.origin == "user"
+                    else _PAGE_READ_CHARS
+                )
                 picked[key] = Candidate(
                     url=chunk.candidate.url,
                     title=chunk.candidate.title,
-                    text=text[:6_000],
+                    text=text[:most],
                     published=chunk.candidate.published,
                     origin=chunk.candidate.origin,
                     tier=chunk.candidate.tier,
                     score=chunk.candidate.score,
                 )
-        readable = sorted(picked.values(), key=lambda item: item.score, reverse=True)[
-            :16
-        ]
+        # No passage shares a word with the plan when the pages are in another
+        # script: the evidence is then taken from the pages as they are ranked.
+        readable = sorted(
+            picked.values() or sources, key=lambda item: item.score, reverse=True
+        )[:16]
         return await self._evidence(self._question, readable, self._ends("read"))
 
     def _from_sources(self, ledger: list[Evidence]) -> str:
@@ -1287,15 +1370,17 @@ class Engine:
             lambda: dict[str, Any](),
             self._cancel,
         )
+        # A model may answer "gaps": null, or a sentence instead of a list.
+        for key in ("gaps", "conflicts", "stale"):
+            if not isinstance(result.get(key), list):
+                result[key] = []
         self._hooks.update(
             "reflection",
             {
                 "gaps": [
-                    str(g.get("q", ""))
-                    for g in result.get("gaps", [])
-                    if isinstance(g, dict)
+                    str(g.get("q", "")) for g in result["gaps"] if isinstance(g, dict)
                 ],
-                "conflicts": [str(c) for c in result.get("conflicts", [])][:5],
+                "conflicts": [str(c) for c in result["conflicts"]][:5],
             },
         )
         return result
@@ -1328,8 +1413,13 @@ class Engine:
             if str(gap.get("query") or gap.get("q") or "").strip()
         ]
         found = await _gather_until(self._clock, searched_by, calls)
-        seen = {item.url for item in known}
-        fresh = [item for batch in found for item in batch if item.url not in seen]
+        seen = {normalize_url(item.url) for item in known}
+        fresh = [
+            item
+            for batch in found
+            for item in batch
+            if normalize_url(item.url) not in seen
+        ]
         result = await gate(
             self._question,
             fresh,
@@ -1357,6 +1447,7 @@ class Engine:
         if not ledger:
             return await self._no_evidence(route)
         numbers, order = source_numbers(ledger)
+        self._citing = self._sources_section(ledger, order, sources)
         self._stage("write", "Writing the report")
         report_draft, cut = await self._deep_report(ledger, numbers)
         if not report_draft.strip():
@@ -1377,7 +1468,10 @@ class Engine:
             )
             found = check(report_draft, ledger)
         unconfirmed = await self._entail(found, ledger)
-        report_body = cite(_mark_unconfirmed(report_draft, unconfirmed), numbers)
+        report_body = cite(
+            mark(report_draft, unconfirmed, " *(not confirmed by its sources)*"),
+            numbers,
+        )
         self._hooks.update(
             "verification", {**found.as_dict(), "unconfirmed": len(unconfirmed)}
         )
@@ -1494,14 +1588,24 @@ class Engine:
             tags = {str(tag).upper() for tag in spec.get("evidence") or []}
             chosen = [item for item in ledger if item.tag in tags] or ledger
             async with gate_:
-                text = await self._ask(
-                    WRITE_SYSTEM,
-                    f"Question: {self._question}\n\nWrite only the section "
-                    f"'## {heading}' of a research report, two to four paragraphs, "
-                    f"from this evidence:\n{ledger_text(chosen, numbers)}",
-                    max_tokens=budget,
-                )
+                try:
+                    text = await self._ask(
+                        WRITE_SYSTEM,
+                        f"Question: {self._question}\n\nWrite only the section "
+                        f"'## {heading}' of a research report, two to four paragraphs, "
+                        f"from this evidence:\n{ledger_text(chosen, numbers)}",
+                        max_tokens=budget,
+                    )
+                except RunStopped:
+                    raise
+                except Exception:
+                    # One section lost to a rate limit is one section short, not
+                    # a report without the others; the result says it was cut.
+                    _log.warning("A report section failed", exc_info=True)
+                    return
             body = text.strip()
+            if not body:
+                return
             if not body.startswith("#"):
                 body = f"## {heading}\n\n{body}"
             written[index] = body
@@ -1617,7 +1721,7 @@ class Engine:
         self._say(
             f"> **Model knowledge — not verified.** {reason}{self._unread_note()}\n\n"
         )
-        await self._write(
+        draft, _ = await self._write(
             "Answer the question briefly from general knowledge. Say plainly that "
             "it is not verified against sources, and name the kind of source that "
             "would settle it.",
@@ -1628,6 +1732,12 @@ class Engine:
             numbers={},
             stream=True,
         )
+        if not draft.strip():
+            # The heading above promises an answer; say that none came.
+            self._say(
+                "The model did not answer either. Check that it is running in "
+                "Settings → Providers & models, then ask again."
+            )
         chat = "".join(self._written)
         return EngineResult(
             chat_markdown=chat,
@@ -1785,35 +1895,41 @@ _LINK = re.compile(r"https?://[^\s)\]>\"']+")
 def _primary_links(sources: list[Candidate]) -> list[str]:
     """Links in what was read that point to primary sources not yet seen."""
 
-    known = {item.url for item in sources}
+    known = {normalize_url(item.url) for item in sources}
     found: list[str] = []
     for item in sources:
         for match in _LINK.findall(item.extracted):
             url = match.rstrip(".,;:")
-            if url not in known and tier_of(url) == "T1" and url not in found:
+            if normalize_url(url) not in known and tier_of(url) == "T1":
+                known.add(normalize_url(url))
                 found.append(url)
     return found
 
 
-def _chunks(text: str, size: int = 900) -> list[str]:
-    """Paragraph-aligned chunks of about ``size`` characters."""
+def _chunks(text: str, size: int = 900, *, most: int = _PAGE_CHUNKS) -> list[str]:
+    """Paragraph-aligned chunks of about ``size`` characters, at most ``most``."""
 
     pieces: list[str] = []
     current = ""
     for paragraph in re.split(r"\n\s*\n|\[\.\.\.\]", text):
         paragraph = " ".join(paragraph.split())
-        if not paragraph:
-            continue
-        if len(current) + len(paragraph) > size and current:
-            pieces.append(current)
-            current = ""
-        current = f"{current} {paragraph}".strip()
+        # A page with no paragraphs is one enormous one, of which only the
+        # beginning would be read: that alone is cut inside, between sentences.
+        parts = (
+            [paragraph]
+            if len(paragraph) <= _PAGE_READ_CHARS
+            else re.split(r"(?<=[.!?\u0964])\s+|(?<=[\u3002\uff01\uff1f])", paragraph)
+        )
+        for part in parts:
+            if not part:
+                continue
+            if len(current) + len(part) > size and current:
+                pieces.append(current)
+                current = ""
+            current = f"{current} {part}".strip()
     if current:
         pieces.append(current)
-    return pieces[:40]
-
-
-_TOKEN = re.compile(r"[a-z0-9]{2,}")
+    return pieces[:most]
 
 
 class _BM25:
@@ -1821,7 +1937,7 @@ class _BM25:
     with the cross-encoder as the other."""
 
     def __init__(self, documents: list[str], k1: float = 1.4, b: float = 0.75) -> None:
-        self._docs = [Counter(_TOKEN.findall(doc.lower())) for doc in documents]
+        self._docs = [Counter(words_of(doc, 2)) for doc in documents]
         self._lengths = [sum(doc.values()) for doc in self._docs]
         self._average = (sum(self._lengths) / len(self._lengths)) if self._docs else 0.0
         frequency: Counter[str] = Counter()
@@ -1835,7 +1951,7 @@ class _BM25:
         self._k1, self._b = k1, b
 
     def top(self, query: str, limit: int) -> list[int]:
-        terms = set(_TOKEN.findall(query.lower()))
+        terms = set(words_of(query, 2))
         scores: list[tuple[float, int]] = []
         for index, doc in enumerate(self._docs):
             score = 0.0
@@ -1851,18 +1967,6 @@ class _BM25:
                 scores.append((score, index))
         scores.sort(reverse=True)
         return [index for _, index in scores[:limit]]
-
-
-def _mark_unconfirmed(text: str, sentences: list[str]) -> str:
-    for sentence in sentences:
-        anchor = sentence[:80]
-        position = text.find(anchor)
-        if position == -1:
-            continue
-        end = text.find("\n", position)
-        end = len(text) if end == -1 else end
-        text = text[:end] + " *(not confirmed by its sources)*" + text[end:]
-    return text
 
 
 __all__ = ["Engine", "EngineResult", "Hooks"]

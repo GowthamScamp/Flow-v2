@@ -81,14 +81,17 @@ APP_RULES: tuple[AppRule, ...] = (
         "so Flow never types into them.",
         ("windowsterminal", "wt", "openconsole", "conhost", "cmd", "powershell",
          "pwsh", "powershell_ise", "wsl", "wslhost", "bash", "mintty",
-         "alacritty", "wezterm-gui", "putty"),
+         "alacritty", "wezterm-gui", "putty", "kitty", "conemu", "conemu64",
+         "cmder", "hyper", "tabby", "warp", "termius", "mobaxterm*", "securecrt",
+         "xshell"),
         ("Microsoft.WindowsTerminal",),
     ),
     AppRule(
         "refuse", "Password managers",
         "Password managers hold your secrets, so Flow never looks at or controls them.",
         ("1password", "keepass", "keepassxc", "bitwarden", "dashlane", "keeper*",
-         "lastpass*", "enpass", "roboform*", "robotaskbaricon"),
+         "lastpass*", "enpass", "roboform*", "robotaskbaricon", "nordpass",
+         "protonpass", "proton pass"),
         ("8bitSolutionsLLC.bitwardendesktop_",),
     ),
     AppRule(
@@ -135,14 +138,17 @@ APP_RULES: tuple[AppRule, ...] = (
         "ask", "Your browsers",
         "This is your own browser, signed in as you, so Flow asks before each step: "
         "use Flow's browser for websites.",
-        ("msedge", "chrome", "firefox", "brave", "opera", "vivaldi"),
+        ("msedge", "chrome", "firefox", "brave", "opera", "vivaldi", "chromium",
+         "librewolf", "waterfox", "zen", "arc", "iexplore"),
     ),
     AppRule(
         "ask", "Code editors",
         "Code editors contain terminals that can run any command, "
         "so Flow asks before each step.",
-        ("code", "cursor", "windsurf", "devenv", "idea64", "pycharm64",
-         "webstorm64", "rider64", "zed"),
+        ("code", "code - insiders", "vscodium", "cursor", "windsurf", "antigravity",
+         "kiro", "trae", "devenv", "idea64", "pycharm64", "webstorm64", "rider64",
+         "goland64", "clion64", "phpstorm64", "rubymine64", "rustrover64",
+         "studio64", "eclipse", "zed"),
     ),
 )
 # fmt: on

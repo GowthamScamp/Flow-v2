@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -34,6 +35,22 @@ class ProviderErrorDetails:
     status_code: int | None = None
     error_type: str | None = None
     provider_code: str | None = None
+
+
+def _replayable_arguments(value: str) -> str:
+    """A past call's arguments, as a provider will accept them again.
+
+    A call cut off by the output limit, or written wrongly by the model, has
+    arguments that are not a JSON object. Its tool result already says so, but
+    several providers answer 400 to a history that contains one, and the task
+    could then never be continued.
+    """
+
+    try:
+        parsed = json.loads(value)
+    except (TypeError, ValueError):
+        return "{}"
+    return value if isinstance(parsed, dict) else "{}"
 
 
 def json_object(value: str) -> dict[str, Any]:
@@ -143,7 +160,9 @@ def _wire_message(message: ChatMessage, ollama: bool) -> dict[str, Any]:
         for index, call in enumerate(message.tool_calls):
             function: dict[str, Any] = {
                 "name": call.name,
-                "arguments": json_object(call.arguments) if ollama else call.arguments,
+                "arguments": json_object(call.arguments)
+                if ollama
+                else _replayable_arguments(call.arguments),
             }
             if ollama:
                 function["index"] = index
@@ -197,7 +216,15 @@ class _AccumulatedCall:
 
 
 class ToolCallAccumulator:
-    """Accumulate streamed function names and JSON argument fragments by index."""
+    """Accumulate streamed function names and JSON argument fragments by index.
+
+    An index is not always enough to tell calls apart. Ollama sends each call
+    whole, and some models' calls all arrive as index 0, or with no index; some
+    upstreams behind OpenRouter do the same with fragments that carry their own
+    ids. Merged, two calls to one tool became a single call with the second's
+    arguments over the first's. So a slot is a wire index plus how many calls
+    have already been completed there.
+    """
 
     def __init__(
         self,
@@ -206,7 +233,9 @@ class ToolCallAccumulator:
         max_calls: int = 128,
         max_argument_chars: int = 2_000_000,
     ) -> None:
-        self._calls: dict[int, _AccumulatedCall] = {}
+        self._calls: dict[tuple[int, int], _AccumulatedCall] = {}
+        #: The slot each wire index is filling now.
+        self._open: dict[int, tuple[int, int]] = {}
         self._id_prefix = id_prefix
         self._max_calls = max(1, max_calls)
         self._max_argument_chars = max(1_024, max_argument_chars)
@@ -224,11 +253,16 @@ class ToolCallAccumulator:
                 index = int(raw_index) if raw_index is not None else position
             except (TypeError, ValueError):
                 index = position
-            if index not in self._calls and len(self._calls) >= self._max_calls:
-                raise ProviderProtocolError(
-                    "provider exceeded the streamed tool-call limit"
-                )
-            state = self._calls.setdefault(index, _AccumulatedCall())
+            slot = self._open.get(index)
+            if slot is None or self._starts_another(self._calls[slot], raw, function):
+                if len(self._calls) >= self._max_calls:
+                    raise ProviderProtocolError(
+                        "provider exceeded the streamed tool-call limit"
+                    )
+                slot = (index, 0 if slot is None else slot[1] + 1)
+                self._open[index] = slot
+                self._calls[slot] = _AccumulatedCall()
+            state = self._calls[slot]
             if raw.get("id"):
                 state.id = str(raw["id"])[:512]
             name = function.get("name")
@@ -256,6 +290,20 @@ class ToolCallAccumulator:
                 self._consume_arguments(len(fragment))
                 state.argument_fragments.append(fragment)
 
+    @staticmethod
+    def _starts_another(
+        state: _AccumulatedCall, raw: dict[str, Any], function: dict[str, Any]
+    ) -> bool:
+        """Whether this entry is a new call, not more of the one in its slot."""
+
+        if not function.get("name"):
+            return False
+        if isinstance(function.get("arguments"), dict):
+            # Whole arguments, not a fragment: the slot's call was whole too.
+            return state.argument_object is not None
+        call_id = raw.get("id")
+        return bool(call_id and state.id and str(call_id)[:512] != state.id)
+
     def _consume_arguments(self, amount: int) -> None:
         self._argument_chars += max(0, amount)
         if self._argument_chars > self._max_argument_chars:
@@ -265,7 +313,7 @@ class ToolCallAccumulator:
 
     def finish(self) -> list[ToolCall]:
         calls: list[ToolCall] = []
-        for index, state in sorted(self._calls.items()):
+        for (index, repeat), state in sorted(self._calls.items()):
             arguments = "".join(state.argument_fragments)
             if not arguments:
                 arguments = json.dumps(
@@ -273,12 +321,25 @@ class ToolCallAccumulator:
                 )
             calls.append(
                 ToolCall(
-                    id=state.id or f"{self._id_prefix}_{index + 1}",
+                    id=state.id
+                    or f"{self._id_prefix}_{index + 1}"
+                    + (f"_{repeat + 1}" if repeat else ""),
                     name=state.name,
                     arguments=arguments,
                 )
             )
         return calls
+
+
+#: How providers say a request does not fit the model's context window. None of
+#: them labels it for us through OpenRouter, so this one failure is recognised
+#: by its words; rate limits ("too many tokens per minute") must not match.
+_CONTEXT_LENGTH = re.compile(
+    r"maximum context length|context[ _]length[ _]exceeded|"
+    r"exceed\w*\b.{0,40}\bcontext (?:length|window|size)|"
+    r"\b(?:prompt|input) is too long\b|exceeds the maximum number of tokens",
+    re.IGNORECASE | re.DOTALL,
+)
 
 
 def provider_error_details(payload: Any, *, fallback: str) -> ProviderErrorDetails:
@@ -295,6 +356,7 @@ def provider_error_details(payload: Any, *, fallback: str) -> ProviderErrorDetai
     status_code: int | None = None
     error_type: str | None = None
     provider_code: str | None = None
+    upstream: Any = None
     if isinstance(payload, dict):
         error = payload.get("error")
         if isinstance(error, dict):
@@ -306,6 +368,9 @@ def provider_error_details(payload: Any, *, fallback: str) -> ProviderErrorDetai
             if isinstance(metadata, dict):
                 error_type = _bounded_label(metadata.get("error_type"))
                 provider_code = _bounded_label(metadata.get("provider_code"))
+                # The upstream's own words. Only what kind of failure they
+                # describe is taken from them, never the text itself.
+                upstream = metadata.get("raw")
             error_type = error_type or _bounded_label(error.get("error_type"))
             if status_code is None:
                 provider_code = provider_code or _bounded_label(raw_error_code)
@@ -318,6 +383,11 @@ def provider_error_details(payload: Any, *, fallback: str) -> ProviderErrorDetai
         )
         error_type = error_type or _bounded_label(payload.get("error_type"))
     result = (message or fallback).replace("\x00", "").strip()
+    if status_code in {None, 400, 413, 422} and any(
+        isinstance(text, str) and _CONTEXT_LENGTH.search(text[:8_000])
+        for text in (message, upstream)
+    ):
+        provider_code = "context_length_exceeded"
     return ProviderErrorDetails(
         message=result[:2_000],
         status_code=status_code,

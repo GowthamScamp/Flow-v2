@@ -11,9 +11,12 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import logging
 from dataclasses import dataclass, field
 
 from ..sandbox.base import BoundedText, Sandbox
+
+logger = logging.getLogger(__name__)
 
 #: More than this and something has probably gone wrong; they all use the machine.
 MAX_RUNNING = 3
@@ -96,11 +99,18 @@ async def _drain(
 ) -> None:
     # Being cancelled lands inside the stream's own wait, and its cleanup ends the
     # process and whatever that started.
-    async for chunk in sandbox.stream(
-        item.command, timeout_s=timeout_s, network=network
-    ):
-        if chunk.stream in {"stdout", "stderr"}:
-            item.output.append(chunk.text)
+    try:
+        async for chunk in sandbox.stream(
+            item.command, timeout_s=timeout_s, network=network
+        ):
+            if chunk.stream in {"stdout", "stderr"}:
+                item.output.append(chunk.text)
+    except Exception as exc:
+        # Nobody awaits this task: said in the output, where command_status shows
+        # it, or the command would look stopped for no reason.
+        logger.info("A background command could not be run", exc_info=True)
+        item.output.append(f"\n[it could not be run: {exc}]")
+        return
     result = sandbox.result_from_stream("", "")
     item.exit_code, item.timed_out = result.exit_code, result.timed_out
 

@@ -121,6 +121,7 @@ def test_a_miss_shows_the_closest_real_text() -> None:
 def test_nothing_alike_says_so() -> None:
     outcome = locate(SOURCE, "completely different content here", "x")
     assert isinstance(outcome, Missed)
+    assert "Nothing like it is in the file" in outcome.hint
 
 
 def test_only_whitespace_is_refused() -> None:

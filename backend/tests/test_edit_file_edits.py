@@ -74,7 +74,9 @@ async def test_edits_in_any_order_land_in_file_order(tmp_path: Path) -> None:
     )
 
     assert result.ok, result.error
-    assert "return 10" in (tmp_path / "a.py").read_text(encoding="utf-8")
+    assert (tmp_path / "a.py").read_text(encoding="utf-8") == SOURCE.replace(
+        "return 1", "return 10"
+    ).replace("return 2", "return 20")
 
 
 @pytest.mark.asyncio

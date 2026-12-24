@@ -18,7 +18,14 @@ class RedactingFilter(logging.Filter):
     """Preserve diagnostic tracebacks while removing credentials from their text."""
 
     def filter(self, record: logging.LogRecord) -> bool:
-        record.msg = redact_sensitive(record.getMessage(), limit=65_536)
+        try:
+            message = record.getMessage()
+        except Exception:
+            # Arguments that do not fit the format. The logging module reports
+            # that and goes on; raised from here, while the record is being
+            # made, it would break whatever was only trying to log.
+            message = f"{record.msg} {record.args!r}"
+        record.msg = redact_sensitive(message, limit=65_536)
         record.args = ()
         if record.exc_info:
             record.exc_text = str(

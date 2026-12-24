@@ -29,6 +29,7 @@ if TYPE_CHECKING:
 CONFIG_TTL_S = 5.0
 
 _MANAGER: McpManager | None = None
+_CONFIGS: _Configs | None = None
 _UNHOOK: Callable[[], None] | None = None
 
 
@@ -81,7 +82,7 @@ class _Configs:
 
     def __init__(self, service: SettingsService) -> None:
         self._service = service
-        self._read_at = 0.0
+        self._read_at = float("-inf")
         self._configs: list[ServerConfig] = []
 
     def __call__(self) -> list[ServerConfig]:
@@ -99,7 +100,7 @@ class _Configs:
         return self._configs
 
     def forget(self) -> None:
-        self._read_at = 0.0
+        self._read_at = float("-inf")
 
 
 def oauth_reference(server_id: str, secrets: SecretStore) -> str:
@@ -148,22 +149,39 @@ def get_mcp_manager(
     """The process's manager, made on first use. Nothing starts until a tool
     is called."""
 
-    global _MANAGER, _UNHOOK
+    global _MANAGER, _CONFIGS, _UNHOOK
     if _MANAGER is None:
+        from ..connectors import PREVIEWED
         from ..stop_all import register_stop_hook
 
+        _CONFIGS = _Configs(service)
         _MANAGER = McpManager(
-            _Configs(service), builtins=builtins, authorize=_authorizer(service)
+            _CONFIGS,
+            builtins=builtins,
+            previewed=PREVIEWED,
+            authorize=_authorizer(service),
         )
         _UNHOOK = register_stop_hook(_MANAGER.kill_all, name="mcp")
     return _MANAGER
 
 
+async def server_changed(server_id: str, *, stop: bool = False) -> None:
+    """Use what Settings now says of a server from the next call on, rather
+    than when the kept list is next read: a tool just set to Block must not run
+    a few seconds more. ``stop`` also ends its connection, for a server that
+    was removed, turned off, or signed in to again."""
+
+    if _CONFIGS is not None:
+        _CONFIGS.forget()
+    if stop and _MANAGER is not None:
+        await _MANAGER.stop(server_id)
+
+
 async def shutdown_mcp() -> None:
     """Stop every server, for the server's own shutdown."""
 
-    global _MANAGER, _UNHOOK
-    manager, _MANAGER = _MANAGER, None
+    global _MANAGER, _CONFIGS, _UNHOOK
+    manager, _MANAGER, _CONFIGS = _MANAGER, None, None
     if _UNHOOK is not None:
         _UNHOOK()
         _UNHOOK = None
@@ -175,6 +193,7 @@ __all__ = [
     "CONFIG_TTL_S",
     "get_mcp_manager",
     "oauth_reference",
+    "server_changed",
     "server_config",
     "shutdown_mcp",
 ]

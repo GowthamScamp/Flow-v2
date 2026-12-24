@@ -3,18 +3,33 @@
 from __future__ import annotations
 
 import logging
-from datetime import UTC
+from datetime import UTC, timedelta, timezone
 
 import httpx
 import pytest
 
-from app.connectors import base
+from app.connectors import (
+    CONNECTORS,
+    PREVIEWED,
+    api,
+    base,
+    builtin_servers,
+    connector_auth,
+    connector_server,
+)
+from app.connectors.oauth import TokenVault
 from app.connectors.text import CUT_NOTE
+from app.mcp.catalog import pin
+from app.mcp.manager import McpManager, PinnedTool, ServerConfig
+from app.tools.apps import UseToolTool
+from app.tools.base import ApprovalDecision, ApprovalRequest, ToolContext, ToolResult
 from tests.connectors.fakes import (
     CLIENT_ID,
     NEW_TOKEN,
     REFRESH,
     TOKEN,
+    Keeper,
+    Service,
     bearer,
     form,
     reply,
@@ -272,7 +287,170 @@ async def test_send_draft_refuses_a_message_that_is_not_a_draft() -> None:
     assert len(r.requests) == 1
 
 
+def _addresses(*names: str) -> list[dict[str, object]]:
+    return [{"emailAddress": {"address": f"{name}@example.com"}} for name in names]
+
+
+def _draft(**changes: object) -> dict[str, object]:
+    return {
+        "id": "draft-1",
+        "subject": "Lunch",
+        "isDraft": True,
+        "changeKey": "v1",
+        "toRecipients": _addresses("ana"),
+        "ccRecipients": _addresses("ben"),
+        "bccRecipients": _addresses("boss"),
+        "body": {"contentType": "text", "content": "At noon?"},
+        **changes,
+    }
+
+
+async def _send_with_approval(
+    *replies: httpx.Response, approve: bool = True
+) -> tuple[ToolResult, list[ApprovalRequest], list[httpx.Request]]:
+    """``send_draft`` as the model calls it: through use_tool and the user."""
+
+    keeper = Keeper()
+    # Not expired whatever the clock says: this path uses the real one.
+    TokenVault(keeper, "flow.connector.outlook").save(tokens(expires_at=None))
+    service = Service(*replies)
+    asked: list[ApprovalRequest] = []
+
+    async def user(request: ApprovalRequest) -> ApprovalDecision:
+        asked.append(request)
+        return ApprovalDecision(approved=approve)
+
+    config = ServerConfig(
+        id="outlook",
+        name="Outlook",
+        transport="builtin",
+        sending=True,
+        tools=tuple(PinnedTool(t, pin(t)) for t in CONNECTORS["outlook"].tools()),
+    )
+    async with service.client() as client:
+        manager = McpManager(
+            lambda: [config],
+            builtins=builtin_servers(
+                keeper, client_ids={"outlook": CLIENT_ID}, client=client
+            ),
+            previewed=PREVIEWED,
+        )
+        try:
+            result = await UseToolTool().execute(
+                {"name": "outlook__send_draft", "arguments": {"id": "draft-1"}},
+                ToolContext(mcp=manager, approve=user),
+            )
+        finally:
+            await manager.aclose()
+    return result, asked, service.requests
+
+
+@pytest.mark.asyncio
+async def test_the_approval_shows_everyone_a_draft_goes_to_before_it_is_sent() -> None:
+    result, asked, requests = await _send_with_approval(
+        reply(_draft()), reply(_draft()), reply(status=202)
+    )
+
+    [request] = asked
+    assert "To: ana@example.com" in request.detail
+    assert "Cc: ben@example.com" in request.detail
+    assert "Bcc: boss@example.com" in request.detail
+    assert "Subject: Lunch" in request.detail and "At noon?" in request.detail
+    assert "bccRecipients" in str(requests[0].url.params["$select"])
+    assert result.ok and requests[-1].url.path.endswith("/send")
+    assert "to ana@example.com; cc ben@example.com; bcc boss@example.com" in (
+        result.output or ""
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_draft_the_user_turns_down_is_not_sent() -> None:
+    result, asked, requests = await _send_with_approval(reply(_draft()), approve=False)
+
+    assert not result.ok and len(asked) == 1
+    assert [request.method for request in requests] == ["GET"]
+
+
+@pytest.mark.asyncio
+async def test_a_draft_changed_after_the_user_agreed_is_not_sent() -> None:
+    result, _, requests = await _send_with_approval(
+        reply(_draft()),
+        reply(_draft(changeKey="v2", bccRecipients=_addresses("boss", "press"))),
+    )
+
+    assert not result.ok and "changed after the user agreed" in (result.error or "")
+    assert [request.method for request in requests] == ["GET", "GET"]
+
+
+@pytest.mark.asyncio
+async def test_a_draft_that_cannot_be_shown_is_not_asked_about() -> None:
+    result, asked, requests = await _send_with_approval(
+        reply({"error": {"code": "ErrorItemNotFound"}}, 404)
+    )
+
+    assert not result.ok and "found nothing there" in (result.error or "")
+    assert asked == [] and len(requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_no_recipient_is_counted_away() -> None:
+    many = [f"person{number}" for number in range(12)]
+    async with rig("outlook", reply(_draft(bccRecipients=_addresses(*many)))) as r:
+        found = r.server.find("send_draft")
+        assert found is not None and found.preview is not None
+        shown = await found.preview({"id": "draft-1"})
+
+    assert all(f"{name}@example.com" in shown.text for name in many)
+    assert "others" not in shown.text
+
+
+@pytest.mark.asyncio
+async def test_a_draft_needs_someone_to_go_to_and_bcc_alone_is_enough() -> None:
+    nobody = _draft(toRecipients=[], ccRecipients=[], bccRecipients=[])
+    hidden = _draft(toRecipients=[], ccRecipients=[])
+    async with rig("outlook", reply(nobody), reply(hidden), reply(status=202)) as r:
+        refused = await r.call("send_draft", id="draft-1")
+        sent = await r.call("send_draft", id="draft-1")
+
+    assert refused.is_error and "no recipients" in refused.text
+    assert sent.text == "Sent 'Lunch' bcc boss@example.com."
+
+
+def test_every_tool_that_has_a_preview_is_known_to_have_one() -> None:
+    # The manager reads this list before it starts a connector's server.
+    has = {
+        (connector_id, item.tool.name)
+        for connector_id in CONNECTORS
+        for item in connector_server(
+            connector_id, connector_auth(connector_id, Keeper(), environ={})
+        ).tools
+        if item.preview is not None
+    }
+    assert has == PREVIEWED
+
+
+@pytest.mark.asyncio
+async def test_a_range_over_93_days_is_refused_without_a_request() -> None:
+    async with rig("outlook", reply({"value": []})) as r:
+        long = await r.call("list_events", start="2026-01-01", end="2026-04-04")
+        assert long.is_error and "93 days" in long.text and r.requests == []
+        longest = await r.call("list_events", start="2026-01-01", end="2026-04-03")
+
+    assert not longest.is_error and len(r.requests) == 1
+
+
 # ---- failures -----------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_reply_too_large_to_read_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(api, "MAX_REPLY_BYTES", 200)
+    async with rig("outlook", reply({"value": ["x" * 300]})) as r:
+        result = await r.call("search_mail", query="x")
+
+    assert result.is_error and "too large" in result.text
 
 
 @pytest.mark.asyncio
@@ -331,6 +509,8 @@ async def test_throttling_that_goes_on_stops_after_the_retries() -> None:
             "Outlook could not do that: BadRequest",
         ),
         (500, {"error": {"message": "boom"}}, "Outlook had a problem (HTTP 500)"),
+        (409, {"error": {"code": "Conflict"}}, "Outlook says it changed meanwhile"),
+        (412, {"error": {}}, "Outlook says it changed meanwhile. Try again."),
     ],
 )
 async def test_http_errors_become_plain_words(
@@ -357,6 +537,55 @@ async def test_timeouts_and_unreachable_networks_are_named() -> None:
 
     assert first.text == "Outlook did not answer in 20 s. Try again."
     assert second.text == "Flow could not reach Outlook (ConnectError)."
+
+
+@pytest.mark.asyncio
+async def test_a_send_that_got_no_answer_is_not_to_be_sent_again() -> None:
+    draft = {
+        "id": "d1",
+        "subject": "Hi",
+        "isDraft": True,
+        "toRecipients": [{"emailAddress": {"address": "ana@example.com"}}],
+    }
+
+    def slow(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("slow", request=request)
+
+    def dropped(request: httpx.Request) -> httpx.Response:
+        raise httpx.RemoteProtocolError("dropped", request=request)
+
+    for failure in (slow, dropped):
+        async with rig("outlook", reply(draft), failure) as r:
+            result = await r.call("send_draft", id="d1")
+
+        assert result.is_error and "Try again" not in result.text
+        assert "check in Outlook before doing it again" in result.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("hours", [-8, 0, 13])
+async def test_an_all_day_event_keeps_its_days_wherever_the_user_is(
+    hours: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(base, "LOCAL_TIMEZONE", timezone(timedelta(hours=hours)))
+    events = {
+        "value": [
+            {
+                "subject": title,
+                "isAllDay": True,
+                "start": {"dateTime": "2026-12-01T00:00:00.0000000"},
+                "end": {"dateTime": f"2026-12-{end}T00:00:00.0000000"},
+            }
+            for title, end in (("Holiday", "02"), ("Fair", "04"))
+        ]
+    }
+    async with rig("outlook", reply(events)) as r:
+        result = await r.call("list_events", start="2026-11-30", end="2026-12-05")
+
+    assert result.text.splitlines()[1:] == [
+        "Tue 01 Dec 2026 (all day) · Holiday",
+        "Tue 01 Dec 2026 to Thu 03 Dec 2026 (all day) · Fair",
+    ]
 
 
 # ---- signing in -----------------------------------------------------------------

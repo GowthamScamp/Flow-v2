@@ -10,6 +10,7 @@ searched, and leaves out binary files. Both stay inside the workspace jail.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import sys
 from collections.abc import Iterator
@@ -44,6 +45,44 @@ MAX_WALK_FILES = 50_000
 #: Looking further than this for a similar name costs more than the hint saves.
 _MAX_SUGGESTION_FILES = 5_000
 _MAX_SUGGESTIONS = 3
+
+
+_BRACES = re.compile(r"\{([^{}]*,[^{}]*)\}")
+_MAX_EXPANDED = 64
+
+
+def expand_braces(pattern: str) -> list[str]:
+    """``*.{ts,tsx}`` as ``*.ts`` and ``*.tsx``. Models write globs this way, and
+    gitignore's rules, which match them here, take the braces as they stand."""
+
+    waiting = [pattern]
+    plain: list[str] = []
+    while waiting:
+        item = waiting.pop(0)
+        found = _BRACES.search(item)
+        if found is None or len(waiting) + len(plain) >= _MAX_EXPANDED:
+            plain.append(item)
+            continue
+        waiting[:0] = [
+            item[: found.start()] + choice.strip() + item[found.end() :]
+            for choice in found[1].split(",")
+        ]
+    return plain
+
+
+def not_utf8(rel: str) -> str:
+    return (
+        f"{rel} is not UTF-8 text, so it was not changed: this tool would garble it. "
+        "To change it, convert it to UTF-8 first, or use a program that knows its "
+        "encoding."
+    )
+
+
+def cannot_replace(rel: str) -> str:
+    return (
+        f"{rel} could not be written: it is read-only, or another program has it "
+        "open. Ask the user to close it or make it writable, then try again."
+    )
 
 
 def ripgrep_binary() -> str | None:

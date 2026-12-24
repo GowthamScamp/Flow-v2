@@ -2,10 +2,22 @@
 
 from __future__ import annotations
 
+import asyncio
+from pathlib import Path
 from typing import Any, ClassVar
 
 from ...sandbox.jail import JailError, resolve_in_jail
 from ..base import Tool, ToolContext, ToolResult
+
+#: More than this says little, and crowds out what the model was doing.
+_MAX_ENTRIES = 1_000
+
+
+def _entries(path: Path) -> list[str]:
+    found = sorted(
+        (not entry.is_dir(), entry.name.lower(), entry.name) for entry in path.iterdir()
+    )
+    return [name if is_file else f"{name}/" for is_file, _, name in found]
 
 
 class ListDirTool(Tool):
@@ -36,8 +48,14 @@ class ListDirTool(Tool):
         if not path.is_dir():
             return ToolResult.failure(f"{rel} is not a directory.")
 
-        entries = sorted(path.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))
-        if not entries:
+        try:
+            lines = await asyncio.to_thread(_entries, path)
+        except OSError as exc:
+            return ToolResult.failure(f"could not list {rel}: {exc.strerror or exc}")
+        if not lines:
             return ToolResult.success("(empty directory)")
-        lines = [f"{e.name}/" if e.is_dir() else e.name for e in entries]
-        return ToolResult.success("\n".join(lines))
+        more = len(lines) - _MAX_ENTRIES
+        listing = "\n".join(lines[:_MAX_ENTRIES])
+        if more > 0:
+            listing += f"\n[{more:,} more entries; use glob to find one by name]"
+        return ToolResult.success(listing)

@@ -9,6 +9,7 @@ Local commands run with the user's own rights; only Docker isolates them. See
 | ------------------- | ------------------------------------------------------------------------------- |
 | `jail.py`           | Resolves a path against the workspace root and refuses anything that escapes it |
 | `protected.py`      | Paths in a workspace the agent may not write, or must ask about first           |
+| `git_reading.py`    | Reads a repository without running the programs its own settings name            |
 | `base.py`           | The sandbox interface                                                           |
 | `select.py`         | Docker when the daemon is reachable, else the local runner                      |
 | `local_sandbox.py`  | The local subprocess runner                                                     |

@@ -122,11 +122,37 @@ def _numeric_host(host: str) -> ipaddress.IPv4Address | None:
     return ipaddress.IPv4Address(value)
 
 
-def _public(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+#: IPv6 ranges whose last 32 bits are an IPv4 address the network goes on to:
+#: NAT64 (RFC 6052, 8215) and the old "compatible" and "translated" forms.
+_IPV4_AT_THE_END = tuple(
+    ipaddress.IPv6Network(text)
+    for text in ("64:ff9b::/96", "64:ff9b:1::/48", "::/96", "::ffff:0:0:0/96")
+)
+
+
+def _inside(address: ipaddress.IPv6Address) -> ipaddress.IPv4Address | None:
+    """The IPv4 address an IPv6 one stands for, when it stands for one."""
+
+    if address.teredo is not None:
+        return address.teredo[1]
+    found = address.ipv4_mapped or address.sixtofour
+    if found is None and any(address in network for network in _IPV4_AT_THE_END):
+        found = ipaddress.IPv4Address(int(address) & 0xFFFF_FFFF)
+    return found
+
+
+def is_public(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """Whether an address is on the internet: the one answer for the browser and
+    for research's page fetcher (tools/research/extract.py)."""
+
     if isinstance(address, ipaddress.IPv6Address):
-        mapped = address.ipv4_mapped or address.sixtofour
-        if mapped is not None:
-            return mapped.is_global
+        inside = _inside(address)
+        if inside is not None and (not inside.is_global or inside.is_multicast):
+            # ``64:ff9b::a00:1`` is 10.0.0.1 by another name.
+            return False
+        if address.is_site_local:
+            # IPv6's old private range, which Python counts as public.
+            return False
     return address.is_global and not address.is_multicast
 
 
@@ -182,7 +208,7 @@ def check_url_syntax(url: str, *, allowed_origins: Collection[str] = ()) -> str:
             "browser does not open."
         )
     address = _literal(host)
-    if address is not None and not _public(address):
+    if address is not None and not is_public(address):
         raise BlockedUrlError(
             f"{address} is not a public address, so Flow's browser does not open it."
         )
@@ -218,7 +244,7 @@ async def check_url(
             address = ipaddress.ip_address(value.split("%", 1)[0])
         except ValueError:
             raise BlockedUrlError(f"'{host}' resolved to something odd.") from None
-        if not _public(address):
+        if not is_public(address):
             raise BlockedUrlError(
                 f"'{host}' leads to {address}, which is not a public address, "
                 "so Flow's browser does not open it."
@@ -231,6 +257,7 @@ __all__ = [
     "check_url",
     "check_url_syntax",
     "host_of",
+    "is_public",
     "origin_of",
     "resolve_host",
 ]

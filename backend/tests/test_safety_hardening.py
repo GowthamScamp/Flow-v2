@@ -232,6 +232,13 @@ def test_subprocess_environment_scrubs_bare_key_and_pat_spellings():
     assert safe == benign
 
 
+def test_a_long_value_does_not_hold_up_every_command():
+    started = time.perf_counter()
+    for value in ("a." * 16_000, "http://" + ":" * 32_000):
+        assert scrubbed_environment({"LONG": value}) == {"LONG": value}
+    assert time.perf_counter() - started < 1.0
+
+
 def test_subprocess_environment_scrubs_proxy_userinfo_but_keeps_benign_proxies():
     safe = scrubbed_environment(
         {
@@ -415,8 +422,18 @@ async def test_redirect_to_private_host_is_revalidated(monkeypatch):
 async def test_streaming_byte_cap_aborts_early(monkeypatch):
     from app.tools.research import fetch_page as module
 
+    read: list[bytes] = []
+
+    class Counting(_StreamResponse):
+        async def aiter_bytes(self, chunk_size=None):
+            async for chunk in super().aiter_bytes(chunk_size):
+                read.append(chunk)
+                yield chunk
+
     _StreamingClient.requests = []
-    _StreamingClient.responses = [_StreamResponse(200, chunks=[b"abc", b"def"])]
+    _StreamingClient.responses = [
+        Counting(200, chunks=[b"abc", b"def", b"never-read"]),
+    ]
 
     async def safe(url):
         return validate_url(url)
@@ -426,6 +443,7 @@ async def test_streaming_byte_cap_aborts_early(monkeypatch):
     monkeypatch.setattr(module, "_MAX_BYTES", 5)
     with pytest.raises(module.ResponseTooLarge):
         await module._fetch_network("https://public.example/")
+    assert read == [b"abc", b"def"]
 
 
 @pytest.mark.asyncio

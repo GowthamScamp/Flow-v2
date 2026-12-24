@@ -24,10 +24,12 @@ _SECRET_NAMES = frozenset(
     {
         ".dockercfg",
         ".env",
+        ".envrc",
         ".git-credentials",
         ".htpasswd",
         ".netrc",
         ".npmrc",
+        ".pgpass",
         ".pypirc",
         "credentials.json",
         "id_dsa",
@@ -42,7 +44,7 @@ _SECRET_NAMES = frozenset(
     }
 )
 _SECRET_SUFFIXES = (".env", ".jks", ".key", ".keystore", ".p12", ".pem", ".pfx", ".ppk")
-_SECRET_DIRS = frozenset({".aws", ".azure", ".gnupg", ".ssh"})
+_SECRET_DIRS = frozenset({".aws", ".azure", ".gnupg", ".kube", ".ssh"})
 #: Templates for a ``.env`` file, written to be read and committed.
 _ENV_TEMPLATES = frozenset(
     {".env.defaults", ".env.dist", ".env.example", ".env.sample", ".env.template"}

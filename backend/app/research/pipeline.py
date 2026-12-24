@@ -48,7 +48,7 @@ from ..tools.registry import ToolRegistry
 from ..tools.research.notes import Note, NotesStore, Source, SourceMeta
 from ..usage import CallModel, CallPurpose, ModelCallRecord
 from . import prompts
-from .clock import RunClock, RunStopped, bounded
+from .clock import RunClock, RunStopped, bounded, run_stage
 from .engine import Engine, EngineResult, Role
 from .evidence import Evidence
 from .gate import Candidate, Reranker, tier_of
@@ -87,6 +87,9 @@ _VERDICTS: dict[str, Verdict] = {
 _FORMAT_ALIASES = {"brief": "chat"}
 #: The answer's text reaches the chat in pieces of this size.
 _STREAM_PIECE = 240
+#: How much of a file or page the user supplied is searched for the answer: a
+#: book. Its best sentences are chosen from all of it, not from its first pages.
+_USER_TEXT_CHARS = 500_000
 
 
 @dataclass
@@ -346,6 +349,7 @@ class ResearchPipeline:
         self._cancel = cancel or CancelToken()
         self._cost = 0.0
         self._user_sources = []
+        self._active_engine = None
         self.last_report = None
         task = asyncio.create_task(
             self._drive(message, resume, resume_notes), name="research-pipeline"
@@ -416,12 +420,20 @@ class ResearchPipeline:
             raise RunStopped
 
     def _record_incomplete(self, code: str) -> None:
-        notes = len(self._notes.run_notes())
-        summary = (
-            "Research stopped before the answer was written. "
-            f"{notes} evidence note{'s' if notes != 1 else ''} were collected and "
-            "are kept with this conversation; ask again to continue from them."
-        )
+        written = self._active_engine.so_far() if self._active_engine else ""
+        if written:
+            # The reader watched this being written; a reload must not lose it.
+            summary = (
+                f"{written}\n\n*Research stopped here, before the answer was finished.*"
+            )
+        else:
+            notes = len(self._notes.run_notes())
+            summary = (
+                "Research stopped before the answer was written. "
+                f"{notes} evidence note{' was' if notes == 1 else 's were'} "
+                "collected and kept with this task; ask again to continue from "
+                f"{'it' if notes == 1 else 'them'}."
+            )
         self._conversation.history.append(
             ChatMessage(
                 role="assistant", content=summary, incomplete=True, error_code=code
@@ -677,7 +689,7 @@ class ResearchPipeline:
         )
 
     def _ledger(self, notes: list[Note]) -> list[tuple[Evidence, Candidate]]:
-        """Earlier evidence in this conversation, as the engine's ledger."""
+        """Earlier evidence in this task, as the engine's ledger."""
 
         pairs: list[tuple[Evidence, Candidate]] = []
         for index, note in enumerate(notes, start=1):
@@ -727,7 +739,8 @@ class ResearchPipeline:
 
     async def _answer(self, text: str) -> None:
         history = [
-            message
+            # Files are named, not sent: this reply is about the words.
+            replace(message, content=display_text(message.content))
             for message in self._conversation.history[:-1]
             if message.role in {"user", "assistant"} and not message.tool_calls
         ][-12:]
@@ -778,7 +791,7 @@ class ResearchPipeline:
                     Candidate(
                         url=reference,
                         title=item.name,
-                        text=item.text[:20_000],
+                        text=item.text[:_USER_TEXT_CHARS],
                         origin="user",
                         tier="T1",
                     )
@@ -792,17 +805,16 @@ class ResearchPipeline:
                         "chars": len(item.text),
                     }
                 )
+        pages = await self._read_links(self._state.user_urls, clock)
         for url in self._state.user_urls:
-            self._check_cancel()
-            search_ends = self._config.preset.ends.get("search", 12.0)
-            text = await self.read_page(url, min(8.0, clock.until(search_ends)))
+            text = pages.get(url)
             page = self._notes.source_for(url)
             if text and page is not None:
                 candidates.append(
                     Candidate(
                         url=page.url,
                         title=page.title or url,
-                        text=text[:20_000],
+                        text=text[:_USER_TEXT_CHARS],
                         published=page.meta.published_at,
                         origin="user",
                         tier=tier_of(page.url),
@@ -836,6 +848,28 @@ class ResearchPipeline:
             if item["status"] != "read"
         ]
         return candidates, unread
+
+    async def _read_links(
+        self, urls: list[str], clock: RunClock
+    ) -> dict[str, str | None]:
+        """The pages the user named, read together: one after the other, a few
+        slow ones left the search no time. Stop ends the reading at once."""
+
+        pages: dict[str, str | None] = {}
+        if not urls:
+            return pages
+        search_ends = self._config.preset.ends.get("search", 12.0)
+
+        async def read(url: str) -> None:
+            pages[url] = await self.read_page(url, min(8.0, clock.until(search_ends)))
+
+        async def read_all() -> dict[str, str | None]:
+            await asyncio.gather(*(read(url) for url in urls))
+            return pages
+
+        return await run_stage(
+            clock, "links", search_ends, read_all, lambda: pages, self._cancel
+        )
 
     def _question_context(self, question: str) -> ToolContext:
         base = self._conversation.tool_context

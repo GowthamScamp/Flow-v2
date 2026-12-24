@@ -107,6 +107,11 @@ CONNECTORS: Mapping[str, ConnectorInfo] = {
 }
 
 
+#: The (connector, tool) pairs whose approval shows more than the arguments say:
+#: a draft's id is not who it goes to (api.py ``Api.tool`` ``preview``).
+PREVIEWED: frozenset[tuple[str, str]] = frozenset({("outlook", "send_draft")})
+
+
 @dataclass(frozen=True)
 class ConnectorStatus:
     """A connector's sign-in as Settings shows it."""
@@ -311,6 +316,7 @@ def _unsigned(connector_id: str) -> ConnectorAuth:
 
 __all__ = [
     "CONNECTORS",
+    "PREVIEWED",
     "ClientIds",
     "ConnectorInfo",
     "ConnectorStatus",

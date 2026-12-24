@@ -13,7 +13,9 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
+
+from .text import words
 
 Authority = Literal[
     "standard",
@@ -140,16 +142,21 @@ def _matches(host: str, domains: set[str]) -> bool:
 
 
 def normalize_url(url: str) -> str:
-    """One spelling per document: lower-case host, no www, fragment or trackers."""
+    """One spelling per document: lower-case host, no www, fragment or trackers.
+
+    For telling pages apart only. The address a reader opens, or a page is read
+    from, is ``plain_url``: a site can exist only at ``www.``, only over http,
+    or only with its closing slash."""
 
     try:
         parts = urlsplit(url.strip())
+        number = parts.port
     except ValueError:
         return url.strip()
     if parts.scheme.lower() not in {"http", "https"} or not parts.netloc:
         return url.strip()
     host = (parts.hostname or "").lower().removeprefix("www.")
-    port = f":{parts.port}" if parts.port and parts.port not in {80, 443} else ""
+    port = f":{number}" if number and number not in {80, 443} else ""
     query = urlencode(
         sorted(
             (key, value)
@@ -159,6 +166,28 @@ def normalize_url(url: str) -> str:
     )
     path = parts.path.rstrip("/") or "/"
     return urlunsplit(("https", host + port, path, query, ""))
+
+
+def plain_url(url: str) -> str:
+    """The address as it was found, without trackers or a place in the page."""
+
+    text = url.strip()
+    try:
+        parts = urlsplit(text)
+    except ValueError:
+        return text
+    if parts.scheme.lower() not in {"http", "https"} or not parts.netloc:
+        return text
+    query = "&".join(
+        item
+        for item in parts.query.split("&")
+        if item and not _TRACKING.match(item.split("=", 1)[0])
+    )
+    # "#/docs/x" is the page itself on a site that routes in the browser.
+    fragment = parts.fragment if parts.fragment.startswith(("/", "!")) else ""
+    address = urlunsplit((parts.scheme, parts.netloc, parts.path, query, fragment))
+    # A source is listed as <address>, so nothing in it may end that early.
+    return re.sub(r"[\s<>]", lambda match: quote(match.group(0)), address)
 
 
 def classify(url: str) -> Authority:
@@ -215,16 +244,13 @@ def recency_score(published: str | None, *, now: datetime | None = None) -> floa
     return math.pow(0.5, years / 5.0)
 
 
-_WORD = re.compile(r"[a-z0-9]{3,}")
-
-
 def relevance_score(question: str, text: str) -> float:
     """Share of the question's words that appear in the text, 0..1."""
 
-    wanted = set(_WORD.findall(question.lower()))
+    wanted = set(words(question))
     if not wanted:
         return 0.0
-    present = set(_WORD.findall(text.lower()))
+    present = set(words(text))
     return len(wanted & present) / len(wanted)
 
 

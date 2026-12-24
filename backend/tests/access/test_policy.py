@@ -229,6 +229,14 @@ def test_a_folder_grant_covers_what_is_inside_and_nothing_beside_it(
     assert grants.folder_level(tmp_path) is None
 
 
+def test_a_grant_for_a_whole_drive_covers_what_is_on_it(tmp_path: Path) -> None:
+    grants = Grants()
+
+    grants.grant_folder(tmp_path.anchor, "read", "task")
+
+    assert grants.folder_level(tmp_path / "x.txt") == "read"
+
+
 def test_a_folder_inside_a_granted_one_takes_the_stronger_grant(tmp_path: Path) -> None:
     inner = tmp_path / "a" / "b"
     inner.mkdir(parents=True)

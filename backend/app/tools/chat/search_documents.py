@@ -77,6 +77,11 @@ class SearchDocumentsTool(Tool):
                 "not contain anything on this topic."
             )
 
+        if ctx.taint is not None:
+            # Work: a file's words are not the user's (access/taint.py), as when
+            # office_read opens it. The library also keeps web pages.
+            for title in dict.fromkeys(hit.title for hit in hits):
+                ctx.taint.mark("file", title)
         lines = [f"{len(hits)} passage(s) from the document library:", ""]
         # One announcement per document, not per passage: five passages from one
         # handbook are one citation, and five chips saying the same thing would

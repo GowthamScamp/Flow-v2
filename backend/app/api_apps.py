@@ -921,7 +921,10 @@ async def sign_in_mcp_server(server_id: ServerId) -> McpSignIn:
             "Accept": "application/json, text/event-stream",
             "MCP-Protocol-Version": PROTOCOL_VERSION,
         }
-        kept = await oauth.token(None)
+        try:
+            kept = await oauth.token(None)
+        except SignInError as exc:
+            return McpSignIn(ok=False, message=str(exc))
         if kept:
             headers["Authorization"] = f"Bearer {kept}"
         probe = request(
@@ -960,6 +963,10 @@ async def sign_in_mcp_server(server_id: ServerId) -> McpSignIn:
         _SIGNING_IN.discard(record.id)
         with contextlib.suppress(Exception):
             await client.aclose()
+    from .mcp.runtime import server_changed
+
+    # A running connection still has the sign-in that stopped working.
+    await server_changed(record.id, stop=True)
     await _record_audit("mcp_server_signed_in", server=record.id)
     return McpSignIn(ok=True, message=f"Signed in to {record.name}.")
 
@@ -1008,6 +1015,9 @@ async def update_mcp_server(
             )
         except Exception as exc:
             raise _http_error(exc) from exc
+    from .mcp.runtime import server_changed
+
+    await server_changed(saved.id, stop=not saved.enabled)
     changes = {key: value for key, value in update.items() if key != "tools"}
     if request.permissions:
         changes["permissions"] = request.permissions
@@ -1077,6 +1087,9 @@ async def review_mcp_server(
             )
         except Exception as exc:
             raise _http_error(exc) from exc
+    from .mcp.runtime import server_changed
+
+    await server_changed(saved.id)
     await _record_audit(
         "mcp_tools_reviewed",
         server=saved.id,
@@ -1104,8 +1117,10 @@ async def delete_mcp_server(server_id: ServerId) -> Response:
         except Exception as exc:
             raise _http_error(exc) from exc
         _DISCOVERIES.pop(server_id, None)
-    from .mcp.runtime import oauth_reference
+    from .mcp.runtime import oauth_reference, server_changed
 
+    # Its process ends now, not when it would have been idle for a while.
+    await server_changed(server_id, stop=True)
     # Its secret values, and its sign-in when it had one.
     signed_in = oauth_reference(server_id, service.secrets)
     for reference in (*record.secret_env.values(), signed_in):
@@ -1295,6 +1310,12 @@ async def update_connector(
             view = await asyncio.to_thread(apply)
         except Exception as exc:
             raise _http_error(exc) from exc
+    from .mcp.runtime import server_changed
+
+    # Its app id is read when it starts, so a new one needs a new start.
+    await server_changed(
+        connector_id, stop=not view.enabled or request.client_id is not None
+    )
     await _record_audit(
         "connector_changed",
         connector=connector_id,

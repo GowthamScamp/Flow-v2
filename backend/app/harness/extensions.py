@@ -40,6 +40,9 @@ STATE_CHANGING = frozenset(
 #: Tools that may change files without saying which: what they ran could write
 #: anything (B-207).
 OPAQUE = frozenset({"run_command", "git", "command_status"})
+#: Tools that report on something still going on, so the same call is worth
+#: making again for as long as its answer moves on.
+POLLED = frozenset({"command_status"})
 
 #: How many times an answer cut off by the output limit is continued.
 MAX_CONTINUATIONS = 2
@@ -193,9 +196,12 @@ class RepeatGuard(Extension):
     def __init__(self, enabled: bool) -> None:
         self._enabled = enabled
         self._repeats: dict[str, int] = {}
+        #: What a polled call last answered.
+        self._answers: dict[str, str | None] = {}
 
     def start_turn(self, state: TurnState) -> None:
         self._repeats = {}
+        self._answers = {}
 
     def before_tool_call(
         self, state: TurnState, call: CallState
@@ -217,6 +223,16 @@ class RepeatGuard(Extension):
             # The workspace changed: the same read or test may now answer
             # differently.
             self._repeats.clear()
+        elif (
+            call.result is not None
+            and call.result.ok
+            and call.call.name in POLLED
+            and not call.repeated
+        ):
+            key = call_key(call.call.name, call.call.arguments)
+            if self._answers.get(key) != call.result.output:
+                self._answers[key] = call.result.output
+                self._repeats[key] = 1
 
 
 class PlanEvents(Extension):

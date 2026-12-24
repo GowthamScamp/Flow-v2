@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import logging
+import threading
+from collections import OrderedDict
+from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from ..audit import redact_sensitive
 from .models import (
@@ -37,17 +41,80 @@ class SettingsValidationError(ValueError):
     pass
 
 
+_ABSENT: Any = object()
+
+
+def _merge(base: Any, mine: Any, stored: Any) -> Any:
+    """What two edits of one value come to: each side keeps what it changed.
+
+    ``base`` is what both started from. Where both changed the same thing,
+    ``mine``, the later write, stands.
+    """
+
+    if mine == base:
+        return stored
+    if isinstance(mine, dict) and isinstance(stored, dict):
+        start = base if isinstance(base, dict) else {}
+        merged = {
+            key: _merge(
+                start.get(key, _ABSENT),
+                mine.get(key, _ABSENT),
+                stored.get(key, _ABSENT),
+            )
+            for key in [*stored, *(key for key in mine if key not in stored)]
+        }
+        return {key: value for key, value in merged.items() if value is not _ABSENT}
+    return mine
+
+
 class SettingsService:
     _QDRANT_SECRET_NAME = "qdrant_api_key"
+    #: How many past versions of the settings are remembered, to tell what a
+    #: write based on one of them really changed.
+    _VERSIONS = 64
 
     def __init__(self, store: SettingsStore, secrets: SecretStore) -> None:
         self.store = store
         self.secrets = secrets
+        self._saving = threading.RLock()
+        self._versions: OrderedDict[datetime, dict[str, Any]] = OrderedDict()
 
     # -- application settings ------------------------------------------
 
+    def _remember(self, stored: AppSettings) -> None:
+        with self._saving:
+            if stored.updated_at not in self._versions:
+                self._versions[stored.updated_at] = stored.model_dump(mode="json")
+            self._versions.move_to_end(stored.updated_at)
+            while len(self._versions) > self._VERSIONS:
+                self._versions.popitem(last=False)
+
+    def _over_newer(self, settings: AppSettings, stored: AppSettings) -> AppSettings:
+        """What a write made from an older copy changed, over what is stored now.
+
+        Settings are saved as one whole, and have several writers: the Settings
+        window, "Always allow" in a review, a second window. Saved as it came,
+        an older copy put everything else back: a tool just set to Deny was
+        allowed again by the next change of theme, and an "Always allow" could
+        undo the theme.
+        """
+
+        if settings.updated_at >= stored.updated_at:
+            return settings
+        base = self._versions.get(settings.updated_at)
+        if base is None:
+            # From before this process: nothing says what it meant to change.
+            settings.permissions = stored.permissions
+            return settings
+        return AppSettings.model_validate(
+            _merge(
+                base, settings.model_dump(mode="json"), stored.model_dump(mode="json")
+            )
+        )
+
     def get_settings(self) -> AppSettings:
         settings = self.store.get_settings()
+        self._remember(settings)
         ref = self.store.get_credential_ref(self._QDRANT_SECRET_NAME)
         try:
             configured = bool(ref and self.secrets.get(ref))
@@ -57,6 +124,19 @@ class SettingsService:
         return settings
 
     def save_settings(self, settings: AppSettings) -> AppSettings:
+        # The configured flag is derived from the secret store and cannot be
+        # forged by a REST client.
+        settings.memory.api_key_configured = False
+        with self._saving:
+            settings = self._over_newer(settings, self.store.get_settings())
+            self._check_selections(settings)
+            # Keep the legacy privacy toggle synchronized for old sessions
+            # during this release.
+            settings.privacy.vector_memory_enabled = settings.memory.enabled
+            self.store.save_settings(settings)
+        return self.get_settings()
+
+    def _check_selections(self, settings: AppSettings) -> None:
         if settings.selected_provider_id is not None:
             profile = self.store.get_provider(settings.selected_provider_id)
             if profile.archived or profile.kind not in ACTIVE_PROVIDER_KINDS:
@@ -67,13 +147,33 @@ class SettingsService:
             self.store.get_workspace(settings.selected_workspace_id)
         if settings.research.selected_search_profile_id is not None:
             self.store.get_search_profile(settings.research.selected_search_profile_id)
-        # The configured flag is derived from the secret store and cannot be
-        # forged by a REST client. Keep the legacy privacy toggle synchronized
-        # for old sessions during this release.
-        settings.memory.api_key_configured = False
-        settings.privacy.vector_memory_enabled = settings.memory.enabled
-        self.store.save_settings(settings)
-        return self.get_settings()
+
+    def _deselect(self, section: str | None, field: str, profile_id: str) -> None:
+        """Stop naming a profile that was deleted, or no later save is accepted."""
+
+        with self._saving:
+            settings = self.store.get_settings()
+            holder = getattr(settings, section) if section else settings
+            if getattr(holder, field) == profile_id:
+                setattr(holder, field, None)
+                self.store.save_settings(settings)
+
+    def _forget_secret(self, reference: str | None) -> None:
+        """Delete a credential nothing points to any more.
+
+        The profile is already saved or gone, so a credential manager that
+        refuses is logged, not raised: raised, a delete that had worked was
+        shown as a failure and the rest of it was skipped.
+        """
+
+        if not reference:
+            return
+        try:
+            self.secrets.delete(reference)
+        except SecretStoreError:
+            logging.getLogger(__name__).warning(
+                "Could not delete a credential that is no longer used", exc_info=True
+            )
 
     def update_memory_secret(self, request: MemorySecretUpdate) -> AppSettings:
         old_ref = self.store.get_credential_ref(self._QDRANT_SECRET_NAME)
@@ -88,8 +188,8 @@ class SettingsService:
             if new_ref and new_ref != old_ref:
                 self.secrets.delete(new_ref)
             raise
-        if old_ref and old_ref != new_ref:
-            self.secrets.delete(old_ref)
+        if old_ref != new_ref:
+            self._forget_secret(old_ref)
         return self.get_settings()
 
     def resolve_memory_secret(self) -> str | None:
@@ -227,8 +327,8 @@ class SettingsService:
             if new_ref and new_ref != old_ref:
                 self.secrets.delete(new_ref)
             raise
-        if old_ref and old_ref != new_ref:
-            self.secrets.delete(old_ref)
+        if old_ref != new_ref:
+            self._forget_secret(old_ref)
         return self._public(saved)
 
     def record_model_metadata(
@@ -264,12 +364,10 @@ class SettingsService:
 
     def delete_provider(self, provider_id: str) -> ProviderProfilePublic:
         deleted = self.store.delete_provider(provider_id)
-        if deleted.secret_ref:
-            self.secrets.delete(deleted.secret_ref)
-        settings = self.store.get_settings()
-        if settings.selected_provider_id == provider_id:
-            settings.selected_provider_id = None
-            self.store.save_settings(settings)
+        self._deselect(None, "selected_provider_id", provider_id)
+        self._deselect("agent", "compaction_provider_id", provider_id)
+        self._deselect("research", "worker_provider_id", provider_id)
+        self._forget_secret(deleted.secret_ref)
         return ProviderProfilePublic.from_profile(deleted, credential_available=False)
 
     def attach_environment_secret(
@@ -281,8 +379,8 @@ class SettingsService:
         old_ref = profile.secret_ref
         profile.secret_ref = EnvironmentSecretStore.reference(variable_name)
         saved = self.store.save_provider(profile)
-        if old_ref and old_ref != saved.secret_ref:
-            self.secrets.delete(old_ref)
+        if old_ref != saved.secret_ref:
+            self._forget_secret(old_ref)
         return self._public(saved)
 
     def resolve_provider_secret(
@@ -406,18 +504,14 @@ class SettingsService:
             if new_ref and new_ref != old_ref:
                 self.secrets.delete(new_ref)
             raise
-        if old_ref and old_ref != new_ref:
-            self.secrets.delete(old_ref)
+        if old_ref != new_ref:
+            self._forget_secret(old_ref)
         return self._search_public(saved)
 
     def delete_search_profile(self, profile_id: str) -> SearchProfilePublic:
         deleted = self.store.delete_search_profile(profile_id)
-        if deleted.secret_ref:
-            self.secrets.delete(deleted.secret_ref)
-        settings = self.store.get_settings()
-        if settings.research.selected_search_profile_id == profile_id:
-            settings.research.selected_search_profile_id = None
-            self.store.save_settings(settings)
+        self._deselect("research", "selected_search_profile_id", profile_id)
+        self._forget_secret(deleted.secret_ref)
         return SearchProfilePublic.from_profile(deleted, credential_available=False)
 
     def attach_search_environment_secret(
@@ -434,8 +528,8 @@ class SettingsService:
         old_ref = profile.secret_ref
         profile.secret_ref = EnvironmentSecretStore.reference(variable_name)
         saved = self.store.save_search_profile(profile)
-        if old_ref and old_ref != saved.secret_ref:
-            self.secrets.delete(old_ref)
+        if old_ref != saved.secret_ref:
+            self._forget_secret(old_ref)
         return self._search_public(saved)
 
     def resolve_search_secret(self, profile_or_id: SearchProfile | str) -> str | None:
@@ -494,10 +588,7 @@ class SettingsService:
 
     def delete_workspace(self, workspace_id: str) -> WorkspaceProfile:
         deleted = self.store.delete_workspace(workspace_id)
-        settings = self.store.get_settings()
-        if settings.selected_workspace_id == workspace_id:
-            settings.selected_workspace_id = None
-            self.store.save_settings(settings)
+        self._deselect(None, "selected_workspace_id", workspace_id)
         return deleted
 
     def _public(self, profile: ProviderProfile) -> ProviderProfilePublic:

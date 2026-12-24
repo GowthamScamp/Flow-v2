@@ -87,11 +87,15 @@ def test_settings_upgrade_backup_preserves_wal_data(tmp_path):
 def test_backup_rotation_keeps_latest_five_per_database(tmp_path):
     path = tmp_path / "settings.db"
     SettingsStore(path)
+    made: list[str] = []
     for _ in range(7):
         with closing(sqlite3.connect(path)) as conn, conn:
             conn.execute("PRAGMA user_version = 9")
         SettingsStore(path)
-    assert len(list((tmp_path / "backups").glob("settings-v9-*.db"))) == 5
+        now = {item.name for item in (tmp_path / "backups").glob("settings-v9-*.db")}
+        [newest] = now - set(made)
+        made.append(newest)
+    assert sorted(now) == sorted(made[-5:]), "the newest five, not any five"
 
 
 @pytest.mark.parametrize("kind", ["transcript", "settings"])

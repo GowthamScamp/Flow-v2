@@ -48,6 +48,10 @@ def _png(width: int = 4, height: int = 4, mode: str = "RGB") -> bytes:
     return out.getvalue()
 
 
+async def _allowed() -> bool:
+    return True
+
+
 def _shot(name: str, text: str, *data: str) -> ChatMessage:
     return ChatMessage(
         role="tool",
@@ -234,7 +238,9 @@ async def test_a_tools_image_is_kept_as_an_attachment_and_resolved_bare(
     tool = ChatMessage(
         role="tool", content=tool_content("Hi.", (image_id,)), tool_call_id="1"
     )
-    [seen] = await service.resolver(vision=True, pdf=None)([tool])
+    [seen] = await service.resolver(vision=True, pdf=None, may_send_screens=_allowed)(
+        [tool]
+    )
     assert isinstance(seen.content, list)
     assert seen.content[0] == TextPart(text="Hi.")
     image = seen.content[1]
@@ -243,7 +249,9 @@ async def test_a_tools_image_is_kept_as_an_attachment_and_resolved_bare(
     # No "Attached file" label: the tool's own text says what it shows.
     assert len(seen.content) == 2
 
-    [blind] = await service.resolver(vision=False, pdf=None)([tool])
+    [blind] = await service.resolver(vision=False, pdf=None, may_send_screens=_allowed)(
+        [tool]
+    )
     assert blind.content == [TextPart(text="Hi."), TextPart(text=TOOL_IMAGE_NOTE)]
 
 
@@ -310,6 +318,13 @@ def test_a_small_one_is_never_enlarged_and_transparency_goes_on_white() -> None:
     assert (width, height) == (40, 20)
     with Image.open(io.BytesIO(data)) as image:
         assert image.mode == "RGB"
+        # Half see-through (10, 20, 30) over white; over black it would be dark.
+        pixel = image.getpixel((20, 10))
+        assert isinstance(pixel, tuple)
+        assert all(
+            abs(seen - wanted) <= 6
+            for seen, wanted in zip(pixel, (132, 137, 142), strict=True)
+        ), pixel
 
 
 def test_bytes_that_are_not_an_image_are_refused() -> None:

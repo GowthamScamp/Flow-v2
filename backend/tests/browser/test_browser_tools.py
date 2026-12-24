@@ -14,6 +14,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from app.access.grants import Grants
 from app.access.limits import ActionBudget
 from app.access.taint import Taint
@@ -33,7 +35,7 @@ from app.tools.browser import (
 )
 
 from .fake_cdp import NO_REPLY
-from .fake_page import Rig, Site, shop_site
+from .fake_page import SESSION, TARGET, El, Rig, Site, shop_site
 
 SHOP = "https://shop.example.com/"
 BACKEND = Path(__file__).resolve().parents[2]
@@ -147,6 +149,49 @@ async def test_a_password_field_without_take_over_is_simply_refused(rig: Rig) ->
     assert rig.page.inserted == [] and not rig.cdp.sent("Input.dispatchMouseEvent")
 
 
+async def test_a_code_field_is_a_password_field_whatever_its_type_says(
+    rig: Rig,
+) -> None:
+    # Sites ask for one-time codes in plain text boxes.
+    rig.page.sites[SHOP] = Site(
+        "Check", elements=[El(21, "textbox", "One-time code", tag="input")]
+    )
+    ctx = _ctx(rig, Approvals(ApprovalDecision(approved=True)))
+    await BrowserOpenTool().execute({"url": SHOP}, ctx)
+
+    typed = await _act(ctx, ref="e21", action="type", text="123456")
+    pressed = await _act(ctx, ref="e21", action="press", text="1")
+
+    assert not typed.ok and "never types into a password" in (typed.error or "")
+    assert not pressed.ok
+    assert rig.page.inserted == [] and not rig.cdp.sent("Input.dispatchKeyEvent")
+
+
+async def test_system_keys_are_refused_without_asking(rig: Rig) -> None:
+    approvals = Approvals()
+    ctx = await _opened(rig, approvals)
+
+    result = await _act(ctx, action="press", text="Ctrl+Shift+Esc")
+
+    assert not result.ok and ctx.current_decision == "denied"
+    assert approvals.requests == [] and not rig.cdp.sent("Input.dispatchKeyEvent")
+
+
+async def test_a_redirect_to_a_private_address_says_what_was_refused(rig: Rig) -> None:
+    async def redirected(params: dict[str, object], session: str | None) -> dict:
+        request = {"requestId": "r1", "request": {"url": "http://router.test/"}}
+        await rig.cdp.emit("Fetch.requestPaused", request, SESSION)
+        await rig.until("Fetch.failRequest")
+        return {"frameId": TARGET, "errorText": "net::ERR_BLOCKED_BY_CLIENT"}
+
+    rig.cdp.handlers["Page.navigate"] = redirected
+    ctx = _ctx(rig)
+
+    result = await BrowserOpenTool().execute({"url": "https://example.com/"}, ctx)
+
+    assert not result.ok and "http://router.test/" in (result.error or "")
+
+
 async def test_a_consequential_click_always_asks(rig: Rig) -> None:
     approvals = Approvals(ApprovalDecision(approved=False, note="not yet"))
     ctx = await _opened(rig, approvals)
@@ -237,6 +282,60 @@ async def test_scrolling_and_going_back_need_no_answer(rig: Rig) -> None:
     assert back.details is not None
     assert back.details["navigated_to"] == "https://example.com/"
     assert "Went back" in (back.output or "")
+
+
+async def test_no_answer_is_told_apart_from_no(rig: Rig) -> None:
+    approvals = Approvals(ApprovalDecision(approved=False, timed_out=True))
+    ctx = await _opened(rig, approvals)
+
+    result = await _act(ctx, ref="e15", action="click")
+
+    assert not result.ok and "No answer came" in (result.error or "")
+    assert ctx.current_decision == "timed_out"
+    assert not rig.cdp.sent("Input.dispatchMouseEvent")
+
+
+@pytest.mark.parametrize(
+    ("step", "says"),
+    [
+        ({"action": "hover", "ref": "e18"}, "action must be one of"),
+        ({"action": "type", "ref": "e12"}, "needs text"),
+        ({"action": "press", "ref": "e12"}, "needs text"),
+        ({"action": "type", "ref": "e12", "text": "x" * 10_001}, "too long"),
+        ({"action": "scroll", "text": "sideways"}, "up, down, top or bottom"),
+        ({"action": "select", "ref": "e17", "text": "huge"}, "Small, Large"),
+    ],
+)
+async def test_a_step_that_cannot_be_done_says_what_would_do(
+    rig: Rig, step: dict[str, object], says: str
+) -> None:
+    ctx = await _opened(rig)
+
+    result = await _act(ctx, **step)
+
+    assert not result.ok and says in (result.error or "")
+    assert rig.page.inserted == [] and rig.page.selected == []
+
+
+async def test_back_with_nowhere_to_go_is_not_reported_as_done(rig: Rig) -> None:
+    ctx = await _opened(rig)
+    rig.page.history = [SHOP]
+
+    result = await _act(ctx, action="back")
+
+    assert not result.ok and "no earlier page" in (result.error or "")
+
+
+async def test_every_reading_of_a_page_taints_the_chat(rig: Rig) -> None:
+    ctx = await _opened(rig)
+
+    ctx.taint = Taint()
+    await BrowserLookTool().execute({}, ctx)
+    looked = ctx.taint.sources
+    ctx.taint = Taint()
+    await _act(ctx, ref="e18", action="click")
+
+    assert looked == ctx.taint.sources == [("page", SHOP)]
 
 
 async def test_a_stale_ref_says_to_look_again(rig: Rig) -> None:
@@ -384,3 +483,50 @@ def test_importing_the_tools_loads_no_browser() -> None:
     )
 
     assert json.loads(result.stdout.strip().splitlines()[-1]) == []
+
+
+# ---- two tasks at once ------------------------------------------------------------
+
+
+async def test_two_tasks_browsing_at_once_do_not_touch_each_others_page(
+    rig: Rig,
+) -> None:
+    bank = "https://example.com/bank"
+    rig.page.sites[SHOP] = shop_site()
+    # The browser numbers both sites' elements the same way.
+    rig.page.sites[bank] = Site(
+        title="Bank", elements=[El(18, "button", "Close my account")]
+    )
+    first, second = _ctx(rig, session_id="task-1"), _ctx(rig, session_id="task-2")
+
+    opened = await BrowserOpenTool().execute({"url": SHOP}, first)
+    other = await BrowserOpenTool().execute({"url": bank}, second)
+    looked = await BrowserLookTool().execute({}, first)
+    acted = await _act(first, ref="e18", action="click")
+
+    assert opened.ok and other.ok and looked.ok and acted.ok
+    assert "Close my account" not in f"{looked.output}{acted.output}"
+    clicks = rig.cdp.sent("Input.dispatchMouseEvent")
+    assert clicks and {call.session_id for call in clicks} == {SESSION}
+    # The first task's ref means nothing in the second's page.
+    foreign = await _act(second, ref="e18", action="click")
+    assert not foreign.ok and "browser_look" in (foreign.error or "")
+    assert len(rig.cdp.sent("Input.dispatchMouseEvent")) == len(clicks)
+
+
+async def test_taking_over_shows_the_page_of_the_task_that_asked(rig: Rig) -> None:
+    answer = Approvals(ApprovalDecision(approved=False, take_over=True))
+    rig.page.sites[SHOP] = shop_site()
+    first = _ctx(rig, answer, session_id="task-1")
+    second = _ctx(rig, session_id="task-2")
+    await BrowserOpenTool().execute({"url": SHOP}, first)
+    await BrowserOpenTool().execute({"url": SHOP}, second)
+
+    result = await _act(first, ref="e13", action="type", text="x")
+
+    assert result.terminate and rig.page.to_front == 1
+    # The run has ended while the user signs in; another task goes on, and the
+    # page is still there when this one comes back to it.
+    await BrowserOpenTool().execute({"url": "https://example.com/"}, second)
+    back = await BrowserLookTool().execute({}, first)
+    assert back.ok and SHOP in (back.output or "")

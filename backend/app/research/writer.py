@@ -16,6 +16,7 @@ from typing import Literal
 from . import prompts
 from .evidence import Evidence, numbers_in
 from .gate import TIER_LABEL
+from .text import OTHER_SENTENCE_ENDS
 
 OutputFormat = Literal["chat", "detailed", "comparison", "literature", "fact_check"]
 OUTPUT_FORMATS: tuple[OutputFormat, ...] = (
@@ -220,7 +221,7 @@ class CitationStream:
 
 # -- checking (S5 / D9) ---------------------------------------------------------
 
-_SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9*\[(])|\n+")
+_SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9*\[(])|\n+|" + OTHER_SENTENCE_ENDS)
 _TIME_SENSITIVE = re.compile(
     r"\b(currently|now|latest|today|recent(ly)?|this year|as of|so far|to date|"
     r"price|costs?|ranked?|record|population)\b",
@@ -309,6 +310,27 @@ def check(draft: str, ledger: list[Evidence]) -> Check:
     return result
 
 
+def mark(draft: str, sentences: list[str], note: str) -> str:
+    """``draft`` with ``note`` after each of ``sentences`` (as ``check`` reports
+    them, without their tags): after the sentence itself, not after whatever
+    else its paragraph goes on to say."""
+
+    wanted = set(sentences)
+    if not wanted:
+        return draft
+    out: list[str] = []
+    start = 0
+    for end in [*_SENTENCE.finditer(draft), None]:
+        piece = draft[start : end.start() if end else len(draft)]
+        out.append(piece)
+        if _plain(piece.strip()) in wanted:
+            out.append(note)
+        if end is not None:
+            out.append(end.group(0))
+            start = end.end()
+    return "".join(out)
+
+
 def check_note(found: Check, unconfirmed: int = 0) -> str:
     """The sentence the answer ends with about how it was checked."""
 
@@ -342,6 +364,7 @@ __all__ = [
     "check_note",
     "cite",
     "ledger_text",
+    "mark",
     "shape",
     "source_numbers",
 ]

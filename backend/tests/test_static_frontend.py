@@ -84,15 +84,33 @@ def test_unknown_api_path_is_a_json_404_not_the_shell():
 
 
 @needs_frontend
-def test_path_traversal_cannot_escape_the_bundle():
+@pytest.mark.parametrize(
+    "path",
+    [
+        # Encoded, or the client folds the dots away and never sends them.
+        "/..%2Fpackage.json",
+        "/%2e%2e%2Fpackage.json",
+        "/assets%2F..%2F..%2Fpackage.json",
+        "/..%5Cpackage.json",
+        "/assets/..%2F..%2Fpackage.json",
+    ],
+)
+def test_path_traversal_cannot_escape_the_bundle(path):
     """The catch-all takes a user-controlled path; walking out of the frontend
     directory must be impossible."""
-    res = TestClient(app).get("/../../backend/app/config.py")
-    assert res.status_code == 200
-    # Whatever normalization the client/server applied, the response is the shell
-    # — never file contents from outside the bundle.
-    assert "ANTHROPIC_API_KEY" not in res.text
-    assert "<!doctype html>" in res.text.lower()
+    from app.main import _FRONTEND
+
+    outside = _FRONTEND.parent / "package.json"
+    if not outside.is_file():
+        pytest.skip("the served page has no package.json beside it here")
+
+    res = TestClient(app).get(path)
+
+    # The shell, or no such asset: never the file one level up.
+    assert '"dependencies"' not in res.text
+    if res.status_code != 404:
+        assert res.status_code == 200
+        assert "<!doctype html>" in res.text.lower()
 
 
 @needs_frontend

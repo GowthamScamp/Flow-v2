@@ -34,6 +34,7 @@ from .http_limits import IDENTITY_ENCODING, iter_bounded_utf8_lines, read_bounde
 from .http_utils import (
     ProviderProtocolError,
     ToolCallAccumulator,
+    provider_error_details,
     provider_error_message,
     to_openai_messages,
     to_openai_tools,
@@ -104,6 +105,10 @@ class OllamaClient:
         self._client = client or httpx.AsyncClient(
             timeout=httpx.Timeout(timeout, connect=min(timeout, 10.0)),
             follow_redirects=False,
+            # Ollama is always on this computer. Windows' proxy setting has no
+            # exception for that which httpx can read, so behind a company
+            # proxy every request to it went to the proxy and failed.
+            trust_env=False,
         )
 
     async def aclose(self) -> None:
@@ -247,6 +252,9 @@ class OllamaClient:
                 self._url("/api/pull"),
                 json={"model": selected, "stream": True},
                 headers=self._headers("application/x-ndjson"),
+                # Silent while it checks a finished download, which takes
+                # minutes for a large model on a slow disk.
+                timeout=httpx.Timeout(self._stream_timeout, connect=10.0),
             ) as response:
                 if response.status_code >= 400:
                     body = await _bounded_response_json(response)
@@ -432,15 +440,16 @@ class OllamaClient:
         ) as response:
             if response.status_code >= 400:
                 body = await _bounded_response_json(response)
-                error_message = provider_error_message(
+                details = provider_error_details(
                     body, fallback=f"Ollama returned HTTP {response.status_code}"
                 )
+                error_message = details.message
                 code = (
                     "model_missing" if response.status_code == 404 else "ollama_error"
                 )
                 raise ProviderConnectionError(
                     error_message,
-                    kind=failure_kind(response.status_code),
+                    kind=failure_kind(response.status_code, details.provider_code),
                     provider_message=error_message,
                     code=code,
                     retryable=retryable_response(response.status_code),
@@ -646,6 +655,14 @@ class OllamaClient:
             )
         if isinstance(exc, (TimeoutError, httpx.TimeoutException)):
             return f"Ollama timed out at {self._base_url}."
+        if isinstance(exc, httpx.TransportError):
+            # Its own text is empty or about sockets. Ollama closing in the
+            # middle of an answer is nearly always the model being killed.
+            return (
+                "Ollama closed the connection before it finished. The model may "
+                "have run out of memory: send the message again, or choose a "
+                "smaller model."
+            )
         return f"Ollama request failed: {str(exc)[:1_500]}"
 
 

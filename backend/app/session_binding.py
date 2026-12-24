@@ -15,6 +15,12 @@ from .services import get_settings_service
 from .settings import permission_preset
 
 
+def item_noun(mode: str | None) -> str:
+    """What the window calls one of a mode's items: Code has sessions, Work tasks."""
+
+    return "session" if mode in ("coding", "skeleton") else "task"
+
+
 def session_snapshots(request: SessionCreate | SessionPatch) -> dict[str, Any]:
     service = get_settings_service()
     app_settings = service.get_settings()

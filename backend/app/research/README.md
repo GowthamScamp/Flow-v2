@@ -17,6 +17,7 @@ and writes a sectioned report. The clock is only a ceiling for a slow local mode
 | `evidence.py`  | Evidence as a ledger of claims tied to numbered sentences                        |
 | `writer.py`    | Writing with `[E#]` tags mapped to citations, and the check of numbers and dates |
 | `verify.py`    | Splits a report into cited claims for the citation index and the eval            |
+| `text.py`      | Words and sentences in any language, for ranking and quoting without a model     |
 | `quality.py`   | Source quality: URL identity, authority, recency and rank                        |
 | `sources.py`   | The user's site and date rules for one run                                       |
 | `scholarly.py` | Key-free sources: arXiv, OpenAlex, Semantic Scholar and Wikipedia                |

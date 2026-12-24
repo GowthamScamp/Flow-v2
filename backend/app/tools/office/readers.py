@@ -15,15 +15,18 @@ from __future__ import annotations
 
 import asyncio
 import io
+from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any
 
 from .files import MAX_FILE_BYTES, OfficeFileError, check_package
-from .formats import OfficeKind, office_module
+from .formats import MissingPackage, OfficeKind, office_module
 from .markdown import one_line, table_row, table_rule
 
 if TYPE_CHECKING:
     from docx.table import Table
+    from docx.text.hyperlink import Hyperlink
     from docx.text.paragraph import Paragraph
+    from docx.text.run import Run
 
 #: The most rows one sheet gives; the rest are left out and say so.
 MAX_SHEET_ROWS = 5_000
@@ -36,7 +39,13 @@ async def read_lines(kind: OfficeKind, data: bytes) -> tuple[list[str], str]:
         return await _pdf_lines(data)
     check_package(data)
     reader = {"docx": docx_lines, "xlsx": xlsx_lines, "pptx": pptx_lines}[kind]
-    return await asyncio.to_thread(reader, data)
+    try:
+        return await asyncio.to_thread(reader, data)
+    except (OfficeFileError, MissingPackage):
+        raise
+    except Exception as exc:
+        # A part of the file the library stumbles on after opening it.
+        raise OfficeFileError(f"part of it could not be read ({exc})") from exc
 
 
 # -- Word ----------------------------------------------------------------------
@@ -55,7 +64,7 @@ def docx_lines(data: bytes) -> tuple[list[str], str]:
         ) from exc
     lines: list[str] = []
     tables = 0
-    for block in document.iter_inner_content():
+    for block in _blocks(document.element.body, document):
         if isinstance(block, Paragraph):
             line = paragraph_line(block)
             if line or (lines and lines[-1]):
@@ -72,6 +81,49 @@ def docx_lines(data: bytes) -> tuple[list[str], str]:
     return lines, about
 
 
+def _tag(element: Any) -> str:
+    return str(element.tag).rpartition("}")[2]
+
+
+def _blocks(parent: Any, document: Any) -> Iterator[Paragraph | Table]:
+    """The document's paragraphs and tables in order, those in content controls
+    too. python-docx passes over those, so a form's filled-in fields, a cover
+    page or a table of contents was missing with nothing said."""
+
+    from docx.table import Table
+    from docx.text.paragraph import Paragraph
+
+    for child in parent.iterchildren():
+        tag = _tag(child)
+        if tag == "p":
+            yield Paragraph(child, document)
+        elif tag == "tbl":
+            yield Table(child, document)
+        elif tag in ("sdt", "sdtContent"):
+            yield from _blocks(child, document)
+
+
+#: What may stand between a paragraph and its text: a content control, or text
+#: added while changes were being tracked. What was deleted then is left out.
+_INSIDE_PARAGRAPH = frozenset(
+    {"sdt", "sdtContent", "ins", "moveTo", "smartTag", "customXml"}
+)
+
+
+def _inline(parent: Any, paragraph: Paragraph) -> Iterator[Run | Hyperlink]:
+    from docx.text.hyperlink import Hyperlink
+    from docx.text.run import Run
+
+    for child in parent.iterchildren():
+        tag = _tag(child)
+        if tag == "r":
+            yield Run(child, paragraph)
+        elif tag == "hyperlink":
+            yield Hyperlink(child, paragraph)
+        elif tag in _INSIDE_PARAGRAPH:
+            yield from _inline(child, paragraph)
+
+
 def _runs_markdown(paragraph: Paragraph) -> str:
     """The paragraph's text with **bold**, *italic* and [links](url)."""
 
@@ -79,7 +131,7 @@ def _runs_markdown(paragraph: Paragraph) -> str:
     from docx.text.run import Run
 
     pieces: list[tuple[str, bool, bool]] = []
-    for item in paragraph.iter_inner_content():
+    for item in _inline(paragraph._p, paragraph):
         if isinstance(item, Run):
             pieces.append((item.text, bool(item.bold), bool(item.italic)))
         elif isinstance(item, Hyperlink):
@@ -198,20 +250,35 @@ def xlsx_lines(data: bytes) -> tuple[list[str], str]:
         workbook = openpyxl.load_workbook(
             io.BytesIO(data), read_only=True, data_only=True
         )
+        written = openpyxl.load_workbook(io.BytesIO(data), read_only=True)
     except Exception as exc:
         raise OfficeFileError(f"it could not be read as a workbook ({exc})") from exc
     lines: list[str] = []
-    sheets = 0
+    sheets = formulas = 0
     try:
-        for sheet in workbook.worksheets:
+        for sheet, source in zip(workbook.worksheets, written.worksheets, strict=True):
             sheets += 1
             lines += [f"## {one_line(str(sheet.title))}", ""]
             rows: list[list[str]] = []
             cut = False
-            for values in sheet.iter_rows(values_only=True):
-                cells = [
-                    "" if value is None else one_line(str(value)) for value in values
-                ]
+            # The size a file gives for its sheets can be wrong: too small hides
+            # cells, and too large walks a million empty rows.
+            sheet.reset_dimensions()
+            source.reset_dimensions()
+            for values, typed in zip(
+                sheet.iter_rows(values_only=True),
+                source.iter_rows(values_only=True),
+                strict=False,
+            ):
+                cells: list[str] = []
+                for index, value in enumerate(values):
+                    formula = typed[index] if index < len(typed) else None
+                    if isinstance(formula, str) and formula.startswith("="):
+                        formulas += 1
+                        # Excel has not worked it out yet: the formula says more
+                        # than an empty cell.
+                        value = formula if value is None else value
+                    cells.append("" if value is None else one_line(str(value)))
                 while cells and not cells[-1]:
                     cells.pop()
                 if not cells:
@@ -232,9 +299,24 @@ def xlsx_lines(data: bytes) -> tuple[list[str], str]:
             lines.append("")
     finally:
         workbook.close()
+        written.close()
     while lines and not lines[-1]:
         lines.pop()
-    return lines, f"{sheets} sheet(s)"
+    about = f"{sheets} sheet(s)"
+    if formulas:
+        about += f", {formulas} formula(s), shown as their last results"
+    return lines, about
+
+
+def _shapes(shapes: Any) -> Iterator[Any]:
+    """Every shape on a slide, those inside groups too."""
+
+    for shape in shapes:
+        inner = getattr(shape, "shapes", None)
+        if inner is None:
+            yield shape
+        else:
+            yield from _shapes(inner)
 
 
 def pptx_lines(data: bytes) -> tuple[list[str], str]:
@@ -251,12 +333,14 @@ def pptx_lines(data: bytes) -> tuple[list[str], str]:
         title_shape = slide.shapes.title
         title = one_line(title_shape.text) if title_shape is not None else ""
         lines.append(f"# {title or f'Slide {count}'}")
-        for shape in slide.shapes:
+        for shape in _shapes(slide.shapes):
             if title_shape is not None and shape.shape_id == title_shape.shape_id:
                 continue
             if getattr(shape, "has_text_frame", False) and shape.has_text_frame:
                 for paragraph in shape.text_frame.paragraphs:
-                    text = one_line("".join(run.text for run in paragraph.runs))
+                    # Its own text, not its runs': those leave out the breaks,
+                    # and two lines of a box ran together as one word.
+                    text = one_line(paragraph.text)
                     if text:
                         lines.append("  " * int(paragraph.level or 0) + "- " + text)
             if getattr(shape, "has_table", False) and shape.has_table:
