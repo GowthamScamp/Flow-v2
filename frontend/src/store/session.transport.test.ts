@@ -849,6 +849,31 @@ describe("a task that could not be opened", () => {
     vi.unstubAllGlobals();
   });
 
+  it("shows what is saved when the server's handshake cannot be read", async () => {
+    // It used to wait for a better one for ever, saying "Restoring the history".
+    api.transcript.mockReset().mockResolvedValue({
+      ...row("a"),
+      history: [
+        {
+          role: "user",
+          content: "Task a",
+          name: null,
+          tool_call_id: null,
+          tool_calls: [],
+        },
+      ],
+    });
+    const opened = useSession.getState().connect("coding", "a");
+    await waitForSockets(1);
+    FakeWebSocket.instances[0].open();
+    FakeWebSocket.instances[0].message(envelope("ready", { mode: "coding" }, 1, null));
+
+    await vi.waitFor(() => expect(shownKinds()).toEqual(["user", "error"]));
+    expect(useSession.getState()).toMatchObject({ connectionHalted: true, historyLoaded: true });
+    await opened;
+    expect(FakeWebSocket.instances).toHaveLength(1);
+  });
+
   it("says so, and Retry opens it", async () => {
     // The lookup failed before there was a socket, so Retry had nothing to
     // retry, under a banner saying it was still connecting.

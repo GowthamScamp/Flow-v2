@@ -51,8 +51,6 @@ describe("normalizeServerEvent", () => {
   });
 
   it("decodes usage, with and without a reasoning split", () => {
-    // usageSchema is strict, so an undeclared key would drop the whole event
-    // and take the context-budget reading with it.
     expect(
       normalizeServerEvent(
         envelope("usage", {
@@ -323,7 +321,31 @@ describe("normalizeServerEvent", () => {
     ).toBeNull();
   });
 
-  it("lets extra keys through a loose payload and rejects them on a strict one", () => {
+  it("opens a task whose history has a failed step, and shows it as failed", () => {
+    const step = {
+      role: "tool",
+      content: "ERROR: no such file",
+      name: "read_file",
+      incomplete: false,
+      error_code: null,
+      tool_call_id: "call-1",
+      tool_calls: [],
+      ok: false,
+      seq: 2,
+    };
+    const adapters = { llm: "m", search: "none", sandbox: "local", memory: "none" };
+    expect(
+      normalizeServerEvent(
+        envelope("ready", { mode: "coding", demo: false, history: [step], adapters }),
+      ),
+    ).toMatchObject({ type: "ready", history: [{ ok: false }] });
+    expect(normalizeServerEvent(envelope("history_replaced", { history: [step] }))).toMatchObject({
+      type: "history_replaced",
+      history: [{ ok: false }],
+    });
+  });
+
+  it("reads an event that carries a field added later", () => {
     expect(
       normalizeServerEvent(
         envelope("tool_started", {
@@ -349,7 +371,13 @@ describe("normalizeServerEvent", () => {
           added_later: true,
         }),
       ),
-    ).toBeNull();
+    ).toEqual({
+      type: "context",
+      input_tokens: 10,
+      output_reserve: 4,
+      context_budget: 100,
+      estimated: false,
+    });
   });
 
   it("carries the active search adapter and code-graph state on capabilities", () => {

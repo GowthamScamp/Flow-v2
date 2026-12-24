@@ -33,6 +33,8 @@ export interface WsHandlers {
   onOpen: () => void;
   /** `attempt` is the reconnect number (0 = a clean close, no retry pending). */
   onClose: (attempt: number) => void;
+  /** The handshake arrived and could not be read, so this task cannot connect. */
+  onUnreadable?: () => void;
 }
 
 function wsUrl(
@@ -156,6 +158,14 @@ export class ChatSocket {
         // Ignore non-JSON frames; the protocol is JSON-only.
         return;
       }
+      if (!event && !this.ready && isHandshake(raw)) {
+        // Waiting for a better one would be waiting for ever: the server sends
+        // the same again on every connection.
+        this.retryAllowed = false;
+        this.handlers.onUnreadable?.();
+        ws.close();
+        return;
+      }
       const cursor = envelopeCursor(raw);
       if (cursor && cursor.runId === this.lastRunId && cursor.sequence <= this.lastSequence) return;
       if (event?.type === "ready") {
@@ -268,6 +278,10 @@ function envelopeCursor(frame: unknown): EnvelopeCursor | null {
   )
     return null;
   return { runId: record.run_id, sequence: record.sequence };
+}
+
+function isHandshake(frame: unknown): boolean {
+  return !!frame && typeof frame === "object" && (frame as { type?: unknown }).type === "ready";
 }
 
 function isAcknowledgementEnvelope(frame: unknown): boolean {

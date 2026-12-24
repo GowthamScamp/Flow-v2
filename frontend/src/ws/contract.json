@@ -1,0 +1,426 @@
+[
+  {
+    "type": "run_state",
+    "payload": {
+      "state": "idle"
+    }
+  },
+  {
+    "type": "task_progress",
+    "payload": {
+      "state": "queued",
+      "message": "Queued"
+    }
+  },
+  {
+    "type": "run_state",
+    "payload": {
+      "state": "calling_model"
+    }
+  },
+  {
+    "type": "task_progress",
+    "payload": {
+      "state": "planning",
+      "message": "Planning"
+    }
+  },
+  {
+    "type": "run_state",
+    "payload": {
+      "state": "awaiting_approval"
+    }
+  },
+  {
+    "type": "task_progress",
+    "payload": {
+      "state": "awaiting_approval",
+      "message": "Awaiting Approval"
+    }
+  },
+  {
+    "type": "run_state",
+    "payload": {
+      "state": "running_tool"
+    }
+  },
+  {
+    "type": "task_progress",
+    "payload": {
+      "state": "executing",
+      "message": "Executing"
+    }
+  },
+  {
+    "type": "run_state",
+    "payload": {
+      "state": "stopped"
+    }
+  },
+  {
+    "type": "task_progress",
+    "payload": {
+      "state": "cancelled",
+      "message": "Cancelled"
+    }
+  },
+  {
+    "type": "run_state",
+    "payload": {
+      "state": "done"
+    }
+  },
+  {
+    "type": "task_progress",
+    "payload": {
+      "state": "verifying",
+      "message": "Verifying"
+    }
+  },
+  {
+    "type": "message_delta",
+    "payload": {
+      "delta": "Hel"
+    }
+  },
+  {
+    "type": "thinking_delta",
+    "payload": {
+      "delta": "Hm"
+    }
+  },
+  {
+    "type": "tool_started",
+    "payload": {
+      "tool_call_id": "call-1",
+      "name": "read_file",
+      "arguments": {
+        "path": "a.txt"
+      }
+    }
+  },
+  {
+    "type": "tool_output_delta",
+    "payload": {
+      "tool_call_id": "call-1",
+      "name": "read_file",
+      "delta": "1: a",
+      "stream": "result"
+    }
+  },
+  {
+    "type": "tool_completed",
+    "payload": {
+      "tool_call_id": "call-1",
+      "name": "read_file",
+      "ok": true,
+      "summary": "1: a",
+      "duration_ms": 12,
+      "decision": "policy_allow",
+      "decided_by": "policy"
+    }
+  },
+  {
+    "type": "tool_output_delta",
+    "payload": {
+      "tool_call_id": "call-2",
+      "name": "read_file",
+      "delta": "ERROR: no",
+      "stream": "result"
+    }
+  },
+  {
+    "type": "tool_completed",
+    "payload": {
+      "tool_call_id": "call-2",
+      "name": "read_file",
+      "ok": false,
+      "summary": "ERROR: no",
+      "duration_ms": 0,
+      "decision": "policy_allow",
+      "decided_by": "policy",
+      "details": {
+        "a": 1
+      }
+    }
+  },
+  {
+    "type": "usage",
+    "payload": {
+      "usage": {
+        "prompt_tokens": 10,
+        "completion_tokens": 5,
+        "total_tokens": 15,
+        "reasoning_tokens": 2,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "estimated": true
+      },
+      "context_tokens": 15,
+      "context_budget": 8000
+    }
+  },
+  {
+    "type": "usage",
+    "payload": {
+      "usage": {
+        "prompt_tokens": 10,
+        "completion_tokens": 5,
+        "total_tokens": 15
+      },
+      "context_tokens": 15,
+      "context_budget": 8000
+    }
+  },
+  {
+    "type": "context",
+    "payload": {
+      "input_tokens": 10,
+      "output_reserve": 4096,
+      "context_budget": 8000,
+      "estimated": true
+    }
+  },
+  {
+    "type": "context_summary",
+    "payload": {
+      "summary": "Earlier: a.",
+      "source": "fallback"
+    }
+  },
+  {
+    "type": "plan_updated",
+    "payload": {
+      "steps": [
+        {
+          "text": "Look",
+          "status": "pending"
+        },
+        {
+          "text": "Fix",
+          "status": "active"
+        }
+      ]
+    }
+  },
+  {
+    "type": "run_state",
+    "payload": {
+      "state": "retrying",
+      "attempt": 1,
+      "max_attempts": 3,
+      "delay_s": 0.5,
+      "reason": "busy"
+    }
+  },
+  {
+    "type": "error",
+    "payload": {
+      "code": "provider_error",
+      "message": "It failed.",
+      "hint": "Check the provider and model in Settings, then test the connection."
+    }
+  },
+  {
+    "type": "research_update",
+    "payload": {
+      "stage": "planning",
+      "kind": "stage"
+    }
+  },
+  {
+    "type": "ready",
+    "payload": {
+      "mode": "coding",
+      "demo": false,
+      "session_id": "session-1",
+      "history": [
+        {
+          "role": "user",
+          "content": "Read it",
+          "name": null,
+          "incomplete": false,
+          "error_code": null,
+          "tool_call_id": null,
+          "tool_calls": [],
+          "seq": 0,
+          "branch": {
+            "index": 1,
+            "count": 2,
+            "siblings": [0, 9]
+          },
+          "run_id": "run-1",
+          "attachments": [
+            {
+              "id": "att-1",
+              "filename": "photo.png",
+              "media_type": "image/png",
+              "kind": "image",
+              "byte_size": 12,
+              "created_at": 1700000000.0,
+              "pages": null,
+              "preview": null,
+              "session_id": "session-1",
+              "project_id": null
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": null,
+          "name": null,
+          "incomplete": false,
+          "error_code": null,
+          "tool_call_id": null,
+          "tool_calls": [
+            {
+              "id": "call-1",
+              "name": "read_file",
+              "arguments": "{\"path\": \"a.txt\"}"
+            }
+          ],
+          "seq": 1,
+          "reasoning": "Let me see."
+        },
+        {
+          "role": "tool",
+          "content": "1: a",
+          "name": "read_file",
+          "incomplete": false,
+          "error_code": null,
+          "tool_call_id": "call-1",
+          "tool_calls": [],
+          "seq": 2
+        },
+        {
+          "role": "tool",
+          "content": "ERROR: no such file",
+          "name": "read_file",
+          "incomplete": false,
+          "error_code": null,
+          "tool_call_id": "call-2",
+          "tool_calls": [],
+          "ok": false,
+          "seq": 3
+        },
+        {
+          "role": "assistant",
+          "content": "Half an answ",
+          "name": null,
+          "incomplete": true,
+          "error_code": "provider_error",
+          "tool_call_id": null,
+          "tool_calls": [],
+          "seq": 4,
+          "reasoning": "Let me see."
+        }
+      ],
+      "context_summary": null,
+      "usage_totals": null,
+      "adapters": {
+        "llm": "ollama",
+        "search": "none",
+        "sandbox": "local",
+        "memory": "none"
+      }
+    }
+  },
+  {
+    "type": "history_replaced",
+    "payload": {
+      "history": [
+        {
+          "role": "user",
+          "content": "Read it",
+          "name": null,
+          "incomplete": false,
+          "error_code": null,
+          "tool_call_id": null,
+          "tool_calls": [],
+          "seq": 0,
+          "branch": {
+            "index": 1,
+            "count": 2,
+            "siblings": [0, 9]
+          },
+          "run_id": "run-1",
+          "attachments": [
+            {
+              "id": "att-1",
+              "filename": "photo.png",
+              "media_type": "image/png",
+              "kind": "image",
+              "byte_size": 12,
+              "created_at": 1700000000.0,
+              "pages": null,
+              "preview": null,
+              "session_id": "session-1",
+              "project_id": null
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": null,
+          "name": null,
+          "incomplete": false,
+          "error_code": null,
+          "tool_call_id": null,
+          "tool_calls": [
+            {
+              "id": "call-1",
+              "name": "read_file",
+              "arguments": "{\"path\": \"a.txt\"}"
+            }
+          ],
+          "seq": 1,
+          "reasoning": "Let me see."
+        },
+        {
+          "role": "tool",
+          "content": "1: a",
+          "name": "read_file",
+          "incomplete": false,
+          "error_code": null,
+          "tool_call_id": "call-1",
+          "tool_calls": [],
+          "seq": 2
+        },
+        {
+          "role": "tool",
+          "content": "ERROR: no such file",
+          "name": "read_file",
+          "incomplete": false,
+          "error_code": null,
+          "tool_call_id": "call-2",
+          "tool_calls": [],
+          "ok": false,
+          "seq": 3
+        },
+        {
+          "role": "assistant",
+          "content": "Half an answ",
+          "name": null,
+          "incomplete": true,
+          "error_code": "provider_error",
+          "tool_call_id": null,
+          "tool_calls": [],
+          "seq": 4,
+          "reasoning": "Let me see."
+        }
+      ]
+    }
+  },
+  {
+    "type": "turn_persisted",
+    "payload": {
+      "user_seq": 0,
+      "run_id": "run-1",
+      "branch": {
+        "index": 1,
+        "count": 2,
+        "siblings": [0, 9]
+      }
+    }
+  }
+]

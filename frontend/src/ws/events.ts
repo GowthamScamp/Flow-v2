@@ -541,87 +541,76 @@ const attachmentSchema = z
   // The REST shape adds ownership and timestamps the transcript does not need.
   .loose();
 
-const branchSchema = z
-  .object({
-    index: z.number().int().nonnegative(),
-    count: z.number().int().positive(),
-    siblings: z.array(z.number().int().nonnegative()),
-  })
-  .strict();
+const branchSchema = z.object({
+  index: z.number().int().nonnegative(),
+  count: z.number().int().positive(),
+  siblings: z.array(z.number().int().nonnegative()),
+});
 
-const restoredMessageSchema = z
-  .object({
-    role: z.enum(["system", "user", "assistant", "tool"]),
-    content: z.string().nullable(),
-    incomplete: z.boolean().optional(),
-    error_code: z.string().nullable().optional(),
-    name: z.string().nullable(),
-    tool_call_id: z.string().nullable(),
-    tool_calls: z.array(
-      z
-        .object({
-          id: z.string(),
-          name: z.string(),
-          arguments: z.string(),
-        })
-        .strict(),
-    ),
-    seq: z.number().int().nonnegative().optional(),
-    branch: branchSchema.optional(),
-    reasoning: z.string().optional(),
-    attachments: z.array(attachmentSchema).optional(),
-    run_id: z.string().optional(),
-  })
-  .strict();
+// Every shape here ignores a field it does not know. They used to refuse one, and
+// a refused shape drops its whole event: when the server began to mark failed
+// steps, a task that had one could no longer be opened.
+const restoredMessageSchema = z.object({
+  role: z.enum(["system", "user", "assistant", "tool"]),
+  content: z.string().nullable(),
+  incomplete: z.boolean().optional(),
+  error_code: z.string().nullable().optional(),
+  name: z.string().nullable(),
+  tool_call_id: z.string().nullable(),
+  tool_calls: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      arguments: z.string(),
+    }),
+  ),
+  seq: z.number().int().nonnegative().optional(),
+  branch: branchSchema.optional(),
+  reasoning: z.string().optional(),
+  attachments: z.array(attachmentSchema).optional(),
+  run_id: z.string().optional(),
+  // Only on a step that failed.
+  ok: z.boolean().optional(),
+});
 
-const adaptersSchema = z
-  .object({
-    llm: z.string(),
-    search: z.string(),
-    sandbox: z.string(),
-    memory: z.string(),
-  })
-  .strict();
+const adaptersSchema = z.object({
+  llm: z.string(),
+  search: z.string(),
+  sandbox: z.string(),
+  memory: z.string(),
+});
 
-const planStepSchema = z
-  .object({
-    text: z.string(),
-    status: z.enum(["pending", "active", "done"]),
-  })
-  .strict();
+const planStepSchema = z.object({
+  text: z.string(),
+  status: z.enum(["pending", "active", "done"]),
+});
 
-const usageTotalsSchema = z
-  .object({
-    calls: z.number().int().nonnegative(),
-    prompt_tokens: z.number().int().nonnegative(),
-    completion_tokens: z.number().int().nonnegative(),
-    total_tokens: z.number().int().nonnegative(),
-    reasoning_tokens: z.number().int().nonnegative().nullable(),
-    cache_read_tokens: z.number().int().nonnegative().nullable(),
-    cache_write_tokens: z.number().int().nonnegative().nullable(),
-    estimated_tokens: z.number().int().nonnegative(),
-    unknown_usage_calls: z.number().int().nonnegative(),
-    cost_usd: z.string().regex(/^\d+(?:\.\d+)?(?:E[+-]?\d+)?$/i),
-    unknown_cost_calls: z.number().int().nonnegative(),
-    cost_estimated: z.boolean(),
-  })
-  .strict();
+const usageTotalsSchema = z.object({
+  calls: z.number().int().nonnegative(),
+  prompt_tokens: z.number().int().nonnegative(),
+  completion_tokens: z.number().int().nonnegative(),
+  total_tokens: z.number().int().nonnegative(),
+  reasoning_tokens: z.number().int().nonnegative().nullable(),
+  cache_read_tokens: z.number().int().nonnegative().nullable(),
+  cache_write_tokens: z.number().int().nonnegative().nullable(),
+  estimated_tokens: z.number().int().nonnegative(),
+  unknown_usage_calls: z.number().int().nonnegative(),
+  cost_usd: z.string().regex(/^\d+(?:\.\d+)?(?:E[+-]?\d+)?$/i),
+  unknown_cost_calls: z.number().int().nonnegative(),
+  cost_estimated: z.boolean(),
+});
 
-const usageSchema = z
-  .object({
-    prompt_tokens: z.number(),
-    completion_tokens: z.number(),
-    total_tokens: z.number(),
-    // Present only when the provider reports a split, so its absence means "not
-    // reported" rather than zero. This schema is strict: without declaring the
-    // key here, a reasoning model's usage event would fail to decode and be
-    // dropped entirely, taking the context-budget reading down with it.
-    reasoning_tokens: z.number().optional(),
-    cache_read_tokens: z.number().optional(),
-    cache_write_tokens: z.number().optional(),
-    estimated: z.boolean().optional(),
-  })
-  .strict();
+const usageSchema = z.object({
+  prompt_tokens: z.number(),
+  completion_tokens: z.number(),
+  total_tokens: z.number(),
+  // Present only when the provider reports a split, so its absence means "not
+  // reported" rather than zero.
+  reasoning_tokens: z.number().optional(),
+  cache_read_tokens: z.number().optional(),
+  cache_write_tokens: z.number().optional(),
+  estimated: z.boolean().optional(),
+});
 
 const runProgressStateSchema = z.enum([
   "queued",
@@ -634,18 +623,16 @@ const runProgressStateSchema = z.enum([
   "cancelled",
 ]);
 
-const envelopeSchema = z
-  .object({
-    version: z.enum(["1.0", "2.0"]),
-    type: z.string(),
-    session_id: z.string().nullable(),
-    run_id: z.string().nullable(),
-    turn_id: z.string().nullable(),
-    sequence: z.number().int().nonnegative(),
-    timestamp: z.number(),
-    payload: z.record(z.string(), z.unknown()),
-  })
-  .strict();
+const envelopeSchema = z.object({
+  version: z.enum(["1.0", "2.0"]),
+  type: z.string(),
+  session_id: z.string().nullable(),
+  run_id: z.string().nullable(),
+  turn_id: z.string().nullable(),
+  sequence: z.number().int().nonnegative(),
+  timestamp: z.number(),
+  payload: z.record(z.string(), z.unknown()),
+});
 
 /**
  * The images a tool call made, from its `details` (`images: [{attachment_id}]`,
@@ -900,28 +887,26 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
     }
     case "context": {
       const payload = decodePayload(
-        z
-          .object({
-            input_tokens: z.number().nonnegative(),
-            output_reserve: z.number().nonnegative(),
-            context_budget: z.number().positive(),
-            estimated: z.boolean(),
-          })
-          .strict(),
+        z.object({
+          input_tokens: z.number().nonnegative(),
+          output_reserve: z.number().nonnegative(),
+          context_budget: z.number().positive(),
+          estimated: z.boolean(),
+        }),
         rawPayload,
       );
       return payload ? { type: "context", ...payload } : null;
     }
     case "context_summary": {
       const payload = decodePayload(
-        z.object({ summary: z.string(), source: z.enum(["model", "fallback"]) }).strict(),
+        z.object({ summary: z.string(), source: z.enum(["model", "fallback"]) }),
         rawPayload,
       );
       return payload ? { type: "context_summary", ...payload } : null;
     }
     case "usage_cumulative": {
       const payload = decodePayload(
-        z.object({ call_id: z.string(), totals: usageTotalsSchema }).strict(),
+        z.object({ call_id: z.string(), totals: usageTotalsSchema }),
         rawPayload,
       );
       return payload ? { type: "usage_cumulative", ...payload } : null;
@@ -1196,104 +1181,87 @@ export function normalizeServerEvent(value: unknown): ServerEvent | null {
     }
     case "verification": {
       const payload = decodePayload(
-        z
-          .object({
-            status: z.enum(["running", "passed", "failed", "already_failing", "skipped"]),
-            round: z.number().int().nonnegative(),
-            reason: z.string().optional(),
-            checks: z.array(
-              z
-                .object({
-                  name: z.string(),
-                  command: z.string(),
-                  ok: z.boolean().optional(),
-                  exit_code: z.number().int().nullable().optional(),
-                  timed_out: z.boolean().optional(),
-                  output: z.string().optional(),
-                  pre_existing: z.boolean().optional(),
-                })
-                .strict(),
-            ),
-          })
-          .strict(),
+        z.object({
+          status: z.enum(["running", "passed", "failed", "already_failing", "skipped"]),
+          round: z.number().int().nonnegative(),
+          reason: z.string().optional(),
+          checks: z.array(
+            z.object({
+              name: z.string(),
+              command: z.string(),
+              ok: z.boolean().optional(),
+              exit_code: z.number().int().nullable().optional(),
+              timed_out: z.boolean().optional(),
+              output: z.string().optional(),
+              pre_existing: z.boolean().optional(),
+            }),
+          ),
+        }),
         rawPayload,
       );
       return payload ? { type: "verification", ...payload } : null;
     }
     case "history_replaced": {
       const payload = decodePayload(
-        z.object({ history: z.array(restoredMessageSchema) }).strict(),
+        z.object({ history: z.array(restoredMessageSchema) }),
         rawPayload,
       );
       return payload ? { type: "history_replaced", history: payload.history } : null;
     }
     case "turn_report": {
       const payload = decodePayload(
-        z
-          .object({
-            run_id: z.string().min(1),
-            files: z.array(
-              z
-                .object({
-                  path: z.string(),
-                  added: z.number().int().nullable(),
-                  removed: z.number().int().nullable(),
-                })
-                .strict(),
-            ),
-            file_count: z.number().int().nonnegative(),
-            added: z.number().int().nonnegative(),
-            removed: z.number().int().nonnegative(),
-            checks: z.string().nullable(),
-          })
-          .strict(),
+        z.object({
+          run_id: z.string().min(1),
+          files: z.array(
+            z.object({
+              path: z.string(),
+              added: z.number().int().nullable(),
+              removed: z.number().int().nullable(),
+            }),
+          ),
+          file_count: z.number().int().nonnegative(),
+          added: z.number().int().nonnegative(),
+          removed: z.number().int().nonnegative(),
+          checks: z.string().nullable(),
+        }),
         rawPayload,
       );
       return payload ? { type: "turn_report", ...payload } : null;
     }
     case "rewound": {
       const payload = decodePayload(
-        z
-          .object({
-            seq: z.number().int().nonnegative(),
-            code: z.boolean(),
-            conversation: z.boolean(),
-          })
-          .strict(),
+        z.object({
+          seq: z.number().int().nonnegative(),
+          code: z.boolean(),
+          conversation: z.boolean(),
+        }),
         rawPayload,
       );
       return payload ? { type: "rewound", ...payload } : null;
     }
     case "steer_accepted": {
       const payload = decodePayload(
-        z
-          .object({
-            text: z
-              .string()
-              .min(1)
-              .max(64 * 1024),
-          })
-          .strict(),
+        z.object({
+          text: z
+            .string()
+            .min(1)
+            .max(64 * 1024),
+        }),
         rawPayload,
       );
       return payload ? { type: "steer_accepted", text: payload.text } : null;
     }
     case "session_title": {
-      const payload = decodePayload(
-        z.object({ title: z.string().min(1).max(200) }).strict(),
-        rawPayload,
-      );
+      const payload = decodePayload(z.object({ title: z.string().min(1).max(200) }), rawPayload);
       return payload ? { type: "session_title", title: payload.title } : null;
     }
     case "turn_persisted": {
       const payload = decodePayload(
-        z
-          .object({
-            user_seq: z.number().int().nonnegative(),
-            run_id: z.string().optional(),
-            branch: branchSchema.optional(),
-          })
-          .strict(),
+        z.object({
+          user_seq: z.number().int().nonnegative(),
+          run_id: z.string().optional(),
+          branch: branchSchema.optional(),
+        }),
         rawPayload,
       );
       return payload

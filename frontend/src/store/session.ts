@@ -1064,6 +1064,24 @@ export const useSession = create<SessionState>((set, get) => {
           }
         },
         onOpen: () => undefined,
+        onUnreadable: () => {
+          if (generation !== connectionGeneration || !resolvedSession) return;
+          // What it says is stored and can be read without the connection.
+          void showSaved(resolvedSession).then(() => {
+            if (generation !== connectionGeneration) return;
+            set((state) => ({
+              timeline: [
+                ...state.timeline,
+                {
+                  kind: "error",
+                  id: nextId(),
+                  message: "Flow could not read the server's answer, so this cannot carry on yet.",
+                  hint: "What is saved is shown above. Restart Flow, or update it if this comes back.",
+                },
+              ],
+            }));
+          });
+        },
         // A transient drop does not end the backend-owned run. Keep active and
         // approval state until replay supplies a terminal event.
         onClose: (attempt) => {
