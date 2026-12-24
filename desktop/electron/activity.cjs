@@ -94,10 +94,12 @@ function parseActivity(text) {
 function createActivityController(actions) {
   const log = actions.log || (() => undefined);
   let armed = false;
+  let busy = false;
   /** @type {string | null} */
   let shown = null;
 
   function release() {
+    busy = false;
     if (armed) {
       actions.unregisterStopKey();
       armed = false;
@@ -111,6 +113,7 @@ function createActivityController(actions) {
   return {
     /** @param {{ busy: boolean, usingApp: string | null }} snapshot */
     update(snapshot) {
+      busy = snapshot.busy;
       if (snapshot.busy && !armed) {
         armed = actions.registerStopKey();
         if (!armed) log("stop key could not be registered; another app may hold it");
@@ -128,6 +131,10 @@ function createActivityController(actions) {
     },
     /** The backend went away: let go of the key and the indicator. */
     reset: release,
+    /** Whether something is running, as far as the stream has said. */
+    get busy() {
+      return busy;
+    },
     get armed() {
       return armed;
     },

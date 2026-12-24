@@ -111,3 +111,20 @@ test("the splash can move the window while the app loads", () => {
   assert.match(html, /<div class="drag"><\/div>/);
   assert.match(html, /color:#202124/);
 });
+
+test("the splash draws the same mark as the app", () => {
+  const logo = readFileSync(
+    new URL("../../frontend/src/components/brand/FlowLogo.tsx", import.meta.url),
+    "utf8",
+  );
+  const page = shellFunction("loadingPage", {
+    rememberedGround: () => "#f4f4f2",
+    readableOn: shellFunction("readableOn"),
+    CUSTOM_TITLE_BAR: true,
+    TITLE_BAR_HEIGHT: 36,
+  })("Starting…");
+  const html = decodeURIComponent(page.slice(page.indexOf(",") + 1));
+  const centres = [...logo.matchAll(/d=\{wave\(([\d.]+)\)\}/g)].map((match) => match[1]);
+  assert.equal(centres.length, 3);
+  for (const y of centres) assert.ok(html.includes(`<path d="M7.5 ${y}C`), `a wave at ${y}`);
+});

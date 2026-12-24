@@ -12,6 +12,11 @@ test("the repository has the agreement the installer points at", () => {
   assert.ok(existsSync(new URL("../../LICENSE.txt", import.meta.url)));
 });
 
+test("the agreement names the version it comes with", () => {
+  const text = readFileSync(new URL("../../LICENSE.txt", import.meta.url), "utf8");
+  assert.equal(text.match(/^Version (\S+)$/m)?.[1], pkg.version);
+});
+
 test("setup shows the agreement before installing", () => {
   const nsis = config.slice(config.indexOf("\nnsis:"), config.indexOf("\nportable:"));
   assert.match(nsis, /\n {2}license: \.\.\/LICENSE\.txt\n/);

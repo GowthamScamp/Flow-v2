@@ -69,6 +69,19 @@ test("losing the backend lets go of the key and the indicator", () => {
   assert.equal(activity.shown, null);
 });
 
+test("busy follows the stream, whether or not the stop key could be had", () => {
+  const { actions, refuseKey } = recorder();
+  refuseKey();
+  const activity = createActivityController(actions);
+
+  assert.equal(activity.busy, false);
+  activity.update({ busy: true, usingApp: null });
+  assert.equal(activity.busy, true);
+  assert.equal(activity.armed, false);
+  activity.reset();
+  assert.equal(activity.busy, false);
+});
+
 test("a key another app holds is tried again on the next run", () => {
   const { calls, actions, refuseKey } = recorder();
   const logged = [];

@@ -48,9 +48,9 @@ echo "[ubuntu-build] running the shared release verification gate"
 npm --prefix "${PROJECT_DIR}/frontend" ls --all
 npm --prefix "${PROJECT_DIR}/desktop" ls --all
 npm --prefix "${PROJECT_DIR}/e2e" ls --all
-npm --prefix "${PROJECT_DIR}/frontend" audit --audit-level=moderate
-npm --prefix "${PROJECT_DIR}/desktop" audit --audit-level=moderate
-npm --prefix "${PROJECT_DIR}/e2e" audit --audit-level=moderate
+# Not plain `npm audit`: this one knows which advisories were reviewed, and fails
+# on any other.
+node "${PROJECT_DIR}/scripts/audit-node.mjs"
 
 echo "[ubuntu-build] building DEB and AppImage packages"
 npm --prefix "${PROJECT_DIR}/desktop" run dist:linux

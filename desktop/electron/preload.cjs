@@ -24,7 +24,23 @@ contextBridge.exposeInMainWorld("flowDesktop", {
   getDiagnostics: () => ipcRenderer.invoke("flow:diagnostics"),
   exportDiagnostics: () => ipcRenderer.invoke("flow:export-diagnostics"),
   applyDesktopSettings: (value) => ipcRenderer.invoke("flow:apply-desktop-settings", value),
-  notify: (title, body) => ipcRenderer.invoke("flow:notify", { title, body }),
+  /**
+   * A system notification. `route` is the task a click opens; `attention` also
+   * flashes the taskbar button until Flow is looked at.
+   */
+  notify: (title, body, options) =>
+    ipcRenderer.invoke("flow:notify", {
+      title,
+      body,
+      route: options?.route,
+      attention: options?.attention === true,
+    }),
+  /** Called with a task's route when its notification is clicked; returns the way to stop. */
+  onOpenRoute: (callback) => {
+    const listener = (_event, route) => callback(route);
+    ipcRenderer.on("flow:open-route", listener);
+    return () => ipcRenderer.removeListener("flow:open-route", listener);
+  },
   /**
    * Tell the shell what colour the app is painting.
    *

@@ -15,11 +15,13 @@
  * electron-updater is loaded only when a feed exists. Updates download in the
  * background and install when the app quits; the user is told by a system
  * notification. Failures are logged, never shown as errors: being offline is
- * not a fault.
+ * not a fault. An app left open looks again once a day until one is ready.
  */
 
 const path = require("node:path");
 const fs = require("node:fs");
+
+const CHECK_EVERY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * The configured feed, or null.
@@ -54,14 +56,19 @@ function updateFeed({
 /**
  * Start background update checks when a feed is configured.
  *
- * @param {{ isPackaged: boolean, log: (...parts: string[]) => void }} options
+ * @param {{ isPackaged: boolean, log: (...parts: string[]) => void, feedOf?: typeof updateFeed, load?: () => import("electron-updater").AppUpdater }} options
  * @returns {boolean} whether checks were started
  */
-function startUpdateChecks({ isPackaged, log }) {
+function startUpdateChecks({
+  isPackaged,
+  log,
+  feedOf = updateFeed,
+  load = () => require("electron-updater").autoUpdater,
+}) {
   if (!isPackaged) return false;
   let feed;
   try {
-    feed = updateFeed();
+    feed = feedOf();
   } catch (error) {
     log("update feed ignored:", error.message);
     return false;
@@ -70,7 +77,7 @@ function startUpdateChecks({ isPackaged, log }) {
     log("updates: no feed configured; update checks are off");
     return false;
   }
-  const { autoUpdater } = require("electron-updater");
+  const autoUpdater = load();
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
   autoUpdater.logger = {
@@ -82,9 +89,17 @@ function startUpdateChecks({ isPackaged, log }) {
   if (feed.kind === "url") {
     autoUpdater.setFeedURL({ provider: "generic", url: feed.url });
   }
-  autoUpdater.checkForUpdatesAndNotify().catch((error) => {
-    log("update check failed:", error instanceof Error ? error.message : String(error));
-  });
+  const check = () => {
+    autoUpdater.checkForUpdatesAndNotify().catch((error) => {
+      log("update check failed:", error instanceof Error ? error.message : String(error));
+    });
+  };
+  const daily = setInterval(check, CHECK_EVERY_MS);
+  daily.unref?.();
+  // The user has been told, and it installs when Flow closes. Asking on would
+  // tell them again every day.
+  autoUpdater.on("update-downloaded", () => clearInterval(daily));
+  check();
   return true;
 }
 
