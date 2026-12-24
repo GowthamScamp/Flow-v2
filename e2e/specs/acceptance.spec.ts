@@ -22,6 +22,7 @@ import {
   ensureSeeded,
   openApp,
   openPanelTab,
+  restoreSettings,
   sendPrompt,
   waitForRunToFinish,
 } from "../support/app";
@@ -200,7 +201,7 @@ test.describe("acceptance (scripted model)", () => {
       );
       await context.close();
     } finally {
-      await api(request, "PUT", "/settings", settings);
+      await restoreSettings(request, settings);
     }
   });
 
@@ -747,7 +748,7 @@ test.describe("acceptance (scripted model)", () => {
     try {
       expect((await requestsOfARun()).every((entry) => entry.repo_map)).toBe(true);
     } finally {
-      await api(request, "PUT", "/settings", settings);
+      await restoreSettings(request, settings);
     }
   });
 
@@ -840,7 +841,7 @@ test.describe("acceptance (scripted model)", () => {
       await expect(block).toContainText("No web search is set up");
       expect(problems.filter((problem) => problem.kind !== "http")).toEqual([]);
     } finally {
-      await api(request, "PUT", "/settings", settings);
+      await restoreSettings(request, settings);
       await context.close();
     }
   });
@@ -909,7 +910,7 @@ test.describe("acceptance (scripted model)", () => {
       await expect(block.locator(".research-basis-chip")).toHaveText("Limited sources");
       expect(problems.filter((problem) => problem.kind !== "http")).toEqual([]);
     } finally {
-      await api(request, "PUT", "/settings", settings);
+      await restoreSettings(request, settings);
       await context.close();
     }
   });

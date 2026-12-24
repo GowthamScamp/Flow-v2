@@ -25,6 +25,19 @@ export default function MermaidDiagram({ code }: { code: string }) {
         theme: dark ? "dark" : "default",
         htmlLabels: false,
         flowchart: { htmlLabels: false },
+        // Mermaid's default is ELK, a separate 1.4 MiB engine this build leaves
+        // out (vite.config.ts): no flowchart, state or class diagram was drawn.
+        layout: "dagre",
+        // Its own list, and the layout: a diagram that asks for ELK is drawn too.
+        secure: [
+          "secure",
+          "securityLevel",
+          "startOnLoad",
+          "maxTextSize",
+          "suppressErrorRendering",
+          "maxEdges",
+          "layout",
+        ],
         maxTextSize: 50_000,
         // Its own error picture is drawn into the page body, outside the reply.
         suppressErrorRendering: true,

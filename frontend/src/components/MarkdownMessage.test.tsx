@@ -115,6 +115,22 @@ describe("MarkdownMessage", () => {
     vi.doUnmock("mermaid");
   });
 
+  it("draws with a layout the build contains", async () => {
+    const initialize = vi.fn();
+    vi.doMock("mermaid", () => ({
+      default: { initialize, render: vi.fn(async () => ({ svg: "<svg/>" })) },
+    }));
+    render(<MarkdownMessage text={"```mermaid\ngraph TD; A-->B\n```"} />);
+    expect(await screen.findByRole("img", { name: "Diagram" })).toBeInTheDocument();
+    expect(initialize).toHaveBeenCalledWith(
+      expect.objectContaining({
+        layout: "dagre",
+        secure: expect.arrayContaining(["layout", "securityLevel"]) as string[],
+      }),
+    );
+    vi.doUnmock("mermaid");
+  });
+
   it("renders unsupported fenced languages as safe plain text", () => {
     useTheme.setState({ theme: "dark" });
     const { container } = render(

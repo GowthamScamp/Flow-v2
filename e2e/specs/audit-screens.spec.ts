@@ -18,16 +18,17 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
   api,
+  type AppPage,
   openApp,
   openPanelTab,
+  type Problem,
+  restoreSettings,
+  type Scheme,
   seedConfiguration,
   sendPrompt,
   SETTINGS_SECTIONS,
   turnOnThinking,
   waitForRunToFinish,
-  type AppPage,
-  type Problem,
-  type Scheme,
 } from "../support/app";
 
 const LABEL = process.env.AUDIT_LABEL ?? "before";
@@ -199,7 +200,7 @@ test.describe("screenshot and console audit", () => {
           recorder.expectNoOverflow();
           recorder.expectEveryScreenReached();
         } finally {
-          await api(request, "PUT", "/settings", settings);
+          await restoreSettings(request, settings);
         }
       });
     }

@@ -2,7 +2,14 @@
 import { expect, test, type Page } from "@playwright/test";
 import path from "node:path";
 import { mkdir, writeFile } from "node:fs/promises";
-import { api, ensureSeeded, openApp, sendPrompt, waitForRunToFinish } from "../support/app";
+import {
+  api,
+  ensureSeeded,
+  openApp,
+  restoreSettings,
+  sendPrompt,
+  waitForRunToFinish,
+} from "../support/app";
 interface Run {
   status: string;
   outcome: string | null;
@@ -129,7 +136,7 @@ test.describe("streaming reliability", () => {
     await mkdir(directory, { recursive: true });
     await writeFile(path.join(directory, "frame-rate.json"), report);
     await api(request, "PUT", "/providers/scripted", { max_output_tokens: 4_096 });
-    await api(request, "PUT", "/settings", settings);
+    await restoreSettings(request, settings);
     await context.close();
   });
   test("B-009: a provider failure remains failed with its specific code", async ({

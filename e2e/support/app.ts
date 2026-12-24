@@ -106,6 +106,19 @@ export async function api<T>(
   return (response.status() === 204 ? undefined : await response.json()) as T;
 }
 
+/**
+ * Put back settings read earlier. They are sent as the newest version: Flow
+ * keeps what was changed since an older copy was read, so sent as they were they
+ * would change nothing.
+ */
+export async function restoreSettings(
+  request: APIRequestContext,
+  before: Record<string, unknown>,
+): Promise<void> {
+  const { updated_at } = await api<{ updated_at: string }>(request, "GET", "/settings");
+  await api(request, "PUT", "/settings", { ...before, updated_at });
+}
+
 interface ResearchSettings {
   selected_search_profile_id: string | null;
   fallback_enabled: boolean;

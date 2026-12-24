@@ -6,10 +6,10 @@ import { flowLicense } from "./licensePlugin";
 const ELK_STUB = "\0flow-mermaid-elk-stub";
 
 /**
- * Mermaid ships its optional ELK layout engine (1.4 MiB) as a lazy chunk. This
- * app never asks for that layout, so the chunk is replaced with a stub that
- * fails the same way an unknown layout does; a diagram that requests ELK falls
- * back to showing its source. Every default layout is unaffected.
+ * Mermaid ships its ELK layout engine (1.4 MiB) as a lazy chunk, and since
+ * version 12 uses it by default. MermaidDiagram.tsx asks for the built-in
+ * layout instead, whatever a diagram says, so the chunk is replaced with a stub
+ * that fails the same way an unknown layout does.
  */
 function dropMermaidElk(): Plugin {
   return {

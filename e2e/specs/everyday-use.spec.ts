@@ -536,3 +536,39 @@ test.describe("what was typed stays typed", () => {
     }
   });
 });
+
+test.describe("an answer that is more than text", () => {
+  test("diagrams and formulas are drawn", async ({ browser }) => {
+    const diagrams = [
+      "flowchart TD\n  A[Order placed] --> B[Parcel sent]",
+      "sequenceDiagram\n  Ada->>Ben: Is it ready?\n  Ben-->>Ada: Nearly",
+      "stateDiagram-v2\n  [*] --> Open\n  Open --> Closed",
+      "classDiagram\n  Animal <|-- Heron",
+      'pie title Birds\n  "Herons" : 3\n  "Ducks" : 5',
+      "mindmap\n  root((Plan))\n    Research\n    Writing",
+      "erDiagram\n  TASK ||--o{ STEP : has",
+      "---\nconfig:\n  layout: elk\n---\nflowchart LR\n  A --> B",
+    ];
+    const { context, page, problems } = await openApp(browser, WIDE, "light");
+    try {
+      await page.goto("/work/new");
+      const fences = diagrams.map((code) => `\`\`\`mermaid\n${code}\n\`\`\``).join("\n\n");
+      const formulas = "Half is $\\frac{1}{2}$.\n\n$$\n\\frac{a}{b} = \\sqrt{2}\n$$";
+      await sendPrompt(page, `echo\n\n${formulas}\n\n${fences}`);
+      await waitForRunToFinish(page);
+
+      const answer = page.locator(".assistant-message").last();
+      const drawn = answer.locator("img.mermaid-diagram");
+      await expect(drawn).toHaveCount(diagrams.length);
+      await expect
+        .poll(() => drawn.evaluateAll((all) => all.filter((img) => img.clientHeight > 40).length))
+        .toBe(diagrams.length);
+      await expect(answer.locator(".katex-display .mfrac")).toHaveCount(1);
+      await expect(answer.locator("p .katex .mfrac")).toHaveCount(1);
+      await expect(answer.getByText(/could not be drawn/)).toHaveCount(0);
+      expect(problems).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
+});

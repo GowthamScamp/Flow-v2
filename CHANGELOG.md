@@ -71,6 +71,8 @@ defects have a row in [AUDIT.md](AUDIT.md) (B-223 onward).
   that changes after you agreed is not sent. A send that got no answer is no longer offered as "try again", which
   could have sent it twice.
 - A "deny" for the terminal in the general rules now also covers folders without a rule of their own.
+- The parts of Flow that read PDFs and draw diagrams and formulas were updated for security problems published in
+  December.
 - Opening a folder someone shared with you no longer lets its Git settings start programs, not even those of a project
   inside it.
 - Support bundles leave out your custom instructions and presets. Pictures from the web in an answer are shown as
@@ -93,6 +95,7 @@ defects have a row in [AUDIT.md](AUDIT.md) (B-223 onward).
 - Queued messages no longer get stuck after a reload, and a message sent with Alt+Enter goes to its own task.
 - **A name you give a task stays.** Flow's own suggestion, which comes a few seconds after the first answer from a
   cloud model, could replace it.
+- **Flowcharts, state, class and entity diagrams are drawn.** They only showed their source.
 - Text copied from Word or Excel pastes as text, not as a picture.
 - You can choose how a Code session may act before its first message.
 - Steps say what they did in plain words, and a step that failed is still shown as failed when you reopen the task.
