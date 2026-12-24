@@ -1,8 +1,9 @@
 /**
  * The desktop shell end to end: Electron boots its own backend, hands the
  * renderer a launch token through the preload bridge, completes onboarding
- * against the scripted model, runs one chat turn, reports diagnostics, and
- * stops the backend on quit. Screenshots and console problems go to
+ * against the scripted model, runs one chat turn, asks before closing on one
+ * that is still going, reports diagnostics, and stops the backend on quit.
+ * Screenshots and console problems go to
  * qa-artifacts/<AUDIT_LABEL>/electron/.
  */
 import { _electron as electron, expect, test } from "@playwright/test";
@@ -94,6 +95,17 @@ test("the desktop shell boots, onboards, chats, reports diagnostics, and stops i
     };
   });
   expect(bridge).toEqual({ isDesktop: true, hasToken: true });
+  // Every Copy button needs the first; nothing in the app needs the others.
+  const permissions = await win.evaluate(async () => {
+    const state = async (name: string) =>
+      (await navigator.permissions.query({ name: name as PermissionName })).state;
+    return {
+      copy: await state("clipboard-write"),
+      paste: await state("clipboard-read"),
+      microphone: await state("microphone"),
+    };
+  });
+  expect(permissions).toEqual({ copy: "granted", paste: "denied", microphone: "denied" });
   await shot("01-onboarding");
 
   await win.getByRole("button", { name: /Ollama/ }).click();
@@ -200,6 +212,31 @@ test("the desktop shell boots, onboards, chats, reports diagnostics, and stops i
   });
   await expect(win.locator(".markdown-message").first()).toBeVisible();
   await shot("03-chat");
+
+  // Closing the window ends what is running, so it asks first; "Keep working"
+  // leaves both the window and the run alone.
+  await app.evaluate(({ dialog }) => {
+    const asked: string[] = [];
+    (globalThis as unknown as { asked: string[] }).asked = asked;
+    const answer = async (...args: unknown[]) => {
+      asked.push(String((args.at(-1) as { message?: string }).message));
+      return { response: 0, checkboxChecked: false };
+    };
+    dialog.showMessageBox = answer as typeof dialog.showMessageBox;
+  });
+  await box.fill("Write a slow, long answer please.");
+  await box.press("Enter");
+  await expect(win.locator(".conversation-scroll")).toContainText("word5", { timeout: 30_000 });
+  const shell = await app.browserWindow(win);
+  // The shell hears that a run is going from the backend's activity stream.
+  await win.waitForTimeout(2_000);
+  await shell.evaluate((window) => window.close());
+  await expect
+    .poll(() => app.evaluate(() => (globalThis as unknown as { asked: string[] }).asked))
+    .toEqual(["Flow is still working"]);
+  await expect(win.locator(".composer-stop")).toBeVisible();
+  await win.locator(".composer-stop").click();
+  await expect(win.locator(".composer-stop")).toHaveCount(0, { timeout: 30_000 });
 
   await win.evaluate(() => {
     window.history.pushState(null, "", "/?settings=diagnostics");

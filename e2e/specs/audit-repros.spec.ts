@@ -8,7 +8,7 @@
  * streaming-reliability.spec.ts.
  */
 import { expect, test } from "@playwright/test";
-import { existsSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import path from "node:path";
 import { api, ensureSeeded, openApp, sendPrompt, waitForRunToFinish } from "../support/app";
 
@@ -64,8 +64,13 @@ test.describe("audit defects stay fixed", () => {
         },
       )
       .toBe("ready");
-    // ADR-029: the index lives in app data; nothing is written into the repository.
-    expect(existsSync(path.join(workspacePath(), "graphify-out"))).toBe(false);
+    // ADR-029: the index lives in app data; nothing is written into the
+    // repository but the notes other tests ask the agent for.
+    const own = new Set(readdirSync(path.join(__dirname, "..", "fixtures", "workspace")));
+    const added = readdirSync(workspacePath()).filter(
+      (name) => !own.has(name) && !/^note-[0-9a-f]+\.md$/.test(name),
+    );
+    expect(added).toEqual([]);
     await context.close();
   });
 });

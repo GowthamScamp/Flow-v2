@@ -20,6 +20,7 @@ const SPECS = [
   "specs/streaming-reliability.spec.ts",
   "specs/audit-repros.spec.ts",
   "specs/acceptance.spec.ts",
+  "specs/everyday-use.spec.ts",
 ];
 
 function run(args, cwd, env) {

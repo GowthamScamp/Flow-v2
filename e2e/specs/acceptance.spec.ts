@@ -7,14 +7,15 @@
  * each mode's conversation remembered. Code graph: a real codebase (this
  * app's own backend, copied into the run directory) indexed and queried, then
  * updated after a file edit. Code: a tool set to Deny is never run, and
- * "Allow for this session" stops the same question being asked again.
+ * "Allow for this session" stops the same question being asked again, as
+ * allowing a folder "for this task" does in Work.
  * Settings: a change saves as it is made, even when Settings closes at once.
  *
  * The live scenarios (an agent coding a feature, research with real sources)
  * run against OpenRouter in scripts/live-acceptance.py.
  */
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
-import { cpSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
   api,
@@ -97,7 +98,7 @@ async function withToolPermissions(
 
 /** Expand a tool card (one that failed is already open). */
 async function openCard(card: Locator): Promise<void> {
-  const header = card.getByRole("button", { name: /write_file/ });
+  const header = card.getByRole("button", { name: /^Write / });
   if ((await header.getAttribute("aria-expanded")) !== "true") await header.click();
 }
 
@@ -290,7 +291,7 @@ test.describe("acceptance (scripted model)", () => {
       await expect(page.getByRole("dialog")).toHaveCount(0);
       expect(notes()).toEqual(before);
       const card = page.locator(".tool-card", {
-        has: page.getByRole("button", { name: /write_file/ }),
+        has: page.getByRole("button", { name: /^Write / }),
       });
       await openCard(card);
       await expect(card).toContainText("Denied by your permission settings");
@@ -316,12 +317,73 @@ test.describe("acceptance (scripted model)", () => {
       await expect(page.getByRole("dialog")).toHaveCount(0);
       expect(notes()).toHaveLength(before + 2);
       const second = page
-        .locator(".tool-card", { has: page.getByRole("button", { name: /write_file/ }) })
+        .locator(".tool-card", { has: page.getByRole("button", { name: /^Write / }) })
         .last();
       await openCard(second);
       await expect(second).toContainText("Approved for this session");
       await context.close();
     });
+  });
+
+  test("work: allowing a folder for this task stops the same question", async ({ browser }) => {
+    // The grant used to stop at the socket: the first file was read, and the
+    // next one in the same folder asked again.
+    const papers = path.join(runDir(), "papers");
+    mkdirSync(papers, { recursive: true });
+    writeFileSync(path.join(papers, "first.pdf"), pdf("First figures"));
+    writeFileSync(path.join(papers, "second.pdf"), pdf("Second figures"));
+    const { context, page } = await openApp(browser, { width: 1280, height: 800 }, "light");
+    await page.goto("/work/new");
+
+    const dialog = page.getByRole("dialog");
+    const last = page.locator(".tool-card").last();
+    const header = last.getByRole("button", { name: /^Read / });
+
+    await sendPrompt(page, `office ${path.join(papers, "first.pdf")}`);
+    await expect(dialog).toContainText("Outside your folders", { timeout: 30_000 });
+    await dialog.getByRole("button", { name: "Allow reading this folder for this task" }).click();
+    await waitForRunToFinish(page);
+    await expect(header).toHaveAccessibleName(/: Done$/);
+    await header.click();
+    await expect(last).toContainText("First figures");
+
+    // A question here would hold the run, and this wait would time out on it.
+    await sendPrompt(page, `office ${path.join(papers, "second.pdf")}`);
+    await expect(page.locator(".user-message").last()).toContainText("second.pdf");
+    await waitForRunToFinish(page, 30_000);
+    await expect(dialog).toHaveCount(0);
+    await expect(header).toHaveAccessibleName(/: Done$/);
+    await header.click();
+    await expect(last).toContainText("Second figures");
+    await context.close();
+  });
+
+  test("code: an Enter still held from Send does not answer the review; Alt+A does", async ({
+    browser,
+  }) => {
+    // The review takes focus on Reject. The key that sent the message, still
+    // down, repeats into it and used to turn the change away unread.
+    const before = notes().length;
+    const { context, page } = await openApp(browser, { width: 1280, height: 800 }, "light");
+    await page.goto("/coding/new");
+    const box = page.locator("textarea.composer-input");
+    await box.fill("Explore this project, then write a short note.");
+    await box.focus();
+    await page.keyboard.down("Enter");
+    const dialog = page.getByRole("dialog", { name: "Review the agent's proposed change" });
+    await dialog.waitFor({ timeout: 30_000 });
+    await expect(dialog.locator(".approval-reject")).toBeFocused();
+    // Down again without an up is what a held key sends.
+    await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    await expect(dialog).toBeVisible();
+
+    await page.keyboard.press("Alt+A");
+    await expect(dialog).toHaveCount(0);
+    await waitForRunToFinish(page);
+    // Written, so it was approved: a rejection would have left nothing.
+    expect(notes()).toHaveLength(before + 1);
+    await context.close();
   });
 
   test("code: Ask mode changes nothing, whatever the model tries", async ({ browser }) => {
@@ -360,7 +422,7 @@ test.describe("acceptance (scripted model)", () => {
 
       // What the user said is in what the agent was told, and nothing was written.
       const card = page.locator(".tool-card", {
-        has: page.getByRole("button", { name: /write_file/ }),
+        has: page.getByRole("button", { name: /^Write / }),
       });
       await openCard(card);
       await expect(card).toContainText('The user said: "put it in the README instead"');
@@ -388,7 +450,7 @@ test.describe("acceptance (scripted model)", () => {
         await second.page.goto("/coding/new");
         await sendPrompt(second.page, "List the files.");
         await expect(second.page.locator(".conversation-scroll")).toContainText(
-          "Another conversation is working in this folder",
+          "Another session is working in this folder",
         );
         await expect(second.page.locator(".composer-stop")).toHaveCount(0);
         await expect(second.page.locator(".pending-reply")).toHaveCount(0);
@@ -399,7 +461,7 @@ test.describe("acceptance (scripted model)", () => {
         await waitForRunToFinish(chat.page, 30_000);
         await expect(chat.page.locator(".markdown-message").first()).toBeVisible();
         await expect(chat.page.locator(".conversation-scroll")).not.toContainText(
-          "Another conversation",
+          "working in this folder",
         );
       } finally {
         await chat.context.close();

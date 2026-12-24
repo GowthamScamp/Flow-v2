@@ -125,7 +125,7 @@ test.describe("streaming reliability", () => {
       body: Buffer.from(report),
       contentType: "application/json",
     });
-    const directory = path.resolve("qa-artifacts/streaming-reliability");
+    const directory = path.resolve(__dirname, "..", "..", "qa-artifacts", "streaming-reliability");
     await mkdir(directory, { recursive: true });
     await writeFile(path.join(directory, "frame-rate.json"), report);
     await api(request, "PUT", "/providers/scripted", { max_output_tokens: 4_096 });

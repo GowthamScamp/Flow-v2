@@ -1,7 +1,11 @@
-/** Fixed loopback ports for the e2e servers. Chosen away from the app's defaults. */
-export const BACKEND_PORT = 8930;
-export const LLM_PORT = 8931;
-export const SEARCH_PORT = 8932;
+/**
+ * Loopback ports for the e2e servers, chosen away from the app's defaults. Set
+ * E2E_PORT_BASE to run several parts of the suite at once, each with its own three.
+ */
+const BASE = Number(process.env.E2E_PORT_BASE ?? 8930);
+export const BACKEND_PORT = BASE;
+export const LLM_PORT = BASE + 1;
+export const SEARCH_PORT = BASE + 2;
 
 /** The launch token the backend is started with; the test bridge hands it to the renderer. */
 export const TOKEN = "e2e-token";

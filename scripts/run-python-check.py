@@ -16,6 +16,7 @@ PYTHON = (
 )
 TARGETS = [
     "backend/app",
+    "backend/evals",
     "backend/scripts",
     "backend/tests",
     "backend/live_tests",

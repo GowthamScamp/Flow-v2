@@ -17,6 +17,7 @@ Keywords in the latest user message steer it:
   edit   in coding mode, finish with an edit_file call on hello.py (needs approval)
   note   in coding mode, finish by writing a new note file (always needs approval)
   doc    in chat mode, call search_documents first
+  office at the start, in Work: "office <path>.pdf" reads that file (asks for its folder)
   fail   answer with HTTP 500
 
 Coding behaviour is chosen from the tools the request offers. The research
@@ -435,6 +436,12 @@ async def chat(request: Request):  # noqa: ANN201 - returns either response type
                 yield _line({"content": word + " "})
                 await asyncio.sleep(0.005)
             yield _done(prompt_tokens, len(report) // 4)
+            return
+
+        office = re.match(r"office (.+\.pdf)\s*$", text, re.IGNORECASE)
+        if office and "office_read" in tools and rounds == 0:
+            for part in _tool_call("office_read", {"path": office.group(1)}):
+                yield part
             return
 
         if "search_documents" in tools and "doc" in lower and rounds == 0:

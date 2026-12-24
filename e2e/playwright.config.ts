@@ -32,7 +32,8 @@ if (!existsSync(python)) {
 // workers and servers all agree on the same run directory.
 if (!process.env.E2E_RUN_DIR) {
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  const runDir = path.join(__dirname, ".runs", stamp);
+  // The port too: parts of the suite started together get the same time.
+  const runDir = path.join(__dirname, ".runs", `${stamp}-${BACKEND_PORT}`);
   mkdirSync(path.join(runDir, "data"), { recursive: true });
   cpSync(path.join(__dirname, "fixtures", "workspace"), path.join(runDir, "workspace"), {
     recursive: true,

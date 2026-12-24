@@ -42,6 +42,8 @@ export async function openApp(
       getAuthToken: () => Promise.resolve(token),
       rendererReady: () => undefined,
       reportGround: () => undefined,
+      notify: () => Promise.resolve(true),
+      onOpenRoute: () => () => undefined,
     };
     Object.defineProperty(window, "flowDesktop", { value: bridge, configurable: true });
   }, TOKEN);
@@ -195,6 +197,38 @@ export async function turnOnThinking(page: Page): Promise<void> {
   await expect(chip).toHaveAttribute("aria-pressed", "true");
 }
 
+/**
+ * Every section of Settings, by its address: the three specs that walk Settings
+ * share it, so a new section cannot be left out of one of them. They check it
+ * against the menu on screen (`expectEverySection`).
+ */
+export const SETTINGS_SECTIONS = [
+  "providers",
+  "workspaces",
+  "permissions",
+  "apps",
+  "browser",
+  "connectors",
+  "research",
+  "code-graph",
+  "memory",
+  "agent",
+  "chat",
+  "usage",
+  "appearance",
+  "shortcuts",
+  "privacy",
+  "desktop",
+  "diagnostics",
+  "audit",
+  "about",
+] as const;
+
+/** With Settings open: its menu has as many sections as the list above. */
+export async function expectEverySection(page: Page): Promise<void> {
+  await expect(page.locator(".settings-nav button")).toHaveCount(SETTINGS_SECTIONS.length);
+}
+
 const OUTPUT_VIEWS = new Set(["Report", "Sources", "Canvas"]);
 
 /**
@@ -204,9 +238,10 @@ const OUTPUT_VIEWS = new Set(["Report", "Sources", "Canvas"]);
  */
 export async function openPanelTab(page: Page, name: string): Promise<void> {
   const tabs = page.getByRole("tablist", { name: "Task details" });
-  if (!(await tabs.isVisible().catch(() => false))) {
-    await page.getByRole("button", { name: "Toggle the side panel" }).click();
-  }
+  // Asked of the button, which waits for the page: right after a reload a panel
+  // that is about to open again is not there yet, and a click would close it.
+  const toggle = page.getByRole("button", { name: "Toggle the side panel" });
+  if ((await toggle.getAttribute("aria-pressed")) !== "true") await toggle.click();
   const output = OUTPUT_VIEWS.has(name);
   await tabs.getByRole("tab", { name: new RegExp(`^${output ? "Outputs" : name}`) }).click();
   if (!output) return;

@@ -16,9 +16,11 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   ensureSeeded,
+  expectEverySection,
   openApp,
   openPanelTab,
   sendPrompt,
+  SETTINGS_SECTIONS,
   turnOnThinking,
   waitForRunToFinish,
   type Scheme,
@@ -27,23 +29,6 @@ import {
 const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 const BLOCKING = new Set(["serious", "critical"]);
 const OUT = path.resolve(__dirname, "..", "..", "qa-artifacts", "accessibility");
-const SETTINGS = [
-  "providers",
-  "workspaces",
-  "permissions",
-  "research",
-  "code-graph",
-  "memory",
-  "agent",
-  "usage",
-  "appearance",
-  "shortcuts",
-  "privacy",
-  "desktop",
-  "diagnostics",
-  "audit",
-] as const;
-
 interface Finding {
   scheme: Scheme;
   screen: string;
@@ -195,12 +180,13 @@ test.describe("accessibility", () => {
       await check("research-sources", () => openPanelTab(page, "Sources"));
       await check("research-report", () => openPanelTab(page, "Report"));
 
-      for (const section of SETTINGS) {
+      for (const section of SETTINGS_SECTIONS) {
         await check(`settings-${section}`, async () => {
           await settle(page, `/?settings=${section}`);
           await page.locator(".settings-content").waitFor();
         });
       }
+      await expectEverySection(page);
 
       await check("command-palette", async () => {
         await settle(page, sessions.chat);

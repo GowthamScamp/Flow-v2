@@ -1,7 +1,7 @@
 /**
  * Zero console errors and warnings on the main flows (overhaul spec 3.7, 9.2).
  *
- * One walk through every mode: the homes, a chat answer with thinking, a
+ * One walk through every mode: the new-task screens, a chat answer with thinking, a
  * coding turn with an approved edit and every side-panel tab, a research run,
  * every settings section, the command palette and the shortcut reference. Any
  * console error or warning, page error, failed request or error response
@@ -16,28 +16,14 @@ import { expect, test, type Page } from "@playwright/test";
 import path from "node:path";
 import {
   ensureSeeded,
+  expectEverySection,
   openApp,
   openPanelTab,
   sendPrompt,
+  SETTINGS_SECTIONS,
   turnOnThinking,
   waitForRunToFinish,
 } from "../support/app";
-
-const SETTINGS = [
-  "providers",
-  "workspaces",
-  "permissions",
-  "research",
-  "code-graph",
-  "memory",
-  "agent",
-  "appearance",
-  "shortcuts",
-  "privacy",
-  "desktop",
-  "diagnostics",
-  "audit",
-] as const;
 
 async function visit(page: Page, route: string): Promise<void> {
   await page.goto(route);
@@ -75,10 +61,11 @@ test("the main flows run without a console error or warning", async ({ browser, 
     await waitForRunToFinish(page, 120_000);
     for (const tab of ["Sources", "Report"]) await openPanelTab(page, tab);
 
-    for (const section of SETTINGS) {
+    for (const section of SETTINGS_SECTIONS) {
       await visit(page, `/?settings=${section}`);
       await page.locator(".settings-content").waitFor();
     }
+    await expectEverySection(page);
 
     // The palette and the shortcut reference work outside a conversation too.
     await visit(page, "/work");

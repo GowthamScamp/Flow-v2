@@ -22,6 +22,7 @@ import {
   openPanelTab,
   seedConfiguration,
   sendPrompt,
+  SETTINGS_SECTIONS,
   turnOnThinking,
   waitForRunToFinish,
   type AppPage,
@@ -38,24 +39,6 @@ const SIZES = [
   { width: 1920, height: 1080 },
 ] as const;
 const SCHEMES: readonly Scheme[] = ["light", "dark"];
-const SETTINGS = [
-  "providers",
-  "workspaces",
-  "permissions",
-  "research",
-  "code-graph",
-  "memory",
-  "agent",
-  "chat",
-  "usage",
-  "appearance",
-  "shortcuts",
-  "privacy",
-  "desktop",
-  "diagnostics",
-  "audit",
-] as const;
-
 interface ScreenRecord {
   combo: string;
   screen: string;
@@ -308,7 +291,7 @@ test.describe("screenshot and console audit", () => {
           await shot("14-research-sources", () => openPanelTab(page, "Sources"));
           await shot("15-research-report", () => openPanelTab(page, "Report"));
 
-          for (const [index, section] of SETTINGS.entries()) {
+          for (const [index, section] of SETTINGS_SECTIONS.entries()) {
             await shot(`${20 + index}-settings-${section}`, async () => {
               await settle(page, `/?settings=${section}`);
               await page.locator(".settings-content").waitFor();
